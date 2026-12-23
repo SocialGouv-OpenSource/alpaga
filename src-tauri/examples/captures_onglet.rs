@@ -1,5 +1,6 @@
-//! Ce qu'une page d'onglet a encore pour demander l'écran, le micro et la caméra sur Mac, dans une
-//! vraie vue de `wry`, avec les réglages que la coque y pose (`src/coque/vue/webkit.rs`).
+//! Ce qu'une page d'onglet a encore pour demander l'écran, le micro, la caméra et la dictée sur
+//! Mac, dans une vraie vue de `wry`, avec les réglages que la coque y pose
+//! (`src/coque/vue/webkit.rs`). Et ce que garde une vue à côté, comme celle du chat : tout.
 //!
 //!     cargo run --manifest-path src-tauri/Cargo.toml --example captures_onglet
 //!
@@ -40,11 +41,12 @@ mod mac {
 
     use super::webkit;
 
-    /// Par endroit : `e` l'écran, `m` le micro et la caméra, `-` rien.
+    /// Par endroit : `e` l'écran, `m` le micro et la caméra, `d` la dictée, `-` rien.
     const LOOK: &str = r#"(function () {
       function vu(f) {
         var m = f.navigator.mediaDevices, anciens = f.navigator.getUserMedia || f.navigator.webkitGetUserMedia;
-        return ((m && m.getDisplayMedia ? "e" : "") + ((m && m.getUserMedia) || anciens ? "m" : "")) || "-";
+        return ((m && m.getDisplayMedia ? "e" : "") + ((m && m.getUserMedia) || anciens ? "m" : "")
+          + (f.SpeechRecognition || f.webkitSpeechRecognition ? "d" : "")) || "-";
       }
       var rendu = [vu(window)];
       [{}, { srcdoc: "<p>a" }, { src: "https://exemple.invalid/" }].forEach(function (quoi) {
@@ -90,8 +92,14 @@ mod mac {
         }
     }
 
-    /// Ouvre une page, après ce que `before` fait à sa vue, et rend ce qu'elle trouve.
-    fn look(before: impl Fn(&WebView)) -> String {
+    struct Page {
+        view: WebView,
+        loaded: Rc<RefCell<bool>>,
+        _place: Place,
+    }
+
+    /// Une vue qui n'a encore rien chargé.
+    fn open() -> Page {
         let place = Place::new();
         let loaded = Rc::new(RefCell::new(false));
         let tell = loaded.clone();
@@ -109,7 +117,12 @@ mod mac {
             })
             .build_as_child(&place)
             .expect("vue");
-        before(&view);
+        Page { view, loaded, _place: place }
+    }
+
+    /// Charge la page, ou la recharge, et rend ce qu'elle trouve.
+    fn look(Page { view, loaded, .. }: &Page) -> String {
+        *loaded.borrow_mut() = false;
         view.load_url("alpaga-essai://localhost/index.html").expect("page");
         wait("page", || *loaded.borrow());
         let answer = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -121,13 +134,21 @@ mod mac {
     }
 
     pub fn main() {
-        let close = |devices| move |view: &WebView| webkit::close_captures(view, devices).expect("réglages");
+        let tab = |devices| {
+            let page = open();
+            webkit::close_captures(&page.view, devices).expect("réglages");
+            look(&page)
+        };
+        let witness = open();
         let mut wrong = 0;
         // La page, puis un cadre vide, un cadre avec contenu, un cadre dont l'adresse est bloquée.
         for (what, found, expected) in [
-            ("témoin, sans les réglages", look(|_| ()), "em em em em"),
-            ("page avec micro ou caméra", look(close(true)), "m m m m"),
-            ("page sans micro ni caméra", look(close(false)), "- - - -"),
+            ("témoin, sans les réglages", look(&witness), "emd emd emd emd"),
+            ("page avec micro ou caméra", tab(true), "m m m m"),
+            ("page sans micro ni caméra", tab(false), "- - - -"),
+            // Le chat garde son micro : fermer un onglet ne touche à aucune autre vue.
+            ("témoin déjà ouvert, rechargé après elles", look(&witness), "emd emd emd emd"),
+            ("témoin neuf, ouvert après elles", look(&open()), "emd emd emd emd"),
         ] {
             let good = found == expected;
             wrong += usize::from(!good);

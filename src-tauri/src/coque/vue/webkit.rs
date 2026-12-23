@@ -5,10 +5,18 @@
 //! - **Le micro et la caméra**, si la page n'a droit ni à l'un ni à l'autre : tout
 //!   `navigator.mediaDevices` disparaît. Un script posé dans la page (`micro.js`) laissait un
 //!   détour par un cadre ; ces réglages valent aussi pour les cadres.
+//! - **La dictée, toujours** (`webkitSpeechRecognition`) : elle écoute le micro sans passer par
+//!   `mediaDevices`.
 //!
 //! Ce sont des réglages privés de WebKit : rien ne promet qu'ils existent dans toute version de
-//! macOS. Leur présence est donc vérifiée, puis leur valeur relue. S'il en manque un, la page ne
-//! se charge pas. `examples/captures_onglet.rs` les éprouve dans une vraie vue.
+//! macOS. Leur présence est donc vérifiée, puis leur valeur relue. S'il en manque un, ou s'il ne
+//! prend pas, la page ne se charge pas. Une exception : la dictée, dont le réglage n'est annoncé
+//! que depuis macOS 12. S'il manque, la page s'ouvre, et le journal le dit : l'app n'a pas de texte
+//! d'explication pour la dictée (`NSSpeechRecognitionUsageDescription`, dans `Info.plist`), et
+//! WebKit la refuse alors sans poser de question. **Le jour où l'app en déclare un, cette exception
+//! doit tomber.**
+//!
+//! `examples/captures_onglet.rs` les éprouve dans une vraie vue.
 
 use anyhow::ensure;
 use objc2::{
@@ -20,11 +28,11 @@ use objc2::{
 use wry::{WebView, WebViewExtMacOS};
 
 /// Ferme ce que la page de cette vue ne doit pas demander. À faire avant tout chargement :
-/// aucun de ses scripts ne passe alors avant. `devices` : elle a droit au micro ou à la caméra. Sur le
-/// fil principal.
+/// aucun de ses scripts ne passe alors avant. `devices` : elle a droit au micro ou à la caméra.
+/// Sur le fil principal.
 pub fn close_captures(view: &WebView, devices: bool) -> anyhow::Result<()> {
     // Relus de la vue à chaque fois : la configuration qu'elle rend est une copie, ses réglages non.
-    let preferences = || -> Retained<AnyObject> {
+    let preferences = || {
         let native = view.webview();
         // SAFETY : `configuration` est une propriété de WKWebView, `preferences` de
         // WKWebViewConfiguration ; aucune des deux n'est jamais nulle.
@@ -33,24 +41,37 @@ pub fn close_captures(view: &WebView, devices: bool) -> anyhow::Result<()> {
             msg_send![&*configuration, preferences]
         }
     };
-    turn_off(preferences, "écran", sel!(_setScreenCaptureEnabled:), sel!(_screenCaptureEnabled))?;
-    if !devices {
-        turn_off(preferences, "micro et caméra", sel!(_setMediaDevicesEnabled:), sel!(_mediaDevicesEnabled))?;
+    if !close(preferences, devices)? {
+        tracing::warn!("coque : WebKit n'a pas de réglage pour la dictée ; il la refuse faute de texte d'explication");
     }
     Ok(())
 }
 
-/// Coupe un réglage, et ne croit que ce qu'il en relit.
-fn turn_off(preferences: impl Fn() -> Retained<AnyObject>, name: &str, set: Sel, get: Sel) -> anyhow::Result<()> {
+/// Rend `false` si la dictée n'a pas de réglage : le seul qui puisse manquer.
+fn close(preferences: impl Fn() -> Retained<AnyObject> + Copy, devices: bool) -> anyhow::Result<bool> {
+    let screen = turn_off(preferences, "écran", sel!(_setScreenCaptureEnabled:), sel!(_screenCaptureEnabled))?;
+    ensure!(screen, "réglage absent (écran)");
+    if !devices {
+        let media =
+            turn_off(preferences, "micro et caméra", sel!(_setMediaDevicesEnabled:), sel!(_mediaDevicesEnabled))?;
+        ensure!(media, "réglage absent (micro et caméra)");
+    }
+    turn_off(preferences, "dictée", sel!(_setSpeechRecognitionEnabled:), sel!(_speechRecognitionEnabled))
+}
+
+/// Coupe un réglage, et ne croit que ce qu'il en relit. Rend `false` s'il n'existe pas.
+fn turn_off(preferences: impl Fn() -> Retained<AnyObject>, name: &str, set: Sel, get: Sel) -> anyhow::Result<bool> {
     let object = preferences();
-    ensure!(object.class().responds_to(set) && object.class().responds_to(get), "réglage absent ({name})");
+    if !object.class().responds_to(set) || !object.class().responds_to(get) {
+        return Ok(false);
+    }
     // SAFETY : l'objet répond à ces deux méthodes, un accès en écriture et un en lecture d'un BOOL.
     let on: Bool = unsafe {
         let _: () = object.send_message(set, (Bool::NO,));
         preferences().send_message(get, ())
     };
     ensure!(on.is_false(), "réglage sans effet ({name})");
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -62,29 +83,97 @@ mod tests {
     define_class!(
         // SAFETY : NSObject n'attend rien de ses sous-classes.
         #[unsafe(super(NSObject))]
-        #[name = "AlpagaReglageSourd"]
-        /// Un WebKit qui aurait gardé les noms, sans plus rien en faire.
-        struct Deaf;
+        #[name = "AlpagaReglagesSansDictee"]
+        /// Un WebKit qui sait couper l'écran, le micro et la caméra, mais n'a rien pour la dictée.
+        struct Old;
 
-        impl Deaf {
+        impl Old {
             #[unsafe(method(_setScreenCaptureEnabled:))]
-            fn set(&self, _on: bool) {}
+            fn set_screen(&self, _on: bool) {}
             #[unsafe(method(_screenCaptureEnabled))]
-            fn get(&self) -> bool {
+            fn screen(&self) -> bool {
+                false
+            }
+            #[unsafe(method(_setMediaDevicesEnabled:))]
+            fn set_media(&self, _on: bool) {}
+            #[unsafe(method(_mediaDevicesEnabled))]
+            fn media(&self) -> bool {
+                false
+            }
+        }
+    );
+
+    define_class!(
+        // SAFETY : comme ci-dessus.
+        #[unsafe(super(Old))]
+        #[name = "AlpagaReglageEcranSourd"]
+        /// Le nom est resté, sans plus rien faire.
+        struct DeafScreen;
+
+        impl DeafScreen {
+            #[unsafe(method(_screenCaptureEnabled))]
+            fn screen(&self) -> bool {
                 true
             }
         }
     );
 
-    fn screen(object: impl Fn() -> Retained<AnyObject>) -> String {
-        turn_off(object, "écran", sel!(_setScreenCaptureEnabled:), sel!(_screenCaptureEnabled)).unwrap_err().to_string()
+    define_class!(
+        // SAFETY : comme ci-dessus.
+        #[unsafe(super(Old))]
+        #[name = "AlpagaReglageMicroSourd"]
+        struct DeafMedia;
+
+        impl DeafMedia {
+            #[unsafe(method(_mediaDevicesEnabled))]
+            fn media(&self) -> bool {
+                true
+            }
+        }
+    );
+
+    define_class!(
+        // SAFETY : comme ci-dessus.
+        #[unsafe(super(Old))]
+        #[name = "AlpagaReglageDicteeSourd"]
+        struct DeafSpeech;
+
+        impl DeafSpeech {
+            #[unsafe(method(_setSpeechRecognitionEnabled:))]
+            fn set_speech(&self, _on: bool) {}
+            #[unsafe(method(_speechRecognitionEnabled))]
+            fn speech(&self) -> bool {
+                true
+            }
+        }
+    );
+
+    fn closed<T: ClassType>(devices: bool) -> Result<bool, String> {
+        // SAFETY : `new` rend un objet neuf.
+        close(|| unsafe { msg_send![T::class(), new] }, devices).map_err(|error| error.to_string())
     }
 
     /// Sans le réglage, ou s'il ne prend pas, la page ne s'ouvre pas.
     #[test]
     fn un_reglage_absent_ou_sans_effet_est_un_refus() {
-        // SAFETY : `new` rend un objet neuf.
-        assert_eq!(screen(|| unsafe { msg_send![NSObject::class(), new] }), "réglage absent (écran)");
-        assert_eq!(screen(|| unsafe { msg_send![Deaf::class(), new] }), "réglage sans effet (écran)");
+        assert_eq!(closed::<NSObject>(false), Err("réglage absent (écran)".into()));
+        assert_eq!(closed::<DeafScreen>(true), Err("réglage sans effet (écran)".into()));
+        assert_eq!(closed::<DeafMedia>(false), Err("réglage sans effet (micro et caméra)".into()));
+        assert_eq!(closed::<DeafMedia>(true), Ok(false), "une page qui a le micro ne coupe pas ce réglage");
+    }
+
+    /// Le réglage de la dictée peut manquer, pas mentir. Il vaut avec ou sans micro.
+    #[test]
+    fn la_dictee_peut_manquer_mais_pas_rester() {
+        for devices in [true, false] {
+            assert_eq!(closed::<Old>(devices), Ok(false));
+            assert_eq!(closed::<DeafSpeech>(devices), Err("réglage sans effet (dictée)".into()));
+        }
+    }
+
+    /// Tant que WebKit la refuse faute de ce texte, le réglage peut manquer. Plus après.
+    #[test]
+    fn l_app_mac_ne_declare_pas_la_dictee() {
+        assert!(!include_str!("../../../Info.plist").contains("NSSpeechRecognitionUsageDescription"));
     }
 }
