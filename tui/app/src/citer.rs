@@ -22,7 +22,7 @@ pub struct Cite {
 
 /// Une réponse à envoyer ; refusée, elle revient dans la saisie.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub struct Reponse {
+pub struct ReponseCitee {
     pub room_id: String,
     pub thread_root: Option<String>,
     pub texte: String,
@@ -53,8 +53,8 @@ impl Appli {
     }
 
     /// La réponse n'est pas partie : elle revient, si rien d'autre ne s'écrit.
-    pub(crate) fn reponse_refusee(&mut self, reponse: Reponse) {
-        let Reponse { room_id, thread_root, texte, citees, cite } = reponse;
+    pub(crate) fn reponse_refusee(&mut self, reponse: ReponseCitee) {
+        let ReponseCitee { room_id, thread_root, texte, citees, cite } = reponse;
         let lieu = (room_id.clone(), thread_root.clone());
         if self.lieu().as_ref() == Some(&lieu) {
             if !self.brouillon.is_empty() || self.edition.is_some() {
@@ -122,9 +122,9 @@ mod tests {
         terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect()
     }
 
-    fn reponse(texte: &str) -> Reponse {
+    fn reponse(texte: &str) -> ReponseCitee {
         let cite = Cite { event_id: "$question".into(), nom: "Camille".into(), extrait: "On se voit à 14 h ?".into() };
-        Reponse { room_id: "!s".into(), thread_root: None, texte: texte.into(), citees: vec![], cite }
+        ReponseCitee { room_id: "!s".into(), thread_root: None, texte: texte.into(), citees: vec![], cite }
     }
 
     #[test]

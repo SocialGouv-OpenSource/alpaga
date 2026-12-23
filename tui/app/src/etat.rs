@@ -19,7 +19,7 @@ use crate::{
     alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
-    citer::{Cite, Reponse},
+    citer::{Cite, ReponseCitee},
     depart::Depart,
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
@@ -194,7 +194,7 @@ pub enum Action {
         citees: Vec<Citee>,
     },
     /// Répond en citant un message (#1216).
-    Repondre(Reponse),
+    Repondre(ReponseCitee),
     /// Ajoute ou retire sa réaction sur un message (#929).
     Reagir {
         room_id: String,
@@ -441,7 +441,7 @@ struct Refus {
     edition: Option<Edition>,
     texte: String,
     /// Une réponse citée qui n'est pas partie (#1216).
-    reponse: Option<Reponse>,
+    reponse: Option<ReponseCitee>,
 }
 
 /// Une nouvelle conversation directe (#934), comme « Nouveau message » du
@@ -1917,7 +1917,7 @@ impl Appli {
                                     if let Some(vue) = self.vue_active_mut() {
                                         vue.choisi = None;
                                     }
-                                    Action::Repondre(Reponse { room_id, thread_root, texte, citees, cite })
+                                    Action::Repondre(ReponseCitee { room_id, thread_root, texte, citees, cite })
                                 }
                                 None => Action::Envoyer { room_id, thread_root, texte, citees },
                             }
@@ -2812,7 +2812,7 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
         Action::Repondre(reponse) => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                let Reponse { room_id, thread_root, texte, citees, cite } = reponse.clone();
+                let ReponseCitee { room_id, thread_root, texte, citees, cite } = reponse.clone();
                 let (markdown, mentions) = citations::rendre(&texte, &citees);
                 let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
                 let envoi =
