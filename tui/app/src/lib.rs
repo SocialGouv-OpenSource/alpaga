@@ -14,6 +14,7 @@ pub mod liens;
 pub mod membres;
 pub mod mentionner;
 pub mod messages;
+pub mod remplacement;
 pub mod saisie;
 pub mod sas;
 pub mod serveurs;

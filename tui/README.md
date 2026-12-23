@@ -79,6 +79,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
 | Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal |
+| Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
 

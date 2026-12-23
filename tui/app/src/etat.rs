@@ -385,9 +385,11 @@ pub struct Invitation {
 /// Le canal qu'on vient de demander à rejoindre : il s'ouvre une fois entré,
 /// quand la liste des salons le montre (#936).
 #[derive(Clone, Debug, PartialEq)]
-struct Attendu {
-    room_id: String,
-    entre: bool,
+pub(crate) struct Attendu {
+    pub(crate) room_id: String,
+    pub(crate) entre: bool,
+    /// Demandé depuis ce canal ouvert, que celui-ci remplace (#1150).
+    pub(crate) depuis: Option<String>,
 }
 
 /// Le brouillon d'un canal, ou d'un de ses fils (#940).
@@ -621,7 +623,7 @@ pub struct Appli {
     pub invitation: Option<Invitation>,
     /// « Quitter ce canal ? » (#1119).
     pub depart: Option<Depart>,
-    attendu: Option<Attendu>,
+    pub(crate) attendu: Option<Attendu>,
     /// « Voter », sur un sondage choisi (#948).
     pub vote: Option<Vote>,
     /// « Créer un sondage », ouvert par Ctrl+P (#1075).
@@ -1529,6 +1531,7 @@ impl Appli {
         match reponse.room_id {
             Some(room_id) => {
                 self.direct = None;
+                let room_id = self.salons.a_sa_place(&room_id).to_owned();
                 self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
             }
             None => {
@@ -1601,19 +1604,26 @@ impl Appli {
     /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
     /// passe à une équipe qui montre ce canal.
     pub(crate) fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
-        if !self.canaux().iter().any(|c| c.id == resultat.room_id)
-            && let Some(canal) = self.salons.channels.iter().find(|c| c.id == resultat.room_id)
-        {
-            self.equipe = Some(canal.team_ids.first().cloned().unwrap_or_else(|| AUTRES.to_owned()));
-        }
-        self.canal = Some(resultat.room_id.clone());
+        self.montrer(resultat.room_id.clone());
         let canal = self.ouvrir_canal();
+        // Un canal remplacé n'est plus dans la liste : le curseur y va sur sa suite (#1150).
+        self.montrer(self.salons.a_sa_place(&resultat.room_id).to_owned());
         let Some(racine) = resultat.thread_root else { return canal };
         let mut suite: Vec<Action> = canal.into_iter().collect();
         self.fil_ouvert = Some(Vue::new(resultat.room_id.clone(), Some(racine.clone())));
         self.zone = Zone::Fil;
         suite.push(Action::Ouvrir { room_id: resultat.room_id, thread_root: Some(racine), fermer: Vec::new() });
         Some(Action::Suite(suite))
+    }
+
+    /// Met le curseur de la liste sur un canal, dans une équipe qui le montre.
+    fn montrer(&mut self, room_id: String) {
+        if !self.canaux().iter().any(|c| c.id == room_id)
+            && let Some(canal) = self.salons.channels.iter().find(|c| c.id == room_id)
+        {
+            self.equipe = Some(canal.team_ids.first().cloned().unwrap_or_else(|| AUTRES.to_owned()));
+        }
+        self.canal = Some(room_id);
     }
 
     /// « p » : les canaux de l'équipe affichée (#936).
@@ -1641,7 +1651,7 @@ impl Appli {
 
     /// Une invitation prise, ou un canal choisi : il s'ouvrira une fois rejoint.
     fn rejoindre(&mut self, room_id: String, via: Vec<String>) -> Action {
-        self.attendu = Some(Attendu { room_id: room_id.clone(), entre: false });
+        self.attendu = Some(Attendu { room_id: room_id.clone(), entre: false, depuis: None });
         Action::Rejoindre { room_id, via }
     }
 
@@ -1660,9 +1670,9 @@ impl Appli {
             return None;
         }
         self.salons.channels.iter().find(|c| c.id == room_id && !c.invited)?;
-        self.attendu = None;
+        let depuis = self.attendu.take().and_then(|a| a.depuis);
         self.parcours = None;
-        let libre = self.zone == Zone::Liste
+        let libre = (self.zone == Zone::Liste || depuis.is_some_and(|ancien| self.lit_encore(&ancien)))
             && self.aller.is_none()
             && self.recherche.is_none()
             && self.fils.is_none()
@@ -1703,7 +1713,8 @@ impl Appli {
                 let canal = (*parcours.visibles().get(parcours.choisi)?).clone();
                 if canal.joined {
                     self.parcours = None;
-                    return self.ouvrir_resultat(Resultat { room_id: canal.id, ..Default::default() });
+                    let room_id = self.salons.a_sa_place(&canal.id).to_owned();
+                    return self.ouvrir_resultat(Resultat { room_id, ..Default::default() });
                 }
                 // Invité dans ce canal : c'est l'invitation qui se prend.
                 let invite = self.salons.channels.iter().any(|c| c.id == canal.id && c.invited);
@@ -1906,6 +1917,7 @@ impl Appli {
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
+            KeyCode::Char('n') if ctrl => self.aller_au_nouveau(&room_id),
             KeyCode::Char('p') if ctrl => {
                 if dans_un_fil {
                     self.avis = Some("Un sondage se crée dans le canal, pas dans un fil.".into());
@@ -2068,6 +2080,12 @@ impl Appli {
         if !self.equipe.as_ref().is_some_and(|id| equipes.iter().any(|e| &e.id == id)) {
             let premiere = equipes.iter().find(|e| e.id != crate::canaux::AUTRES).or(equipes.first());
             self.equipe = premiere.map(|e| e.id.clone());
+        }
+        // Remplacé et sorti de la liste : le curseur suit sa nouvelle version (#1150).
+        if let Some(id) = &self.canal
+            && self.salons.a_sa_place(id) != id
+        {
+            self.montrer(self.salons.a_sa_place(id).to_owned());
         }
         let canaux = self.canaux();
         if !self.canal.as_ref().is_some_and(|id| canaux.iter().any(|c| &c.id == id)) {

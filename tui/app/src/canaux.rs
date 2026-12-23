@@ -20,6 +20,9 @@ pub struct Salons {
     /// [`Salons::ranger_les_equipes`] les met parmi les invitations.
     team_invites: Vec<InvitationDEquipe>,
     pub channels: Vec<Canal>,
+    /// Les canaux remplacés par une nouvelle version où l'on est (#1150) : hors de
+    /// la liste, mais leurs messages s'ouvrent encore.
+    pub replaced: Vec<Canal>,
     pub sections: Vec<SectionPerso>,
     pub section_order: Vec<String>,
 }
@@ -69,6 +72,8 @@ pub struct Canal {
     /// Rang dans l'ordre d'activité récente.
     pub order: u32,
     pub section: Option<String>,
+    /// La nouvelle version de ce canal, s'il a été remplacé (#1150).
+    pub replaced_by: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -137,6 +142,16 @@ pub struct Section<'a> {
 }
 
 impl Salons {
+    /// Un canal par son identifiant, dans la liste ou remplacé et sorti d'elle.
+    pub fn canal(&self, id: &str) -> Option<&Canal> {
+        self.channels.iter().chain(&self.replaced).find(|c| c.id == id)
+    }
+
+    /// Le canal qui a pris la place de celui-ci dans la liste (#1150), ou lui-même.
+    pub fn a_sa_place<'a>(&'a self, id: &'a str) -> &'a str {
+        self.replaced.iter().find(|c| c.id == id).and_then(|c| c.replaced_by.as_deref()).unwrap_or(id)
+    }
+
     /// Met les invitations à une équipe avec celles à un canal (#1080) : elles
     /// se prennent et se refusent par le même geste.
     pub fn ranger_les_equipes(&mut self) {
