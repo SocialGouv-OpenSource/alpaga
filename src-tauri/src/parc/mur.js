@@ -514,6 +514,17 @@ scene.addEventListener("pointerdown", (e) => {
   if (e.isPrimary) geste = { x: e.clientX, y: e.clientY, id: e.pointerId };
 });
 window.addEventListener("pointercancel", () => (geste = null));
+// Un doigt qui glisse de côté ne fait rien défiler, mais Chromium garde son élan : l'appui suivant ne
+// servirait qu'à l'arrêter, et son clic se perdrait. De haut en bas, le défilement reste au moteur.
+scene.addEventListener(
+  "touchmove",
+  (e) => {
+    if (!geste || !e.cancelable || e.touches.length > 1) return;
+    const [{ clientX, clientY }] = e.touches;
+    if (Math.abs(clientX - geste.x) > Math.abs(clientY - geste.y)) e.preventDefault();
+  },
+  { passive: false },
+);
 window.addEventListener("pointerup", (e) => {
   if (geste?.id !== e.pointerId) return;
   const [dx, dy] = [e.clientX - geste.x, e.clientY - geste.y];
@@ -534,10 +545,11 @@ scene.addEventListener(
 );
 
 // Balayage à deux doigts du pavé tactile : des coups de molette horizontaux. Un seul pas par
-// geste : l'élan qui suit ne compte pas, tant que la molette ne s'est pas tue.
+// geste : l'élan qui suit ne compte pas, tant que la molette ne s'est pas tue. Le silence se juge à
+// l'heure des coups : ceux qui attendent une page occupée ne sont pas un nouveau geste.
 let elan = 0;
 let fait = false;
-let silence;
+let dernierCoup = 0;
 scene.addEventListener(
   "wheel",
   (e) => {
@@ -545,8 +557,8 @@ scene.addEventListener(
     if (e.ctrlKey) return e.preventDefault();
     if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
     e.preventDefault();
-    clearTimeout(silence);
-    silence = setTimeout(() => ([elan, fait] = [0, false]), 160);
+    if (e.timeStamp - dernierCoup > 160) [elan, fait] = [0, false];
+    dernierCoup = e.timeStamp;
     elan += e.deltaX;
     if (fait || Math.abs(elan) < 60) return;
     fait = true;

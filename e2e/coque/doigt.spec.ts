@@ -170,6 +170,35 @@ test("le doigt fait défiler le mur et une longue fiche, sans rien ouvrir ni cha
   await expect(panneau(page)).toContainText("Produit 1 sur 241");
 });
 
+test("un doigt qui glisse de côté ne lance pas d'élan ; de haut en bas, le moteur défile", async ({ page }) => {
+  // L'élan ne se voit pas ici sur Mac : on regarde ce que la page laisse au moteur.
+  await page.setViewportSize({ width: 1280, height: 620 });
+  await ouvrirParc(page, GRAND_MUR);
+  await accorder(page, true);
+  await page.evaluate(() => {
+    const w = window as unknown as { laisses: boolean[] };
+    w.laisses = [];
+    addEventListener("touchmove", (e) => e.cancelable && w.laisses.push(!e.defaultPrevented), { passive: true });
+  });
+  const laisses = () => page.evaluate(() => (window as unknown as { laisses: boolean[] }).laisses.splice(0));
+  const cote = async (ou: string) => {
+    await glisser(page, await milieu(page, ou), [-200, 10]);
+    const vus = await laisses();
+    expect(vus.length, ou).toBeGreaterThan(0);
+    expect(vus, ou).not.toContain(true);
+  };
+  await glisser(page, await milieu(page, "#mur"), [6, -160]);
+  const vus = await laisses();
+  expect(vus.length).toBeGreaterThan(0);
+  expect(vus).not.toContain(false);
+  await cote("#mur");
+  // Au mur, ce balayage ouvre le premier département.
+  await page.locator(".option").first().tap();
+  await expect(panneau(page)).toHaveClass("fiche");
+  await viser(page, /Remonter/);
+  await cote("#panneau");
+});
+
 test("deux appuis rapides ou un pincement n'agrandissent pas la page", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await ouvrirParc(page);
