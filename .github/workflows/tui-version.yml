@@ -93,6 +93,20 @@ jobs:
           cp "${CARGO_TARGET_DIR:-tui/target}/$CIBLE/release/alpaga-tui" "sortie/$NOM"
           file "sortie/$NOM"
 
+      # Avant l'envoi (#1180) : le binaire se lance, et répond le numéro du tag ; à la demande sur
+      # une branche, celui de l'app. Sous Linux, c'est ici la plus ancienne Ubuntu visée. Un échec
+      # arrête « publier » : la version garde les autres fichiers, et tui/installer.sh prend les
+      # binaires de la précédente.
+      - name: Se lance, avec le bon numéro
+        env:
+          NOM: ${{ matrix.nom }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) numero=${GITHUB_REF_NAME#v} ;;
+            *) numero=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' src-tauri/tauri.conf.json) ;;
+          esac
+          outils/verifier-tui.sh "sortie/$NOM" "$numero"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.nom }}
