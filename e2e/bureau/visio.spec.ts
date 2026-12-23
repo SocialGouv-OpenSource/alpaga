@@ -1,4 +1,4 @@
-// Visio en un clic (#840), en mode démo : la commande /visio et le bouton « Lancer une visio »
+// Visio en un clic (#840), en mode démo : la commande /visio et le bouton « Lancer une réunion Visio »
 // posent dans la conversation le lien d'une nouvelle salle Visio, trois lettres, quatre, trois.
 // Le lien vaut clé d'accès : son tirage vient de crypto.getRandomValues, ce que l'essai vérifie
 // en imposant les octets tirés.
@@ -34,16 +34,16 @@ test("/visio pose le lien d'une nouvelle salle, tirée par le générateur du sy
   await expect(saisie(page)).toHaveValue("");
 });
 
-test("« Lancer une visio », dans la fenêtre Visio du canal : un lien au bon format, différent à chaque fois (#840)", async ({
+test("« Lancer une réunion Visio », dans la fenêtre « Réunion Visio du canal » : un lien au bon format, différent à chaque fois (#840)", async ({
   page,
   depart,
 }) => {
   await ouvrirDemo(page, depart);
   const liens: string[] = [];
   for (let tour = 0; tour < 2; tour++) {
-    await page.getByRole("main").getByRole("button", { name: "Visio", exact: true }).click();
-    const fenetre = page.getByRole("dialog", { name: "Visio du canal" });
-    const lancer = fenetre.getByRole("button", { name: "Lancer une visio" });
+    await page.getByRole("main").getByRole("button", { name: "Réunion Visio", exact: true }).click();
+    const fenetre = page.getByRole("dialog", { name: "Réunion Visio du canal" });
+    const lancer = fenetre.getByRole("button", { name: "Lancer une réunion Visio" });
     await expect(lancer).toBeFocused();
     await lancer.click();
     await expect(fenetre).toBeHidden();

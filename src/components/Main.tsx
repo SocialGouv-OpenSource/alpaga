@@ -569,7 +569,7 @@ function ChannelMenu({ c }: { c: Channel }) {
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>
             <IconVideo />
-            Visio du canal…
+            Réunion Visio du canal…
           </button>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("bookmark", c.id))}>
             <IconPin />

@@ -282,7 +282,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
 Le bouton de la Suite numérique, dans la barre des équipes, mène aux outils de l’État dans votre navigateur : Visio, Docs, Grist, Fichiers, France Transfert.
 
 Dans un canal :
-- **Visio.** Pour passer d’une discussion à un appel, cliquez sur « Visio », dans l’en-tête du canal, puis « Lancer une visio », ou envoyez `/visio` : Alpaga pose dans la conversation le lien d’une nouvelle salle Visio, que chacun ouvre dans son navigateur. La salle se crée quand une personne connectée par ProConnect suit le lien. Ce lien suffit pour entrer dans la salle : il n’est posé que dans la conversation où vous le demandez. Vous pouvez aussi associer une salle de visio au canal : ensuite, « Rejoindre la visio », dans l’en-tête du canal, l’ouvre en un clic, pour tous ses membres.
+- **Réunion Visio.** Pour réunir des personnes dans le navigateur, y compris hors de Tchap, cliquez sur « Réunion Visio », dans l’en-tête du canal, puis « Lancer une réunion Visio », ou envoyez `/visio` : Alpaga pose dans la conversation le lien d’une nouvelle salle Visio, que chacun ouvre dans son navigateur. La salle se crée quand une personne connectée par ProConnect suit le lien. Ce lien suffit pour entrer dans la salle : il n’est posé que dans la conversation où vous le demandez. Vous pouvez aussi associer une salle Visio au canal : ensuite, « Rejoindre la réunion Visio », dans l’en-tête du canal, l’ouvre en un clic, pour tous ses membres.
 - **Signets.** Épinglez des liens utiles en haut du canal, comme dans Tchap : tous ses membres les voient.
 
 ## Sur le téléphone

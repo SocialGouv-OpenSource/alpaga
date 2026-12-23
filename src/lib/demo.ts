@@ -513,8 +513,8 @@ function seedMessages(): Record<string, Message[]> {
     migration: [
       // Visio du canal, épinglée comme le fait Alpaga.
       {
-        ...message("m0", "jm", "08:40", "Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
-        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Visio du canal</a>',
+        ...message("m0", "jm", "08:40", "Réunion Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
+        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Réunion Visio du canal</a>',
       },
       message("m1", "jm", "09:12", "Bonjour à tous ! Les créations de canaux Mattermost sont gelées depuis ce matin. Les canaux actifs seront recréés dans l’espace de la direction d’ici vendredi.", [["👍", 12], ["✅", 5]]),
       message("m2", "kb", "09:20", "Pour les notifications GitLab et Sentry, on passe par un bot dédié. Elles arriveront toujours dans #incidents-prod."),
