@@ -477,10 +477,18 @@ async fn nombre_de_reponses_des_fils_d_un_canal() {
         let shown = shown_counts(&bench);
         let roots: HashMap<String, Option<u64>> =
             shown.into_iter().filter(|(id, _)| expected.contains_key(id)).collect();
-        if roots == expected {
+        // La racine restée sans réponse n'affiche rien, avant comme après sa
+        // demande, et part après l'autre : la liste des fils, arrivée entre les
+        // deux, montrait déjà les nombres attendus. Sa demande s'attend donc
+        // aussi (#1026).
+        let asked = events_asked(&server).await;
+        if roots == expected && asked.iter().any(|id| id == ROOT_DEAD) {
             break;
         }
-        assert!(Instant::now() < deadline, "réponses affichées : {roots:?}, attendues : {expected:?}");
+        assert!(
+            Instant::now() < deadline,
+            "réponses affichées : {roots:?}, attendues : {expected:?}, demandées : {asked:?}"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 

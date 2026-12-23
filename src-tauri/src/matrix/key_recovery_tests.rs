@@ -189,22 +189,65 @@ async fn open_session(server: &MatrixMockServer) -> Bench {
 
 /// Clé refusée : celle d'un autre coffre, une faute de frappe, ou rien.
 /// L'interface la redemande avec un message, et rien n'est tenu pour vérifié.
+///
+/// Le message se lit dans ce que `recover` envoie à l'interface, pas dans l'état
+/// du moment (#1025). Ici la clé est tapée dès l'ouverture, avant que la tâche
+/// de fond ait fini de calculer l'état de l'appareil : elle le réécrit plusieurs
+/// fois au démarrage, et peut le faire entre le refus et sa lecture. Dans l'app,
+/// la clé n'est demandée qu'après ce calcul. Preuve de la course :
+/// [`le_refus_reste_quand_la_tache_de_fond_reecrit_l_etat`].
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cle_refusee() {
     let server = server_with_secret_storage().await;
     let bench = open_session(&server).await;
     let service = &bench.service;
-    for key in [OTHER_KEY, MISTYPED_KEY, ""] {
+    for (already, key) in [OTHER_KEY, MISTYPED_KEY, ""].into_iter().enumerate() {
         assert!(service.recover(key.into()).await.is_err(), "clé acceptée : {key}");
-        match service.session_state() {
-            SessionState::NeedsRecovery { error: Some(message), .. } => {
-                assert!(message.contains("incorrecte"), "{message}");
-            }
-            other => panic!("après la clé {key} : {other:?}"),
-        }
+        let refused = refused_errors(&bench);
+        assert_eq!(refused.len(), already + 1, "un refus par clé, après la clé {key} : {refused:?}");
+        assert!(refused[already].contains("incorrecte"), "{refused:?}");
         assert!(!service.stop_asking_recovery.load(Ordering::Relaxed), "la clé n'est plus demandée");
         assert!(!service.verified_here.load(Ordering::Relaxed), "tenue pour vérifiée");
     }
+}
+
+/// Les messages de refus que le moteur a envoyés à l'interface, dans l'ordre.
+fn refused_errors(bench: &Bench) -> Vec<String> {
+    bench
+        .emitted("session")
+        .iter()
+        .filter(|state| state["kind"] == "needsRecovery")
+        .filter_map(|state| Some(state["error"].as_str()?.to_owned()))
+        .collect()
+}
+
+/// Preuve de la cause de #1025. Après un refus, l'état vivant porte « clé
+/// refusée » ; mais la tâche de fond qui calcule l'état de l'appareil le réécrit
+/// (ici `apply_verification`, comme au démarrage) et efface l'erreur de l'état
+/// du moment. Elle reste dans ce que le moteur a émis : c'est là que
+/// `cle_refusee` la lit. L'ordre fautif est forcé, sans délai ni hasard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_refus_reste_quand_la_tache_de_fond_reecrit_l_etat() {
+    let server = server_with_secret_storage().await;
+    let bench = open_session(&server).await;
+    let service = &bench.service;
+
+    assert!(service.recover(OTHER_KEY.into()).await.is_err(), "clé acceptée");
+
+    // La tâche de fond réécrit l'état après le refus : vérifié, coffre complet
+    // donne « prêt », qui n'a pas d'erreur. C'est l'ordre qui faisait rougir
+    // l'ancienne lecture de l'état du moment.
+    service.apply_verification(VerificationState::Verified, RecoveryState::Enabled);
+    assert!(
+        !matches!(service.session_state(), SessionState::NeedsRecovery { error: Some(_), .. }),
+        "l'état du moment garde encore l'erreur : {:?}",
+        service.session_state()
+    );
+
+    // Mais le refus a bien été émis : la lecture de #1025 le retrouve.
+    let refused = refused_errors(&bench);
+    assert_eq!(refused.len(), 1, "un seul refus émis : {refused:?}");
+    assert!(refused[0].contains("incorrecte"), "{refused:?}");
 }
 
 /// La bonne clé, collée avec des espaces autour, ouvre un coffre qui n'a pas la
