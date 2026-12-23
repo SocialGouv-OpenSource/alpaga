@@ -37,9 +37,14 @@ use matrix_sdk::{
     config::SyncSettings,
     encryption::verification::{Verification, VerificationRequestState},
     ruma::{
-        EventId, OwnedEventId, OwnedTransactionId,
+        EventId, OwnedEventId, OwnedTransactionId, RoomVersionId,
         api::client::{
-            room::{create_room::v3::Request as NewRoom, get_room_event},
+            membership::joined_rooms,
+            room::{
+                create_room::v3::{Request as NewRoom, RoomPreset},
+                get_room_event,
+                upgrade_room::v3::Request as Remplacer,
+            },
             uiaa,
         },
         events::{
@@ -482,6 +487,54 @@ async fn reel_canal_quitte_depuis_un_autre_appareil() {
         "sorti de la liste : app ouverte {app_ouverte}, app fermée {app_fermee}, position oubliée \
          {position_oubliee} ; au clic (ouvert, parti) {au_clic:?}"
     );
+}
+
+/// Quitter un canal, ou refuser une invitation, ne quitte que lui (#1153), contre un
+/// vrai serveur : la nouvelle version d'un canal remplacé, puis l'invitation à
+/// une nouvelle version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_quitter_un_canal_ne_quitte_que_lui() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let moteur = bench.service.client().await.unwrap();
+    let alice = moteur.user_id().unwrap().to_owned();
+    let bob = bob(&serveur).await;
+    let rejoints = async || moteur.send(joined_rooms::v3::Request::new()).await.expect("salons rejoints").joined_rooms;
+    let invitee = |liste: &Value, id: &str| channel(liste, id).is_some_and(|canal| canal["invited"] == true);
+
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Remplacé {}", random_hex(4).unwrap()));
+    demande.preset = Some(RoomPreset::PublicChat);
+    let ancien = bob.create_room(demande).await.expect("canal créé par bob");
+    let ancien_id = ancien.room_id().to_string();
+    bench.service.join(ancien_id.clone(), vec![]).await.expect("ancien canal rejoint");
+    let remplacer = Remplacer::new(ancien.room_id().to_owned(), RoomVersionId::V11);
+    let nouveau = bob.send(remplacer).await.expect("canal remplacé").replacement_room;
+    bench.service.join(nouveau.to_string(), vec![]).await.expect("nouvelle version rejointe");
+    let connu = Instant::now() + PATIENCE;
+    while moteur.get_room(&nouveau).and_then(|salon| salon.predecessor_room()).is_none() {
+        assert!(Instant::now() < connu, "la nouvelle version ne dit pas d'où elle vient");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    bench.service.leave(nouveau.to_string()).await.expect("nouvelle version quittée");
+    salons_quand(&bench, "nouvelle version hors de la liste", |liste| channel(liste, nouveau.as_str()).is_none()).await;
+    let reste = rejoints().await;
+    assert!(!reste.contains(&nouveau), "la nouvelle version n'est pas quittée");
+    assert!(reste.iter().any(|id| id == ancien.room_id()), "l'ancien canal est quitté aussi");
+
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Suite {}", random_hex(4).unwrap()));
+    demande.invite = vec![alice];
+    let creation = json!({ "predecessor": { "room_id": ancien_id, "event_id": "$fin" } });
+    demande.creation_content = Some(Raw::new(&creation).unwrap().cast_unchecked());
+    let suite = bob.create_room(demande).await.expect("invitation de bob").room_id().to_string();
+    salons_quand(&bench, "invitation reçue", |liste| invitee(liste, &suite)).await;
+    bench.service.leave(suite.clone()).await.expect("invitation refusée");
+    let liste = salons_quand(&bench, "invitation partie", |liste| channel(liste, &suite).is_none()).await;
+    assert!(channel(&liste, &ancien_id).is_some(), "ancien canal sorti de la liste");
+    assert!(rejoints().await.iter().any(|id| id == ancien.room_id()), "ancien canal quitté avec l'invitation");
 }
 
 /// Le texte d'un message du salon, tel que le moteur l'a envoyé à l'interface :

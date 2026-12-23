@@ -944,3 +944,63 @@ async fn une_invitation_a_une_equipe_est_transmise_puis_repondue() {
     .await;
     assert_eq!(rooms["teams"][0]["id"], TEAM);
 }
+
+/// Quitter un canal, ou refuser une invitation, ne quitte que lui : ni l'ancienne
+/// version du canal, ni celle d'avant (#1153).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quitter_un_canal_ne_quitte_pas_ses_anciennes_versions() {
+    const FIRST: &str = "!premier:localhost";
+    const SECOND: &str = "!deuxieme:localhost";
+    const THIRD: &str = "!troisieme:localhost";
+    const INVITATION: &str = "!invitation-suite:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let created = |old: Option<&str>| match old {
+        Some(old) => {
+            json!({ "creator": OTHER, "room_version": "10", "predecessor": { "room_id": old, "event_id": "$fin" } })
+        }
+        None => json!({ "creator": OTHER, "room_version": "10" }),
+    };
+    let room = |name: &str, old: Option<&str>| {
+        joined(
+            vec![
+                state("m.room.create", "", OTHER, &format!("$creation-{name}"), 1, created(old)),
+                state("m.room.member", me, me, &format!("$arrivee-{name}"), 2, json!({ "membership": "join" })),
+                state("m.room.name", "", OTHER, &format!("$nom-{name}"), 3, json!({ "name": name })),
+            ],
+            vec![],
+        )
+    };
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s1", "rooms": {
+            "join": {
+                FIRST: room("premier", None),
+                SECOND: room("deuxieme", Some(FIRST)),
+                THIRD: room("troisieme", Some(SECOND)),
+            },
+            "invite": { INVITATION: { "invite_state": { "events": [
+                { "type": "m.room.create", "state_key": "", "sender": OTHER, "content": created(Some(FIRST)) },
+                { "type": "m.room.member", "state_key": me, "sender": OTHER, "content": { "membership": "invite" } },
+            ] } } },
+        } }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path_regex("/leave$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server.server())
+        .await;
+
+    for id in [INVITATION, THIRD] {
+        bench.service.leave(id.into()).await.unwrap();
+    }
+
+    let requests = server.server().received_requests().await.unwrap();
+    let left: Vec<_> = requests.iter().map(|r| r.url.path()).filter(|path| path.ends_with("/leave")).collect();
+    let only = |id: &str| format!("/_matrix/client/v3/rooms/{id}/leave");
+    assert_eq!(left, [only(INVITATION), only(THIRD)]);
+}

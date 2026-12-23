@@ -43,7 +43,7 @@ use matrix_sdk::{
             account::request_openid_token,
             discovery::get_capabilities,
             media::{create_content, get_content_thumbnail::v3::Method},
-            membership::Invite3pidInit,
+            membership::{Invite3pidInit, leave_room},
             receipt::create_receipt::v3::ReceiptType,
             room::{
                 create_room::{self, v3::RoomPreset},
@@ -2828,7 +2828,15 @@ impl MatrixService {
             (true, _) => "impossible de quitter cette équipe",
             _ => "impossible de quitter ce canal",
         };
-        room.leave().await.context(refused)?;
+        // `Room::leave` quitte aussi les anciennes versions du salon. L'agent n'a demandé
+        // que celui-ci (#1153) : quand il y en a, le départ se demande au serveur, et la
+        // synchronisation met la liste à jour.
+        let older = room.predecessor_room().is_some_and(|old| client.get_room(&old.room_id).is_some());
+        if older {
+            client.send(leave_room::v3::Request::new(room.room_id().to_owned())).await.context(refused)?;
+        } else {
+            room.leave().await.context(refused)?;
+        }
         Ok(())
     }
 
