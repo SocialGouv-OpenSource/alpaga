@@ -21,6 +21,7 @@ import { focusIsLost } from "../lib/focus";
 import { RichBody, type MessageLink } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
+  channelById,
   askDelete,
   askReminder,
   askForward,
@@ -543,7 +544,7 @@ interface ItemProps {
 export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
   // Réponses non lues dans le fil de ce message (accusés de lecture du fil).
   const threadUnread = useStore(
-    (s) => !threadRoot && !!m.eventId && !!s.channels.find((c) => c.id === roomId)?.unreadThreads.includes(m.eventId),
+    (s) => !threadRoot && !!m.eventId && !!channelById(s, roomId)?.unreadThreads.includes(m.eventId),
   );
   const saved = useStore((s) => s.saved.some((x) => x.key === savedKey(m)));
   const pinned = useStore((s) => !!m.eventId && !!s.pins[roomId]?.items.some((p) => p.eventId === m.eventId));

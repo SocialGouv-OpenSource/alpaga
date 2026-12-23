@@ -1,7 +1,7 @@
 // Vue « Brouillons » (#662) : les messages commencés et pas envoyés, du plus récent au plus ancien.
 
 import { describe, expect, it } from "vitest";
-import { draftList, type State } from "./store";
+import { draftList, getState, type State } from "./store";
 
 const state = {
   drafts: {
@@ -10,6 +10,7 @@ const state = {
     "!c:exemple.fr": "   ",
     "!quitte:exemple.fr": "Canal quitté",
     "!invite:exemple.fr": "Pas encore rejoint",
+    "!remplace:exemple.fr": "Commencé avant le remplacement",
   },
   draftTimes: { "!a:exemple.fr": 100, "!b:exemple.fr|$racine": 200 },
   channels: [
@@ -18,6 +19,7 @@ const state = {
     { id: "!c:exemple.fr", invited: false },
     { id: "!invite:exemple.fr", invited: true },
   ],
+  replaced: [{ id: "!remplace:exemple.fr", invited: false }],
 } as unknown as State;
 
 describe("vue « Brouillons » (#662)", () => {
@@ -25,6 +27,12 @@ describe("vue « Brouillons » (#662)", () => {
     expect(draftList(state)).toEqual([
       { key: "!b:exemple.fr|$racine", roomId: "!b:exemple.fr", threadRoot: "$racine", text: "Réponse dans le fil", at: 200 },
       { key: "!a:exemple.fr", roomId: "!a:exemple.fr", threadRoot: null, text: "Compte rendu à finir", at: 100 },
+      // Canal remplacé depuis (#1139) : son brouillon n’est pas perdu.
+      { key: "!remplace:exemple.fr", roomId: "!remplace:exemple.fr", threadRoot: null, text: "Commencé avant le remplacement", at: null },
     ]);
+  });
+
+  it("vide au démarrage, avant la première liste des canaux", () => {
+    expect(draftList(getState())).toEqual([]);
   });
 });

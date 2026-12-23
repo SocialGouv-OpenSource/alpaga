@@ -6,6 +6,7 @@ import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
 import {
+  channelById,
   announce,
   byName,
   byRecency,
@@ -721,7 +722,7 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
 
 /** Où ranger un canal : Favoris, une section, Canaux, Basse priorité. Une seule place à la fois. */
 function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
-  const c = useStore((s) => s.channels.find((x) => x.id === menu.channelId));
+  const c = useStore((s) => channelById(s, menu.channelId));
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const ref = useRef<HTMLDivElement>(null);

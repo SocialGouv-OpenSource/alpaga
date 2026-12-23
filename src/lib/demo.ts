@@ -324,6 +324,18 @@ function invitedChannels(): Channel[] {
   ];
 }
 
+/**
+ * `?canal-remplace` dans l'adresse (essais, maquettes) : « refonte-site » est remplacé par une
+ * nouvelle version, pas encore rejointe (#1139).
+ */
+const REPLACED = typeof location !== "undefined" && new URLSearchParams(location.search).has("canal-remplace");
+
+/** L'ancien canal, et sa nouvelle version. */
+function replacedChannels(): [Channel, Channel] {
+  const seed = { teamIds: DN, name: "refonte-site", kind: "team" as const, topic: "Refonte du site", memberCount: 12 };
+  return [channel({ ...seed, id: "refonte-1", replacedBy: "refonte-2" }), channel({ ...seed, id: "refonte-2" })];
+}
+
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 
@@ -701,8 +713,11 @@ export function createDemoBackend(): Backend {
     : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
   if (INVITATIONS) channels.push(...invitedChannels());
+  const upgrade = REPLACED ? replacedChannels() : null;
+  if (upgrade) channels.push(upgrade[0]);
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
+  if (upgrade) browseOnly.push(upgrade[1]);
   /** Personnes ignorées par le compte de démo (#783). */
   const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
@@ -762,7 +777,13 @@ export function createDemoBackend(): Backend {
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
-  const snapshot = () => ({
+  const snapshot = () => {
+    const all = roomsNow();
+    // Comme le moteur (#1139) : l’ancien canal sort de la liste quand la suite est rejointe.
+    const old = (c: Channel) => !!c.replacedBy && all.channels.some((x) => x.id === c.replacedBy);
+    return { ...all, channels: all.channels.filter((c) => !old(c)), replaced: all.channels.filter(old) };
+  };
+  const roomsNow = () => ({
     teams: [...TEAMS, ...joinedTeams].map((t) => ({ ...t })),
     teamInvites: teamInvites.map((t) => ({ ...t })),
     channels: channels.map((c) => ({

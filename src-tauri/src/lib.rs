@@ -13,6 +13,9 @@ mod autostart;
 mod backup;
 mod browser;
 mod capture;
+// Le contrat des onglets, que rien n'appelle encore : à retirer avec la première intégration.
+#[allow(dead_code)]
+mod coque;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
