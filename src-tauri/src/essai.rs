@@ -19,6 +19,16 @@ pub fn check(identifier: &str) -> Result<(), String> {
     Err(format!("version d'essai mal construite\u{a0}: identifiant {identifier}, feature essai-onglets {feature}"))
 }
 
+/// Le mode automatique (`coque::automatique`) : l'app joue seule son parcours.
+pub const AUTOMATIC: &str = "ESSAI_ONGLETS_AUTO";
+
+/// Joue-t-elle ce parcours ? Il part alors toujours du même point, quoi que la
+/// personne ait réglé, et n'y touche pas : ni ses cases, ni ses épingles, ni ses
+/// produits ne sont lus ou écrits.
+pub fn automatic() -> bool {
+    cfg!(feature = "essai-onglets") && std::env::var_os(AUTOMATIC).is_some()
+}
+
 /// Le nom montré : dans la version d'essai, le sien à la place d'Alpaga.
 pub fn label(text: &str) -> String {
     if cfg!(feature = "essai-onglets") { text.replace("Alpaga", NAME) } else { text.to_owned() }

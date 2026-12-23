@@ -2,11 +2,17 @@
 //! automatique que la machine de GitHub joue avant que quiconque n'essaie.
 //!
 //! Lancée avec `ESSAI_ONGLETS_AUTO`, l'app fait seule le parcours d'une personne
-//! (démo, case, onglet, plein écran, touches, fermeture), en regarde l'effet,
-//! l'écrit au journal (« auto | OK … » ou « auto | ÉCHEC … »), puis se ferme avec
-//! le code 0, ou 1 au premier échec.
+//! (démo, case, onglet, plein écran, touches, fermeture), en regarde l'effet, et
+//! l'écrit au journal : « auto | OK … », « auto | ÉCHEC … », ou « auto | NON JOUÉ … »
+//! pour ce que le poste n'a pas permis. Elle se ferme ensuite avec le code 0, 1 s'il
+//! y a un échec, 2 si rien n'échoue mais que tout n'a pas été joué.
+//!
+//! Elle peut tourner sur un poste qui sert. Ses touches ne partent que si notre
+//! fenêtre est devant (`poste.rs`) ; à la première autre fenêtre, il n'en part plus
+//! jusqu'à la fin. Ses images ne montrent que nos pages (`logs\captures`).
 
 use std::{
+    path::PathBuf,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -17,9 +23,8 @@ use std::{
 
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use super::{SHELL, vue};
+use super::{SHELL, poste, vue};
 
-const VARIABLE: &str = "ESSAI_ONGLETS_AUTO";
 const KEY: &str = "parc";
 const DOWNLOAD: &str = "sonde-onglets.txt";
 
@@ -31,12 +36,6 @@ static CLEAN: AtomicBool = AtomicBool::new(false);
 /// Un téléchargement de la page a abouti.
 static DOWNLOADED: AtomicBool = AtomicBool::new(false);
 
-/// L'app joue-t-elle le parcours automatique ?
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn running() -> bool {
-    std::env::var_os(VARIABLE).is_some()
-}
-
 /// Ce que dit la sonde : une ligne au journal, ou la réponse à une question.
 pub fn probed(app: &AppHandle, key: &'static str, line: &str) {
     if let Some(answer) = line.strip_prefix("=") {
@@ -45,9 +44,11 @@ pub fn probed(app: &AppHandle, key: &'static str, line: &str) {
     }
     if line == "?téléchargement" {
         let file = app.path().download_dir().ok().map(|dir| dir.join(DOWNLOAD));
+        let asked = std::time::SystemTime::now() - Duration::from_secs(2);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(4));
-            let there = file.is_some_and(|file| file.exists());
+            // Un fichier de ce nom d'avant l'essai n'en vient pas.
+            let there = file.and_then(|file| file.metadata().ok()?.modified().ok()).is_some_and(|at| at >= asked);
             write(key, if there { "téléchargement : ACCEPTÉ" } else { "téléchargement : refusé" });
             if there {
                 DOWNLOADED.store(true, Ordering::Relaxed);
@@ -86,11 +87,11 @@ pub fn start(app: &AppHandle) {
             }
         }
     });
-    if std::env::var_os(VARIABLE).is_some() {
+    if crate::essai::automatic() {
         let app = app.clone();
         std::thread::spawn(move || {
-            let failed = Course { app: app.clone(), done: 0, failed: 0 }.run();
-            app.exit(i32::from(failed > 0));
+            let code = Course::new(&app).run();
+            app.exit(code);
             std::thread::sleep(Duration::from_secs(15));
             tracing::error!("auto | l'app ne s'est pas fermée seule");
             std::process::exit(3);
@@ -155,6 +156,14 @@ struct Course {
     app: AppHandle,
     done: u32,
     failed: u32,
+    skipped: u32,
+    /// Le numéro de notre fenêtre : les touches ne vont qu'à elle.
+    ours: isize,
+    /// Une autre fenêtre est passée devant : plus aucune touche, même si la nôtre revient.
+    away: bool,
+    /// Les images de nos pages, à côté du journal, et combien.
+    pictures: Option<PathBuf>,
+    taken: u32,
 }
 
 /// La case du PARC dans les réglages, et le bouton qui l'ouvre.
@@ -164,6 +173,27 @@ const DEMO: &str = "[...document.querySelectorAll('button')].find((b) => b.textC
 const TAB_FOCUS: &str = "document.hasFocus()";
 
 impl Course {
+    fn new(app: &AppHandle) -> Self {
+        let pictures = app.path().app_log_dir().ok().map(|dir| dir.join("captures"));
+        // Celles du parcours précédent : on ne mélange pas deux lancements.
+        if let Some(dir) = &pictures {
+            for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                if old.path().extension().is_some_and(|kind| kind == "png") {
+                    let _ = std::fs::remove_file(old.path());
+                }
+            }
+            let _ = std::fs::create_dir_all(dir);
+        }
+        Self { app: app.clone(), done: 0, failed: 0, skipped: 0, ours: 0, away: false, pictures, taken: 0 }
+    }
+
+    /// Ce que le poste n'a pas permis de regarder : ni bon, ni en échec.
+    fn skip(&mut self, what: &str) {
+        self.done += 1;
+        self.skipped += 1;
+        tracing::warn!("auto | NON JOUÉ | {what}");
+    }
+
     fn note(&mut self, what: &str, good: bool) -> bool {
         self.done += 1;
         if good {
@@ -175,11 +205,29 @@ impl Course {
         good
     }
 
-    /// Le script de la machine de GitHub lit cette ligne et photographie l'écran.
-    fn picture(&self, name: &str) {
+    /// L'image de la page devant, dans un fichier. Le script de la machine de GitHub
+    /// lit aussi la ligne, et photographie l'écran ; ailleurs, personne ne le fait.
+    fn picture(&mut self, name: &str) {
         pause(700);
         tracing::info!("auto | capture | {name}");
+        self.taken += 1;
+        self.draw(name, front());
         pause(2500);
+    }
+
+    fn draw(&self, name: &str, tab: bool) {
+        let file = format!("{:02}-{name}.png", self.taken);
+        let Some(path) = self.pictures.as_ref().map(|dir| dir.join(&file)) else { return };
+        let (send, receive) = mpsc::channel();
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            vue::capture(&app, tab.then_some(KEY), path, move |good| {
+                let _ = send.send(good);
+            });
+        });
+        // Une session verrouillée ne dessine plus : sans réponse, on continue.
+        let good = receive.recv_timeout(Duration::from_secs(10)).unwrap_or(false);
+        tracing::info!("auto | image | {file}{}", if good { "" } else { " : absente" });
     }
 
     fn page_is(&self, seconds: u64, script: &str) -> bool {
@@ -210,12 +258,21 @@ impl Course {
         self.note(what, there)
     }
 
-    fn run(mut self) -> u32 {
+    fn run(mut self) -> i32 {
         tracing::info!("auto | début");
         self.course();
-        tracing::info!("auto | bilan | {} vérifications, {} en échec", self.done, self.failed);
+        tracing::info!(
+            "auto | bilan | {} vérifications, {} en échec, {} non jouées",
+            self.done,
+            self.failed,
+            self.skipped
+        );
         pause(1500);
-        self.failed
+        match (self.failed, self.skipped) {
+            (0, 0) => 0,
+            (0, _) => 2,
+            _ => 1,
+        }
     }
 
     fn course(&mut self) {
@@ -223,6 +280,14 @@ impl Course {
             self.note("la fenêtre existe", false);
             return;
         };
+        self.ours = poste::handle(&window);
+        let (send, receive) = mpsc::channel();
+        let here = window.clone();
+        // Sur le fil principal : le clavier dit est celui de la fenêtre.
+        let _ = self.app.run_on_main_thread(move || drop(send.send(poste::describe(&here))));
+        for line in receive.recv_timeout(Duration::from_secs(5)).unwrap_or_default() {
+            tracing::info!("auto | poste | {line}");
+        }
         let ready = self.page_is(60, &format!("!!({DEMO})"));
         if !self.note("l'accueil propose la démo", ready) {
             return;
@@ -250,6 +315,8 @@ impl Course {
         self.note("la page est à son adresse", self.tab_is(5, "location.origin === 'https://alpaga-parc.localhost'"));
         self.note("les tuiles s'affichent", self.tab_is(10, "document.querySelectorAll('button').length > 5"));
         self.picture("parc");
+        // La même fenêtre, dessous : la barre d'onglets est dans la page du chat.
+        self.draw("parc-barre", false);
         let told = until(60, || TOTALS.load(Ordering::Relaxed) > 0);
         self.note(
             "la sonde a fini, tout est refusé",
@@ -260,26 +327,29 @@ impl Course {
             self.tab_is(5, "document.querySelectorAll('button').length > 5"),
         );
 
+        self.product();
         self.above("à l'ouverture");
         let before = window.inner_size().unwrap_or_default();
         for (width, height) in [(1100, 700), (1000, 640)] {
-            let _ = window.set_size(tauri::PhysicalSize::new(width, height));
+            // En points, pas en pixels : à 150 %, ces pixels seraient sous la taille minimale.
+            let _ = window.set_size(tauri::LogicalSize::new(width, height));
             pause(700);
             self.above(&format!("fenêtre à {width} × {height}"));
         }
         let _ = window.set_size(before);
         pause(700);
         self.above("taille rendue");
-        self.fullscreen(&window, "fenêtre normale");
+        self.fullscreen(&window, "fenêtre normale", "plein-ecran-normale");
         self.above("après le plein écran");
         let _ = window.maximize();
         until(5, || window.is_maximized().unwrap_or(false));
         pause(800);
-        self.fullscreen(&window, "fenêtre agrandie");
+        self.fullscreen(&window, "fenêtre agrandie", "plein-ecran-agrandie");
         self.above("agrandie, après le plein écran");
         let _ = window.unmaximize();
         pause(800);
 
+        self.second_screen(&window);
         self.keys(&window);
 
         // La page se ferme d'elle-même : l'onglet s'en remet, et se rouvre.
@@ -289,7 +359,49 @@ impl Course {
         self.picture("fin");
     }
 
-    fn fullscreen(&mut self, window: &WebviewWindow, what: &str) {
+    /// Une fiche, puis un département, au clic, et retour au mur.
+    fn product(&mut self) {
+        tab(&self.app, "(document.querySelector('.tuile').click(), true)");
+        let sheet = self
+            .tab_is(5, "!!document.querySelector('#panneau.fiche .faits') && !document.querySelector('#voile').inert");
+        self.note("la fiche d'un produit s'ouvre", sheet);
+        self.picture("fiche");
+        tab(&self.app, "(document.querySelector('#departements button').click(), true)");
+        let list = self.tab_is(5, "document.querySelectorAll('#panneau:not(.fiche) .option').length > 0");
+        self.note("un département s'ouvre", list);
+        self.picture("departement");
+        tab(&self.app, "(document.querySelector('#accueil').click(), true)");
+        // `inert`, pas `hidden` : une fenêtre recouverte ne finit pas ses animations.
+        self.note("retour au mur", self.tab_is(5, "document.querySelector('#voile').inert"));
+    }
+
+    /// L'autre écran du poste, s'il y en a un : son échelle peut être différente.
+    fn second_screen(&mut self, window: &WebviewWindow) {
+        let home = window.current_monitor().ok().flatten().map(|monitor| *monitor.position());
+        let other = window.available_monitors().unwrap_or_default().into_iter().find(|m| Some(*m.position()) != home);
+        let (Some(other), Some((x, y, ..)), Ok(size)) = (other, place(window), window.inner_size()) else {
+            for what in ["la fenêtre y va", "la vue", "plein écran", "la page", "le retour", "retour au premier"] {
+                self.skip(&format!("second écran : {what}"));
+            }
+            return;
+        };
+        let at = *other.position();
+        let _ = window.set_position(tauri::PhysicalPosition::new(at.x + 60, at.y + 60));
+        let there =
+            until(5, || window.current_monitor().ok().flatten().is_some_and(|monitor| *monitor.position() == at));
+        let _ = window.set_size(tauri::LogicalSize::new(1000, 640));
+        pause(1000);
+        self.note("second écran : la fenêtre y va", there);
+        self.above("second écran");
+        self.fullscreen(window, "second écran", "plein-ecran-second");
+        let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        pause(1000);
+        let _ = window.set_size(size);
+        pause(700);
+        self.above("de retour du second écran");
+    }
+
+    fn fullscreen(&mut self, window: &WebviewWindow, what: &str, picture: &str) {
         let before = place(window);
         let button = "(document.querySelector('#plein').click(), true)";
         tab(&self.app, button);
@@ -307,7 +419,7 @@ impl Course {
                 tab(&self.app, "[innerWidth, innerHeight, screen.width, screen.height, devicePixelRatio]")
             );
         }
-        self.picture(&format!("plein-ecran-{}", if what.ends_with("agrandie") { "agrandie" } else { "normale" }));
+        self.picture(picture);
         tab(&self.app, button);
         let back = until(8, || !window.is_fullscreen().unwrap_or(true) && place(window) == before);
         self.note(&format!("retour ({what}) : même place exacte"), back);
@@ -334,114 +446,109 @@ impl Course {
         }
     }
 
-    fn keys(&mut self, window: &WebviewWindow) {
-        let _ = window.set_focus();
-        let _ = self.app.run_on_main_thread(|| {
-            vue::focus(KEY);
-        });
-        if !self.note("la page de l'onglet prend le focus", self.tab_is(8, TAB_FOCUS)) {
-            return;
+    /// Envoie ces touches, si notre fenêtre est devant. Sinon, rien ne part, ni
+    /// maintenant ni plus tard.
+    fn press(&mut self, keys: &[poste::Key]) -> bool {
+        if !self.away && !poste::press(self.ours, keys) {
+            self.lost();
         }
-        use touche::{CTRL, F5, F12, ONE, P, R, SHIFT, TAB, TWO, W, press};
-        press(&[CTRL, ONE]);
-        self.note("Ctrl+1 depuis l'onglet : le chat devant", until(5, || !front()));
-        self.note("le chat a le focus", self.page_is(5, TAB_FOCUS));
-        self.note(
-            "l'onglet recouvert est masqué, sans focus",
-            self.tab_is(5, "document.hidden && !document.hasFocus()"),
-        );
-        self.picture("chat");
-        press(&[CTRL, TWO]);
-        self.note("Ctrl+2 depuis le chat : l'onglet devant", until(5, front) && self.tab_is(5, TAB_FOCUS));
-        press(&[CTRL, TAB]);
-        self.note("Ctrl+Tab depuis l'onglet", until(5, || !front()) && self.page_is(5, TAB_FOCUS));
-        press(&[CTRL, SHIFT, TAB]);
-        self.note("Ctrl+Maj+Tab depuis le chat", until(5, front) && self.tab_is(5, TAB_FOCUS));
+        !self.away
+    }
+
+    fn lost(&mut self) {
+        if !self.away {
+            self.away = true;
+            tracing::warn!("auto | poste | une autre fenêtre est devant : plus aucune touche jusqu'à la fin");
+        }
+    }
+
+    /// Une vérification qui n'a de sens que devant : elle regarde le focus. Si une autre
+    /// fenêtre l'a pris entre-temps, elle ne dit rien de l'app.
+    fn ahead(&mut self, what: &str, look: impl FnOnce(&Self) -> bool) {
+        if self.away {
+            return self.skip(what);
+        }
+        let good = look(self);
+        if !good && !poste::ahead(self.ours) {
+            self.lost();
+            return self.skip(what);
+        }
+        self.note(what, good);
+    }
+
+    fn keys(&mut self, window: &WebviewWindow) {
+        use poste::touche::{CTRL, F5, F12, ONE, P, R, SHIFT, TAB, TWO, W};
+        // Une seule demande. Si Windows refuse, quelqu'un se sert du poste.
+        if !poste::ahead(self.ours) {
+            poste::ask(self.ours);
+        }
+        if !until(3, || poste::ahead(self.ours)) {
+            self.lost();
+        }
+        if !self.away {
+            let _ = self.app.run_on_main_thread(|| {
+                vue::focus(KEY);
+            });
+        }
+        self.ahead("la page de l'onglet prend le focus", |c| c.tab_is(8, TAB_FOCUS));
+        self.press(&[CTRL, ONE]);
+        self.ahead("Ctrl+1 depuis l'onglet : le chat devant", |_| until(5, || !front()));
+        self.ahead("le chat a le focus", |c| c.page_is(5, TAB_FOCUS));
+        self.ahead("l'onglet recouvert est masqué, sans focus", |c| {
+            c.tab_is(5, "document.hidden && !document.hasFocus()")
+        });
+        if !self.away {
+            self.picture("chat");
+        }
+        self.press(&[CTRL, TWO]);
+        self.ahead("Ctrl+2 depuis le chat : l'onglet devant", |c| until(5, front) && c.tab_is(5, TAB_FOCUS));
+        self.press(&[CTRL, TAB]);
+        self.ahead("Ctrl+Tab depuis l'onglet", |c| until(5, || !front()) && c.page_is(5, TAB_FOCUS));
+        self.press(&[CTRL, SHIFT, TAB]);
+        self.ahead("Ctrl+Maj+Tab depuis le chat", |c| until(5, front) && c.tab_is(5, TAB_FOCUS));
 
         // Tab : hors de la page vers la barre, puis retour.
         tab(&self.app, "(document.activeElement && document.activeElement.blur(), true)");
-        press(&[SHIFT, TAB]);
-        let bar = self.page_is(5, "document.hasFocus() && !!document.activeElement.closest('.coque')");
-        self.note("Maj+Tab : de la page à la barre", bar && front());
-        press(&[TAB]);
-        self.note("Tab : de la barre à la page", self.tab_is(5, TAB_FOCUS));
+        self.press(&[SHIFT, TAB]);
+        self.ahead("Maj+Tab : de la page à la barre", |c| {
+            c.page_is(5, "document.hasFocus() && !!document.activeElement.closest('.coque')") && front()
+        });
+        self.press(&[TAB]);
+        self.ahead("Tab : de la barre à la page", |c| c.tab_is(5, TAB_FOCUS));
 
         // Les touches du navigateur ne font rien.
         tab(&self.app, "(window.__temoin = 1)");
         for keys in [&[F5][..], &[CTRL, R], &[CTRL, P], &[F12]] {
-            press(keys);
+            self.press(keys);
             pause(700);
         }
-        self.note(
-            "F5, Ctrl+R, Ctrl+P, F12 : sans effet",
-            self.tab_is(5, "window.__temoin === 1 && document.hasFocus()"),
-        );
-        self.picture("touches");
-
-        // Réduire puis revenir : le focus revient à l'onglet.
-        let _ = window.minimize();
-        pause(1000);
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        self.note("de retour dans la fenêtre, l'onglet retrouve le focus", self.tab_is(6, TAB_FOCUS));
-
-        press(&[CTRL, W]);
-        self.note("Ctrl+W : l'onglet se ferme", until(6, || !SHELL.is_loaded(KEY)));
-        self.note("le chat reste, avec le focus", window.is_visible().unwrap_or(false) && self.page_is(5, TAB_FOCUS));
-        self.open_tab("l'onglet se rouvre par les réglages");
-    }
-}
-
-/// Les touches, telles que le clavier les donne à Windows.
-#[cfg(windows)]
-mod touche {
-    use windows::Win32::UI::Input::KeyboardAndMouse::*;
-
-    pub const CTRL: VIRTUAL_KEY = VK_CONTROL;
-    pub const SHIFT: VIRTUAL_KEY = VK_SHIFT;
-    pub const TAB: VIRTUAL_KEY = VK_TAB;
-    pub const ONE: VIRTUAL_KEY = VK_1;
-    pub const TWO: VIRTUAL_KEY = VK_2;
-    pub const W: VIRTUAL_KEY = VK_W;
-    pub const R: VIRTUAL_KEY = VK_R;
-    pub const P: VIRTUAL_KEY = VK_P;
-    pub const F5: VIRTUAL_KEY = VK_F5;
-    pub const F12: VIRTUAL_KEY = VK_F12;
-
-    /// Enfonce ces touches dans l'ordre, puis les relâche à l'envers. Avec leur place
-    /// sur le clavier, comme un vrai : sans elle, la page reçoit un `code` vide.
-    pub fn press(keys: &[VIRTUAL_KEY]) {
-        let one = |key: &VIRTUAL_KEY, flags| {
-            // SAFETY : une lecture de la disposition du clavier.
-            let place = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_VSC) } as u16;
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *key, wScan: place, dwFlags: flags, ..Default::default() } },
-            }
-        };
-        let mut inputs: Vec<INPUT> = keys.iter().map(|key| one(key, KEYBD_EVENT_FLAGS(0))).collect();
-        inputs.extend(keys.iter().rev().map(|key| one(key, KEYEVENTF_KEYUP)));
-        // SAFETY : une liste bien formée, copiée par Windows.
-        let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-        if sent as usize != inputs.len() {
-            tracing::error!("auto | touches non envoyées");
+        self.ahead("F5, Ctrl+R, Ctrl+P, F12 : sans effet", |c| {
+            c.tab_is(5, "window.__temoin === 1 && document.hasFocus()")
+        });
+        if !self.away {
+            self.picture("touches");
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-    }
-}
 
-/// Ailleurs, le mode automatique n'a pas de clavier : seule sa compilation y sert.
-#[cfg(not(windows))]
-mod touche {
-    pub const CTRL: u16 = 0;
-    pub const SHIFT: u16 = 1;
-    pub const TAB: u16 = 2;
-    pub const ONE: u16 = 3;
-    pub const TWO: u16 = 4;
-    pub const W: u16 = 5;
-    pub const R: u16 = 6;
-    pub const P: u16 = 7;
-    pub const F5: u16 = 8;
-    pub const F12: u16 = 9;
-    pub fn press(_keys: &[u16]) {}
+        // Réduire puis revenir : le focus revient à l'onglet. La fenêtre réduite laisse la
+        // place à celle d'après : on ne le fait que si la nôtre était devant.
+        if !self.away && poste::ahead(self.ours) {
+            let _ = window.minimize();
+            pause(1000);
+            let _ = window.unminimize();
+            pause(500);
+            poste::ask(self.ours);
+        }
+        self.ahead("de retour dans la fenêtre, l'onglet retrouve le focus", |c| c.tab_is(6, TAB_FOCUS));
+
+        self.press(&[CTRL, W]);
+        self.ahead("Ctrl+W : l'onglet se ferme", |_| until(6, || !SHELL.is_loaded(KEY)));
+        self.ahead("le chat reste, avec le focus", |c| window.is_visible().unwrap_or(false) && c.page_is(5, TAB_FOCUS));
+        // Refermé par la touche ou non, la suite a besoin de l'onglet.
+        let what = "l'onglet se rouvre par les réglages";
+        if SHELL.is_loaded(KEY) {
+            self.skip(what);
+        } else {
+            self.open_tab(what);
+        }
+    }
 }

@@ -247,6 +247,10 @@ fn served(read: Result<Option<Park>, String>) -> Served {
 /// Les produits de ce poste. S'il lit Grist : les derniers lus, avec leur date ;
 /// à défaut, ceux du fichier. `failed` : pourquoi la lecture vient d'échouer.
 fn current(dir: &Path, failed: Option<String>) -> Served {
+    // Le parcours automatique enregistre des images : jamais les produits du poste.
+    if crate::essai::automatic() {
+        return Served { demonstration: Some("parcours automatique".into()), ..served(Ok(None)) };
+    }
     let settings = grist::Settings::read(dir);
     let kept = settings.as_ref().ok().and_then(|settings| grist::kept(dir, settings.as_ref()?));
     let erreur = match &settings {

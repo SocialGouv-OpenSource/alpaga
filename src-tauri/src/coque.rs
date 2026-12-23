@@ -43,6 +43,8 @@ pub mod epingles;
 mod essais;
 pub mod fichiers;
 pub mod menus;
+#[cfg(feature = "essai-onglets")]
+mod poste;
 pub mod registre;
 pub mod reglage;
 pub mod regles;

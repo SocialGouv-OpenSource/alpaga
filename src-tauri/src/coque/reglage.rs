@@ -110,7 +110,8 @@ pub fn current(app: &AppHandle) -> Settings {
         .lock()
         .unwrap()
         .get_or_insert_with(|| {
-            let read = path(app).and_then(|path| std::fs::read(path).ok());
+            let kept = path(app).filter(|_| !crate::essai::automatic());
+            let read = kept.and_then(|path| std::fs::read(path).ok());
             let mut settings = read.map(|bytes| Settings::read(&bytes)).unwrap_or_default();
             // La version d'essai montre tout, éteint : personne n'a de fichier à éditer.
             if cfg!(feature = "essai-onglets") {
@@ -127,6 +128,10 @@ pub fn current(app: &AppHandle) -> Settings {
 pub fn set(app: &AppHandle, key: &str, on: bool) -> Result<(), String> {
     let mut settings = current(app);
     settings.set(key, on);
+    if crate::essai::automatic() {
+        *LOADED.lock().unwrap() = Some(settings);
+        return Ok(());
+    }
     let path = path(app).ok_or("dossier de configuration introuvable")?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

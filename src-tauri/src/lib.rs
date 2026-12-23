@@ -732,7 +732,11 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(desktop)]
     if !autostart::at_login() {
         _window.show()?;
-        let _ = _window.set_focus();
+        // Le parcours automatique ne force pas le passage devant : quand Windows le
+        // refuse, `set_focus` simule la touche Alt, qui part dans la fenêtre devant.
+        if !essai::automatic() {
+            let _ = _window.set_focus();
+        }
     }
     Ok(())
 }

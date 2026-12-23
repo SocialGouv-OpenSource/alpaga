@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 90
+    timeout-minutes: 100
     env:
       AWS_LC_SYS_PREBUILT_NASM: "1"
       CARGO_PROFILE_RELEASE_LTO: thin

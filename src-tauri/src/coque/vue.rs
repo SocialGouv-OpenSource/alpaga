@@ -291,10 +291,18 @@ mod native {
 pub use native::{build, destroy, destroy_all, eval, focus, had_focus, mute, place, set_accessible};
 
 #[cfg(all(windows, feature = "essai-onglets"))]
-pub use native::seen;
+pub use native::{capture, seen};
 #[cfg(all(not(windows), feature = "essai-onglets"))]
 pub fn seen(_key: &str) -> Result<(), String> {
     Ok(())
+}
+#[cfg(all(not(windows), feature = "essai-onglets"))]
+pub fn capture(
+    _app: &tauri::AppHandle,
+    _key: Option<&str>,
+    _file: std::path::PathBuf,
+    _done: impl FnOnce(bool) + Send + 'static,
+) {
 }
 
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?

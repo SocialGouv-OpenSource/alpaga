@@ -56,7 +56,7 @@ fn browser_args() -> String {
 /// filtre. Cette option n'accorde rien : la demande passe comme une vraie.
 #[cfg(feature = "essai-onglets")]
 fn browser_args() -> String {
-    let fake = if crate::coque::automatique::running() { " --use-fake-device-for-media-stream" } else { "" };
+    let fake = if crate::essai::automatic() { " --use-fake-device-for-media-stream" } else { "" };
     format!("{BROWSER_ARGS}{fake}")
 }
 
@@ -338,12 +338,17 @@ pub fn mute(key: &str) {
 /// Version d'essai : la vue est-elle au-dessus du chat, en son centre et près de
 /// ses coins, et va-t-elle jusqu'au coin de la fenêtre ? Les coins sont ceux de sa
 /// part visible : la barre des tâches passe devant toute fenêtre. L'erreur mesure.
+/// Là où une autre app est devant la nôtre, c'est l'ordre dans notre fenêtre qui
+/// répond : la question reste la même, et la réponse ne dépend pas du poste.
 #[cfg(feature = "essai-onglets")]
 pub fn seen(key: &str) -> Result<(), String> {
     use windows::Win32::{
         Foundation::{POINT, RECT},
+        Graphics::Gdi::ScreenToClient,
         Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
-        UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, IsChild, WindowFromPoint},
+        UI::WindowsAndMessaging::{
+            CWP_SKIPINVISIBLE, ChildWindowFromPointEx, GetClientRect, GetWindowRect, IsChild, WindowFromPoint,
+        },
     };
     with(key, |view| {
         let hwnd = view.hwnd();
@@ -365,7 +370,12 @@ pub fn seen(key: &str) -> Result<(), String> {
             let covered: Vec<_> = points
                 .into_iter()
                 .filter(|&(x, y)| {
-                    let there = WindowFromPoint(POINT { x, y });
+                    let mut there = WindowFromPoint(POINT { x, y });
+                    if GetAncestor(there, GA_ROOT) != root {
+                        let mut inside = POINT { x, y };
+                        let _ = ScreenToClient(root, &mut inside);
+                        there = ChildWindowFromPointEx(root, inside, CWP_SKIPINVISIBLE);
+                    }
                     there != hwnd && !IsChild(hwnd, there).as_bool()
                 })
                 .collect();
@@ -377,6 +387,48 @@ pub fn seen(key: &str) -> Result<(), String> {
         }
     })
     .unwrap_or_else(|| Err("aucune vue".into()))
+}
+
+/// Version d'essai : l'image d'une page, rendue par WebView2 lui-même. Elle ne montre
+/// que cette page : ni le bureau, ni une autre fenêtre. `key` : l'onglet, ou rien pour
+/// la page du chat. Sur le fil principal ; `done` dit si le fichier est écrit.
+#[cfg(feature = "essai-onglets")]
+pub fn capture(app: &AppHandle, key: Option<&str>, file: PathBuf, done: impl FnOnce(bool) + Send + 'static) {
+    let Some(key) = key else {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.with_webview(move |view| {
+                // SAFETY : sur le fil principal, celui de la page du chat.
+                if let Ok(web) = unsafe { view.controller().CoreWebView2() } {
+                    draw(&web, &file, done);
+                }
+            });
+        }
+        return;
+    };
+    with(key, |view| draw(&view.webview(), &file, done));
+}
+
+#[cfg(feature = "essai-onglets")]
+fn draw(web: &ICoreWebView2, file: &std::path::Path, done: impl FnOnce(bool) + 'static) {
+    use webview2_com::CapturePreviewCompletedHandler;
+    use windows::{Win32::UI::Shell::SHCreateStreamOnFileEx, core::HSTRING};
+    /// Écrire dans un fichier neuf (`STGM_CREATE | STGM_READWRITE`), sans attribut à part.
+    const NEW: (u32, u32) = (0x1002, 0x80);
+    // SAFETY : sur le fil principal ; le flux vit jusqu'à la réponse, qui le ferme.
+    let asked = unsafe {
+        SHCreateStreamOnFileEx(&HSTRING::from(file), NEW.0, NEW.1, true, None).and_then(|stream| {
+            let kept = stream.clone();
+            let told = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                drop(kept);
+                done(result.is_ok());
+                Ok(())
+            }));
+            web.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &told)
+        })
+    };
+    if let Err(error) = asked {
+        tracing::warn!("auto | image de la page impossible : {error}");
+    }
 }
 
 pub fn destroy(key: &str) {

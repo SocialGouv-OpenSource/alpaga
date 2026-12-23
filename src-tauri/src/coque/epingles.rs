@@ -56,7 +56,8 @@ impl Pins {
 static LOADED: Mutex<Option<Pins>> = Mutex::new(None);
 
 fn path(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_config_dir().ok().map(|dir| dir.join(FILE))
+    let dir = app.path().app_config_dir().ok().filter(|_| !crate::essai::automatic());
+    dir.map(|dir| dir.join(FILE))
 }
 
 pub fn current(app: &AppHandle) -> Pins {

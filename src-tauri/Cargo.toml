@@ -101,6 +101,10 @@ windows = { version = "0.62", features = [
     "UI_Notifications",
     # La vue d'un onglet et son plein écran : les touches, la fenêtre devant, la veille.
     "Win32_Graphics_Gdi",
+    # Version d'essai : ce que le poste est, et l'image d'une page dans un fichier.
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
     "Win32_System_Power",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
