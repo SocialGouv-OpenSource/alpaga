@@ -823,8 +823,9 @@ fn desactiver_dmabuf_webkit() {
 }
 
 /// Les fils du moteur sur le bureau, avec une pile de 8 Mio au lieu de 2 : une
-/// marge pour les bibliothèques. Le système n'attribue que la mémoire utilisée. Pas au téléphone, où l'adressage et le
-/// cycle de vie de l'app diffèrent. À appeler avant tout usage du moteur.
+/// marge pour les bibliothèques. Le système n'attribue que la mémoire utilisée.
+/// Pas au téléphone, où l'adressage et le cycle de vie de l'app diffèrent. À
+/// appeler avant tout usage du moteur.
 #[cfg(desktop)]
 fn engine_threads() {
     match tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build() {
