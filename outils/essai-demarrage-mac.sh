@@ -86,6 +86,10 @@ essayer() { # essayer <forme> <Alpaga.app copiée>
   else
     echo "Ce binaire n'a pas le mode d'essai (#836) : fenêtre seulement."
   fi
+  # L'écran de secours (#1186), une fois : les deux formes portent la même app.
+  if [ "$forme" = dmg ]; then
+    "$(dirname "$0")/essai-ouvertures.sh" mac "$binaire" "$SORTIE" || return 1
+  fi
   echo "OK ($forme)"
 }
 

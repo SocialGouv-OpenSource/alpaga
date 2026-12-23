@@ -272,4 +272,10 @@ kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée pendant la saisie"
 [[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ] ||
   echec "le texte saisi n'apparaît pas dans la zone de saisie (pixels changés : ${pixels:-inconnu})"
 echo "Saisie affichée : $pixels pixels changés"
+
+echo "7. L'écran de secours (#1186)"
+kill "$APP" 2>/dev/null
+[ -z "$APP_PID" ] || kill "$APP_PID" 2>/dev/null
+wait "$APP" 2>/dev/null || true
+"$(dirname "$0")/essai-ouvertures.sh" linux "$LANCEUR" "$SORTIE" || exit 1
 echo "OK"
