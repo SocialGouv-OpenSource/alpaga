@@ -385,6 +385,12 @@ fn report(line: &str) {
     let _ = out.flush();
 }
 
+/// Nombre de salons des deux mesures : 500, ou `ALPAGA_SALONS` pour comparer
+/// plusieurs tailles (`docs/mesures.md`).
+fn salons() -> usize {
+    std::env::var("ALPAGA_SALONS").ok().and_then(|n| n.parse().ok()).unwrap_or(500)
+}
+
 /// Mesure (#703, #702) : la liste d'un compte de 500 salons, calculée en
 /// entier comme avant #702 à chaque message reçu, puis comme maintenant :
 /// rien de changé, puis un seul salon changé. Le calcul partiel doit rendre
@@ -394,14 +400,13 @@ fn report(line: &str) {
 async fn liste_de_500_salons_mesuree() {
     use super::room_rows::{Dirty, RowCache};
 
-    #[allow(non_snake_case)]
-    let SALONS: usize = std::env::var("ALPAGA_SALONS").ok().and_then(|n| n.parse().ok()).unwrap_or(500);
+    let salons = salons();
     let server = MatrixMockServer::new().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
     let mut join = serde_json::Map::new();
-    for i in 0..SALONS {
+    for i in 0..salons {
         let id = format!("!salon-{i}:localhost");
         let events = vec![
             state(
@@ -425,7 +430,7 @@ async fn liste_de_500_salons_mesuree() {
     // cours de journée, trouvent les salons déjà chargés.
     let mut rows = RowCache::default();
     let (full, first) = bench.service.time_rooms_build(&mut rows, &Dirty::all()).await;
-    assert_eq!(full.channels.len(), SALONS);
+    assert_eq!(full.channels.len(), salons);
     let mut entire = Vec::new();
     for _ in 0..3 {
         entire.push(bench.service.time_rooms_build(&mut RowCache::default(), &Dirty::all()).await.1);
@@ -451,14 +456,14 @@ async fn liste_de_500_salons_mesuree() {
     assert!(channel(&json(&partial), "!salon-7:localhost").is_some_and(|c| c["name"] == "salon sept"));
 
     report(&format!(
-        "#702 : liste de {SALONS} salons : premier calcul {} ms ; calcul entier (avant #702) {} ms ; \
+        "#702 : liste de {salons} salons : premier calcul {} ms ; calcul entier (avant #702) {} ms ; \
          rien de changé {} ms ; un salon changé {} ms",
         first.as_millis(),
         entire.as_millis(),
         unchanged.as_millis(),
         one.as_millis()
     ));
-    assert!(entire < Duration::from_secs(5), "liste de {SALONS} salons recalculée en {entire:?}");
+    assert!(entire < Duration::from_secs(5), "liste de {salons} salons recalculée en {entire:?}");
     assert!(one <= entire, "un salon changé ({one:?}) plus long qu'un calcul entier ({entire:?})");
 }
 
@@ -512,15 +517,14 @@ async fn server_quiet(server: &MatrixMockServer) {
 async fn relance_avec_500_salons_mesuree() {
     use std::collections::BTreeMap;
 
-    #[allow(non_snake_case)]
-    let SALONS: usize = std::env::var("ALPAGA_SALONS").ok().and_then(|n| n.parse().ok()).unwrap_or(500);
+    let salons = salons();
     const FENETRE: Duration = Duration::from_secs(3);
     let server = MatrixMockServer::new().await;
     let mut bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
     let mut join = serde_json::Map::new();
-    for i in 0..SALONS {
+    for i in 0..salons {
         let events = vec![
             state(
                 "m.room.create",
@@ -555,7 +559,7 @@ async fn relance_avec_500_salons_mesuree() {
             let rooms = bench.emitted("rooms");
             let sizes: Vec<usize> =
                 rooms[listed_before..].iter().map(|update| update["channels"].as_array().map_or(0, Vec::len)).collect();
-            if sizes.contains(&SALONS) { Ok(()) } else { Err(format!("listes reçues : {sizes:?}")) }
+            if sizes.contains(&salons) { Ok(()) } else { Err(format!("listes reçues : {sizes:?}")) }
         })
         .await;
     let listed = start.elapsed();
@@ -573,14 +577,14 @@ async fn relance_avec_500_salons_mesuree() {
     let detail: Vec<String> = asked.iter().take(8).map(|(what, n)| format!("{n} × {what}")).collect();
 
     report(&format!(
-        "#703 : relance avec {SALONS} salons en base : session rouverte en {} ms, {tasks} tâches de fond ; \
+        "#703 : relance avec {salons} salons en base : session rouverte en {} ms, {tasks} tâches de fond ; \
          liste envoyée à l'interface à {} ms ; {total} requêtes au serveur dans les {} premières secondes : {}",
         reopened.as_millis(),
         listed.as_millis(),
         FENETRE.as_secs(),
         detail.join(", ")
     ));
-    assert!(listed < Duration::from_secs(30), "liste de {SALONS} salons envoyée en {listed:?} après la relance");
+    assert!(listed < Duration::from_secs(30), "liste de {salons} salons envoyée en {listed:?} après la relance");
 }
 
 #[test]
