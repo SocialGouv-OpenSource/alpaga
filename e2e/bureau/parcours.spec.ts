@@ -181,7 +181,7 @@ test("thèmes clair et sombre, gardés d'un lancement à l'autre", async ({ page
 
   // « Système » suit le réglage du système, même quand il change.
   const fenetre = await apparence();
-  await fenetre.getByRole("radio", { name: /Système/ }).check();
+  await fenetre.getByRole("radiogroup", { name: "Thème" }).getByRole("radio", { name: "Système" }).check();
   await expect(html).toHaveAttribute("data-theme", "light");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(html).toHaveAttribute("data-theme", "dark");
