@@ -232,6 +232,8 @@ mod desktop {
         // Sous Windows, l'installateur arrête l'app sans sortie normale (#777).
         crate::window_state::save(app);
         let archive = download(app, &update).await?;
+        // Même raison : cet arrêt n'est pas une ouverture mal finie (#1186).
+        app.state::<crate::launches::Launches>().settle();
         // `install` vérifie de nouveau la signature avant de toucher à l'app.
         update.install(archive).context("installation de la mise à jour")?;
         tracing::info!("version {} installée, redémarrage", update.version);

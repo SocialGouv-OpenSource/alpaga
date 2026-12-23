@@ -7,6 +7,7 @@ import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
 import { panelTitle, RightPanel } from "../components/RightPanel";
+import { RescueScreen } from "../components/Rescue";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
 import { plural } from "../lib/format";
@@ -542,6 +543,8 @@ function SessionScreen({ session }: { session: Exclude<SessionState, { kind: "re
       return <WaitingBrowser homeserver={session.homeserver} />;
     case "syncing":
       return <SplashScreen text="Synchronisation de vos salons…" />;
+    case "rescue":
+      return <RescueScreen />;
     case "needsRecovery":
       return <RecoveryScreen error={session.error} />;
   }

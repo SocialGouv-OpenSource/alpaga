@@ -97,7 +97,7 @@ import {
   useStore,
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
-import { isTauri, openExternal } from "../lib/links";
+import { isTauri, openExternal, SITE } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -2810,7 +2810,6 @@ function GoToDateDialog() {
 
 // ---------------------------------------------------------------- à propos
 
-const SITE = "https://socialgouv-opensource.github.io/alpaga-website/";
 const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
