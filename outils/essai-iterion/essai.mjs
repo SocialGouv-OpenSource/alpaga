@@ -390,15 +390,20 @@ noter("disqueAilleurs", ailleurs());
 // 9. Le réseau vu du système : ce que le mandataire n'aurait pas vu. Mac : tout est refusé hors
 // de la machine ; Linux : le mandataire reste, et la trace montre ce qui l'évite.
 if (MAC) {
+  // Tout programme qui cherche à sortir de la machine est tué, résolution de nom comprise. S'il
+  // finit, il n'a rien tenté hors du mandataire. Deux témoins : sans mandataire, le catalogue de
+  // modèles doit le faire tuer ; catalogue éteint et sans mandataire, il doit survivre.
   const profil = path.join(RACINE, "reseau.sb");
-  fs.writeFileSync(profil, '(version 1)\n(allow default)\n(deny network-outbound)\n(allow network-outbound (remote ip "localhost:*"))\n');
-  const debut = new Date();
-  const r = await lancer(["/usr/bin/sandbox-exec", "-f", profil, binaire, ...commandeRun(envois[2], dossier("magasin-reseau"))], { env: environnement(dossier("maison-reseau"), { mandate: false, plus: choisi }), cwd: travail });
-  await pause(3000);
-  const depuis = `${debut.getFullYear()}-${String(debut.getMonth() + 1).padStart(2, "0")}-${String(debut.getDate()).padStart(2, "0")} ${debut.toTimeString().slice(0, 8)}`;
-  const journal = spawnSync("sudo", ["-n", "log", "show", "--start", depuis, "--style", "compact", "--predicate", 'eventMessage CONTAINS "deny" AND eventMessage CONTAINS "iterion"'], { encoding: "utf8", timeout: 90_000, maxBuffer: 1 << 26 });
-  const refus = (journal.stdout ?? "").split("\n").map((l) => /deny\(\d+\) (\S+) ?(.*)$/.exec(l)).filter(Boolean).map((m) => `${m[1]} ${m[2]}`.slice(0, 140));
-  noter("reseauVuDuSysteme", { code: r.code, dit: r.code === 0 ? undefined : extrait(r), refus: Object.fromEntries([...new Set(refus)].slice(0, 25).map((x) => [x, refus.filter((y) => y === x).length])) });
+  fs.writeFileSync(profil, '(version 1)\n(allow default)\n(deny network-outbound (with send-signal SIGKILL))\n(allow network-outbound (remote ip "localhost:*"))\n');
+  const sous = async (titre, options) => {
+    const r = await lancer(["/usr/bin/sandbox-exec", "-f", profil, binaire, ...commandeRun(envois[2], dossier(`magasin-reseau-${titre}`))], { env: environnement(dossier(`maison-reseau-${titre}`), options), cwd: travail });
+    return { code: r.code, signal: r.signal, ms: Math.round(r.ms), dit: r.code === 0 || r.signal ? undefined : extrait(r) };
+  };
+  noter("reseauVuDuSysteme", {
+    avecMandataire: await sous("mandataire", { plus: choisi }),
+    temoinSansMandataire: await sous("libre", { mandate: false, plus: choisi }),
+    catalogueEteintSansMandataire: await sous("eteint", { mandate: false, plus: { ...choisi, ITERION_MODEL_SPECS: "off" } }),
+  });
 } else if (!spawnSync("strace", ["-V"]).error) {
   const trace = path.join(RACINE, "trace.txt");
   const r = await lancer(["strace", "-f", "-qq", "-s", "120", "-e", "trace=connect,sendto,sendmmsg,execve", "-o", trace, binaire, ...commandeRun(envois[2], dossier("magasin-reseau"))], { env: environnement(dossier("maison-reseau"), { plus: choisi }), cwd: travail });
