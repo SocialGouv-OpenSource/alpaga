@@ -5,7 +5,7 @@
 use std::{
     io::Write,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use matrix_sdk::test_utils::{
@@ -25,7 +25,7 @@ const LOGIN: &str = "/_matrix/client/v3/login";
 
 /// Tout ce que l'app et le SDK écrivent au journal, au niveau le plus bavard.
 #[derive(Clone, Default)]
-struct Journal(Arc<Mutex<Vec<u8>>>);
+pub(super) struct Journal(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Journal {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -41,7 +41,19 @@ impl Write for Journal {
 impl Journal {
     /// À garder tant que l'essai écoute. Il n'entend que son propre fil, où
     /// toute la connexion a lieu : ces essais n'en ont qu'un.
+    ///
+    /// Un second abonné, inscrit pour de bon, l'accompagne (#1227) : avec un seul,
+    /// `tracing` tait pour tous une ligne qu'un autre essai, sur un autre fil,
+    /// rencontre le premier.
     fn listen(&self) -> tracing::subscriber::DefaultGuard {
+        static SECOND: LazyLock<tracing::Dispatch> =
+            LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+        LazyLock::force(&SECOND);
+        self.listen_alone()
+    }
+
+    /// Le seul abonné, comme celui de l'app.
+    pub(super) fn listen_alone(&self) -> tracing::subscriber::DefaultGuard {
         let journal = self.clone();
         let subscriber = tracing_subscriber::fmt()
             .with_max_level(tracing::Level::TRACE)
@@ -51,7 +63,7 @@ impl Journal {
         tracing::subscriber::set_default(subscriber)
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
     }
 }
