@@ -436,11 +436,9 @@ async fn reel_rejoindre_un_canal_de_l_equipe() {
     let equipe = bob.create_room(demande).await.expect("équipe de bob");
     let (equipe, ouvert) = (equipe.room_id().to_string(), enfants[0].room_id().to_string());
 
-    // Entrer dans l'équipe : une invitation, ou l'équipe elle-même, selon ce que la liste montre.
-    tui.attendre("invitation à l'équipe", |a| canal(a, &equipe).is_some_and(|c| c.invited)).await;
-    tui.aller_sur(AUTRES, &equipe);
-    tui.touche(KeyCode::Enter);
-    tui.touche(KeyCode::Char('o'));
+    // Alpaga ne montre pas l'invitation à une équipe, ni ici ni sur le bureau :
+    // alice y entre comme depuis un autre client.
+    tui.service.join(equipe.clone(), Vec::new()).await.expect("alice entre dans l'équipe");
     tui.attendre("équipe dans la liste", |a| a.salons.teams.iter().any(|e| e.id == equipe)).await;
 
     tui.appli.zone = Zone::Liste;
