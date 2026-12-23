@@ -1,17 +1,22 @@
 //! `alpaga-tui` : Alpaga dans le terminal (#635).
 
-use std::{fs::OpenOptions, io, path::Path, sync::Arc, sync::Mutex};
+use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex, time::Duration};
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
-    etat::{Appli, executer},
+    etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote},
     liens, vue,
 };
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyEventKind},
+    event::{
+        DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event, EventStream,
+        KeyEventKind,
+    },
     execute,
+    style::Print,
+    terminal::SetTitle,
 };
 use futures_util::StreamExt;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -63,6 +68,7 @@ async fn ouvrir() -> Result<()> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fichiers_ouverts.log();
     let dossier = hote.dossier().to_owned();
+    let donnees = dossier.clone();
     let retour = hote.emetteur();
     let mut retours = hote.retours();
     let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
@@ -88,10 +94,11 @@ async fn ouvrir() -> Result<()> {
     }
 
     let mut terminal = ratatui::init();
-    // Un lien collé arrive d'un bloc, et non touche par touche.
-    let _ = execute!(io::stdout(), EnableBracketedPaste);
-    let resultat = boucle(&mut terminal, &service, &retour, &mut evenements).await;
-    let _ = execute!(io::stdout(), DisableBracketedPaste);
+    // Un lien collé arrive d'un bloc, et non touche par touche. Le titre de la
+    // fenêtre est mis de côté (`CSI 22 t`), puis rendu (`CSI 23 t`).
+    let _ = execute!(io::stdout(), EnableBracketedPaste, EnableFocusChange, Print("\x1b[22;0t"));
+    let resultat = boucle(&mut terminal, &service, &retour, &mut evenements, donnees).await;
+    let _ = execute!(io::stdout(), Print("\x1b[23;0t"), DisableFocusChange, DisableBracketedPaste);
     ratatui::restore();
     resultat
 }
@@ -101,16 +108,36 @@ async fn boucle(
     service: &Arc<MatrixService>,
     retour: &UnboundedSender<Evenement>,
     evenements: &mut UnboundedReceiver<Evenement>,
+    donnees: PathBuf,
 ) -> Result<()> {
     let mut appli = Appli::new();
+    appli.silence = hote::silence(&donnees);
+    let mut silence = appli.silence;
+    let mut titre = String::new();
     let mut touches = EventStream::new();
     while !appli.quitter {
         terminal.draw(|frame| vue::dessiner(frame, &appli))?;
+        // L'alerte à une mention (#949) : la cloche, et le titre de la fenêtre.
+        if appli.sonner() {
+            let _ = execute!(io::stdout(), Print('\x07'));
+        }
+        if titre != appli.titre() {
+            titre = appli.titre();
+            let _ = execute!(io::stdout(), SetTitle(&titre));
+        }
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
                 Event::Key(cle) if cle.kind == KeyEventKind::Press => appli.touche(cle),
                 Event::Paste(texte) => appli.coller(&texte),
+                Event::FocusGained => {
+                    appli.au_premier_plan = true;
+                    None
+                }
+                Event::FocusLost => {
+                    appli.au_premier_plan = false;
+                    None
+                }
                 _ => None,
             },
             else => break,
@@ -118,6 +145,14 @@ async fn boucle(
         if let Some(action) = action {
             executer(service, retour, action);
         }
+        if silence != appli.silence {
+            silence = appli.silence;
+            hote::garder_le_silence(&donnees, silence);
+        }
+    }
+    // Le brouillon affiché survit à la fermeture (#940).
+    if let Some(brouillon) = appli.brouillon_en_cours() {
+        let _ = tokio::time::timeout(Duration::from_secs(2), garder_brouillon(service.clone(), brouillon)).await;
     }
     Ok(())
 }

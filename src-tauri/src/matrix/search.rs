@@ -291,8 +291,40 @@ mod desktop {
             }
             return SearchIndexStoreKind::InMemory;
         }
+        reindex_once(&dir);
         let key = hex(&Sha256::digest(format!("alpaga-recherche:{passphrase}").as_bytes()));
         SearchIndexStoreKind::EncryptedDirectory(dir, key)
+    }
+
+    /// Le marqueur du SDK : les messages gardés sur l'appareil sont dans l'index.
+    /// Sans lui, la prochaine remontée les y remet.
+    pub const REINDEXED: &str = "reindexed-v1";
+    /// Notre marqueur : l'index a été complété après la panne de #1068.
+    pub const REPAIRED: &str = "alpaga-complete-1068";
+
+    /// Fait réindexer, une fois, les messages gardés sur l'appareil (#1068).
+    ///
+    /// Jusqu'à la 0.4.14, l'app pouvait manquer de fichiers ouverts (#858). Le
+    /// SDK prenait alors l'index d'un salon pour un index abîmé et le recréait
+    /// vide, sans retirer son marqueur : les messages déjà reçus n'y revenaient
+    /// jamais, et la recherche ne les trouvait plus. La réindexation ne demande
+    /// rien au serveur, et laisse tels quels les messages déjà indexés.
+    pub(crate) fn reindex_once(dir: &Path) {
+        if dir.join(REPAIRED).exists() {
+            return;
+        }
+        let marker = dir.join(REINDEXED);
+        if marker.exists() {
+            if let Err(e) = std::fs::remove_file(&marker) {
+                tracing::warn!("recherche : index pas complété, marqueur impossible à retirer (#1068) : {e}");
+                return;
+            }
+            tracing::info!("recherche : les messages de l'appareil seront réindexés (#1068)");
+        }
+        // Écrit en dernier : sans lui, le prochain lancement recommence.
+        if let Err(e) = std::fs::write(dir.join(REPAIRED), b"") {
+            tracing::warn!("recherche : marqueur de réparation non écrit (#1068) : {e}");
+        }
     }
 
     /// Le dossier de l'index peut-il recevoir ceux des salons ? La sonde est
@@ -468,9 +500,10 @@ mod desktop {
 #[cfg(desktop)]
 #[cfg_attr(test, allow(unused_imports))]
 pub(super) use desktop::{backfill, index_on_disk, index_store};
-// Pour `search_tests` seulement.
+// Pour `search_tests` seulement ; les deux marqueurs, hors de Windows.
 #[cfg(all(test, desktop))]
-pub(super) use desktop::{MAX_LOST, load_page};
+#[cfg_attr(windows, allow(unused_imports))]
+pub(super) use desktop::{MAX_LOST, REINDEXED, REPAIRED, load_page};
 
 #[cfg(test)]
 mod tests {
@@ -536,6 +569,28 @@ mod index_dir_tests {
         assert_eq!(state_during_pass(dir), IndexState::Building);
         assert_eq!(state_during_pass(None), IndexState::Building);
         assert_eq!(serde_json::to_value(IndexState::Updating).unwrap(), serde_json::json!({ "kind": "updating" }));
+    }
+
+    /// La réparation (#1068) retire le marqueur du SDK une seule fois : la
+    /// réindexation ne se refait pas à chaque lancement.
+    #[test]
+    fn l_index_n_est_complete_qu_une_fois() {
+        use super::desktop::{REINDEXED, REPAIRED, reindex_once};
+        let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("alpaga-index-repare-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join(REINDEXED);
+        std::fs::write(&marker, b"").unwrap();
+
+        reindex_once(&dir);
+        let first = (marker.exists(), dir.join(REPAIRED).exists());
+        // Le SDK a réindexé et remis son marqueur : il reste, cette fois.
+        std::fs::write(&marker, b"").unwrap();
+        reindex_once(&dir);
+        let second = marker.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(first, (false, true));
+        assert!(second, "le marqueur du SDK est retiré à chaque lancement");
     }
 
     /// La sonde (#736) : Windows refuse le « : » des identifiants de salon dans

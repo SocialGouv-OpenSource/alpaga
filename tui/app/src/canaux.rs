@@ -5,6 +5,7 @@
 //! puis Basse priorité. Comme le bureau depuis #766, les canaux non lus sont
 //! regroupés en tête, dans « Non lus » (#649, #928).
 
+use alpaga_moteur::model::NotifyMode;
 use serde::Deserialize;
 
 /// Les canaux de l'équipe « Autres canaux » : rangés dans aucun espace.
@@ -42,6 +43,8 @@ pub struct Canal {
     pub unread_threads: Vec<String>,
     pub favourite: bool,
     pub low_priority: bool,
+    /// Ce qui notifie dans ce canal ; absent : le réglage par défaut du compte.
+    pub notify: Option<NotifyMode>,
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente.
     pub order: u32,
