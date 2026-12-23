@@ -29,8 +29,8 @@ use super::{
     session_tests::{Bench, user_id},
 };
 
-const ROOM: &str = "!reunion:localhost";
-const OTHER: &str = "@autre:localhost";
+pub(super) const ROOM: &str = "!reunion:localhost";
+pub(super) const OTHER: &str = "@autre:localhost";
 const THIRD: &str = "@tiers:localhost";
 const HOUR: u64 = 3_600_000;
 /// Le plus grand entier d'un événement Matrix.
@@ -72,9 +72,13 @@ fn in_call_old_format(user: &str, expires: u64) -> Value {
     state("org.matrix.msc3401.call.member", user, user, "$appel-ancien", now(), content)
 }
 
-/// Un serveur qui envoie le salon, avec `calls`, au premier échange de chaque
-/// lancement : quand le drapeau rendu est levé.
-async fn server(calls: Vec<Value>) -> (MatrixMockServer, Arc<AtomicBool>) {
+/// La position donnée avec le salon : l'app la rend quand elle l'a reçu.
+const SENT: &str = "envoye";
+
+/// Un serveur qui envoie le salon, avec ces états et ces messages en plus,
+/// quand le drapeau rendu est levé, et jusqu'à ce que l'app dise l'avoir reçu,
+/// comme Synapse : une demande abandonnée ne perd rien. Le texte « 1e999 » y devient un nombre, que `Value` ne sait pas porter.
+pub(super) async fn server(states: Vec<Value>, timeline: Vec<Value>) -> (MatrixMockServer, Arc<AtomicBool>) {
     let server = MatrixMockServer::new().await;
     server.mock_versions().ok().mount().await;
     let me = user_id();
@@ -83,21 +87,27 @@ async fn server(calls: Vec<Value>) -> (MatrixMockServer, Arc<AtomicBool>) {
         state("m.room.member", &me, &me, "$arrivee", 2, json!({ "membership": "join" })),
         state("m.room.name", "", OTHER, "$nom", 3, json!({ "name": "reunion" })),
     ];
-    required.extend(calls);
+    required.extend(states);
     let send = Arc::new(AtomicBool::new(true));
     let due = send.clone();
     Mock::given(method("POST"))
         .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
         .respond_with(move |request: &Request| {
             let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
-            let (lists, rooms) = if body["conn_id"] == "room-list" && due.swap(false, Ordering::SeqCst) {
-                let room = json!({ "initial": true, "membership": "join", "required_state": required, "timeline": [] });
-                (json!({ "all_rooms": { "count": 1 } }), json!({ ROOM: room }))
+            let list = body["conn_id"] == "room-list";
+            if list && request.url.query_pairs().any(|(name, value)| name == "pos" && value == SENT) {
+                due.store(false, Ordering::SeqCst);
+            }
+            let (pos, lists, rooms) = if list && due.load(Ordering::SeqCst) {
+                let room =
+                    json!({ "initial": true, "membership": "join", "required_state": required, "timeline": timeline });
+                (SENT, json!({ "all_rooms": { "count": 1 } }), json!({ ROOM: room }))
             } else {
-                (json!({}), json!({}))
+                ("1", json!({}), json!({}))
             };
+            let body = json!({ "pos": pos, "lists": lists, "rooms": rooms, "extensions": {} }).to_string();
             ResponseTemplate::new(200)
-                .set_body_json(json!({ "pos": "1", "lists": lists, "rooms": rooms, "extensions": {} }))
+                .set_body_raw(body.replace("\"1e999\"", "1e999"), "application/json")
                 .set_delay(Duration::from_millis(100))
         })
         .mount(server.server())
@@ -105,7 +115,7 @@ async fn server(calls: Vec<Value>) -> (MatrixMockServer, Arc<AtomicBool>) {
     (server, send)
 }
 
-async fn open(server: &MatrixMockServer) -> Bench {
+pub(super) async fn open(server: &MatrixMockServer) -> Bench {
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
     bench.add_store("base");
@@ -118,20 +128,20 @@ fn participants(room: &Room) -> Vec<String> {
 }
 
 /// Le salon, dès que la liste envoyée à l'interface le porte.
-async fn listed(bench: &Bench) -> (Client, Room) {
-    rooms_when(bench, "le salon dans la liste", |rooms| channel(rooms, ROOM).is_some()).await;
+pub(super) async fn listed(bench: &Bench, when: &str) -> (Client, Room) {
+    rooms_when(bench, &format!("le salon dans la liste, {when}"), |rooms| channel(rooms, ROOM).is_some()).await;
     let client = bench.service.client().await.unwrap();
     let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
     (client, room)
 }
 
-/// Attend que le serveur ait envoyé le salon et que l'app l'ait traité : la
-/// demande suivante part après.
-async fn synced(server: &MatrixMockServer, since: usize) {
+/// Attend que l'app ait reçu et traité le salon : elle ne demande la suite
+/// qu'après.
+pub(super) async fn synced(server: &MatrixMockServer, send: &AtomicBool, when: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while asked(server).await < since + 2 {
-        assert!(Instant::now() < deadline, "la synchronisation s'est arrêtée");
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    while send.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "salon pas reçu, {when}, après {} demandes", asked(server).await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -148,20 +158,20 @@ async fn asked(server: &MatrixMockServer) -> usize {
 async fn une_duree_hors_limites_compte_comme_terminee() {
     let me = user_id();
     let calls = vec![in_call(&me, HOUR), in_call(OTHER, LONGEST), in_call_old_format(THIRD, LONGEST)];
-    let (server, send) = server(calls).await;
+    let (server, send) = server(calls, vec![]).await;
     let mut bench = open(&server).await;
-    let (_, room) = listed(&bench).await;
+    synced(&server, &send, "à l'arrivée").await;
+    let (client, room) = listed(&bench, "à l'arrivée").await;
     assert_eq!(participants(&room), [me.as_str()], "à l'arrivée");
-    synced(&server, 0).await;
+    drop((room, client));
 
     // L'app relancée, et le serveur qui renvoie les mêmes événements.
     bench.close_app().await;
-    let before = asked(&server).await;
     send.store(true, Ordering::SeqCst);
     bench.reopen_app();
     bench.service.clone().restore().await;
-    synced(&server, before).await;
-    let (_, room) = listed(&bench).await;
+    synced(&server, &send, "à la relance").await;
+    let (_, room) = listed(&bench, "à la relance").await;
     assert_eq!(participants(&room), [me.as_str()], "à la relance");
 }
 
@@ -170,11 +180,11 @@ async fn une_duree_hors_limites_compte_comme_terminee() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_duree_hors_limites_deja_enregistree() {
     let me = user_id();
-    let (server, send) = server(vec![in_call(&me, HOUR), in_call(OTHER, 2 * HOUR)]).await;
+    let (server, send) = server(vec![in_call(&me, HOUR), in_call(OTHER, 2 * HOUR)], vec![]).await;
     let mut bench = open(&server).await;
-    let (client, room) = listed(&bench).await;
+    synced(&server, &send, "à l'arrivée").await;
+    let (client, room) = listed(&bench, "à l'arrivée").await;
     assert_eq!(participants(&room).len(), 2);
-    synced(&server, 0).await;
 
     let info = serde_json::to_string(&room.clone_info()).unwrap();
     let longer = info.replace(&format!("\"expires\":{}", 2 * HOUR), &format!("\"expires\":{LONGEST}"));
@@ -187,14 +197,13 @@ async fn une_duree_hors_limites_deja_enregistree() {
     bench.close_app().await;
     bench.reopen_app();
     bench.service.clone().restore().await;
-    let (_, room) = listed(&bench).await;
+    let (_, room) = listed(&bench, "à l'ouverture").await;
     let stored = serde_json::to_string(&room.clone_info()).unwrap();
     assert!(stored.contains(&LONGEST.to_string()), "la durée n'est pas relue de la base : l'essai ne prouve rien");
     assert_eq!(participants(&room), [me.as_str()], "à l'ouverture");
 
     // Un nouvel événement d'appel fait relire ceux d'avant.
-    let before = asked(&server).await;
     send.store(true, Ordering::SeqCst);
-    synced(&server, before).await;
+    synced(&server, &send, "à la réception suivante").await;
     assert_eq!(participants(&room).len(), 2, "après une synchronisation");
 }
