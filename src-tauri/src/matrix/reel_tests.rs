@@ -849,6 +849,14 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
     .await;
     assert_ne!(etat["verified"], true, "la session est vérifiée avant toute comparaison : {etat}");
 
+    // Un appareil écarte la demande d'une session qu'il ne connaît pas encore
+    // (#1138) : l'ancien apprend d'abord celle d'Alpaga, comme un Tchap ouvert.
+    let alpaga = bench.service.client().await.unwrap().device_id().unwrap().to_owned();
+    chez_bob(&ancien, "session d'Alpaga connue de l'ancien appareil", async || {
+        ancien.encryption().get_device(&david, &alpaga).await.unwrap()
+    })
+    .await;
+
     // Alpaga demande ; l'ancien appareil accepte.
     bench.service.clone().verification_start().await.expect("demande de vérification envoyée par le moteur");
     let demande = chez_bob(&ancien, "demande reçue par l'ancien appareil", async || {

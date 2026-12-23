@@ -184,6 +184,8 @@ mod threads_tests;
 #[cfg(test)]
 mod unread_tests;
 pub(crate) mod uploads;
+#[cfg(test)]
+mod verification_tests;
 mod videos;
 #[cfg(desktop)]
 mod wake;
@@ -1098,7 +1100,14 @@ impl MatrixService {
     /// exemple) de confirmer cette session, par comparaison d'emojis.
     pub async fn verification_start(self: Arc<Self>) -> Result<()> {
         self.verification_cancel().await;
-        let request = self.send_verification_request().await?;
+        let request = match self.send_verification_request().await {
+            Ok(request) => request,
+            Err(e) => {
+                // Dit aussi par l'événement : la TUI ne lit que lui.
+                self.verification_failed(format!("{e:#}"));
+                return Err(e);
+            }
+        };
         self.verification_busy.store(true, Ordering::Relaxed);
         self.emit_verification(VerificationUpdate::Requested);
         let task = tauri::async_runtime::spawn(self.clone().verification_flow(request));
@@ -1108,26 +1117,42 @@ impl MatrixService {
 
     /// Envoie la demande à nos autres appareils : ceux que notre identité a
     /// signés (les sessions non vérifiées ne la reçoivent pas).
+    ///
+    /// Le SDK choisit les destinataires dans la liste des appareils qu'il a déjà.
+    /// Juste après la connexion, elle peut dater : un appareil ajouté depuis ne
+    /// recevrait rien (#1138). On la redemande donc au serveur avant chaque envoi.
+    /// Et quand aucun appareil n'est signé, le SDK écrit à tous les autres, qui ne
+    /// peuvent pas vérifier cette session : on le dit plutôt que de faire attendre.
+    ///
+    /// Reste un cas que l'envoi ne voit pas : un appareil qui ne connaît pas encore
+    /// cette session écarte la demande. L'écran propose alors de la renvoyer.
     async fn send_verification_request(&self) -> Result<VerificationRequest> {
         let client = self.client().await?;
         let user_id = client.user_id().context("non connecté")?.to_owned();
         let encryption = client.encryption();
-        let identity = match encryption.get_user_identity(&user_id).await? {
-            Some(identity) => Some(identity),
-            None => encryption.request_user_identity(&user_id).await?,
+        let identity = encryption
+            .request_user_identity(&user_id)
+            .await
+            .context("lecture des appareils de votre compte")?
+            .context("Votre compte n'a pas encore de clés de chiffrement\u{a0}: utilisez la clé de récupération.")?;
+        let devices = encryption.get_user_devices(&user_id).await?;
+        let mut recipients = 0;
+        for device in devices.devices().filter(|device| Some(device.device_id()) != client.device_id()) {
+            // Le critère du SDK pour ses destinataires.
+            let signed = device.is_cross_signed_by_owner();
+            recipients += usize::from(signed);
+            tracing::debug!(
+                device = %device.device_id(),
+                name = device.display_name().unwrap_or("?"),
+                signed,
+                "appareil du compte"
+            );
         }
-        .context("Votre compte n'a pas encore de clés de chiffrement\u{a0}: utilisez la clé de récupération.")?;
-        if tracing::enabled!(tracing::Level::DEBUG)
-            && let Ok(devices) = encryption.get_user_devices(&user_id).await
-        {
-            for device in devices.devices() {
-                tracing::debug!(
-                    device = %device.device_id(),
-                    name = device.display_name().unwrap_or("?"),
-                    signed = device.is_cross_signed_by_owner(),
-                    "appareil du compte"
-                );
-            }
+        tracing::info!("demande de vérification : {recipients} appareil(s) peuvent la recevoir");
+        if recipients == 0 {
+            anyhow::bail!(
+                "Aucun autre appareil vérifié n'est connecté à votre compte\u{a0}: utilisez la clé de récupération."
+            );
         }
         let request = identity
             .request_verification_with_methods(vec![VerificationMethod::SasV1])
