@@ -6,8 +6,8 @@
 #   publiée, par-dessus celle d'avant.
 # - À la demande : deux versions publiées, au choix.
 #     gh workflow run essai-mise-a-jour.yml --ref <branche> -f precedente=v0.4.17 -f candidate=v0.4.18
-# - Appelé par un autre workflow (`workflow_call`), avant une publication : `artefact` donne le
-#   paquet qui vient d'être construit, et `candidate` son numéro.
+# - Appelé par un autre workflow (`workflow_call`), avant une publication : `artefact-<plateforme>`
+#   donne le paquet qui vient d'être construit, et `candidate` son numéro.
 #
 # Aucun secret : les versions publiées sont lues avec le jeton du workflow, en lecture seule.
 name: Essai de mise à jour
