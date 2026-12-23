@@ -11,12 +11,13 @@ use std::sync::Arc;
 
 use alpaga_moteur::{MatrixService, matrix::URL_SCHEME};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
+    citations::{self, Citee},
     hote::Evenement,
     messages::{Message, Timeline},
     serveurs::SERVEURS,
@@ -29,6 +30,9 @@ pub const FILS: &str = "participated-threads";
 /// Les messages qui vous mentionnent : l'événement du moteur (la liste), et la
 /// réponse à [`Action::Mentions`] sous le même nom (#931).
 pub const MENTIONS: &str = "recent-mentions";
+
+/// L'événement de la TUI qui porte un refus du moteur, à dire à l'écran (#932).
+pub const AVIS: &str = "tui:avis";
 
 /// L'événement de la TUI qui porte les réponses du moteur pour une
 /// conversation directe (#934) : personnes trouvées, conversation existante
@@ -150,6 +154,13 @@ pub enum Action {
         event_id: String,
         cle: String,
     },
+    /// Remplace le texte d'un de ses messages (#932).
+    Modifier {
+        edition: Edition,
+        texte: String,
+    },
+    /// Supprime un de ses messages, pour tout le monde (#932).
+    Supprimer(Suppression),
     /// Le canal ou le fil affiché est lu jusqu'au dernier message.
     Lu {
         room_id: String,
@@ -179,6 +190,36 @@ pub enum Action {
         user_id: String,
         texte: String,
     },
+}
+
+/// Le message que la saisie modifie (#932).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Edition {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub event_id: String,
+    /// Le texte de départ : inchangé, rien ne part.
+    pub origine: String,
+    pub citees: Vec<Citee>,
+}
+
+/// Le message à supprimer, tant que la confirmation est affichée (#932).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suppression {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub event_id: String,
+    pub corps: String,
+}
+
+/// Un refus du moteur ([`AVIS`]). Une modification refusée revient avec son
+/// texte, pour réessayer.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default)]
+struct Refus {
+    avis: String,
+    edition: Option<Edition>,
+    texte: String,
 }
 
 /// Une nouvelle conversation directe (#934), comme « Nouveau message » du
@@ -356,6 +397,12 @@ pub struct Appli {
     pub tenu: Option<Tenu>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
+    /// La saisie modifie ce message au lieu d'en écrire un nouveau (#932).
+    pub edition: Option<Edition>,
+    /// « Supprimer ce message ? » est affiché (#932).
+    pub suppression: Option<Suppression>,
+    /// Un refus du moteur, à la place de la ligne d'aide jusqu'à la touche suivante.
+    pub avis: Option<String>,
     pub verification: Option<Verification>,
     /// Session ouverte : la saisie de la clé de récupération est affichée
     /// (clés de l'historique manquantes).
@@ -397,6 +444,9 @@ impl Appli {
             tenu: None,
             fil_ouvert: None,
             brouillon: String::new(),
+            edition: None,
+            suppression: None,
+            avis: None,
             verification: None,
             saisir_cle: false,
             cle: Cle::default(),
@@ -420,6 +470,10 @@ impl Appli {
                     None
                 }
             };
+        }
+        if nom == AVIS {
+            self.refus(json);
+            return None;
         }
         if nom == DIRECT {
             return self.reponse_direct(json);
@@ -506,7 +560,9 @@ impl Appli {
                         self.zone = Zone::Liste;
                         self.canal_ouvert = None;
                         self.fil_ouvert = None;
-                        self.brouillon.clear();
+                        self.vider_la_saisie();
+                        self.suppression = None;
+                        self.avis = None;
                         self.tenu = None;
                         self.recherche = None;
                         self.fils = None;
@@ -563,12 +619,17 @@ impl Appli {
             self.quitter = true;
             return None;
         }
+        self.avis = None;
         if self.verification.is_some() {
             return self.touche_verification(cle);
         }
         let ouverte = matches!(self.session, Session::Ready { .. });
         if matches!(self.session, Session::NeedsRecovery { .. }) || (ouverte && self.saisir_cle) {
             return self.touche_cle(cle, ctrl);
+        }
+        // « Supprimer ce message ? » : « o » supprime, toute autre touche referme.
+        if let Some(suppression) = self.suppression.take() {
+            return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Supprimer(suppression));
         }
         // Ctrl+K, de partout : aller à un canal par son nom (#950).
         if ouverte && ctrl && cle.code == KeyCode::Char('k') {
@@ -1023,7 +1084,7 @@ impl Appli {
             Some(ancien) => fermer.push((ancien.room_id, None)),
             None => {}
         }
-        self.brouillon.clear();
+        self.vider_la_saisie();
         // Sa place à l'ouverture : il la garde tant qu'aucun autre canal n'est ouvert.
         if self.tenu.as_ref().is_none_or(|t| t.room_id != room_id) {
             let place = self.salons.channels.iter().find(|c| c.id == room_id).map_or(Place::Section, Place::de);
@@ -1043,8 +1104,8 @@ impl Appli {
         };
         match cle.code {
             KeyCode::Esc => {
-                if !self.brouillon.is_empty() {
-                    self.brouillon.clear();
+                if !self.brouillon.is_empty() || self.edition.is_some() {
+                    self.vider_la_saisie();
                     return None;
                 }
                 if self.vue_active_mut().and_then(|vue| vue.choisi.take()).is_some() {
@@ -1061,6 +1122,14 @@ impl Appli {
             }
             KeyCode::Enter => {
                 let texte = self.brouillon.trim().to_owned();
+                // Un texte vide ne supprime pas le message : la suppression a sa confirmation.
+                if self.edition.is_some() && texte.is_empty() {
+                    return None;
+                }
+                if let Some(edition) = self.edition.take() {
+                    self.brouillon.clear();
+                    return (texte != edition.origine.trim()).then_some(Action::Modifier { edition, texte });
+                }
                 if !texte.is_empty() {
                     self.brouillon.clear();
                     return Some(Action::Envoyer { room_id, thread_root, texte });
@@ -1079,6 +1148,8 @@ impl Appli {
                 self.zone = Zone::Fil;
                 Some(Action::Ouvrir { room_id, thread_root: Some(racine), fermer })
             }
+            // Pendant une modification, le message choisi reste celui qu'on modifie.
+            KeyCode::Up | KeyCode::Down if self.edition.is_some() => None,
             KeyCode::Up => {
                 self.choisir(true);
                 None
@@ -1096,16 +1167,57 @@ impl Appli {
                 None
             }
             // Sur le message choisi, saisie vide : 1 à 6 basculent les réactions rapides.
-            KeyCode::Char(c @ '1'..='6') if !ctrl && self.brouillon.is_empty() && self.message_choisi().is_some() => {
-                let event_id = self.message_choisi()?.event_id.clone()?;
+            KeyCode::Char(c @ '1'..='6') if !ctrl && self.en_main().is_some() => {
+                let event_id = self.en_main()?.event_id.clone()?;
                 let cle = REACTIONS[usize::from(c as u8 - b'1')].to_owned();
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
+            }
+            // « e » reprend son message dans la saisie, pour le modifier (#932).
+            KeyCode::Char('e') if !ctrl && self.en_main().is_some_and(Message::modifiable) => {
+                let message = self.en_main()?;
+                let event_id = message.event_id.clone()?;
+                let (origine, citees) = citations::reprendre(&message.body, message.html.as_deref());
+                self.brouillon = origine.clone();
+                self.edition = Some(Edition { room_id, thread_root, event_id, origine, citees });
+                None
+            }
+            KeyCode::Delete if self.en_main().is_some_and(Message::supprimable) => {
+                let message = self.en_main()?;
+                let (event_id, corps) = (message.event_id.clone()?, message.body.clone());
+                self.suppression = Some(Suppression { room_id, thread_root, event_id, corps });
+                None
             }
             KeyCode::Char(c) if !ctrl => {
                 self.brouillon.push(c);
                 None
             }
             _ => None,
+        }
+    }
+
+    /// Le message choisi, tant que rien ne s'écrit : les touches 1 à 6, « e »
+    /// et Suppr agissent sur lui.
+    pub fn en_main(&self) -> Option<&Message> {
+        (self.brouillon.is_empty() && self.edition.is_none()).then(|| self.message_choisi()).flatten()
+    }
+
+    fn vider_la_saisie(&mut self) {
+        self.brouillon.clear();
+        self.edition = None;
+    }
+
+    /// Un refus du moteur : il s'affiche, et une modification refusée revient
+    /// dans la saisie si le canal est encore là et que rien ne s'y écrit.
+    fn refus(&mut self, json: &str) {
+        let Ok(refus) = serde_json::from_str::<Refus>(json) else { return };
+        self.avis = Some(refus.avis);
+        let Some(edition) = refus.edition else { return };
+        let affiche = self
+            .vue_active()
+            .is_some_and(|vue| vue.room_id == edition.room_id && vue.thread_root == edition.thread_root);
+        if affiche && self.brouillon.is_empty() && self.edition.is_none() {
+            self.brouillon = refus.texte;
+            self.edition = Some(edition);
         }
     }
 
@@ -1205,6 +1317,9 @@ impl Appli {
             recherche.texte.push_str(texte.trim());
             return None;
         }
+        if self.suppression.is_some() {
+            return None;
+        }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
             self.brouillon.push_str(texte);
             return None;
@@ -1231,7 +1346,14 @@ impl Appli {
     }
 }
 
-/// Confie une action au moteur. Les erreurs arrivent par l'état de la session.
+/// Un refus du moteur, à dire à l'écran.
+fn prevenir(retour: &UnboundedSender<Evenement>, refus: &Refus) {
+    let json = serde_json::to_string(refus).unwrap_or_default();
+    let _ = retour.send(Evenement { nom: AVIS.to_owned(), json });
+}
+
+/// Confie une action au moteur. Les erreurs arrivent par l'état de la session,
+/// ou par [`AVIS`].
 pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, action: Action) {
     let service = service.clone();
     match action {
@@ -1239,6 +1361,28 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             for action in actions {
                 executer(&service, retour, action);
             }
+        }
+        Action::Modifier { edition, texte } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let (markdown, mentions) = citations::rendre(&texte, &edition.citees);
+                let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
+                let Edition { room_id, thread_root, event_id, .. } = edition.clone();
+                if let Err(e) = service.edit_message(room_id, thread_root, event_id, markdown, mentions).await {
+                    tracing::warn!("modification : {e:#}");
+                    let avis = format!("Modification non enregistrée : {e}");
+                    prevenir(&retour, &Refus { avis, edition: Some(edition), texte });
+                }
+            });
+        }
+        Action::Supprimer(Suppression { room_id, thread_root, event_id, .. }) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                if let Err(e) = service.redact_message(room_id, thread_root, event_id).await {
+                    tracing::warn!("suppression : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Message non supprimé : {e}"), ..Default::default() });
+                }
+            });
         }
         Action::ChercherPersonnes(texte) => {
             let retour = retour.clone();
@@ -1936,6 +2080,83 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// Modifier et supprimer ses messages (#932) : « e » et Suppr sur le sien,
+    /// jamais sur celui d'un autre ; un refus rend le texte.
+    #[test]
+    fn modifier_et_supprimer() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = serde_json::json!({"channels": [{"id": "!s", "teamIds": [], "name": "salon", "kind": "team"}]});
+        appli.recevoir("rooms", &rooms.to_string());
+        appli.touche(touche(KeyCode::Enter));
+        let message = |id: &str, own: bool, kind: &str| {
+            serde_json::json!({"id": id, "eventId": format!("${id}"), "own": own, "kind": kind, "body": "@Camille bonjour",
+                "html": "<a href=\"https://matrix.to/#/@camille:serveur\">Camille</a> bonjour"})
+        };
+        let items =
+            [message("autre", false, "text"), message("efface", true, "redacted"), message("mien", true, "text")];
+        appli.recevoir("timeline", &serde_json::json!({"roomId": "!s", "items": items}).to_string());
+
+        // Le sien : le texte revient dans la saisie, avec ses mentions.
+        appli.touche(touche(KeyCode::Up));
+        assert_eq!(appli.touche(touche(KeyCode::Char('e'))), None);
+        assert_eq!(appli.brouillon, "@Camille bonjour");
+        let edition = appli.edition.clone().unwrap();
+        assert_eq!((edition.event_id.as_str(), edition.citees[0].user_id.as_str()), ("$mien", "@camille:serveur"));
+        // Inchangé, rien ne part.
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None);
+        assert_eq!(appli.edition, None);
+
+        appli.touche(touche(KeyCode::Char('e')));
+        appli.touche(touche(KeyCode::Char('!')));
+        let texte = "@Camille bonjour!".to_owned();
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Modifier { edition: edition.clone(), texte: texte.clone() })
+        );
+        assert!(appli.brouillon.is_empty() && appli.edition.is_none());
+
+        // Refusée : l'avis s'affiche et le texte revient ; vidé, il ne part ni ne supprime.
+        let refus = Refus { avis: "Refusé".into(), edition: Some(edition), texte: texte.clone() };
+        appli.recevoir(AVIS, &serde_json::to_string(&refus).unwrap());
+        assert_eq!((appli.avis.as_deref(), &appli.brouillon), (Some("Refusé"), &texte));
+        for _ in texte.chars() {
+            appli.touche(touche(KeyCode::Backspace));
+        }
+        assert_eq!(appli.avis, None);
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), None);
+        assert!(appli.edition.is_some());
+        // Vide, « 1 » s'écrit : pas de réaction pendant une modification.
+        assert_eq!(appli.touche(touche(KeyCode::Char('1'))), None);
+        assert_eq!(appli.brouillon, "1");
+        appli.touche(touche(KeyCode::Esc));
+        assert!(appli.brouillon.is_empty() && appli.edition.is_none());
+
+        // Suppr demande ; toute autre touche que « o » referme.
+        assert_eq!(appli.touche(touche(KeyCode::Delete)), None);
+        let suppression = appli.suppression.clone().unwrap();
+        assert_eq!(suppression.event_id, "$mien");
+        assert_eq!(appli.touche(touche(KeyCode::Char('n'))), None);
+        assert!(appli.suppression.is_none() && appli.brouillon.is_empty());
+        appli.touche(touche(KeyCode::Delete));
+        assert_eq!(appli.touche(touche(KeyCode::Char('o'))), Some(Action::Supprimer(suppression)));
+
+        // Ni un message supprimé, ni celui d'un autre.
+        for _ in 0..2 {
+            appli.touche(touche(KeyCode::Up));
+            appli.touche(touche(KeyCode::Delete));
+            assert_eq!(appli.suppression, None);
+            appli.touche(touche(KeyCode::Char('e')));
+            assert_eq!((appli.edition.is_none(), appli.brouillon.as_str()), (true, "e"));
+            appli.touche(touche(KeyCode::Backspace));
+        }
     }
 
     /// La TUI lit les étapes de la vérification telles que le moteur les écrit.

@@ -3,6 +3,7 @@
 //! serveur Matrix.
 
 pub mod canaux;
+pub mod citations;
 pub mod etat;
 pub mod hote;
 pub mod liens;

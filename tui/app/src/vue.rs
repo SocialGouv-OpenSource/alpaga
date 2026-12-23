@@ -21,6 +21,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
     let [titre, corps, aide] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(1)]).areas(frame.area());
     frame.render_widget(Line::from("Alpaga · Tchap dans le terminal".bold()), titre);
+    let aide_message;
     let touches = match &appli.session {
         Session::Loading => {
             texte(frame, corps, vec![Line::from("Ouverture de la session…")]);
@@ -55,6 +56,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         }
         Session::Ready { user_id, display_name, verified, .. } => {
             pret(frame, corps, appli, user_id, display_name, *verified);
+            aide_message = aide_du_message(appli);
             match appli.zone {
                 _ if appli.fils.is_some() => "Entrée : ouvrir le fil   ↑ ↓ : choisir   Échap : fermer les fils",
                 _ if appli.mentions.is_some() => {
@@ -66,13 +68,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 Zone::Liste => {
                     "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   n : message direct   m : mentions   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
                 }
-                // Un message choisi : ses réactions rapides (#929).
-                Zone::Canal if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
-                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   Entrée : son fil   ↑ ↓ : choisir   Échap : ne plus choisir"
-                }
-                Zone::Fil if appli.brouillon.is_empty() && appli.message_choisi().is_some() => {
-                    "1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir   ↑ ↓ : choisir   Échap : ne plus choisir"
-                }
+                _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
+                _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
                 }
@@ -82,7 +79,12 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
             }
         }
     };
-    frame.render_widget(Line::from(touches.dim()), aide);
+    // Un refus du moteur prend la place de l'aide, jusqu'à la touche suivante.
+    let derniere = match &appli.avis {
+        Some(avis) => Line::from(avis.clone().red()),
+        None => Line::from(touches.dim()),
+    };
+    frame.render_widget(derniere, aide);
 
     if let Some(etape) = &appli.verification {
         fenetre_verification(frame, etape);
@@ -90,6 +92,16 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre_aller(frame, appli, aller);
     } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
         fenetre_direct(frame, direct);
+    } else if let Some(suppression) = &appli.suppression {
+        let extrait = suppression.corps.split_whitespace().collect::<Vec<_>>().join(" ");
+        let extrait = if extrait.chars().count() > 200 {
+            format!("{}…", extrait.chars().take(200).collect::<String>())
+        } else {
+            extrait
+        };
+        let lignes = vec![Line::from("Il disparaît pour tout le monde."), Line::from(""), Line::from(extrait.italic())];
+        let consigne = groupes(&["o : supprimer", "Une autre touche : annuler"]).bold();
+        fenetre(frame, "Supprimer ce message ?", lignes, Line::from(consigne));
     } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
         let lignes = vec![
             Line::from("Tapez ou collez votre clé de récupération, puis appuyez sur Entrée."),
@@ -595,7 +607,13 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     let visibles: Vec<Line<'static>> = lignes.into_iter().skip(depart).take(hauteur).collect();
     frame.render_widget(Paragraph::new(Text::from(visibles)), haut);
 
-    let consigne = if vue.thread_root.is_some() { "Répondre dans le fil" } else { "Message" };
+    let consigne = if actif && appli.edition.is_some() {
+        "Modifier le message"
+    } else if vue.thread_root.is_some() {
+        "Répondre dans le fil"
+    } else {
+        "Message"
+    };
     let saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
     let zone_saisie = saisie.inner(bas);
     frame.render_widget(saisie, bas);
@@ -603,11 +621,32 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
         // La fin du brouillon, s'il dépasse la largeur.
         let place = usize::from(zone_saisie.width.saturating_sub(1)).max(1);
         let total = appli.brouillon.chars().count();
-        let visible: String = appli.brouillon.chars().skip(total.saturating_sub(place)).collect();
+        // Sur une seule ligne : un retour à la ligne se montre par « ⏎ ».
+        let fin = appli.brouillon.chars().skip(total.saturating_sub(place));
+        let visible: String = fin.map(|c| if c == '\n' { '⏎' } else { c }).collect();
         let colonne = u16::try_from(visible.chars().count()).unwrap_or(0);
         frame.render_widget(Paragraph::new(visible), zone_saisie);
         frame.set_cursor_position((zone_saisie.x + colonne, zone_saisie.y));
     }
+}
+
+/// Les touches du message choisi : modifier et supprimer si c'est le sien
+/// (#932), les réactions rapides (#929), son fil.
+fn aide_du_message(appli: &Appli) -> String {
+    let Some(message) = appli.en_main() else { return String::new() };
+    let mut touches = Vec::new();
+    if appli.zone == Zone::Canal {
+        touches.push("Entrée : son fil");
+    }
+    if message.modifiable() {
+        touches.push("e : modifier");
+    }
+    if message.supprimable() {
+        // Le clavier d'un Mac portable n'a pas de touche Suppr.
+        touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
+    }
+    touches.extend(["1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅ : réagir", "Échap : ne plus choisir"]);
+    touches.join("   ")
 }
 
 /// Un canal dans la liste : en gras s'il a du non-lu, ses mentions en rouge,
@@ -656,6 +695,45 @@ mod tests {
                 assert!(ecran.contains(groupe), "« {groupe} » absent ou coupé en {largeur}×{hauteur} :\n{ecran}");
             }
         }
+    }
+
+    fn ecran(appli: &Appli) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|frame| dessiner(frame, appli)).unwrap();
+        let cases: Vec<&str> = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+        cases.chunks(120).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
+    }
+
+    /// Son message choisi (#932) : les touches, la saisie qui le modifie, la
+    /// demande avant de le supprimer, puis un refus du moteur.
+    #[test]
+    fn modification_et_suppression_a_l_ecran() {
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#;
+        appli.recevoir("rooms", rooms);
+        appli.touche(KeyEvent::from(KeyCode::Enter));
+        let timeline = r#"{"roomId": "!s", "items": [{"id": "m", "eventId": "$m", "own": true, "kind": "text",
+            "senderName": "Agent", "body": "Bonjour\nà tous"}]}"#;
+        appli.recevoir("timeline", timeline);
+        appli.touche(KeyEvent::from(KeyCode::Up));
+        assert!(ecran(&appli).contains("e : modifier"), "{}", ecran(&appli));
+        appli.touche(KeyEvent::from(KeyCode::Char('e')));
+        let vu = ecran(&appli);
+        assert!(vu.contains("Modifier le message") && vu.contains("Bonjour⏎à tous"), "{vu}");
+        appli.touche(KeyEvent::from(KeyCode::Esc));
+        appli.touche(KeyEvent::from(KeyCode::Delete));
+        let vu = ecran(&appli);
+        assert!(vu.contains("Supprimer ce message ?") && vu.contains("o : supprimer"), "{vu}");
+        appli.recevoir(crate::etat::AVIS, r#"{"avis": "Message non supprimé : refus"}"#);
+        assert!(ecran(&appli).contains("Message non supprimé : refus"));
     }
 
     #[test]

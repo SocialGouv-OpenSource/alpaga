@@ -32,6 +32,8 @@ pub struct Message {
     /// Millisecondes depuis 1970.
     pub ts: u64,
     pub body: String,
+    /// Mise en forme : les liens des personnes citées, pour modifier le message.
+    pub html: Option<String>,
     /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`, `utd`,
     /// `redacted`, `membership` ou `other`.
     pub kind: String,
@@ -78,6 +80,21 @@ impl Message {
     /// Un message qu'on peut lire : ni arrivée ni départ, ni autre événement du canal.
     pub fn est_un_message(&self) -> bool {
         !matches!(self.kind.as_str(), "membership" | "other")
+    }
+
+    /// Un de ses messages déjà partis, pas encore supprimé (#932).
+    pub fn supprimable(&self) -> bool {
+        self.own
+            && self.event_id.is_some()
+            && self.send_state.is_none()
+            && self.est_un_message()
+            && self.kind != "redacted"
+    }
+
+    /// Un de ses messages texte déjà partis : les seuls qu'on peut modifier,
+    /// comme le bureau (`canEdit`).
+    pub fn modifiable(&self) -> bool {
+        self.supprimable() && matches!(self.kind.as_str(), "text" | "emote")
     }
 }
 
@@ -224,7 +241,7 @@ mod tests {
                 sender_avatar: None,
                 ts: 1_766_000_000_000,
                 body: "Bonjour".into(),
-                html: None,
+                html: Some("<b>Bonjour</b>".into()),
                 kind: "text",
                 attachment: None,
                 link_previews: Vec::new(),
@@ -260,6 +277,7 @@ mod tests {
             ("id1", Some("$evenement"), "Autre")
         );
         assert_eq!((m.kind.as_str(), m.body.as_str(), m.ts), ("text", "Bonjour", 1_766_000_000_000));
+        assert_eq!(m.html.as_deref(), Some("<b>Bonjour</b>"));
         assert!(m.highlighted && m.edited && !m.own);
         assert_eq!(m.reactions, [Reaction { key: "👍".into(), count: 2, mine: true }]);
         assert_eq!(m.thread, Some(Fil { count: 3 }));
