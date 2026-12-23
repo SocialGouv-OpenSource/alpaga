@@ -452,6 +452,53 @@ async fn reel_mentionner() {
     assert!(alerte && recu["content"]["m.mentions"]["room"] == true, "bob n'est pas prévenu : {recu:#}");
 }
 
+/// Quitter un canal (#1119) : le seul administrateur est prévenu, et bob voit
+/// alice partir du sien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_quitter_un_canal() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let lus = |a: &Appli| a.depart.as_ref().and_then(|d| d.seul_admin);
+
+    // Un canal d'alice, seule à l'administrer : elle renonce.
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Seule"));
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let sien = alice.create_room(demande).await.expect("canal d'alice").room_id().to_string();
+    tui.attendre("canal d'alice", |a| canal(a, &sien).is_some()).await;
+    tui.aller_sur(AUTRES, &sien);
+    tui.touche(KeyCode::Char('x'));
+    tui.attendre("membres lus", |a| lus(a).is_some()).await;
+    assert_eq!(lus(&tui.appli), Some(true), "seule administratrice");
+    tui.touche(KeyCode::Esc);
+    assert!(tui.appli.depart.is_none());
+
+    // Celui de bob, sur invitation : elle part.
+    let alice = identifiant(&tui);
+    let salon = invitation_de_bob(&bob, &alice).await;
+    let id = salon.room_id().to_string();
+    tui.attendre("invitation", |a| canal(a, &id).is_some_and(|c| c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("canal rejoint et ouvert", |a| a.zone == Zone::Canal).await;
+    tui.touche(KeyCode::Esc);
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Char('x'));
+    tui.attendre("membres lus", |a| lus(a).is_some()).await;
+    assert_eq!(lus(&tui.appli), Some(false), "bob l'administre");
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("canal quitté", |a| canal(a, &id).is_none()).await;
+    assert_eq!(tui.appli.avis, None);
+    let partie = |e: &Value| {
+        e["type"] == "m.room.member" && e["state_key"] == alice.as_str() && e["content"]["membership"] == "leave"
+    };
+    chez_bob(&bob, &salon, "départ d'alice", partie).await;
+    assert!(canal(&tui.appli, &sien).is_some(), "l'autre canal est resté");
+}
+
 /// Autour de la liste : une mention (#949), non lu, favori et basse priorité
 /// (#942), notifications et mots-clés (#933), messages enregistrés et rappels
 /// (#944), et le brouillon gardé (#940).

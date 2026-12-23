@@ -56,6 +56,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `u` | marquer le canal comme non lu, ou comme lu |
 | `+` | mettre le canal en favori, ou l'en retirer |
 | `-` | mettre le canal en basse priorité, ou l'en retirer |
+| `x` | quitter le canal, après une confirmation qui dit comment y revenir |
 | `a` | ce qui notifie dans le canal, et vos mots-clés |
 | `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal |
 | `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
