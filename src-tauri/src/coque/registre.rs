@@ -12,5 +12,9 @@ use super::{Behaviour, declaration::Integration};
 pub type Registered = (&'static Integration, Arc<dyn Behaviour>);
 
 pub fn all() -> Vec<Registered> {
-    Vec::new()
+    let mut all: Vec<Registered> = Vec::new();
+    if crate::appel::HERE {
+        all.push((&crate::appel::VISIO, crate::appel::behaviour()));
+    }
+    all
 }

@@ -160,6 +160,8 @@ pub struct Secret {
     pub etat: SecretState,
 }
 
+// Aucune intégration n'attend encore de secret.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum SecretState {
     #[serde(rename = "absent")]

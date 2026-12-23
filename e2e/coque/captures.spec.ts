@@ -11,6 +11,10 @@ const DOSSIER = process.env.CAPTURES_COQUE;
 async function poser(page: Page, scenario: Scenario) {
   if (scenario === "attention") await expect(page.locator(".coque-marque")).toBeVisible();
   if (scenario === "alerte") await expect(page.locator(".coque-alerte")).toBeVisible();
+  if (scenario === "refus") {
+    await page.getByRole("button", { name: /Rejoindre l’appel/ }).click();
+    await expect(page.getByRole("group", { name: "Un appel est déjà ouvert" })).toBeVisible();
+  }
 }
 
 test.describe("captures", () => {

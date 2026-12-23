@@ -265,6 +265,17 @@ test.describe("état vide", () => {
 });
 
 test.describe("ce que le chat et les onglets signalent", () => {
+  test("un second appel est refusé près du bouton, avec un bouton vers l'onglet de l'appel", async ({ page }) => {
+    await ouvrir(page, "refus");
+    expect(await onglets(page)).toEqual(["chat*", "visio"]);
+    await page.getByRole("button", { name: /Rejoindre l’appel/ }).click();
+    const encart = page.getByRole("group", { name: "Un appel est déjà ouvert" });
+    await expect(encart).toBeFocused();
+    await expect(encart.getByRole("alert")).toHaveText("Un appel est déjà ouvert. Raccrochez d’abord.");
+    await encart.getByRole("button", { name: "Aller à l’onglet Appel" }).click();
+    expect(await onglets(page)).toEqual(["chat", "visio*"]);
+  });
+
   test("le chat demande l'attention sous un onglet : une marque dite en mots, sans voler le focus", async ({
     page,
   }) => {

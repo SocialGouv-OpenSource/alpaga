@@ -3,7 +3,7 @@
 // celui du moteur (`onglets.ts`) : la barre essayée est la vraie.
 //
 // Le scénario se choisit dans l'adresse : `?onglets=studio` (ou `?onglets` seul), `epingle`,
-// `seances`, `cinq`, `douze`, `attention`, `alerte`, `tableau`, `deux`. Aucun nom réel : tout est inventé.
+// `seances`, `cinq`, `douze`, `attention`, `alerte`, `tableau`, `deux`, `refus`. Aucun nom réel : tout est inventé.
 
 import {
   CHAT,
@@ -20,7 +20,7 @@ import {
   ongletDuRang,
 } from "./onglets";
 
-export const SCENARIOS = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "tableau", "echec", "deux"] as const;
+export const SCENARIOS = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "tableau", "echec", "deux", "refus"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 
 /** Le scénario que l'adresse demande ; « studio » pour `?onglets` seul ou un nom inconnu. */
@@ -58,7 +58,17 @@ export const STUDIO_EN_COURS: EtatOnglet = {
   vide: null,
 };
 
-/** Le même, épinglé, sans séance : aucune page chargée. */
+/** L'onglet d'un appel en cours, pour essayer le bouton d'appel du canal (`src/visio`). */
+export const APPEL_EN_COURS: EtatOnglet = {
+  ...STUDIO_EN_COURS,
+  id: "visio",
+  integration: "visio",
+  titre: "Appel",
+  fermeture: "et raccrocher",
+  apresFermeture: "appel raccroché",
+};
+
+/** Le même que le studio, épinglé, sans séance : aucune page chargée. */
 export function studioVide(vide: EtatOnglet["vide"] = SANS_SEANCE): EtatOnglet {
   return { ...STUDIO_EN_COURS, etat: "vide", detail: null, epingle: true, fermeture: null, apresFermeture: null, vide };
 }
@@ -147,6 +157,8 @@ export function depart(scenario: Scenario): EtatCoque {
       return avec([{ ...TABLEAU_VIDE, echec: "L’onglet ne s’est pas ouvert\u00a0: il demande une version plus récente." }], "tableau");
     case "deux":
       return avec([STUDIO_EN_COURS, TABLEAU_OUVERT], "tableau");
+    case "refus":
+      return avec([APPEL_EN_COURS], CHAT);
   }
 }
 

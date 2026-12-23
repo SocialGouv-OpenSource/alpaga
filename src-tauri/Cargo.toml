@@ -26,7 +26,11 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-matrix-sdk = { version = "0.20.1", features = ["bundled-sqlite", "markdown"] }
+# `experimental-widgets` : le pilote de widget du SDK, par lequel Element Call
+# parle au serveur (matrix/appel.rs, à l'essai).
+matrix-sdk = { version = "0.20.1", features = ["bundled-sqlite", "markdown", "experimental-widgets"] }
+# Langue passée à Element Call : déjà compilée, le SDK s'en sert.
+language-tags = "0.3"
 matrix-sdk-ui = "0.20.1"
 # Chiffrement des messages enregistrés, comme le SDK chiffre sa base (voir matrix/saved.rs).
 matrix-sdk-store-encryption = "0.20.1"

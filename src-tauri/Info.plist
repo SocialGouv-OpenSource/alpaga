@@ -3,6 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Alpaga utilise le micro pour enregistrer les messages vocaux que vous envoyez, et seulement quand vous le demandez.</string>
+	<string>Alpaga utilise le micro pour enregistrer les messages vocaux que vous envoyez, et pendant vos appels, et seulement quand vous le demandez.</string>
+	<!-- Les appels, à l'essai. Sans cette phrase, macOS arrête l'app à la première demande de caméra. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Alpaga utilise la caméra pendant vos appels vidéo.</string>
 </dict>
 </plist>

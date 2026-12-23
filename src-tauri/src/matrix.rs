@@ -117,6 +117,10 @@ mod access_rules;
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
+// Les appels, à l'essai : Element Call par le pilote de widget du SDK.
+#[cfg(not(sans_tauri))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+pub mod appel;
 #[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;

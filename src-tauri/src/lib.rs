@@ -7,6 +7,9 @@ mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
 mod autofill;
+// Les appels, à l'essai : la visio, première intégration de la coque d'onglets.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+mod appel;
 mod autostart;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
@@ -992,6 +995,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            appel::appel_etat,
+            appel::appel_rejoindre,
             coque::coque_reglages,
             coque::coque_regler,
             coque::coque_ouvrir,

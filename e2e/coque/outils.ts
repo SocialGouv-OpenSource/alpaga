@@ -23,9 +23,9 @@ export const test = base.extend<Clavier>({
 
 export { expect };
 
-export type Scenario = "studio" | "epingle" | "seances" | "cinq" | "douze" | "attention" | "alerte" | "tableau" | "echec" | "deux";
+export type Scenario = "studio" | "epingle" | "seances" | "cinq" | "douze" | "attention" | "alerte" | "tableau" | "echec" | "deux" | "refus";
 
-export const SCENARIOS: Scenario[] = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "tableau", "echec", "deux"];
+export const SCENARIOS: Scenario[] = ["studio", "epingle", "seances", "cinq", "douze", "attention", "alerte", "tableau", "echec", "deux", "refus"];
 
 /** Ouvre la simulation de la barre dans un scénario, comme dans l'app Mac (`?mac`). */
 export async function ouvrir(page: Page, scenario: Scenario) {

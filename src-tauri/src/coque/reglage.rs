@@ -205,14 +205,16 @@ mod tests {
         assert_eq!(boxes(&Settings::read(&settings.write())), [("ouverte", false), ("reservee", false)]);
     }
 
-    /// Les cases de l'app. Aucune intégration n'est réservée : un fichier n'en ajoute pas.
+    /// Les cases de l'app : les appels, sur Mac seulement. Aucune intégration n'est
+    /// réservée : un fichier n'en ajoute pas.
     #[test]
     fn les_cases_de_l_app() {
         let registry = registre::all();
         let keys = |settings: &Settings| -> Vec<&'static str> {
             settings.boxes(registry.iter().map(|(integration, _)| *integration)).iter().map(|one| one.cle).collect()
         };
-        assert_eq!(keys(&Settings::default()), Vec::<&str>::new());
-        assert_eq!(keys(&Settings::read(b"{\"inconnue\":true}")), Vec::<&str>::new());
+        let known: &[&str] = if cfg!(target_os = "macos") { &["visio"] } else { &[] };
+        assert_eq!(keys(&Settings::default()), known);
+        assert_eq!(keys(&Settings::read(b"{\"inconnue\":true}")), known);
     }
 }
