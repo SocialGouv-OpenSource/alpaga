@@ -13,6 +13,15 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.20 — 23 décembre 2026
+
+- Une invitation à une équipe s'affiche maintenant sous « Invitations » : cliquez-la pour rejoindre l'équipe ou refuser. Sur ordinateur pour l'instant. <!-- #1082 -->
+- Dans la version terminal, Ctrl+P crée un sondage et « c » clôt le vôtre ; « t » montre aux autres quand vous écrivez, ce qui est coupé au départ. <!-- #1085 -->
+- Sur Android, le trombone permet aussi de prendre une photo ou d'en choisir une. <!-- #1086 -->
+- Une image que le serveur refuse ne reste plus en chargement pendant de longues minutes. <!-- #1091 -->
+- Dans « Apparence », « Contraste » permet de renforcer les textes, les traits et les bords d'Alpaga, sans changer le réglage de votre appareil. <!-- #1092 -->
+- Quand on revient dans un canal, ou après un saut à une date, un message cité ne reste plus bloqué sur « Recherche du message cité… ». <!-- #1098 -->
+
 ## 0.4.19 — 23 décembre 2026
 
 - **Recherche.** Sur Mac et Linux, la recherche retrouve des messages anciens qui manquaient dans certains canaux. La remise en état se fait seule, au premier lancement.
