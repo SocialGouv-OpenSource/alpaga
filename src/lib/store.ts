@@ -613,7 +613,8 @@ export function viewNeighbor(step: -1 | 1) {
   if (next?.attachment) setState({ viewing: { message: next, attachment: next.attachment } });
 }
 let unbind: (() => void) | null = null;
-let pendingOpen: string | null = null;
+/** Canal à ouvrir dès que la liste le porte ; `exact` : lui-même, comme pour `openChannel`. */
+let pendingOpen: { id: string; exact: boolean } | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
 let autoOpen = true;
 
@@ -1307,12 +1308,11 @@ function onRooms(update: RoomsUpdate) {
   followThreads(update);
   markOpenThreadRead();
   // Rejoint par son adresse (/join #canal:serveur, #742) : on le reconnaît à ses adresses.
-  const joined = pendingOpen
-    ? listed.find((c) => (c.id === pendingOpen || c.aliases.includes(pendingOpen ?? "")) && !c.invited)
-    : undefined;
+  const pending = pendingOpen;
+  const joined = pending && listed.find((c) => (c.id === pending.id || c.aliases.includes(pending.id)) && !c.invited);
   if (joined) {
     pendingOpen = null;
-    void openChannel(joined.id, true);
+    void openChannel(joined.id, true, pending.exact);
     return;
   }
   // Le canal ouvert vient d’être remplacé, et l’on est dans la nouvelle version : on y passe.
@@ -1652,7 +1652,7 @@ function openFromNotification(roomId: string) {
   if (channelById(state, roomId)) void openChannel(roomId, true, true);
   // L’invitation à une équipe n’est pas une conversation : sa réponse s’ouvre (#1080).
   else if (state.teamInvites.some((t) => t.id === roomId)) openModal("team-invite", roomId);
-  else pendingOpen = roomId;
+  else pendingOpen = { id: roomId, exact: true };
 }
 
 // ---------------------------------------------------------------- rappels (#661)
@@ -3431,7 +3431,7 @@ export const browseTeam = (teamId: string): Promise<BrowseItem[]> => backend.bro
 export async function joinChannel(roomId: string, via: string[]): Promise<boolean> {
   try {
     await backend.join(roomId, via);
-    pendingOpen = roomId;
+    pendingOpen = { id: roomId, exact: false };
     if (channelById(state, roomId)?.invited === false) {
       pendingOpen = null;
       void openChannel(roomId, true);
@@ -3720,7 +3720,7 @@ export async function createChannel(input: NewChannel): Promise<boolean> {
   if (!backend.createChannel) return false;
   try {
     const id = await backend.createChannel(input);
-    pendingOpen = id;
+    pendingOpen = { id, exact: false };
     setState({ modal: null });
     return true;
   } catch (e) {
@@ -4111,7 +4111,7 @@ export async function sendFirstMessage(body: string) {
     void openChannel(roomId, true);
     return;
   }
-  pendingOpen = roomId;
+  pendingOpen = { id: roomId, exact: false };
   window.setTimeout(() => {
     if (state.view !== "direct" || state.directDraft !== person || !state.directSending) return;
     setState({ directSending: false });
