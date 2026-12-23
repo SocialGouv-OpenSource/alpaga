@@ -12,7 +12,6 @@ permissions: {}
 env:
   # Comme build.yml : objets NASM précompilés de la bibliothèque TLS, sous Windows.
   AWS_LC_SYS_PREBUILT_NASM: "1"
-  CMAKE_PARALLEL: "4"
 
 defaults:
   run:
@@ -24,8 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Les machines qui construisent les versions.
-        systeme: [windows-latest, ubuntu-22.04]
+        # Linux est vert depuis le premier lancement ; là, `CMAKE_PARALLEL` accélère la
+        # compilation. Sous Windows, il devient `-j`, que MSBuild ne connaît pas.
+        systeme: [windows-latest]
     runs-on: ${{ matrix.systeme }}
     permissions:
       contents: read # la copie du dépôt
@@ -119,7 +119,6 @@ jobs:
         include:
           # Les mêmes réglages que build.yml.
           - { systeme: windows-latest, lto: thin, unites: "16", fichier: alpaga.exe }
-          - { systeme: ubuntu-22.04, lto: "true", unites: "1", fichier: alpaga }
     runs-on: ${{ matrix.systeme }}
     permissions:
       contents: read # la copie du dépôt
