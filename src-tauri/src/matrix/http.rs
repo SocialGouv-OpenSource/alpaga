@@ -24,11 +24,18 @@
 //! réponse avant : plus de réveil de la radio entre deux synchronisations.
 //! Une connexion morte est vue en 55 s au plus (au lieu de 25 s), avant le
 //! délai de 60 s de la synchronisation. Le bureau garde 15 s.
+//!
+//! Images et fichiers (#735) : trois essais au plus, voir [`MediaDownloads`].
 
-use std::time::Duration;
+use std::{pin::Pin, time::Duration};
 
 use anyhow::{Context, Result};
-use matrix_sdk::reqwest;
+use matrix_sdk::{
+    Client, Error,
+    config::RequestConfig,
+    media::{DefaultMediaFetcher, MediaFetcher, MediaRequestParameters},
+    reqwest,
+};
 
 /// Intervalle des pings HTTP/2, et délai laissé à leur réponse.
 #[cfg(not(mobile))]
@@ -64,6 +71,39 @@ fn builder(ping_interval: Duration, ping_timeout: Duration) -> reqwest::ClientBu
         .http2_keep_alive_interval(ping_interval)
         .http2_keep_alive_timeout(ping_timeout)
         .http2_keep_alive_while_idle(true)
+}
+
+/// Essais d'un téléchargement, le premier compris.
+const MEDIA_ATTEMPTS: usize = 3;
+
+/// Le téléchargement d'une image ou d'un fichier (#735).
+///
+/// Par défaut, le SDK relance pendant 15 min une requête qui reçoit une erreur
+/// 5xx. Or le pare-feu de Tchap répond à certaines vignettes par une page
+/// d'erreur 500 : chacune était demandée 21 fois à chaque lancement, pour rien,
+/// et l'image restait en chargement tout ce temps. Trois essais, sur une seconde
+/// et demie, suffisent à passer une erreur isolée ; ensuite, la page montre les
+/// initiales ou la carte du fichier, et `media.rs` décide quand redemander.
+#[derive(Debug)]
+pub(super) struct MediaDownloads;
+
+type Download<'a> = Pin<Box<dyn Future<Output = matrix_sdk::Result<Vec<u8>, Error>> + Send + 'a>>;
+
+impl MediaFetcher for MediaDownloads {
+    fn fetch_media_content<'a>(&'a self, client: &'a Client, request: &'a MediaRequestParameters) -> Download<'a> {
+        // Sans délai, comme le SDK : un gros fichier peut être long à recevoir.
+        let config = client.request_config().timeout(Some(Duration::MAX)).retry_limit(MEDIA_ATTEMPTS);
+        self.fetch_media_content_with_config(client, request, config)
+    }
+
+    fn fetch_media_content_with_config<'a>(
+        &'a self,
+        client: &'a Client,
+        request: &'a MediaRequestParameters,
+        config: RequestConfig,
+    ) -> Download<'a> {
+        DefaultMediaFetcher.fetch_media_content_with_config(client, request, config)
+    }
 }
 
 #[cfg(test)]
