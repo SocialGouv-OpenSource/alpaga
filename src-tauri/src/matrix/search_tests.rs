@@ -8,15 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     config::SyncSettings,
     deserialized_responses::TimelineEvent,
-    test_utils::{
-        mocks::MatrixMockServer,
-        wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{method, path, path_regex},
-        },
+    test_utils::wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path, path_regex},
     },
 };
 use serde_json::json;
@@ -30,7 +28,7 @@ use super::{
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_message_recu_se_retrouve_sans_ses_accents() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
 
     // Un nouveau message, une fois le salon ouvert : le cache d'événements l'indexe.
@@ -73,7 +71,7 @@ async fn un_message_recu_se_retrouve_sans_ses_accents() {
 /// le cache faisait échouer l'essai ci-dessus, et sortait des PR de la file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_resultat_que_le_serveur_ne_rend_pas_est_ecarte() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let client = bench.service.client().await.unwrap();
     let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap()).unwrap();
@@ -102,7 +100,7 @@ async fn un_resultat_que_le_serveur_ne_rend_pas_est_ecarte() {
 /// plus aucune requête, et un message de l'appareil est toujours rendu.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn apres_trop_d_echecs_la_recherche_ne_lit_plus_que_l_appareil() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let client = bench.service.client().await.unwrap();
     let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(ROOM).unwrap()).unwrap();
@@ -179,7 +177,7 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
         client.event_cache().unwrap().run_search_backfill(SearchBackfillStrategy::Background).await;
     }
 
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     quiet_sliding_sync(&server).await;
     let mut bench = session_with_room(&server).await;
     let base = bench.stores_dir().join("base");

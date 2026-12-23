@@ -4,6 +4,7 @@
 //! banc d'essai de `session_tests` : faux serveur Matrix, faux hôte, sans
 //! réseau, sans vrai appel.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -67,7 +68,7 @@ async fn with_participants(bench: &Bench, count: u64) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn appel_en_cours_apparait_change_et_disparait() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let quiet = || room(vec![message(OTHER, "$m1", 2, "Bonjour")], 0, vec![], vec![]);
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: quiet(), QUIET: quiet() } } })).await;
@@ -96,7 +97,7 @@ async fn appel_en_cours_apparait_change_et_disparait() {
 /// son événement : passé le délai qu'il porte, il ne compte plus.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn participant_perime_ne_compte_pas() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let channel = room(vec![message(OTHER, "$m1", 2, "Bonjour")], 0, vec![], vec![]);
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: channel } } })).await;

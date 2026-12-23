@@ -3,6 +3,7 @@
 //! quand le serveur refuse ou ne répond plus (#158, #159). Sur le banc d'essai
 //! de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -158,7 +159,7 @@ fn mention_link() -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modification_d_un_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$modification")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -186,7 +187,7 @@ async fn modification_d_un_message() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modification_qui_ajoute_une_mention() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$modification")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -204,7 +205,7 @@ async fn modification_qui_ajoute_une_mention() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suppression_d_un_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_redact().ok(event_id!("$suppression")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -219,7 +220,7 @@ async fn suppression_d_un_message() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn envoi_avec_et_sans_mention() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$envoi")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -292,7 +293,7 @@ async fn quote_when(bench: &Bench, moment: &str, id: &str, state: &str) -> Value
 /// chaque envoi de la liste.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_citation_revient_apres_un_saut_dans_le_canal() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     quiet_sliding_sync(&server).await;
     let bench = session_with_room(&server).await;
     let event = |id: &str| path_regex(format!(r"/rooms/.*/event/(%24|\$){id}$"));
@@ -371,7 +372,7 @@ async fn une_citation_revient_apres_un_saut_dans_le_canal() {
 /// Tchap, et l'auteur cité est mentionné, donc prévenu.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reponse_citee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$reponse")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -390,7 +391,7 @@ async fn reponse_citee() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suppression_refusee_par_le_serveur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_redact().respond_with_code_and_json(403, forbidden()).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -401,7 +402,7 @@ async fn suppression_refusee_par_le_serveur() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modification_refusee_par_le_serveur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().respond_with_code_and_json(403, forbidden()).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -414,7 +415,7 @@ async fn modification_refusee_par_le_serveur() {
 /// ni mention, donc sans prévenir à nouveau personne.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transfert_d_un_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$transfert")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -429,7 +430,7 @@ async fn transfert_d_un_message() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn envoi_apres_une_coupure() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // Coupure : le serveur répond 503 aux trois essais du premier message.
     let unavailable = json!({ "errcode": "M_UNKNOWN", "error": "indisponible" });
     server.mock_room_send().respond_with_code_and_json(503, unavailable).up_to_n_times(3).mount().await;
@@ -505,7 +506,7 @@ async fn wait_for_ids(bench: &Bench, expected: &[&str]) {
 /// direct.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canal_ouvert_sur_un_ancien_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let context = RoomContextResponseTemplate::new(old_message("$ancien", 2, "Le compte rendu"))
         .events_before(vec![old_message("$avant", 1, "Avant")])

@@ -2,6 +2,7 @@
 //! conversation : à l'arrivée, après une modification et dans une citation. Sur
 //! le banc d'essai de `messages_tests`, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -75,7 +76,7 @@ async fn sent_to_page(bench: &Bench, moment: &str, id: &str, ready: impl Fn(&Val
 /// Un message à l'arrivée, puis le même contenu par une modification et dans
 /// une citation. Rend le HTML des deux premiers et l'extrait cité.
 async fn through_the_conversation(html: &str) -> (String, String, String) {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     quiet_sliding_sync(&server).await;
     let bench = session_with_room(&server).await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();

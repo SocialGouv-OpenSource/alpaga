@@ -2,14 +2,12 @@
 //! l'historique chargé sur l'appareil. Sur le banc d'essai de `session_tests` :
 //! faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     config::SyncSettings,
-    test_utils::{
-        mocks::MatrixMockServer,
-        wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{method, path, path_regex},
-        },
+    test_utils::wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path, path_regex},
     },
 };
 use serde_json::json;
@@ -21,7 +19,7 @@ const OTHER: &str = "@autre:localhost";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fichiers_du_canal_sans_les_messages() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_room_state_encryption().plain().mount().await;
     let bench = Bench::new();
@@ -89,7 +87,7 @@ async fn fichiers_du_canal_sans_les_messages() {
 async fn une_image_refusee_n_est_pas_redemandee_sans_fin() {
     use std::time::{Duration, Instant};
 
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");

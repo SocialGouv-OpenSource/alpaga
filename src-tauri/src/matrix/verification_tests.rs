@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     Client,
     reqwest::{self, StatusCode},
@@ -34,7 +35,7 @@ const OTHER: &str = "ANCIEN";
 /// appareil du compte. Il a les clés de signature du compte, et s'est signé
 /// avec, seulement si `signed`.
 async fn server_with_other_device(signed: bool) -> (MatrixMockServer, Client) {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     // L'appareil d'Alpaga, que le faux serveur ne connaît pas : ses clés sont
     // acceptées sans être gardées. Elles ne comptent pas ici.

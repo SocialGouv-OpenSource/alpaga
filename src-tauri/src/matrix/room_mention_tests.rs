@@ -9,6 +9,7 @@
 //! lui. Sur le banc d'essai de `session_tests` : faux serveur Matrix, faux
 //! hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     ruma::{
         RoomId, UserId,
@@ -141,7 +142,7 @@ fn ignored_in(rooms: &Value, id: &str) -> (Value, Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn room_ignore_dans_un_canal_sans_sourdine_et_sans_perdre_les_mentions() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     let at_room = text("@room réunion à 14 h", json!({ "room": true }));
     let at_room_and_me = text("@room, et toi surtout", json!({ "room": true, "user_ids": [user_id()] }));
@@ -182,7 +183,7 @@ async fn room_ignore_dans_un_canal_sans_sourdine_et_sans_perdre_les_mentions() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_reglage_survit_a_un_changement_de_niveau_pas_a_une_sourdine() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     let at_room = text("@room réunion à 14 h", json!({ "room": true }));
     bench.service.set_room_mention_ignored(CHANNEL.into(), true).await.unwrap();
