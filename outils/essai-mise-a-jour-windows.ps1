@@ -6,9 +6,10 @@
 # Le setup candidat est lancé comme par le greffon de mise à jour (`updater_parameters`,
 # tauri-plugin-updater ; `/ALPAGAPID=`, updates.rs). Deux cas :
 # - « se ferme » : l'app se termine elle-même (`ExitProcess`) juste après le lancement du setup,
-#   comme le greffon. Windows met alors jusqu'à 2 s à la fermer (WebView2), et l'installateur
-#   qui veut l'arrêter pendant ce temps échoue : c'est la course de #713. L'arrêter de
-#   l'extérieur ne la joue pas, l'installateur sait le faire ;
+#   comme le greffon. Sur le PC de la recette, Windows mettait 1,8 s à la fermer (WebView2), et
+#   l'installateur, qui ne peut pas arrêter un processus déjà en train de finir, renonçait :
+#   c'est la course de #713. Un runner la ferme plus vite que l'installateur ne regarde :
+#   l'essai la tient donc 2 s dans cet état, en s'y attachant comme un débogueur ;
 # - « reste ouverte » : elle ne s'arrête pas ; le crochet de l'installateur (nsis/hooks.nsh)
 #   attend 15 s, puis l'arrête.
 # Dans les deux, Alpaga doit revenir seul, dans la nouvelle version, sans fenêtre d'erreur, et
@@ -29,14 +30,64 @@ $Sortie = (Resolve-Path $Sortie).Path
 $Precedent = (Resolve-Path $Precedent).Path
 $Candidat = (Resolve-Path $Candidat).Path
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-# La fin de l'app vue de l'intérieur : `std::process::exit` appelle `ExitProcess`. On la lance
-# dans le processus d'Alpaga, depuis un fil créé pour cela ; kernel32 est à la même adresse
-# dans tous les processus d'une même session.
-Add-Type -Namespace Essai -Name Processus -MemberDefinition @"
-[DllImport("kernel32", SetLastError = true)] public static extern IntPtr OpenProcess(uint acces, bool herite, int pid);
-[DllImport("kernel32", CharSet = CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr module, string nom);
-[DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string nom);
-[DllImport("kernel32", SetLastError = true)] public static extern IntPtr CreateRemoteThread(IntPtr processus, IntPtr attributs, UIntPtr pile, IntPtr depart, IntPtr parametre, uint options, IntPtr fil);
+# La fin de l'app vue de l'intérieur : `std::process::exit` appelle `ExitProcess`. On l'appelle
+# dans le processus d'Alpaga, depuis un fil créé pour cela (kernel32 est à la même adresse dans
+# tous les processus d'une session). Un processus débogué ne disparaît qu'une fois sa fin
+# acquittée par son débogueur : d'ici là, il est encore listé, et ne peut plus être arrêté.
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class Fermeture {
+  [DllImport("kernel32", SetLastError = true)] static extern IntPtr OpenProcess(uint acces, bool herite, int pid);
+  [DllImport("kernel32", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module, string nom);
+  [DllImport("kernel32", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string nom);
+  [DllImport("kernel32", SetLastError = true)] static extern IntPtr CreateRemoteThread(IntPtr p, IntPtr a, UIntPtr pile, IntPtr depart, IntPtr param, uint options, IntPtr fil);
+  [DllImport("kernel32", SetLastError = true)] static extern bool DebugActiveProcess(int pid);
+  [DllImport("kernel32", SetLastError = true)] static extern bool DebugSetProcessKillOnExit(bool arreter);
+  [DllImport("kernel32", SetLastError = true)] static extern bool WaitForDebugEvent(byte[] evenement, uint ms);
+  [DllImport("kernel32", SetLastError = true)] static extern bool ContinueDebugEvent(int pid, int fil, uint suite);
+  [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+  const uint CONTINUER = 0x00010002, NON_TRAITEE = 0x80010001;
+  public static volatile string Etat = "";
+  // Rend la main quand l'app est en train de finir ; elle disparaît « tenue » ms plus tard.
+  public static string Lancer(int pid, int tenue) {
+    var enCours = new ManualResetEventSlim();
+    Etat = "";
+    var fil = new Thread(() => {
+      try {
+        if (!DebugActiveProcess(pid)) { Etat = "attache refusée : " + Marshal.GetLastWin32Error(); return; }
+        DebugSetProcessKillOnExit(false);
+        IntPtr app = OpenProcess(0x043A, false, pid);
+        IntPtr sortir = GetProcAddress(GetModuleHandle("kernel32.dll"), "ExitProcess");
+        if (CreateRemoteThread(app, IntPtr.Zero, UIntPtr.Zero, sortir, IntPtr.Zero, 0, IntPtr.Zero) == IntPtr.Zero) {
+          Etat = "demande refusée : " + Marshal.GetLastWin32Error(); return;
+        }
+        var e = new byte[176];
+        while (WaitForDebugEvent(e, 30000)) {
+          int genre = BitConverter.ToInt32(e, 0), filApp = BitConverter.ToInt32(e, 8);
+          uint suite = CONTINUER;
+          // Une exception de l'app reste à l'app ; seul le point d'arrêt de l'attache est pour nous.
+          if (genre == 1 && BitConverter.ToUInt32(e, 16) != 0x80000003) suite = NON_TRAITEE;
+          if (genre == 3 || genre == 6) CloseHandle((IntPtr)BitConverter.ToInt64(e, 16));
+          if (genre == 5) {
+            Etat = "fin";
+            enCours.Set();
+            Thread.Sleep(tenue);
+            ContinueDebugEvent(pid, filApp, suite);
+            return;
+          }
+          ContinueDebugEvent(pid, filApp, suite);
+        }
+        Etat = "l'app n'a pas fini en 30 s";
+      } finally { enCours.Set(); }
+    });
+    fil.IsBackground = true;
+    fil.Start();
+    enCours.Wait();
+    return Etat;
+  }
+}
 "@
 
 $donnees = @($env:APPDATA, $env:LOCALAPPDATA) | ForEach-Object { Join-Path $_ "fr.gouv.social.alpaga" }
@@ -70,16 +121,6 @@ function Trouver-Alpaga {
   Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
     ForEach-Object { Get-ItemProperty $_.PSPath } |
     Where-Object { $_.DisplayName -eq "Alpaga" } | Select-Object -First 1
-}
-
-# L'app se termine elle-même, code 0 : elle le demande, et rend la main avant d'être fermée.
-function Terminer-DeLInterieur([int] $numero) {
-  # PROCESS_CREATE_THREAD, VM_OPERATION, VM_READ, VM_WRITE et QUERY_INFORMATION.
-  $processus = [Essai.Processus]::OpenProcess(0x043A, $false, $numero)
-  $sortir = [Essai.Processus]::GetProcAddress([Essai.Processus]::GetModuleHandle("kernel32.dll"), "ExitProcess")
-  if ($processus -eq [IntPtr]::Zero -or $sortir -eq [IntPtr]::Zero) { Echec "impossible de demander à l'app de se terminer" }
-  $fil = [Essai.Processus]::CreateRemoteThread($processus, [IntPtr]::Zero, [UIntPtr]::Zero, $sortir, [IntPtr]::Zero, 0, [IntPtr]::Zero)
-  if ($fil -eq [IntPtr]::Zero) { Echec "l'app n'a pas reçu la demande de se terminer" }
 }
 
 # Attend une fenêtre de ce processus, puis dix secondes de vie.
@@ -136,8 +177,10 @@ function Essayer([string] $nom, [bool] $seFerme) {
   $debut = Get-Date
   $maj = Start-Process -FilePath $Candidat -ArgumentList $arguments -PassThru
   if ($seFerme) {
-    Terminer-DeLInterieur $app.Id
-    if ($app.WaitForExit(14000)) { Write-Host "L'ancienne version s'est fermée en $([int]((Get-Date) - $debut).TotalMilliseconds) ms." }
+    $fin = [Fermeture]::Lancer($app.Id, 2000)
+    if ($fin -ne "fin") { Echec "l'app n'a pas pu se terminer comme par le greffon ($fin)" }
+    $app.WaitForExit()
+    Write-Host "L'ancienne version a disparu $([int]((Get-Date) - $debut).TotalMilliseconds) ms après le lancement du setup."
   }
   if (-not $maj.WaitForExit(120000)) { Echec "l'installateur n'a pas fini en 120 s : une fenêtre d'erreur l'attend sans doute" }
   $duree = [int]((Get-Date) - $debut).TotalSeconds
