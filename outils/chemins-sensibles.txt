@@ -53,6 +53,7 @@ src-tauri/Cargo.lock @ ^(matrix-sdk|vodozemac|ruma|keyring|rustls|ring$|aws-lc|s
 
 [Stockage et migrations]
 src-tauri/src/backup.rs
+src-tauri/src/autofill.rs
 src-tauri/gen/android/app/src/main/res/xml/backup_rules.xml
 src-tauri/gen/android/app/src/main/res/xml/data_extraction_rules.xml
 src-tauri/src/matrix.rs fn stores_root|cleanup_stores|cleanup_unsaved_stores|share_stores
