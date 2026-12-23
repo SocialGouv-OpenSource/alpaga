@@ -72,7 +72,13 @@ final class ShareViewController: UIViewController {
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    guard work == nil else { return }
+    guard work == nil, !finished else { return }
+    // Sur iPad, Alpaga garde l'interface du bureau, qui ne reprend pas les partages : la copie y
+    // resterait sans que personne ne l'efface.
+    guard UIDevice.current.userInterfaceIdiom == .phone else {
+      show("Sur iPad, Alpaga ne reçoit pas encore les partages. Rien n’a été gardé.")
+      return
+    }
     let items = (extensionContext?.inputItems ?? []).compactMap { $0 as? NSExtensionItem }
     work = Task { [weak self] in
       guard let store = try? ShareStore() else {

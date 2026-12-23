@@ -307,7 +307,7 @@ Sur Android, pour garder une image ou un fichier reçu, touchez « Partager » :
 
 Sur Android, vous pouvez aussi partager vers Alpaga depuis une autre app : des photos, des fichiers, un lien ou un texte. Touchez « Partager » dans cette app, puis « Alpaga », et choisissez le canal ou la conversation. Rien ne part tout de suite : le contenu attend dans la zone de saisie, à la suite de ce que vous y aviez écrit, et vous l’envoyez vous-même. Vingt fichiers au plus par partage. Si vous n’êtes pas connecté, le partage attend votre connexion, une heure au plus.
 
-Sur iPhone, le partage vers Alpaga se fait en deux temps. Touchez « Partager », puis « Alpaga », et « OK » : votre iPhone garde le contenu. Ouvrez ensuite Alpaga, qui vous demande le canal.
+Sur iPhone, le partage vers Alpaga se fait en deux temps. Touchez « Partager », puis « Alpaga », et « OK » : votre iPhone garde le contenu. Ouvrez ensuite Alpaga, qui vous demande le canal. Sur iPad, ce n’est pas encore possible.
 
 ## Vos données
 

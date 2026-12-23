@@ -111,6 +111,9 @@ final class ShareStore: @unchecked Sendable {
   private func coordinated(_ url: URL, _ read: (URL) throws -> Int64) throws -> Int64 {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+    // Le coordinateur ouvre lui-même le fichier : un tube le ferait attendre sans fin.
+    var before = stat()
+    guard stat(url.path, &before) != 0 || before.st_mode & S_IFMT == S_IFREG else { throw Refusal.unreadable }
     var fault: NSError?
     var result: Result<Int64, Error> = .failure(Refusal.unreadable)
     NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &fault) { ready in
