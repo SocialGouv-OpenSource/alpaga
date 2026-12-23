@@ -161,6 +161,221 @@ pub(crate) fn dessiner(frame: &mut Frame, vote: &Vote) {
     fenetre(frame, "Voter", lignes, Line::from(consigne.dim()));
 }
 
+/// L'événement de la TUI qui dit si le sondage est parti : vide, ou le refus.
+pub const CREE: &str = "tui:sondage";
+
+/// Un sondage a au plus vingt réponses.
+const REPONSES_MAX: usize = 20;
+
+/// « Créer un sondage » (Ctrl+P, #1075).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Creation {
+    pub room_id: String,
+    pub question: String,
+    /// La dernière est vide : une autre s'ajoute dès qu'on y écrit.
+    pub reponses: Vec<String>,
+    pub multiple: bool,
+    /// Votes visibles tout de suite ; sinon, à la clôture.
+    pub visibles: bool,
+    /// La ligne où l'on est : la question, les réponses, les deux choix, « Envoyer ».
+    pub champ: usize,
+    pub en_cours: bool,
+    pub erreur: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Champ {
+    Question,
+    Reponse(usize),
+    Multiple,
+    Visibles,
+    Envoyer,
+}
+
+impl Creation {
+    pub fn new(room_id: String) -> Self {
+        Self {
+            room_id,
+            question: String::new(),
+            reponses: vec![String::new(); 2],
+            multiple: false,
+            visibles: true,
+            champ: 0,
+            en_cours: false,
+            erreur: None,
+        }
+    }
+
+    fn ou(&self) -> Champ {
+        match self.champ {
+            0 => Champ::Question,
+            n if n <= self.reponses.len() => Champ::Reponse(n - 1),
+            n => [Champ::Multiple, Champ::Visibles]
+                .into_iter()
+                .nth(n - self.reponses.len() - 1)
+                .unwrap_or(Champ::Envoyer),
+        }
+    }
+
+    fn derniere(&self) -> usize {
+        self.reponses.len() + 3
+    }
+
+    fn remplies(&self) -> Vec<String> {
+        self.reponses.iter().map(|r| r.trim().to_owned()).filter(|r| !r.is_empty()).collect()
+    }
+
+    /// Ce que le moteur attend : la question, les réponses, le nombre permis.
+    pub fn a_envoyer(&self) -> (String, Vec<String>, u64) {
+        let reponses = self.remplies();
+        let max = if self.multiple { reponses.len() as u64 } else { 1 };
+        (self.question.trim().to_owned(), reponses, max)
+    }
+
+    /// Écrit ou colle dans la ligne où l'on est.
+    pub fn ecrire(&mut self, texte: &str) {
+        let texte = texte.replace(['\n', '\r'], " ");
+        match self.ou() {
+            Champ::Question => self.question.push_str(&texte),
+            Champ::Reponse(i) => {
+                self.reponses[i].push_str(&texte);
+                if i + 1 == self.reponses.len() && self.reponses.len() < REPONSES_MAX {
+                    self.reponses.push(String::new());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn effacer(&mut self) {
+        match self.ou() {
+            Champ::Question => {
+                self.question.pop();
+            }
+            Champ::Reponse(i) => {
+                self.reponses[i].pop();
+            }
+            _ => {}
+        }
+    }
+
+    fn basculer(&mut self) {
+        match self.ou() {
+            Champ::Multiple => self.multiple = !self.multiple,
+            Champ::Visibles => self.visibles = !self.visibles,
+            _ => {}
+        }
+    }
+}
+
+/// « Clore ce sondage ? » : la clôture est définitive (#1075).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cloture {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub event_id: String,
+    pub question: String,
+}
+
+impl Appli {
+    pub(crate) fn proposer_la_cloture(&mut self) {
+        let choisi = self.en_main().filter(|m| m.cloturable()).cloned();
+        let vue = self.vue_active().map(|v| (v.room_id.clone(), v.thread_root.clone()));
+        if let (Some(message), Some((room_id, thread_root))) = (choisi, vue) {
+            let question = message.poll.map(|p| p.question).unwrap_or_default();
+            let event_id = message.event_id.unwrap_or_default();
+            self.cloture = Some(Cloture { room_id, thread_root, event_id, question });
+        }
+    }
+
+    pub(crate) fn sondage_cree(&mut self, refus: &str) {
+        let Some(creation) = self.creation.as_mut() else { return };
+        creation.en_cours = false;
+        if refus.is_empty() {
+            self.creation = None;
+            self.info = Some("Sondage envoyé.".into());
+        } else {
+            creation.erreur = Some(refus.to_owned());
+        }
+    }
+
+    pub(crate) fn touche_creation(&mut self, cle: KeyEvent, ctrl: bool) -> Option<Action> {
+        let creation = self.creation.as_mut()?;
+        // Parti : la fenêtre attend la réponse, Échap la referme.
+        if creation.en_cours && cle.code != KeyCode::Esc {
+            return None;
+        }
+        creation.erreur = None;
+        match cle.code {
+            KeyCode::Esc => self.creation = None,
+            KeyCode::Up | KeyCode::BackTab => creation.champ = creation.champ.saturating_sub(1),
+            KeyCode::Down | KeyCode::Tab => creation.champ = (creation.champ + 1).min(creation.derniere()),
+            KeyCode::Backspace => creation.effacer(),
+            KeyCode::Char(' ') if matches!(creation.ou(), Champ::Multiple | Champ::Visibles) => creation.basculer(),
+            KeyCode::Char(c) if !ctrl => creation.ecrire(c.encode_utf8(&mut [0; 4])),
+            KeyCode::Enter => match creation.ou() {
+                Champ::Multiple | Champ::Visibles => creation.basculer(),
+                Champ::Envoyer => {
+                    let (question, reponses, _) = creation.a_envoyer();
+                    if question.is_empty() {
+                        creation.erreur = Some("Écrivez la question.".into());
+                    } else if reponses.len() < 2 {
+                        creation.erreur = Some("Il faut au moins deux réponses.".into());
+                    } else {
+                        creation.en_cours = true;
+                        return Some(Action::CreerUnSondage(creation.clone()));
+                    }
+                }
+                _ => creation.champ += 1,
+            },
+            _ => {}
+        }
+        None
+    }
+}
+
+pub(crate) fn dessiner_la_creation(frame: &mut Frame, creation: &Creation) {
+    let ou = creation.ou();
+    let mut lignes = Vec::new();
+    let ligne = |ici: bool, texte: String| {
+        let ligne = Line::from(format!("{} {texte}", if ici { "›" } else { " " }));
+        if ici { ligne.reversed() } else { ligne }
+    };
+    let curseur = |ici: bool| if ici { "▏" } else { "" };
+    let ici = ou == Champ::Question;
+    lignes.push(ligne(ici, format!("Question : {}{}", creation.question, curseur(ici))));
+    // Huit réponses au plus à l'écran, autour de celle où l'on écrit.
+    let courante = if let Champ::Reponse(i) = ou { i } else { creation.reponses.len() - 1 };
+    let debut = courante.saturating_sub(7);
+    for (i, reponse) in creation.reponses.iter().enumerate().skip(debut).take(8) {
+        let ici = ou == Champ::Reponse(i);
+        lignes.push(ligne(ici, format!("Réponse {} : {reponse}{}", i + 1, curseur(ici))));
+    }
+    lignes.push(Line::from(""));
+    let coche = if creation.multiple { "[x]" } else { "[ ]" };
+    lignes.push(ligne(ou == Champ::Multiple, format!("{coche} Plusieurs réponses possibles")));
+    let votes = if creation.visibles { "tout de suite" } else { "à la clôture" };
+    lignes.push(ligne(ou == Champ::Visibles, format!("Votes visibles : {votes}")));
+    lignes.push(ligne(ou == Champ::Envoyer, "Envoyer le sondage".into()));
+    if creation.en_cours {
+        lignes.push(Line::from("Envoi…".dim()));
+    }
+    if let Some(erreur) = &creation.erreur {
+        lignes.push(Line::from(erreur.clone().red()));
+    }
+    let consigne = groupes(&["↑ ↓ : ligne", "Entrée : suite, changer ou envoyer", "Échap : annuler"]);
+    fenetre(frame, "Créer un sondage", lignes, Line::from(consigne.dim()));
+}
+
+pub(crate) fn dessiner_la_cloture(frame: &mut Frame, cloture: &Cloture) {
+    let lignes = vec![
+        Line::from(cloture.question.clone().bold()),
+        Line::from("Plus personne ne pourra voter, et c’est définitif."),
+    ];
+    let consigne = groupes(&["o : clore", "Une autre touche : annuler"]).bold();
+    fenetre(frame, "Clore ce sondage ?", lignes, Line::from(consigne));
+}
+
 /// Ce que devient un texte envoyé (#948), comme sur le bureau (`parseCommand`).
 #[derive(Debug, PartialEq)]
 pub enum Commande {
@@ -296,6 +511,83 @@ mod tests {
         let mut appli = choisi(1, true, true);
         appli.touche(KeyCode::Char('v').into());
         assert_eq!((appli.vote.is_none(), appli.brouillon.as_str()), (true, "v"));
+    }
+
+    /// Créer (#1075) : une réponse s'ajoute dès qu'on écrit la dernière ; un
+    /// sondage incomplet ne part pas ; un refus garde tout ce qui est écrit.
+    #[test]
+    fn creer_un_sondage() {
+        let mut appli = choisi(1, true, true);
+        appli.touche(KeyCode::Esc.into());
+        let ctrl_p = KeyEvent::new(KeyCode::Char('p'), crossterm::event::KeyModifiers::CONTROL);
+        appli.touche(ctrl_p);
+        appli.coller("Quel\njour ?");
+        // Jusqu'à « Envoyer » : il manque les réponses.
+        for _ in 0..9 {
+            appli.touche(KeyCode::Down.into());
+        }
+        assert_eq!(appli.touche(KeyCode::Enter.into()), None);
+        assert!(appli.creation.as_ref().unwrap().erreur.as_ref().unwrap().contains("deux réponses"));
+        for _ in 0..4 {
+            appli.touche(KeyCode::Up.into());
+        }
+        for reponse in ["Lundi", "Mardi", "Jeudi"] {
+            for c in reponse.chars() {
+                appli.touche(KeyCode::Char(c).into());
+            }
+            appli.touche(KeyCode::Enter.into());
+        }
+        // La quatrième, vide, puis « Plusieurs réponses » et « Votes visibles ».
+        appli.touche(KeyCode::Down.into());
+        appli.touche(KeyCode::Char(' ').into());
+        appli.touche(KeyCode::Down.into());
+        appli.touche(KeyCode::Enter.into());
+        appli.touche(KeyCode::Down.into());
+        let Some(Action::CreerUnSondage(creation)) = appli.touche(KeyCode::Enter.into()) else {
+            panic!("sondage attendu : {:?}", appli.creation)
+        };
+        let reponses = ["Lundi", "Mardi", "Jeudi"].map(String::from).to_vec();
+        assert_eq!(creation.a_envoyer(), ("Quel jour ?".into(), reponses, 3));
+        assert!(!creation.visibles);
+        assert_eq!(appli.touche(KeyCode::Enter.into()), None, "un seul envoi");
+        appli.recevoir(CREE, "Refusé");
+        assert_eq!(appli.creation.as_ref().unwrap().erreur.as_deref(), Some("Refusé"));
+        appli.recevoir(CREE, "");
+        assert_eq!(appli.creation, None);
+    }
+
+    /// Clore (#1075) : le sien seulement, après confirmation.
+    #[test]
+    fn clore_son_sondage() {
+        let mut appli = choisi(1, true, false);
+        appli.touche(KeyCode::Char('c').into());
+        assert_eq!((appli.cloture.is_none(), appli.brouillon.as_str()), (true, "c"), "celui d'un autre");
+        appli.touche(KeyCode::Backspace.into());
+        appli.canal_ouvert.as_mut().unwrap().timeline.items[0].own = true;
+        appli.touche(KeyCode::Char('c').into());
+        assert_eq!(appli.touche(KeyCode::Esc.into()), None);
+        assert_eq!(appli.cloture, None);
+        appli.touche(KeyCode::Char('c').into());
+        let Some(Action::Clore(cloture)) = appli.touche(KeyCode::Char('o').into()) else { panic!("clôture attendue") };
+        assert_eq!((cloture.event_id.as_str(), cloture.question.as_str()), ("$p", "Quel jour ?"));
+    }
+
+    #[test]
+    fn creation_a_l_ecran() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut appli = choisi(1, true, true);
+        let mut creation = Creation::new("!s".into());
+        creation.reponses = (1..=20).map(|i| format!("Choix {i}")).collect();
+        creation.champ = 20;
+        appli.creation = Some(creation);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::vue::dessiner(frame, &appli)).unwrap();
+        let vu: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+        for attendu in ["Réponse 20 : Choix 20▏", "Réponse 13", "Votes visibles : tout de suite", "Envoyer le sondage"]
+        {
+            assert!(vu.contains(attendu), "« {attendu} » absent : {vu}");
+        }
+        assert!(!vu.contains("Réponse 12 "));
     }
 
     /// `/me` part en action ; une commande inconnue ne part pas, et reste dans la saisie.

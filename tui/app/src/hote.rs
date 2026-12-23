@@ -93,21 +93,35 @@ pub fn dossier_de_donnees() -> Result<PathBuf> {
     Ok(dirs::data_dir().context("dossier de données introuvable")?.join("alpaga-tui"))
 }
 
-/// « Ne pas déranger » (#949), gardé d'un lancement à l'autre : un fichier vide
-/// du dossier de données. Le réglage du bureau reste dans l'app de bureau.
-fn marque_du_silence(dossier: &Path) -> PathBuf {
-    dossier.join("ne-pas-deranger")
+/// Les réglages de la TUI, gardés d'un lancement à l'autre : un fichier vide du
+/// dossier de données quand le réglage est actif. Ceux du bureau restent dans
+/// l'app de bureau.
+#[derive(Clone, Copy, Debug)]
+pub enum Reglage {
+    /// « Ne pas déranger » (#949).
+    Silence,
+    /// Signaler aux autres qu'on écrit (#1076).
+    SignalerLaSaisie,
 }
 
-pub fn silence(dossier: &Path) -> bool {
-    marque_du_silence(dossier).exists()
-}
+impl Reglage {
+    fn fichier(self, dossier: &Path) -> PathBuf {
+        dossier.join(match self {
+            Self::Silence => "ne-pas-deranger",
+            Self::SignalerLaSaisie => "signaler-la-saisie",
+        })
+    }
 
-pub fn garder_le_silence(dossier: &Path, silence: bool) {
-    let marque = marque_du_silence(dossier);
-    let fait = if silence { std::fs::write(marque, b"") } else { std::fs::remove_file(marque) };
-    if let Err(e) = fait {
-        tracing::warn!("« Ne pas déranger » non gardé : {e}");
+    pub fn lire(self, dossier: &Path) -> bool {
+        self.fichier(dossier).exists()
+    }
+
+    pub fn garder(self, dossier: &Path, actif: bool) {
+        let fichier = self.fichier(dossier);
+        let fait = if actif { std::fs::write(fichier, b"") } else { std::fs::remove_file(fichier) };
+        if let Err(e) = fait {
+            tracing::warn!("réglage {self:?} non gardé : {e}");
+        }
     }
 }
 

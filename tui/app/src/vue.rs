@@ -87,7 +87,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
-                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+L : membres   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -128,6 +128,10 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre(frame, "Invitation", lignes, Line::from(consigne));
     } else if let Some(rappel) = &appli.rappel {
         crate::gardes::fenetre_rappel(frame, rappel);
+    } else if let Some(creation) = &appli.creation {
+        crate::sondages::dessiner_la_creation(frame, creation);
+    } else if let Some(cloture) = &appli.cloture {
+        crate::sondages::dessiner_la_cloture(frame, cloture);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
     } else if let Some(membres) = &appli.membres {
@@ -212,8 +216,7 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
 const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
-    ("↑ ↓", "choisir un canal"),
-    ("Entrée", "l’ouvrir"),
+    ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
     ("/", "rechercher dans les messages"),
@@ -228,6 +231,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("-", "mettre le canal en basse priorité, ou l’en retirer"),
     ("a", "notifications du canal, et vos mots-clés"),
     ("z", "ne pas déranger : une mention ne sonne plus"),
+    ("t", "montrer aux autres quand vous écrivez, ou non"),
     ("v", "vérifier cette session"),
     ("c", "donner la clé de récupération"),
     ("d", "se déconnecter"),
@@ -785,6 +789,9 @@ fn aide_du_message(appli: &Appli) -> String {
     }
     if message.votable() {
         touches.push("v : voter");
+    }
+    if message.cloturable() {
+        touches.push("c : clore");
     }
     if message.enregistrable() {
         touches.push("s : télécharger");
