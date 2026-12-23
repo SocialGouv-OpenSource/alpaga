@@ -296,7 +296,7 @@ L’app pour iPhone et Android reprend les mêmes canaux, fils et messages direc
 - **Agir sur un message.** Faites un appui long sur le message : réagir, répondre dans le fil, copier le texte, enregistrer, vous le faire rappeler, et pour vos messages, modifier ou supprimer. Avec un lecteur d’écran ou un clavier, le bouton « Plus d’actions », après le texte du message, ouvre les mêmes choix.
 - **Me le rappeler.** Dans les actions d’un message (appui long), « Me le rappeler… » propose une heure : une bannière vous ramène au message à l’heure choisie. Vos rappels à venir sont dans l’onglet Compte, « Rappels », où vous pouvez les annuler. Ils sont gardés sur ce téléphone seulement : ceux de l’ordinateur ne s’y affichent pas.
 - **Sur Android,** le bouton Retour ferme la page ouverte, puis met Alpaga en arrière-plan sans le fermer.
-- **Taille du texte.** Sur iPhone, le texte d’Alpaga suit le réglage « Taille du texte » de l’iPhone (Réglages › Accessibilité › Affichage et taille du texte), jusqu’à deux fois la taille normale. La barre d’onglets du bas garde sa taille, comme dans les autres apps de l’iPhone.
+- **Taille du texte.** Sur iPhone, le texte d’Alpaga suit le réglage « Taille du texte » de l’iPhone (Réglages › Accessibilité › Affichage et taille du texte), jusqu’à deux fois la taille normale. Sur Android, il suit de même la « Taille de la police » du téléphone (Paramètres › Affichage, ou Accessibilité), sans relancer Alpaga. La barre d’onglets du bas garde sa taille.
 
 Quand le texte d’un lien ne montre pas le site où il mène, par exemple « Plan de migration », Alpaga vous montre ce site et l’adresse complète avant de l’ouvrir. Un appui long sur un lien montre son adresse sans l’ouvrir, et permet de la copier.
 

@@ -3,6 +3,7 @@ package fr.gouv.social.alpaga
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -93,6 +95,16 @@ class MainActivity : TauriActivity() {
   }
 
   /**
+   * Taille de police changée pendant qu'Alpaga tourne (#1003, `fontScale` dans le
+   * manifeste) : la page la relit, sans que l'activité soit recréée ni la page rechargée.
+   */
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    bridge.scale = newConfig.fontScale
+    page?.evaluateJavascript("dispatchEvent(new Event('alpaga-police'))", null)
+  }
+
+  /**
    * La page s'affiche sous les barres du système (bord à bord). La WebView ne
    * donne pas leurs hauteurs à `env(safe-area-inset-*)` et ne rétrécit pas
    * quand le clavier s'ouvre : l'activité s'en charge.
@@ -106,7 +118,15 @@ class MainActivity : TauriActivity() {
       }
     })
     page = webView
+    bridge.scale = resources.configuration.fontScale
     webView.addJavascriptInterface(bridge, "AlpagaAndroid")
+    // Taille de police du téléphone (#1003) : la WebView la suit d'elle-même par `textZoom`,
+    // mais grossit alors tout, y compris les initiales et les onglets dessinés dans une case
+    // fixe. La page s'en charge (`textsize.ts`), comme sur iPhone : elle lit l'échelle par
+    // `PageBridge.fontScale` et la pose par `text-size-adjust`, que la WebView n'applique
+    // que dans ce mode de disposition.
+    webView.settings.textZoom = 100
+    webView.settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
     val density = resources.displayMetrics.density
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
       val bars = windowInsets.getInsets(
@@ -165,6 +185,12 @@ class MainActivity : TauriActivity() {
   /** Appelé par la page : `window.AlpagaAndroid`. */
   inner class PageBridge {
     @Volatile var json = "{\"top\":0,\"right\":0,\"bottom\":0,\"left\":0,\"ime\":false}"
+
+    @Volatile var scale = 1f
+
+    /** Échelle de police choisie dans les réglages du téléphone : 1 par défaut, 2 au plus grand. */
+    @JavascriptInterface
+    fun fontScale(): Float = scale
 
     /** Marges des barres du système et clavier, en pixels CSS. */
     @JavascriptInterface

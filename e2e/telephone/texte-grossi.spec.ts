@@ -1,7 +1,9 @@
-// Texte grossi par le système (#953, RGAA 10.4) : sur iPhone, textsize.ts fait suivre au texte
-// le réglage Dynamic Type, jusqu'à 200 %. Les navigateurs d'essai n'ont ni Dynamic Type ni
-// -webkit-text-size-adjust : ici, chaque texte est doublé à la main, sauf ce que mobile.css
-// garde à sa taille, puis rien ne doit déborder ni être rogné.
+// Texte grossi par le système (#953, #1003, RGAA 10.4) : textsize.ts fait suivre au texte le
+// réglage du téléphone, jusqu'à 200 %. Le WebKit des essais n'a ni Dynamic Type ni
+// -webkit-text-size-adjust : les deux premiers essais doublent chaque texte à la main, sauf ce
+// que mobile.css garde à sa taille, puis rien ne doit déborder ni être rogné. Chromium, lui,
+// grossit comme la WebView d'Android : les derniers essais passent par le vrai chemin, avec
+// un pont d'Android simulé.
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -48,5 +50,72 @@ test("« Apparence » : les trois thèmes restent dans l'écran", async ({ page,
   const fenetre = page.getByRole("dialog", { name: "Apparence" });
   await expect(fenetre).toBeVisible();
   await doublerLeTexte(page);
+  expect(await debordements(page, ".theme-option")).toEqual([]);
+});
+
+/** Le pont d'Android, simulé : l'échelle de police du téléphone, que l'essai peut changer. */
+async function pontAndroid(page: Page, echelle: number) {
+  await page.addInitScript((echelle) => {
+    const w = window as unknown as { __echelle: number };
+    w.__echelle = echelle;
+    Object.assign(window, {
+      AlpagaAndroid: {
+        insets: () => JSON.stringify({ top: 0, right: 0, bottom: 0, left: 0, ime: false }),
+        systemBars: () => undefined,
+        fontScale: () => w.__echelle,
+      },
+    });
+  }, echelle);
+}
+
+/** Comme MainActivity quand la police change dans les Réglages, Alpaga ouvert. */
+const changerPolice = (page: Page, echelle: number) =>
+  page.evaluate((echelle) => {
+    (window as unknown as { __echelle: number }).__echelle = echelle;
+    window.dispatchEvent(new Event("alpaga-police"));
+  }, echelle);
+
+/** Taille affichée, en pixels, du premier texte de `selecteur`. */
+const taille = (page: Page, selecteur: string) =>
+  page
+    .locator(selecteur)
+    .first()
+    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+
+test("Android : le texte suit la police du téléphone, aussi quand elle change (#1003)", async ({
+  page,
+  depart,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "la WebView d'Android, donc Chromium");
+  await pontAndroid(page, 1);
+  await ouvrirDemo(page, depart);
+  const texte = await taille(page, ".m-jump");
+  const onglet = await taille(page, ".m-tab-label");
+  const initiales = await taille(page, ".m-team-avatar");
+
+  await changerPolice(page, 2);
+  await expect.poll(() => taille(page, ".m-jump")).toBeCloseTo(texte * 2);
+  // Ce qui est dessiné dans une case fixe garde sa taille.
+  expect(await taille(page, ".m-tab-label")).toBeCloseTo(onglet);
+  expect(await taille(page, ".m-team-avatar")).toBeCloseTo(initiales);
+  expect(await debordements(page, ".m-jump, .m-tab-label, .m-team-avatar")).toEqual([]);
+
+  await changerPolice(page, 1);
+  await expect.poll(() => taille(page, ".m-jump")).toBeCloseTo(texte);
+});
+
+test("Android : police déjà grande au lancement, « Apparence » tient dans l'écran (#1003)", async ({
+  page,
+  depart,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "la WebView d'Android, donc Chromium");
+  await pontAndroid(page, 2);
+  await ouvrirDemo(page, depart);
+  await expect(page.locator("html")).toHaveAttribute("data-text-scale", "large");
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /^Compte/ }).tap();
+  await page.getByRole("region", { name: "Compte" }).getByRole("button", { name: "Apparence" }).tap();
+  await expect(page.getByRole("dialog", { name: "Apparence" })).toBeVisible();
   expect(await debordements(page, ".theme-option")).toEqual([]);
 });
