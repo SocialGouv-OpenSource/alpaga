@@ -18,7 +18,11 @@ if [ "$1" = --main ]; then
   avant=${avant:-$AVANT_ENVOI}
   apres=HEAD
   echo "Dépendances comparées à celles de $avant." >&2
-  git fetch -q --depth=1 origin "$avant" || true
+  # Le commit manque dans la copie partielle de la CI. Jamais « --depth » dans une copie complète :
+  # il couperait l'historique du dépôt, et celui de toutes ses worktrees.
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    git fetch -q --depth=1 origin "$avant" || true
+  fi
 else
   avant=$1
   apres=$2

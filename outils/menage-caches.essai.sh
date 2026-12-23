@@ -62,6 +62,12 @@ sur_main() { echo "$1" > "$t/dernier"; if PATH="$t/bin:$PATH" GITHUB_REPOSITORY=
 verifie "main : changé depuis le dernier succès, pas depuis l'envoi" "$(sur_main "$v2" "$v4")" oui
 verifie "main : rien depuis le dernier succès" "$(sur_main "$v4" "$v2")" non
 verifie "main : aucun succès, d'après l'envoi" "$(sur_main "" "$v2")" oui
+verifie "copie complète : l'historique reste entier" "$(git rev-parse --is-shallow-repository)" false
+git -C "$t/depot" config uploadpack.allowAnySHA1InWant true
+git clone -q --depth=2 "file://$t/depot" "$t/partielle"; cd "$t/partielle"
+verifie "copie partielle : le commit qui manque est lu" "$(sur_main "$v1" "$v4")" oui
+verifie "copie partielle : il est bien là" "$(git cat-file -t "$v1")" commit
+cd "$t/copie"
 verifie "un commit illisible" "$(change 0000000000000000000000000000000000000000 "$v4")" oui
 [ "$echecs" -eq 0 ] || { echo "$echecs essai(s) raté(s)"; exit 1; }
 echo "Tout est bon."
