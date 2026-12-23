@@ -692,8 +692,9 @@ test.describe("emoji et réactions (#315)", () => {
     // L'emoji actif est dit par aria-activedescendant ; les flèches le déplacent.
     const actif = () =>
       recherche.evaluate((r) => document.getElementById(r.getAttribute("aria-activedescendant") ?? "")?.getAttribute("aria-label") ?? null);
+    // Dit une fois toute la grille posée (#1106).
+    await expect.poll(actif).not.toBeNull();
     const premier = await actif();
-    expect(premier).not.toBeNull();
     await page.keyboard.press("ArrowRight");
     await expect.poll(actif).not.toBe(premier);
     await page.keyboard.type("pouce");

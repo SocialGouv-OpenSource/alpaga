@@ -1,7 +1,8 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
 // une réaction), canal, équipe, lien.
 
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { EmojiPicker } from "../components/EmojiPickerLazy";
 import {
   IconAlert,
   IconHistory,
@@ -94,8 +95,6 @@ import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachme
 import { LinkSheet } from "./LinkSheet";
 import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
-const EmojiPicker = lazy(() => import("../components/EmojiPicker"));
-
 function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
     <button
@@ -153,20 +152,18 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       <>
         {preview}
         <div ref={picker} className="m-sheet-picker" tabIndex={-1}>
-          <Suspense fallback={null}>
-            <EmojiPicker
-              label="Réagir avec un emoji"
-              // La feuille donne elle-même le focus au cadre du sélecteur.
-              focusOnOpen={false}
-              onPick={(unicode, byKeyboard) => {
-                // Au doigt après une recherche : le focus rendu (titre du canal) sans l’anneau du clavier.
-                if (!byKeyboard) returnFocusQuietly();
-                closeSheet();
-                addReaction(sheet.roomId, threadRoot, m, unicode);
-              }}
-              onClose={() => setPicking(false)}
-            />
-          </Suspense>
+          <EmojiPicker
+            label="Réagir avec un emoji"
+            // La feuille donne elle-même le focus au cadre du sélecteur.
+            focusOnOpen={false}
+            onPick={(unicode, byKeyboard) => {
+              // Au doigt après une recherche : le focus rendu (titre du canal) sans l’anneau du clavier.
+              if (!byKeyboard) returnFocusQuietly();
+              closeSheet();
+              addReaction(sheet.roomId, threadRoot, m, unicode);
+            }}
+            onClose={() => setPicking(false)}
+          />
         </div>
       </>
     );
