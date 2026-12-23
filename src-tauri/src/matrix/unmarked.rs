@@ -15,6 +15,10 @@ use super::{html_body, strip_reply_fallback};
 /// Au-delà, le Markdown n'est pas lu : l'extrait n'en montre que le début.
 const UNMARKED_CHARS: usize = 2_000;
 
+/// Balises lues au plus, ouvrantes et fermantes : un extrait de 200 caractères
+/// n'en demande jamais autant. Au-delà, le texte brut du message sert.
+const MAX_TAGS: usize = 2_000;
+
 /// Tient la place de « < » pendant la lecture du Markdown : « <nom> » passerait
 /// sinon pour une balise, et disparaîtrait. Unicode réserve ce caractère à
 /// l'usage interne des programmes : aucun message ne le porte.
@@ -39,11 +43,19 @@ pub(crate) fn unmarked(msgtype: &MessageType) -> String {
     if text.trim().is_empty() { body } else { text }
 }
 
-/// Le texte d'un HTML reçu. Les éléments imbriqués au-delà de 100 niveaux, la
-/// limite de Matrix, sont d'abord retirés : `push_text` s'appelle à chaque
-/// niveau, et un message fait pour cela déborderait la pile, ce qui fermerait
-/// l'app. Le SDK le fait pour les conversations, pas pour les notifications.
+/// Le texte d'un HTML reçu, vide s'il a trop de balises. Un message fait de
+/// balises imbriquées par milliers déborderait la pile, ce qui fermerait
+/// l'app. Deux limites, car une notification part du message brut, que le SDK
+/// n'a pas filtré :
+///
+/// - `MAX_TAGS` avant la lecture : l'arbre se libère lui-même niveau par
+///   niveau, filtré ou non ;
+/// - 100 niveaux, la limite de Matrix, avant `push_text`, qui s'appelle à
+///   chaque niveau.
 fn text_of(html: &str) -> String {
+    if html.matches('<').count() > MAX_TAGS {
+        return String::new();
+    }
     let html = Html::parse(html);
     html.sanitize_with(&SanitizerConfig::compat());
     let mut text = String::new();
@@ -138,13 +150,23 @@ mod tests {
         assert_eq!(html("Bonjour", "<p></p>"), "Bonjour");
     }
 
-    /// Un message fait de milliers de balises imbriquées ne ferme pas l'app :
-    /// au-delà de la limite de Matrix, elles sont ignorées.
+    /// Un message fait de milliers de balises imbriquées ne ferme pas l'app,
+    /// même sur un fil à petite pile (512 Kio, contre 2 Mio d'ordinaire).
     #[test]
     fn balises_trop_imbriquees() {
-        let nested = |levels: usize| format!("début {}fond", "<b>".repeat(levels));
-        assert_eq!(html("x", &nested(50)), "début fond");
-        assert_eq!(html("x", &nested(150)), "début");
-        assert_eq!(html("x", &nested(1_500)), "début");
+        let read = || {
+            let nested = |tag: &str, levels: usize| format!("début {}fond", tag.repeat(levels));
+            assert_eq!(html("x", &nested("<b>", 50)), "début fond");
+            // Au-delà de 100 niveaux : ignoré.
+            assert_eq!(html("x", &nested("<b>", 150)), "début");
+            // Au-delà de `MAX_TAGS` : le texte brut. 21 000 : un message de 64 Kio.
+            for (tag, levels) in [("<b>", 21_000), ("<ul><li>", 8_000), ("<div>", 13_000)] {
+                assert_eq!(html("texte brut", &nested(tag, levels)), "texte brut", "{tag}");
+            }
+            // En Markdown aussi.
+            let quotes = format!("{}fond", "> ".repeat(900));
+            assert_eq!(shown(TextMessageEventContent::plain(quotes.clone())), quotes);
+        };
+        std::thread::Builder::new().stack_size(512 << 10).spawn(read).unwrap().join().unwrap();
     }
 }
