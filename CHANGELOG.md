@@ -15,7 +15,10 @@ de description à la version publiée.
 
 ## 0.4.23 — 23 décembre 2026
 
-- Quand un canal est remplacé par une nouvelle version, il n'apparaît plus en double, et Alpaga vous conduit au nouveau canal. <!-- #1149 -->
+Cette version corrige surtout la stabilité et la sécurité : installez-la sans attendre, sur tous vos appareils.
+
+- **Canaux.** Un canal remplacé par une nouvelle version n’apparaît plus en double. Si vous ouvrez l’ancien, Alpaga vous conduit au nouveau.
+- **Notifications.** Le texte d’une notification s’affiche sans les marques de mise en forme.
 
 ## 0.4.22 — 23 décembre 2026
 
