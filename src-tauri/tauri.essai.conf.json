@@ -1,0 +1,14 @@
+{
+  "productName": "Alpaga Essai",
+  "identifier": "fr.gouv.social.alpaga.essai",
+  "bundle": {
+    "targets": ["app"],
+    "createUpdaterArtifacts": false,
+    "icon": ["icons/essai/128x128.png", "icons/essai/128x128@2x.png", "icons/essai/icon.icns"]
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["fr.gouv.social.alpaga.essai"] }
+    }
+  }
+}
