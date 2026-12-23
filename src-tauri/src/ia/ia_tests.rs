@@ -1000,3 +1000,24 @@ async fn contre_le_faux_serveur_de_outils() {
     assert!(morceaux > 20, "réponse reçue en {morceaux} morceaux : pas au fil de l’eau");
     assert_eq!(cles.lectures.load(Ordering::SeqCst), 0);
 }
+
+/// Pour l'essai d'iterion (`outils/essai-iterion`) : la consigne et les vingt
+/// textes, tels que ce moteur les enverrait. À relancer à la main si l'un des
+/// deux change :
+/// `ESSAI_ITERION=outils/essai-iterion/envois.json cargo test --lib -- --ignored ecrire_les_envois`.
+#[test]
+#[ignore = "écrit outils/essai-iterion/envois.json"]
+fn ecrire_les_envois_pour_l_essai_d_iterion() {
+    let sortie = std::env::var("ESSAI_ITERION").expect("ESSAI_ITERION : le fichier à écrire");
+    let envois: Vec<Value> = corpus()
+        .conversations()
+        .iter()
+        .map(|c| {
+            let envoi = preparer(&corpus().source(c), &Limites::default());
+            assert_eq!(envoi.lots.len(), 1, "{}", c.id);
+            serde_json::json!({ "id": c.id, "texte": envoi.lots[0] })
+        })
+        .collect();
+    let contenu = serde_json::json!({ "consigne": CONSIGNE, "envois": envois });
+    std::fs::write(sortie, serde_json::to_string_pretty(&contenu).unwrap() + "\n").unwrap();
+}

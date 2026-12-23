@@ -1,0 +1,71 @@
+# Essai de la branche du prototype d'IA, hors tronc : iterion, à la version que la PR #1024
+# épingle, tourne-t-il sur un Mac, et que laisse-t-il derrière lui ? Un workflow d'un seul nœud,
+# sans outil, sur vingt conversations fictives, contre un faux serveur sur la machine elle-même.
+# Aucun secret, aucun modèle, aucun vrai message. Ne part que de cette branche ; à supprimer avec
+# elle. Mac hébergés par GitHub seulement, et après Linux : une erreur du script n'en prend aucun.
+name: Essai iterion
+
+on:
+  push:
+    branches: [gary/quizzical-mirzakhani-b85f5e]
+    paths:
+      - .github/workflows/essai-iterion.yml
+      - outils/essai-iterion/**
+
+permissions: {}
+
+concurrency:
+  group: essai-iterion
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # la copie du dépôt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Outils
+        run: |
+          node --version
+          command -v strace || sudo apt-get install -y -q strace
+      - name: L'appel direct du prototype, seul
+        run: cargo build --release --locked --manifest-path outils/essai-iterion/direct/Cargo.toml
+      - name: Essai
+        run: node outils/essai-iterion/essai.mjs mesures.json outils/essai-iterion/direct/target/release/appel-direct
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mesures-linux
+          path: mesures.json
+          retention-days: 14
+
+  mac:
+    name: Mac (${{ matrix.systeme }})
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        systeme: [macos-latest, macos-26-intel]
+    runs-on: ${{ matrix.systeme }}
+    timeout-minutes: 15
+    permissions:
+      contents: read # la copie du dépôt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: L'appel direct du prototype, seul
+        run: cargo build --release --locked --manifest-path outils/essai-iterion/direct/Cargo.toml
+      - name: Essai
+        run: node outils/essai-iterion/essai.mjs mesures.json outils/essai-iterion/direct/target/release/appel-direct
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mesures-${{ matrix.systeme }}
+          path: mesures.json
+          retention-days: 14

@@ -1,0 +1,9 @@
+# Un nom d'emprunt : `ia/flux.rs` importe reqwest par matrix-sdk. Ici, reqwest seul.
+[package]
+name = "matrix-sdk"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+reqwest = { version = "=0.13.5", default-features = false, features = ["http2", "charset"] }
