@@ -79,6 +79,10 @@ if [ -n "$NAVIGATEURS" ] && [ -n "$(npm pkg get scripts.test:navigateurs | tr -d
   npx tsc -p tsconfig.e2e.json
   # Les projets de playwright.config.ts finissent par le nom de leur navigateur.
   if [ "$NAVIGATEURS" = "chromium webkit" ]; then npx playwright test; else npx playwright test --project="*-$NAVIGATEURS"; fi
+
+  etape "Interface : barre d'onglets dans ${NAVIGATEURS/ / et } (Playwright)"
+  # Sa propre configuration (e2e/coque), sur le même build. Ses captures y restent sautées.
+  for n in $NAVIGATEURS; do npx playwright test -c e2e/coque/playwright.config.ts --project="coque-$n"; done
 fi
 
 if partie moteur; then

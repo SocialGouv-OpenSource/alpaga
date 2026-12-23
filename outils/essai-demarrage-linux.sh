@@ -272,4 +272,18 @@ kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée pendant la saisie"
 [[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ] ||
   echec "le texte saisi n'apparaît pas dans la zone de saisie (pixels changés : ${pixels:-inconnu})"
 echo "Saisie affichée : $pixels pixels changés"
+
+echo "7. L'écran de secours (#1186)"
+if [ "${CI:-}" = true ]; then
+  # L'app de l'étape 6 doit avoir disparu : encore ouverte, elle recevrait le premier lancement
+  # (single-instance).
+  kill "$APP" 2>/dev/null
+  [ -z "$APP_PID" ] || kill "$APP_PID" 2>/dev/null
+  wait "$APP" 2>/dev/null || true
+  for _ in $(seq 1 40); do [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null || break; sleep 0.5; done
+  if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then echec "l'app de l'étape 6 tourne encore après 20 s"; fi
+  "$(dirname "$0")/essai-ouvertures.sh" linux "$LANCEUR" "$SORTIE" || exit 1
+else
+  echo "Sautée hors de la CI : l'essai écrit dans les données de l'app."
+fi
 echo "OK"

@@ -5,6 +5,7 @@ import "./styles.css";
 // Les feuilles des composants, après les variables et les styles communs (#412).
 import "./components/index.css";
 import App from "./App";
+import { monterOnglets } from "./coque/montage";
 import { SkipLinks } from "./components/SkipLinks";
 import { TopBar } from "./components/TopBar";
 import { isTauri } from "./lib/links";
@@ -39,6 +40,9 @@ if (IS_MOBILE) followSystemTextSize();
 const simulatedMac = !isTauri() && new URLSearchParams(location.search).has("mac");
 const topBar = !IS_MOBILE && ((isTauri() && /Mac/.test(navigator.platform)) || simulatedMac);
 if (topBar) document.documentElement.classList.add("has-topbar");
+
+// La barre d’onglets de la fenêtre, à côté du chat ; rien si aucune intégration n’est allumée.
+monterOnglets();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
