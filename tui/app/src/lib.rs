@@ -11,6 +11,7 @@ pub mod gardes;
 pub mod hote;
 pub mod liens;
 pub mod membres;
+pub mod mentionner;
 pub mod messages;
 pub mod saisie;
 pub mod sas;
