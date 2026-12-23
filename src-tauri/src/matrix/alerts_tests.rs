@@ -21,7 +21,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, user_id};
+use super::session_tests::{Bench, PATIENCE, open_for, user_id};
 use crate::notifications::{Unread, badge_count, unread, wants_banner};
 
 /// Un canal de trois membres, où l'utilisateur n'a réglé aucune notification.
@@ -91,8 +91,11 @@ fn sync_response() -> Value {
 
 /// Une session ouverte sur le faux serveur, avec les salons synchronisés.
 async fn session_with_rooms(server: &MatrixMockServer) -> Bench {
+    open_with_rooms(server, Bench::new()).await
+}
+
+async fn open_with_rooms(server: &MatrixMockServer, bench: Bench) -> Bench {
     server.mock_versions().ok().mount().await;
-    let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
     bench.add_store("base");
     bench.service.clone().restore().await;
@@ -217,4 +220,103 @@ async fn non_lus_mentions_et_pastille() {
     bench.service.client().await.unwrap().sync_once(SyncSettings::default()).await.unwrap();
     rooms_when(&bench, |rooms| channel(rooms, CHANNEL).is_some_and(|c| c["unreadCount"] == 1)).await;
     assert_eq!(unread(&bench.service.rooms_snapshot()), Unread { mentions: 1, messages: 1 });
+}
+
+/// De la synchronisation à la bannière du système (#575) : le SDK évalue les
+/// règles du compte, l'app décide, puis demande la bannière, avec son titre,
+/// son texte et son salon. Seul le dernier pas, l'affichage par macOS, Windows
+/// ou Linux, reste à la recette.
+#[cfg(not(sans_tauri))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn de_la_synchronisation_a_la_banniere() {
+    use std::{sync::atomic::Ordering, time::SystemTime};
+
+    use crate::notifications::TestBanner;
+
+    let server = MatrixMockServer::new().await;
+    let (bench, desk) = Bench::with_alerts();
+    let bench = open_with_rooms(&server, bench).await;
+    let client = bench.service.client().await.unwrap();
+
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let message = |id: &str, sender: &str, ts: u64, body: &str, mentions: Value| {
+        json!({
+            "type": "m.room.message", "sender": sender, "event_id": id, "origin_server_ts": ts,
+            "content": { "msgtype": "m.text", "body": body, "m.mentions": mentions },
+        })
+    };
+    let me = user_id();
+    let nobody = json!({});
+    // Chaque lot : ce qui arrive dans un salon.
+    let receive = async |batch: &str, room: &str, events: Vec<Value>| {
+        let _sync = Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": batch,
+                "rooms": { "join": { room: { "timeline": { "events": events, "limited": false } } } },
+            })))
+            .mount_as_scoped(server.server())
+            .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+    };
+    // Les bannières partent à part de la synchronisation, et peuvent se croiser :
+    // chacune s'attend elle-même. Celles qui ne doivent pas partir se cherchent à
+    // la fin, dans la liste entière.
+    let shown = async |body: &str| -> TestBanner {
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let banners = desk.banners.lock().unwrap().clone();
+            if let Some(banner) = banners.iter().find(|banner| banner.body == body) {
+                return banner.clone();
+            }
+            assert!(Instant::now() < deadline, "« {body} » n'a pas eu sa bannière : {banners:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    // Un message direct : le nom de la personne, puis ce qu'elle dit.
+    receive("s2", DIRECT, vec![message("$direct", OTHER, now, "Tu as une minute ?", nobody.clone())]).await;
+    let direct = shown("Tu as une minute ?").await;
+    assert_eq!(
+        direct,
+        TestBanner {
+            title: "autre".into(),
+            body: "Tu as une minute ?".into(),
+            room_id: Some(DIRECT.into()),
+            sound: true
+        }
+    );
+
+    // Dans un canal : ni un message ordinaire, ni le sien, ni une mention d'il
+    // y a une heure. La mention d'aujourd'hui, oui, avec qui l'écrit.
+    let mention = json!({ "user_ids": [me.as_str()] });
+    receive(
+        "s3",
+        CHANNEL,
+        vec![
+            message("$ordinaire", OTHER, now, "Bonjour à tous", nobody.clone()),
+            message("$mien", me.as_str(), now, "Je vous réponds", mention.clone()),
+            message("$vieux", OTHER, now - 3_600_000, "Une vieille question", mention.clone()),
+            message("$mention", OTHER, now, "Une question pour toi", mention.clone()),
+        ],
+    )
+    .await;
+    assert_eq!(shown("autre\u{a0}: Une question pour toi").await.room_id.as_deref(), Some(CHANNEL));
+
+    // La conversation ouverte, la fenêtre derrière une autre : la bannière part.
+    // La fenêtre au premier plan : la personne lit le message, pas de bannière.
+    bench.service.alerts.as_ref().unwrap().set_active_room(Some(DIRECT.into()));
+    receive("s4", DIRECT, vec![message("$derriere", OTHER, now, "Et maintenant ?", nobody.clone())]).await;
+    shown("Et maintenant ?").await;
+    desk.in_front.store(true, Ordering::Relaxed);
+    receive("s5", DIRECT, vec![message("$sous-les-yeux", OTHER, now, "Tu lis ceci", nobody)]).await;
+    receive("s6", CHANNEL, vec![message("$ailleurs", OTHER, now, "Encore toi", mention)]).await;
+    shown("autre\u{a0}: Encore toi").await;
+
+    let mut all: Vec<String> = desk.banners.lock().unwrap().iter().map(|banner| banner.body.clone()).collect();
+    all.sort();
+    assert_eq!(
+        all,
+        ["Et maintenant ?", "Tu as une minute ?", "autre\u{a0}: Encore toi", "autre\u{a0}: Une question pour toi"]
+    );
 }

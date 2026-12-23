@@ -404,9 +404,49 @@ enum What {
 #[cfg(sans_tauri)]
 pub use crate::sans_tauri::Alerts;
 
+/// Là où paraissent les bannières et la pastille : l'app. Les essais ont le
+/// leur, sans fenêtre ni système, qui note les bannières demandées (#575).
+#[cfg(not(sans_tauri))]
+enum Desk {
+    App(AppHandle),
+    #[cfg(test)]
+    Test(std::sync::Arc<TestDesk>),
+}
+
+#[cfg(not(sans_tauri))]
+impl Desk {
+    /// L'app ; toujours là hors des essais.
+    fn app(&self) -> Option<&AppHandle> {
+        match self {
+            Desk::App(app) => Some(app),
+            #[cfg(test)]
+            Desk::Test(_) => None,
+        }
+    }
+}
+
+/// Une bannière demandée au système, vue par un essai.
+#[cfg(all(test, not(sans_tauri)))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestBanner {
+    pub title: String,
+    pub body: String,
+    pub room_id: Option<String>,
+    pub sound: bool,
+}
+
+/// Le bureau des essais.
+#[cfg(all(test, not(sans_tauri)))]
+#[derive(Default)]
+pub(crate) struct TestDesk {
+    pub banners: Mutex<Vec<TestBanner>>,
+    /// La fenêtre d'Alpaga est au premier plan.
+    pub in_front: AtomicBool,
+}
+
 #[cfg(not(sans_tauri))]
 pub struct Alerts {
-    app: AppHandle,
+    desk: Desk,
     path: Option<PathBuf>,
     saved: Mutex<Saved>,
     session: Mutex<Option<Session>>,
@@ -436,6 +476,16 @@ pub struct Alerts {
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
+        Self::on(Desk::App(app), path)
+    }
+
+    /// Sur le bureau d'un essai, avec les réglages de départ, non enregistrés.
+    #[cfg(test)]
+    pub(crate) fn for_test(desk: std::sync::Arc<TestDesk>) -> Self {
+        Self::on(Desk::Test(desk), None)
+    }
+
+    fn on(desk: Desk, path: Option<PathBuf>) -> Self {
         let mut saved: Saved = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
@@ -443,7 +493,7 @@ impl Alerts {
             .unwrap_or_default();
         let forgotten = forget_missing_sound(&mut saved, path.as_deref().and_then(std::path::Path::parent));
         let alerts = Self {
-            app,
+            desk,
             path,
             #[cfg(target_os = "android")]
             shown: Mutex::new(Shown::restore(&saved.displayed)),
@@ -605,8 +655,7 @@ impl Alerts {
         // L'appel attend sa réponse : posé à part, il ne retarde pas la
         // synchronisation, qui démarre juste après.
         #[cfg(mobile)]
-        {
-            let app = self.app.clone();
+        if let Some(app) = self.desk.app().cloned() {
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = app.notification().request_permission() {
                     tracing::warn!("autorisation des notifications non demandée : {e}");
@@ -729,10 +778,10 @@ impl Alerts {
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
     pub fn listen_clicks(&self) {
+        let Some(app) = self.desk.app().cloned() else { return };
         #[cfg(target_os = "macos")]
-        mac::listen_clicks(&self.app);
-        let app = self.app.clone();
-        let _ = self.app.notification().on_action(move |action| {
+        mac::listen_clicks(&app);
+        let _ = app.clone().notification().on_action(move |action| {
             if action.action_id() != "tap" {
                 return;
             }
@@ -830,7 +879,11 @@ impl Alerts {
         if self.active_room.lock().unwrap().as_deref() != Some(room_id) {
             return false;
         }
-        self.app.get_webview_window("main").is_some_and(|window| {
+        #[cfg(test)]
+        if let Desk::Test(desk) = &self.desk {
+            return desk.in_front.load(Ordering::Relaxed);
+        }
+        self.desk.app().and_then(|app| app.get_webview_window("main")).is_some_and(|window| {
             window.is_visible().unwrap_or(false)
                 && window.is_focused().unwrap_or(false)
                 && !window.is_minimized().unwrap_or(false)
@@ -860,6 +913,13 @@ impl Alerts {
     fn banner(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
         #[cfg(not(target_os = "macos"))]
         let _ = reply;
+        #[cfg(test)]
+        if let Desk::Test(desk) = &self.desk {
+            let room_id = room_id.map(str::to_owned);
+            desk.banners.lock().unwrap().push(TestBanner { title: title.into(), body: body.into(), room_id, sound });
+            return;
+        }
+        let Some(app) = self.desk.app() else { return };
         // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
         // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
         // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
@@ -867,7 +927,7 @@ impl Alerts {
         #[cfg(windows)]
         if !tauri::is_dev() {
             let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
-            match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
+            match crate::toast::show(&app.config().identifier, title, body, &link, sound) {
                 Ok(()) => {
                     self.flash();
                     return;
@@ -883,7 +943,7 @@ impl Alerts {
             }
             return;
         }
-        let mut builder = self.app.notification().builder().title(title).body(body);
+        let mut builder = app.notification().builder().title(title).body(body);
         // Android : la petite icône d'Alpaga (#389), dans res/drawable-*. Le greffon
         // ne se règle pas dans la configuration de Tauri ; sans elle, c'est le « i »
         // d'Android. Son numéro est choisi ici, pour la retirer quand son salon
@@ -942,8 +1002,8 @@ impl Alerts {
     /// joue même fenêtre fermée : elle reste chargée tant qu'Alpaga est ouvert.
     #[cfg(target_os = "linux")]
     fn play_sound_unless_dropped(&self, closed: std::sync::Arc<AtomicBool>) {
+        let Some(app) = self.desk.app().cloned() else { return };
         let cue = self.sound_cue();
-        let app = self.app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             std::thread::sleep(sound::DROPPED_WITHIN);
             if closed.load(Ordering::Relaxed) {
@@ -978,7 +1038,7 @@ impl Alerts {
     /// Windows : le bouton de la barre des tâches clignote jusqu'au retour.
     #[cfg(windows)]
     fn flash(&self) {
-        if let Some(window) = self.app.get_webview_window("main")
+        if let Some(window) = self.desk.app().and_then(|app| app.get_webview_window("main"))
             && !window.is_focused().unwrap_or(true)
         {
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
@@ -1037,9 +1097,8 @@ impl Alerts {
     fn send_badge(&self, change: Option<(Badge, Option<Badge>)>) {
         #[cfg(desktop)]
         {
-            if let Some((badge, previous)) = change {
-                let app = self.app.clone();
-                let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            if let (Some((badge, previous)), Some(app)) = (change, self.desk.app().cloned()) {
+                let _ = app.clone().run_on_main_thread(move || show_badge(&app, badge, previous));
             }
         }
         #[cfg(target_os = "ios")]

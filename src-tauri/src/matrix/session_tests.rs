@@ -38,6 +38,8 @@ use super::{
     antivirus::Verdict,
     uploads::{SendOutcome, Upload},
 };
+#[cfg(not(sans_tauri))]
+use crate::notifications::{Alerts, TestDesk};
 use crate::{
     model::SessionState,
     notifications::Unread,
@@ -149,6 +151,18 @@ impl Bench {
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
         Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: false }
+    }
+
+    /// Un service avec les notifications de l'app, sur le bureau d'un essai :
+    /// les bannières qu'elle demande au système s'y lisent (#575).
+    #[cfg(not(sans_tauri))]
+    pub(super) fn with_alerts() -> (Self, Arc<TestDesk>) {
+        let mut bench = Self::new();
+        let desk = Arc::new(TestDesk::default());
+        let host = FakeHost { root: bench.root.clone(), seen: bench.seen.clone() };
+        let alerts = Arc::new(Alerts::for_test(desk.clone()));
+        bench.service = Arc::new(MatrixService::with_host(Box::new(host), Some(alerts)));
+        (bench, desk)
     }
 
     /// Un service sur un dossier de données donné, qui reste après l'essai : le
