@@ -50,7 +50,9 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
 /* Le nom du département, en tête de ses tuiles : lisible sans la couleur. */
 .repere{border:1px solid var(--ton);color:var(--ton);font-weight:700;grid-auto-flow:column;justify-content:center;gap:.4em;overflow:hidden}
 .repere b{color:var(--texte);font-weight:560}
-.tuile span,.repere span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-width:100%;overflow:hidden;hyphens:manual;-webkit-hyphens:manual;overflow-wrap:break-word}
+/* La marge intérieure garde le bas des lettres (g, p, q), que Segoe UI descend sous la ligne ;
+   la marge négative la rend à la mise en page. */
+.tuile span,.repere span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-width:100%;overflow:hidden;padding-block:.14em;margin-block:-.14em;hyphens:manual;-webkit-hyphens:manual;overflow-wrap:break-word}
 .tuile:focus-visible,.tuile.choisie{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}
 @media(hover:hover){.tuile:hover{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}}
 .tuile.estompee{opacity:.25}
