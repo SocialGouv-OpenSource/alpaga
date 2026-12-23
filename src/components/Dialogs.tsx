@@ -99,7 +99,14 @@ import { isTauri, openExternal } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
-import { setThemeChoice, themeChoice, type ThemeChoice } from "../lib/theme";
+import {
+  contrastChoice,
+  setContrastChoice,
+  setThemeChoice,
+  themeChoice,
+  type ContrastChoice,
+  type ThemeChoice,
+} from "../lib/theme";
 import type {
   Account,
   BrowseItem,
@@ -1176,6 +1183,7 @@ const THEMES: { id: ThemeChoice; name: string }[] = [
 /** Apparence : thème clair, sombre ou celui du système, propre à cet appareil. */
 export function AppearanceDialog() {
   const [choice, setChoice] = useState(themeChoice);
+  const [contrast, setContrast] = useState(contrastChoice);
   const emoticons = useStore((s) => s.emoticons);
   const linkPreviews = useStore((s) => s.linkPreviews);
   const sendTyping = useStore((s) => s.sendTyping);
@@ -1187,6 +1195,10 @@ export function AppearanceDialog() {
   const pick = (next: ThemeChoice) => {
     setChoice(next);
     setThemeChoice(next);
+  };
+  const pickContrast = (next: ContrastChoice) => {
+    setContrast(next);
+    setContrastChoice(next);
   };
   return (
     <Overlay label="Apparence" top={56}>
@@ -1216,6 +1228,27 @@ export function AppearanceDialog() {
             « Système » suit le réglage clair ou sombre {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de Windows"},
             y compris quand il change au fil de la journée.
           </p>
+          <fieldset className="choice-group">
+            <legend className="label">Contraste</legend>
+            <label className={`choice${contrast === "system" ? " on" : ""}`}>
+              <input type="radio" name="contraste" checked={contrast === "system"} onChange={() => pickContrast("system")} />
+              <span>
+                <span className="choice-title">Système</span>
+                <span className="choice-desc">
+                  Suit le réglage de contraste {IS_MOBILE ? "du téléphone" : IS_MAC ? "de macOS" : "de l’ordinateur"}.
+                </span>
+              </span>
+            </label>
+            <label className={`choice${contrast === "more" ? " on" : ""}`}>
+              <input type="radio" name="contraste" checked={contrast === "more"} onChange={() => pickContrast("more")} />
+              <span>
+                <span className="choice-title">Renforcé</span>
+                <span className="choice-desc">
+                  Textes, traits et bords plus marqués, dans Alpaga seulement, en clair comme en sombre.
+                </span>
+              </span>
+            </label>
+          </fieldset>
           {!IS_MOBILE && (
             <fieldset className="choice-group">
               <legend className="label">Densité des messages</legend>

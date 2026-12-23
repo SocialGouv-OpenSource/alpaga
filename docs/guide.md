@@ -252,7 +252,7 @@ Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre com
 ## Apparence et confort
 
 - **Thème.** Dans le menu de votre compte, « Apparence » propose le thème Système (celui de votre ordinateur), Clair ou Sombre.
-- **Contraste renforcé.** Si vous avez activé « Augmenter le contraste » dans les réglages d’accessibilité du Mac ou de l’iPhone, Alpaga renforce aussi le sien : textes secondaires plus marqués, traits et bords plus visibles, dans les deux thèmes.
+- **Contraste renforcé.** Si vous avez activé « Augmenter le contraste » dans les réglages d’accessibilité du Mac ou de l’iPhone, Alpaga renforce aussi le sien : textes secondaires plus marqués, traits et bords plus visibles, dans les deux thèmes. Pour l’avoir dans Alpaga seulement, sans changer votre appareil, ouvrez « Apparence », puis choisissez « Renforcé » sous « Contraste ».
 - **Densité des messages.** Sur ordinateur, « Apparence » propose aussi « Compact » : une ligne par message, l’heure au début, sans avatar. Vous voyez ainsi plus de messages à la fois. « Standard » remet l’avatar et le nom au-dessus du message.
 - **Largeur de la conversation.** Sur un grand écran, « Apparence » propose aussi « Centrée » : les messages et la zone de saisie tiennent dans une colonne au milieu de la fenêtre, aux lignes plus courtes. « Pleine largeur » les étend de nouveau.
 - **Taille du texte.** Ctrl + et Ctrl − agrandissent ou réduisent l’interface, et Ctrl 0 la remet à sa taille. Sur Mac, ce sont ⌘ =, ⌘ − et ⌘ 0, aussi dans le menu Présentation.
