@@ -2,10 +2,10 @@
 //
 // L'app est ouverte par LaunchServices, comme un double clic, et pilotée par `mac.swift`.
 
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
-import { ID, SERVICE, attendre, commande, dormir, enFond } from "./commun.mjs";
+import { ID, SERVICE, attendre, commande, dormir, enFond, seulementSurGitHub } from "./commun.mjs";
 
 /** Le poste : ce que le parcours demande à la machine. Même forme dans `poste-windows.mjs`. */
 export function posteMac({ app, sortie, travail }) {
@@ -39,8 +39,12 @@ export function posteMac({ app, sortie, travail }) {
     dossiers: [donnees, ...["Logs", "WebKit", "Caches", "HTTPStorages"].map((nom) => join(homedir(), "Library", nom, ID))],
     /** Une étape arrêtée avant sa fin a pu laisser son app. Seulement sur une machine jetable. */
     menage() {
+      // Il efface les données de l'app : jamais sur le poste de quelqu'un, d'où qu'on l'appelle.
+      seulementSurGitHub();
       const reste = numero();
       if (reste) commande("kill", ["-9", reste]);
+      // Ni session, ni réglage d'un sujet d'avant.
+      for (const dossier of new Set([poste.config, poste.donnees])) rmSync(dossier, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
     },
     async preparer() {
       mkdirSync(travail, { recursive: true });

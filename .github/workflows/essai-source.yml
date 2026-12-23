@@ -39,9 +39,15 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Avant de compiler : si la machine refuse, tout s'arrête ici, en deux minutes.
+      # Avant de compiler : si rien ne peut se piloter, tout s'arrête ici, en deux minutes. Ce qui ne
+      # sert qu'à la source donne un avertissement.
       - name: Ce que la machine permet
         run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
+
+      # Resté posé, il couperait les téléchargements de la suite.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
@@ -56,6 +62,11 @@ jobs:
       - name: Le parcours
         timeout-minutes: 20
         run: node outils/essai-source/parcours.mjs jouer src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/parcours"
+
+      # Resté posé, il couperait les téléchargements de la suite.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
 
       # Même si le parcours a un échec : c'est une autre question.
       - name: Reconstruire, avec la sonde de l'écran dans la page
@@ -115,6 +126,11 @@ jobs:
       - name: Ce que la machine permet
         run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
 
+      # Resté posé, il couperait les téléchargements de la suite.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
+
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
@@ -130,6 +146,11 @@ jobs:
       - name: Le parcours
         timeout-minutes: 20
         run: node outils/essai-source/parcours.mjs jouer src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/parcours"
+
+      # Resté posé, il couperait les téléchargements de la suite.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
 
       # Même si le parcours a un échec : ce sont deux questions différentes.
       - name: Le micro, app telle quelle

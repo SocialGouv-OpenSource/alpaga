@@ -49,6 +49,22 @@ export function commande(programme, args, options = {}) {
   }
 }
 
+/**
+ * Un geste demandé à la machine, pas à l'app : trousseau, certificat, proxy. S'il échoue, la faute
+ * est à l'essai, et l'erreur le porte.
+ */
+export const aLaMachine = (geste) => (...args) => {
+  const marquer = (erreur) => {
+    throw Object.assign(erreur, { faute: "l'essai" });
+  };
+  try {
+    const rendu = geste(...args);
+    return rendu instanceof Promise ? rendu.catch(marquer) : rendu;
+  } catch (erreur) {
+    return marquer(erreur);
+  }
+};
+
 export const enFond = (programme, args) => execFile(programme, args, { timeout: 60_000 }, () => {});
 
 /** Les fichiers de ces dossiers qui contiennent ce texte. `muets` : ceux que l'app tient fermés. */

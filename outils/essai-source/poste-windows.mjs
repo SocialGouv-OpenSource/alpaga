@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium } from "@playwright/test";
-import { ID, SERVICE, attendre, commande } from "./commun.mjs";
+import { ID, SERVICE, attendre, commande, seulementSurGitHub } from "./commun.mjs";
 import { gestes } from "./pages.mjs";
 
 const REGLAGES = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
@@ -73,7 +73,11 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     ...gestes(page),
     /** Une étape arrêtée avant sa fin a pu laisser son app. Seulement sur une machine jetable. */
     menage() {
+      // Il efface les données de l'app : jamais sur le poste de quelqu'un, d'où qu'on l'appelle.
+      seulementSurGitHub();
       if (commande("tasklist", ["/fi", `imagename eq ${basename(app)}`, "/nh"]).includes(basename(app))) commande("taskkill", ["/f", "/t", "/im", basename(app)]);
+      // Ni session, ni réglage d'un sujet d'avant.
+      for (const dossier of new Set([poste.config, poste.donnees])) rmSync(dossier, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
     },
     async preparer() {
       mkdirSync(travail, { recursive: true });

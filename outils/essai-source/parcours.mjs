@@ -3,7 +3,11 @@
 // est dans la note coque-source-parcours.md.
 //
 //   node outils/essai-source/parcours.mjs verifier <travail>
-//       ce que la machine permet, avant de compiler (une minute) ;
+//       ce que la machine permet, avant de compiler (une minute). Sans l'accessibilité ou l'outil du
+//       Mac, rien ne se pilote : tout s'arrête. Trousseau, certificat et proxy ne servent qu'à la
+//       source : un avertissement, et la suite se joue ;
+//   node outils/essai-source/parcours.mjs nettoyer
+//       retire le proxy d'essai s'il est resté : il couperait les téléchargements de la suite ;
 //   node outils/essai-source/parcours.mjs jouer <app> <sortie> <travail>
 //       le parcours : les points 1 à 7 ;
 //   node outils/essai-source/parcours.mjs micro <app> <sortie> <travail> <fermee|ouverte>
@@ -27,7 +31,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { certificat } from "./certificat.mjs";
-import { attendre, dormir, porteurs, propre, seulementSurGitHub } from "./commun.mjs";
+import { aLaMachine, attendre, dormir, porteurs, propre, seulementSurGitHub } from "./commun.mjs";
 import { CHEMIN, grist, matrix, proxy } from "./serveurs.mjs";
 
 const CASE = "~^Le PARC \\(essai\\)";
@@ -81,7 +85,7 @@ export function carnet({ ecrire = console.log } = {}) {
       return rendu.voir(`CONDITION, ${quoi}`, vu, "l'essai");
     },
     casse(quoi, erreur) {
-      return rendu.voir(`${quoi} : ${erreur.message}`, false, "à trancher");
+      return rendu.voir(`${quoi} : ${erreur.message}`, false, erreur.faute ?? "à trancher");
     },
     observer: (quoi) => dire(`OBSERVÉ : ${quoi}`),
     nonJoue(quoi, raison) {
@@ -126,8 +130,24 @@ function pas(poste) {
   };
 }
 
+/** Retire le proxy d'essai, même s'il n'a été posé qu'à moitié. Ne lève jamais. */
+async function sansProxy(poste, { dire }) {
+  for (let essai = 1; essai <= 3; essai++) {
+    try {
+      poste.retirerProxy();
+    } catch (erreur) {
+      dire(`Proxy, essai ${essai} : ${erreur.message}`);
+    }
+    if (await attendre(() => !poste.proxyPose(), 10)) return true;
+  }
+  return false;
+}
+
 /** Le parcours entier, sur ce poste. */
-export async function jouer(poste, { travail, notes = carnet() }) {
+export async function jouer(celui, { travail, notes = carnet() }) {
+  const poste = { ...celui };
+  for (const geste of ["approuve", "approuver", "poserProxy", "retirerProxy", "proxyPose", "clePresente", "provoquerUneDemande"])
+    if (poste[geste]) poste[geste] = aLaMachine(poste[geste]);
   const { voir, observer, dire, nonJoue } = notes;
   const temoin = notes.temoin.bind(notes);
   // Inventés à chaque lancement.
@@ -135,7 +155,14 @@ export async function jouer(poste, { travail, notes = carnet() }) {
   const motDePasse = `mdp-invente-${randomBytes(6).toString("hex")}`;
   notes.taire(cle);
   notes.taire(motDePasse);
-  const papiers = certificat(mkdtempSync(join(travail, "certificat-")));
+  let papiers;
+  try {
+    papiers = certificat(mkdtempSync(join(travail, "certificat-")));
+  } catch (erreur) {
+    notes.condition(`un certificat inventé se fabrique : ${erreur.message}`, false);
+    nonJoue("toute la source", "pas de certificat, donc pas de serveur inventé");
+    return notes;
+  }
   const g = await grist({ cle, certificat: papiers, produits: MATIN });
   const relais = await proxy({ cle, hote: `localhost:${g.port}` });
   const tchap = await matrix({ utilisateur: "essai", motDePasse });
@@ -163,9 +190,18 @@ export async function jouer(poste, { travail, notes = carnet() }) {
       dire(`Image impossible (${nom}) : ${erreur.message}`);
     }
   };
+  // Ce qu'un point attend de ceux d'avant. Sans cela, il accuserait la coque à tort : il n'est pas joué.
+  let https = false;
+  const besoins = {
+    app: () => poste.vit() || "l'app du point d'avant n'est plus ouverte",
+    https: () => https || "le certificat inventé n'a pas été approuvé par la machine",
+    produits: () => existsSync(garde) || "aucun produit n'a été lu ni gardé",
+  };
   /** Un point. S'il casse, ce qui se lisait à l'écran est dit, et l'app est fermée pour le suivant. */
-  const point = async (titre, corps) => {
+  const point = async (titre, demande, corps) => {
     dire(`=== ${titre}`);
+    const manque = demande.map((quoi) => besoins[quoi]()).find((rendu) => rendu !== true);
+    if (manque) return nonJoue(titre, manque);
     try {
       await corps();
     } catch (erreur) {
@@ -176,7 +212,7 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     }
   };
 
-  await point("Point 7. Sans integrations.json : rien ne part, rien n'est rangé", async () => {
+  await point("Point 7. Sans integrations.json : rien ne part, rien n'est rangé", [], async () => {
     poser("grist.json", configuration(g.adresse));
     rmSync(config("integrations.json"), { force: true });
     await lancer("7-sans-reglage");
@@ -190,7 +226,7 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     await poste.quitter();
   });
 
-  await point("Point 1. La clé, saisie dans les réglages", async () => {
+  await point("Point 1. La clé, saisie dans les réglages", [], async () => {
     poser("integrations.json", { parc: false });
     await lancer("1-chaine");
     await reglages();
@@ -208,9 +244,9 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     voir("enregistrer la clé n'envoie rien", g.vu.connexions === 0);
   });
 
-  await point("Point 2. https : un certificat que la machine n'approuve pas", async () => {
+  await point("Point 2. https : un certificat que la machine n'approuve pas", ["app"], async () => {
     const serveur = join(papiers.autorite, "..", "serveur.pem");
-    voir("la machine n'approuve pas ce certificat", !poste.approuve(serveur));
+    notes.condition("la machine n'approuve pas ce certificat", !poste.approuve(serveur));
     await ouvrir();
     voir("la page dit que le serveur est injoignable", await montre(/Produits non relus.*le serveur est injoignable/));
     voir("l'app a bien frappé à la porte", g.vu.connexions > 0);
@@ -218,7 +254,8 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     voir("le jeu inventé garde son bandeau", (await lit()).includes("Données de démonstration"));
     image("2-certificat-refuse");
     poste.approuver(papiers.autorite);
-    if (!voir("la machine approuve maintenant ce certificat", await attendre(() => poste.approuve(serveur), 20))) throw new Error("rien de la suite ne peut se jouer sans https");
+    https = notes.condition("la machine approuve maintenant ce certificat", await attendre(() => poste.approuve(serveur), 20));
+    if (!https) return;
     await actualiser();
     temoin("approuvé, la même page montre les produits", await montre("Parcours Deux"));
     const [demande] = g.vu.demandes;
@@ -226,7 +263,7 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     voir("un GET, à l'adresse de la table, au nom d'Alpaga", demande?.methode === "GET" && demande.chemin === CHEMIN && demande.agent === "Alpaga");
   });
 
-  await point("Point 1, suite. Les produits, leur date, « Actualiser », un échec", async () => {
+  await point("Point 1, suite. Les produits, leur date, « Actualiser », un échec", ["app", "https"], async () => {
     const lu = await lit();
     voir("les trois produits, et leur nombre", ["Parcours Un", "Parcours Deux", "Parcours Trois"].every((nom) => lu.includes(nom)) && /3 produits/.test(lu));
     voir("d'où ils viennent, et leur date", /Table inventée · lu le \d{1,2}(er)? \S+ \d{4} à \d\d:\d\d/.test(lu));
@@ -250,7 +287,7 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     voir("ni la clé ni l'adresse au journal", !journal.includes(cle) && !journal.includes(CHEMIN) && !journal.includes("docInvente"));
   });
 
-  await point("Point 6. Les droits du fichier gardé, et ce qu'il contient", async () => {
+  await point("Point 6. Les droits du fichier gardé, et ce qu'il contient", ["app", "https", "produits"], async () => {
     const droits = poste.droits(garde);
     voir(`seule la personne le lit (${droits.dit})`, droits.bon);
     const copie = poste.ouvrirATous(garde);
@@ -266,12 +303,13 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     rmSync(config("temoin.txt"));
   });
 
-  await point("Point 3. Le proxy du système", async () => {
+  await point("Point 3. Le proxy du système", ["app", "https"], async () => {
     voir("avant : aucune demande n'est passée par le proxy", relais.vu.tunnels.length === 0);
     const avant = g.vu.demandes.length;
-    poste.poserProxy(relais.port);
+    let retire = false;
     try {
-      voir("le proxy est posé dans le système", await attendre(() => poste.proxyPose(), 15));
+      poste.poserProxy(relais.port);
+      if (!notes.condition("le proxy est posé dans le système", await attendre(() => poste.proxyPose(), 15))) return;
       await actualiser();
       voir("les produits se relisent", await attendre(() => g.vu.demandes.length === avant + 1, 25));
       const [tunnel] = relais.vu.tunnels;
@@ -294,15 +332,16 @@ export async function jouer(poste, { travail, notes = carnet() }) {
       }
     } finally {
       relais.etat.ferme = false;
-      poste.retirerProxy();
+      retire = await sansProxy(poste, notes);
+      notes.condition("le proxy est retiré", retire);
     }
-    voir("le proxy est retiré", await attendre(() => !poste.proxyPose(), 15));
+    if (!retire) return;
     const passes = relais.vu.tunnels.length;
     await actualiser();
     temoin("sans proxy réglé, la demande ne passe plus par lui", (await attendre(async () => !/Produits non relus/.test(await lit()), 25)) && relais.vu.tunnels.length === passes);
   });
 
-  await point("Point 4. L'app quittée, puis rouverte, serveur éteint", async () => {
+  await point("Point 4. L'app quittée, puis rouverte, serveur éteint", ["https", "produits"], async () => {
     await poste.quitter();
     const trouve = porteurs(poste.dossiers, cle);
     voir(`app fermée, la clé n'est dans aucun de ses fichiers (${trouve.lus} lus, ${trouve.muets} fermés)`, trouve.trouves.length === 0);
@@ -343,7 +382,7 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     voir("la fenêtre est repartie", autre.partie);
   });
 
-  await point("Point 5. Se déconnecter", async () => {
+  await point("Point 5. Se déconnecter", ["produits"], async () => {
     if (!poste.vit()) await lancer("5-reprise");
     // Le réglage d'Alpaga pour un serveur hors Tchap (#1179). Le compte et le serveur sont inventés ;
     // la session, son moteur et l'événement de déconnexion sont ceux de l'app.
@@ -386,6 +425,8 @@ export async function jouer(poste, { travail, notes = carnet() }) {
     await poste.quitter();
   });
 
+  if (poste.vit()) await poste.quitter().catch(() => poste.tuer());
+  if (!(await sansProxy(poste, notes))) dire("::warning::le proxy d'essai est resté posé");
   // Rien ne doit rester ouvert : le processus finirait sans rendre la main.
   await Promise.allSettled([g.eteindre(), relais.arreter(), tchap.arreter()]);
   if (!notes.compte.bons) nonJoue("tout le parcours", "aucune vérification bonne");
@@ -403,33 +444,51 @@ const enClair = (port, adresse, cle) =>
     demande.end();
   });
 
-/** Avant de compiler : la machine permet-elle ce que le parcours demande ? */
+/**
+ * Avant de compiler : la machine permet-elle ce que le parcours demande ? Arrivé ici, le pilotage est
+ * acquis (`preparer`). Le reste ne regarde que la source : rien de ce qui manque n'arrête le job.
+ */
 export async function verifier(poste, { travail, notes = carnet() }) {
-  const papiers = certificat(mkdtempSync(join(travail, "essai-")));
-  const serveur = join(papiers.autorite, "..", "serveur.pem");
+  let papiers;
+  let serveur;
+  const manques = [];
   const essayer = async (quoi, corps) => {
     try {
-      notes.voir(quoi, await corps());
+      const bon = await corps();
+      notes.dire(bon ? `OK : ${quoi}` : `::warning::La machine ne le permet pas : ${quoi}. La source ne pourra pas tout prouver ; le reste se joue.`);
+      if (!bon) manques.push(quoi);
     } catch (erreur) {
-      notes.voir(`${quoi} : ${erreur.message}`, false, "l'essai");
+      notes.dire(`::warning::La machine ne le permet pas : ${quoi} (${erreur.message}). La source ne pourra pas tout prouver ; le reste se joue.`);
+      manques.push(quoi);
     }
   };
   await essayer("le trousseau se lit, et n'a rien au nom de la source", () => !poste.clePresente());
   if (poste.essayerLeGuet) await essayer("le guet voit la fenêtre du trousseau quand un programme demande ce qui n'est pas à lui", () => poste.essayerLeGuet());
-  await essayer("un certificat inventé n'est pas approuvé d'avance", () => !poste.approuve(serveur));
-  await essayer("il peut être approuvé par cette seule machine", async () => {
+  await essayer("un certificat inventé se fabrique, et n'est pas approuvé d'avance", () => {
+    papiers = certificat(mkdtempSync(join(travail, "essai-")));
+    serveur = join(papiers.autorite, "..", "serveur.pem");
+    return !poste.approuve(serveur);
+  });
+  if (papiers) await essayer("il peut être approuvé par cette seule machine", async () => {
     poste.approuver(papiers.autorite);
     return attendre(() => poste.approuve(serveur), 15);
   });
   await essayer("le proxy du système se pose et se retire", async () => {
     // Un vrai relais : la machine de GitHub parle à GitHub pendant ce temps.
     const relais = await proxy({ cle: "rien", hote: "localhost:1" });
-    poste.poserProxy(relais.port);
-    const pose = await attendre(() => poste.proxyPose(), 10);
-    poste.retirerProxy();
-    await relais.arreter();
-    return pose && (await attendre(() => !poste.proxyPose(), 10));
+    let pose = false;
+    let retire = false;
+    try {
+      poste.poserProxy(relais.port);
+      pose = await attendre(() => poste.proxyPose(), 10);
+    } finally {
+      // D'abord le retrait, puis le relais : la suite télécharge.
+      retire = await sansProxy(poste, notes);
+      await relais.arreter();
+    }
+    return pose && retire;
   });
+  notes.dire(manques.length ? `=== Pilotage possible ; ${manques.length} chose(s) manqueront à la source` : "=== La machine permet tout");
   return notes;
 }
 
@@ -564,7 +623,7 @@ async function toutEstRefuse(poste, notes, image, filtre = false) {
 /** Le PARC allumé, et aucune trace des sujets d'avant : ni source, ni onglet épinglé, ni voix. */
 function poserLeParcSeul(poste) {
   mkdirSync(poste.config, { recursive: true });
-  for (const nom of ["grist.json", "voix.json", "onglets.json"]) rmSync(join(poste.config, nom), { force: true });
+  for (const nom of ["grist.json", "voix.json", "onglets.json", "autre-serveur.json"]) rmSync(join(poste.config, nom), { force: true });
   writeFileSync(join(poste.config, "integrations.json"), JSON.stringify({ parc: true }));
 }
 
@@ -819,18 +878,24 @@ if (process.argv[1] === import.meta.filename) {
   // Playwright ne sert qu'à Windows : le Mac ne le charge pas.
   const creer = process.platform === "darwin" ? (await import("./poste-mac.mjs")).posteMac : (await import("./poste-windows.mjs")).posteWindows;
   const [geste, ...reste] = process.argv.slice(2);
-  const usage = { verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, voix: 3 };
+  const usage = { nettoyer: 0, verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, voix: 3 };
   if (reste.length !== usage[geste]) {
-    console.error("usage : parcours.mjs verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | voix <app> <sortie> <travail>");
+    console.error("usage : parcours.mjs nettoyer | verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | voix <app> <sortie> <travail>");
     process.exit(2);
   }
-  const [app, sortie, travail] = (geste === "verifier" ? [process.execPath, tmpdir(), reste[0]] : reste).map((chemin) => resolve(chemin));
+  const sansApp = geste === "verifier" || geste === "nettoyer";
+  const [app, sortie, travail] = (sansApp ? [process.execPath, tmpdir(), reste[0] ?? tmpdir()] : reste).map((chemin) => resolve(chemin));
   mkdirSync(sortie, { recursive: true });
   mkdirSync(travail, { recursive: true });
   if (process.platform === "darwin") console.log(execFileSync("sw_vers", { encoding: "utf8" }).trim(), process.arch);
   // Un micro inventé : la machine n'en a pas, et sans lui la demande échouerait avant tout refus.
   const poste = creer({ app, sortie, travail, enPlus: geste === "micro" || geste === "voix" ? "--use-fake-device-for-media-stream" : "" });
-  if (geste !== "verifier") poste.menage();
+  if (geste === "nettoyer") {
+    // Un avertissement, pas un échec : l'écran et l'onglet n'ont pas besoin du réseau.
+    if (!(await sansProxy(poste, { dire: console.log }))) console.log("::warning::Le proxy d'essai est resté posé : un téléchargement raté ensuite viendrait de là, pas de la coque.");
+    process.exit(0);
+  }
+  if (!sansApp) poste.menage();
   await poste.preparer();
   const gestes = {
     verifier: () => verifier(poste, { travail }),
@@ -841,6 +906,7 @@ if (process.argv[1] === import.meta.filename) {
     voix: () => voix(poste, {}),
   };
   const notes = await gestes[geste]();
-  if (geste !== "verifier") publier(travail, sortie, notes);
+  if (geste === "verifier") process.exit(0);
+  publier(travail, sortie, notes);
   process.exit(notes.bilan());
 }
