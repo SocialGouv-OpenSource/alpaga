@@ -15,6 +15,8 @@
 //! - **permissions** : celles déclarées, rien d'autre ;
 //! - **son réseau** : les serveurs lus par le moteur avant l'ouverture
 //!   (`reseau.rs`) ;
+//! - **sa source** : les données d'un service, lues pour elle par le moteur, sans
+//!   l'adresse ni le secret (`source.rs`) ;
 //! - **un seul canal vers le moteur** : les genres de messages déclarés, venus
 //!   de sa propre origine (`regles.rs`) ; aucune commande de l'app ;
 //! - **ses données** : son profil à elle, ou rien de gardé ;
@@ -49,6 +51,7 @@ pub mod registre;
 pub mod reglage;
 pub mod regles;
 pub mod reseau;
+pub mod source;
 mod touches;
 mod vue;
 
@@ -66,7 +69,7 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 
-use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, SHELL_GENRE};
+use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, REFRESH_GENRE, SHELL_GENRE};
 use epingles::Pins;
 use registre::Registered;
 use reglage::{SettingBox, Settings};
@@ -566,6 +569,11 @@ impl Shell {
         self.0.lock().unwrap().tabs.iter().any(|tab| tab.key() == key && tab.loaded)
     }
 
+    /// Sa page est là, et le reste : ni onglet vide, ni page qui se ferme.
+    fn has_page(&self, key: &str) -> bool {
+        self.0.lock().unwrap().tabs.iter().any(|tab| tab.key() == key && tab.loaded && tab.closing.is_none())
+    }
+
     /// L'onglet de ce rang dans la barre : 1 pour le chat.
     fn at(&self, rank: usize) -> Option<&'static str> {
         let inner = self.0.lock().unwrap();
@@ -714,6 +722,8 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
                     FULLSCREEN_OFF => {}
                     end => give_back(app, key, end),
                 }
+            } else if message.genre == REFRESH_GENRE {
+                source::refresh(app, key);
             } else {
                 behaviour.message(app, message);
             }
@@ -885,6 +895,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
         (tab.behaviour.clone(), tab.key(), tab.page, tab.integration.closing.min(MAX_CLOSING))
     };
     tracing::info!("coque : fermeture de l'onglet «\u{a0}{key}\u{a0}» demandée ({why})");
+    source::abandon(key);
     leave_fullscreen(app, true, why);
     emit(app);
     behaviour.closing(app, why);
@@ -910,6 +921,7 @@ fn close_page(app: &AppHandle, key: &str, page: u64) {
 
 fn finished(app: &AppHandle, finished: Option<Finished>) {
     let Some(Finished { behaviour, key, told }) = finished else { return };
+    source::abandon(key);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ = handle.run_on_main_thread(move || {
@@ -1139,6 +1151,7 @@ pub fn on_exit(app: &AppHandle) {
     };
     for (key, behaviour) in leaving {
         tracing::info!("coque : on quitte avec la page de l'onglet «\u{a0}{key}\u{a0}» ouverte");
+        source::abandon(key);
         behaviour.exit(app);
     }
 }
@@ -1192,10 +1205,27 @@ fn gate(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Les cases des réglages, une par intégration que ce poste peut voir. Aucune
-/// là où un onglet ne peut pas exister.
+/// là où un onglet ne peut pas exister. `secrets` : dire aussi quel secret chacune
+/// attend. Au lancement, la page ne le demande pas : le trousseau n'est pas dérangé.
 #[tauri::command]
-pub fn coque_reglages(app: AppHandle) -> Vec<SettingBox> {
-    boxes(&app)
+pub async fn coque_reglages(app: AppHandle, secrets: Option<bool>) -> Vec<SettingBox> {
+    // La page appelle au lancement, puis après chaque réglage : la session du chat est
+    // suivie dès qu'une intégration de ce poste a pu garder un secret.
+    source::watch(&app);
+    let without = boxes(&app);
+    if secrets != Some(true) {
+        return without;
+    }
+    let mut boxes = without.clone();
+    // Le trousseau peut attendre une réponse de la personne : pas sur un fil du chat.
+    let read = tauri::async_runtime::spawn_blocking(move || {
+        // Éteinte, elle n'a rien à lui demander.
+        for one in boxes.iter_mut().filter(|one| one.actif) {
+            one.secret = source::secret(&app, one.cle);
+        }
+        boxes
+    });
+    read.await.unwrap_or(without)
 }
 
 fn boxes(app: &AppHandle) -> Vec<SettingBox> {
@@ -1205,13 +1235,26 @@ fn boxes(app: &AppHandle) -> Vec<SettingBox> {
     reglage::current(app).boxes(registre::all().iter().map(|(integration, _)| *integration))
 }
 
-/// Allume ou éteint une intégration.
+/// Règle une intégration : l'allume ou l'éteint, ou garde le secret saisi (vide :
+/// l'efface). Le secret ne fait que passer : rien ne le rend, rien ne le note.
 #[tauri::command]
-pub async fn coque_regler(app: AppHandle, cle: String, actif: bool) -> Result<(), String> {
+pub async fn coque_regler(
+    app: AppHandle,
+    cle: String,
+    actif: Option<bool>,
+    secret: Option<String>,
+) -> Result<(), String> {
     if !boxes(&app).iter().any(|one| one.cle == cle) {
         return Err("Cette fonction n’existe pas sur ce poste.".into());
     }
     let lost = "Alpaga n’a pas pu enregistrer ce réglage.";
+    if let Some(secret) = secret {
+        reglage::current(&app).require(&cle)?;
+        let (app, cle) = (app.clone(), cle.clone());
+        let kept = tauri::async_runtime::spawn_blocking(move || source::keep(&app, &cle, &secret));
+        kept.await.map_err(|_| lost)??;
+    }
+    let Some(actif) = actif else { return Ok(()) };
     // Allumer ou éteindre touche aux vues : sur le fil principal.
     let (done, wait) = tokio::sync::oneshot::channel();
     app.clone().run_on_main_thread(move || drop(done.send(switch(&app, &cle, actif)))).map_err(|_| lost)?;
