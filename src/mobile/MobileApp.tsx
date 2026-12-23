@@ -314,7 +314,9 @@ function TabBar({ covered }: { covered: boolean }) {
   const threadsRead = useStore((s) => s.threadsRead);
   const threadsFilter = useStore((s) => s.threadsFilter);
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
-  const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length;
+  // Une invitation à une équipe (#1080) attend dans cet onglet, comme celle à un canal.
+  const teamInvites = useStore((s) => s.teamInvites.length);
+  const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length + teamInvites;
   const mentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
     () => knownThreads(getState()).filter((t) => t.fresh).length,
