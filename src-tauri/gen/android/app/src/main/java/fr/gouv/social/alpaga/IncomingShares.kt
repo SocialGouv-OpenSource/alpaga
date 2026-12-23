@@ -49,13 +49,22 @@ object IncomingShares {
   private const val PREFS = "partages"
   private const val LIMIT = "limite"
 
-  /** Dernier partage reçu : une copie plus ancienne, encore en cours, s'arrête. */
+  /**
+   * Identifiant du partage que l'agent croit en attente, de sa réception à son effacement. S'il
+   * n'est pas rangé, il s'est perdu : app arrêtée pendant la copie, ou cache vidé par Android.
+   */
+  private const val EXPECTED = "attendu"
+
+  /**
+   * Dernier partage reçu : une copie plus ancienne, encore en cours, s'arrête. Comme les deux
+   * suivants, il ne change que sous le verrou ; la copie le lit sans le prendre.
+   */
   @Volatile private var latest = ""
 
-  @Volatile private var receiving = false
+  private var receiving = false
 
   /** Le dernier partage n'a pas pu être gardé du tout (téléphone plein…) : la page le dit, une fois. */
-  @Volatile private var failed = false
+  private var failed = false
 
   /** Refus d'un fichier, dit à l'agent. */
   private class Refused(val reason: String) : Exception(reason)
@@ -75,25 +84,44 @@ object IncomingShares {
     val text = extra { textOf(intent) } ?: ""
     val uris = extra { urisOf(intent) } ?: emptyList()
     val declaredType = extra { intent.type }
-    latest = id
-    receiving = true
-    failed = false
+    begin(app, id)
     changed()
     thread(name = "alpaga-partage-recu") {
       val dir = File(root(app), id)
-      try {
-        val share = collect(app, dir, id, text, uris, declaredType)
-        if (share != null) keep(app, id, share)
+      val kept = try {
+        collect(app, dir, id, text, uris, declaredType)?.let { keep(app, id, it) }
+        true
       } catch (e: Exception) {
         Log.w("alpaga", "partage reçu illisible", e)
         dir.deleteRecursively()
-        if (latest == id) failed = true
+        false
       }
-      if (latest == id) {
-        receiving = false
-        changed()
-      }
+      if (end(id, kept)) changed()
     }
+  }
+
+  @Synchronized
+  private fun begin(context: Context, id: String) {
+    latest = id
+    receiving = true
+    failed = false
+    // Écrit tout de suite : l'app peut être arrêtée pendant la copie qui suit.
+    expect(context, id)
+  }
+
+  /** Fin d'une copie ; faux si un autre partage est arrivé depuis : c'est lui qui compte. */
+  @Synchronized
+  private fun end(id: String, kept: Boolean): Boolean {
+    if (latest != id) return false
+    receiving = false
+    failed = !kept
+    return true
+  }
+
+  private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+  private fun expect(context: Context, id: String?) {
+    prefs(context).edit().putString(EXPECTED, id).commit()
   }
 
   /** Une intention piégée (objet inconnu dans ses extras) lève à la lecture : elle vaut vide. */
@@ -241,7 +269,12 @@ object IncomingShares {
     val draft = File(root, "$id.json")
     draft.writeText(share.toString())
     if (!draft.renameTo(File(root, MANIFEST))) throw IOException("partage non rangé")
-    root.listFiles()?.filter { it.name != id && it.name != MANIFEST }?.forEach { it.deleteRecursively() }
+    clean(context, id)
+  }
+
+  /** Ne garde que le partage rangé : les restes d'une copie interrompue s'en vont. */
+  private fun clean(context: Context, id: String) {
+    root(context).listFiles()?.filter { it.name != id && it.name != MANIFEST }?.forEach { it.deleteRecursively() }
   }
 
   /** Le partage qui attend, ou `null`. */
@@ -253,15 +286,24 @@ object IncomingShares {
       null
     }
 
-  /** Pour la page : le partage qui attend, « en cours » pendant sa copie, raté, ou rien. */
+  /**
+   * Pour la page : le partage qui attend, « en cours » pendant sa copie, raté, interrompu, ou
+   * rien. Raté et interrompu ne se disent qu'une fois ; un partage plus ancien peut suivre.
+   */
   @Synchronized
   fun pending(context: Context): String {
     if (receiving) return "{\"receiving\":true}"
-    if (failed) {
+    val share = waiting(context)
+    val kept = share?.optString("id")
+    val expected = prefs(context).getString(EXPECTED, null)
+    if (failed || (expected != null && expected != kept)) {
+      val news = if (failed) "failed" else "interrupted"
       failed = false
-      return "{\"failed\":true}"
+      expect(context, kept)
+      if (kept != null) clean(context, kept) else root(context).deleteRecursively()
+      return "{\"$news\":true}"
     }
-    waiting(context)?.let { return it.toString() }
+    if (share != null) return share.toString()
     // Restes d'une copie que la fin de l'app a interrompue.
     root(context).deleteRecursively()
     return ""
@@ -289,6 +331,7 @@ object IncomingShares {
   /** Placé dans une zone de saisie, ou abandonné : il n'en reste rien sur le téléphone. */
   @Synchronized
   fun drop(context: Context, id: String) {
+    if (prefs(context).getString(EXPECTED, null) == id) expect(context, null)
     // Un partage arrivé depuis garde ses fichiers.
     if (waiting(context)?.optString("id") != id) return
     File(root(context), MANIFEST).delete()
@@ -296,11 +339,11 @@ object IncomingShares {
   }
 
   private fun limit(context: Context): Long =
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(LIMIT, DEFAULT_LIMIT).coerceIn(1, MAX_TOTAL)
+    prefs(context).getLong(LIMIT, DEFAULT_LIMIT).coerceIn(1, MAX_TOTAL)
 
   /** Limite du serveur, donnée par la page et gardée : un partage peut arriver avant elle. */
   fun setLimit(context: Context, bytes: Long) {
     if (bytes <= 0) return
-    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(LIMIT, bytes).apply()
+    prefs(context).edit().putLong(LIMIT, bytes).apply()
   }
 }

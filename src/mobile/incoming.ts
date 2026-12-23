@@ -142,33 +142,44 @@ let slow: number | undefined;
 
 /** Demande à Android ce qui attend : au démarrage de la page, puis à chaque `alpaga-partage`. */
 export function checkIncoming() {
+  // Perdu : l’agent le sait, puis un partage plus ancien, s’il attend toujours, est proposé.
+  if (readPending()) readPending();
+}
+
+/** Vrai si Android dit qu’un partage est perdu. Il ne le dit qu’une fois. */
+function readPending(): boolean {
   const pending = bridge()?.pendingShare?.();
   window.clearTimeout(slow);
-  if (!pending) return;
+  if (!pending) return false;
   let json: Record<string, unknown>;
   try {
     json = JSON.parse(pending) as Record<string, unknown>;
   } catch {
-    return;
+    return false;
   }
   if (json.receiving === true) {
     // Un fichier rangé en ligne se télécharge d’abord : un mot, s’il le faut.
     slow = window.setTimeout(() => notify("Réception du partage…"), 600);
-    return;
+    return false;
   }
   if (json.failed === true) {
     notify("Le partage n’a pas pu être reçu. Il manque peut-être de la place sur le téléphone.");
-    return;
+    return true;
+  }
+  if (json.interrupted === true) {
+    notify("Un partage a été interrompu avant la fin. Partagez-le à nouveau.");
+    return true;
   }
   const share = readManifest(json);
-  if (!share || share.id === current?.id) return;
+  if (!share || share.id === current?.id) return false;
   if (Date.now() - number(json.at) > EXPIRES) {
     bridge()?.dropShare?.(share.id);
     notify("Un partage reçu il y a plus d’une heure a été effacé. Partagez-le à nouveau.");
-    return;
+    return false;
   }
   if (json.replaced === true) notify("Ce partage remplace le précédent, qui n’avait pas été placé dans un canal.");
   set(share);
+  return false;
 }
 
 /** Efface la copie gardée par Android et oublie le partage. */

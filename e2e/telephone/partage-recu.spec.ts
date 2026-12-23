@@ -25,6 +25,8 @@ interface Partage {
 }
 interface Pont {
   attend: Partage | null;
+  /** Ce qu'Android dit une seule fois, avant le partage qui attend. */
+  perte?: "failed" | "interrupted";
   effaces: string[];
 }
 
@@ -37,6 +39,9 @@ const pont = (page: Page, partage: Partage | null) =>
     w.AlpagaAndroid = {
       insets: () => JSON.stringify({ top: 0, right: 0, bottom: 0, left: 0, ime: false }),
       pendingShare: () => {
+        const perte = w.pont.perte;
+        delete w.pont.perte;
+        if (perte) return JSON.stringify({ [perte]: true });
         const p = w.pont.attend;
         if (!p) return "";
         const files = (p.files ?? []).map((f) => ({ ...f, size: f.size ?? octets(f).length }));
@@ -173,4 +178,25 @@ test("copie disparue : l'erreur s'affiche, rien n'est joint à moitié (#962)", 
   await expect(fenetre(page)).toContainText("Impossible de lire compte rendu.txt. Partagez à nouveau depuis l’autre app.");
   await expect(general(page)).toHaveCount(0);
   expect(await effaces(page)).toEqual([]);
+});
+
+test("partage interrompu ou raté : l'agent le sait, et un partage plus ancien est encore proposé (#962)", async ({ page, depart }) => {
+  await pont(page, null);
+  await ouvrirDemo(page, depart);
+  const perdre = (perte: "failed" | "interrupted", attend: Partage | null) =>
+    page.evaluate(
+      ([perte, attend]) => {
+        Object.assign((window as unknown as { pont: Pont }).pont, { perte, attend });
+        dispatchEvent(new Event("alpaga-partage"));
+      },
+      [perte, attend] as const,
+    );
+
+  await perdre("interrupted", null);
+  await expect(page.getByText("Un partage a été interrompu avant la fin. Partagez-le à nouveau.")).toBeVisible();
+  await expect(fenetre(page)).toHaveCount(0);
+
+  await perdre("failed", { id: "ancien", files: [NOTE] });
+  await expect(page.getByText(/Le partage n’a pas pu être reçu/)).toBeVisible();
+  await expect(fenetre(page)).toContainText("compte rendu.txt");
 });
