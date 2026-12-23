@@ -13,7 +13,7 @@ mod autostart;
 mod backup;
 mod browser;
 mod capture;
-// Le contrat des onglets, que rien n'appelle encore : à retirer avec la première intégration.
+// Aucune intégration ne s'en sert encore : à retirer avec la première.
 #[allow(dead_code)]
 mod coque;
 mod essai_demarrage;
@@ -969,6 +969,7 @@ pub fn run() {
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
         // On le quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
         .on_window_event(|window, event| {
+            coque::on_window_event(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
             {
@@ -990,6 +991,16 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            coque::coque_reglages,
+            coque::coque_regler,
+            coque::coque_ouvrir,
+            coque::coque_etat,
+            coque::coque_placer,
+            coque::coque_activer,
+            coque::coque_entrer,
+            coque::coque_fermer,
+            coque::coque_epingler,
+            coque::coque_agir,
             session_state,
             rooms_snapshot,
             login,
@@ -1109,6 +1120,7 @@ pub fn run() {
             // En quittant Alpaga, le canal ouvert est lu jusqu'ici (#390) : deux
             // secondes au plus, pour ne pas retenir la sortie sans réseau.
             if let tauri::RunEvent::Exit = _event {
+                coque::on_exit(_app);
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
