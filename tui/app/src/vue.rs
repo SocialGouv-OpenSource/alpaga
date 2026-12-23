@@ -71,10 +71,10 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
-                    "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   ↑ ↓ : choisir un message, puis Entrée : son fil   PgPréc : plus anciens   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
-                    "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Échap : fermer le fil"
+                    "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+U : effacer   Échap : fermer le fil"
                 }
             }
         }

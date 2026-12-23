@@ -1,10 +1,10 @@
 //! `alpaga-tui` : Alpaga dans le terminal (#635).
 
-use std::{fs::OpenOptions, io, path::Path, sync::Arc, sync::Mutex};
+use std::{fs::OpenOptions, io, path::Path, sync::Arc, sync::Mutex, time::Duration};
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
-    etat::{Appli, executer},
+    etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote},
     liens, vue,
 };
@@ -118,6 +118,10 @@ async fn boucle(
         if let Some(action) = action {
             executer(service, retour, action);
         }
+    }
+    // Le brouillon affiché survit à la fermeture (#940).
+    if let Some(brouillon) = appli.brouillon_en_cours() {
+        let _ = tokio::time::timeout(Duration::from_secs(2), garder_brouillon(service.clone(), brouillon)).await;
     }
     Ok(())
 }

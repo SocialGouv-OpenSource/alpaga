@@ -7,7 +7,7 @@
 //! ajouté au modèle ne la gêne pas. Les essais sérialisent le vrai modèle pour
 //! vérifier qu'elle le lit toujours.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use alpaga_moteur::{MatrixService, matrix::URL_SCHEME};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -33,6 +33,10 @@ pub const MENTIONS: &str = "recent-mentions";
 
 /// L'événement de la TUI qui porte un refus du moteur, à dire à l'écran (#932).
 pub const AVIS: &str = "tui:avis";
+
+/// L'événement de la TUI qui porte le brouillon gardé d'un canal ou d'un fil
+/// qu'on ouvre (#940).
+pub const BROUILLON: &str = "tui:brouillon";
 
 /// L'événement de la TUI qui porte les réponses du moteur pour une
 /// conversation directe (#934) : personnes trouvées, conversation existante
@@ -161,6 +165,8 @@ pub enum Action {
     },
     /// Supprime un de ses messages, pour tout le monde (#932).
     Supprimer(Suppression),
+    /// Garde le brouillon d'un canal ou d'un fil ; vide, l'efface (#940).
+    GarderBrouillon(Brouillon),
     /// Le canal ou le fil affiché est lu jusqu'au dernier message.
     Lu {
         room_id: String,
@@ -202,6 +208,17 @@ pub struct Edition {
     pub origine: String,
     pub citees: Vec<Citee>,
 }
+
+/// Le brouillon d'un canal, ou d'un de ses fils (#940).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct Brouillon {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+    pub texte: String,
+}
+
+/// Une zone de saisie : un canal, ou un de ses fils.
+type Lieu = (String, Option<String>);
 
 /// Le message à supprimer, tant que la confirmation est affichée (#932).
 #[derive(Clone, Debug, PartialEq)]
@@ -397,6 +414,9 @@ pub struct Appli {
     pub tenu: Option<Tenu>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
+    /// Les brouillons des autres zones de saisie, tels que le moteur les garde
+    /// (#940) ; vide pour un brouillon effacé.
+    brouillons: HashMap<Lieu, String>,
     /// La saisie modifie ce message au lieu d'en écrire un nouveau (#932).
     pub edition: Option<Edition>,
     /// « Supprimer ce message ? » est affiché (#932).
@@ -444,6 +464,7 @@ impl Appli {
             tenu: None,
             fil_ouvert: None,
             brouillon: String::new(),
+            brouillons: HashMap::new(),
             edition: None,
             suppression: None,
             avis: None,
@@ -475,8 +496,13 @@ impl Appli {
             self.refus(json);
             return None;
         }
+        if nom == BROUILLON {
+            self.brouillon_garde(json);
+            return None;
+        }
         if nom == DIRECT {
-            return self.reponse_direct(json);
+            // La réponse peut ouvrir une conversation.
+            return self.suivre_la_saisie(|appli| appli.reponse_direct(json));
         }
         if nom == MENTIONS {
             if let Some(liste) = self.mentions.as_mut() {
@@ -561,6 +587,7 @@ impl Appli {
                         self.canal_ouvert = None;
                         self.fil_ouvert = None;
                         self.vider_la_saisie();
+                        self.brouillons.clear();
                         self.suppression = None;
                         self.avis = None;
                         self.tenu = None;
@@ -614,6 +641,72 @@ impl Appli {
 
     /// Une touche.
     pub fn touche(&mut self, cle: KeyEvent) -> Option<Action> {
+        self.suivre_la_saisie(|appli| appli.appliquer(cle))
+    }
+
+    fn lieu(&self) -> Option<Lieu> {
+        self.vue_active().map(|vue| (vue.room_id.clone(), vue.thread_root.clone()))
+    }
+
+    /// Un brouillon par canal et par fil (#940) : si `geste` change de zone de
+    /// saisie, le texte de celle qu'on quitte est gardé, et celui de la
+    /// nouvelle revient. Envoyé ou effacé, il ne revient plus.
+    fn suivre_la_saisie(&mut self, geste: impl FnOnce(&mut Self) -> Option<Action>) -> Option<Action> {
+        let avant = self.lieu();
+        let en_cours = self.brouillon_en_cours();
+        let action = geste(self);
+        let apres = self.lieu();
+        let garder = if avant == apres {
+            // Rien d'autre à garder que la fin d'un brouillon déjà gardé.
+            self.brouillon_en_cours().filter(|b| b.texte.is_empty())
+        } else {
+            self.vider_la_saisie();
+            en_cours
+        };
+        if let Some(b) = &garder {
+            self.brouillons.insert((b.room_id.clone(), b.thread_root.clone()), b.texte.clone());
+        }
+        if avant != apres
+            && let Some(texte) = apres.and_then(|lieu| self.brouillons.get(&lieu))
+        {
+            self.brouillon = texte.clone();
+        }
+        match (garder, action) {
+            (Some(b), Some(action)) => Some(Action::Suite(vec![Action::GarderBrouillon(b), action])),
+            (Some(b), None) => Some(Action::GarderBrouillon(b)),
+            (None, action) => action,
+        }
+    }
+
+    /// Le brouillon affiché, s'il diffère de celui que le moteur garde. Le
+    /// texte d'un message qu'on modifie n'en est pas un.
+    pub fn brouillon_en_cours(&self) -> Option<Brouillon> {
+        let (room_id, thread_root) = self.lieu()?;
+        let texte = match &self.edition {
+            Some(_) => return None,
+            None if self.brouillon.trim().is_empty() => String::new(),
+            None => self.brouillon.clone(),
+        };
+        let garde = self.brouillons.get(&(room_id.clone(), thread_root.clone())).map_or("", String::as_str);
+        (texte != garde).then_some(Brouillon { room_id, thread_root, texte })
+    }
+
+    /// Le brouillon du canal qu'on vient d'ouvrir, gardé par un lancement
+    /// précédent. Un texte déjà en cours d'écriture l'emporte.
+    fn brouillon_garde(&mut self, json: &str) {
+        let Ok(b) = serde_json::from_str::<Brouillon>(json) else { return };
+        let lieu = (b.room_id, b.thread_root);
+        let ici = self.lieu().as_ref() == Some(&lieu);
+        if self.brouillons.contains_key(&lieu) || (ici && (!self.brouillon.is_empty() || self.edition.is_some())) {
+            return;
+        }
+        if ici {
+            self.brouillon = b.texte.clone();
+        }
+        self.brouillons.insert(lieu, b.texte);
+    }
+
+    fn appliquer(&mut self, cle: KeyEvent) -> Option<Action> {
         let ctrl = cle.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && matches!(cle.code, KeyCode::Char('c') | KeyCode::Char('q')) {
             self.quitter = true;
@@ -1084,7 +1177,6 @@ impl Appli {
             Some(ancien) => fermer.push((ancien.room_id, None)),
             None => {}
         }
-        self.vider_la_saisie();
         // Sa place à l'ouverture : il la garde tant qu'aucun autre canal n'est ouvert.
         if self.tenu.as_ref().is_none_or(|t| t.room_id != room_id) {
             let place = self.salons.channels.iter().find(|c| c.id == room_id).map_or(Place::Section, Place::de);
@@ -1104,7 +1196,7 @@ impl Appli {
         };
         match cle.code {
             KeyCode::Esc => {
-                if !self.brouillon.is_empty() || self.edition.is_some() {
+                if self.edition.is_some() {
                     self.vider_la_saisie();
                     return None;
                 }
@@ -1164,6 +1256,11 @@ impl Appli {
             }
             KeyCode::Backspace => {
                 self.brouillon.pop();
+                None
+            }
+            // Échap garde le brouillon (#940) : Ctrl+U l'efface.
+            KeyCode::Char('u') if ctrl => {
+                self.brouillon.clear();
                 None
             }
             // Sur le message choisi, saisie vide : 1 à 6 basculent les réactions rapides.
@@ -1346,6 +1443,20 @@ impl Appli {
     }
 }
 
+/// Range un brouillon dans la base locale de la TUI, chiffrée (#940). Attendu à
+/// la fermeture, où une tâche à part n'aurait pas le temps de finir.
+pub async fn garder_brouillon(service: Arc<MatrixService>, brouillon: Brouillon) {
+    let Brouillon { room_id, thread_root, texte } = brouillon;
+    let garde = async {
+        // `Draft` du moteur ; un texte vide l'efface.
+        let brouillon = serde_json::from_value(serde_json::json!({ "text": texte, "html": null }))?;
+        service.draft_save(room_id, thread_root, Some(brouillon)).await
+    };
+    if let Err(e) = garde.await {
+        tracing::warn!("brouillon non gardé : {e:#}");
+    }
+}
+
 /// Un refus du moteur, à dire à l'écran.
 fn prevenir(retour: &UnboundedSender<Evenement>, refus: &Refus) {
     let json = serde_json::to_string(refus).unwrap_or_default();
@@ -1478,14 +1589,29 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
         }
         Action::PlusTard => service.skip_recovery(),
         Action::Ouvrir { room_id, thread_root, fermer } => {
+            let retour = retour.clone();
             tokio::spawn(async move {
                 for (salon, fil) in fermer {
                     service.timeline_close(salon, fil).await;
+                }
+                // Le brouillon d'abord : l'ouverture peut attendre le réseau.
+                match service.clone().draft_load(room_id.clone(), thread_root.clone()).await {
+                    Ok(Some(garde)) => {
+                        let brouillon =
+                            Brouillon { room_id: room_id.clone(), thread_root: thread_root.clone(), texte: garde.text };
+                        let json = serde_json::to_string(&brouillon).unwrap_or_default();
+                        let _ = retour.send(Evenement { nom: BROUILLON.to_owned(), json });
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::warn!("brouillon : {e:#}"),
                 }
                 if let Err(e) = service.clone().timeline_open(room_id, thread_root).await {
                     tracing::warn!("ouverture : {e:#}");
                 }
             });
+        }
+        Action::GarderBrouillon(brouillon) => {
+            tokio::spawn(garder_brouillon(service, brouillon));
         }
         Action::Fermer { room_id, thread_root } => {
             tokio::spawn(async move { service.timeline_close(room_id, thread_root).await });
@@ -1924,10 +2050,15 @@ mod tests {
         appli.touche(touche(KeyCode::Down));
         appli.touche(touche(KeyCode::Down));
         assert_eq!(appli.aller.as_ref().unwrap().choisi, 1, "pas au-delà du dernier");
+        let garde = Brouillon { room_id: "!a".into(), thread_root: None, texte: "brouillon".into() };
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
-            Some(Action::Ouvrir { room_id: "!b".into(), thread_root: None, fermer: vec![("!a".into(), None)] })
+            Some(Action::Suite(vec![
+                Action::GarderBrouillon(garde),
+                Action::Ouvrir { room_id: "!b".into(), thread_root: None, fermer: vec![("!a".into(), None)] }
+            ]))
         );
+        assert!(appli.brouillon.is_empty());
         assert_eq!(appli.aller, None);
         assert_eq!((appli.equipe.as_deref(), appli.canal.as_deref()), (Some("!e2"), Some("!b")));
 
@@ -2080,6 +2211,98 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// Un brouillon par canal et par fil (#940) : gardé quand on part, rendu au
+    /// retour, effacé une fois envoyé ; celui d'un lancement précédent revient
+    /// à l'ouverture, sans écraser ce qui s'écrit.
+    #[test]
+    fn brouillon_par_canal() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let rooms = r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}, {"id": "!b", "name": "bêta", "kind": "team"}]}"#;
+        appli.recevoir("rooms", rooms);
+        let taper = |appli: &mut Appli, texte: &str| {
+            for c in texte.chars() {
+                assert_eq!(appli.touche(touche(KeyCode::Char(c))), None);
+            }
+        };
+        let brouillon = |room_id: &str, thread_root: Option<&str>, texte: &str| Brouillon {
+            room_id: room_id.into(),
+            thread_root: thread_root.map(Into::into),
+            texte: texte.into(),
+        };
+        let fermer = |thread_root: Option<&str>| Action::Fermer {
+            room_id: "!a".into(),
+            thread_root: thread_root.map(Into::into),
+        };
+
+        // Un message choisi, son fil, un brouillon dans le fil : Échap le garde.
+        appli.touche(touche(KeyCode::Enter));
+        let timeline = r#"{"roomId": "!a", "items": [{"id": "m", "eventId": "$m", "kind": "text", "body": "x"}]}"#;
+        appli.recevoir("timeline", timeline);
+        appli.touche(touche(KeyCode::Up));
+        appli.touche(touche(KeyCode::Enter));
+        taper(&mut appli, "dans le fil");
+        assert_eq!(
+            appli.touche(touche(KeyCode::Esc)),
+            Some(Action::Suite(vec![
+                Action::GarderBrouillon(brouillon("!a", Some("$m"), "dans le fil")),
+                fermer(Some("$m"))
+            ]))
+        );
+        assert!(appli.brouillon.is_empty(), "le canal a le sien");
+
+        appli.touche(touche(KeyCode::Esc));
+        taper(&mut appli, "dans le canal");
+        assert_eq!(
+            appli.touche(touche(KeyCode::Esc)),
+            Some(Action::Suite(vec![Action::GarderBrouillon(brouillon("!a", None, "dans le canal")), fermer(None)]))
+        );
+        assert_eq!(appli.zone, Zone::Liste);
+
+        // Au retour, il est là ; inchangé, il n'est pas réécrit ; envoyé, il s'efface.
+        appli.touche(touche(KeyCode::Enter));
+        assert_eq!(appli.brouillon, "dans le canal");
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), Some(fermer(None)));
+        appli.touche(touche(KeyCode::Enter));
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Suite(vec![
+                Action::GarderBrouillon(brouillon("!a", None, "")),
+                Action::Envoyer { room_id: "!a".into(), thread_root: None, texte: "dans le canal".into() }
+            ]))
+        );
+        // Une lecture tardive de la base ne le fait pas revenir.
+        let garde = |b: &Brouillon| serde_json::to_string(b).unwrap();
+        appli.recevoir(BROUILLON, &garde(&brouillon("!a", None, "dans le canal")));
+        assert!(appli.brouillon.is_empty());
+        appli.touche(touche(KeyCode::Esc));
+
+        // Celui d'un lancement précédent, puis Ctrl+U.
+        appli.touche(touche(KeyCode::Down));
+        appli.touche(touche(KeyCode::Enter));
+        appli.recevoir(BROUILLON, &garde(&brouillon("!b", None, "hier")));
+        assert_eq!((appli.brouillon.as_str(), appli.brouillon_en_cours()), ("hier", None));
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        assert_eq!(appli.touche(ctrl_u), Some(Action::GarderBrouillon(brouillon("!b", None, ""))));
+
+        // À la fermeture de la TUI, `main` garde le brouillon affiché.
+        taper(&mut appli, "à finir");
+        assert_eq!(appli.brouillon_en_cours(), Some(brouillon("!b", None, "à finir")));
+        // Ce qui s'écrit n'est pas écrasé par la base.
+        let mut appli2 = Appli::new();
+        appli2.session = appli.session.clone();
+        appli2.recevoir("rooms", rooms);
+        appli2.touche(touche(KeyCode::Enter));
+        taper(&mut appli2, "neuf");
+        appli2.recevoir(BROUILLON, &garde(&brouillon("!a", None, "vieux")));
+        assert_eq!(appli2.brouillon, "neuf");
     }
 
     /// Modifier et supprimer ses messages (#932) : « e » et Suppr sur le sien,
