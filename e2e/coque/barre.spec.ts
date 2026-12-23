@@ -375,6 +375,16 @@ test.describe("beaucoup d'onglets", () => {
   });
 });
 
+test("la place des boutons de la fenêtre n'est gardée que sur Mac", async ({ page }) => {
+  const depart = () => onglet(page, "Chat").evaluate((tab) => tab.getBoundingClientRect().left);
+  await ouvrir(page, "studio");
+  expect(await depart()).toBeGreaterThanOrEqual(84);
+  // Sans `?mac` : la fenêtre a sa barre de titre, comme sous Windows.
+  await page.goto("/?onglets=studio");
+  await expect(liste(page)).toBeVisible();
+  expect(await depart()).toBeLessThan(24);
+});
+
 test.describe("sans onglet", () => {
   test("sans la simulation, la barre n'est pas montée : la page est celle du chat", async ({ page }) => {
     await page.goto("/?mac");
