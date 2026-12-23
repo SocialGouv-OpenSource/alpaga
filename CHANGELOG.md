@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.18 — 23 décembre 2026
+
+- (aucune ligne « Pour les agents » dans les PR depuis v0.4.17)
+
 ## 0.4.17 — 23 décembre 2026
 
 - **Messages vocaux.** Sur Mac, cliquez sur le micro de la zone de saisie pour enregistrer un message vocal. Réécoutez-le, puis envoyez-le.
