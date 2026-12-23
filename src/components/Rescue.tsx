@@ -3,13 +3,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { openExternal, SITE, TCHAP_WEB } from "../lib/links";
-import { loadUpdateMode, openAnyway, updateNow, useStore, type UpdateStatus } from "../lib/store";
+import { checkForUpdate, getState, loadUpdateMode, openAnyway, updateNow, useStore, type UpdateStatus } from "../lib/store";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { Card, ErrorBox } from "./Welcome";
 import { IconExternal } from "./icons";
 
 /** iPhone : les mises à jour passent par TestFlight, qu’un lien web n’ouvre pas à coup sûr. */
 const IS_IPHONE = IS_MOBILE && !IS_ANDROID;
+
+const UP_TO_DATE = "Vous avez déjà la dernière version d’Alpaga.";
 
 /** Où en est la mise à jour, cherchée dès l’ouverture de l’écran, en une phrase. */
 function progress(update: UpdateStatus): string | null {
@@ -21,7 +23,7 @@ function progress(update: UpdateStatus): string | null {
     case "installing":
       return `Installation d’Alpaga ${update.version}… Alpaga redémarrera de lui-même.`;
     case "current":
-      return "Vous avez déjà la dernière version d’Alpaga.";
+      return UP_TO_DATE;
     default:
       return null;
   }
@@ -30,22 +32,26 @@ function progress(update: UpdateStatus): string | null {
 export function RescueScreen() {
   const update = useStore((s) => s.update);
   const mode = useStore((s) => s.updateMode);
-  // La recherche du lancement se tait si elle échoue ; celle du bouton le dit.
-  const [asked, setAsked] = useState(false);
   const [opening, setOpening] = useState(false);
   const [refused, setRefused] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   // Un lecteur d’écran lit d’abord ce qui s’est passé, avant les choix.
   useEffect(() => {
     title.current?.focus();
-    if (!IS_MOBILE) void loadUpdateMode();
+    // La mise à jour est cherchée tout de suite, et un échec se dit : c’est elle qui peut réparer.
+    if (IS_MOBILE) return;
+    void loadUpdateMode().then(() => {
+      if (getState().updateMode === "auto") void checkForUpdate(true);
+    });
   }, []);
 
   // Téléphone et paquet `.deb` : la nouvelle version se télécharge sur le site.
   const bySite = IS_MOBILE || mode === "manual";
-  const updating = update.kind === "checking" || update.kind === "installing";
   // Sans mise à jour automatique, rien n’est cherché : ne pas en conclure qu’Alpaga est à jour (#918).
   const line = !IS_MOBILE && mode === "auto" ? progress(update) : null;
+  // Déjà à jour : le bouton utile est « Ouvrir quand même ». L’ordre, lui, ne change pas.
+  const openFirst = IS_IPHONE || line === UP_TO_DATE;
+  const updating = update.kind === "checking" || update.kind === "installing";
 
   const open = async () => {
     setRefused(false);
@@ -59,7 +65,7 @@ export function RescueScreen() {
   };
 
   return (
-    <Card>
+    <Card peek={false}>
       <h1 ref={title} tabIndex={-1} className="rescue-title">
         Alpaga ne s’est pas ouvert normalement
       </h1>
@@ -74,12 +80,11 @@ export function RescueScreen() {
         ) : (
           <button
             type="button"
-            className="btn btn-primary"
+            className={openFirst ? "btn btn-secondary" : "btn btn-primary"}
             aria-disabled={updating || opening}
             onClick={() => {
               if (updating || opening) return;
               if (bySite) return openExternal(SITE);
-              setAsked(true);
               void updateNow();
             }}
           >
@@ -102,12 +107,18 @@ export function RescueScreen() {
             </p>
           )}
         </div>
-        {asked && update.kind === "failed" && (
-          <ErrorBox text="La mise à jour n’a pas pu se faire. Vérifiez votre connexion à internet, puis réessayez." />
+        {!bySite && update.kind === "failed" && (
+          <ErrorBox
+            text={
+              update.version === null
+                ? "La recherche d’une mise à jour a échoué. Vérifiez votre connexion à internet, puis réessayez."
+                : "La mise à jour n’a pas pu s’installer. Vérifiez votre connexion à internet, puis réessayez."
+            }
+          />
         )}
         <button
           type="button"
-          className={IS_IPHONE ? "btn btn-primary" : "btn btn-secondary"}
+          className={openFirst ? "btn btn-primary" : "btn btn-secondary"}
           aria-disabled={opening || update.kind === "installing"}
           onClick={() => {
             if (!opening && update.kind !== "installing") void open();

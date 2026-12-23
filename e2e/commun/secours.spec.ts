@@ -28,6 +28,8 @@ test("il rassure, il est lu en premier, et rien du compte n'y paraît", async ({
   const main = page.getByRole("main");
   await expect(main).toContainText(/Vos messages ne sont pas perdus\s: ils sont toujours dans Tchap\./);
   await expect(page.getByRole("navigation")).toHaveCount(0);
+  // Pas de mascotte sur un écran de panne : seul le logo reste.
+  await expect(page.locator(".welcome-peek")).toHaveCount(0);
   expect(await sansNom(page)).toEqual([]);
   expect(await contrastesFaibles(page, "main p, main h1, main button")).toEqual([]);
 });
@@ -58,7 +60,7 @@ test("« Mettre à jour Alpaga » au bureau : un clic installe, un échec se ré
   const maj = bouton(page, "Mettre à jour Alpaga");
   await maj.click();
   // La démo fait échouer la première installation.
-  await expect(page.getByRole("alert")).toContainText("La mise à jour n’a pas pu se faire.");
+  await expect(page.getByRole("alert")).toContainText("La mise à jour n’a pas pu s’installer.");
   // Au clavier : le bouton en attente garde le focus.
   await maj.focus();
   await page.keyboard.press("Enter");
@@ -74,6 +76,9 @@ test("« Mettre à jour Alpaga » sans nouvelle version : l'écran le dit", asyn
   await ouvrir(page, depart);
   const derniere = "Vous avez déjà la dernière version d’Alpaga.";
   await expect(page.getByRole("main").getByRole("status")).toHaveText(derniere);
+  // Le bouton utile est alors « Ouvrir quand même ».
+  await expect(bouton(page, "Ouvrir quand même")).toHaveClass(/btn-primary/);
+  await expect(bouton(page, "Mettre à jour Alpaga")).not.toHaveClass(/btn-primary/);
   await bouton(page, "Mettre à jour Alpaga").click();
   await expect(page.getByRole("main").getByRole("status")).toHaveText(derniere);
 });

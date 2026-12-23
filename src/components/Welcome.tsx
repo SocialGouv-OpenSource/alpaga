@@ -39,13 +39,14 @@ function Brand() {
   );
 }
 
-export function Card({ children }: { children: ReactNode }) {
+/** `peek` : la mascotte penchée sur la carte. Pas sur l’écran de secours, qui annonce une panne. */
+export function Card({ children, peek = true }: { children: ReactNode; peek?: boolean }) {
   // L'écran entier est la zone principale (RGAA 9.2) : connexion, attente, vérification.
   return (
     <main className="welcome">
       <div className="welcome-card">
         {/* Sur ordinateur, la mascotte se penche par-dessus le bord de la carte. */}
-        {!IS_MOBILE && <img className="welcome-peek" src={aguets} alt="" draggable={false} />}
+        {peek && !IS_MOBILE && <img className="welcome-peek" src={aguets} alt="" draggable={false} />}
         <Brand />
         {children}
       </div>
