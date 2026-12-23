@@ -1873,6 +1873,16 @@ export async function login(homeserver: string) {
   }
 }
 
+/** Hors Tchap (#1179) : ce que le poste permet. Au moindre doute, rien. */
+export const otherServer = () => backend.otherServer().catch(() => null);
+
+/** Connexion hors Tchap : rend l’erreur à montrer, ou `null`. Le mot de passe ne reste nulle part. */
+export const loginPassword = (address: string, user: string, password: string): Promise<string | null> =>
+  backend.loginPassword(address, user, password).then(() => null, errorText);
+
+/** La session est sur un serveur hors Tchap (#1179). */
+export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.session.otherServer;
+
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
 export async function recover(key: string): Promise<boolean> {
@@ -2435,7 +2445,7 @@ function personArg(arg: string, refs: MentionRef[]): { person: Person; rest: str
     name,
     avatar: null,
     email: null,
-    external: isExternalUser(userId),
+    external: !onOtherServer(state) && isExternalUser(userId),
   });
   const ref = refs.find((r) => arg.startsWith(r.label));
   if (ref) return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
@@ -4322,7 +4332,7 @@ export function openPermalink(target: Permalink, href: string) {
       name: personName(state, target.id),
       avatar: null,
       email: null,
-      external: isExternalUser(target.id),
+      external: !onOtherServer(state) && isExternalUser(target.id),
     });
     return;
   }

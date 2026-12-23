@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+// « Autre serveur » à l’écran de connexion (#1179) : un agent ne le voit jamais, et le mot de passe
+// ne reste nulle part.
+
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Backend } from "../lib/types";
+
+const engine = vi.hoisted(() => ({
+  /** Ce que le fichier du poste permet. */
+  allowed: null as { adresse: string } | null,
+  /** La commande échoue, comme dans une app plus ancienne. */
+  broken: false,
+  sent: [] as string[][],
+}));
+
+vi.mock("../lib/links", async (original) => ({
+  ...(await original<typeof import("../lib/links")>()),
+  isTauri: () => true,
+}));
+vi.mock("../lib/tauri", () => ({
+  createTauriBackend: (): Backend =>
+    new Proxy(
+      {
+        mode: "tauri",
+        otherServer: async () => {
+          if (engine.broken) throw new Error("commande inconnue");
+          return engine.allowed;
+        },
+        loginPassword: async (...args: string[]) => {
+          engine.sent.push(args);
+          throw "Identifiant ou mot de passe refusé par le serveur.";
+        },
+      } as Record<string, unknown>,
+      { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
+    ) as unknown as Backend,
+}));
+
+const { LoginScreen } = await import("./Welcome");
+const { getState } = await import("../lib/store");
+
+const PASSWORD = "mot-de-passe-fictif";
+let root: Root;
+const text = () => document.body.textContent ?? "";
+const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === name);
+const field = (id: string) => document.getElementById(id) as HTMLInputElement;
+const fill = (id: string, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(id), value);
+    field(id).dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+async function show() {
+  document.body.innerHTML = "<div></div>";
+  root = createRoot(document.body.firstElementChild!);
+  await act(async () => root.render(<LoginScreen />));
+}
+
+describe("autre serveur (#1179)", () => {
+  beforeEach(() => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    Object.assign(engine, { allowed: null, broken: false, sent: [] });
+    localStorage.clear();
+  });
+  afterEach(() => act(async () => root.unmount()));
+
+  it("un agent ne voit que les serveurs Tchap", async () => {
+    for (const broken of [false, true]) {
+      engine.broken = broken;
+      await show();
+      expect(text()).toContain("Votre serveur Tchap");
+      expect(text()).not.toContain("Autre serveur");
+      expect(document.querySelector("input")).toBeNull();
+      await act(async () => root.unmount());
+    }
+    await show();
+  });
+
+  it("permis par le poste : l’adresse proposée, puis le refus, sans garder le mot de passe", async () => {
+    engine.allowed = { adresse: "https://matrix.exemple.test" };
+    await show();
+    await act(async () => button("Autre serveur")!.click());
+    expect(field("other-server").value).toBe("https://matrix.exemple.test");
+    expect(field("other-password").type).toBe("password");
+    expect(button("Se connecter")!.disabled).toBe(true);
+    await fill("other-user", "camille");
+    await fill("other-password", PASSWORD);
+    await act(async () => button("Se connecter")!.click());
+
+    expect(engine.sent).toEqual([["https://matrix.exemple.test", "camille", PASSWORD]]);
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain("refusé par le serveur");
+    expect(field("other-user").value).toBe("camille");
+    expect(field("other-password").value).toBe("");
+    expect(document.activeElement).toBe(field("other-password"));
+    expect(JSON.stringify({ ...localStorage })).not.toContain(PASSWORD);
+    expect(JSON.stringify(getState().session)).not.toContain(PASSWORD);
+
+    await act(async () => button("Retour")!.click());
+    expect(text()).toContain("Votre serveur Tchap");
+  });
+});

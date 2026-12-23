@@ -46,6 +46,8 @@ export type SessionState =
       avatar: string | null;
       verified: boolean;
       keysMissing?: boolean;
+      /** Un serveur Matrix hors Tchap (#1179) : ce qui est propre à Tchap se cache. */
+      otherServer?: boolean;
     };
 
 export interface Team {
@@ -714,6 +716,10 @@ export interface Backend {
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
+  /** Hors Tchap (#1179) : l’adresse à proposer, ou `null` si le poste ne le permet pas (le cas de tous les agents). */
+  otherServer(): Promise<{ adresse: string } | null>;
+  /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
+  loginPassword(address: string, user: string, password: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;

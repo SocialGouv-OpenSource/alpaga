@@ -11,9 +11,11 @@ import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import {
   askIgnore,
+  getState,
   loadIgnoredUsers,
   messagePerson,
   notify,
+  onOtherServer,
   personEmail,
   setUserIgnored,
   useStore,
@@ -205,7 +207,7 @@ export function PersonDetails({
 
   const write = () => {
     onWrite();
-    void messagePerson({ ...person, email: email ?? null, external: isExternalUser(person.userId) });
+    void messagePerson({ ...person, email: email ?? null, external: !onOtherServer(getState()) && isExternalUser(person.userId) });
   };
 
   return (

@@ -85,6 +85,7 @@ impl Tui {
             session,
             passphrase: random_hex(32).unwrap(),
             store_id: random_hex(8).unwrap(),
+            other_server: false,
         };
         hote.save_session(&gardee).unwrap();
         let retour = hote.emetteur();
