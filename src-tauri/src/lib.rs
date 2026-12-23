@@ -954,6 +954,11 @@ pub fn run() {
             #[cfg(desktop)]
             launches.count();
             app.manage(launches);
+            #[cfg(target_os = "ios")]
+            {
+                let app = app.handle().clone();
+                refresh::on_active(move || app.state::<Launches>().count());
+            }
             main_window(app.handle())?;
             // Les mots tapés que WebView2 avait gardés (#1129). Pas pendant l'essai de
             // démarrage, qui n'écrit rien dans les dossiers de l'app.
@@ -1026,11 +1031,10 @@ pub fn run() {
                 api.prevent_close();
                 hide_main(window.app_handle());
             }
-            // Téléphone : l'app est devant l'agent, ce lancement compte (#1187).
-            #[cfg(mobile)]
-            if let tauri::WindowEvent::Focused(true) = event
-                && in_front()
-            {
+            // Android : l'app est devant l'agent, ce lancement compte (#1187). Pour
+            // l'iPhone, voir `refresh::on_active`.
+            #[cfg(target_os = "android")]
+            if let tauri::WindowEvent::Focused(true) = event {
                 window.state::<Launches>().count();
             }
             // Téléphone : en arrière-plan (Android onPause, iOS), le canal
@@ -1212,16 +1216,6 @@ pub fn run() {
                 _ => {}
             }
         });
-}
-
-/// iPhone : iOS réveille aussi l'app en arrière-plan, et sa fenêtre reçoit alors
-/// le même événement que si on l'ouvrait. Android n'ouvre de fenêtre que devant l'agent.
-#[cfg(mobile)]
-fn in_front() -> bool {
-    #[cfg(target_os = "ios")]
-    return !refresh::in_background();
-    #[cfg(not(target_os = "ios"))]
-    true
 }
 
 /// Les canaux ouverts : leur dernière position lue avance (#390), sans attendre.

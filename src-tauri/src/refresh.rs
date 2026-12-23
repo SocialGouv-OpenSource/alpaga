@@ -71,16 +71,29 @@ pub fn register(app: &AppHandle) {
     }
 }
 
-/// L'app tourne en arrière-plan, d'après iOS. À appeler depuis le fil principal.
-pub fn in_background() -> bool {
-    /// `UIApplicationStateBackground`.
-    const BACKGROUND: isize = 2;
-    // SAFETY : instance partagée, présente dès le lancement ; simple lecture.
-    let state: isize = unsafe {
-        let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
-        msg_send![app, applicationState]
-    };
-    state == BACKGROUND
+/// Appelle `opened` chaque fois que l'app devient active devant l'agent, jamais
+/// pour un réveil en arrière-plan. L'événement de la fenêtre ne suffit pas : au
+/// lancement, iOS l'envoie avant que Tauri connaisse la fenêtre (#1187). À
+/// appeler depuis `setup`, avant de l'ouvrir.
+pub fn on_active(opened: impl Fn() + 'static) {
+    #[link(name = "UIKit", kind = "framework")]
+    unsafe extern "C" {
+        static UIApplicationDidBecomeActiveNotification: *mut AnyObject;
+    }
+    let block = RcBlock::new(move |_: *mut AnyObject| opened());
+    let nothing: *mut AnyObject = std::ptr::null_mut();
+    // SAFETY : nom de notification d'UIKit, toujours valide. iOS copie le bloc et le
+    // garde jusqu'à la fin de l'app ; sans file, il l'appelle sur le fil principal.
+    unsafe {
+        let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+        let _: *mut AnyObject = msg_send![
+            center,
+            addObserverForName: UIApplicationDidBecomeActiveNotification,
+            object: nothing,
+            queue: nothing,
+            usingBlock: &*block
+        ];
+    }
 }
 
 /// Demande le prochain réveil, au plus tôt dans un quart d'heure.
