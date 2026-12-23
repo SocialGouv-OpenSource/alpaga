@@ -463,7 +463,7 @@ mod tests {
         for asked in [Asked::Microphone, Asked::Camera, Asked::Other] {
             assert_eq!(rules.permission(asked), voice && asked == Asked::Microphone, "{asked:?}");
         }
-        let policy = rules.csp("abc");
+        let policy = rules.csp(Some("abc"));
         assert!(policy.contains("connect-src 'self';") && policy.contains("style-src 'self';"), "{policy}");
         assert!(!policy.contains("unsafe") && !policy.contains("http") && !policy.contains("blob:"), "{policy}");
         assert!(!rules.navigation("https://exemple.org/") && !rules.navigation("alpaga-studio://localhost/"));

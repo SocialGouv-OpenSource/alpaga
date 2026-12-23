@@ -90,10 +90,12 @@ impl Host {
                 && !label.ends_with('-')
                 && label.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         };
-        // Un nom complet : au moins deux parties, pas de `*`, pas d'adresse IP.
+        // Un nom complet : au moins deux parties, pas de `*`, pas d'adresse IP, ni
+        // un nom en `.localhost`, qui désigne ce poste : l'app et les onglets.
         let labels: Vec<&str> = name.split('.').collect();
         let numeric = labels.iter().all(|label| label.chars().all(|c| c.is_ascii_digit()));
-        if name.len() > 253 || labels.len() < 2 || numeric || !labels.iter().all(|label| plain(label)) {
+        let here = labels.last() == Some(&"localhost");
+        if name.len() > 253 || labels.len() < 2 || numeric || here || !labels.iter().all(|label| plain(label)) {
             return Err(Refused::Name);
         }
         Ok(Self { scheme, name: name.to_owned() })
@@ -115,15 +117,15 @@ pub fn within(integration: &Integration, hosts: &[Host]) -> Result<(), String> {
     }
 }
 
-/// La politique de contenu de la page d'un onglet. `nonce` : pour les scripts
-/// écrits dans son `index.html`. Tout part de `'none'` ; la déclaration rouvre
+/// La politique de contenu d'un onglet. `nonce` : pour les scripts écrits dans
+/// son `index.html` ; sans lui, aucun script écrit ne passe. Tout part de `'none'` ; la déclaration rouvre
 /// ce qu'elle a déclaré, et le réseau se limite à `hosts`.
 ///
 /// Sous WebView2 (`Form::Host`), la page est aussi mise dans le bac à sable du
 /// moteur web : ni fenêtre du navigateur (`print`, qui enregistre un PDF,
 /// `alert`), ni nouvelle fenêtre, ni téléchargement. WebKit n'en ouvre aucune
 /// sans que la vue le demande.
-pub fn csp(integration: &Integration, hosts: &[Host], nonce: &str, form: Form) -> String {
+pub fn csp(integration: &Integration, hosts: &[Host], nonce: Option<&str>, form: Form) -> String {
     let page = integration.page;
     let local = |with: &'static str| -> &'static str { if page.local_data { with } else { "" } };
     let mut connect = String::from("connect-src 'self'");
@@ -137,9 +139,10 @@ pub fn csp(integration: &Integration, hosts: &[Host], nonce: &str, form: Form) -
             seen.push(source);
         }
     }
+    let written = nonce.map(|nonce| format!(" 'nonce-{nonce}'")).unwrap_or_default();
     let mut policy = vec![
         "default-src 'none'".to_owned(),
-        format!("script-src 'self' 'nonce-{nonce}'{}", if page.wasm { " 'wasm-unsafe-eval'" } else { "" }),
+        format!("script-src 'self'{written}{}", if page.wasm { " 'wasm-unsafe-eval'" } else { "" }),
         format!("style-src 'self'{}", if page.inline_styles { " 'unsafe-inline'" } else { "" }),
         format!("img-src 'self'{}", local(" data: blob:")),
         format!("media-src 'self'{}", local(" data: blob:")),
@@ -180,7 +183,7 @@ mod tests {
             Host::parse("https://sons.exemple.fr").unwrap(),
             sons.clone(),
         ];
-        let policy = csp(&integration, &hosts, "abc", Form::HERE);
+        let policy = csp(&integration, &hosts, Some("abc"), Form::HERE);
         assert_eq!(
             connect(&policy),
             ["'self'", "https://jetons.exemple.fr", "wss://sons.exemple.fr", "https://sons.exemple.fr"]
@@ -195,7 +198,8 @@ mod tests {
     #[test]
     fn le_bac_a_sable_de_webview2() {
         let integration = Integration::new("essai", "alpaga-essai");
-        let (mac, windows) = (csp(&integration, &[], "abc", Form::Scheme), csp(&integration, &[], "abc", Form::Host));
+        let (mac, windows) =
+            (csp(&integration, &[], Some("abc"), Form::Scheme), csp(&integration, &[], Some("abc"), Form::Host));
         assert!(!mac.contains("sandbox"));
         assert_eq!(windows, format!("{mac}; sandbox allow-scripts allow-same-origin"));
     }
@@ -204,7 +208,7 @@ mod tests {
     #[test]
     fn sans_reseau_la_page_ne_joint_qu_elle() {
         let integration = Integration::new("essai", "alpaga-essai");
-        assert_eq!(connect(&csp(&integration, &[], "abc", Form::HERE)), ["'self'"]);
+        assert_eq!(connect(&csp(&integration, &[], Some("abc"), Form::HERE)), ["'self'"]);
         assert!(within(&integration, &[]).is_ok());
         assert!(within(&integration, &[Host::parse("https://exemple.fr").unwrap()]).is_err());
     }
@@ -224,7 +228,7 @@ mod tests {
     fn la_declaration_rouvre_ce_qu_elle_declare() {
         let mut integration = Integration::new("essai", "alpaga-essai");
         integration.page = Page { wasm: true, inline_styles: true, local_data: true };
-        let policy = csp(&integration, &[], "abc", Form::HERE);
+        let policy = csp(&integration, &[], Some("abc"), Form::HERE);
         assert!(policy.contains("script-src 'self' 'nonce-abc' 'wasm-unsafe-eval';"));
         assert!(policy.contains("style-src 'self' 'unsafe-inline';"));
         assert!(policy.contains("worker-src 'self' blob:;"));
@@ -273,6 +277,10 @@ mod tests {
             "https://127.0.0.1",
             "https://[::1]",
             "https://localhost",
+            "https://tauri.localhost",
+            "https://ipc.localhost",
+            "wss://alpaga-studio.localhost",
+            "https://Alpaga-Studio.LOCALHOST",
             "https://*.exemple.fr",
             "https://exemple.fr.",
             "https://-exemple.fr",

@@ -128,7 +128,7 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     }
     assert!(!rules.navigation("https://exemple.org/") && !rules.new_window("alpaga-vide://localhost/"));
     assert!(!rules.download("alpaga-vide://localhost/a.zip"));
-    assert!(rules.csp("abc").contains("connect-src 'self';"));
+    assert!(rules.csp(Some("abc")).contains("connect-src 'self';"));
 }
 
 /// Ce qu'une déclaration doit, et ce qui la rend mal formée.
@@ -239,7 +239,7 @@ fn ni_reseau_ni_fichier_hors_de_la_declaration() {
     let file = Generated { path: "config.json", body: Vec::new() };
     assert!(Rules::new(&NOTES, Vec::new(), Some("/absent".into()), vec![file]).is_err());
     assert!(Rules::new(&NOTES, Vec::new(), None, Vec::new()).is_err());
-    let policy = rules().csp("abc");
+    let policy = rules().csp(Some("abc"));
     assert!(policy.contains("connect-src 'self';") && policy.contains("script-src 'self' 'nonce-abc';"));
     assert!(policy.contains("style-src 'self';") && !policy.contains("blob:") && !policy.contains("wasm"));
 }
