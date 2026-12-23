@@ -767,8 +767,13 @@ async fn reel_quitter_un_canal_ne_quitte_que_lui() {
             }
         };
         etat_quand(RoomState::Invited).await;
-        let connu = moteur.get_room(&suite).and_then(|salon| salon.predecessor_room());
-        assert!(connu.is_some(), "{cas} : l'invitation ne dit pas d'où elle vient, l'essai ne prouve rien");
+        // Le SDK crée l'invitation avant d'en enregistrer le contenu : d'où elle vient
+        // se sait un instant après.
+        let limite = Instant::now() + PATIENCE;
+        while moteur.get_room(&suite).and_then(|salon| salon.predecessor_room()).is_none() {
+            assert!(Instant::now() < limite, "{cas} : l'invitation ne dit pas d'où elle vient, l'essai ne prouve rien");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         if rejointe {
             bench.service.join(suite.to_string(), vec![]).await.expect("équipe rejointe");
             etat_quand(RoomState::Joined).await;
