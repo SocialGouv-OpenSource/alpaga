@@ -12,9 +12,9 @@ mod autostart;
 mod backup;
 mod browser;
 mod capture;
-// Hors du Mac, la coque n'a pas encore de vue à poser : elle compile, n'ouvre rien, et une
-// part de son code n'y sert pas.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Hors du Mac et de Windows, la coque n'a pas de vue à poser : elle compile, n'ouvre rien, et
+// une part de son code n'y sert pas.
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 mod coque;
 mod essai_demarrage;
 #[cfg(desktop)]
@@ -28,7 +28,7 @@ mod navigation;
 mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod open_files;
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 mod parc;
 #[cfg(target_os = "ios")]
 mod refresh;
@@ -970,6 +970,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             coque::coque_reglages,
             coque::coque_regler,
+            coque::coque_ouvrir,
             coque::coque_etat,
             coque::coque_placer,
             coque::coque_activer,

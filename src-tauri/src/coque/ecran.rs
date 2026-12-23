@@ -6,6 +6,9 @@
 //! de montrer autre chose. Si la fenêtre est déjà en plein écran par le bouton
 //! vert, il ne change rien, et n'y touche pas en sortant : seule la barre se
 //! retire, puis revient.
+//!
+//! Sous Windows, la fenêtre perd ses bords et couvre l'écran où elle est ;
+//! Windows lui rend ensuite sa place exacte, normale ou agrandie.
 
 #[cfg(target_os = "macos")]
 mod native {
@@ -50,7 +53,48 @@ mod native {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod native {
+    use std::cell::Cell;
+
+    use tauri::{AppHandle, Manager};
+    use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, SetThreadExecutionState};
+
+    thread_local! {
+        /// La fenêtre était déjà en plein écran : en sortir n'est pas à nous.
+        static BEFORE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Sur le fil principal : la demande de garder l'écran allumé vaut pour le fil
+    /// qui la fait, tant qu'il ne la retire pas.
+    pub fn enter(app: &AppHandle) {
+        let already = app.get_webview_window("main").is_some_and(|window| window.is_fullscreen().unwrap_or(false));
+        BEFORE.set(already);
+        if !already {
+            set(app, true);
+        }
+        // SAFETY : un appel sans pointeur.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED) };
+    }
+
+    /// Sur le fil principal.
+    pub fn leave(app: &AppHandle) {
+        if !BEFORE.take() {
+            set(app, false);
+        }
+        // SAFETY : un appel sans pointeur.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+    }
+
+    fn set(app: &AppHandle, on: bool) {
+        let Some(window) = app.get_webview_window("main") else { return };
+        if let Err(error) = window.set_fullscreen(on) {
+            tracing::warn!("coque : plein écran inchangé : {error}");
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod native {
     use tauri::AppHandle;
 

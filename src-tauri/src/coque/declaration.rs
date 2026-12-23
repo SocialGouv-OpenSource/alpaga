@@ -28,6 +28,22 @@ const RESERVED_SCHEMES: &[&str] = &[
     "alpaga-media",
 ];
 
+/// Comment s'écrit l'adresse d'un onglet. WebView2 (Windows) ne sert pas un
+/// schéma à nous : la page y a une adresse `https` à son nom, que la vue
+/// intercepte sans rien demander au réseau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// `alpaga-parc://localhost`
+    Scheme,
+    /// `https://alpaga-parc.localhost`
+    Host,
+}
+
+impl Form {
+    /// Celle de ce système. Jamais l'une ou l'autre : la seule qui passe.
+    pub const HERE: Form = if cfg!(windows) { Form::Host } else { Form::Scheme };
+}
+
 /// Ce que la page peut demander au système. Rien d'autre n'existe encore.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
@@ -132,8 +148,7 @@ pub struct Integration {
     pub key: &'static str,
 
     // ---------------------------------------------------- ce qu'elle reçoit
-    /// Son schéma propre. Son origine est `<schéma>://localhost`, servie à sa
-    /// seule vue.
+    /// Son schéma propre, d'où vient son origine ([`Form`]), servie à sa seule vue.
     pub scheme: &'static str,
     /// Le dossier servi, dans les ressources de l'app. Sans dossier, rien n'est
     /// lu sur le disque.
@@ -216,7 +231,14 @@ impl Integration {
 
     /// L'origine de sa page.
     pub fn origin(&self) -> String {
-        format!("{}://localhost", self.scheme)
+        self.origin_in(Form::HERE)
+    }
+
+    pub fn origin_in(&self, form: Form) -> String {
+        match form {
+            Form::Scheme => format!("{}://localhost", self.scheme),
+            Form::Host => format!("https://{}.localhost", self.scheme),
+        }
     }
 
     pub fn allows(&self, permission: Permission) -> bool {

@@ -516,7 +516,7 @@ mod tests {
                 json!([name]),
                 json!(name),
             ] {
-                assert_eq!(rules.message("alpaga-parc://localhost/index.html", &body.to_string()), None, "{body}");
+                assert_eq!(rules.message(&format!("{}/index.html", PARC.origin()), &body.to_string()), None, "{body}");
             }
         }
     }

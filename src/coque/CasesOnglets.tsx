@@ -4,7 +4,8 @@
 
 import { useEffect, useId, useState } from "react";
 import { errorText } from "../lib/format";
-import { type CaseReglage, type SecretAttendu, reglage, useCases } from "./reglage";
+import { closeModal } from "../lib/store";
+import { type CaseReglage, type SecretAttendu, ouvrirOnglet, reglage, useCases } from "./reglage";
 
 export function CasesOnglets() {
   const cases = useCases();
@@ -41,8 +42,25 @@ function Case({ c }: { c: CaseReglage }) {
           {error}
         </p>
       )}
+      {c.actif && c.onglet && <Ouvrir c={c} />}
       {c.actif && c.secret && <Secret cle={c.cle} secret={c.secret} />}
     </>
+  );
+}
+
+/** Son onglet fermé, c'est d'ici qu'on le rouvre : tous les systèmes n'ont pas de barre de menus. */
+export function Ouvrir({ c }: { c: CaseReglage }) {
+  // Les réglages se ferment d'abord : l'onglet passe devant le chat, et eux avec.
+  const ouvrir = () => {
+    closeModal();
+    void ouvrirOnglet(c.cle).catch(() => {});
+  };
+  return (
+    <div className="coque-secret-gestes">
+      <button type="button" className="btn btn-secondary" onClick={ouvrir}>
+        Ouvrir {c.onglet}
+      </button>
+    </div>
   );
 }
 

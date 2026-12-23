@@ -1,4 +1,5 @@
-//! Les vues natives des onglets, sur Mac : une par onglet dont la page est chargée.
+//! Les vues natives des onglets, sur Mac et sous Windows : une par onglet dont
+//! la page est chargée.
 //!
 //! Posée avec `wry` directement, sans la feature `unstable` de Tauri : ce n'est
 //! pas une vue de Tauri. Elle n'a ni commandes, ni greffons, ni capacités, ni
@@ -15,6 +16,9 @@ use super::regles::{Message, Rules};
 pub type Accepted = Box<dyn Fn(&AppHandle, Message) + Send + Sync>;
 /// Un message refusé par le canal.
 pub type Refused = Box<dyn Fn() + Send + Sync>;
+/// La page a fini d'elle-même : elle s'est fermée, ou son moteur s'est arrêté.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub type Gone = Box<dyn Fn(&AppHandle, &'static str) + Send + Sync>;
 
 /// Ce qu'il faut pour poser la vue d'un onglet.
 pub struct Spec {
@@ -24,61 +28,63 @@ pub struct Spec {
     pub rules: Arc<Rules>,
     pub accepted: Accepted,
     pub refused: Refused,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub gone: Gone,
     /// Bas de la barre d'onglets, en points.
     pub top: f64,
 }
 
-#[cfg(target_os = "macos")]
-mod native {
-    use std::{borrow::Cow, cell::RefCell, collections::HashMap};
+/// Ce que toute vue d'onglet refuse ou accorde, le même sur chaque système : ses
+/// fichiers, son canal, sa navigation, ses fenêtres et ses téléchargements.
+#[cfg(any(target_os = "macos", windows))]
+mod commun {
+    use std::{borrow::Cow, sync::Arc};
 
-    use anyhow::Context;
-    use objc2::msg_send;
-    use tauri::{AppHandle, Manager};
+    use tauri::AppHandle;
     use wry::{
-        NewWindowResponse, PermissionKind, PermissionResponse, Rect, WebView, WebViewBuilder, WebViewBuilderExtDarwin,
-        WebViewExtMacOS,
+        NewWindowResponse, Rect, WebViewBuilder,
         dpi::{LogicalPosition, LogicalSize},
     };
 
     use super::Spec;
-    use crate::coque::{fichiers, frame, regles::Asked};
+    use crate::coque::{
+        fichiers,
+        regles::{Asked, Rules},
+    };
 
-    thread_local! {
-        /// Les vues des onglets, par la clé de leur intégration : elles n'existent
-        /// et ne se touchent que sur le fil principal.
-        static VIEWS: RefCell<HashMap<&'static str, WebView>> = RefCell::new(HashMap::new());
+    /// Une place dans la fenêtre, en points : `(x, y, largeur, hauteur)`.
+    pub fn rect((x, y, width, height): (f64, f64, f64, f64)) -> Rect {
+        Rect { position: LogicalPosition::new(x, y).into(), size: LogicalSize::new(width, height).into() }
     }
 
-    fn with<T>(key: &str, then: impl FnOnce(&WebView) -> T) -> Option<T> {
-        VIEWS.with(|views| views.borrow().get(key).map(then))
-    }
-
-    fn macos_major() -> isize {
-        objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
-    }
-
-    pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
-        let key = spec.rules.integration.key;
-        anyhow::ensure!(with(key, |_| ()).is_none(), "cet onglet a déjà sa page");
-        let window = app.get_webview_window("main").context("fenêtre du chat introuvable")?;
-        let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
-        let (x, y, width, height) = frame((size.width, size.height), spec.top, true);
-
-        let Spec { url, script, rules, accepted, refused, .. } = spec;
+    /// La page peut-elle avoir ceci à l'instant ? La réponse va au journal.
+    pub fn permission(rules: &Rules, asked: Asked, name: &str) -> bool {
         let integration = rules.integration;
-        let (files, channel, navigation, windows, downloads, permissions) =
-            (rules.clone(), rules.clone(), rules.clone(), rules.clone(), rules.clone(), rules.clone());
+        let allowed =
+            rules.permission(asked) && (asked != Asked::Microphone || crate::coque::microphone_open(integration));
+        tracing::info!(
+            "coque : {name} {} à l'onglet «\u{a0}{}\u{a0}»",
+            if allowed { "accordé" } else { "refusé" },
+            integration.key
+        );
+        allowed
+    }
+
+    pub fn guard<'a>(
+        builder: WebViewBuilder<'a>,
+        app: &AppHandle,
+        place: (f64, f64, f64, f64),
+        spec: Spec,
+    ) -> WebViewBuilder<'a> {
+        let Spec { script, rules, accepted, refused, .. } = spec;
+        let (files, channel, navigation, windows, downloads): (Arc<Rules>, _, _, _, _) =
+            (rules.clone(), rules.clone(), rules.clone(), rules.clone(), rules.clone());
         let ipc = app.clone();
-        let builder = WebViewBuilder::new()
-            .with_url(url)
-            .with_bounds(Rect {
-                position: LogicalPosition::new(x, y).into(),
-                size: LogicalSize::new(width, height).into(),
-            })
+        builder
+            .with_bounds(rect(place))
             .with_initialization_script(script)
             // Ses fichiers, et rien d'autre : ni `tauri://`, ni `ipc://`, ni `alpaga-media://`.
-            .with_asynchronous_custom_protocol(integration.scheme.into(), move |_id, request, responder| {
+            .with_asynchronous_custom_protocol(rules.integration.scheme.into(), move |_id, request, responder| {
                 let response = fichiers::serve(&files, request.uri().path(), fichiers::nonce());
                 responder.respond(response.map(Cow::Owned));
             })
@@ -111,28 +117,72 @@ mod native {
                 }
                 allowed
             })
+            .with_devtools(false)
+            .with_clipboard(false)
+            .with_back_forward_navigation_gestures(false)
+            .with_hotkeys_zoom(false)
+    }
+
+    /// Le schéma d'une adresse refusée : assez pour le journal, sans l'adresse.
+    pub fn scheme_of(url: &str) -> &str {
+        url.split(':').next().filter(|scheme| scheme.len() <= 24).unwrap_or("?")
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod native {
+    use std::{cell::RefCell, collections::HashMap};
+
+    use anyhow::Context;
+    use objc2::msg_send;
+    use tauri::{AppHandle, Manager};
+    use wry::{PermissionKind, PermissionResponse, WebView, WebViewBuilder, WebViewBuilderExtDarwin, WebViewExtMacOS};
+
+    use super::{
+        Spec,
+        commun::{guard, permission, rect},
+    };
+    use crate::coque::{frame, regles::Asked};
+
+    thread_local! {
+        /// Les vues des onglets, par la clé de leur intégration : elles n'existent
+        /// et ne se touchent que sur le fil principal.
+        static VIEWS: RefCell<HashMap<&'static str, WebView>> = RefCell::new(HashMap::new());
+    }
+
+    fn with<T>(key: &str, then: impl FnOnce(&WebView) -> T) -> Option<T> {
+        VIEWS.with(|views| views.borrow().get(key).map(then))
+    }
+
+    fn macos_major() -> isize {
+        objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
+    }
+
+    pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
+        let (key, profile) = (spec.rules.integration.key, spec.rules.integration.profile);
+        anyhow::ensure!(with(key, |_| ()).is_none(), "cet onglet a déjà sa page");
+        let window = app.get_webview_window("main").context("fenêtre du chat introuvable")?;
+        let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+        let (x, y, width, height) = frame((size.width, size.height), spec.top, true);
+
+        let (url, rules) = (spec.url.clone(), spec.rules.clone());
+        let builder = guard(WebViewBuilder::new(), app, (x, y, width, height), spec)
+            .with_url(url)
             .with_permission_handler(move |kind| {
                 let asked = match kind {
                     PermissionKind::Microphone => Asked::Microphone,
                     PermissionKind::Camera => Asked::Camera,
                     _ => Asked::Other,
                 };
-                let allowed = permissions.permission(asked)
-                    && (asked != Asked::Microphone || crate::coque::microphone_open(permissions.integration));
-                tracing::info!(
-                    "coque : {kind:?} {} à l'onglet «\u{a0}{key}\u{a0}»",
-                    if allowed { "accordé" } else { "refusé" }
-                );
-                if allowed { PermissionResponse::Allow } else { PermissionResponse::Deny }
+                match permission(&rules, asked, &format!("{kind:?}")) {
+                    true => PermissionResponse::Allow,
+                    false => PermissionResponse::Deny,
+                }
             })
-            .with_devtools(false)
-            .with_clipboard(false)
-            .with_back_forward_navigation_gestures(false)
-            .with_hotkeys_zoom(false)
             .with_focused(true);
         // Ses données à part de celles du chat, si elle a un profil ; sinon, et
         // avant macOS 14, rien n'est gardé.
-        let builder = match integration.profile {
+        let builder = match profile {
             Some(profile) if macos_major() >= 14 => builder.with_data_store_identifier(profile),
             _ => builder.with_incognito(true),
         };
@@ -148,11 +198,6 @@ mod native {
         Ok(())
     }
 
-    /// Le schéma d'une adresse refusée : assez pour le journal, sans l'adresse.
-    fn scheme_of(url: &str) -> &str {
-        url.split(':').next().filter(|scheme| scheme.len() <= 24).unwrap_or("?")
-    }
-
     pub fn eval(key: &str, script: &str) {
         if let Some(Err(error)) = with(key, |view| view.evaluate_script(script)) {
             tracing::warn!("coque : script non exécuté dans la page de l'onglet : {error}");
@@ -160,14 +205,7 @@ mod native {
     }
 
     pub fn place(key: &str, x: f64, y: f64, width: f64, height: f64) -> bool {
-        with(key, |view| {
-            view.set_bounds(Rect {
-                position: LogicalPosition::new(x, y).into(),
-                size: LogicalSize::new(width, height).into(),
-            })
-            .is_ok()
-        })
-        .unwrap_or(false)
+        with(key, |view| view.set_bounds(rect((x, y, width, height))).is_ok()).unwrap_or(false)
     }
 
     pub fn focus(key: &str) -> bool {
@@ -205,6 +243,11 @@ mod native {
         });
     }
 
+    /// Au retour dans la fenêtre, AppKit rend le focus à la vue qui l'avait.
+    pub fn had_focus(_key: &str) -> bool {
+        false
+    }
+
     pub fn destroy(key: &str) {
         VIEWS.with(|views| views.borrow_mut().remove(key));
     }
@@ -214,20 +257,27 @@ mod native {
     }
 }
 
-/// Hors du Mac, il n'y a pas encore de vue d'onglet : la coque compile, avec des
+#[cfg(windows)]
+#[path = "vue/webview2.rs"]
+mod native;
+
+/// Ailleurs, il n'y a pas encore de vue d'onglet : la coque compile, avec des
 /// fonctions vides, et n'ouvre aucune page.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod native {
     use tauri::AppHandle;
 
     pub fn build(_app: &AppHandle, _spec: super::Spec) -> anyhow::Result<()> {
-        anyhow::bail!("les onglets n'existent pour l'instant que sur Mac")
+        anyhow::bail!("les onglets n'existent pour l'instant que sur Mac et sous Windows")
     }
     pub fn eval(_key: &str, _script: &str) {}
     pub fn place(_key: &str, _x: f64, _y: f64, _width: f64, _height: f64) -> bool {
         false
     }
     pub fn focus(_key: &str) -> bool {
+        false
+    }
+    pub fn had_focus(_key: &str) -> bool {
         false
     }
     pub fn set_accessible(_key: &str, _accessible: bool) -> Option<bool> {
@@ -238,7 +288,7 @@ mod native {
     pub fn destroy_all() {}
 }
 
-pub use native::{build, destroy, destroy_all, eval, focus, mute, place, set_accessible};
+pub use native::{build, destroy, destroy_all, eval, focus, had_focus, mute, place, set_accessible};
 
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?
-pub const AVAILABLE: bool = cfg!(target_os = "macos");
+pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));

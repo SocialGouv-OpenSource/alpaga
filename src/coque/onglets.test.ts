@@ -15,6 +15,7 @@ import {
   barreVisible,
   chatRecouvert,
   detailSansAlerte,
+  geste,
   nomDeLOnglet,
   nomDuChat,
   nomEpingler,
@@ -246,5 +247,38 @@ describe("simulation", () => {
     expect(depart("epingle").onglets[1]).toMatchObject({ etat: "vide", epingle: true });
     expect(depart("epingle").onglets[1].vide?.actions).toEqual([]);
     expect(depart("seances").onglets[1].vide?.actions).toHaveLength(2);
+  });
+});
+
+describe("touches des onglets sous Windows", () => {
+  const touche = (key: string, code: string, plus = {}) =>
+    ({ key, code, ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, ...plus });
+  const etat = avec("studio", STUDIO_EN_COURS, notes(2, "Notes"));
+  const dernier = etat.onglets[2].id;
+
+  it("Ctrl+Tab et Ctrl+Maj+Tab tournent", () => {
+    expect(geste(touche("Tab", "Tab"), etat)).toEqual({ activer: dernier });
+    expect(geste(touche("Tab", "Tab", { shiftKey: true }), etat)).toEqual({ activer: CHAT });
+    expect(geste(touche("Tab", "Tab"), { ...etat, actif: dernier })).toEqual({ activer: CHAT });
+  });
+
+  it("Ctrl+1 à Ctrl+9 vont à un onglet, aussi sur un clavier français", () => {
+    expect(geste(touche("1", "Digit1"), etat)).toEqual({ activer: CHAT });
+    expect(geste(touche("é", "Digit2"), etat)).toEqual({ activer: "studio" });
+    expect(geste(touche("9", "Digit9"), etat)).toBe("rien");
+  });
+
+  it("Ctrl+W ferme l'onglet devant, jamais le chat", () => {
+    expect(geste(touche("w", "KeyW"), etat)).toEqual({ fermer: "studio" });
+    expect(geste(touche("w", "KeyW"), { ...etat, actif: CHAT })).toBe("rien");
+  });
+
+  it("laisse au chat ses touches, et toutes sans autre onglet", () => {
+    for (const [key, code] of [["k", "KeyK"], ["f", "KeyF"], ["b", "KeyB"], [",", "Comma"], ["/", "Slash"], ["q", "KeyQ"], ["0", "Digit0"]])
+      expect(geste(touche(key, code), etat)).toBeNull();
+    expect(geste(touche("1", "Digit1", { altKey: true }), etat)).toBeNull();
+    expect(geste(touche("W", "KeyW", { shiftKey: true }), etat)).toBeNull();
+    expect(geste(touche("Tab", "Tab", { ctrlKey: false }), etat)).toBeNull();
+    expect(geste(touche("Tab", "Tab"), SANS_ONGLET)).toBeNull();
   });
 });

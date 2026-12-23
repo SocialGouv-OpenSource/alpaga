@@ -1,0 +1,319 @@
+//! La vue d'un onglet sous Windows, dans WebView2.
+//!
+//! Les règles communes sont posées par `commun` (`vue.rs`). Ici, ce que WebView2
+//! ouvre de lui-même et que WebKit n'ouvre pas : chaque refus est écrit un par
+//! un dans [`close_doors`], **avant** que la page ne se charge. Un WebView2 trop
+//! ancien pour l'un d'eux n'ouvre pas d'onglet : pas de refus en moins.
+//!
+//! Le fil : créer une vue attend WebView2, qui répond par la boucle de messages.
+//! Donc jamais depuis un rappel de WebView2 ni une commande synchrone. Un rappel
+//! qui ferme la vue, ou change d'onglet, attend le tour suivant ([`later`]).
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    path::PathBuf,
+};
+
+use anyhow::Context;
+use tauri::{AppHandle, Manager};
+use webview2_com::{
+    AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
+    Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler, PermissionRequestedEventHandler,
+    ProcessFailedEventHandler, ScreenCaptureStartingEventHandler, WindowCloseRequestedEventHandler,
+};
+use windows::{
+    Win32::UI::{
+        Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT},
+        WindowsAndMessaging::{GA_ROOT, GetAncestor, GetForegroundWindow},
+    },
+    core::{BOOL, Interface},
+};
+use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+
+use super::{
+    Gone, Spec,
+    commun::{guard, permission, rect},
+};
+use crate::coque::{
+    frame, menu,
+    regles::{Asked, Rules},
+    touches,
+};
+
+/// Les options que `wry` passe à WebView2, plus une : sans elle, la page
+/// proposerait d'ouvrir et d'enregistrer des fichiers du poste.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+     --disable-blink-features=FileSystemAccessLocal";
+
+thread_local! {
+    /// Les vues des onglets, par la clé de leur intégration : elles n'existent
+    /// et ne se touchent que sur le fil principal.
+    static VIEWS: RefCell<HashMap<&'static str, WebView>> = RefCell::new(HashMap::new());
+    /// L'onglet qui avait le focus quand la fenêtre l'a perdu.
+    static HAD_FOCUS: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+fn with<T>(key: &str, then: impl FnOnce(&WebView) -> T) -> Option<T> {
+    VIEWS.with(|views| views.borrow().get(key).map(then))
+}
+
+/// Au prochain tour de la boucle, sur le fil principal, hors de tout rappel.
+fn later(app: &AppHandle, then: impl FnOnce(&AppHandle) + Send + 'static) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || then(&handle));
+    });
+}
+
+/// Le dossier de WebView2 pour cet onglet : le sien, jamais celui du chat, ni un
+/// dossier à côté de l'exécutable.
+fn folder(app: &AppHandle, key: &str) -> anyhow::Result<PathBuf> {
+    Ok(app.path().app_local_data_dir().context("dossier des données introuvable")?.join("onglets").join(key))
+}
+
+pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
+    let integration = spec.rules.integration;
+    let key = integration.key;
+    anyhow::ensure!(with(key, |_| ()).is_none(), "cet onglet a déjà sa page");
+    let window = app.get_webview_window("main").context("fenêtre du chat introuvable")?;
+    let size = window.inner_size()?.to_logical::<f64>(window.scale_factor()?);
+    let place = frame((size.width, size.height), spec.top, true);
+
+    let url = spec.url.clone();
+    let rules = spec.rules.clone();
+    let mut spec = spec;
+    let gone = std::mem::replace(&mut spec.gone, Box::new(|_, _| {}));
+    let mut context = WebContext::new(Some(folder(app, key)?));
+    // Sans adresse : la page ne se charge qu'une fois toutes les portes fermées.
+    let view = guard(WebViewBuilder::new_with_web_context(&mut context), app, place, spec)
+        .with_https_scheme(true)
+        .with_incognito(integration.profile.is_none())
+        .with_additional_browser_args(BROWSER_ARGS)
+        .with_default_context_menus(false)
+        .with_browser_accelerator_keys(false)
+        .with_browser_extensions_enabled(false)
+        .with_general_autofill_enabled(false)
+        .with_focused(false)
+        .build_as_child(&window)
+        .context("vue de l'onglet impossible à poser")?;
+    // SAFETY : sur le fil principal, celui qui vient de créer la vue.
+    unsafe { close_doors(app, &view, rules, gone) }.context("WebView2 de ce poste est trop ancien pour un onglet")?;
+    view.load_url(&url).context("page de l'onglet non chargée")?;
+    let version = wry::webview_version().unwrap_or_else(|_| "?".into());
+    VIEWS.with(|views| views.borrow_mut().insert(key, view));
+    let (x, y, width, height) = place;
+    tracing::info!(
+        "coque : vue de l'onglet «\u{a0}{key}\u{a0}» créée à x={x:.0} y={y:.0}, {width:.0}×{height:.0} points (WebView2 {version})",
+    );
+    Ok(())
+}
+
+/// Ferme ce que WebView2 laisse ouvert. Le jeton que rend chaque abonnement ne
+/// sert qu'à le retirer : ils durent autant que la vue.
+unsafe fn close_doors(app: &AppHandle, view: &WebView, rules: std::sync::Arc<Rules>, gone: Gone) -> anyhow::Result<()> {
+    let key = rules.integration.key;
+    let (web, controller, hwnd) = (view.webview(), view.controller(), view.hwnd());
+    let mut token = 0i64;
+    unsafe {
+        // Ni boîte de dialogue de la page, ni objet du moteur, ni page d'erreur du
+        // navigateur, ni mot de passe retenu, ni zone qui déplace la fenêtre.
+        let settings = web.Settings()?;
+        settings.SetAreDefaultScriptDialogsEnabled(false)?;
+        settings.SetAreHostObjectsAllowed(false)?;
+        settings.SetIsBuiltInErrorPageEnabled(false)?;
+        settings.cast::<ICoreWebView2Settings4>()?.SetIsPasswordAutosaveEnabled(false)?;
+        settings.cast::<ICoreWebView2Settings9>()?.SetIsNonClientRegionSupportEnabled(false)?;
+        // `wry` pose ces deux-là sans rien dire si WebView2 ne les a pas : on les exige.
+        settings.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(false)?;
+        settings.cast::<ICoreWebView2Settings6>()?.SetIsSwipeNavigationEnabled(false)?;
+        // Un fichier déposé sur la page n'y entre pas.
+        controller.cast::<ICoreWebView2Controller4>()?.SetAllowExternalDrop(false)?;
+
+        // Aucun cadre : la règle de navigation de `wry` ne voit que la page.
+        web.add_FrameNavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                tracing::warn!("coque : cadre refusé à l'onglet «\u{a0}{key}\u{a0}»");
+                args.map_or(Ok(()), |args| args.SetCancel(true))
+            })),
+            &mut token,
+        )?;
+
+        // Aucun autre programme ouvert par une adresse (`ms-settings:`, `mailto:`).
+        web.cast::<ICoreWebView2_18>()?.add_LaunchingExternalUriScheme(
+            &LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, args| {
+                tracing::warn!("coque : programme refusé à l'onglet «\u{a0}{key}\u{a0}»");
+                args.map_or(Ok(()), |args| args.SetCancel(true))
+            })),
+            &mut token,
+        )?;
+
+        // Permissions : ce que dit la règle, jamais la question de WebView2 à la
+        // personne. La réponse n'est pas retenue : chaque demande repasse ici, et un
+        // micro accordé une fois ne l'est pas pour la suivante.
+        web.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                // D'abord le refus : si la suite échoue, c'est lui qui reste.
+                args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                args.PermissionKind(&mut kind)?;
+                args.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)?;
+                let (asked, name) = match kind {
+                    COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => (Asked::Microphone, "micro".to_owned()),
+                    COREWEBVIEW2_PERMISSION_KIND_CAMERA => (Asked::Camera, "caméra".to_owned()),
+                    COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => (Asked::Other, "presse-papiers".to_owned()),
+                    COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => (Asked::Other, "position".to_owned()),
+                    other => (Asked::Other, format!("permission {}", other.0)),
+                };
+                if permission(&rules, asked, &name) {
+                    args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
+        // Capture de l'écran : fermée par `Permissions-Policy` ; ici, si WebView2 sait
+        // aussi le dire à l'app.
+        if let Ok(web) = web.cast::<ICoreWebView2_27>() {
+            web.add_ScreenCaptureStarting(
+                &ScreenCaptureStartingEventHandler::create(Box::new(move |_, args| {
+                    tracing::warn!("coque : capture d'écran refusée à l'onglet «\u{a0}{key}\u{a0}»");
+                    args.map_or(Ok(()), |args| args.SetCancel(true))
+                })),
+                &mut token,
+            )?;
+        }
+
+        // `window.close()` : `wry` détruit la fenêtre de la vue sans rien dire. L'onglet
+        // finit alors comme si la page l'avait demandé.
+        let gone = std::sync::Arc::new(gone);
+        let (handle, tell) = (app.clone(), gone.clone());
+        web.add_WindowCloseRequested(
+            &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                let tell = tell.clone();
+                later(&handle, move |app| tell(app, "la page s'est fermée"));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let handle = app.clone();
+        web.add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                if let Some(args) = args {
+                    args.ProcessFailedKind(&mut kind)?;
+                }
+                // Les autres (affichage, son) repartent seuls.
+                if matches!(
+                    kind,
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                        | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                ) {
+                    let tell = gone.clone();
+                    later(&handle, move |app| tell(app, "le moteur de la page s'est arrêté"));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
+        // Les gestes d'onglets, quand le focus est dans la page. Windows les donne à
+        // l'app avant la page : elle ne peut ni les retenir, ni les imiter.
+        let handle = app.clone();
+        controller.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                args.KeyEventKind(&mut kind)?;
+                if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                    return Ok(());
+                }
+                let mut code = 0;
+                args.VirtualKey(&mut code)?;
+                let down = |key: VIRTUAL_KEY| GetKeyState(i32::from(key.0)) < 0;
+                let other = down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN);
+                let Some(id) = touches::gesture(code, down(VK_CONTROL), down(VK_SHIFT), other) else { return Ok(()) };
+                args.SetHandled(true)?;
+                let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                args.PhysicalKeyStatus(&mut status)?;
+                // Une touche tenue ne ferme pas un onglet après l'autre.
+                if !status.WasKeyDown.as_bool() {
+                    later(&handle, move |app| menu(app, id));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
+        // La fenêtre perd le focus pendant que la page l'a : on s'en souvient, car
+        // `wry` le rend toujours au chat quand elle revient.
+        controller.add_LostFocus(
+            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                let left = GetForegroundWindow() != GetAncestor(hwnd, GA_ROOT);
+                HAD_FOCUS.set(left.then_some(key));
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
+}
+
+pub fn eval(key: &str, script: &str) {
+    if let Some(Err(error)) = with(key, |view| view.evaluate_script(script)) {
+        tracing::warn!("coque : script non exécuté dans la page de l'onglet : {error}");
+    }
+}
+
+pub fn place(key: &str, x: f64, y: f64, width: f64, height: f64) -> bool {
+    with(key, |view| view.set_bounds(rect((x, y, width, height))).is_ok()).unwrap_or(false)
+}
+
+pub fn focus(key: &str) -> bool {
+    HAD_FOCUS.set(None);
+    with(key, |view| view.focus().is_ok()).unwrap_or(false)
+}
+
+/// Cet onglet avait-il le focus quand la fenêtre l'a perdu ? À lire une fois, au
+/// retour dans la fenêtre.
+pub fn had_focus(key: &str) -> bool {
+    HAD_FOCUS.take() == Some(key)
+}
+
+/// Montre la vue, ou la masque tout à fait : masquée, elle ne prend plus le
+/// focus et sort de l'arbre d'accessibilité. Rend ce que Windows en dit ensuite :
+/// vrai si elle est cachée.
+pub fn set_accessible(key: &str, accessible: bool) -> Option<bool> {
+    with(key, |view| {
+        view.set_visible(accessible).ok()?;
+        let mut shown = BOOL::default();
+        // SAFETY : une lecture, sur le fil principal.
+        unsafe { view.controller().IsVisible(&mut shown) }.ok()?;
+        Some(!shown.as_bool())
+    })
+    .flatten()
+}
+
+/// Coupe le micro. WebView2 n'a pas de quoi l'arrêter dans une page : on la
+/// recharge, et la capture meurt avec elle, quoi qu'elle fasse.
+pub fn mute(key: &str) {
+    with(key, |view| {
+        if let Err(error) = view.reload() {
+            tracing::error!("coque : page de l'onglet non rechargée, micro peut-être ouvert : {error}");
+        }
+    });
+}
+
+pub fn destroy(key: &str) {
+    // Sortie de la table d'abord : la détruire peut faire tourner des rappels.
+    let view = VIEWS.with(|views| views.borrow_mut().remove(key));
+    drop(view);
+}
+
+pub fn destroy_all() {
+    let views = VIEWS.with(|views| std::mem::take(&mut *views.borrow_mut()));
+    drop(views);
+}

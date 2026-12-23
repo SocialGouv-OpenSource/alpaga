@@ -89,6 +89,7 @@ pub fn serve(rules: &Rules, path: &str, nonce: Result<String, getrandom::Error>)
     Response::builder()
         .header(header::CONTENT_TYPE, mime(relative))
         .header(header::CONTENT_SECURITY_POLICY, rules.csp(&nonce))
+        .header("permissions-policy", rules.features())
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::CACHE_CONTROL, "no-store")
         .body(html.into_bytes())
@@ -152,6 +153,9 @@ mod tests {
             let policy = header_of(&response, header::CONTENT_SECURITY_POLICY);
             assert!(policy.contains("script-src 'self' 'nonce-0123456789abcdef0123456789abcdef';"));
             assert!(policy.contains("connect-src 'self';"));
+            assert_eq!(policy.contains("sandbox allow-scripts allow-same-origin"), cfg!(windows));
+            let features = header_of(&response, header::HeaderName::from_static("permissions-policy"));
+            assert!(features.starts_with("microphone=(), camera=(), "));
             let html = String::from_utf8(response.body().clone()).unwrap();
             assert!(html.contains("<script nonce=\"0123456789abcdef0123456789abcdef\">window.global"));
             assert!(html.contains("<script type=\"module\" src=\"./assets/a.js\">"));
@@ -170,7 +174,7 @@ mod tests {
         let script = get(&rules, "/assets/a.js");
         assert_eq!(script.status(), StatusCode::OK);
         assert_eq!(header_of(&script, header::CONTENT_TYPE), "text/javascript; charset=utf-8");
-        assert_eq!(header_of(&script, header::ACCESS_CONTROL_ALLOW_ORIGIN), "alpaga-essai://localhost");
+        assert_eq!(header_of(&script, header::ACCESS_CONTROL_ALLOW_ORIGIN), SERVED.origin());
         let secret = dir.join("secret.txt");
         let absolute = secret.to_str().unwrap().to_owned();
         for path in [

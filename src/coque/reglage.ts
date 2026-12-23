@@ -14,6 +14,8 @@ export interface CaseReglage {
   titre: string;
   description: string;
   actif: boolean;
+  /** Le titre de son onglet, si elle est allumée et s'ouvre seule. */
+  onglet?: string | null;
   /** Le secret qu'elle attend sur ce poste. Sa valeur ne revient jamais du moteur. */
   secret?: SecretAttendu | null;
 }
@@ -80,6 +82,10 @@ export const reglage = creerReglage({
   regler: (cle, actif) => invoke<void>("coque_regler", { cle, actif }),
   garder: (cle, secret) => invoke<void>("coque_regler", { cle, secret }),
 });
+
+/** Ouvre l'onglet d'une intégration qui s'ouvre seule, ou le met devant. */
+export const ouvrirOnglet = (cle: string) =>
+  invoke<void>("coque_ouvrir", { cle, sombre: document.documentElement.dataset.theme === "dark" });
 
 export const useCases = (): CaseReglage[] => useSyncExternalStore(reglage.suivre, reglage.cases);
 

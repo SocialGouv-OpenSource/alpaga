@@ -11,7 +11,7 @@
 
 #![cfg_attr(not(test), allow(dead_code))]
 
-use super::declaration::{Integration, Network};
+use super::declaration::{Form, Integration, Network};
 
 /// Un serveur que la page peut joindre : un schéma, un nom, le port du schéma.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,7 +118,12 @@ pub fn within(integration: &Integration, hosts: &[Host]) -> Result<(), String> {
 /// La politique de contenu de la page d'un onglet. `nonce` : pour les scripts
 /// écrits dans son `index.html`. Tout part de `'none'` ; la déclaration rouvre
 /// ce qu'elle a déclaré, et le réseau se limite à `hosts`.
-pub fn csp(integration: &Integration, hosts: &[Host], nonce: &str) -> String {
+///
+/// Sous WebView2 (`Form::Host`), la page est aussi mise dans le bac à sable du
+/// moteur web : ni fenêtre du navigateur (`print`, qui enregistre un PDF,
+/// `alert`), ni nouvelle fenêtre, ni téléchargement. WebKit n'en ouvre aucune
+/// sans que la vue le demande.
+pub fn csp(integration: &Integration, hosts: &[Host], nonce: &str, form: Form) -> String {
     let page = integration.page;
     let local = |with: &'static str| -> &'static str { if page.local_data { with } else { "" } };
     let mut connect = String::from("connect-src 'self'");
@@ -132,7 +137,7 @@ pub fn csp(integration: &Integration, hosts: &[Host], nonce: &str) -> String {
             seen.push(source);
         }
     }
-    [
+    let mut policy = vec![
         "default-src 'none'".to_owned(),
         format!("script-src 'self' 'nonce-{nonce}'{}", if page.wasm { " 'wasm-unsafe-eval'" } else { "" }),
         format!("style-src 'self'{}", if page.inline_styles { " 'unsafe-inline'" } else { "" }),
@@ -147,8 +152,11 @@ pub fn csp(integration: &Integration, hosts: &[Host], nonce: &str) -> String {
         "object-src 'none'".to_owned(),
         "base-uri 'none'".to_owned(),
         "form-action 'none'".to_owned(),
-    ]
-    .join("; ")
+    ];
+    if form == Form::Host {
+        policy.push("sandbox allow-scripts allow-same-origin".to_owned());
+    }
+    policy.join("; ")
 }
 
 #[cfg(test)]
@@ -172,7 +180,7 @@ mod tests {
             Host::parse("https://sons.exemple.fr").unwrap(),
             sons.clone(),
         ];
-        let policy = csp(&integration, &hosts, "abc");
+        let policy = csp(&integration, &hosts, "abc", Form::HERE);
         assert_eq!(
             connect(&policy),
             ["'self'", "https://jetons.exemple.fr", "wss://sons.exemple.fr", "https://sons.exemple.fr"]
@@ -183,11 +191,20 @@ mod tests {
         assert!(policy.starts_with("default-src 'none'; script-src 'self' 'nonce-abc'; style-src 'self'; "));
     }
 
+    /// Sous WebView2, la page est aussi dans le bac à sable du moteur web.
+    #[test]
+    fn le_bac_a_sable_de_webview2() {
+        let integration = Integration::new("essai", "alpaga-essai");
+        let (mac, windows) = (csp(&integration, &[], "abc", Form::Scheme), csp(&integration, &[], "abc", Form::Host));
+        assert!(!mac.contains("sandbox"));
+        assert_eq!(windows, format!("{mac}; sandbox allow-scripts allow-same-origin"));
+    }
+
     /// Sans réseau déclaré : `'self'` seul.
     #[test]
     fn sans_reseau_la_page_ne_joint_qu_elle() {
         let integration = Integration::new("essai", "alpaga-essai");
-        assert_eq!(connect(&csp(&integration, &[], "abc")), ["'self'"]);
+        assert_eq!(connect(&csp(&integration, &[], "abc", Form::HERE)), ["'self'"]);
         assert!(within(&integration, &[]).is_ok());
         assert!(within(&integration, &[Host::parse("https://exemple.fr").unwrap()]).is_err());
     }
@@ -207,7 +224,7 @@ mod tests {
     fn la_declaration_rouvre_ce_qu_elle_declare() {
         let mut integration = Integration::new("essai", "alpaga-essai");
         integration.page = Page { wasm: true, inline_styles: true, local_data: true };
-        let policy = csp(&integration, &[], "abc");
+        let policy = csp(&integration, &[], "abc", Form::HERE);
         assert!(policy.contains("script-src 'self' 'nonce-abc' 'wasm-unsafe-eval';"));
         assert!(policy.contains("style-src 'self' 'unsafe-inline';"));
         assert!(policy.contains("worker-src 'self' blob:;"));

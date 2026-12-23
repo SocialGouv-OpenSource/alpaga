@@ -2,11 +2,16 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Secret } from "./CasesOnglets";
+import { Ouvrir, Secret } from "./CasesOnglets";
 import type { SecretAttendu } from "./reglage";
 
 const rendu = (etat: SecretAttendu["etat"]) =>
   renderToStaticMarkup(<Secret cle="notes" secret={{ libelle: "Clé d’accès", pour: "grist.exemple.fr", etat }} />);
+
+it("un onglet fermé se rouvre depuis les réglages, par son nom", () => {
+  const c = { cle: "notes", titre: "Notes (essai)", description: "", actif: true, onglet: "Notes" };
+  expect(renderToStaticMarkup(<Ouvrir c={c} />)).toMatch(/<button type="button"[^>]*>Ouvrir Notes<\/button>/);
+});
 
 describe("secret d'une intégration", () => {
   it("sans clé : un champ masqué, nommé, qui dit où elle ira", () => {

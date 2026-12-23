@@ -90,7 +90,10 @@ fn rules() -> Rules {
     Rules::new(&NOTES, Vec::new(), Some(std::env::temp_dir().join("alpaga-notes-absent")), Vec::new()).unwrap()
 }
 
-const PAGE: &str = "alpaga-notes://localhost/index.html";
+/// La page des notes, à l'adresse de ce système.
+fn page() -> String {
+    format!("{}/index.html", NOTES.origin())
+}
 
 /// Une déclaration vide n'a droit à rien, et doit encore tout.
 #[test]
@@ -121,7 +124,7 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     }
     for genre in ["fiche", "journal", "note", "vide", ""] {
         let body = json!({ "genre": genre, "rang": 0, "contenu": "{}" }).to_string();
-        assert_eq!(rules.message("alpaga-vide://localhost/", &body), None, "{genre}");
+        assert_eq!(rules.message(&format!("{}/", OWED.origin()), &body), None, "{genre}");
     }
     assert!(!rules.navigation("https://exemple.org/") && !rules.new_window("alpaga-vide://localhost/"));
     assert!(!rules.download("alpaga-vide://localhost/a.zip"));
@@ -195,7 +198,7 @@ fn micro_et_camera_refuses_sans_declaration() {
 #[test]
 fn navigation_fenetre_et_telechargement_refuses() {
     let rules = rules();
-    assert!(rules.navigation(PAGE));
+    assert!(rules.navigation(&page()));
     for url in [
         "https://exemple.org/",
         "alpaga-studio://localhost/",
@@ -206,7 +209,7 @@ fn navigation_fenetre_et_telechargement_refuses() {
     ] {
         assert!(!rules.navigation(url) && !rules.new_window(url) && !rules.download(url), "{url}");
     }
-    assert!(!rules.new_window(PAGE) && !rules.download(PAGE));
+    assert!(!rules.new_window(&page()) && !rules.download(&page()));
 }
 
 /// Un genre de message non déclaré est refusé, même s'il est celui d'une autre
@@ -215,10 +218,10 @@ fn navigation_fenetre_et_telechargement_refuses() {
 fn le_canal_ne_prend_que_ses_genres_et_son_origine() {
     let rules = rules();
     let note = json!({ "genre": "note", "rang": 0, "contenu": "à garder" }).to_string();
-    assert_eq!(rules.message(PAGE, &note), Some(Message { genre: "note", rang: 0, contenu: "à garder".into() }));
+    assert_eq!(rules.message(&page(), &note), Some(Message { genre: "note", rang: 0, contenu: "à garder".into() }));
     for genre in ["fiche", "journal", "commande", "Note", "note ", ""] {
         let body = json!({ "genre": genre, "rang": 0, "contenu": "{}" }).to_string();
-        assert_eq!(rules.message(PAGE, &body), None, "{genre}");
+        assert_eq!(rules.message(&page(), &body), None, "{genre}");
     }
     for source in
         ["alpaga-studio://localhost/index.html", "tauri://localhost/", "https://exemple.org/", "about:blank", ""]
@@ -267,7 +270,7 @@ fn aucune_commande_du_moteur_ne_passe_par_le_canal() {
             json!(name),
         ];
         for body in forms {
-            if rules.message(PAGE, &body.to_string()).is_some() {
+            if rules.message(&page(), &body.to_string()).is_some() {
                 accepted.push(format!("{name}\u{a0}: {body}"));
             }
         }
@@ -595,9 +598,9 @@ fn le_plein_ecran_ne_tient_que_devant() {
             rules.message(source, &json!({ "genre": "coque", "rang": 0, "contenu": word }).to_string()).is_some()
         })
     };
-    assert_eq!(asks(&PARC, "alpaga-parc://localhost/index.html"), [true, true]);
+    assert_eq!(asks(&PARC, &format!("{}/index.html", PARC.origin())), [true, true]);
     assert_eq!(asks(&PARC, "https://exemple.org/"), [false, false]);
-    assert_eq!(asks(&NOTES, PAGE), [false, false]);
+    assert_eq!(asks(&NOTES, &page()), [false, false]);
 }
 
 /// L'écoute d'ordres : ouverte sur demande pour l'onglet devant, et coupée par
@@ -708,7 +711,7 @@ fn une_page_ne_peut_que_rendre_le_focus() {
         ("", false),
     ] {
         let body = json!({ "genre": SHELL_GENRE, "rang": 0, "contenu": contenu }).to_string();
-        assert_eq!(rules.message(PAGE, &body).is_some(), accepted, "{contenu}");
+        assert_eq!(rules.message(&page(), &body).is_some(), accepted, "{contenu}");
         assert!(rules.message("alpaga-studio://localhost/", &body).is_none());
     }
     // Aucune intégration ne peut déclarer ce genre pour elle.
@@ -728,7 +731,7 @@ fn le_comportement_ne_recoit_que_des_messages_acceptes() {
         json!({ "genre": "note", "rang": 3, "contenu": "trois" }),
     ]
     .iter()
-    .filter_map(|body| rules.message(PAGE, &body.to_string()))
+    .filter_map(|body| rules.message(&page(), &body.to_string()))
     .collect();
     assert_eq!(kept.iter().map(|message| message.contenu.as_str()).collect::<Vec<_>>(), ["une", "trois"]);
 }

@@ -9,7 +9,7 @@
 //! La coque ne connaît aucune intégration. Elle reçoit une déclaration
 //! ([`declaration::Integration`]) et n'accorde à l'onglet que ce qu'elle dit :
 //!
-//! - **son origine** : `<schéma>://localhost`, servie à sa seule vue ;
+//! - **son origine** : la sienne, tirée de son schéma, servie à sa seule vue ;
 //! - **ses fichiers** : le dossier déclaré, et rien hors de lui (`fichiers.rs`) ;
 //! - **navigation, nouvelles fenêtres, téléchargements** : refusés ;
 //! - **permissions** : celles déclarées, rien d'autre ;
@@ -45,6 +45,8 @@ pub mod registre;
 pub mod reglage;
 pub mod regles;
 pub mod reseau;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod touches;
 mod vue;
 
 use std::{
@@ -82,6 +84,10 @@ pub const CHAT: &str = "chat";
 
 /// Hauteur de la barre d'onglets tant que la page ne l'a pas mesurée.
 const DEFAULT_TOP: f64 = 40.0;
+
+/// Temps laissé à une vue pour se créer. Sous Windows, la première démarre un
+/// WebView2 à elle, avec un dossier neuf.
+const BUILDING: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
 
 /// Ce qu'une intégration calcule sans retenir la coque.
 pub type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -745,6 +751,10 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
             }
         }),
         refused: Box::new(move || received(key, false)),
+        gone: Box::new(move |app, why| {
+            tracing::warn!("coque : onglet «\u{a0}{key}\u{a0}»\u{a0}: {why}");
+            close(app, key);
+        }),
         top: SHELL.0.lock().unwrap().top,
     };
     let (done, built) = std::sync::mpsc::channel();
@@ -753,7 +763,7 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
         let _ = done.send(vue::build(&handle, spec));
     });
     let result = match posted {
-        Ok(()) => match built.recv_timeout(Duration::from_secs(10)) {
+        Ok(()) => match built.recv_timeout(BUILDING) {
             Ok(result) => result,
             Err(_) => Err(anyhow::anyhow!("la vue de l'onglet ne s'est pas ouverte")),
         },
@@ -1006,7 +1016,7 @@ pub(crate) const OPEN_MENU: &str = "tab-open-";
 
 /// « Ouvrir Le PARC », dans le menu : met son onglet devant, ou l'ouvre, comme
 /// l'action de son état vide.
-fn open_alone(app: &AppHandle, key: &str) {
+fn open_alone(app: &AppHandle, key: &str, dark: bool) {
     let known = registre::all().into_iter().find(|(integration, _)| integration.key == key && integration.opens_alone);
     let Some((integration, behaviour)) = known else { return };
     if reglage::current(app).require(key).is_err() {
@@ -1022,7 +1032,7 @@ fn open_alone(app: &AppHandle, key: &str) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = behaviour.act(&app, OPEN_ACTION.to_owned(), false).await {
+        if let Err(error) = behaviour.act(&app, OPEN_ACTION.to_owned(), dark).await {
             tracing::warn!("coque : onglet «\u{a0}{}\u{a0}» non ouvert : {error}", integration.key);
             // L'onglet vide reste, avec de quoi réessayer.
             activate(&app, integration.key);
@@ -1030,8 +1040,8 @@ fn open_alone(app: &AppHandle, key: &str) {
     });
 }
 
-/// Un choix du menu de l'app, actif même quand le focus est dans la page d'un
-/// onglet : onglet suivant ou précédent, aller à l'onglet n, fermer l'onglet.
+/// Un choix du menu de l'app, ou sous Windows la touche qui le vaut
+/// (`touches.rs`), actif même quand le focus est dans la page d'un onglet : onglet suivant ou précédent, aller à l'onglet n, fermer l'onglet.
 pub fn menu(app: &AppHandle, id: &str) {
     if reglage::current(app).require_any().is_err() {
         return;
@@ -1047,7 +1057,7 @@ pub fn menu(app: &AppHandle, id: &str) {
             None
         }
         other if other.starts_with(OPEN_MENU) => {
-            open_alone(app, &other[OPEN_MENU.len()..]);
+            open_alone(app, &other[OPEN_MENU.len()..], false);
             None
         }
         other => other.strip_prefix("tab-").and_then(|rank| rank.parse().ok()).and_then(|rank| SHELL.at(rank)),
@@ -1137,6 +1147,18 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
         }
         tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
             layout(window.app_handle(), "fenêtre redimensionnée");
+        }
+        // Sous Windows, le focus revient toujours au chat quand la fenêtre le
+        // reprend. S'il était dans la page de l'onglet, on l'y remet, après lui.
+        tauri::WindowEvent::Focused(true) => {
+            if let Some(key) = SHELL.front_view().filter(|key| vue::had_focus(key)) {
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = app.run_on_main_thread(move || {
+                        vue::focus(key);
+                    });
+                });
+            }
         }
         // Réduite ou masquée, la fenêtre perd le focus sans autre événement. Elle
         // peut aussi le perdre et rester à l'écran : l'écoute continue alors.
@@ -1284,6 +1306,15 @@ fn switch(app: &AppHandle, key: &str, on: bool) -> Result<(), String> {
     } else {
         switched_off(app, key);
     }
+    Ok(())
+}
+
+/// Le bouton « Ouvrir » des réglages : comme l'entrée du menu, qui n'existe pas
+/// partout. `sombre` : le thème du chat.
+#[tauri::command]
+pub fn coque_ouvrir(app: AppHandle, cle: String, sombre: bool) -> Result<(), String> {
+    reglage::current(&app).require(&cle)?;
+    open_alone(&app, &cle, sombre);
     Ok(())
 }
 

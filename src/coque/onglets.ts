@@ -90,7 +90,7 @@ export const chatRecouvert = (etat: EtatCoque) => barreVisible(etat) && ongletAc
 /** La page de cet onglet est une vue du moteur, hors de la page du chat. */
 export const aUneVue = (onglet: EtatOnglet) => onglet.id !== CHAT && onglet.etat !== "vide";
 
-/** L'onglet que ⌘1 à ⌘9 désignent : le n-ième, dans l'ordre de la barre. */
+/** L'onglet que ⌘1 à ⌘9 désignent (Ctrl sous Windows) : le n-ième, dans l'ordre de la barre. */
 export const ongletDuRang = (etat: EtatCoque, rang: number): EtatOnglet | null => etat.onglets[rang - 1] ?? null;
 
 // -------------------------------------------------------------- noms dits
@@ -177,6 +177,32 @@ export function voisin(index: number, key: string, count: number): number | null
     default:
       return null;
   }
+}
+
+/** Une touche, telle que le navigateur la donne. */
+export type Touche = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "shiftKey" | "altKey" | "metaKey">;
+
+/**
+ * Le geste d'onglets que vaut une touche sous Windows, où il n'y a pas de barre de menus :
+ * Ctrl+Tab et Ctrl+Maj+Tab tournent, Ctrl+1 à Ctrl+9 vont à un onglet, Ctrl+W ferme celui
+ * qui est devant. La même règle que `coque/touches.rs`, qui lit les touches quand le focus
+ * est dans la page d'un onglet. `null` : la touche n'est pas pour les onglets.
+ */
+export function geste(t: Touche, etat: EtatCoque): { activer: string } | { fermer: string } | "rien" | null {
+  if (!barreVisible(etat) || !t.ctrlKey || t.altKey || t.metaKey) return null;
+  const actif = ongletActif(etat);
+  if (t.key === "Tab") {
+    const index = etat.onglets.findIndex((o) => o.id === actif.id);
+    const suivant = voisin(index, t.shiftKey ? "ArrowLeft" : "ArrowRight", etat.onglets.length);
+    return suivant === null ? "rien" : { activer: etat.onglets[suivant].id };
+  }
+  if (t.shiftKey) return null;
+  if (t.key.toLowerCase() === "w") return actif.fermable ? { fermer: actif.id } : "rien";
+  // La touche, pas le caractère : sur un clavier français, les chiffres demandent Maj.
+  const rang = /^Digit([1-9])$/.exec(t.code)?.[1];
+  if (!rang) return null;
+  const vise = ongletDuRang(etat, Number(rang));
+  return vise ? { activer: vise.id } : "rien";
 }
 
 // -------------------------------------------------------------- évolutions
