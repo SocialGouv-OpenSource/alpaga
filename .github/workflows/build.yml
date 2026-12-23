@@ -1006,6 +1006,20 @@ jobs:
           fi
           ls -l publication
 
+      # Les apps installées n'acceptent que ce qui est signé par la clé dont elles portent la partie
+      # publique (#907). On prend celle de la version marquée « Latest », que celle-ci remplace. Un
+      # échec, une signature absente comprise, empêche la publication.
+      - name: Vérifier les signatures avec la clé publique de la version précédente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          precedente=$(gh release view -R "$DEPOT" --json tagName -q .tagName)
+          echo "Clé publique de $precedente"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$DEPOT/contents/src-tauri/tauri.conf.json?ref=$precedente" > "$RUNNER_TEMP/precedente.json"
+          outils/verifier-signatures.sh publication "$RUNNER_TEMP/precedente.json"
+
       - name: Publier la version, stable et marquée « Latest »
         env:
           GH_TOKEN: ${{ github.token }}
