@@ -37,8 +37,6 @@ import {
   createTauriBackend,
   onUpdateProgress,
   setAutostart,
-  startupHeld,
-  startupOpen,
   startupProbe,
   startupProbeDone,
   updateCheck,
@@ -472,8 +470,6 @@ export interface State {
   updateDismissed: string | null;
   /** Cette installation se met-elle à jour seule (#918) ? « À propos » le dit quand ce n’est pas le cas. */
   updateMode: UpdateMode;
-  /** Plusieurs ouvertures mal finies de suite (#1186) : le moteur attend un choix. */
-  held: boolean;
 }
 
 /** Où en est la mise à jour de l’app de bureau (#10). */
@@ -703,7 +699,6 @@ let state: State = {
   update: { kind: "idle" },
   updateDismissed: null,
   updateMode: "auto",
-  held: false,
 };
 
 const listeners = new Set<() => void>();
@@ -976,8 +971,7 @@ const updater = (): Pick<Backend, "updateCheck" | "updateInstall" | "onUpdatePro
 export function startUpdateChecks() {
   if (updateTimer !== undefined) return;
   void loadUpdateMode();
-  // Le moteur attend (#1186) : l’écran montre la recherche, et son échec.
-  void checkForUpdate(state.held);
+  void checkForUpdate();
   updateTimer = window.setInterval(() => void checkForUpdate(), UPDATE_INTERVAL);
 }
 
@@ -1814,8 +1808,7 @@ export async function start(): Promise<boolean> {
     // Moteur sans cette commande : lancement ordinaire.
   }
   if (!probing) {
-    if (await engineHeld()) setState({ held: true });
-    else await boot();
+    await boot();
     return false;
   }
   await enterDemo();
@@ -1831,36 +1824,6 @@ export async function start(): Promise<boolean> {
     void startupProbeDone(channels, messages);
   }, 100);
   return true;
-}
-
-/**
- * `?ouverture-retenue` dans l’adresse (essais, maquettes), hors de l’app : l’écran montré après
- * plusieurs ouvertures mal finies.
- */
-const HELD_SHOWN = typeof location !== "undefined" && new URLSearchParams(location.search).has("ouverture-retenue");
-
-/** Alpaga s’est arrêté plusieurs fois de suite à l’ouverture (#1186) : le moteur attend. */
-async function engineHeld(): Promise<boolean> {
-  if (!isTauri()) return HELD_SHOWN;
-  try {
-    return await startupHeld();
-  } catch {
-    return false;
-  }
-}
-
-/** « Ouvrir quand même » : la page écoute d’abord, puis le moteur reprend la session. */
-export async function openAnyway() {
-  if (!state.held || state.update.kind === "installing") return;
-  setState({ held: false });
-  await boot();
-  if (!isTauri()) return;
-  try {
-    await startupOpen();
-  } catch {
-    // Le moteur n’est pas parti : l’écran revient, avec le même choix.
-    setState({ held: true });
-  }
 }
 
 function switchBackend(next: Backend) {

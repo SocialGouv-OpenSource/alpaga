@@ -44,11 +44,6 @@ export const startupProbe = () => invoke<boolean>("startup_probe");
 export const startupProbeDone = (channels: number, messages: number) =>
   invoke<void>("startup_probe_done", { channels, messages });
 
-// Plusieurs ouvertures mal finies de suite (#1186, `launches.rs`) : le moteur attend.
-export const startupHeld = () => invoke<boolean>("startup_held");
-/** « Ouvrir quand même » : le moteur est lancé et reprend la session. */
-export const startupOpen = () => invoke<void>("startup_open");
-
 // Mise à jour de l’app de bureau (#10) : dans le contrat `Backend` (#913), et gardée ici pour la
 // démo lancée dans l’app (voir `store.ts`).
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
