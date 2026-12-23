@@ -3461,7 +3461,7 @@ export function LeaveChannelDialog() {
   const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // null : vérification en cours. Le bouton attend : l’avertissement qui arrive ne le déplace pas sous le clic.
+  // null : vérification en cours. « Quitter » attend la réponse, « Annuler » non.
   const [alone, setAlone] = useState<boolean | null>(null);
   const id = useId();
   const roomId = channel?.id;
@@ -3525,15 +3525,6 @@ export function LeaveChannelDialog() {
             {direct ? "Vous ne recevrez plus ses messages, et elle sortira de votre liste." : "Vous ne recevrez plus ses messages."}{" "}
             {back}
           </p>
-          {alone && (
-            <div className="note warn">
-              <IconAlert />
-              <span>
-                Vous êtes son seul administrateur : après votre départ, personne ne pourra plus changer ses réglages ni
-                nommer d’administrateur. Avant de partir, donnez ce rôle à un autre membre, dans « Membres du canal ».
-              </span>
-            </div>
-          )}
           {error && (
             <div className="row-error" role="alert">
               {error}
@@ -3547,6 +3538,19 @@ export function LeaveChannelDialog() {
           <button type="button" className="btn btn-danger" disabled={busy || alone === null} onClick={() => void leave()}>
             {busy ? "Départ…" : direct ? "Quitter la conversation" : "Quitter le canal"}
           </button>
+        </div>
+        {/* Sous les boutons, car il arrive après l’ouverture : au-dessus, il les déplaçait sous le clic (#1115).
+            La zone polie, toujours montée, le dit aux lecteurs d’écran. */}
+        <div aria-live="polite">
+          {alone && (
+            <div className="note warn dialog-late-note">
+              <IconAlert />
+              <span>
+                Vous êtes son seul administrateur : après votre départ, personne ne pourra plus changer ses réglages ni
+                nommer d’administrateur. Avant de partir, donnez ce rôle à un autre membre, dans « Membres du canal ».
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </Overlay>

@@ -81,14 +81,15 @@ export async function immobile(page: Page) {
 }
 
 /**
- * Attend la liste du sélecteur d'emoji, tout le temps que l'essai a encore, comme
- * `emoji-chargement.spec.ts` (#481). La première ouverture charge la liste, dessine des emojis
- * témoins, puis affiche plus de 1 900 emojis d'un coup : sur un Mac Intel de GitHub, 3,7 s sans
- * autre charge, et plus de 5 s dans la suite entière. Ce délai dépend de la machine, et n'est
- * pas ce que ces essais vérifient : le délai ordinaire reprend après.
+ * Attend la grille entière du sélecteur d'emoji, tout le temps que l'essai a encore, comme
+ * `emoji-chargement.spec.ts` (#481). À la première ouverture, la liste se charge, puis la grille
+ * se remplit une catégorie à la fois (#1106) : ce délai dépend de la machine, et n'est pas ce que
+ * ces essais vérifient. Le champ de recherche désigne l'emoji actif une fois la grille complète.
  */
 export async function listeEmoji(selecteur: Locator) {
-  await expect(selecteur.getByRole("listbox", { name: "Emoji" })).toBeVisible({ timeout: test.info().timeout });
+  const recherche = selecteur.getByRole("combobox", { name: "Rechercher un emoji" });
+  await expect(recherche).toHaveAttribute("aria-activedescendant", /./, { timeout: test.info().timeout });
+  await expect(selecteur.getByRole("listbox", { name: "Emoji" })).toBeVisible();
 }
 
 let tapAttend = false;
