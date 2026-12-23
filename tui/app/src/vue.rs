@@ -720,7 +720,7 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     }
     let interieur = bloc.inner(zone);
     frame.render_widget(bloc, zone);
-    let bandeau = appli.bandeau(vue);
+    let bandeau = appli.bandeau_autour(vue).or_else(|| appli.bandeau(vue));
     let place = bandeau.as_ref().map_or(0, |l| repliees(l, interieur.width));
     let [annonce, haut, bas] =
         Layout::vertical([Constraint::Length(place), Constraint::Min(1), Constraint::Length(2)]).areas(interieur);

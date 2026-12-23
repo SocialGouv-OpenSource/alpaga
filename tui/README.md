@@ -54,7 +54,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | ↑ ↓ | choisir un canal |
 | Entrée | l'ouvrir ; sur une invitation à un canal ou à une équipe, la prendre ou la refuser |
 | Tab | équipe suivante |
-| `/` | rechercher dans les messages |
+| `/` | rechercher dans les messages ; le canal s'ouvre sur le message trouvé |
 | `p` | parcourir les canaux de l'équipe, en rejoindre un |
 | `n` | nouvelle conversation directe |
 | `m` | les messages qui vous mentionnent |
@@ -84,6 +84,8 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
 | ↑ ↓ | choisir un message |
 | PgPréc | messages plus anciens |
+| PgSuiv | la suite, quand le canal est ouvert sur un ancien message |
+| Ctrl+D | revenir de là aux derniers messages |
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
 | Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal |

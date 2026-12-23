@@ -623,6 +623,75 @@ async fn reel_canal_remplace() {
     }
 }
 
+/// Une mention d'il y a longtemps (#1215) : le canal s'ouvre sur elle, PgSuiv
+/// charge la suite, et un message envoyé de là ramène aux derniers. Alice
+/// n'était pas connectée : elle n'a reçu que la fin de la conversation. Sans
+/// chiffrement, sinon son appareil neuf ne lirait rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_message_trouve() {
+    const APRES: usize = 90;
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let id_alice = alice.user_id().unwrap().to_owned();
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Ancien"));
+    demande.invite = vec![id_alice.clone()];
+    let salon = bob.create_room(demande).await.expect("canal de bob");
+    alice.join_room_by_id(salon.room_id()).await.expect("alice entre");
+    synchroniser(&bob).await;
+    let mention = nom("Alice, tu peux relire ?");
+    let contenu =
+        RoomMessageEventContent::text_plain(mention.as_str()).add_mentions(Mentions::with_user_ids([id_alice]));
+    salon.send(contenu).await.expect("mention de bob");
+    for i in 1..=APRES {
+        salon.send(RoomMessageEventContent::text_plain(format!("suite {i}"))).await.expect("suite de bob");
+    }
+
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let id = salon.room_id().to_string();
+    tui.attendre("canal de bob", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
+    let place = |a: &Appli| a.mentions.as_ref()?.mentions.iter().position(|m| m.body == mention);
+    let autour = |a: &Appli| a.canal_ouvert.as_ref().and_then(|v| v.timeline.focus.clone());
+    let dernier = |a: &Appli| Some(a.canal_ouvert.as_ref()?.timeline.items.last()?.body.clone());
+    let fin = format!("suite {APRES}");
+    for tour in 0..2 {
+        tui.touche(KeyCode::Char('m'));
+        tui.attendre("mention dans la liste", |a| place(a).is_some()).await;
+        for _ in 0..place(&tui.appli).unwrap() {
+            tui.touche(KeyCode::Down);
+        }
+        tui.touche(KeyCode::Enter);
+        tui.attendre("mention choisie", |a| a.message_choisi().is_some_and(|m| m.body == mention)).await;
+        assert!(autour(&tui.appli).is_some(), "la mention était déjà chargée");
+        assert!(ecran(&tui.appli).contains("Vous lisez d’anciens messages."), "{}", ecran(&tui.appli));
+        if tour == 1 {
+            break;
+        }
+        // Jusqu'au bout, puis les derniers messages.
+        for _ in 0..10 {
+            if autour(&tui.appli).is_some_and(|f| f.at_end) {
+                break;
+            }
+            let avant = dernier(&tui.appli);
+            tui.touche(KeyCode::PageDown);
+            tui.attendre("la suite", |a| dernier(a) != avant || autour(a).is_some_and(|f| f.at_end)).await;
+        }
+        assert_eq!(dernier(&tui.appli).as_deref(), Some(fin.as_str()));
+        tui.ctrl('d');
+        assert_eq!(autour(&tui.appli), None);
+        tui.touche(KeyCode::Esc);
+        assert_eq!(tui.appli.zone, Zone::Liste);
+    }
+
+    // Un message envoyé de là : bob le reçoit, et le canal revient aux derniers.
+    let reponse = nom("Bien vu");
+    tui.envoyer(&reponse);
+    chez_bob(&bob, &salon, "réponse", |e| e["content"]["body"] == reponse).await;
+    tui.attendre("réponse à l'écran", |a| dernier(a).as_deref() == Some(reponse.as_str())).await;
+    assert_eq!(autour(&tui.appli), None);
+}
+
 /// Autour de la liste : une mention (#949), non lu, favori et basse priorité
 /// (#942), notifications et mots-clés (#933), messages enregistrés et rappels
 /// (#944), et le brouillon gardé (#940).
