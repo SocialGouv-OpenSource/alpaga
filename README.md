@@ -538,6 +538,8 @@ src-tauri/src/            Moteur (Rust)
 
 Pour signaler une faille, en privé : [SECURITY.md](SECURITY.md). Ce qu’Alpaga protège, contre qui, et comment : [docs/modele-de-menaces.md](docs/modele-de-menaces.md). Constats détaillés des revues de sécurité : [docs/securite.md](docs/securite.md). Données personnelles traitées, et où : [docs/donnees-personnelles.md](docs/donnees-personnelles.md).
 
+Signature des installateurs, qui l’approuve et ce qui est signé : [Code signing policy](docs/politique-de-signature.md).
+
 ## Licence
 
 Le code d’Alpaga est publié sous [licence MIT](LICENSE), © 2026 Direction du numérique des ministères sociaux (DNUM).
