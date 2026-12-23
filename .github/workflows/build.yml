@@ -19,8 +19,8 @@
 #   Règle de l'équipe (#367) : un build d'essai seulement pour une PR qui change le job
 #   concerné. Pour macos, ios et toutes : le matin, avant 14 h UTC. L'après-midi, GitHub
 #   manque de Mac arm64 ; seul l'assemblage du Mac (« macos ») tourne sur un Mac Intel (#775).
-# - le lundi et le jeudi matin, sur main : seulement le moteur du Mac (#690) et le build Windows
-#   (#903), pour réchauffer le cache de Rust que les versions relisent. Un tag ne relit que les
+# - le lundi et le jeudi matin, sur main : seulement le build Windows (#903), pour réchauffer le
+#   cache de Rust que les versions relisent. Un tag ne relit que les
 #   caches de main, et un cache enregistré par un tag ne sert à aucun autre : seul main en
 #   enregistre (les caches du dépôt sont limités à 10 Go, et ceux d'un tag en prenaient 2,5).
 # Ni les PR ni les envois sur main ne lancent ce workflow.
@@ -38,9 +38,9 @@ on:
         type: choice
         options: [windows, macos, linux, android, ios, toutes, essai-publication]
         default: windows
-  # Réchauffe le cache de Rust du Mac sur main (#690) : un tag ne relit que les caches de main.
-  # Deux fois par semaine, le matin (avant 14 h UTC, règle des Mac) ; un cache non relu pendant 7
-  # jours est supprimé par GitHub. Seul le job « macos-binaire » tourne alors.
+  # Réchauffe le cache de Rust de Windows sur main (#903) : un tag ne relit que les caches de main.
+  # Deux fois par semaine ; un cache non relu pendant 7 jours est supprimé par GitHub. Rien pour le
+  # Mac : une version ne passe plus par les Mac arm64 de GitHub (#1200).
   schedule:
     - cron: "17 4 * * 1,4"
 
@@ -149,20 +149,21 @@ jobs:
   # la variable MAC_LOCAL l'heure et ses machines libres. S'il l'a fait il y a moins de 5 min :
   # les deux binaires y vont s'il a une machine libre, l'un après l'autre s'il n'en a qu'une
   # (la 0.4.16 a attendu en vain deux Mac arm64 de GitHub pour chacun), ou après le job de la file
-  # qui l'occupe ; sinon, GitHub.
+  # qui l'occupe. Sinon, une version se replie sur les Mac Intel de GitHub : une heure environ, mais
+  # ils viennent. Le 23/12, GitHub a abandonné deux jobs après 17 min sans Mac arm64 (#1200).
   # Si GitHub ou le Mac fait défaut après ce choix, le refaire, sans reconstruire Windows ni Linux :
   # annuler le lancement s'il tourne encore, puis relancer ce job, qui entraîne ceux du Mac et la
   # publication (`gh run rerun --job <id de ce job>`). « --failed » garderait l'ancien choix.
-  # Seulement sur un tag, et à la demande sur main (sa garde les admet). Pas la nuit : le
-  # lancement du lundi et du jeudi garde au chaud le cache de GitHub, qui sert quand le Mac est
-  # absent. La signature et la notarisation (« macos ») restent chez GitHub.
+  # Seulement sur un tag, et à la demande sur main (sa garde les admet). Un build d'essai d'une
+  # branche garde les Mac arm64 de GitHub : les Mac Intel sont 5 pour toute l'organisation. La
+  # signature et la notarisation (« macos ») restent chez GitHub.
   choix-mac:
     name: Mac de l'utilisateur ou de GitHub
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 2
     outputs:
-      libres: ${{ steps.choix.outputs.libres }}
+      machine: ${{ steps.choix.outputs.machine }}
     steps:
       - name: Choisir
         id: choix
@@ -199,38 +200,42 @@ jobs:
           else
             pourquoi="${libres} machine(s) libre(s), signal il y a ${age} s"
           fi
+          machine='["self-hosted","alpaga-mac"]'
           case "$libres" in
-            0) lieu="tout chez GitHub" ;;
+            0)
+              case "$REF" in
+                refs/tags/v*)
+                  machine='"macos-26-intel"'; niveau=warning
+                  lieu="REPLI, les deux binaires Mac sur des Mac Intel de GitHub, une heure environ" ;;
+                *)
+                  machine='"macos-latest"'
+                  lieu="les deux binaires Mac sur des Mac Apple Silicon de GitHub" ;;
+              esac ;;
             1) lieu="les deux binaires Mac sur le Mac de l'utilisateur, l'un après l'autre" ;;
             *) lieu="les deux binaires Mac sur le Mac de l'utilisateur, en même temps" ;;
           esac
           echo "::$niveau title=Choix du Mac::$lieu : $pourquoi"
           echo "**Choix du Mac : $lieu.** $pourquoi (MAC_LOCAL « ${MAC_LOCAL:-absent} »)." >> "$GITHUB_STEP_SUMMARY"
-          echo "libres=$libres" >> "$GITHUB_OUTPUT"
+          echo "machine=$machine" >> "$GITHUB_OUTPUT"
 
   # Le moteur du Mac, une architecture par job, en parallèle (#690) : le build universel en série
   # prenait 46 à 50 minutes (25 min pour aarch64, 21 pour x86_64, dont 7 de dépendances chacun et
-  # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Le cache
-  # de Rust n'est enregistré que par main (le lancement du lundi et du jeudi, ou à la demande) :
-  # un tag ne relit que celui de main, et ne laisse plus 1 Go de cache par version.
-  # Sur un Mac arm64, malgré leur manque l'après-midi (#775) : mesuré le 21/12, un Mac Intel met
-  # 47 min à froid pour x86_64, dont 27 min pour le seul lien LTO, contre 17 min en tout sur arm64
-  # avec le cache. Ce serait plus de 10 min de plus à chaque version.
+  # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Pas de
+  # cache de Rust chez GitHub : il ne servirait qu'au repli, pour 2 des 10 Go du dépôt.
+  # Sur un Mac Intel de GitHub, à froid (23/12) : 49 min pour aarch64, 55 pour x86_64.
   macos-binaire:
     name: macos-binaire (${{ matrix.cible }})
     needs: choix-mac
-    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' || github.event_name == 'schedule') }}
+    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
     strategy:
       fail-fast: true
       matrix:
         cible: [aarch64-apple-darwin, x86_64-apple-darwin]
-    # Le Mac de l'utilisateur dès une machine libre (« choix-mac »).
-    runs-on: >-
-      ${{ fromJSON(needs.choix-mac.outputs.libres || '0') >= 1
-      && fromJSON('["self-hosted","alpaga-mac"]') || 'macos-latest' }}
+    # La machine de « choix-mac » ; s'il a échoué, un Mac Intel de GitHub.
+    runs-on: ${{ fromJSON(needs.choix-mac.outputs.machine || '"macos-26-intel"') }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 90
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -246,15 +251,8 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.cible }}
 
-      # Chez GitHub, le cache de Rust de main. Sur le Mac de l'utilisateur, un dossier de
-      # compilation qui reste d'un job à l'autre, par cible.
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.environment == 'github-hosted'
-        with:
-          workspaces: src-tauri -> target
-          key: ${{ matrix.cible }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
+      # Sur le Mac de l'utilisateur, un dossier de compilation qui reste d'un job à l'autre, par
+      # cible.
       - name: Dossier de compilation
         env:
           CIBLE: ${{ matrix.cible }}
