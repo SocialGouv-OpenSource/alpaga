@@ -11,6 +11,7 @@ use serde::Deserialize;
 use crate::{
     canaux::plier,
     etat::{Action, Appli, Direct, Personne, Session},
+    mentionner::Mentionnables,
     vue::{fenetre, groupes, nom_du_canal},
 };
 
@@ -49,6 +50,9 @@ struct Recus {
     room_id: String,
     /// `null` : le moteur n'a pas pu les lire.
     members: Option<Vec<Membre>>,
+    /// Droit de prévenir tout le canal par `@room`.
+    #[serde(default)]
+    can_mention_room: bool,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +77,13 @@ impl Appli {
 
     pub(crate) fn membres_recus(&mut self, json: &str) {
         let Ok(recus) = serde_json::from_str::<Recus>(json) else { return };
+        if let Some(membres) = &recus.members {
+            self.mentionnables = Some(Mentionnables {
+                room_id: recus.room_id.clone(),
+                personnes: membres.iter().filter(|m| !m.invited).cloned().collect(),
+                tout_le_canal: recus.can_mention_room,
+            });
+        }
         let Some(membres) = self.membres.as_mut().filter(|m| m.room_id == recus.room_id) else { return };
         membres.erreur = recus.members.is_none();
         membres.liste = Some(recus.members.unwrap_or_default());

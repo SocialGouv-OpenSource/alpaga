@@ -176,20 +176,28 @@ async fn synchroniser(bob: &Client) {
 
 /// Ce que bob reçoit, déchiffré : le premier événement du salon qui convient.
 async fn chez_bob(bob: &Client, salon: &Room, quoi: &str, voulu: impl Fn(&Value) -> bool) -> Value {
+    recu_par_bob(bob, salon, quoi, voulu).await.0
+}
+
+/// Le même, et si les règles d'alerte de bob le comptent comme une mention.
+async fn recu_par_bob(bob: &Client, salon: &Room, quoi: &str, voulu: impl Fn(&Value) -> bool) -> (Value, bool) {
     let limite = Instant::now() + PATIENCE;
     loop {
         synchroniser(bob).await;
         let mut options = MessagesOptions::backward();
         options.limit = 50_u32.into();
-        let vus: Vec<Value> = salon
+        let vus: Vec<(Value, bool)> = salon
             .messages(options)
             .await
             .expect("messages lus par bob")
             .chunk
             .iter()
-            .filter_map(|e| serde_json::from_str(e.raw().json().get()).ok())
+            .filter_map(|e| {
+                let alerte = e.push_actions().is_some_and(|actions| actions.iter().any(|a| a.is_highlight()));
+                Some((serde_json::from_str(e.raw().json().get()).ok()?, alerte))
+            })
             .collect();
-        if let Some(trouve) = vus.iter().find(|e| voulu(e)) {
+        if let Some(trouve) = vus.iter().find(|(e, _)| voulu(e)) {
             return trouve.clone();
         }
         assert!(Instant::now() < limite, "{quoi} : pas chez bob, qui voit {vus:#?}");
@@ -352,6 +360,96 @@ async fn reel_messages_fichier_et_sondage() {
             assert!(Instant::now() < limite, "bob ne voit pas le signal (écrit : {ecrit})");
         }
     }
+}
+
+/// Mentionner (#1118), dans un canal chiffré d'alice : bob est prévenu, dans le
+/// canal, dans un fil et par `@room` ; une modification et un brouillon gardent
+/// la mention.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_mentionner() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    let carole = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_C")).await;
+    let id_de_bob = bob.user_id().unwrap().to_owned();
+    synchroniser(&bob).await;
+    synchroniser(&carole).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Mentions"));
+    demande.invite = vec![id_de_bob.clone(), carole.user_id().unwrap().to_owned()];
+    let chiffrement =
+        json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+    demande.initial_state = vec![Raw::new(&chiffrement).unwrap().cast_unchecked()];
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let salon = alice.create_room(demande).await.expect("canal d'alice").room_id().to_owned();
+    let id = salon.to_string();
+    let salon = bob.join_room_by_id(&salon).await.expect("bob entre");
+    carole.join_room_by_id(salon.room_id()).await.expect("carole entre");
+
+    tui.attendre("canal d'alice", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    // Le début du nom, puis Tab.
+    let debut = &variable("ALPAGA_ESSAI_UTILISATEUR_B")[..2];
+    let propose = |a: &Appli| !a.propositions().is_empty();
+    tui.taper(&format!("@{debut}"));
+    tui.attendre("bob proposé", propose).await;
+    tui.touche(KeyCode::Tab);
+    tui.envoyer("tu relis ?");
+    let finit_par = |fin: &'static str| {
+        move |e: &Value| {
+            let relation = &e["content"]["m.relates_to"]["rel_type"];
+            *relation != "m.replace" && e["content"]["body"].as_str().is_some_and(|b| b.ends_with(fin))
+        }
+    };
+    let cite_bob = |contenu: &Value| contenu["m.mentions"]["user_ids"] == json!([id_de_bob]);
+    let (recu, alerte) = recu_par_bob(&bob, &salon, "mention", finit_par("tu relis ?")).await;
+    assert!(alerte && cite_bob(&recu["content"]), "bob n'est pas prévenu : {recu:#}");
+    assert!(recu["content"]["formatted_body"].as_str().is_some_and(|h| h.contains("https://matrix.to/#/@")));
+
+    // Modifier le message garde la mention.
+    let corps = recu["content"]["body"].as_str().unwrap().to_owned();
+    tui.choisir(&corps).await;
+    tui.touche(KeyCode::Char('e'));
+    tui.envoyer(" Merci");
+    let modifie = |e: &Value| e["content"]["m.new_content"]["body"].as_str().is_some_and(|b| b.ends_with("? Merci"));
+    let modification = chez_bob(&bob, &salon, "modification", modifie).await;
+    assert!(cite_bob(&modification["content"]["m.new_content"]), "{modification:#}");
+
+    // Dans le fil du message.
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.zone, Zone::Fil);
+    tui.taper(&format!("@{debut}"));
+    tui.attendre("bob proposé dans le fil", propose).await;
+    tui.touche(KeyCode::Enter);
+    tui.envoyer("dans le fil");
+    let (recu, alerte) = recu_par_bob(&bob, &salon, "mention dans un fil", finit_par("dans le fil")).await;
+    assert_eq!(recu["content"]["m.relates_to"]["rel_type"], "m.thread");
+    assert!(alerte && cite_bob(&recu["content"]), "bob n'est pas prévenu : {recu:#}");
+    tui.touche(KeyCode::Esc);
+    tui.touche(KeyCode::Esc);
+
+    // Un brouillon la garde aussi, jusque dans la base du moteur.
+    tui.taper(&format!("@{debut}"));
+    tui.touche(KeyCode::Tab);
+    tui.touche(KeyCode::Esc);
+    assert_eq!(tui.appli.zone, Zone::Liste);
+    let limite = Instant::now() + PATIENCE;
+    while tui.service.clone().draft_load(id.clone(), None).await.unwrap().is_none_or(|b| b.html.is_none()) {
+        assert!(Instant::now() < limite, "mention du brouillon pas gardée");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.citees.len(), 1);
+    tui.ctrl('u');
+
+    // Alice administre ce canal : elle peut prévenir tout le monde.
+    tui.taper("@roo");
+    tui.attendre("@room proposé", propose).await;
+    tui.touche(KeyCode::Enter);
+    tui.envoyer("réunion à 14 h");
+    let (recu, alerte) = recu_par_bob(&bob, &salon, "@room", finit_par("réunion à 14 h")).await;
+    assert!(alerte && recu["content"]["m.mentions"]["room"] == true, "bob n'est pas prévenu : {recu:#}");
 }
 
 /// Autour de la liste : une mention (#949), non lu, favori et basse priorité
