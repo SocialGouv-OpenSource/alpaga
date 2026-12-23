@@ -121,6 +121,21 @@ impl Rules {
         }
     }
 
+    /// Le script qui ne laisse à la page que le type de capture déclaré, micro ou caméra.
+    /// Rien si elle a droit aux deux. La barrière reste `permission`. `key` : ce qui ouvre le
+    /// micro d'une page qui n'écoute que sur demande.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn capture_script(&self, key: &str) -> Option<String> {
+        let (microphone, camera) = (self.permission(Asked::Microphone), self.permission(Asked::Camera));
+        let listens = self.integration.listens;
+        (!microphone || !camera || listens).then(|| {
+            include_str!("micro.js")
+                .replace("__MICRO__", &microphone.to_string())
+                .replace("__CAMERA__", &camera.to_string())
+                .replace("__CLE__", &if listens { format!("{key:?}") } else { "null".into() })
+        })
+    }
+
     /// Le seul canal de la page vers le moteur : les genres de messages que sa
     /// déclaration nomme, et seulement depuis sa propre origine. `source` :
     /// l'adresse de la page qui écrit, donnée par la vue web.
@@ -297,6 +312,30 @@ mod tests {
         let bare: &'static Integration = Box::leak(Box::new(bare));
         let features = Rules::new(bare, Vec::new(), None, Vec::new()).unwrap().features();
         assert!(features.starts_with("microphone=(), camera=(), ") && !features.contains("self"));
+    }
+
+    /// La page ne peut demander que ce que sa déclaration accorde : le script le sait par
+    /// ses trois derniers mots. Ce qu'il en fait : `src/coque/micro.test.ts`.
+    #[test]
+    fn le_script_des_captures_suit_la_declaration() {
+        for (permissions, end) in [
+            (&[] as &[Permission], Some("})(false, false, null);")),
+            (&[Permission::Microphone], Some("})(true, false, null);")),
+            (&[Permission::Camera], Some("})(false, true, null);")),
+            (&[Permission::Microphone, Permission::Camera], None),
+        ] {
+            let mut integration = FICHE;
+            integration.permissions = permissions;
+            let integration: &'static Integration = Box::leak(Box::new(integration));
+            let script = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap().capture_script("abc");
+            assert_eq!(script.is_some(), end.is_some(), "{permissions:?}");
+            assert!(end.is_none_or(|end| script.unwrap().trim_end().ends_with(end)), "{permissions:?}");
+        }
+        let mut integration = FICHE;
+        integration.listens = true;
+        let integration: &'static Integration = Box::leak(Box::new(integration));
+        let script = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap().capture_script("abc").unwrap();
+        assert!(script.trim_end().ends_with("})(true, true, \"abc\");"));
     }
 
     /// Le canal vers le moteur : les genres déclarés, depuis l'origine de l'onglet.

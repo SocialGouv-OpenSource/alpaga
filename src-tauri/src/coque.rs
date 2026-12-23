@@ -974,8 +974,13 @@ fn tell_fullscreen(app: &AppHandle, key: &'static str, on: bool) {
 /// Ouvre l'écoute de cet onglet, sur un geste de la personne. Tant qu'elle est
 /// fermée, la page n'obtient pas le micro.
 #[cfg_attr(not(feature = "voix"), allow(dead_code))]
-pub fn listen_to(key: &str) -> Result<(), NotListening> {
+pub fn listen_to(app: &AppHandle, key: &'static str) -> Result<(), NotListening> {
     SHELL.listen(key)?;
+    // Avant ce que l'intégration dira à la page : elle demande alors le micro.
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(move || vue::open_microphone(key));
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
     tracing::info!("coque : l'onglet «\u{a0}{key}\u{a0}» écoute");
     Ok(())
 }

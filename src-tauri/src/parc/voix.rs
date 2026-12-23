@@ -124,7 +124,7 @@ fn settings(app: &AppHandle) -> Result<Settings, String> {
 
 fn open(app: &AppHandle) -> Result<(), String> {
     let settings = settings(app)?;
-    coque::listen_to(PARC.key).map_err(|why| refusal(why).to_owned())?;
+    coque::listen_to(app, PARC.key).map_err(|why| refusal(why).to_owned())?;
     let session = {
         let mut guard = STATE.lock().unwrap();
         let state = guard.get_or_insert_with(|| {

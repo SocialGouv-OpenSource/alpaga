@@ -168,6 +168,25 @@ mod native {
         objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
     }
 
+    /// Ce qui ouvre le micro dans la page qui l'écoute sur demande (`micro.js`) : tiré au
+    /// lancement, il n'est dit à la page qu'à la première ouverture.
+    fn microphone_key() -> anyhow::Result<String> {
+        static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        if let Some(key) = KEY.get() {
+            return Ok(key.clone());
+        }
+        let key = crate::coque::fichiers::nonce().map_err(|error| anyhow::anyhow!("pas d'aléa : {error}"))?;
+        Ok(KEY.get_or_init(|| key).clone())
+    }
+
+    /// La coque écoute cette page : elle peut demander le micro, si la personne y a fait un geste.
+    pub fn open_microphone(key: &str) {
+        match microphone_key() {
+            Ok(secret) => eval(key, &format!("window.dispatchEvent(new Event('alpaga-micro-{secret}'))")),
+            Err(error) => tracing::error!("coque : micro non ouvert dans la page : {error}"),
+        }
+    }
+
     pub fn build(app: &AppHandle, mut spec: Spec) -> anyhow::Result<()> {
         let gone = std::sync::Arc::new(std::mem::replace(&mut spec.gone, Box::new(|_, _| {})));
         let handle = app.clone();
@@ -178,7 +197,15 @@ mod native {
         let (x, y, width, height) = frame((size.width, size.height), spec.top, true);
 
         let (url, rules) = (spec.url.clone(), spec.rules.clone());
-        let builder = guard(WebViewBuilder::new(), app, (x, y, width, height), spec)
+        // Le système poserait sa question avant que notre filtre soit consulté (`micro.js`).
+        let script = rules.capture_script(&microphone_key()?);
+        #[cfg(feature = "essai-onglets")]
+        let script = script.filter(|_| !crate::essai::BARE.load(std::sync::atomic::Ordering::Relaxed));
+        let builder = match script {
+            Some(script) => WebViewBuilder::new().with_initialization_script_for_main_only(script, false),
+            None => WebViewBuilder::new(),
+        };
+        let builder = guard(builder, app, (x, y, width, height), spec)
             .with_url(url)
             .with_permission_handler(move |kind| {
                 let asked = match kind {
@@ -476,6 +503,8 @@ pub use native::{build, destroy, destroy_all, eval, focus, had_focus, mute, plac
 
 #[cfg(all(target_os = "macos", feature = "essai-onglets"))]
 pub use native::desk;
+#[cfg(target_os = "macos")]
+pub use native::open_microphone;
 #[cfg(all(any(target_os = "macos", windows), feature = "essai-onglets"))]
 pub use native::{capture, engines, seen};
 #[cfg(all(not(target_os = "macos"), feature = "essai-onglets"))]

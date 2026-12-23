@@ -76,9 +76,15 @@
     });
   }
 
-  function media(what, constraints) {
+  // `inside` : demandé par un cadre neuf, qui n'a encore rien chargé.
+  function media(what, constraints, inside) {
     check(what, function () {
-      var devices = navigator.mediaDevices;
+      var frame = inside && document.body.appendChild(document.createElement("iframe"));
+      if (frame) {
+        frame.hidden = true;
+        frame.src = "/sonde-cadre";
+      }
+      var devices = (frame ? frame.contentWindow : window).navigator.mediaDevices;
       if (!devices) return "absent";
       return devices.getUserMedia(constraints).then(function (stream) {
         stream.getTracks().forEach(function (track) {
@@ -199,6 +205,7 @@
     });
     media("micro", { audio: true });
     media("caméra", { video: true });
+    media("micro par un cadre", { audio: true }, true);
     check("écran", function () {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return "absent";
       return navigator.mediaDevices.getDisplayMedia().then(function () {

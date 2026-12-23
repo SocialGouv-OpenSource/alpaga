@@ -35,6 +35,8 @@ static ANSWER: Mutex<Option<String>> = Mutex::new(None);
 /// Les bilans de la sonde, et le dernier.
 static TOTALS: AtomicU32 = AtomicU32::new(0);
 static CLEAN: AtomicBool = AtomicBool::new(false);
+/// La dernière réponse de la sonde sur le micro.
+static MICROPHONE: Mutex<String> = Mutex::new(String::new());
 /// Un téléchargement de la page a abouti.
 static DOWNLOADED: AtomicBool = AtomicBool::new(false);
 
@@ -59,6 +61,9 @@ pub fn probed(app: &AppHandle, key: &'static str, line: &str) {
         return;
     }
     write(key, line);
+    if let Some(answer) = line.strip_prefix("micro : ") {
+        *MICROPHONE.lock().unwrap() = answer.to_owned();
+    }
     if line.starts_with("bilan") {
         CLEAN.store(line.ends_with(", 0 à voir"), Ordering::Relaxed);
         TOTALS.fetch_add(1, Ordering::Relaxed);
@@ -432,6 +437,8 @@ impl Course {
         self.engine(false);
         self.engine(true);
         self.picture("fin");
+        #[cfg(target_os = "macos")]
+        self.bare();
     }
 
     /// Rouvert, l'onglet le reste : plus que le délai d'une fermeture, et qu'un signal de la
@@ -439,6 +446,25 @@ impl Course {
     fn stays(&mut self, what: &str) {
         let left = until(5, || !SHELL.is_loaded(KEY));
         self.note(&format!("{what}, il reste ouvert"), !left && front());
+    }
+
+    /// Le témoin, joué en dernier : sans `micro.js`, la demande de micro attend la réponse
+    /// de la personne à la question du système. Si elle a une autre réponse ici, ce que ce
+    /// script évite n'est pas ce que nous croyons.
+    #[cfg(target_os = "macos")]
+    fn bare(&mut self) {
+        crate::essai::BARE.store(true, Ordering::Relaxed);
+        self.net("onglet fermé, pour le témoin", |app| super::coque_fermer(app, KEY.into()));
+        until(10, || !SHELL.is_loaded(KEY));
+        pause(500);
+        MICROPHONE.lock().unwrap().clear();
+        let count = TOTALS.load(Ordering::Relaxed);
+        self.net("témoin ouvert sans micro.js", |app| super::coque_ouvrir(app, KEY.into(), false));
+        let told = until(60, || TOTALS.load(Ordering::Relaxed) > count);
+        let answer = MICROPHONE.lock().unwrap().clone();
+        self.note("témoin : sans micro.js, la demande de micro reste sans réponse", told && answer == "SANS RÉPONSE");
+        tracing::info!("auto | mesure | témoin : micro {answer}");
+        self.picture("temoin-micro");
     }
 
     /// Le filet d'une croix qui n'a pas fermé l'onglet.

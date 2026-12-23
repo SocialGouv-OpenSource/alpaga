@@ -26,6 +26,11 @@ pub const AUTOMATIC: &str = "ESSAI_ONGLETS_AUTO";
 /// derrière : de quoi voir ce que devient une écoute que la coque coupe.
 pub static SPEAKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Le témoin du parcours sur Mac : l'onglet s'ouvre sans `micro.js`, pour voir ce que
+/// devient alors une demande de micro.
+#[cfg(target_os = "macos")]
+pub static BARE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Joue-t-elle ce parcours ? Il part alors toujours du même point, quoi que la
 /// personne ait réglé, et n'y touche pas : ni ses cases, ni ses épingles, ni ses
 /// produits ne sont lus ou écrits.
