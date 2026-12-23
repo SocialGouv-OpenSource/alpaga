@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.21"
+version = "0.4.22"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -50,6 +50,12 @@ matrix-sdk = { version = "0.20.1", features = ["testing"] }
 # option de Tauri, sans paquet nouveau, et hors de l'app livrée comme ci-dessus.
 tauri = { version = "2", features = ["test"] }
 
+# La mise en forme des messages reçus, lue avec des limites : une copie de
+# ruma-html, que le SDK prend aussi. Origine, changements et mise à jour :
+# ruma-html/COPIE.md. `matrix/formatting_tests.rs` échoue si elle n'est plus prise.
+[patch.crates-io]
+ruma-html = { path = "ruma-html" }
+
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les
 # fichiers objets à côté de chaque compilation, et ils s'accumulent ; la bibliothèque
@@ -88,6 +94,10 @@ tauri-plugin-autostart = "2"
 # déjà : rien de nouveau n'est compilé. Accord d'ALPAGA du 2026-12-20.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }
+# Effacer la saisie automatique de WebView2, et elle seule (#1129, `autofill.rs`).
+# C'est la version de wry, qui l'apporte déjà : à monter en même temps que lui. Un
+# essai refuse deux versions dans Cargo.lock. Accord d'ALPAGA du 2026-12-23.
+webview2-com = "0.39"
 
 # Linux : la session va dans le trousseau du bureau par Secret Service (GNOME
 # Keyring, KWallet), échange chiffré en Rust. Sans ces options, keyring garderait

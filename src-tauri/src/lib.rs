@@ -6,6 +6,7 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+mod autofill;
 mod autostart;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
@@ -818,6 +819,19 @@ fn desactiver_dmabuf_webkit() {
     }
 }
 
+/// Les fils du moteur sur le bureau, avec une pile de 8 Mio au lieu de 2 : une
+/// marge pour les bibliothèques. Le système n'attribue que la mémoire utilisée. Pas au téléphone, où l'adressage et le
+/// cycle de vie de l'app diffèrent. À appeler avant tout usage du moteur.
+#[cfg(desktop)]
+fn engine_threads() {
+    match tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build() {
+        // Gardé jusqu'à la fin de l'app, comme celui de Tauri.
+        Ok(runtime) => tauri::async_runtime::set(Box::leak(Box::new(runtime)).handle().clone()),
+        // Tauri crée alors le sien.
+        Err(e) => eprintln!("fils du moteur avec la pile par défaut\u{a0}: {e}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
@@ -825,6 +839,8 @@ pub fn run() {
     let open_files = open_files::raise();
     #[cfg(target_os = "linux")]
     desactiver_dmabuf_webkit();
+    #[cfg(desktop)]
+    engine_threads();
     // Origine des durées du démarrage, dans le journal (#703).
     matrix::startup::launched();
     // Essai de démarrage (#816, #817) : sa durée part d'ici.
@@ -893,6 +909,12 @@ pub fn run() {
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
             main_window(app.handle())?;
+            // Les mots tapés que WebView2 avait gardés (#1129). Pas pendant l'essai de
+            // démarrage, qui n'écrit rien dans les dossiers de l'app.
+            #[cfg(windows)]
+            if !probing {
+                autofill::clear_once(app.handle());
+            }
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
             alerts.listen_clicks();

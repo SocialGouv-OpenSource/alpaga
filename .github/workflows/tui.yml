@@ -22,6 +22,7 @@ on:
     paths:
       - "tui/**"
       - "src-tauri/src/**"
+      - "src-tauri/ruma-html/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
       - ".github/workflows/tui.yml"
@@ -30,6 +31,7 @@ on:
     paths:
       - "tui/**"
       - "src-tauri/src/**"
+      - "src-tauri/ruma-html/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
       - ".github/workflows/tui.yml"

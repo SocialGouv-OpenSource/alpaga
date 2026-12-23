@@ -1504,7 +1504,8 @@ async function bind() {
     pins: (update: PinsUpdate) =>
       setState((s) => ({ pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin } } })),
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
-    verification: (update) => setState({ verification: update }),
+    // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
+    verification: (update) => state.verification && setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
@@ -1841,7 +1842,9 @@ export function skipRecovery() {
   void backend.skipRecovery().catch(() => {});
 }
 
-const verificationFailed = (e: unknown) => setState({ verification: { stage: "cancelled", reason: errorText(e) } });
+/** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
+const verificationFailed = (e: unknown) =>
+  state.verification && setState({ verification: { stage: "cancelled", reason: errorText(e) } });
 
 /** Demande à un autre appareil (Tchap sur le téléphone…) de vérifier cette session. */
 export function startVerification() {
@@ -3445,7 +3448,8 @@ export async function answerTeamInvite(id: string, accept: boolean): Promise<str
 export async function declineInvite(roomId: string) {
   try {
     await backend.leave(roomId);
-    setState({ channelId: null });
+    // La liste a pu arriver avant la réponse, et un autre canal s’ouvrir : il reste ouvert.
+    if (state.channelId === roomId) setState({ channelId: null });
   } catch (e) {
     notify(errorText(e));
   }
