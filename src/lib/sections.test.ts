@@ -1,7 +1,7 @@
 // « Regrouper les non-lus en tête » (#649) : la section « Non lus » de la barre latérale.
 
 import { describe, expect, it } from "vitest";
-import { buildSections, dropPlacement, withDropZones } from "../components/Navigation";
+import { buildSections, dropPlacement, withDropZones, withTeamInvites } from "../components/Navigation";
 import type { HeldPlace } from "./store";
 import type { Channel } from "./types";
 
@@ -170,5 +170,15 @@ describe("zones de dépôt pendant un glisser (#870)", () => {
     // Favori non lu, rangé dans « Non lus » : Favoris est vide, mais il y est déjà.
     const f = channel("f", { favourite: true, unread: true });
     expect(ids([f], f, { held: {} })).toEqual(["unread", "channels", "dms", "+low"]);
+  });
+});
+
+describe("invitations à une équipe (#1080)", () => {
+  it("ouvrent la section « Invitations » en tête, sans doubler celle des canaux", () => {
+    const ids = (channels: Channel[], teams: number) =>
+      withTeamInvites(buildSections(channels, TEAM, [], ORDER, [], null), teams).map((s) => s.id);
+    expect(ids([channel("a")], 1)).toEqual(["invites", "channels", "dms"]);
+    expect(ids([channel("a"), channel("i", { invited: true })], 1)).toEqual(["invites", "channels", "dms"]);
+    expect(ids([channel("a")], 0)).toEqual(["channels", "dms"]);
   });
 });

@@ -29,6 +29,7 @@ import type {
   SessionState,
   SharedLocation,
   Team,
+  TeamInvite,
   ThreadInfo,
   UpdateProgress,
 } from "./types";
@@ -292,6 +293,22 @@ function browseOnlyChannels(): Channel[] {
  * propose « Rejoindre » ou « Refuser » (#988).
  */
 const INVITATIONS = typeof location !== "undefined" && new URLSearchParams(location.search).has("invitations");
+
+/**
+ * `?invitation-equipe` dans l'adresse (essais, maquettes) : une invitation à une équipe attend
+ * une réponse (#1080). Avec `?refus-invitation-equipe`, Tchap refuse la première réponse.
+ */
+const TEAM_INVITATION =
+  typeof location !== "undefined" && /[?&](refus-)?invitation-equipe\b/.test(location.search);
+const TEAM_INVITATION_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-invitation-equipe");
+const INVITED_TEAM: TeamInvite = {
+  id: "equipe-invitee",
+  name: "Transformation numérique",
+  avatar: null,
+  topic: "Les projets communs des directions",
+  inviter: "Thomas Girard",
+};
 
 function invitedChannels(): Channel[] {
   return [
@@ -739,7 +756,8 @@ export function createDemoBackend(): Backend {
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
   const snapshot = () => ({
-    teams: TEAMS.map((t) => ({ ...t })),
+    teams: [...TEAMS, ...joinedTeams].map((t) => ({ ...t })),
+    teamInvites: teamInvites.map((t) => ({ ...t })),
     channels: channels.map((c) => ({
       ...c,
       section: sections.some((x) => x.id === c.section) ? c.section : null,
@@ -777,6 +795,22 @@ export function createDemoBackend(): Backend {
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
 
+  const teamInvites = TEAM_INVITATION ? [INVITED_TEAM] : [];
+  let teamAnswerRefused = false;
+  /** Répond à l'invitation à une équipe, si `id` en est une. */
+  const answerTeam = (id: string, accept: boolean) => {
+    const index = teamInvites.findIndex((t) => t.id === id);
+    if (index < 0) return false;
+    if (TEAM_INVITATION_REFUSED && !teamAnswerRefused) {
+      teamAnswerRefused = true;
+      throw new Error("Tchap ne répond pas.");
+    }
+    const [invite] = teamInvites.splice(index, 1);
+    if (accept) joinedTeams.push({ id: invite.id, name: invite.name, avatar: null, memberCount: 12, canAddChannels: false });
+    later(emitRooms);
+    return true;
+  };
+  const joinedTeams: Team[] = [];
   // `?refus-signalement` : seul le premier signalement est refusé.
   let reportRefused = false;
   // Historique des modifications (#965) : les versions de chaque message modifié, la plus
@@ -1319,6 +1353,7 @@ export function createDemoBackend(): Backend {
           via: [],
         })),
     join: async (roomId) => {
+      if (answerTeam(roomId, true)) return;
       // Une invitation acceptée : le canal est rejoint, à sa place dans la liste.
       const invitation = channels.find((c) => c.id === roomId && c.invited);
       if (invitation) {
@@ -1349,6 +1384,7 @@ export function createDemoBackend(): Backend {
       return [...ignoredUsers].sort();
     },
     leave: async (roomId) => {
+      if (answerTeam(roomId, false)) return;
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {
         browseOnly.push(channels[index]);

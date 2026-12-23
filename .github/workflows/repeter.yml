@@ -140,7 +140,7 @@ jobs:
         run: |
           npm ci
           if [ "$RUNNER_OS" = Linux ]; then
-            npx playwright install --with-deps --only-shell "$NAVIGATEUR"
+            outils/navigateur-playwright.sh "$NAVIGATEUR"
           else
             npx playwright install --only-shell "$NAVIGATEUR"
           fi
@@ -155,7 +155,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/resultats.json
         run: |
           set +e
-          npx playwright test "$ESSAI" --project="*-$NAVIGATEUR" --repeat-each="$FOIS" --retries=0 --reporter=line,json
+          # Sans la durée limite de la CI (playwright.config.ts) : beaucoup de passages la dépassent.
+          npx playwright test "$ESSAI" --project="*-$NAVIGATEUR" --repeat-each="$FOIS" --retries=0 --global-timeout=0 --reporter=line,json
           code=$?
           set -e
           resume=$(node -e '

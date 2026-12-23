@@ -49,6 +49,7 @@ use matrix_sdk::{
             receipt::{ReceiptThread, ReceiptType},
             room::{encryption::RoomEncryptionEventContent, message::RoomMessageEventContent},
         },
+        serde::Raw,
     },
 };
 use serde_json::{Value, json};
@@ -165,6 +166,67 @@ async fn accuse(salon: &Room, alice: &matrix_sdk::ruma::UserId) -> Option<OwnedE
         }
     }
     None
+}
+
+/// Une équipe (espace) créée par bob, où il invite alice.
+async fn equipe_de_bob(bob: &Client, alice: &matrix_sdk::ruma::UserId) -> Room {
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Équipe {}", random_hex(4).unwrap()));
+    demande.invite = vec![alice.to_owned()];
+    demande.creation_content = Some(Raw::new(&json!({ "type": "m.space" })).unwrap().cast_unchecked());
+    bob.create_room(demande).await.expect("équipe créée par bob")
+}
+
+/// Une invitation à une équipe (#1080) arrive par la vraie synchronisation,
+/// avec le nom de l'équipe et de la personne qui invite. Acceptée, l'équipe
+/// apparaît avec ses canaux à rejoindre ; refusée, l'invitation disparaît.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_invitation_a_une_equipe_acceptee_puis_refusee() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let alice = bench.service.client().await.unwrap().user_id().unwrap().to_owned();
+    let bob = bob(&serveur).await;
+    let invitation = |salons: &Value, id: &str| -> Option<Value> {
+        salons["teamInvites"].as_array()?.iter().find(|invite| invite["id"] == id).cloned()
+    };
+    let equipe = |salons: &Value, id: &str| {
+        salons["teams"].as_array().is_some_and(|equipes| equipes.iter().any(|equipe| equipe["id"] == id))
+    };
+
+    // Une équipe avec un canal ouvert à ses membres : le serveur ne montre pas
+    // un canal privé à qui n'y est pas invité.
+    let acceptee = equipe_de_bob(&bob, &alice).await;
+    let id = acceptee.room_id().to_string();
+    let mut demande = NewRoom::new();
+    demande.name = Some("Canal de l'équipe".to_owned());
+    let ouvert = json!({
+        "type": "m.room.join_rules",
+        "state_key": "",
+        "content": { "join_rule": "restricted", "allow": [{ "type": "m.room_membership", "room_id": id }] },
+    });
+    demande.initial_state = vec![Raw::new(&ouvert).unwrap().cast_unchecked()];
+    let canal = bob.create_room(demande).await.expect("canal créé par bob");
+    acceptee
+        .send_state_event_raw("m.space.child", canal.room_id().as_str(), json!({ "via": ["localhost"] }))
+        .await
+        .expect("canal rangé dans l'équipe");
+    let salons = salons_quand(&bench, "invitation à l'équipe", |salons| invitation(salons, &id).is_some()).await;
+    let recue = invitation(&salons, &id).unwrap();
+    assert!(recue["name"].as_str().is_some_and(|nom| nom.starts_with("Équipe ")), "{recue}");
+    assert!(recue["inviter"].as_str().is_some_and(|nom| !nom.is_empty()), "{recue}");
+    assert!(channel(&salons, &id).is_none(), "l'équipe est aussi dans les canaux");
+
+    bench.service.join(id.clone(), vec![]).await.expect("invitation acceptée");
+    salons_quand(&bench, "équipe rejointe", |salons| equipe(salons, &id) && invitation(salons, &id).is_none()).await;
+    let canaux = bench.service.browse(id).await.expect("canaux de l'équipe");
+    assert!(canaux.iter().any(|c| c.id == canal.room_id().as_str()), "canal de l'équipe absent de « Parcourir »");
+
+    let refusee = equipe_de_bob(&bob, &alice).await.room_id().to_string();
+    salons_quand(&bench, "seconde invitation", |salons| invitation(salons, &refusee).is_some()).await;
+    bench.service.leave(refusee.clone()).await.expect("invitation refusée");
+    let salons = salons_quand(&bench, "invitation retirée", |salons| invitation(salons, &refusee).is_none()).await;
+    assert!(!equipe(&salons, &refusee));
 }
 
 /// La chaîne entière : bob écrit dans un salon où il a invité alice ; le

@@ -73,7 +73,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          # Pas sur un tag, ici et plus bas : un tag n'est relu par personne d'autre, et son
+          # package-lock.json (numéro de version) ne retrouve jamais le cache de main.
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -237,7 +239,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
@@ -303,7 +305,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -481,7 +483,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -622,7 +624,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -770,7 +772,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -960,15 +962,26 @@ jobs:
       candidate: ${{ github.ref_name }}
       artefact-linux: alpaga-linux
 
-  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis, et leurs essais de démarrage
-  # (#816, #817) et de mise à jour (#909) : version en brouillon de ce
+  # Le moteur contre un vrai Synapse (#1088) : chiffrement dans les deux sens, reprise après une
+  # coupure, et cette version qui rouvre le profil laissé par la précédente (#910). Il tourne
+  # pendant les builds, sans les attendre. Un échec empêche aussi la publication.
+  # L'image de Synapse vient de Docker Hub : s'il est en panne, attendre, puis « Re-run failed jobs ».
+  bout-en-bout:
+    name: Bout en bout
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication' }}
+    permissions:
+      contents: read # la copie du dépôt
+    uses: ./.github/workflows/bout-en-bout.yml
+
+  # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis, leurs essais de démarrage
+  # (#816, #817) et de mise à jour (#909), et le bout en bout (#1088) : version en brouillon de ce
   # dépôt, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job
   # échoue, « Re-run failed jobs » ne relance que lui.
   # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
   # réussi : signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
   publication:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' && needs.mise-a-jour-windows.result == 'success' && needs.mise-a-jour-mac.result == 'success' && needs.mise-a-jour-linux.result == 'success' }}
-    needs: [windows, macos, linux, android, essai-mac, essai-windows, mise-a-jour-windows, mise-a-jour-mac, mise-a-jour-linux]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' && needs.mise-a-jour-windows.result == 'success' && needs.mise-a-jour-mac.result == 'success' && needs.mise-a-jour-linux.result == 'success' && needs.bout-en-bout.result == 'success' }}
+    needs: [windows, macos, linux, android, essai-mac, essai-windows, mise-a-jour-windows, mise-a-jour-mac, mise-a-jour-linux, bout-en-bout]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -1040,7 +1053,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          outils/apt-installer.sh minisign
           precedente=$(gh release view -R "$DEPOT" --json tagName -q .tagName)
           echo "Clé publique de $precedente"
           gh api -H "Accept: application/vnd.github.raw+json" \

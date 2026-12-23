@@ -65,6 +65,12 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
+# Les limites de temps (`timeout-minutes`) des jobs que la file attend sont proches de leur pire
+# durée normale : une machine figée retient toute la file jusque-là (le 23/12, un clippy de 3 min,
+# limité à 45). Pire durée sur 550 lancements, jusqu'au 23/12 : Mac 9 min (sans cache de Rust),
+# Windows 12, moteur 24, navigateurs 24 à 26, Android 8 (jamais de cache). Windows et le moteur
+# n'ont pas été vus sans cache depuis le 14/12 : leur limite garde de la marge.
+
 # Aucun droit par défaut : chaque job demande les siens.
 permissions: {}
 
@@ -130,8 +136,8 @@ jobs:
           }
           {
             echo "version=$version"
-            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/bibliotheques-tauri\.sh$')"
-            echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
+            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer)\.sh$')"
+            echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
             echo "android=$(touche '^src-tauri/gen/android/|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
@@ -318,7 +324,7 @@ jobs:
     runs-on: [self-hosted, alpaga-mac]
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -364,7 +370,7 @@ jobs:
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -384,7 +390,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -433,7 +439,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -479,13 +485,15 @@ jobs:
         continue-on-error: true
         run: outils/synapse-essai.sh demarrer "$RUNNER_TEMP/essai.env"
 
+      # Les essais `reel_*`, et non tout le module `reel_tests` : ceux du profil de la version
+      # précédente (#910) ont besoin des deux moteurs, et ne tournent que dans bout-en-bout.yml.
       - name: Moteur contre un vrai Synapse
         id: reel
         if: steps.synapse.outcome == 'success'
         continue-on-error: true
         run: |
           source "$RUNNER_TEMP/essai.env"
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_ --test-threads=1
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_tests::reel_ --test-threads=1
 
       - name: Signaler un échec contre Synapse
         if: >-
@@ -521,7 +529,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 30
+    # Playwright s'arrête seul à 25 min, avec un journal (#1100) ; l'installation passe devant.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -536,10 +545,11 @@ jobs:
 
       - run: npm ci
 
-      # Le navigateur, avec ses bibliothèques système. Les mêmes options que dans
-      # outils/verifier.sh, qui vérifie sa présence.
+      # Le navigateur, avec ses bibliothèques système : sous un délai, avec des reprises, pour ne
+      # pas retenir la file quand un miroir traîne (jusqu'à 23 min, le 23/12). outils/verifier.sh
+      # vérifie sa présence.
       - name: Navigateur de Playwright
-        run: npx playwright install --with-deps --only-shell ${{ matrix.navigateur }}
+        run: outils/navigateur-playwright.sh ${{ matrix.navigateur }}
 
       - name: Interface et navigateur
         run: outils/verifier.sh ${{ matrix.parties }}
@@ -577,7 +587,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 20
     env:
       NDK_VERSION: 29.0.14206865
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
