@@ -273,6 +273,147 @@ mod native {
     pub fn destroy_all() {
         VIEWS.with(|views| views.borrow_mut().clear());
     }
+
+    #[cfg(feature = "essai-onglets")]
+    pub use essai::{capture, engines, seen};
+
+    /// Version d'essai : ce que le parcours automatique demande à la vue.
+    #[cfg(feature = "essai-onglets")]
+    mod essai {
+        use std::{cell::Cell, path::PathBuf};
+
+        use block2::RcBlock;
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        use objc2_foundation::{NSData, NSDictionary, NSPoint, NSRect, NSString};
+        use tauri::{AppHandle, Manager};
+        use wry::WebViewExtMacOS;
+
+        use super::with;
+        use crate::coque::SHELL;
+
+        /// La vue est-elle montrée, au-dessus du chat, et remplit-elle la fenêtre sous la
+        /// barre ? Sinon, pourquoi. On demande à la fenêtre ce qu'un clic toucherait, en
+        /// cinq points.
+        pub fn seen(key: &str) -> Result<(), String> {
+            let top = SHELL.0.lock().unwrap().top;
+            with(key, |view| {
+                let native = view.webview();
+                // SAFETY : des lectures d'AppKit, sur le fil principal, d'objets tenus ici.
+                unsafe {
+                    let nil: *const AnyObject = std::ptr::null();
+                    let window: Option<Retained<AnyObject>> = msg_send![&*native, window];
+                    let content: Option<Retained<AnyObject>> = window.and_then(|window| msg_send![&*window, contentView]);
+                    let Some(content) = content else { return Err("vue hors de la fenêtre".into()) };
+                    let root: Option<Retained<AnyObject>> = msg_send![&*content, superview];
+                    let Some(root) = root else { return Err("fenêtre sans cadre".into()) };
+                    let hidden: bool = msg_send![&*native, isHiddenOrHasHiddenAncestor];
+                    let (own, all): (NSRect, NSRect) = (msg_send![&*native, bounds], msg_send![&*content, bounds]);
+                    // Dans la fenêtre : l'origine est en bas à gauche.
+                    let own: NSRect = msg_send![&*native, convertRect: own, toView: nil];
+                    let all: NSRect = msg_send![&*content, convertRect: all, toView: nil];
+                    let (left, bottom) = (own.origin.x + 20., own.origin.y + 20.);
+                    let (right, high) = (left + own.size.width - 40., bottom + own.size.height - 40.);
+                    let points = [
+                        ((left + right) / 2., (bottom + high) / 2.),
+                        (left, bottom),
+                        (right, bottom),
+                        (left, high),
+                        (right, high),
+                    ];
+                    let mut covered = Vec::new();
+                    for (x, y) in points {
+                        let hit: Option<Retained<AnyObject>> = msg_send![&*root, hitTest: NSPoint::new(x, y)];
+                        let ours = match hit {
+                            Some(hit) => msg_send![&*hit, isDescendantOf: &*native],
+                            None => false,
+                        };
+                        if !ours {
+                            covered.push((x, y));
+                        }
+                    }
+                    let near = |a: f64, b: f64| (a - b).abs() <= 1.;
+                    let fits = near(own.origin.x, all.origin.x)
+                        && near(own.origin.y, all.origin.y)
+                        && near(own.size.width, all.size.width)
+                        && near(own.size.height, all.size.height - top);
+                    if !hidden && fits && covered.is_empty() {
+                        return Ok(());
+                    }
+                    Err(format!(
+                        "vue {own:?}, fenêtre {all:?}, barre de {top} points, cachée {hidden}, points couverts {covered:?}"
+                    ))
+                }
+            })
+            .unwrap_or_else(|| Err("aucune vue".into()))
+        }
+
+        /// L'image d'une page, rendue par WebKit lui-même : ni le bureau, ni une autre
+        /// fenêtre. `key` : l'onglet, ou rien pour la page du chat. Sur le fil principal ;
+        /// `done` dit si le fichier est écrit.
+        pub fn capture(app: &AppHandle, key: Option<&str>, file: PathBuf, done: impl FnOnce(bool) + Send + 'static) {
+            let Some(key) = key else {
+                if let Some(window) = app.get_webview_window("main") {
+                    // SAFETY : `inner` est la WKWebView du chat, vivante pendant l'appel.
+                    let _ = window.with_webview(move |view| unsafe { draw(&*view.inner().cast(), file, done) });
+                }
+                return;
+            };
+            // SAFETY : sur le fil principal, la vue de l'onglet est tenue par la table.
+            with(key, |view| unsafe { draw(&*Retained::as_ptr(&view.webview()).cast(), file, done) });
+        }
+
+        /// SAFETY : `web` est une WKWebView, sur le fil principal.
+        unsafe fn draw(web: &AnyObject, file: PathBuf, done: impl FnOnce(bool) + 'static) {
+            let done = Cell::new(Some(done));
+            let told = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
+                // SAFETY : l'image est à nous le temps du bloc, ou nulle.
+                let good = unsafe { image.as_ref() }.is_some_and(|image| unsafe { write(image, &file) });
+                if let Some(done) = done.take() {
+                    done(good);
+                }
+            });
+            let whole: *const AnyObject = std::ptr::null();
+            // SAFETY : une méthode publique de WKWebView ; sans réglage, toute la page visible.
+            unsafe {
+                let _: () = msg_send![web, takeSnapshotWithConfiguration: whole, completionHandler: &*told];
+            }
+        }
+
+        /// SAFETY : `image` est une NSImage.
+        unsafe fn write(image: &AnyObject, file: &std::path::Path) -> bool {
+            /// `NSBitmapImageFileTypePNG`.
+            const PNG: usize = 4;
+            // SAFETY : des méthodes publiques d'AppKit, avec les types qu'elles attendent.
+            unsafe {
+                let tiff: Option<Retained<NSData>> = msg_send![image, TIFFRepresentation];
+                let Some(tiff) = tiff else { return false };
+                let points: Option<Retained<AnyObject>> = msg_send![class!(NSBitmapImageRep), imageRepWithData: &*tiff];
+                let Some(points) = points else { return false };
+                let none: Retained<NSDictionary> = NSDictionary::new();
+                let png: Option<Retained<NSData>> =
+                    msg_send![&*points, representationUsingType: PNG, properties: &*none];
+                let path = NSString::from_str(&file.to_string_lossy());
+                png.is_some_and(|png| msg_send![&*png, writeToFile: &*path, atomically: true])
+            }
+        }
+
+        /// Les processus qui font tourner la page de l'onglet, puis ceux du chat. WebKit en
+        /// donne un par vue, par une propriété privée : jamais une recherche par nom.
+        pub fn engines(app: &AppHandle, key: &str, done: impl FnOnce(Vec<u32>, Vec<u32>) + Send + 'static) {
+            /// SAFETY : `web` est une WKWebView, sur le fil principal.
+            unsafe fn engine(web: &AnyObject) -> Vec<u32> {
+                // SAFETY : `_webProcessIdentifier` rend un `pid_t`, 0 sans processus.
+                let process: i32 = unsafe { msg_send![web, _webProcessIdentifier] };
+                u32::try_from(process).ok().filter(|process| *process > 0).into_iter().collect()
+            }
+            // SAFETY : sur le fil principal, les deux vues vivent pendant l'appel.
+            let ours = with(key, |view| unsafe { engine(&*Retained::as_ptr(&view.webview()).cast()) });
+            if let Some(window) = app.get_webview_window("main") {
+                let ours = ours.unwrap_or_default();
+                let _ = window.with_webview(move |view| done(ours, unsafe { engine(&*view.inner().cast()) }));
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -310,13 +451,15 @@ mod native {
 
 pub use native::{build, destroy, destroy_all, eval, focus, had_focus, mute, place, set_accessible};
 
-#[cfg(all(windows, feature = "essai-onglets"))]
-pub use native::{capture, seen};
-#[cfg(all(not(windows), feature = "essai-onglets"))]
+#[cfg(all(any(target_os = "macos", windows), feature = "essai-onglets"))]
+pub use native::{capture, engines, seen};
+#[cfg(all(not(any(target_os = "macos", windows)), feature = "essai-onglets"))]
+pub fn engines(_app: &tauri::AppHandle, _key: &str, _done: impl FnOnce(Vec<u32>, Vec<u32>) + Send + 'static) {}
+#[cfg(all(not(any(target_os = "macos", windows)), feature = "essai-onglets"))]
 pub fn seen(_key: &str) -> Result<(), String> {
     Ok(())
 }
-#[cfg(all(not(windows), feature = "essai-onglets"))]
+#[cfg(all(not(any(target_os = "macos", windows)), feature = "essai-onglets"))]
 pub fn capture(
     _app: &tauri::AppHandle,
     _key: Option<&str>,

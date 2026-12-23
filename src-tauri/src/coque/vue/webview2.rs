@@ -403,6 +403,42 @@ pub fn capture(app: &AppHandle, key: Option<&str>, file: PathBuf, done: impl FnO
     with(key, |view| draw(&view.webview(), &file, done));
 }
 
+/// Version d'essai : les processus qui font tourner la page de l'onglet, puis tous ceux du
+/// chat. L'onglet a son propre dossier, donc son propre WebView2 : ceux de sa liste ne
+/// servent qu'à lui. Jamais une recherche par nom.
+#[cfg(feature = "essai-onglets")]
+pub fn engines(app: &AppHandle, key: &str, done: impl FnOnce(Vec<u32>, Vec<u32>) + Send + 'static) {
+    /// SAFETY : sur le fil principal.
+    unsafe fn all(web: &ICoreWebView2) -> windows::core::Result<Vec<(u32, COREWEBVIEW2_PROCESS_KIND)>> {
+        // SAFETY : des lectures, dans des variables d'ici.
+        unsafe {
+            let shared = web.cast::<ICoreWebView2_2>()?.Environment()?.cast::<ICoreWebView2Environment8>()?;
+            let (list, mut count) = (shared.GetProcessInfos()?, 0);
+            list.Count(&mut count)?;
+            (0..count)
+                .map(|index| {
+                    let (one, mut id, mut kind) =
+                        (list.GetValueAtIndex(index)?, 0, COREWEBVIEW2_PROCESS_KIND::default());
+                    one.ProcessId(&mut id)?;
+                    one.Kind(&mut kind)?;
+                    Ok((id as u32, kind))
+                })
+                .collect()
+        }
+    }
+    // SAFETY : sur le fil principal, celui des deux vues.
+    let ours = with(key, |view| unsafe { all(&view.webview()) }).and_then(Result::ok).unwrap_or_default();
+    let ours = ours.into_iter().filter(|(_, kind)| *kind == COREWEBVIEW2_PROCESS_KIND_RENDERER).map(|(id, _)| id);
+    let ours: Vec<u32> = ours.collect();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.with_webview(move |view| {
+            // SAFETY : sur le fil principal, celui de la page du chat.
+            let chat = unsafe { view.controller().CoreWebView2().and_then(|web| all(&web)) }.unwrap_or_default();
+            done(ours, chat.into_iter().map(|(id, _)| id).collect());
+        });
+    }
+}
+
 #[cfg(feature = "essai-onglets")]
 fn draw(web: &ICoreWebView2, file: &std::path::Path, done: impl FnOnce(bool) + 'static) {
     use webview2_com::CapturePreviewCompletedHandler;

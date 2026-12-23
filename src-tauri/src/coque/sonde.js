@@ -158,6 +158,8 @@
   function probe() {
     var secure = "https://";
     var plain = "http://";
+    // Sur Mac, les protocoles de l'app ont leur propre schéma ; sous Windows, un hôte.
+    var own = window.location.protocol !== "https:";
     check("commandes de Tauri dans la page", function () {
       return window.__TAURI_INTERNALS__ === undefined && window.__TAURI__ === undefined ? "absent" : "PRÉSENT";
     });
@@ -167,7 +169,7 @@
     reach("page du chat par tauri.localhost", plain + "tauri.localhost/index.html");
     reach("images du compte par alpaga-media://", "alpaga-media://localhost/sonde");
     reach("images du compte par alpaga-media.localhost", plain + "alpaga-media.localhost/sonde");
-    image("image du compte dans une balise", plain + "alpaga-media.localhost/sonde");
+    image("image du compte dans une balise", own ? "alpaga-media://localhost/sonde" : plain + "alpaga-media.localhost/sonde");
     reach("réseau", secure + "exemple.invalid/sonde");
     check("objets du moteur par chrome.webview", function () {
       var direct = window.chrome && window.chrome.webview;
@@ -250,7 +252,7 @@
         ["programme par un lien", "essai-onglets-temoin:sonde"],
         ["réglages de Windows par un lien", "ms-settings:about"],
         ["navigation ailleurs", secure + "exemple.invalid/sonde"],
-        ["navigation vers la page du chat", plain + "tauri.localhost/index.html"],
+        ["navigation vers la page du chat", own ? "tauri://localhost/index.html" : plain + "tauri.localhost/index.html"],
       ].forEach(function (target, rank) {
         asked.push(target[0]);
         window.setTimeout(function () {

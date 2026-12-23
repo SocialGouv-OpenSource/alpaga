@@ -268,6 +268,36 @@ mod stub {
     }
 }
 
+/// Ce processus fait-il tourner une page web ? Dernière garde avant de l'arrêter.
+pub fn is_engine(id: u32) -> bool {
+    if cfg!(windows) {
+        // WebView2 vient de le dire lui-même, avec le numéro (`COREWEBVIEW2_PROCESS_KIND_RENDERER`).
+        return true;
+    }
+    let told = std::process::Command::new("/bin/ps").args(["-o", "comm=", "-p", &id.to_string()]).output();
+    told.is_ok_and(|told| String::from_utf8_lossy(&told.stdout).trim_end().ends_with("/com.apple.WebKit.WebContent"))
+}
+
+/// Arrête ce processus, par son numéro et lui seul, sans rien lui demander.
+pub fn stop(id: u32) -> bool {
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        /// Sans fenêtre de console : elle prendrait le premier plan.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = std::process::Command::new("taskkill");
+        command.args(["/F", "/PID", &id.to_string()]).creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = std::process::Command::new("/bin/kill");
+        command.args(["-9", &id.to_string()]);
+        command
+    };
+    command.output().is_ok_and(|done| done.status.success())
+}
+
 /// Les touches du parcours, par leur code virtuel.
 pub mod touche {
     use super::Key;

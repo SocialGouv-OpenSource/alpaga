@@ -21,12 +21,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::{SHELL, poste, vue};
 
 const KEY: &str = "parc";
 const DOWNLOAD: &str = "sonde-onglets.txt";
+/// Sur Mac, ni touches, ni doigt, ni second écran : le parcours les note « NON JOUÉ ».
+const MAC: bool = cfg!(target_os = "macos");
 
 /// La dernière réponse de la page de l'onglet à une question d'ici.
 static ANSWER: Mutex<Option<String>> = Mutex::new(None);
@@ -175,6 +177,11 @@ const BOX: &str = "[...document.querySelectorAll('label.choice')].find((l) => l.
 const OPEN: &str = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Ouvrir Le PARC')";
 const DEMO: &str = "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Mode démo')";
 const TAB_FOCUS: &str = "document.hasFocus()";
+/// L'onglet, sa croix et son épingle dans la barre, et ce que montre un onglet vide.
+const TAB: &str = "document.querySelector('#coque-onglet-parc')";
+const CROSS: &str = "document.querySelector('.coque button[aria-label^=\"Fermer l’onglet Le PARC\"]')";
+const PIN: &str = "document.querySelector('.coque button[aria-label=\"Épingler l’onglet Le PARC\"]')";
+const EMPTY: &str = "document.querySelector('.coque-vide-actions button')";
 
 impl Course {
     fn new(app: &AppHandle) -> Self {
@@ -261,6 +268,11 @@ impl Course {
     }
 
     fn settings(&self) -> bool {
+        if MAC {
+            // Le choix « Réglages… » du menu : sur Mac, ⌘, passe par lui, pas par la page.
+            let _ = self.app.emit("menu", "settings");
+            return self.page_is(10, &format!("!!({BOX})"));
+        }
         let ask = "(document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true })), true)";
         page(&self.app, ask);
         self.page_is(10, &format!("!!({BOX})"))
@@ -327,15 +339,20 @@ impl Course {
         if !self.open_tab("l'onglet s'ouvre, sans session Tchap") {
             return;
         }
-        self.note("la page est à son adresse", self.tab_is(5, "location.origin === 'https://alpaga-parc.localhost'"));
+        let origin = format!("location.origin === '{}'", crate::parc::PARC.origin());
+        self.note("la page est à son adresse", self.tab_is(5, &origin));
         self.note("les tuiles s'affichent", self.tab_is(10, "document.querySelectorAll('button').length > 5"));
         self.picture("parc");
         // La même fenêtre, dessous : la barre d'onglets est dans la page du chat.
         self.draw("parc-barre", false);
-        // La fenêtre a sa barre de titre : pas de place gardée pour les boutons du Mac.
+        // Sur Mac, les boutons de la fenêtre sont sur la barre. Sous Windows, elle a sa barre de titre.
         let start = "document.querySelector('.coque [role=\"tab\"]').getBoundingClientRect().left";
-        let edge = self.page_is(5, &format!("{start} < 24"));
-        self.note("la barre d'onglets part du bord gauche", edge);
+        let (wanted, what) = match MAC {
+            true => (format!("{start} >= 84"), "la barre d'onglets laisse leur place aux boutons de la fenêtre"),
+            false => (format!("{start} < 24"), "la barre d'onglets part du bord gauche"),
+        };
+        let edge = self.page_is(5, &wanted);
+        self.note(what, edge);
         tracing::info!("auto | mesure | premier onglet à {} px du bord", page(&self.app, start));
         let told = until(60, || TOTALS.load(Ordering::Relaxed) > 0);
         self.note(
@@ -369,33 +386,147 @@ impl Course {
         let _ = window.unmaximize();
         pause(800);
 
-        self.names(&window);
-        self.fingers(&window);
-        self.reload();
-        self.second_screen(&window);
-        self.keys(&window);
-        self.finger(
-            "au doigt, après les touches : un appui ouvre la fiche",
-            "document.querySelectorAll('.tuile')[0]",
-            (0., 0.),
-            |c| c.tab_is(5, "!!document.querySelector('#panneau.fiche')"),
-        );
+        if MAC {
+            for what in ["noms longs", "le doigt", "rechargement qui coupe le micro", "second écran", "les touches"] {
+                self.skip(&format!("{what} : pas porté sur Mac"));
+            }
+        } else {
+            self.names(&window);
+            self.fingers(&window);
+            self.reload();
+            self.second_screen(&window);
+            self.keys(&window);
+            self.finger(
+                "au doigt, après les touches : un appui ouvre la fiche",
+                "document.querySelectorAll('.tuile')[0]",
+                (0., 0.),
+                |c| c.tab_is(5, "!!document.querySelector('#panneau.fiche')"),
+            );
+        }
 
         self.policy();
-        // La page se ferme d'elle-même : l'onglet s'en remet, et se rouvre.
+        self.cross();
+        self.close_itself();
+        self.engine(false);
+        self.engine(true);
+        self.picture("fin");
+    }
+
+    /// Rouvert, l'onglet le reste : plus que le délai d'une fermeture, et qu'un signal de la
+    /// vue arrivé en retard.
+    fn stays(&mut self, what: &str) {
+        let left = until(5, || !SHELL.is_loaded(KEY));
+        self.note(&format!("{what}, il reste ouvert"), !left && front());
+    }
+
+    /// Fermé par sa croix, puis rouvert.
+    fn cross(&mut self) {
+        let closed = self.click(5, CROSS) && until(10, || !SHELL.is_loaded(KEY)) && self.page_is(5, &format!("!{TAB}"));
+        if self.note("la croix ferme l'onglet, et la barre ne le montre plus", closed) {
+            self.open_tab("l'onglet se rouvre après la croix");
+            self.stays("rouvert après la croix");
+        }
+    }
+
+    /// `window.close()` : sous Windows, l'onglet se ferme. Sur Mac, wry n'en rend pas compte :
+    /// ce qu'il advient de l'onglet est un fait à connaître, pas une faute.
+    fn close_itself(&mut self) {
+        if MAC {
+            let _ = self.app.run_on_main_thread(|| vue::eval(KEY, "window.close()"));
+            let closed = until(5, || !SHELL.is_loaded(KEY));
+            let answers = !closed && self.tab_is(5, "document.querySelectorAll('.tuile').length > 5");
+            tracing::info!(
+                "auto | fait | window.close() sur Mac : onglet {}, page {}",
+                if closed { "fermé" } else { "resté ouvert" },
+                if answers { "qui répond encore" } else { "muette" }
+            );
+            self.picture("apres-close");
+            // La suite part d'une page neuve.
+            if !closed {
+                let shut = self.click(5, CROSS) && until(10, || !SHELL.is_loaded(KEY));
+                self.note("après window.close(), la croix ferme l'onglet", shut);
+            }
+            self.open_tab("l'onglet se rouvre après window.close()");
+            return;
+        }
         let _ = self.app.run_on_main_thread(|| vue::eval(KEY, "window.close()"));
         let closed = self.note("window.close() : l'onglet se ferme proprement", until(10, || !SHELL.is_loaded(KEY)));
         // Resté ouvert, il ne prouverait rien en « se rouvrant ».
         let again = "l'onglet se rouvre après window.close()";
         if closed {
             self.open_tab(again);
-            // Plus que le délai d'une fermeture, et qu'un signal de la vue arrivé en retard.
-            let left = until(5, || !SHELL.is_loaded(KEY));
-            self.note("rouvert après window.close(), il reste ouvert", !left && front());
+            self.stays("rouvert après window.close()");
         } else {
             self.note(again, false);
         }
-        self.picture("fin");
+    }
+
+    /// Le moteur de la page s'arrête d'un coup, comme après une panne. L'onglet se ferme,
+    /// ou se vide s'il est épinglé ; le chat n'en sait rien ; l'onglet se rouvre.
+    fn engine(&mut self, pinned: bool) {
+        let what = if pinned { "arrêt du moteur, épinglé" } else { "arrêt du moteur" };
+        if pinned {
+            let done = self.click(5, PIN) && self.page_is(5, &format!("{PIN}.getAttribute('aria-pressed') === 'true'"));
+            self.note(&format!("{what} : l'onglet s'épingle"), done);
+        }
+        let born = page(&self.app, "performance.timeOrigin");
+        let stopped = self.stop();
+        if let Err(why) = &stopped {
+            tracing::info!("auto | mesure | {why}");
+        }
+        if !self.note(&format!("{what} : le moteur de l'onglet, et lui seul, est arrêté"), stopped.is_ok()) {
+            return;
+        }
+        let ended = until(10, || !SHELL.is_loaded(KEY));
+        let shown = match pinned {
+            true => format!("!!{TAB} && !!{EMPTY}"),
+            false => format!("!{TAB}"),
+        };
+        let shown = self.page_is(5, &shown);
+        self.note(&format!("{what} : l'onglet {}", if pinned { "reste, vide" } else { "se ferme" }), ended && shown);
+        let alive = !born.is_empty() && page(&self.app, "performance.timeOrigin") == born;
+        self.note(&format!("{what} : la page du chat est la même"), alive);
+        self.picture(if pinned { "moteur-arrete-epingle" } else { "moteur-arrete" });
+        let again = format!("{what} : l'onglet se rouvre");
+        if !ended {
+            self.note(&again, false);
+        } else if pinned {
+            let there = self.click(5, EMPTY)
+                && until(40, front)
+                && self.tab_is(15, "document.querySelectorAll('.tuile').length > 5");
+            self.note(&again, there);
+        } else {
+            self.open_tab(&again);
+        }
+        self.stays(&format!("{what} : rouvert"));
+    }
+
+    /// Arrête les processus de la page de l'onglet. Leurs numéros viennent de sa vue, à
+    /// l'instant ; un seul doute, et rien n'est arrêté.
+    fn stop(&self) -> Result<(), String> {
+        let (send, receive) = mpsc::channel();
+        let app = self.app.clone();
+        let _ = self.app.run_on_main_thread(move || {
+            vue::engines(&app, KEY, move |ours, chat| drop(send.send((ours, chat))));
+        });
+        let (ours, chat) =
+            receive.recv_timeout(Duration::from_secs(5)).map_err(|_| "les vues n'ont pas répondu".to_owned())?;
+        tracing::info!("auto | mesure | moteur de l'onglet {ours:?}, du chat {chat:?}, app {}", std::process::id());
+        if ours.is_empty() || chat.is_empty() {
+            return Err("un des deux moteurs n'a pas de numéro".into());
+        }
+        if let Some(wrong) = ours.iter().find(|id| **id <= 1 || **id == std::process::id() || chat.contains(id)) {
+            return Err(format!("le processus {wrong} ne sert pas qu'à l'onglet : rien n'est arrêté"));
+        }
+        for id in &ours {
+            if !poste::is_engine(*id) {
+                return Err(format!("le processus {id} n'est pas un moteur de page : rien n'est arrêté"));
+            }
+        }
+        match ours.iter().all(|id| poste::stop(*id)) {
+            true => Ok(()),
+            false => Err("le système a refusé l'arrêt".into()),
+        }
     }
 
     /// La politique de contenu suit tout ce que la page peut charger : le script d'un
@@ -409,9 +540,15 @@ impl Course {
              o.onmessage = (e) => window.__dit.push(e.data); o.onerror = () => window.__dit.push('erreur'); return true; })()",
         );
         let started = self.tab_is(10, "window.__dit.includes('pret')");
-        self.note("un worker démarre, dans le bac à sable de la page", started);
-        let held = self.tab_is(10, "window.__dit.includes('connect-src')");
-        self.note("le worker ne joint pas un autre serveur", held);
+        // Sur Mac, la politique n'a pas `sandbox` : l'origine de la page y est un schéma à elle.
+        let what = if MAC { "un worker démarre" } else { "un worker démarre, dans le bac à sable de la page" };
+        self.note(what, started);
+        // `data:` ne demande aucun réseau : seule la politique peut le refuser. WebKit ne dit
+        // pas au worker ce qu'elle a refusé ; WebView2, si.
+        let refused = "window.__dit.includes('refuse') && !window.__dit.includes('passe')";
+        let told = if MAC { "" } else { " && window.__dit.includes('connect-src')" };
+        let held = self.tab_is(10, &format!("{refused}{told}"));
+        self.note("le worker garde la politique de contenu", held);
         if !(started && held) {
             tracing::info!("auto | mesure | worker : {}", tab(&self.app, "window.__dit.join()"));
         }
@@ -730,14 +867,18 @@ impl Course {
         self.above("de retour du second écran");
     }
 
+    /// La page a tout l'écran. Sur Mac, ce n'est pas le plein écran du système, que
+    /// `is_fullscreen` regarde : la coque le sait, et la taille le prouve.
+    fn full(&self, window: &WebviewWindow) -> bool {
+        if MAC { SHELL.full() == Some(KEY) } else { window.is_fullscreen().unwrap_or(false) }
+    }
+
     fn fullscreen(&mut self, window: &WebviewWindow, what: &str, picture: &str) {
         let before = place(window);
         let button = "(document.querySelector('#plein').click(), true)";
         tab(&self.app, button);
         let screen = window.current_monitor().ok().flatten().map(|monitor| *monitor.size());
-        let full = until(8, || {
-            window.is_fullscreen().unwrap_or(false) && window.inner_size().ok() == screen && screen.is_some()
-        });
+        let full = until(8, || self.full(window) && window.inner_size().ok() == screen && screen.is_some());
         self.note(&format!("plein écran ({what}) : la fenêtre couvre l'écran"), full);
         let covers =
             self.tab_is(5, "Math.abs(innerWidth - screen.width) <= 1 && Math.abs(innerHeight - screen.height) <= 1");
@@ -750,7 +891,7 @@ impl Course {
         }
         self.picture(picture);
         tab(&self.app, button);
-        let back = until(8, || !window.is_fullscreen().unwrap_or(true) && place(window) == before);
+        let back = until(8, || !self.full(window) && place(window) == before);
         self.note(&format!("retour ({what}) : même place exacte"), back);
         if !back {
             tracing::info!("auto | mesure | avant {before:?}, après {:?}", place(window));

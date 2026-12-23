@@ -64,7 +64,8 @@ pub fn extra() -> Vec<crate::coque::regles::Generated> {
     }
     let page = "<!doctype html><title>Autre page</title><p>Autre page</p><script>window.__ecrit = true;</script>";
     let worker = "addEventListener('securitypolicyviolation', (e) => postMessage(e.effectiveDirective)); \
-                  postMessage('pret'); fetch('https://ailleurs.invalid/').catch(() => postMessage('fini'));";
+                  postMessage('pret'); fetch('https://ailleurs.invalid/').catch(() => {}); \
+                  fetch('data:text/plain,x').then(() => postMessage('passe'), () => postMessage('refuse'));";
     vec![Generated { path: PAGE, body: page.into() }, Generated { path: WORKER, body: worker.into() }]
 }
 
