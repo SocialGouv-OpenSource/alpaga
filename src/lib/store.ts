@@ -218,12 +218,15 @@ export interface Editing {
   mentions: MentionRef[];
 }
 
-/** Personnes qu’on peut mentionner dans un canal (ses membres entrés), et le droit de prévenir tout le canal. */
+/**
+ * Personnes qu’on peut mentionner dans un canal, et le droit de prévenir tout le canal.
+ * Comme dans Element : ses membres entrés et ses invités.
+ */
 export interface Mentionable {
   people: Member[];
   canMentionRoom: boolean;
   loadedAt: number;
-  /** `membersVersion` au chargement : une invitation ou un retrait le rend périmé. */
+  /** `membersVersion` au chargement : une invitation, une arrivée ou un départ le rend périmé. */
   version: number;
 }
 
@@ -1464,9 +1467,21 @@ function seenThreadsAfter(seen: State["seenThreads"], roomId: string, items: Mes
   return next;
 }
 
+/** `id` du dernier changement de membres (invitation, arrivée, départ, retrait) parmi ces messages. */
+function lastMembership(items: Message[] | undefined): string | null {
+  if (!items) return null;
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "membership") return items[i].id;
+  return null;
+}
+
 function onTimeline(update: TimelineUpdate) {
   const key = tlKey(update.roomId, update.threadRoot);
+  // Un changement de membres venu de la synchronisation (autre client, invitation acceptée)
+  // rend périmées les listes de membres déjà lues : mentions et panneau des membres.
+  const latest = update.threadRoot ? null : lastMembership(update.items);
+  const membersChanged = latest !== null && latest !== lastMembership(state.timelines[key]?.items);
   setState((s) => ({
+    ...(membersChanged ? { membersVersion: s.membersVersion + 1 } : {}),
     timelines: {
       ...s.timelines,
       [key]: {
@@ -2851,7 +2866,10 @@ export function addMention(key: string, ref: MentionRef, editing: boolean) {
 
 const mentionableLoading = new Set<string>();
 
-/** Membres d’un canal pour la liste des mentions : à la première « @ », puis au plus toutes les 5 minutes. */
+/**
+ * Membres d’un canal pour la liste des mentions : à la première « @ », puis après un changement
+ * de membres (`membersVersion`), et au plus toutes les 5 minutes.
+ */
 export async function loadMentionable(roomId: string) {
   const known = state.mentionable[roomId];
   const fresh = known && known.version === state.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
@@ -2861,7 +2879,7 @@ export async function loadMentionable(roomId: string) {
     const version = state.membersVersion;
     const members = await backend.members(roomId);
     const entry: Mentionable = {
-      people: members.members.filter((m) => !m.invited),
+      people: members.members,
       canMentionRoom: members.canMentionRoom,
       loadedAt: Date.now(),
       version,

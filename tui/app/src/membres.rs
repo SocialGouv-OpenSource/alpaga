@@ -80,7 +80,7 @@ impl Appli {
         if let Some(membres) = &recus.members {
             self.mentionnables = Some(Mentionnables {
                 room_id: recus.room_id.clone(),
-                personnes: membres.iter().filter(|m| !m.invited).cloned().collect(),
+                personnes: membres.clone(),
                 tout_le_canal: recus.can_mention_room,
             });
         }

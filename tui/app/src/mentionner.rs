@@ -39,7 +39,7 @@ pub struct Proposition {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mentionnables {
     pub room_id: String,
-    /// Sans les personnes invitées, pas encore entrées.
+    /// Comme dans Element : les membres entrés et les personnes invitées.
     pub personnes: Vec<Membre>,
     pub tout_le_canal: bool,
 }
@@ -151,21 +151,24 @@ impl Appli {
             }
         }
         let lus = self.mentionnables.as_ref().filter(|m| m.room_id == vue.room_id);
-        let personnes: Vec<(&str, &str)> = match lus {
-            Some(m) => m.personnes.iter().map(|m| (m.user_id.as_str(), m.name.as_str())).collect(),
-            None => ont_ecrit.iter().map(|(id, (_, nom))| (*id, *nom)).collect(),
+        let personnes: Vec<(&str, &str, bool)> = match lus {
+            Some(m) => m.personnes.iter().map(|m| (m.user_id.as_str(), m.name.as_str(), m.invited)).collect(),
+            None => ont_ecrit.iter().map(|(id, (_, nom))| (*id, *nom, false)).collect(),
         };
         let tapes = mots(&p.texte);
-        let mut trouvees: Vec<(&str, &str)> = personnes
+        let mut trouvees: Vec<(&str, &str, bool)> = personnes
             .into_iter()
-            .filter(|(id, nom)| *id != moi && (repond(&tapes, nom) || repond(&tapes, dans_l_identifiant(id))))
+            .filter(|(id, nom, _)| *id != moi && (repond(&tapes, nom) || repond(&tapes, dans_l_identifiant(id))))
             .collect();
         let quand = |id: &str| ont_ecrit.get(id).map_or(0, |(ts, _)| *ts);
-        trouvees.sort_by_cached_key(|(id, nom)| (std::cmp::Reverse(quand(id)), plier(nom), (*id).to_owned()));
+        // Les plus actifs d'abord, puis, comme dans Element, les membres entrés avant les invités.
+        trouvees.sort_by_cached_key(|(id, nom, invite)| {
+            (std::cmp::Reverse(quand(id)), *invite, plier(nom), (*id).to_owned())
+        });
         let mut choix: Vec<Choix> = trouvees
             .into_iter()
             .take(PERSONNES)
-            .map(|(id, nom)| Choix::Personne { user_id: id.to_owned(), nom: nom.to_owned() })
+            .map(|(id, nom, _)| Choix::Personne { user_id: id.to_owned(), nom: nom.to_owned() })
             .collect();
         // `@room` : dans un canal seulement, avec le droit de prévenir tout le monde.
         let canal = self.salons.canal(&vue.room_id);
@@ -176,8 +179,10 @@ impl Appli {
             [mot] => mots_du_canal.iter().any(|m| m.starts_with(mot.as_str())),
             _ => false,
         };
-        if let Some(m) = lus.filter(|m| m.tout_le_canal && m.personnes.len() > 2 && !direct && demande) {
-            choix.push(Choix::ToutLeCanal(m.personnes.len()));
+        // `@room` ne prévient que les membres entrés : un invité ne reçoit rien du canal avant d'y entrer.
+        let entres = lus.map_or(0, |m| m.personnes.iter().filter(|m| !m.invited).count());
+        if lus.is_some_and(|m| m.tout_le_canal) && entres > 2 && !direct && demande {
+            choix.push(Choix::ToutLeCanal(entres));
         }
         choix
     }
@@ -339,8 +344,8 @@ mod tests {
         assert!(noms(&appli).is_empty(), "membres pas encore lus, personne n’a écrit");
         appli.recevoir(MEMBRES, &membres(true));
         assert!(appli.membres.is_none(), "la fenêtre des membres reste fermée");
-        // Ni soi, ni la personne invitée.
-        assert_eq!(noms(&appli), ["Alix Martin", "Marie Lefèvre [Agence]", "@room 3"]);
+        // Pas soi. La personne invitée vient après les membres entrés, et « @room » ne la compte pas.
+        assert_eq!(noms(&appli), ["Alix Martin", "Marie Lefèvre [Agence]", "Marc Invité", "@room 3"]);
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal.draw(|frame| crate::vue::dessiner(frame, &appli)).unwrap();
         let vu: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
@@ -348,9 +353,9 @@ mod tests {
             assert!(vu.contains(attendu), "« {attendu} » absent : {vu}");
         }
 
-        // « m » trouve les deux noms ; ↓ et Entrée choisissent, sans envoyer.
+        // « m » trouve les trois noms ; ↓ et Entrée choisissent, sans envoyer.
         taper(&mut appli, "m");
-        assert_eq!(noms(&appli), ["Alix Martin", "Marie Lefèvre [Agence]"]);
+        assert_eq!(noms(&appli), ["Alix Martin", "Marie Lefèvre [Agence]", "Marc Invité"]);
         appli.touche(KeyCode::Down.into());
         assert_eq!(appli.touche(KeyCode::Enter.into()), None);
         assert_eq!(appli.brouillon, "Bonjour @Marie Lefèvre ");

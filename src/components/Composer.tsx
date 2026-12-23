@@ -213,9 +213,11 @@ export function Composer({
   useEffect(() => {
     if (dismissed !== null && typing?.start !== dismissed) setDismissed(null);
   }, [typing?.start, dismissed]);
+  // Un changement de membres pendant la frappe fait relire la liste ouverte.
+  const membersVersion = useStore((s) => s.membersVersion);
   useEffect(() => {
     if (roomId && mentioning) void loadMentionable(roomId);
-  }, [roomId, mentioning]);
+  }, [roomId, mentioning, membersVersion]);
   // Téléphone : la liste tient entre l'en-tête de l'écran et la zone de saisie, et défile
   // au-delà. Clavier ouvert, la place manque : sans cela, son haut, avec les premiers noms,
   // sortirait de l'écran.
