@@ -17,6 +17,8 @@ on:
       - outils/apt-installer.sh
       - outils/construire-apk*
       - outils/copies-ruma*
+      - outils/menage-caches*
+      - outils/dependances-changees.sh
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -56,6 +58,10 @@ jobs:
       # Dans un petit dépôt fabriqué, sans réseau.
       - name: Copies de ruma, cas fabriqués
         run: outils/copies-ruma.essai.sh
+
+      # Avec un faux gh et un petit dépôt fabriqué : aucun cache n'est lu ni effacé.
+      - name: Ménage des caches et dépendances changées, cas fabriqués
+        run: outils/menage-caches.essai.sh
 
       - name: Signatures, cas fabriqués
         run: outils/verifier-signatures.essai.sh

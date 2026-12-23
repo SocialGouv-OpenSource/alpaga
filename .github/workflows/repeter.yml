@@ -202,7 +202,7 @@ jobs:
         if: inputs.partie == 'navigateurs'
         with:
           node-version: 22
-          cache: npm
+          # Sans cache npm (#1223), comme dans checks.yml.
 
       - name: Interface et navigateur de Playwright
         if: inputs.partie == 'navigateurs'
