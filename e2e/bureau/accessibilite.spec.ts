@@ -10,6 +10,7 @@ import {
   focusAuClavier,
   focusDans,
   focusSansIndication,
+  guetter,
   listeEmoji,
   listesMalFormees,
   ouvrirDemo,
@@ -533,10 +534,12 @@ test.describe("recherche", () => {
     await page.keyboard.type("zzz");
     await expect(annonce).toHaveText("Aucun message");
     // Une autre recherche, le même nombre : la région se vide à la frappe, puis le
-    // redit. Sans cela, rien ne changerait, et rien ne serait annoncé.
+    // redit. Sans cela, rien ne changerait, et rien ne serait annoncé. Elle n'est vide qu'une
+    // seconde : la page le note.
+    const dits = await guetter(annonce);
     await page.keyboard.type("q");
-    await expect(annonce).toHaveText("");
-    await expect(annonce).toHaveText("Aucun message");
+    await expect(panneau.getByRole("searchbox")).toHaveValue("mzzzq");
+    await expect.poll(dits).toEqual(["", "Aucun message"]);
   });
 });
 
