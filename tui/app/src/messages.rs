@@ -9,7 +9,7 @@ use ratatui::{
 };
 use serde::Deserialize;
 
-use crate::sondages::Sondage;
+use crate::{sondages::Sondage, trouve::Autour};
 
 /// Les messages d'un canal (`thread_root` absent) ou d'un fil.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -22,6 +22,8 @@ pub struct Timeline {
     pub at_start: bool,
     /// Canal : le premier message non lu.
     pub read_marker: Option<String>,
+    /// Canal ouvert autour d'un message (#1215) ; absent au direct.
+    pub focus: Option<Autour>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]

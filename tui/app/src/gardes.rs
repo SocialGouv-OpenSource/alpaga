@@ -45,7 +45,12 @@ pub struct Garde {
 
 impl Garde {
     fn resultat(&self) -> Resultat {
-        Resultat { room_id: self.room_id.clone(), thread_root: self.thread_root.clone(), ..Default::default() }
+        Resultat {
+            event_id: Some(self.key.clone()),
+            room_id: self.room_id.clone(),
+            thread_root: self.thread_root.clone(),
+            ..Default::default()
+        }
     }
 }
 

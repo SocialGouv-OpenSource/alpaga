@@ -28,7 +28,8 @@
 //!   Alpaga garde sa bannière (`notifications.rs`, `chosen_by_user`) ;
 //! - un changement de niveau fait depuis Element X efface les deux règles :
 //!   la case revient décochée ; de même si Tchap refuse de les reposer après
-//!   un changement de niveau fait ici ;
+//!   un changement de niveau fait ici, ce que l'interface dit alors à l'agent
+//!   (#1194) ;
 //! - seul `m.mentions` est lu : un « @room » écrit par un vieux client, sans
 //!   ce champ, n'est pas ignoré.
 

@@ -212,7 +212,7 @@ impl Bench {
     }
 
     /// Bases locales présentes, par ordre alphabétique.
-    fn stores(&self) -> Vec<String> {
+    pub(super) fn stores(&self) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(self.stores_dir())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -225,8 +225,13 @@ impl Bench {
         fs::create_dir_all(self.stores_dir().join(name)).unwrap();
     }
 
-    fn stored(&self) -> Option<StoredSession> {
+    pub(super) fn stored(&self) -> Option<StoredSession> {
         self.seen.session.lock().unwrap().clone()
+    }
+
+    /// Le trousseau refuse de rendre ce qu'il a.
+    pub(super) fn lock_keyring(&self) {
+        self.seen.locked.store(true, Ordering::Relaxed);
     }
 
     /// Une session « dans le trousseau », pour l'utilisateur du faux serveur.
@@ -236,6 +241,7 @@ impl Bench {
             session: MatrixSession { meta: mock_session_meta(), tokens: mock_session_tokens() },
             passphrase: random_hex(32).unwrap(),
             store_id: store_id.to_owned(),
+            other_server: false,
         });
     }
 

@@ -5,6 +5,7 @@
 pub mod alertes;
 pub mod canaux;
 pub mod citations;
+pub mod citer;
 pub mod depart;
 pub mod etat;
 pub mod fichiers;
@@ -19,4 +20,5 @@ pub mod saisie;
 pub mod sas;
 pub mod serveurs;
 pub mod sondages;
+pub mod trouve;
 pub mod vue;

@@ -8,6 +8,7 @@ mod app_menu;
 mod appearance;
 mod autofill;
 mod autostart;
+mod autre_serveur;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
@@ -72,6 +73,26 @@ fn rooms_snapshot(service: Service<'_>) -> RoomsUpdate {
 #[tauri::command]
 async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
     service.inner().clone().login(homeserver).await.map_err(fail)
+}
+
+/// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
+/// fichier du poste le demande.
+#[tauri::command]
+fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
+    autre_serveur::current(&app)
+}
+
+/// Connexion par mot de passe à un serveur hors Tchap (#1179).
+#[tauri::command]
+async fn login_password(
+    app: AppHandle,
+    service: Service<'_>,
+    address: String,
+    user: String,
+    password: String,
+) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_password(address, user, password).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -151,10 +172,10 @@ fn open_session(app: &AppHandle, service: Arc<MatrixService>) {
     });
 }
 
-/// La note de ce lancement (`launches.rs`). Rien au téléphone, ni dans une
-/// compilation de développement, que l'on arrête et relance sans cesse.
+/// La note de ce lancement (`launches.rs`). Rien dans une compilation de
+/// développement, que l'on arrête et relance sans cesse.
 fn launch_note(app: &AppHandle) -> Option<std::path::PathBuf> {
-    if cfg!(any(mobile, debug_assertions)) {
+    if cfg!(debug_assertions) {
         return None;
     }
     app.path().app_data_dir().ok().map(|dir| dir.join(launches::FILE))
@@ -513,7 +534,7 @@ async fn set_channel_section(service: Service<'_>, room_id: String, target: Stri
 }
 
 #[tauri::command]
-async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<(), String> {
+async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<bool, String> {
     service.set_notify_mode(room_id, mode).await.map_err(fail)
 }
 
@@ -949,7 +970,15 @@ pub fn run() {
             let note = if probing { None } else { launch_note(app.handle()) };
             let launches = Launches::begin(note, &app.package_info().version.to_string());
             let held = launches.held();
+            // Au téléphone, il compte quand l'app arrive au premier plan (#1187).
+            #[cfg(desktop)]
+            launches.count();
             app.manage(launches);
+            #[cfg(target_os = "ios")]
+            {
+                let app = app.handle().clone();
+                refresh::on_active(move || app.state::<Launches>().count());
+            }
             main_window(app.handle())?;
             // Les mots tapés que WebView2 avait gardés (#1129). Pas pendant l'essai de
             // démarrage, qui n'écrit rien dans les dossiers de l'app.
@@ -1022,10 +1051,18 @@ pub fn run() {
                 api.prevent_close();
                 hide_main(window.app_handle());
             }
+            // Android : l'app est devant l'agent, ce lancement compte (#1187). Pour
+            // l'iPhone, voir `refresh::on_active`.
+            #[cfg(target_os = "android")]
+            if let tauri::WindowEvent::Focused(true) = event {
+                window.state::<Launches>().count();
+            }
             // Téléphone : en arrière-plan (Android onPause, iOS), le canal
-            // ouvert est lu jusqu'ici (#390).
+            // ouvert est lu jusqu'ici (#390). Une fermeture par le système n'est
+            // alors plus une ouverture mal finie (#1187).
             #[cfg(mobile)]
             if let tauri::WindowEvent::Suspended = event {
+                window.state::<Launches>().settle();
                 advance_read_markers(window.app_handle());
             }
             // iPhone : en arrière-plan, ce qui précède est vu ; les messages
@@ -1051,6 +1088,8 @@ pub fn run() {
             session_open_anyway,
             rooms_snapshot,
             login,
+            other_server,
+            login_password,
             cancel_login,
             recover,
             skip_recovery,
