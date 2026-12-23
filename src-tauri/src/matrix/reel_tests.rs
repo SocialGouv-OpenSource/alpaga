@@ -39,7 +39,7 @@ use matrix_sdk::{
     ruma::{
         EventId, OwnedEventId, OwnedTransactionId, RoomId, RoomVersionId,
         api::client::{
-            membership::{forget_room, joined_rooms, leave_room},
+            membership::{joined_rooms, leave_room},
             room::{
                 create_room::v3::{Request as NewRoom, RoomPreset},
                 get_room_event,
@@ -491,9 +491,9 @@ async fn reel_canal_quitte_depuis_un_autre_appareil() {
 }
 
 /// Des invitations qui n'existent plus sortent de la liste à la relance, même
-/// quand le serveur a oublié où en était l'app (#1169) : refusée d'un autre
-/// appareil, refusée puis oubliée, ou reprise par la personne qui invitait.
-/// Celle qui attend toujours reste.
+/// quand le serveur a oublié où en était l'app (#1169) : refusée, ou reprise par
+/// la personne qui invitait. Celle qui attend toujours reste. Pas d'essai pour
+/// une invitation refusée puis oubliée ailleurs : Synapse n'en dit plus rien.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
 #[allow(clippy::disallowed_methods)] // Le refus vient ici d'un autre client, pas d'Alpaga.
@@ -503,9 +503,6 @@ async fn reel_invitation_refusee_app_fermee() {
         demande.name = Some(format!("{nom} {}", random_hex(4).unwrap()));
         demande.invite = vec![alice.to_owned()];
         bob.create_room(demande).await.expect("canal créé par bob")
-    }
-    async fn refuser(telephone: &Client, salon: &RoomId) {
-        telephone.send(leave_room::v3::Request::new(salon.to_owned())).await.expect("invitation refusée");
     }
 
     let serveur = serveur();
@@ -533,16 +530,13 @@ async fn reel_invitation_refusee_app_fermee() {
     let bob = bob(&serveur).await;
 
     let refusee = inviter(&bob, &alice, "Refusée").await;
-    let oubliee = inviter(&bob, &alice, "Refusée et oubliée").await;
     let reprise = inviter(&bob, &alice, "Reprise").await;
     let attendue = inviter(&bob, &alice, "En attente").await;
-    let ids = [&refusee, &oubliee, &reprise, &attendue].map(|salon| salon.room_id().to_string());
-    salons_quand(&bench, "les quatre invitations", |salons| ids.iter().all(|id| channel(salons, id).is_some())).await;
+    let ids = [&refusee, &reprise, &attendue].map(|salon| salon.room_id().to_string());
+    salons_quand(&bench, "les trois invitations", |salons| ids.iter().all(|id| channel(salons, id).is_some())).await;
 
     bench.close_app().await;
-    refuser(&telephone, refusee.room_id()).await;
-    refuser(&telephone, oubliee.room_id()).await;
-    telephone.send(forget_room::v3::Request::new(oubliee.room_id().to_owned())).await.expect("salon oublié");
+    telephone.send(leave_room::v3::Request::new(refusee.room_id().to_owned())).await.expect("invitation refusée");
     reprise.kick_user(&alice, None).await.expect("invitation reprise");
     positions_oubliees();
     bench.reopen_app();
@@ -552,13 +546,13 @@ async fn reel_invitation_refusee_app_fermee() {
     let limite = Instant::now() + Duration::from_secs(45);
     let restees = loop {
         let salons = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
-        let restees = [0, 1, 2, 3].map(|n| channel(&salons, &ids[n]).is_some());
-        if restees == [false, false, false, true] || Instant::now() > limite {
+        let restees = [0, 1, 2].map(|n| channel(&salons, &ids[n]).is_some());
+        if restees == [false, false, true] || Instant::now() > limite {
             break restees;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    assert_eq!(restees, [false, false, false, true], "restées : refusée, refusée et oubliée, reprise, en attente");
+    assert_eq!(restees, [false, false, true], "restées : refusée, reprise, en attente");
 }
 
 /// Où est un canal dans la liste du moteur : « listé », « listé, vers X », « remplacé

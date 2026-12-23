@@ -15,7 +15,9 @@
 //! Une invitation refusée juste avant la fermeture de l'app reste de même dans
 //! la base (#1169). Le serveur ne donne pas la liste des invitations : au
 //! lancement, on lui demande donc où l'on en est pour chacune de celles que la
-//! base gardait. Une invitation toujours en attente ne change pas.
+//! base gardait. Une invitation toujours en attente ne change pas. Limite :
+//! d'une invitation refusée puis oubliée par une autre app, Synapse ne dit plus
+//! rien, et elle reste. Sans réponse du serveur, on ne retire rien.
 
 use std::{sync::Arc, time::Duration};
 
