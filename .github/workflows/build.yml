@@ -100,7 +100,7 @@ jobs:
 
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
-      # tag, un avertissement le dit, et la version part sans latest.json.
+      # tag, un avertissement le dit, et la version n'est pas publiée (#908).
       - name: Préparer les fichiers de mise à jour
         id: maj
         shell: bash
@@ -345,7 +345,7 @@ jobs:
       # Apple Silicon dit l'app téléchargée « endommagée », sans bouton « Ouvrir quand même ».
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
-      # tag, un avertissement le dit, et la version part sans latest.json.
+      # tag, un avertissement le dit, et la version n'est pas publiée (#908).
       - name: Préparer les fichiers de mise à jour
         id: maj
         env:
@@ -510,7 +510,7 @@ jobs:
 
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
-      # tag, un avertissement le dit, et la version part sans latest.json.
+      # tag, un avertissement le dit, et la version n'est pas publiée (#908).
       - name: Préparer les fichiers de mise à jour
         id: maj
         env:
@@ -975,36 +975,38 @@ jobs:
             echo "::warning::Version sans APK : le job android n'a pas réussi ($ANDROID). Sur un tag, il lui faut les secrets ANDROID_KEYSTORE et ANDROID_KEYSTORE_PASSWORD (README, « Publier une version »). Un APK non signé n'est jamais publié."
           fi
           # alpaga-tui (#760) n'est pas joint ici : tui-version.yml l'ajoute ensuite.
-          # Mises à jour signées (#598). Une version n'est jamais bloquée par elles : sans aucune
-          # signature (la clé manquait au build, qui l'a dit par un avertissement), ou s'il manque
-          # un des fichiers attendus, ou si latest.json ne s'assemble pas, la version part sans
-          # latest.json et sans ces fichiers, avec un avertissement.
+          # Mises à jour signées (#598). Toutes les apps installées lisent le latest.json de la
+          # version marquée « Latest » : sans lui, ou avec une adresse fausse, plus aucune ne se met à
+          # jour, sans rien dire. Une version sans latest.json juste n'est donc pas publiée (#908).
           if [ -z "$(find artefacts -type f -name '*.sig')" ]; then
-            echo "::warning::Version sans latest.json : aucun fichier de mise à jour signé dans les artefacts (TAURI_SIGNING_PRIVATE_KEY manquait au build)."
-          else
-            manque=
-            for motif in '*.app.tar.gz' '*.app.tar.gz.sig' '*.msi.sig' '*-setup.exe.sig' '*.AppImage.sig'; do
-              n=$(find artefacts -type f -name "$motif" | wc -l)
-              if [ "$n" -ne 1 ]; then manque="$manque $motif($n)"; fi
-            done
-            if [ -n "$manque" ]; then
-              echo "::warning::Version sans latest.json : il faut un seul fichier pour chacun de ces motifs :$manque."
-            else
-              mkdir maj
-              cp "$(find artefacts -type f -name '*.app.tar.gz')" maj/Alpaga-macOS.app.tar.gz
-              cp "$(find artefacts -type f -name '*.app.tar.gz')" maj/Alpaga-macOS.app.tar.gz
-              cp "$(find artefacts -type f -name '*.app.tar.gz.sig')" maj/Alpaga-macOS.app.tar.gz.sig
-              cp "$(find artefacts -type f -name '*.msi.sig')" maj/Alpaga-Windows-x64.msi.sig
-              cp "$(find artefacts -type f -name '*-setup.exe.sig')" maj/Alpaga-Windows-x64-setup.exe.sig
-              cp "$(find artefacts -type f -name '*.AppImage.sig')" maj/Alpaga-Linux-x64.AppImage.sig
-              if outils/assembler-latest-json.sh "$GITHUB_REF_NAME" "https://github.com/$DEPOT/releases/download/$GITHUB_REF_NAME" maj > maj/latest.json && jq . maj/latest.json; then
-                mv maj/* publication/
-              else
-                echo "::warning::Version sans latest.json : il ne s'est pas assemblé."
-              fi
-            fi
+            echo "::error::Aucun fichier de mise à jour signé dans les artefacts (TAURI_SIGNING_PRIVATE_KEY manquait au build) : la version n'est pas publiée."
+            exit 1
           fi
+          copier '*.app.tar.gz' Alpaga-macOS.app.tar.gz
+          copier '*.app.tar.gz.sig' Alpaga-macOS.app.tar.gz.sig
+          copier '*.msi.sig' Alpaga-Windows-x64.msi.sig
+          copier '*-setup.exe.sig' Alpaga-Windows-x64-setup.exe.sig
+          copier '*.AppImage.sig' Alpaga-Linux-x64.AppImage.sig
+          adresse="https://github.com/$DEPOT/releases/download/$GITHUB_REF_NAME"
+          outils/assembler-latest-json.sh "$GITHUB_REF_NAME" "$adresse" publication > latest.json
+          mv latest.json publication/
+          jq . publication/latest.json
+          outils/verifier-latest-json.sh "$GITHUB_REF_NAME" "$adresse" publication
           ls -l publication
+
+      # Les apps installées n'acceptent que ce qui est signé par la clé dont elles portent la partie
+      # publique (#907). On prend celle de la version marquée « Latest », que celle-ci remplace. Un
+      # échec, une signature absente comprise, empêche la publication.
+      - name: Vérifier les signatures avec la clé publique de la version précédente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          precedente=$(gh release view -R "$DEPOT" --json tagName -q .tagName)
+          echo "Clé publique de $precedente"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$DEPOT/contents/src-tauri/tauri.conf.json?ref=$precedente" > "$RUNNER_TEMP/precedente.json"
+          outils/verifier-signatures.sh publication "$RUNNER_TEMP/precedente.json"
 
       - name: Publier la version, stable et marquée « Latest »
         env:
