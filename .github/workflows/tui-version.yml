@@ -45,9 +45,8 @@ jobs:
 
   # Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc). Mac Apple Silicon : sur le Mac de
   # l'utilisateur, compilé sur place ; sinon en croisé depuis un Mac Intel de GitHub, un autre
-  # réservoir que les Mac arm64, qui manquent. Le cache de Rust est celui de tui.yml sur main
-  # (même clé, mêmes variables), quand il existe : sans lui, la compilation croisée prend une
-  # heure (0.4.12, 0.4.19).
+  # réservoir que les Mac arm64, qui manquent : compter une heure (0.4.12, 0.4.19). Sans cache de
+  # Rust : celui du dépôt est plein, et aucun n'y tenait pour la TUI (#1101).
   tui:
     name: TUI (${{ matrix.nom }})
     needs: choix-mac
@@ -63,9 +62,6 @@ jobs:
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 75
-    env:
-      # Comme tui.yml : les variables CARGO_* entrent dans la clé du cache de Rust.
-      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,13 +71,6 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.cible }}
-
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.environment == 'github-hosted'
-        with:
-          workspaces: tui -> target
-          shared-key: tui-${{ matrix.cible }}
-          save-if: false
 
       - name: Dossier de compilation du Mac de l'utilisateur
         if: runner.environment == 'self-hosted'
