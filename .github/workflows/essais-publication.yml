@@ -13,6 +13,7 @@ on:
       - outils/verifier-latest-json.sh
       - outils/retirer-version*
       - outils/version-precedente.sh
+      - outils/apt-installer.sh
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -39,7 +40,7 @@ jobs:
           sparse-checkout: outils
 
       - name: Installer minisign
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+        run: outils/apt-installer.sh minisign
 
       - name: Signatures, cas fabriqués
         run: outils/verifier-signatures.essai.sh

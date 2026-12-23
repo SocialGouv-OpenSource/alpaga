@@ -79,7 +79,7 @@ jobs:
 
       # Le trousseau du bureau (Secret Service) passe par D-Bus.
       - name: Bibliothèques du système
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: outils/apt-installer.sh libdbus-1-dev pkg-config
 
       # La raison d'être de la TUI : sous Linux, elle ne doit exiger ni GTK ni WebKit.
       - name: Ni GTK ni WebKit dans les dépendances

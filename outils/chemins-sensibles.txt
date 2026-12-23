@@ -79,6 +79,7 @@ outils/verifier-signatures.sh
 outils/verifier-latest-json.sh
 outils/retirer-version.sh
 outils/version-precedente.sh
+outils/apt-installer.sh
 .github/workflows/version.yml
 .github/workflows/essai-mise-a-jour.yml
 outils/essai-mise-a-jour-*

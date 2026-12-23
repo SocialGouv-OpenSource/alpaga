@@ -129,8 +129,8 @@ jobs:
           }
           {
             echo "version=$version"
-            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/bibliotheques-tauri\.sh$')"
-            echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
+            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer)\.sh$')"
+            echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
             echo "android=$(touche '^src-tauri/gen/android/|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
@@ -464,10 +464,11 @@ jobs:
 
       - run: npm ci
 
-      # Le navigateur, avec ses bibliothèques système. Les mêmes options que dans
-      # outils/verifier.sh, qui vérifie sa présence.
+      # Le navigateur, avec ses bibliothèques système : sous un délai, avec des reprises, pour ne
+      # pas retenir la file quand un miroir traîne (jusqu'à 23 min, le 23/12). outils/verifier.sh
+      # vérifie sa présence.
       - name: Navigateur de Playwright
-        run: npx playwright install --with-deps --only-shell ${{ matrix.navigateur }}
+        run: outils/navigateur-playwright.sh ${{ matrix.navigateur }}
 
       - name: Interface et navigateur
         run: outils/verifier.sh ${{ matrix.parties }}
