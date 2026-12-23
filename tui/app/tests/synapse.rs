@@ -1,0 +1,494 @@
+//! La TUI contre un vrai Synapse (#1074) : ses touches, le vrai moteur, un vrai
+//! serveur et le chiffrement de bout en bout. Alice est dans la TUI ; bob est un
+//! simple client Matrix, qui regarde ce qui arrive vraiment chez les autres.
+//!
+//! Marqués `#[ignore]` : ils ne tournent que dans `tui.yml`, après
+//! `outils/synapse-essai.sh demarrer`, qui donne le serveur et des comptes
+//! jetables dans ALPAGA_ESSAI_*. Jamais de compte réel.
+//!
+//! Pas couvert ici : télécharger une pièce jointe (Synapse n'a pas l'antivirus
+//! de Tchap, sans lequel le moteur ne télécharge rien) et la connexion par le
+//! navigateur (`connexion.rs`, sur le faux serveur).
+
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use alpaga_moteur::{
+    Host, MatrixService,
+    model::NotifyMode,
+    storage::{StoredSession, random_hex},
+};
+use alpaga_tui::{
+    canaux::{AUTRES, Canal},
+    etat::{Appli, Session, Zone, executer},
+    hote::{Evenement, Hote},
+};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use matrix_sdk::{
+    Client, Room, RoomState,
+    config::SyncSettings,
+    room::MessagesOptions,
+    ruma::{
+        RoomId,
+        api::client::room::create_room::v3::Request as NouveauSalon,
+        events::{Mentions, room::message::RoomMessageEventContent},
+        serde::Raw,
+    },
+};
+use serde_json::{Value, json};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+
+/// Un vrai serveur peut prendre son temps : au-delà, l'essai échoue.
+const PATIENCE: Duration = Duration::from_secs(90);
+
+fn variable(nom: &str) -> String {
+    std::env::var(nom).unwrap_or_else(|_| panic!("{nom} manque : lancer d'abord outils/synapse-essai.sh demarrer"))
+}
+
+async fn connecter(compte: &str) -> Client {
+    let client = Client::builder().homeserver_url(variable("ALPAGA_ESSAI_SERVEUR")).build().await.unwrap();
+    let connexion = client.matrix_auth().login_username(compte, &variable("ALPAGA_ESSAI_MOT_DE_PASSE"));
+    connexion.initial_device_display_name("Essai de la TUI").send().await.expect("connexion");
+    client
+}
+
+/// Alice devant la TUI : l'écran, le moteur, et ce qui va de l'un à l'autre
+/// comme dans `main.rs`.
+struct Tui {
+    service: Arc<MatrixService>,
+    recus: UnboundedReceiver<Evenement>,
+    retour: UnboundedSender<Evenement>,
+    appli: Appli,
+    dossier: PathBuf,
+}
+
+impl Tui {
+    /// Une session reprise au lancement, avec une base locale neuve : la page
+    /// de connexion de Tchap n'existe pas ici.
+    async fn ouvrir(compte: &str) -> Self {
+        let session = connecter(compte).await.matrix_auth().session().expect("session");
+        let dossier = std::env::temp_dir().join(format!("alpaga-tui-synapse-{}", random_hex(8).unwrap()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let (hote, recus) = Hote::essai(dossier.clone());
+        let gardee = StoredSession {
+            homeserver: variable("ALPAGA_ESSAI_SERVEUR"),
+            session,
+            passphrase: random_hex(32).unwrap(),
+            store_id: random_hex(8).unwrap(),
+        };
+        hote.save_session(&gardee).unwrap();
+        let retour = hote.emetteur();
+        let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
+        tokio::spawn(service.clone().restore());
+        let mut tui = Self { service, recus, retour, appli: Appli::new(), dossier };
+        tui.attendre("session ouverte", |appli| matches!(appli.session, Session::Ready { .. })).await;
+        tui
+    }
+
+    /// Passe les événements du moteur à l'écran jusqu'à l'état voulu.
+    async fn attendre(&mut self, quoi: &str, pret: impl Fn(&Appli) -> bool) {
+        let limite = Instant::now() + PATIENCE;
+        while !pret(&self.appli) {
+            let reste = limite.saturating_duration_since(Instant::now());
+            let Ok(evenement) = tokio::time::timeout(reste, self.recus.recv()).await else {
+                let (avis, zone) = (&self.appli.avis, self.appli.zone);
+                panic!(
+                    "{quoi} : attente trop longue ; avis {avis:?}, zone {zone:?}, canaux {:#?}",
+                    self.appli.salons.channels
+                );
+            };
+            let Evenement { nom, json } = evenement.expect("moteur arrêté");
+            if let Some(action) = self.appli.recevoir(&nom, &json) {
+                executer(&self.service, &self.retour, action);
+            }
+        }
+    }
+
+    fn touche(&mut self, touche: impl Into<KeyEvent>) {
+        if let Some(action) = self.appli.touche(touche.into()) {
+            executer(&self.service, &self.retour, action);
+        }
+    }
+
+    fn ctrl(&mut self, lettre: char) {
+        self.touche(KeyEvent::new(KeyCode::Char(lettre), KeyModifiers::CONTROL));
+    }
+
+    fn taper(&mut self, texte: &str) {
+        for c in texte.chars() {
+            self.touche(KeyCode::Char(c));
+        }
+    }
+
+    fn envoyer(&mut self, texte: &str) {
+        self.taper(texte);
+        self.touche(KeyCode::Enter);
+    }
+
+    fn canal(&self, id: &str) -> &Canal {
+        canal(&self.appli, id).expect("canal dans la liste")
+    }
+
+    /// Met le curseur de la liste sur un canal.
+    fn aller_sur(&mut self, equipe: &str, id: &str) {
+        self.appli.equipe = Some(equipe.to_owned());
+        self.appli.canal = Some(id.to_owned());
+    }
+
+    /// Attend un message parti, puis remonte dessus avec ↑.
+    async fn choisir(&mut self, corps: &str) {
+        let voulu = |appli: &Appli| {
+            let vue = appli.vue_active()?;
+            vue.timeline
+                .items
+                .iter()
+                .find(|m| m.body == corps && m.event_id.is_some() && m.send_state.is_none())?
+                .event_id
+                .clone()
+        };
+        self.attendre(corps, |appli| voulu(appli).is_some()).await;
+        for _ in 0..50 {
+            self.touche(KeyCode::Up);
+            if self.appli.message_choisi().and_then(|m| m.event_id.clone()) == voulu(&self.appli) {
+                return;
+            }
+        }
+        panic!("« {corps} » introuvable avec ↑");
+    }
+}
+
+impl Drop for Tui {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dossier);
+    }
+}
+
+fn canal<'a>(appli: &'a Appli, id: &str) -> Option<&'a Canal> {
+    appli.salons.channels.iter().find(|c| c.id == id)
+}
+
+async fn synchroniser(bob: &Client) {
+    bob.sync_once(SyncSettings::default().timeout(Duration::from_secs(1))).await.expect("synchronisation de bob");
+}
+
+/// Ce que bob reçoit, déchiffré : le premier événement du salon qui convient.
+async fn chez_bob(bob: &Client, salon: &Room, quoi: &str, voulu: impl Fn(&Value) -> bool) -> Value {
+    let limite = Instant::now() + PATIENCE;
+    loop {
+        synchroniser(bob).await;
+        let mut options = MessagesOptions::backward();
+        options.limit = 50_u32.into();
+        let vus: Vec<Value> = salon
+            .messages(options)
+            .await
+            .expect("messages lus par bob")
+            .chunk
+            .iter()
+            .filter_map(|e| serde_json::from_str(e.raw().json().get()).ok())
+            .collect();
+        if let Some(trouve) = vus.iter().find(|e| voulu(e)) {
+            return trouve.clone();
+        }
+        assert!(Instant::now() < limite, "{quoi} : pas chez bob, qui voit {vus:#?}");
+    }
+}
+
+fn nom(quoi: &str) -> String {
+    format!("{quoi} {}", random_hex(4).unwrap())
+}
+
+/// Un canal chiffré de bob, où il invite alice.
+async fn invitation_de_bob(bob: &Client, alice: &str) -> Room {
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Projet"));
+    demande.invite = vec![alice.try_into().unwrap()];
+    let chiffrement =
+        json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+    demande.initial_state = vec![Raw::new(&chiffrement).unwrap().cast_unchecked()];
+    bob.create_room(demande).await.expect("canal de bob")
+}
+
+fn identifiant(tui: &Tui) -> String {
+    let Session::Ready { user_id, .. } = &tui.appli.session else { panic!("session fermée") };
+    user_id.clone()
+}
+
+/// Dans un canal chiffré : accepter l'invitation (#936), écrire, `/me` (#948),
+/// modifier et supprimer (#932), joindre un fichier (#937), voter (#948),
+/// membres et « écrit » (#947). Bob vérifie ce qui lui arrive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_messages_fichier_et_sondage() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    // Bob publie les clés de son appareil : sans elles, personne à qui chiffrer.
+    synchroniser(&bob).await;
+    let salon = invitation_de_bob(&bob, &identifiant(&tui)).await;
+    let id = salon.room_id().to_string();
+
+    tui.attendre("invitation", |a| canal(a, &id).is_some_and(|c| c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    assert!(tui.appli.invitation.is_some(), "Entrée propose l'invitation");
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("canal rejoint et ouvert", |a| a.zone == Zone::Canal).await;
+
+    // Écrire, puis une action.
+    tui.envoyer("Bonjour à tous");
+    let texte = |corps: &'static str| move |e: &Value| e["content"]["body"] == corps;
+    let bonjour = chez_bob(&bob, &salon, "message", texte("Bonjour à tous")).await;
+    assert_eq!(bonjour["type"], "m.room.message", "bob le lit déchiffré");
+    tui.envoyer("/me arrive");
+    let action = chez_bob(&bob, &salon, "/me", texte("arrive")).await;
+    assert_eq!(action["content"]["msgtype"], "m.emote");
+
+    // Modifier.
+    tui.choisir("Bonjour à tous").await;
+    tui.touche(KeyCode::Char('e'));
+    tui.envoyer(" !");
+    let modifie = |e: &Value| e["content"]["m.new_content"]["body"] == "Bonjour à tous !";
+    let modification = chez_bob(&bob, &salon, "modification", modifie).await;
+    assert_eq!(modification["content"]["m.relates_to"]["event_id"], bonjour["event_id"]);
+    tui.touche(KeyCode::Esc);
+
+    // Supprimer, après confirmation.
+    tui.envoyer("À supprimer");
+    let condamne = chez_bob(&bob, &salon, "message à supprimer", texte("À supprimer")).await;
+    tui.choisir("À supprimer").await;
+    tui.touche(KeyCode::Delete);
+    tui.touche(KeyCode::Char('o'));
+    let supprime = |e: &Value| e["event_id"] == condamne["event_id"] && e["content"]["body"].is_null();
+    chez_bob(&bob, &salon, "suppression", supprime).await;
+    assert_eq!(tui.appli.avis, None);
+    tui.touche(KeyCode::Esc);
+
+    // Joindre un fichier, par son chemin.
+    let fichier = tui.dossier.join("note de réunion.txt");
+    std::fs::write(&fichier, "Ordre du jour").unwrap();
+    tui.ctrl('f');
+    tui.appli.coller(&fichier.to_string_lossy());
+    tui.touche(KeyCode::Enter);
+    tui.attendre("fichier envoyé", |a| a.info.as_deref() == Some("note de réunion.txt est envoyé.")).await;
+    let recu = chez_bob(&bob, &salon, "fichier", |e| e["content"]["msgtype"] == "m.file").await;
+    assert_eq!(recu["content"]["info"]["mimetype"], "text/plain");
+    assert!(recu["content"]["file"]["url"].is_string(), "fichier chiffré : {recu:#}");
+
+    // Voter, puis changer d'avis.
+    let reponses = vec!["Lundi".to_owned(), "Mardi".to_owned()];
+    tui.service.clone().poll_create(id.clone(), "Quel jour ?".into(), reponses, true, 1).await.expect("sondage");
+    let votes = |appli: &Appli| -> Option<Vec<(usize, bool)>> {
+        let sondage = appli.vue_active()?.timeline.items.iter().find_map(|m| m.poll.as_ref())?;
+        Some(sondage.answers.iter().map(|r| (r.votes, r.mine)).collect())
+    };
+    tui.choisir("Quel jour ?").await;
+    tui.touche(KeyCode::Char('v'));
+    tui.touche(KeyCode::Enter);
+    tui.attendre("vote compté", |a| votes(a) == Some(vec![(1, true), (0, false)])).await;
+    tui.touche(KeyCode::Char('v'));
+    tui.touche(KeyCode::Down);
+    tui.touche(KeyCode::Enter);
+    tui.attendre("vote changé", |a| votes(a) == Some(vec![(0, false), (1, true)])).await;
+    chez_bob(&bob, &salon, "vote", |e| e["type"].as_str().is_some_and(|t| t.ends_with("poll.response"))).await;
+    tui.touche(KeyCode::Esc);
+
+    // Qui est là, qui écrit.
+    tui.ctrl('l');
+    tui.attendre("deux membres", |a| a.membres.as_ref().is_some_and(|m| m.visibles().len() == 2)).await;
+    tui.touche(KeyCode::Esc);
+    salon.typing_notice(true).await.expect("bob écrit");
+    tui.attendre("bob écrit", |a| a.qui_ecrit(&id).is_some_and(|qui| qui.contains("écrit"))).await;
+}
+
+/// Autour de la liste : une mention (#949), non lu, favori et basse priorité
+/// (#942), notifications et mots-clés (#933), messages enregistrés et rappels
+/// (#944), et le brouillon gardé (#940).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_liste_notifications_et_brouillon() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let alice = identifiant(&tui);
+    let salon = invitation_de_bob(&bob, &alice).await;
+    let id = salon.room_id().to_string();
+    tui.attendre("invitation", |a| canal(a, &id).is_some_and(|c| c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("canal ouvert", |a| a.zone == Zone::Canal).await;
+    tui.envoyer("Me voilà");
+    chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Me voilà").await;
+
+    // Le brouillon : gardé dans la base du moteur, rendu au retour.
+    tui.taper("à finir");
+    tui.touche(KeyCode::Esc);
+    assert_eq!(tui.appli.zone, Zone::Liste);
+    let limite = Instant::now() + PATIENCE;
+    while tui.service.clone().draft_load(id.clone(), None).await.unwrap().is_none_or(|b| b.text != "à finir") {
+        assert!(Instant::now() < limite, "brouillon pas gardé");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.brouillon, "à finir");
+    tui.ctrl('u');
+    tui.touche(KeyCode::Esc);
+
+    // Une mention de bob : le terminal sonne, le titre la compte.
+    let mention = RoomMessageEventContent::text_plain("Alice, tu peux relire ?")
+        .add_mentions(Mentions::with_user_ids([alice.as_str().try_into().unwrap()]));
+    salon.send(mention).await.expect("mention de bob");
+    tui.attendre("mention comptée", |a| canal(a, &id).is_some_and(|c| c.mentions == 1)).await;
+    assert!(tui.appli.titre().starts_with('('), "titre : {}", tui.appli.titre());
+    let limite = Instant::now() + PATIENCE;
+    while !tui.appli.sonner() {
+        assert!(Instant::now() < limite, "la mention ne sonne pas");
+        if let Ok(Some(Evenement { nom, json })) =
+            tokio::time::timeout(Duration::from_millis(500), tui.recus.recv()).await
+        {
+            tui.appli.recevoir(&nom, &json);
+        }
+    }
+
+    // « u » lit, puis marque non lu ; « + » et « - » rangent.
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Char('u'));
+    tui.attendre("marqué lu", |a| canal(a, &id).is_some_and(|c| !c.unread && c.mentions == 0)).await;
+    tui.touche(KeyCode::Char('u'));
+    tui.attendre("marqué non lu", |a| canal(a, &id).is_some_and(|c| c.unread)).await;
+    tui.touche(KeyCode::Char('+'));
+    tui.attendre("favori", |a| canal(a, &id).is_some_and(|c| c.favourite)).await;
+    tui.touche(KeyCode::Char('-'));
+    tui.attendre("basse priorité", |a| canal(a, &id).is_some_and(|c| c.low_priority && !c.favourite)).await;
+    tui.touche(KeyCode::Char('-'));
+    tui.attendre("rangement retiré", |a| canal(a, &id).is_some_and(|c| !c.low_priority)).await;
+
+    // La sourdine, puis un mot-clé du compte.
+    tui.touche(KeyCode::Char('a'));
+    for _ in 0..3 {
+        tui.touche(KeyCode::Down);
+    }
+    tui.touche(KeyCode::Enter);
+    tui.attendre("sourdine", |a| canal(a, &id).is_some_and(|c| c.notify == Some(NotifyMode::Mute))).await;
+    let mot = nom("astreinte");
+    tui.envoyer(&mot);
+    let suivi = |appli: &Appli| appli.alertes.as_ref().and_then(|a| a.mots.clone()).is_some_and(|m| m.contains(&mot));
+    tui.attendre("mot-clé ajouté", suivi).await;
+    let place = tui.appli.alertes.as_ref().unwrap().mots.as_ref().unwrap().iter().position(|m| *m == mot).unwrap();
+    tui.appli.alertes.as_mut().unwrap().choisi = 4 + place;
+    tui.touche(KeyCode::Delete);
+    tui.attendre("mot-clé retiré", |a| !suivi(a)).await;
+    tui.touche(KeyCode::Esc);
+
+    // Enregistrer un message, se le faire rappeler, puis les retrouver.
+    tui.touche(KeyCode::Enter);
+    tui.choisir("Alice, tu peux relire ?").await;
+    tui.touche(KeyCode::Char('g'));
+    tui.attendre("message enregistré", |a| a.info.as_deref().is_some_and(|i| i.starts_with("Message enregistré")))
+        .await;
+    tui.touche(KeyCode::Char('r'));
+    tui.touche(KeyCode::Enter);
+    tui.attendre("rappel posé", |a| a.info.as_deref().is_some_and(|i| i.starts_with("Rappel"))).await;
+    tui.touche(KeyCode::Esc);
+    tui.touche(KeyCode::Esc);
+    tui.touche(KeyCode::Char('g'));
+    let les_deux = |appli: &Appli| {
+        appli.gardes.as_ref().is_some_and(|g| {
+            let ici = |l: &[alpaga_tui::gardes::Garde]| {
+                l.iter().any(|m| m.room_id == id && m.body == "Alice, tu peux relire ?")
+            };
+            ici(&g.rappels) && g.enregistres.as_deref().is_some_and(ici)
+        })
+    };
+    tui.attendre("les deux dans la vue", les_deux).await;
+    assert!(!tui.canal(&id).invited);
+}
+
+/// Parcourir une équipe et rejoindre un de ses canaux (#936), puis écrire à
+/// quelqu'un depuis la liste des membres (#947, #934).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_rejoindre_un_canal_de_l_equipe() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+
+    // Une équipe (un espace) de bob, avec un canal ouvert et un sur invitation.
+    let etat = |evenement: Value| Raw::new(&evenement).unwrap().cast_unchecked();
+    let mut enfants = Vec::new();
+    for (quoi, regle) in [("Ouvert", "public"), ("Privé", "invite")] {
+        let mut demande = NouveauSalon::new();
+        demande.name = Some(nom(quoi));
+        demande.initial_state =
+            vec![etat(json!({"type": "m.room.join_rules", "state_key": "", "content": {"join_rule": regle}}))];
+        enfants.push(bob.create_room(demande).await.expect("canal de l'équipe"));
+    }
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Équipe"));
+    demande.invite = vec![identifiant(&tui).as_str().try_into().unwrap()];
+    demande.creation_content = Some(Raw::new(&json!({"type": "m.space"})).unwrap().cast_unchecked());
+    demande.initial_state = enfants
+        .iter()
+        .map(|c| etat(json!({"type": "m.space.child", "state_key": c.room_id(), "content": {"via": ["localhost"]}})))
+        .collect();
+    let equipe = bob.create_room(demande).await.expect("équipe de bob");
+    let (equipe, ouvert) = (equipe.room_id().to_string(), enfants[0].room_id().to_string());
+
+    // Entrer dans l'équipe : une invitation, ou l'équipe elle-même, selon ce que la liste montre.
+    tui.attendre("invitation à l'équipe", |a| canal(a, &equipe).is_some_and(|c| c.invited)).await;
+    tui.aller_sur(AUTRES, &equipe);
+    tui.touche(KeyCode::Enter);
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("équipe dans la liste", |a| a.salons.teams.iter().any(|e| e.id == equipe)).await;
+
+    tui.appli.zone = Zone::Liste;
+    tui.appli.equipe = Some(equipe.clone());
+    tui.touche(KeyCode::Char('p'));
+    tui.attendre("canaux de l'équipe", |a| {
+        a.parcours.as_ref().is_some_and(|p| p.canaux.as_ref().is_some_and(|c| c.len() == 2))
+    })
+    .await;
+    tui.taper("privé");
+    tui.touche(KeyCode::Enter);
+    assert!(tui.appli.avis.as_deref().is_some_and(|a| a.contains("sur invitation")));
+    for _ in 0.."privé".chars().count() {
+        tui.touche(KeyCode::Backspace);
+    }
+    tui.taper("ouvert");
+    tui.touche(KeyCode::Enter);
+    let est_ouvert = |a: &Appli| a.zone == Zone::Canal && a.canal_ouvert.as_ref().is_some_and(|v| v.room_id == ouvert);
+    tui.attendre("canal rejoint et ouvert", est_ouvert).await;
+    tui.envoyer("Bonjour l’équipe");
+    chez_bob(&bob, &enfants[0], "message dans le canal rejoint", |e| e["content"]["body"] == "Bonjour l’équipe").await;
+
+    // Écrire à bob depuis les membres : la conversation se crée au premier message.
+    tui.ctrl('l');
+    tui.attendre("membres", |a| a.membres.as_ref().is_some_and(|m| m.visibles().len() == 2)).await;
+    tui.taper(&variable("ALPAGA_ESSAI_UTILISATEUR_B"));
+    tui.touche(KeyCode::Enter);
+    let demande = |a: &Appli| a.direct.as_ref().is_some_and(|d| d.a.is_some());
+    tui.attendre("conversation cherchée", |a| demande(a) || (a.direct.is_none() && a.zone == Zone::Canal)).await;
+    if demande(&tui.appli) {
+        tui.envoyer("Bonjour bob");
+        tui.attendre("conversation créée et ouverte", |a| a.direct.is_none() && a.zone == Zone::Canal).await;
+    } else {
+        tui.envoyer("Bonjour bob");
+    }
+    let direct = tui.appli.canal_ouvert.as_ref().unwrap().room_id.clone();
+    assert_ne!(direct, ouvert);
+    let direct = RoomId::parse(&direct).unwrap();
+    let limite = Instant::now() + PATIENCE;
+    let salon = loop {
+        synchroniser(&bob).await;
+        if let Some(salon) = bob.get_room(&direct) {
+            break salon;
+        }
+        assert!(Instant::now() < limite, "bob n'est pas invité");
+    };
+    if salon.state() == RoomState::Invited {
+        salon.join().await.expect("bob entre dans la conversation");
+    }
+    tui.attendre("conversation directe dans la liste", |a| canal(a, direct.as_str()).is_some_and(Canal::direct)).await;
+}
