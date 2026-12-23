@@ -19,6 +19,7 @@ use crate::{
     alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
+    citer::{Cite, ReponseCitee},
     depart::Depart,
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
@@ -29,6 +30,7 @@ use crate::{
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
+    trouve::Vise,
 };
 
 /// Les fils où l'on participe : l'événement du moteur, et la réponse à
@@ -170,6 +172,20 @@ pub enum Action {
         room_id: String,
         thread_root: Option<String>,
     },
+    /// Ouvre le canal autour d'un message (#1215).
+    Viser {
+        room_id: String,
+        event_id: String,
+    },
+    /// Canal ouvert autour d'un message : charge les suivants.
+    Avancer {
+        room_id: String,
+    },
+    /// Le canal revient à ses derniers messages ; puis `puis`.
+    AuDirect {
+        room_id: String,
+        puis: Vec<Action>,
+    },
     Envoyer {
         room_id: String,
         thread_root: Option<String>,
@@ -177,6 +193,8 @@ pub enum Action {
         /// Les personnes que le texte mentionne (#1118).
         citees: Vec<Citee>,
     },
+    /// Répond en citant un message (#1216).
+    Repondre(ReponseCitee),
     /// Ajoute ou retire sa réaction sur un message (#929).
     Reagir {
         room_id: String,
@@ -422,6 +440,8 @@ struct Refus {
     avis: String,
     edition: Option<Edition>,
     texte: String,
+    /// Une réponse citée qui n'est pas partie (#1216).
+    reponse: Option<ReponseCitee>,
 }
 
 /// Une nouvelle conversation directe (#934), comme « Nouveau message » du
@@ -528,6 +548,9 @@ pub struct Recherche {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Resultat {
+    /// L'identifiant du message ; absent pour ouvrir le canal ou le fil seul.
+    #[serde(rename = "key")]
+    pub event_id: Option<String>,
     pub room_id: String,
     pub thread_root: Option<String>,
     pub sender_name: String,
@@ -568,6 +591,8 @@ pub struct Vue {
     pub choisi: Option<String>,
     /// Dernier message marqué lu.
     dernier_lu: Option<String>,
+    /// Le message à choisir dès qu'il est chargé (#1215).
+    pub(crate) vise: Option<Vise>,
 }
 
 impl Vue {
@@ -606,7 +631,9 @@ pub struct Appli {
     pub(crate) mentionnables: Option<Mentionnables>,
     /// Les brouillons des autres zones de saisie, tels que le moteur les garde
     /// (#940) ; vide pour un brouillon effacé.
-    brouillons: HashMap<Lieu, Brouillon>,
+    pub(crate) brouillons: HashMap<Lieu, Brouillon>,
+    /// Le message auquel répond chaque zone de saisie (#1216).
+    pub(crate) cites: HashMap<Lieu, Cite>,
     /// La saisie modifie ce message au lieu d'en écrire un nouveau (#932).
     pub edition: Option<Edition>,
     /// « Supprimer ce message ? » est affiché (#932).
@@ -709,6 +736,7 @@ impl Appli {
             proposition: None,
             mentionnables: None,
             brouillons: HashMap::new(),
+            cites: HashMap::new(),
             edition: None,
             suppression: None,
             jointe: None,
@@ -903,6 +931,7 @@ impl Appli {
                         self.fil_ouvert = None;
                         self.vider_la_saisie();
                         self.brouillons.clear();
+                        self.cites.clear();
                         self.mentionnables = None;
                         self.suppression = None;
                         self.jointe = None;
@@ -949,7 +978,12 @@ impl Appli {
             vue.choisi = None;
         }
         vue.timeline = timeline;
-        if dernier.is_some() && dernier != vue.dernier_lu {
+        if let Some(action) = vue.chercher_le_vise() {
+            return Some(action);
+        }
+        // Lire d'anciens messages ne lit pas les derniers (#1215).
+        let au_bout = vue.timeline.focus.as_ref().is_none_or(|f| f.at_end);
+        if au_bout && dernier.is_some() && dernier != vue.dernier_lu {
             vue.dernier_lu = dernier;
             return Some(Action::Lu { room_id: vue.room_id.clone(), thread_root: vue.thread_root.clone() });
         }
@@ -975,10 +1009,13 @@ impl Appli {
 
     /// Une touche.
     pub fn touche(&mut self, cle: KeyEvent) -> Option<Action> {
-        self.suivre_la_saisie(|appli| appli.appliquer(cle))
+        self.suivre_la_saisie(|appli| {
+            let action = appli.appliquer(cle)?;
+            Some(appli.envoyer_au_direct(action))
+        })
     }
 
-    fn lieu(&self) -> Option<Lieu> {
+    pub(crate) fn lieu(&self) -> Option<Lieu> {
         self.vue_active().map(|vue| (vue.room_id.clone(), vue.thread_root.clone()))
     }
 
@@ -1601,16 +1638,28 @@ impl Appli {
         }
     }
 
-    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil. La liste
-    /// passe à une équipe qui montre ce canal.
+    /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil, sur le
+    /// message trouvé (#1215). La liste passe à une équipe qui montre ce canal.
     pub(crate) fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
         self.montrer(resultat.room_id.clone());
         let canal = self.ouvrir_canal();
         // Un canal remplacé n'est plus dans la liste : le curseur y va sur sa suite (#1150).
         self.montrer(self.salons.a_sa_place(&resultat.room_id).to_owned());
-        let Some(racine) = resultat.thread_root else { return canal };
+        let Some(racine) = resultat.thread_root else {
+            let vue = self.canal_ouvert.as_mut().filter(|vue| vue.room_id == resultat.room_id);
+            let viser = vue.zip(resultat.event_id).and_then(|(vue, id)| vue.viser(id));
+            return match (canal, viser) {
+                (Some(canal), Some(viser)) => Some(Action::Suite(vec![canal, viser])),
+                (canal, viser) => canal.or(viser),
+            };
+        };
         let mut suite: Vec<Action> = canal.into_iter().collect();
-        self.fil_ouvert = Some(Vue::new(resultat.room_id.clone(), Some(racine.clone())));
+        let mut fil = Vue::new(resultat.room_id.clone(), Some(racine.clone()));
+        // Rien n'y est encore chargé : le message sera choisi à son arrivée.
+        if let Some(id) = resultat.event_id {
+            fil.viser(id);
+        }
+        self.fil_ouvert = Some(fil);
         self.zone = Zone::Fil;
         suite.push(Action::Ouvrir { room_id: resultat.room_id, thread_root: Some(racine), fermer: Vec::new() });
         Some(Action::Suite(suite))
@@ -1833,6 +1882,9 @@ impl Appli {
                     self.vider_la_saisie();
                     return None;
                 }
+                if self.ne_plus_citer().is_some() {
+                    return None;
+                }
                 if self.vue_active_mut().and_then(|vue| vue.choisi.take()).is_some() {
                     return None;
                 }
@@ -1860,7 +1912,15 @@ impl Appli {
                     let action = match sondages::commande(&texte) {
                         Commande::Texte(texte) => {
                             let citees = citations::presentes(&texte, &self.citees);
-                            Action::Envoyer { room_id, thread_root, texte, citees }
+                            match self.ne_plus_citer() {
+                                Some(cite) => {
+                                    if let Some(vue) = self.vue_active_mut() {
+                                        vue.choisi = None;
+                                    }
+                                    Action::Repondre(ReponseCitee { room_id, thread_root, texte, citees, cite })
+                                }
+                                None => Action::Envoyer { room_id, thread_root, texte, citees },
+                            }
                         }
                         Commande::Emote(texte) => Action::EnvoyerUneAction { room_id, thread_root, texte },
                         // Rien ne part, et le texte reste.
@@ -1872,7 +1932,7 @@ impl Appli {
                     self.vider_la_saisie();
                     return Some(action);
                 }
-                if dans_un_fil {
+                if dans_un_fil || self.cite().is_some() {
                     return None;
                 }
                 // Le fil du message choisi.
@@ -1893,9 +1953,15 @@ impl Appli {
                 None
             }
             KeyCode::Down => {
-                self.choisir(false);
-                None
+                // Sous le dernier chargé, la suite, s'il y en a une (#1215).
+                let suite = self.avancer(true);
+                if suite.is_none() {
+                    self.choisir(false);
+                }
+                suite
             }
+            KeyCode::PageDown => self.avancer(false),
+            KeyCode::Char('d') if ctrl && !dans_un_fil => self.au_direct(),
             KeyCode::PageUp => {
                 let au_debut = self.vue_active().is_some_and(|vue| vue.timeline.at_start);
                 (!au_debut).then_some(Action::Remonter { room_id, thread_root })
@@ -1942,6 +2008,10 @@ impl Appli {
             }
             KeyCode::Char('c') if !ctrl && self.en_main().is_some_and(Message::cloturable) => {
                 self.proposer_la_cloture();
+                None
+            }
+            KeyCode::Char('a') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.citer();
                 None
             }
             // Garder un message, ou se le faire rappeler (#944).
@@ -2012,7 +2082,8 @@ impl Appli {
     /// Le message choisi, tant que rien ne s'écrit : les touches 1 à 6, « e »
     /// et Suppr agissent sur lui.
     pub fn en_main(&self) -> Option<&Message> {
-        (self.brouillon.is_empty() && self.edition.is_none()).then(|| self.message_choisi()).flatten()
+        let rien = self.brouillon.is_empty() && self.edition.is_none() && self.cite().is_none();
+        rien.then(|| self.message_choisi()).flatten()
     }
 
     fn vider_la_saisie(&mut self) {
@@ -2028,6 +2099,9 @@ impl Appli {
         self.info = None;
         self.avis = Some(refus.avis);
         self.attendu = None;
+        if let Some(reponse) = refus.reponse {
+            self.reponse_refusee(reponse);
+        }
         let Some(edition) = refus.edition else { return };
         let affiche = self
             .vue_active()
@@ -2312,7 +2386,7 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 if let Err(e) = service.edit_message(room_id, thread_root, event_id, markdown, mentions).await {
                     tracing::warn!("modification : {e:#}");
                     let avis = format!("Modification non enregistrée : {e}");
-                    prevenir(&retour, &Refus { avis, edition: Some(edition), texte });
+                    prevenir(&retour, &Refus { avis, edition: Some(edition), texte, ..Default::default() });
                 }
             });
         }
@@ -2597,10 +2671,15 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
         Action::Notifier { room_id, mode } => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                if let Err(e) = service.set_notify_mode(room_id, mode).await {
-                    tracing::warn!("notifications du canal : {e:#}");
-                    prevenir(&retour, &Refus { avis: format!("Réglage non enregistré : {e}"), ..Default::default() });
-                }
+                let avis = match service.set_notify_mode(room_id, mode).await {
+                    Ok(true) => return,
+                    Ok(false) => crate::alertes::ROOM_PERDU.to_owned(),
+                    Err(e) => {
+                        tracing::warn!("notifications du canal : {e:#}");
+                        format!("Réglage non enregistré : {e}")
+                    }
+                };
+                prevenir(&retour, &Refus { avis, ..Default::default() });
             });
         }
         Action::Parcourir(equipe) => {
@@ -2685,6 +2764,35 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
             });
         }
+        Action::Viser { room_id, event_id } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                if let Err(e) = service.timeline_focus(room_id, event_id).await {
+                    tracing::warn!("message trouvé : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Message introuvable : {e}"), ..Default::default() });
+                }
+            });
+        }
+        Action::Avancer { room_id } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.timeline_paginate_forward(room_id).await {
+                    tracing::warn!("messages suivants : {e:#}");
+                }
+            });
+        }
+        Action::AuDirect { room_id, puis } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                service.timeline_close(room_id.clone(), None).await;
+                if let Err(e) = service.clone().timeline_open(room_id, None).await {
+                    tracing::warn!("retour aux derniers messages : {e:#}");
+                }
+                // Le canal est rouvert : ce qui part s'y affiche.
+                for action in puis {
+                    executer(&service, &retour, action);
+                }
+            });
+        }
         Action::Reagir { room_id, thread_root, event_id, cle } => {
             tokio::spawn(async move {
                 if let Err(e) = service.toggle_reaction(room_id, thread_root, event_id, cle).await {
@@ -2698,6 +2806,21 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
                 if let Err(e) = service.send_message(room_id, thread_root, markdown, mentions, Vec::new(), None).await {
                     tracing::warn!("envoi : {e:#}");
+                }
+            });
+        }
+        Action::Repondre(reponse) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let ReponseCitee { room_id, thread_root, texte, citees, cite } = reponse.clone();
+                let (markdown, mentions) = citations::rendre(&texte, &citees);
+                let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
+                let envoi =
+                    service.send_message(room_id, thread_root, markdown, mentions, Vec::new(), Some(cite.event_id));
+                if let Err(e) = envoi.await {
+                    tracing::warn!("réponse : {e:#}");
+                    let avis = format!("Réponse non envoyée : {e}");
+                    prevenir(&retour, &Refus { avis, reponse: Some(reponse), ..Default::default() });
                 }
             });
         }
@@ -3778,7 +3901,8 @@ mod tests {
         assert!(appli.brouillon.is_empty() && appli.edition.is_none());
 
         // Refusée : l'avis s'affiche et le texte revient ; vidé, il ne part ni ne supprime.
-        let refus = Refus { avis: "Refusé".into(), edition: Some(edition), texte: texte.clone() };
+        let refus =
+            Refus { avis: "Refusé".into(), edition: Some(edition), texte: texte.clone(), ..Default::default() };
         appli.recevoir(AVIS, &serde_json::to_string(&refus).unwrap());
         assert_eq!((appli.avis.as_deref(), &appli.brouillon), (Some("Refusé"), &texte));
         for _ in texte.chars() {

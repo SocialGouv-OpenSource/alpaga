@@ -19,6 +19,11 @@ use crate::{
 /// L'événement de la TUI qui porte les mots-clés du compte.
 pub const MOTS: &str = "tui:mots-cles";
 
+/// Le niveau est enregistré, mais « ignorer @room », réglé dans l'app, n'a pas
+/// pu être remis (#1194). Ce réglage n'est pas proposé ici : l'avis y renvoie.
+pub const ROOM_PERDU: &str =
+    "Le niveau est enregistré, mais Tchap n’a pas gardé le réglage qui ignore @room. Vérifiez-le dans l’app Alpaga.";
+
 /// Les quatre niveaux du bureau (`notifyLevels`), dans le même ordre.
 const NIVEAUX: [(Option<NotifyMode>, &str); 4] = [
     (None, "Par défaut"),
