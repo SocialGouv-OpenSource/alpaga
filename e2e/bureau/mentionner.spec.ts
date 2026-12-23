@@ -1,8 +1,8 @@
-// Mentionner une personne avec « @ » (#988), en mode démo : la liste des membres du canal,
-// filtrée par la frappe, le choix au clavier, l'étiquette dans la zone de saisie, le message
-// envoyé avec sa pastille, et un message qui vous cite mis en avant. L'insertion elle-même,
-// vue du clavier du téléphone, a son essai dans `commun/emoji.spec.ts` (#298) ; rien ne
-// jouait la liste au clavier, le bouton « @ », l'envoi ni la mise en avant.
+// Mentionner une personne avec « @ » (#988), en mode démo : la liste des membres du canal et
+// de ses invités (#1181), filtrée par la frappe, le choix au clavier, l'étiquette dans la zone
+// de saisie, le message envoyé avec sa pastille, et un message qui vous cite mis en avant.
+// L'insertion elle-même, vue du clavier du téléphone, a son essai dans `commun/emoji.spec.ts`
+// (#298) ; rien ne jouait la liste au clavier, le bouton « @ », l'envoi ni la mise en avant.
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -99,4 +99,46 @@ test("un message qui vous cite, ou qui cite tout le canal, est mis en avant (#98
   const fond = (message: typeof ordinaire) => message.evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(await fond(pourVous)).not.toBe(await fond(ordinaire));
   expect(await fond(pourTous)).toBe(await fond(pourVous));
+});
+
+test("une personne invitée, pas encore entrée, se mentionne aussi ; « @room » ne la compte pas (#1181)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  // La liste est déjà lue avant l'invitation : l'invitation doit la faire relire.
+  await saisie(page).focus();
+  await page.keyboard.type("@");
+  await expect(personnes(page).getByRole("option")).toHaveText(MEMBRES);
+  await page.keyboard.press("Backspace");
+
+  await page.getByTitle("Gérer le canal").click();
+  await page.getByRole("menuitem", { name: "Inviter des personnes" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Inviter des personnes" });
+  await fenetre.getByRole("searchbox", { name: "Nom ou adresse e-mail" }).fill("camille");
+  const rangee = fenetre.locator(".browse-row");
+  await expect(rangee).toContainText("Camille Roux");
+  await rangee.getByRole("button", { name: "Inviter" }).click();
+  await expect(rangee).toContainText("Invité ✓");
+  await fenetre.getByRole("button", { name: "Terminé" }).click();
+  await expect(fenetre).toBeHidden();
+
+  // L'invitée est proposée. Tant que la liste n'est pas relue, l'ancienne s'affiche : la
+  // trouver prouve la relecture, avant de regarder la liste entière.
+  await saisie(page).focus();
+  await page.keyboard.type("Bienvenue @cam");
+  await expect(personnes(page).getByRole("option")).toHaveText([/Camille Roux/]);
+  // Sans frappe, les membres entrés passent avant l'invitée, et « @room » compte toujours 7
+  // membres : une invitée ne reçoit rien du canal avant d'y entrer.
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Backspace");
+  await expect(personnes(page).getByRole("option")).toHaveText(MEMBRES);
+  await page.keyboard.type("cam");
+  await expect(personnes(page).getByRole("option")).toHaveText([/Camille Roux/]);
+  await page.keyboard.press("Enter");
+  await expect(saisie(page)).toHaveValue("Bienvenue @Camille Roux ");
+  await page.keyboard.press("Enter");
+  // La pastille pointe sur l'invitée. Son nom vient des messages chargés, ou de l'identifiant :
+  // ceux de la démo n'ont pas le suffixe de Tchap qui donne « Prénom Nom ».
+  const pastille = messages(page).last().locator("a.pill");
+  await expect(pastille).toHaveAttribute("href", "https://matrix.to/#/@camille.roux:demo");
 });
