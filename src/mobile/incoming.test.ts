@@ -1,8 +1,9 @@
 // Partage reçu d’une autre app (#962) : ce que la page fait d’une description venue d’ailleurs.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getState, setState } from "../lib/store";
 import { formatMib } from "../lib/uploads";
-import { readManifest, sharedName, sharedText, sharedType, shareTitle, usable } from "./incoming";
+import { checkIncoming, dropIncoming, readManifest, sharedName, sharedText, sharedType, shareTitle, usable } from "./incoming";
 
 describe("nom d’un fichier reçu", () => {
   it("un nom ordinaire reste tel quel, accents et espaces compris", () => {
@@ -72,5 +73,54 @@ describe("description donnée par Android", () => {
     const share = readManifest({ id: "a", text: 12, files: "non" });
     expect(share).toEqual({ id: "a", text: "", files: [], notes: [] });
     expect(share && usable(share)).toBe(false);
+  });
+});
+
+describe("un partage perdu, et un plus ancien qui attend", () => {
+  const LOST = {
+    interrupted: "Un partage a été interrompu avant la fin. Partagez-le à nouveau.",
+    failed: "Le partage n’a pas pu être reçu. Il manque peut-être de la place sur le téléphone.",
+  };
+  let answers: object[] = [];
+  let dropped: string[] = [];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    answers = [];
+    dropped = [];
+    vi.stubGlobal("window", {
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+      AlpagaAndroid: {
+        pendingShare: () => (answers.length ? JSON.stringify(answers.shift()) : ""),
+        dropShare: (id: string) => dropped.push(id),
+      },
+    });
+    setState({ toast: null });
+  });
+  afterEach(() => {
+    dropIncoming({ id: "ancien", text: "", files: [], notes: [] });
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it.each(["interrupted", "failed"] as const)("%s : le message reste, même si l’ancien en avait remplacé un autre", (kind) => {
+    answers = [{ [kind]: true }, { id: "ancien", text: "a", at: Date.now(), replaced: true }];
+    checkIncoming();
+    expect(getState().toast).toBe(LOST[kind]);
+    expect(dropped).toEqual([]);
+  });
+
+  it.each(["interrupted", "failed"] as const)("%s : si l’ancien a plus d’une heure, un seul message dit les deux", (kind) => {
+    answers = [{ [kind]: true }, { id: "ancien", text: "a", at: Date.now() - 61 * 60_000 }];
+    checkIncoming();
+    expect(getState().toast).toBe(`${LOST[kind]} Un autre, reçu il y a plus d’une heure, a été effacé.`);
+    expect(dropped).toEqual(["ancien"]);
+  });
+
+  it("sans perte, le remplacement se dit toujours", () => {
+    answers = [{ id: "ancien", text: "a", at: Date.now(), replaced: true }];
+    checkIncoming();
+    expect(getState().toast).toMatch(/^Ce partage remplace le précédent/);
   });
 });

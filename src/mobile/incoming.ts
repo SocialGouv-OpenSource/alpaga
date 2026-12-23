@@ -143,43 +143,55 @@ let slow: number | undefined;
 /** Demande à Android ce qui attend : au démarrage de la page, puis à chaque `alpaga-partage`. */
 export function checkIncoming() {
   // Perdu : l’agent le sait, puis un partage plus ancien, s’il attend toujours, est proposé.
-  if (readPending()) readPending();
+  const lost = readPending(null);
+  if (lost) readPending(lost);
 }
 
-/** Vrai si Android dit qu’un partage est perdu. Il ne le dit qu’une fois. */
-function readPending(): boolean {
+/**
+ * Lit ce qu’Android a à dire, et rend le message affiché s’il annonce un partage perdu ; il ne
+ * l’annonce qu’une fois. `lost` : ce message, à la seconde lecture. Un seul s’affiche à la
+ * fois : celui-là ne doit pas être remplacé avant d’avoir été vu.
+ */
+function readPending(lost: string | null): string | null {
   const pending = bridge()?.pendingShare?.();
   window.clearTimeout(slow);
-  if (!pending) return false;
+  if (!pending) return null;
   let json: Record<string, unknown>;
   try {
     json = JSON.parse(pending) as Record<string, unknown>;
   } catch {
-    return false;
+    return null;
   }
   if (json.receiving === true) {
     // Un fichier rangé en ligne se télécharge d’abord : un mot, s’il le faut.
     slow = window.setTimeout(() => notify("Réception du partage…"), 600);
-    return false;
+    return null;
   }
   if (json.failed === true) {
-    notify("Le partage n’a pas pu être reçu. Il manque peut-être de la place sur le téléphone.");
-    return true;
+    const message = "Le partage n’a pas pu être reçu. Il manque peut-être de la place sur le téléphone.";
+    notify(message);
+    return message;
   }
   if (json.interrupted === true) {
-    notify("Un partage a été interrompu avant la fin. Partagez-le à nouveau.");
-    return true;
+    const message = "Un partage a été interrompu avant la fin. Partagez-le à nouveau.";
+    notify(message);
+    return message;
   }
   const share = readManifest(json);
-  if (!share || share.id === current?.id) return false;
+  if (!share || share.id === current?.id) return null;
   if (Date.now() - number(json.at) > EXPIRES) {
     bridge()?.dropShare?.(share.id);
-    notify("Un partage reçu il y a plus d’une heure a été effacé. Partagez-le à nouveau.");
-    return false;
+    notify(
+      lost
+        ? `${lost} Un autre, reçu il y a plus d’une heure, a été effacé.`
+        : "Un partage reçu il y a plus d’une heure a été effacé. Partagez-le à nouveau.",
+    );
+    return null;
   }
-  if (json.replaced === true) notify("Ce partage remplace le précédent, qui n’avait pas été placé dans un canal.");
+  // Après une perte, ce remplacement-là est plus ancien : il ne compte plus.
+  if (json.replaced === true && !lost) notify("Ce partage remplace le précédent, qui n’avait pas été placé dans un canal.");
   set(share);
-  return false;
+  return null;
 }
 
 /** Efface la copie gardée par Android et oublie le partage. */
