@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use super::declaration::Integration;
+use super::{declaration::Integration, registre::Registered};
 
 const FILE: &str = "integrations.json";
 
@@ -38,10 +38,6 @@ impl Settings {
 
     pub fn enabled(&self, key: &str) -> bool {
         self.0.get(key).copied().unwrap_or(false)
-    }
-
-    pub fn any(&self) -> bool {
-        self.0.values().any(|on| *on)
     }
 
     /// Éteinte, la clé reste écrite : c'est elle qui montre une intégration réservée.
@@ -78,9 +74,10 @@ impl Settings {
         if self.enabled(key) { Ok(()) } else { Err(OFF.into()) }
     }
 
-    /// Refuse quand aucune intégration n'est allumée : la coque n'a rien à porter.
-    pub fn require_any(&self) -> Result<(), String> {
-        if self.any() { Ok(()) } else { Err(OFF.into()) }
+    /// Refuse quand aucune intégration du registre n'est allumée : la coque n'a
+    /// rien à porter. Une clé que l'app ne connaît pas ne compte pas.
+    pub fn require_any(&self, registry: &[Registered]) -> Result<(), String> {
+        if registry.iter().any(|(integration, _)| self.enabled(integration.key)) { Ok(()) } else { Err(OFF.into()) }
     }
 }
 
@@ -130,7 +127,7 @@ pub fn set(app: &AppHandle, key: &str, on: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coque::registre;
+    use crate::coque::{essais, registre};
 
     /// Éteint par défaut : sans fichier, avec un fichier vide, illisible ou
     /// d'une autre forme.
@@ -147,9 +144,8 @@ mod tests {
         ] {
             let settings = Settings::read(bytes);
             assert!(!settings.enabled("studio"), "{}", String::from_utf8_lossy(bytes));
-            assert!(!settings.any());
             assert_eq!(settings.require("studio"), Err(OFF.into()));
-            assert_eq!(settings.require_any(), Err(OFF.into()));
+            assert_eq!(settings.require_any(&essais::registry()), Err(OFF.into()));
         }
     }
 
@@ -159,7 +155,9 @@ mod tests {
         let mut settings = Settings::default();
         settings.set("studio", true);
         assert_eq!(settings.require("studio"), Ok(()));
-        assert_eq!(settings.require_any(), Ok(()));
+        assert_eq!(settings.require_any(&essais::registry()), Ok(()));
+        // L'app n'en connaît aucune : le même fichier n'ouvre rien.
+        assert_eq!(settings.require_any(&registre::all()), Err(OFF.into()));
         assert_eq!(settings.require("autre"), Err(OFF.into()));
         let saved = Settings::read(&settings.write());
         assert_eq!(saved, settings);
@@ -167,7 +165,7 @@ mod tests {
         // Éteint de nouveau : plus rien n'est allumé, et le fichier le dit.
         settings.set("studio", false);
         assert_eq!(settings.write(), br#"{"studio":false}"#);
-        assert_eq!(Settings::read(&settings.write()).require_any(), Err(OFF.into()));
+        assert_eq!(Settings::read(&settings.write()).require_any(&essais::registry()), Err(OFF.into()));
     }
 
     const OPEN: Integration = {
@@ -194,7 +192,7 @@ mod tests {
         assert_eq!(boxes(&Settings::read(b"{\"autre\":true}")), [("ouverte", false)]);
         let mut settings = Settings::read(b"{\"reservee\":false}");
         assert_eq!(boxes(&settings), [("ouverte", false), ("reservee", false)]);
-        assert!(!settings.any());
+        assert!(!settings.enabled("reservee"));
         settings.set("reservee", true);
         assert_eq!(boxes(&settings), [("ouverte", false), ("reservee", true)]);
         // Décochée, elle reste visible, au lancement suivant aussi.

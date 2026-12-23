@@ -2,19 +2,24 @@
 //!
 //! La preuve que le contrat est générique : l'une n'a ni micro, ni réseau, ni
 //! profil ; une autre demande tout cela. Elles passent par les mêmes règles, les
-//! mêmes fichiers, sans une ligne de plus dans la coque.
+//! mêmes fichiers et le même état, sans une ligne de plus dans la coque.
+
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
+use tauri::AppHandle;
 
 use super::{
-    commandes,
+    Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
     declaration::{
         Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
     },
-    registre,
+    epingles::Pins,
+    registre::{self, Registered},
     reglage::Settings,
     regles::{Asked, FOCUS_END, FOCUS_START, FULLSCREEN_OFF, FULLSCREEN_ON, Generated, Message, Rules},
     reseau::Host,
+    suits,
 };
 
 /// Une intégration de test : un bloc-notes, sans micro ni réseau.
@@ -31,6 +36,29 @@ const NOTES: Integration = {
     integration
 };
 
+/// Ce que l'intégration de test fait de son onglet : elle retient ses messages.
+#[derive(Default)]
+struct Notes(Mutex<Vec<String>>);
+
+impl Behaviour for Notes {
+    fn message(&self, _app: &AppHandle, message: Message) {
+        self.0.lock().unwrap().push(message.contenu);
+    }
+    fn closing(&self, _app: &AppHandle, _why: &str) {}
+    fn closed(&self, _app: &AppHandle) {}
+    fn exit(&self, _app: &AppHandle) {}
+    fn empty(&self, _app: &AppHandle) -> Pending<EmptyState> {
+        Box::pin(async { EmptyState::default() })
+    }
+    fn act(&self, _app: &AppHandle, _action: String, _dark: bool) -> Pending<Result<Followup, String>> {
+        Box::pin(async { Ok(Followup::default()) })
+    }
+}
+
+fn notes() -> Arc<dyn Behaviour> {
+    Arc::new(Notes::default())
+}
+
 /// Une intégration qui s'ouvre seule, sans contexte, et peut demander tout l'écran.
 const TABLEAU: Integration = {
     let mut integration = Integration::new("tableau", "alpaga-tableau");
@@ -44,6 +72,15 @@ const TABLEAU: Integration = {
         phrase: "Le tableau n'est pas ouvert.",
         actions: &[Action { id: OPEN_ACTION, label: "Ouvrir le tableau" }],
     };
+    integration
+};
+
+/// Un onglet qui ne s'épingle pas : une seconde intégration de test.
+const MEMO: Integration = {
+    let mut integration = Integration::new("memo", "alpaga-memo");
+    integration.title = "Mémo";
+    integration.setting.title = "Mémo";
+    integration.empty.phrase = "Aucun mémo.";
     integration
 };
 
@@ -63,6 +100,15 @@ const STUDIO: Integration = {
     integration.busy_closing = Some(Closing { gesture: "et arrêter", done: "enregistrement arrêté" });
     integration
 };
+
+/// Un registre comme en aurait une app avec ces intégrations.
+pub fn registry() -> Vec<Registered> {
+    vec![(&NOTES, notes()), (&STUDIO, notes()), (&MEMO, notes()), (&TABLEAU, notes())]
+}
+
+fn ids(shell: &Shell) -> Vec<&'static str> {
+    shell.state().onglets.iter().map(|tab| tab.id).collect()
+}
 
 fn rules() -> Rules {
     Rules::new(&NOTES, Vec::new(), Some(std::env::temp_dir().join("alpaga-notes-absent")), Vec::new()).unwrap()
@@ -328,18 +374,426 @@ fn seuls_les_messages_acceptes_passent() {
     assert_eq!(kept.iter().map(|message| message.contenu.as_str()).collect::<Vec<_>>(), ["une", "trois"]);
 }
 
-/// Rien n'est branché : aucune intégration au registre, aucune allumée sans
-/// fichier de réglages, et `lib.rs` ne fait que déclarer le module, sans
-/// commande ni appel.
+/// Le verrou ne porte qu'un `wry` : celui de Tauri, que la coque emploie aussi.
+/// Deux versions, ce seraient deux moteurs de vue web dans l'app.
 #[test]
-fn rien_dans_l_app_ne_se_sert_de_la_coque() {
-    assert!(registre::all().is_empty());
-    assert!(!Settings::default().any());
-    let lib = include_str!("../lib.rs");
-    let named: Vec<&str> = lib
-        .lines()
-        .map(|line| line.split("//").next().unwrap_or_default().trim())
-        .filter(|line| line.contains("coque"))
-        .collect();
-    assert_eq!(named, ["mod coque;"]);
+fn le_verrou_ne_porte_qu_un_wry() {
+    let lock = include_str!("../../Cargo.lock");
+    let entries =
+        lock.split("[[package]]").filter(|package| package.lines().any(|line| line == "name = \"wry\"")).count();
+    assert_eq!(entries, 1, "le verrou porte {entries} entrées wry");
+}
+
+/// Ce que la barre reçoit : rien sans onglet ; sinon le chat d'abord, puis les
+/// onglets dans leur ordre d'arrivée, chacun avec le titre et l'icône de sa
+/// déclaration.
+#[test]
+fn la_liste_d_onglets_envoyee_a_la_barre() {
+    let shell = Shell::new();
+    assert_eq!(
+        serde_json::to_value(shell.state()).unwrap(),
+        json!({ "onglets": [], "actif": "chat", "pleinEcran": false })
+    );
+    // Rien à mettre devant tant qu'aucun onglet n'existe.
+    assert!(!shell.bring("notes") && !shell.bring(CHAT) && !shell.covered());
+
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert_eq!(
+        serde_json::to_value(shell.state()).unwrap(),
+        json!({
+            "actif": "chat",
+            "pleinEcran": false,
+            "onglets": [
+                {
+                    "id": "chat", "integration": "chat", "titre": "Chat", "icone": "message", "etat": "actif",
+                    "detail": null, "pastille": 0, "epingle": false, "epinglable": false, "fermable": false,
+                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null, "echec": null,
+                },
+                {
+                    "id": "notes", "integration": "notes", "titre": "Notes", "icone": "message", "etat": "actif",
+                    "detail": null, "pastille": 0, "epingle": false, "epinglable": true, "fermable": true,
+                    "fermeture": null, "apresFermeture": null, "alerte": null, "vide": null, "echec": null,
+                },
+            ],
+        })
+    );
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.reserve(&MEMO, notes()).unwrap();
+    assert_eq!(ids(&shell), [CHAT, "notes", "studio", "memo"]);
+    assert!(shell.bring("studio") && !shell.bring("studio") && shell.covered());
+    assert_eq!(shell.state().actif, "studio");
+    assert!(!shell.bring("absent"));
+    assert_eq!(shell.state().actif, "studio");
+    assert!(shell.bring(CHAT) && !shell.covered());
+    // L'icône et l'épingle viennent de la déclaration.
+    let state = shell.state();
+    assert_eq!(state.onglets[2].icone, "video");
+    assert!(state.onglets[2].epinglable && !state.onglets[3].epinglable);
+}
+
+/// Un seul exemplaire : la seconde page d'une même intégration est refusée,
+/// et rien ne change dans la barre.
+#[test]
+fn un_seul_exemplaire_par_integration() {
+    let shell = Shell::new();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    assert!(matches!(shell.reserve(&STUDIO, notes()), Err(OpenError::AlreadyOpen)));
+    assert_eq!(ids(&shell), [CHAT, "studio"]);
+    // Une autre intégration n'est pas concernée.
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert!(matches!(shell.reserve(&NOTES, notes()), Err(OpenError::AlreadyOpen)));
+    assert_eq!(ids(&shell), [CHAT, "studio", "notes"]);
+}
+
+/// Une page rouverte n'est plus celle qu'on fermait. Le délai de fermeture de la
+/// première, ou un rappel de sa vue arrivé en retard, ne ferme pas la seconde,
+/// onglet épinglé ou non.
+#[test]
+fn une_page_rouverte_n_est_pas_celle_qu_on_fermait() {
+    for pinned in [false, true] {
+        let shell = Shell::new();
+        let first = shell.reserve(&STUDIO, notes()).unwrap();
+        shell.pin("studio", pinned);
+        assert!(shell.finish_page("studio", first).is_some());
+        // Déjà finie : une fois, pas deux.
+        assert!(shell.finish_page("studio", first).is_none());
+        let second = shell.reserve(&STUDIO, notes()).unwrap();
+        assert!(second != first && shell.finish_page("studio", first).is_none());
+        assert!(shell.is_loaded("studio") && shell.finish_page("studio", second).is_some());
+        assert!(!shell.is_loaded("studio"));
+    }
+}
+
+/// Ce qu'une intégration annonce : occupée, fermer dit ce que cela entraîne ;
+/// le détail et l'alerte sont ses mots à elle, sur son onglet seulement.
+#[test]
+fn ce_qu_un_onglet_dit_de_lui() {
+    let shell = Shell::new();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.reserve(&NOTES, notes()).unwrap();
+    let waiting = Status { busy: false, detail: Some("en préparation".into()), alert: None };
+    shell.note("studio", waiting);
+    let tab = shell.state().onglets[1].clone();
+    assert_eq!(
+        (tab.etat, tab.detail.as_deref(), tab.fermeture, tab.apres_fermeture),
+        (Phase::Actif, Some("en préparation"), None, None)
+    );
+
+    let busy =
+        Status { busy: true, detail: Some("en cours, micro ouvert".into()), alert: Some("une piste muette".into()) };
+    shell.note("studio", busy.clone());
+    let tab = shell.state().onglets[1].clone();
+    assert_eq!(tab.etat, Phase::Occupe);
+    assert_eq!((tab.fermeture, tab.apres_fermeture), (Some("et arrêter"), Some("enregistrement arrêté")));
+    assert_eq!(tab.alerte.as_deref(), Some("une piste muette"));
+    // L'autre onglet n'en porte rien ; occupé, il ne dit rien de plus à la fermeture.
+    shell.note("notes", busy);
+    let other = shell.state().onglets[2].clone();
+    assert_eq!((other.etat, other.fermeture), (Phase::Occupe, None));
+    // L'état d'un onglet absent ne s'écrit nulle part.
+    shell.note("absent", Status::default());
+    assert_eq!(STUDIO.busy_closing, Some(Closing { gesture: "et arrêter", done: "enregistrement arrêté" }));
+}
+
+/// Après une fermeture, l'onglet devant devient son voisin de gauche, donc le
+/// chat en dernier recours ; le dernier onglet emporte la barre.
+#[test]
+fn fermer_met_le_voisin_de_gauche_devant() {
+    let shell = Shell::new();
+    for integration in [&NOTES, &STUDIO, &MEMO] {
+        shell.reserve(integration, notes()).unwrap();
+    }
+    shell.bring("memo");
+    assert!(shell.finish("memo").is_some());
+    assert_eq!((ids(&shell), shell.state().actif), (vec![CHAT, "notes", "studio"], "studio"));
+    // Un onglet qui n'est pas devant se ferme sans changer celui qui l'est.
+    assert!(shell.finish("notes").is_some());
+    assert_eq!((ids(&shell), shell.state().actif), (vec![CHAT, "studio"], "studio"));
+    assert!(shell.finish("studio").is_some());
+    assert_eq!(
+        serde_json::to_value(shell.state()).unwrap(),
+        json!({ "onglets": [], "actif": "chat", "pleinEcran": false })
+    );
+    assert!(!shell.covered());
+    // Rien à finir deux fois.
+    assert!(shell.finish("studio").is_none());
+}
+
+/// Épinglé, un onglet revient au lancement suivant, vide : aucune page
+/// chargée, aucune vue, le chat devant. L'épingle se garde dans un fichier qui
+/// ne porte que la clé de l'intégration.
+#[test]
+fn un_onglet_epingle_revient_vide_au_lancement() {
+    // Premier lancement : on ouvre, on épingle.
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert!(shell.pin("notes", true) && !shell.pin("notes", true));
+    let mut pins = Pins::default();
+    pins.set("notes", true);
+    assert_eq!(String::from_utf8(pins.write()).unwrap(), r#"{"epingles":["notes"]}"#);
+
+    // Lancement suivant : le fichier est relu.
+    let pins = Pins::read(&pins.write());
+    let mut settings = Settings::default();
+    settings.set("notes", true);
+    let shell = Shell::new();
+    shell.restore(&pins, &settings, registry());
+    let state = shell.state();
+    assert_eq!((ids(&shell), state.actif), (vec![CHAT, "notes"], CHAT));
+    let tab = &state.onglets[1];
+    assert_eq!((tab.etat, tab.epingle, tab.detail.as_deref()), (Phase::Vide, true, None));
+    assert_eq!(tab.vide.as_ref().map(|empty| empty.phrase.as_str()), Some("Aucune note ouverte."));
+    assert_eq!(tab.vide.as_ref().map(|empty| empty.actions.len()), Some(1));
+    // Ni page ni vue : rien n'est chargé, rien ne rend le focus, rien ne recouvre le chat.
+    assert!(shell.loaded().is_empty() && shell.front_view().is_none() && !shell.covered());
+    // Une seule fois par lancement.
+    shell.restore(&pins, &settings, registry());
+    assert_eq!(ids(&shell), [CHAT, "notes"]);
+
+    // Ouvrir sa page le garde à sa place, épinglé ; la finir le ramène à l'état vide.
+    shell.reserve(&MEMO, notes()).unwrap();
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.bring("notes");
+    assert_eq!(ids(&shell), [CHAT, "notes", "memo"]);
+    assert_eq!((shell.state().onglets[1].etat, shell.state().onglets[1].epingle), (Phase::Actif, true));
+    assert_eq!(shell.front_view(), Some("notes"));
+    assert!(shell.finish("notes").is_some());
+    let state = shell.state();
+    assert_eq!((ids(&shell), state.actif, state.onglets[1].etat), (vec![CHAT, "notes", "memo"], "notes", Phase::Vide));
+    assert!(shell.front_view().is_none() && shell.covered());
+
+    // Le fermer le ferme et le désépingle : il ne reviendra pas.
+    assert!(shell.pin("notes", false));
+    assert!(shell.remove("notes"));
+    assert_eq!((ids(&shell), shell.state().actif), (vec![CHAT, "memo"], CHAT));
+    let mut pins = pins;
+    pins.set("notes", false);
+    let shell = Shell::new();
+    shell.restore(&Pins::read(&pins.write()), &settings, registry());
+    assert!(shell.state().onglets.is_empty());
+}
+
+/// Réglage éteint : rien, même avec un onglet épinglé gardé d'une fois
+/// précédente. Une clé inconnue de l'app, ou d'une intégration qui ne
+/// s'épingle pas, ne refait pas d'onglet non plus.
+#[test]
+fn reglage_eteint_aucun_onglet_epingle_ne_revient() {
+    let mut pins = Pins::default();
+    for key in ["notes", "studio", "memo", "inconnue"] {
+        pins.set(key, true);
+    }
+    let shell = Shell::new();
+    shell.restore(&pins, &Settings::default(), registry());
+    assert_eq!(
+        serde_json::to_value(shell.state()).unwrap(),
+        json!({ "onglets": [], "actif": "chat", "pleinEcran": false })
+    );
+
+    // Tout allumé : les deux qui s'épinglent, dans l'ordre du fichier.
+    let mut settings = Settings::default();
+    for key in ["notes", "studio", "memo", "inconnue"] {
+        settings.set(key, true);
+    }
+    let shell = Shell::new();
+    shell.restore(&pins, &settings, registry());
+    assert_eq!(ids(&shell), [CHAT, "notes", "studio"]);
+    // Rallumée en cours de route : l'onglet épinglé revient, une fois.
+    let shell = Shell::new();
+    assert!(
+        shell.add_empty(&STUDIO, notes(), true)
+            && !shell.add_empty(&STUDIO, notes(), true)
+            && !shell.add_empty(&MEMO, notes(), true)
+    );
+    assert_eq!(shell.state().onglets[1].etat, Phase::Vide);
+}
+
+/// Fermer la page d'un onglet épinglé parce qu'on ferme l'onglet : il s'en va.
+/// Parce que sa page a fini d'elle-même : il reste, vide.
+#[test]
+fn un_onglet_epingle_ne_reste_que_si_sa_page_finit_seule() {
+    let shell = Shell::new();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.pin("studio", true);
+    shell.0.lock().unwrap().tabs[0].closing = Some(false);
+    assert!(shell.finish("studio").is_some());
+    assert_eq!(shell.state().onglets[1].etat, Phase::Vide);
+    // Un onglet vide ne se « finit » pas, il se retire.
+    assert!(shell.finish("studio").is_none());
+
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.0.lock().unwrap().tabs[0].closing = Some(true);
+    assert!(shell.finish("studio").is_some());
+    assert!(shell.state().onglets.is_empty());
+    // Une page chargée ne se retire pas sans finir.
+    shell.reserve(&STUDIO, notes()).unwrap();
+    assert!(!shell.remove("studio"));
+    assert_eq!(ids(&shell), [CHAT, "studio"]);
+}
+
+/// Une page qui ne s'ouvre pas : l'onglet qui a sa place sans page reste, vide, et
+/// dit pourquoi jusqu'à l'essai suivant. Les autres s'en vont.
+#[test]
+fn un_echec_d_ouverture_se_dit_dans_l_onglet() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    shell.fail("tableau", "trop ancien".into());
+    let tab = shell.state().onglets.remove(1);
+    assert_eq!((tab.etat, tab.echec.as_deref()), (Phase::Vide, Some("trop ancien")));
+    // Un nouvel essai l'efface.
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    assert_eq!(shell.state().onglets[1].echec, None);
+
+    let shell = Shell::new();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.fail("studio", "trop ancien".into());
+    assert!(shell.state().onglets.is_empty());
+}
+
+/// S'ouvrir sans contexte : une déclaration le dit, et doit alors de quoi
+/// s'ouvrir. Son onglet arrive vide, sans épingle, le chat devant ; les autres
+/// n'ont d'onglet vide qu'épinglés.
+#[test]
+fn une_integration_qui_s_ouvre_seule_a_son_onglet_vide() {
+    let mut alone = NOTES;
+    alone.opens_alone = true;
+    assert_eq!(alone.faults(), ["s'ouvre seule, sans action pour l'ouvrir"]);
+    let shell = Shell::new();
+    assert!(!shell.add_empty(&NOTES, notes(), false) && !shell.add_empty(&STUDIO, notes(), false));
+    assert!(shell.add_empty(&TABLEAU, notes(), false) && !shell.add_empty(&TABLEAU, notes(), false));
+    let state = shell.state();
+    let tab = &state.onglets[1];
+    assert_eq!((tab.id, tab.titre, tab.icone, tab.etat), ("tableau", "Tableau", "grille", Phase::Vide));
+    assert!(!tab.epingle && tab.epinglable && state.actif == CHAT && !shell.covered());
+    assert_eq!(tab.vide.as_ref().unwrap().actions[0].id, "ouvrir");
+    // Ouvert puis fini sans épingle, il s'en va.
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    assert!(shell.is_loaded("tableau") && shell.finish("tableau").is_some());
+    assert!(shell.state().onglets.is_empty());
+}
+
+/// Le plein écran : refusé par défaut, donné au seul onglet devant dont la
+/// déclaration y a droit, et retiré dès qu'il n'y est plus.
+#[test]
+fn le_plein_ecran_ne_tient_que_devant() {
+    let blank = Integration::new("vide", "alpaga-vide");
+    assert!(!blank.fullscreen && !STUDIO.fullscreen && !NOTES.fullscreen);
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    shell.reserve(&NOTES, notes()).unwrap();
+    // Le chat devant, puis un onglet sans ce droit : non.
+    assert!(!shell.enter_full("tableau"));
+    shell.bring("notes");
+    assert!(!shell.enter_full("notes") && !shell.enter_full("tableau") && !shell.enter_full("absent"));
+    shell.bring("tableau");
+    assert!(shell.enter_full("tableau") && !shell.enter_full("tableau"));
+    assert!(shell.state().plein_ecran && !shell.gives_back("tableau"));
+    // Tant qu'il est devant, rien ne l'en sort sans le demander.
+    assert_eq!(shell.leave_full(true), None);
+    assert_eq!(shell.leave_full(false), Some("tableau"));
+    assert!(!shell.state().plein_ecran && shell.gives_back("tableau") && shell.leave_full(false).is_none());
+
+    // Tout ce qui le retire de devant l'en sort : le chat, un autre onglet, la
+    // fermeture demandée, la page finie.
+    let leaving: [fn(&Shell); 4] = [
+        |shell| assert!(shell.bring(CHAT)),
+        |shell| assert!(shell.bring("notes")),
+        |shell| shell.0.lock().unwrap().tabs[0].closing = Some(true),
+        |shell| assert!(shell.finish("tableau").is_some()),
+    ];
+    for leave in leaving {
+        shell.0.lock().unwrap().tabs[0].closing = None;
+        shell.bring("tableau");
+        assert!(shell.enter_full("tableau"));
+        leave(&shell);
+        assert_eq!(shell.leave_full(true), Some("tableau"));
+        assert!(!shell.state().plein_ecran);
+    }
+}
+
+/// Le menu de l'app : aller à l'onglet n, le chat en premier ; suivant et
+/// précédent tournent. Sans onglet, rien.
+#[test]
+fn le_menu_va_a_l_onglet_n_et_tourne() {
+    let shell = Shell::new();
+    assert_eq!((shell.at(1), shell.at(2), shell.step(true), shell.step(false)), (None, None, None, None));
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    assert_eq!(
+        (shell.at(0), shell.at(1), shell.at(2), shell.at(3), shell.at(4)),
+        (None, Some(CHAT), Some("notes"), Some("studio"), None)
+    );
+    assert_eq!((shell.step(true), shell.step(false)), (Some("notes"), Some("studio")));
+    shell.bring("studio");
+    assert_eq!((shell.step(true), shell.step(false)), (Some(CHAT), Some("notes")));
+}
+
+/// La page d'un onglet ne peut que rendre le focus à la barre, et seulement
+/// quand elle l'a : devant, avec sa page chargée. Elle ne le prend jamais par
+/// ce chemin.
+#[test]
+fn une_page_ne_peut_que_rendre_le_focus() {
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    // Le chat devant : aucune page n'a le focus à rendre.
+    assert!(!shell.gives_back("notes") && !shell.gives_back("studio") && !shell.gives_back(CHAT));
+    shell.bring("studio");
+    assert!(shell.gives_back("studio") && !shell.gives_back("notes") && !shell.gives_back("absent"));
+    // Un onglet vide, même devant, n'a pas de page.
+    shell.pin("studio", true);
+    shell.finish("studio");
+    assert_eq!(shell.state().actif, "studio");
+    assert!(!shell.gives_back("studio"));
+}
+
+/// Le micro et la caméra ne s'ouvrent que là où l'app est consultée : ailleurs
+/// (macOS 11), pas d'onglet pour qui les demande, et rien de changé pour les autres.
+#[test]
+fn sans_moyen_de_refuser_le_micro_pas_d_onglet_qui_le_demande() {
+    const CAMERA: Integration = {
+        let mut integration = NOTES;
+        integration.permissions = &[Permission::Camera];
+        integration
+    };
+    for asking in [&STUDIO, &CAMERA] {
+        assert!(suits(asking, true).is_ok() && suits(asking, false).is_err(), "{}", asking.key);
+    }
+    assert!(suits(&NOTES, false).is_ok() && suits(&TABLEAU, false).is_ok());
+}
+
+/// L'app n'a aucune intégration : ses commandes refusent, aucune case ne se
+/// montre, rien ne se règle ni ne s'épingle, et le chat n'est jamais couvert.
+/// Même un fichier de réglages qui en nomme n'y change rien.
+#[test]
+fn registre_vide_la_coque_n_ouvre_rien() {
+    let registry = registre::all();
+    assert!(registry.is_empty());
+    let named = Settings::read(br#"{"notes":true,"studio":true}"#);
+    for settings in [Settings::default(), named] {
+        assert!(settings.require_any(&registry).is_err());
+        assert!(settings.boxes(registry.iter().map(|(integration, _)| *integration)).is_empty());
+        let shell = Shell::new();
+        let mut pins = Pins::default();
+        pins.set("notes", true);
+        shell.restore(&pins, &settings, registre::all());
+        assert!(shell.state().onglets.is_empty() && shell.loaded().is_empty() && !shell.covered());
+    }
+    assert!(!super::chat_covered() && SHELL.loaded().is_empty());
+}
+
+/// Chaque commande de la coque passe d'abord par le réglage : lu dans son source,
+/// pour qu'une commande ajoutée demain ne l'oublie pas.
+#[test]
+fn chaque_commande_de_la_coque_passe_par_le_reglage() {
+    let source = include_str!("../coque.rs");
+    let named: Vec<&str> =
+        commandes::commands(include_str!("../lib.rs")).into_iter().filter(|name| name.starts_with("coque_")).collect();
+    let bodies: Vec<&str> = source.split("#[tauri::command").skip(1).collect();
+    assert_eq!(named.len(), bodies.len());
+    for body in bodies {
+        let body = body.split("\n}\n").next().unwrap_or_default();
+        let checks = ["gate(&app)?;", "reglage::current(&app).require(&cle)?;", "boxes(&app)"];
+        assert!(checks.iter().any(|check| body.contains(check)), "{body}");
+        assert!(named.iter().any(|name| body.contains(&format!("fn {name}("))), "{body}");
+    }
 }

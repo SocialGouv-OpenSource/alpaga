@@ -37,7 +37,7 @@ Pour un bug, partez de ce que la personne voit :
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
 | `autofill.rs` | Windows : efface une fois les mots que la saisie automatique de WebView2 avait gardés (#1129) |
 | `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé sur Mac pour un message vocal, et repris à sa fin (#964) |
-| `coque.rs`, `coque/` | Le contrat des onglets à venir à côté du chat : ce qu’une page intégrée déclare, et ce qui lui est refusé. Rien dans l’app ne l’appelle encore (#1163) |
+| `coque.rs`, `coque/` | Les onglets à côté du chat : ce qu’une page intégrée déclare et ce qui lui est refusé (`declaration.rs`, `regles.rs`), la liste des onglets (`coque.rs`), la vue native sur Mac et sous Windows (`vue.rs`). Aucune intégration au registre : rien ne s’ouvre (#1163, #1164) |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
 | `app_menu.rs` | Mac : la barre des menus |

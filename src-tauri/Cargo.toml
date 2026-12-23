@@ -105,11 +105,21 @@ tauri-plugin-autostart = "2"
 # même version et les mêmes options que tauri-winrt-notification, qui l'apporte
 # déjà : rien de nouveau n'est compilé. Accord d'ALPAGA du 2026-12-20.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    # La vue d'un onglet et son plein écran : les touches, la fenêtre devant, la veille.
+    "Win32_System_Power",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 # Effacer la saisie automatique de WebView2, et elle seule (#1129, `autofill.rs`).
 # C'est la version de wry, qui l'apporte déjà : à monter en même temps que lui. Un
 # essai refuse deux versions dans Cargo.lock. Accord d'ALPAGA du 2026-12-23.
+# La coque d'onglets ferme aussi par lui ce que wry laisse ouvert (coque/vue/webview2.rs).
 webview2-com = "0.39"
+# La vue d'un onglet, comme sur Mac (voir plus bas).
+wry = { version = "=0.58.2", default-features = false }
 
 # Linux : la session va dans le trousseau du bureau par Secret Service (GNOME
 # Keyring, KWallet), échange chiffré en Rust. Sans ces options, keyring garderait
@@ -120,6 +130,9 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # Mac : bannières par UNUserNotificationCenter (notifications.rs). Le greffon de
 # notification de Tauri passe par NSUserNotificationCenter, que macOS n'affiche plus.
 [target.'cfg(target_os = "macos")'.dependencies]
+# La vue d'un onglet est posée avec wry directement, sans la feature `unstable` de
+# Tauri. La version est exactement celle de Tauri : un seul wry dans l'app.
+wry = { version = "=0.58.2", default-features = false }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-user-notifications = "0.3"
