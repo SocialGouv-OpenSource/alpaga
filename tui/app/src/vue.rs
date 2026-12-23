@@ -66,7 +66,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                     "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
                 }
                 Zone::Liste => {
-                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   n : message direct   m : mentions   f : fils   / : rechercher   Tab : équipe   d : se déconnecter   q : quitter"
+                    "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   / : rechercher   Tab : équipe   ? : toutes les touches   q : quitter"
                 }
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
                 _ if appli.en_main().is_some() => &aide_message,
@@ -92,6 +92,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre_aller(frame, appli, aller);
     } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
         fenetre_direct(frame, direct);
+    } else if appli.aide {
+        fenetre_aide(frame);
     } else if let Some(suppression) = &appli.suppression {
         let extrait = suppression.corps.split_whitespace().collect::<Vec<_>>().join(" ");
         let extrait = if extrait.chars().count() > 200 {
@@ -169,6 +171,33 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
         }
     }
     u16::try_from(lignes).unwrap_or(u16::MAX)
+}
+
+/// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 15] = [
+    ("↑ ↓", "choisir un canal"),
+    ("Entrée", "l’ouvrir"),
+    ("Tab", "équipe suivante"),
+    ("Ctrl+K", "aller à un canal par son nom"),
+    ("/", "rechercher dans les messages"),
+    ("n", "nouveau message direct"),
+    ("m", "vos mentions"),
+    ("f", "vos fils"),
+    ("u", "marquer le canal comme non lu, ou comme lu"),
+    ("+", "mettre le canal dans les favoris, ou l’en retirer"),
+    ("-", "mettre le canal en basse priorité, ou l’en retirer"),
+    ("v", "vérifier cette session"),
+    ("c", "donner la clé de récupération"),
+    ("d", "se déconnecter"),
+    ("q", "quitter"),
+];
+
+fn fenetre_aide(frame: &mut Frame) {
+    let lignes = TOUCHES_DE_LA_LISTE
+        .iter()
+        .map(|(touche, effet)| Line::from(vec![Span::raw(format!("{touche:<8}")).bold(), Span::raw(*effet)]))
+        .collect();
+    fenetre(frame, "Touches", lignes, Line::from("Une touche pour fermer".dim()));
 }
 
 /// « Aller à » (Ctrl+K, #950) : le nom tapé, puis dix canaux au plus autour
@@ -734,6 +763,26 @@ mod tests {
         assert!(vu.contains("Supprimer ce message ?") && vu.contains("o : supprimer"), "{vu}");
         appli.recevoir(crate::etat::AVIS, r#"{"avis": "Message non supprimé : refus"}"#);
         assert!(ecran(&appli).contains("Message non supprimé : refus"));
+    }
+
+    /// « ? » : chaque touche de la liste a sa ligne, dans un petit terminal aussi.
+    #[test]
+    fn aide_de_la_liste() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        appli.aide = true;
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| dessiner(frame, &appli)).unwrap();
+        let vu: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+        for (_, effet) in TOUCHES_DE_LA_LISTE {
+            assert!(vu.contains(effet), "« {effet} » absent");
+        }
+        assert!(vu.contains("Une touche pour fermer"));
     }
 
     #[test]

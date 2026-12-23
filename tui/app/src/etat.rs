@@ -167,6 +167,17 @@ pub enum Action {
     Supprimer(Suppression),
     /// Garde le brouillon d'un canal ou d'un fil ; vide, l'efface (#940).
     GarderBrouillon(Brouillon),
+    /// Marque un canal comme non lu, ou comme lu (#942).
+    Marquer {
+        room_id: String,
+        non_lu: bool,
+    },
+    /// Range un canal (#942) : `fav`, `low`, ou `none` pour le remettre dans
+    /// Canaux ou Messages directs.
+    Ranger {
+        room_id: String,
+        place: &'static str,
+    },
     /// Le canal ou le fil affiché est lu jusqu'au dernier message.
     Lu {
         room_id: String,
@@ -421,6 +432,8 @@ pub struct Appli {
     pub edition: Option<Edition>,
     /// « Supprimer ce message ? » est affiché (#932).
     pub suppression: Option<Suppression>,
+    /// Toutes les touches de la liste sont affichées, par « ? ».
+    pub aide: bool,
     /// Un refus du moteur, à la place de la ligne d'aide jusqu'à la touche suivante.
     pub avis: Option<String>,
     pub verification: Option<Verification>,
@@ -467,6 +480,7 @@ impl Appli {
             brouillons: HashMap::new(),
             edition: None,
             suppression: None,
+            aide: false,
             avis: None,
             verification: None,
             saisir_cle: false,
@@ -589,6 +603,7 @@ impl Appli {
                         self.vider_la_saisie();
                         self.brouillons.clear();
                         self.suppression = None;
+                        self.aide = false;
                         self.avis = None;
                         self.tenu = None;
                         self.recherche = None;
@@ -720,6 +735,10 @@ impl Appli {
         if matches!(self.session, Session::NeedsRecovery { .. }) || (ouverte && self.saisir_cle) {
             return self.touche_cle(cle, ctrl);
         }
+        // L'aide : une touche la referme, sans rien faire d'autre.
+        if std::mem::take(&mut self.aide) {
+            return None;
+        }
         // « Supprimer ce message ? » : « o » supprime, toute autre touche referme.
         if let Some(suppression) = self.suppression.take() {
             return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Supprimer(suppression));
@@ -782,6 +801,13 @@ impl Appli {
                     self.recherche = Some(Recherche::default());
                     None
                 }
+                KeyCode::Char('?') => {
+                    self.aide = true;
+                    None
+                }
+                KeyCode::Char('u') => self.marquer(),
+                KeyCode::Char('+') => self.ranger("fav", |c| c.favourite),
+                KeyCode::Char('-') => self.ranger("low", |c| c.low_priority && !c.favourite),
                 KeyCode::Char('f') => {
                     self.fils = Some(ListeFils { en_cours: true, ..Default::default() });
                     Some(Action::Fils)
@@ -1158,6 +1184,25 @@ impl Appli {
         self.zone = Zone::Fil;
         suite.push(Action::Ouvrir { room_id: resultat.room_id, thread_root: Some(racine), fermer: Vec::new() });
         Some(Action::Suite(suite))
+    }
+
+    /// Le canal choisi dans la liste, hors invitation.
+    fn canal_choisi(&self) -> Option<&Canal> {
+        let id = self.canal.as_ref()?;
+        self.salons.channels.iter().find(|c| &c.id == id && !c.invited)
+    }
+
+    /// « u » : marque le canal comme lu s'il a du non-lu, sinon comme non lu (#942).
+    fn marquer(&self) -> Option<Action> {
+        let canal = self.canal_choisi()?;
+        Some(Action::Marquer { room_id: canal.id.clone(), non_lu: Place::de(canal) == Place::Section })
+    }
+
+    /// « + » et « - » : range le canal dans les Favoris ou la Basse priorité,
+    /// ou l'en retire s'il y est (#942).
+    fn ranger(&self, place: &'static str, y_est: impl Fn(&Canal) -> bool) -> Option<Action> {
+        let canal = self.canal_choisi()?;
+        Some(Action::Ranger { room_id: canal.id.clone(), place: if y_est(canal) { "none" } else { place } })
     }
 
     /// Ouvre le canal choisi dans la liste.
@@ -1607,6 +1652,29 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
                 if let Err(e) = service.clone().timeline_open(room_id, thread_root).await {
                     tracing::warn!("ouverture : {e:#}");
+                }
+            });
+        }
+        Action::Marquer { room_id, non_lu } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let fait = if non_lu {
+                    service.set_marked_unread(room_id, true).await
+                } else {
+                    service.mark_read(room_id, None).await
+                };
+                if let Err(e) = fait {
+                    tracing::warn!("non lu : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Canal non marqué : {e}"), ..Default::default() });
+                }
+            });
+        }
+        Action::Ranger { room_id, place } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                if let Err(e) = service.set_channel_section(room_id, place.to_owned()).await {
+                    tracing::warn!("rangement : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Canal non rangé : {e}"), ..Default::default() });
                 }
             });
         }
@@ -2211,6 +2279,42 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// Marquer et ranger le canal choisi (#942) : chaque touche fait, puis défait.
+    #[test]
+    fn marquer_et_ranger() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let mut essai = |canal: serde_json::Value, c: char| {
+            let mut salon = serde_json::json!({"id": "!a", "name": "alpha", "kind": "team"});
+            salon.as_object_mut().unwrap().extend(canal.as_object().unwrap().clone());
+            appli.recevoir("rooms", &serde_json::json!({"channels": [salon]}).to_string());
+            appli.touche(touche(KeyCode::Char(c)))
+        };
+        let marquer = |non_lu| Some(Action::Marquer { room_id: "!a".into(), non_lu });
+        assert_eq!(essai(serde_json::json!({}), 'u'), marquer(true));
+        assert_eq!(essai(serde_json::json!({"unread": true}), 'u'), marquer(false));
+        assert_eq!(essai(serde_json::json!({"mentions": 1}), 'u'), marquer(false));
+        let ranger = |place| Some(Action::Ranger { room_id: "!a".into(), place });
+        assert_eq!(essai(serde_json::json!({}), '+'), ranger("fav"));
+        assert_eq!(essai(serde_json::json!({"favourite": true}), '+'), ranger("none"));
+        assert_eq!(essai(serde_json::json!({"favourite": true}), '-'), ranger("low"));
+        assert_eq!(essai(serde_json::json!({"lowPriority": true}), '-'), ranger("none"));
+        // Une invitation ne se marque ni ne se range.
+        for c in ['u', '+', '-'] {
+            assert_eq!(essai(serde_json::json!({"invited": true}), c), None);
+        }
+        // L'aide se referme à la première touche, qui ne fait rien d'autre.
+        appli.touche(touche(KeyCode::Char('?')));
+        assert!(appli.aide);
+        assert_eq!(appli.touche(touche(KeyCode::Char('q'))), None);
+        assert!(!appli.aide && !appli.quitter);
     }
 
     /// Un brouillon par canal et par fil (#940) : gardé quand on part, rendu au
