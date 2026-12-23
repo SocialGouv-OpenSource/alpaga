@@ -3,7 +3,7 @@
 // confirmation, copier son texte, copier son lien. En mode démo, où chacun de ces gestes
 // passe par le moteur de démonstration comme par le vrai.
 import type { Page } from "@playwright/test";
-import { enAttente, expect, ouvrirDemo, test } from "../outils";
+import { expect, ouvrirDemo, test } from "../outils";
 
 const saisie = (page: Page) => page.getByRole("textbox", { name: /^Message dans / });
 const message = (page: Page, texte: string) =>
@@ -145,8 +145,7 @@ test("↑ dans la zone de saisie vide : son dernier message se modifie ; Échap 
 });
 
 test("un message regroupé avec le précédent dit aussi qu'il a été modifié (#938)", async ({ page, depart }) => {
-  // Aujourd'hui, « (modifié) » suit l'heure du message, qu'un message regroupé n'affiche pas.
-  enAttente("#975");
+  // Sans nom ni heure au-dessus de lui, « (modifié) » suit son texte (#975).
   await ouvrirDemo(page, depart);
   await envoyer(page, "Premier message.");
   await envoyer(page, "Second message.");
@@ -156,7 +155,14 @@ test("un message regroupé avec le précédent dit aussi qu'il a été modifié 
   await saisie(page).press("ArrowUp");
   await modification(page).fill("Second message, corrigé.");
   await modification(page).press("Enter");
-  await expect(message(page, "Second message, corrigé.")).toContainText("(modifié)");
+  const second = message(page, "Second message, corrigé.");
+  await expect(second).toContainText("(modifié)");
+  // Au lecteur d'écran aussi : l'auteur, l'heure, « (modifié) », puis le texte.
+  await expect(second).toHaveAccessibleName(/\d\d:\d\d \(modifié\) Second message, corrigé\.$/);
+  // Comme au-dessus d'un message seul, un clic montre ses versions (#965).
+  await second.getByRole("button", { name: "(modifié)" }).click();
+  await expect(page.getByRole("dialog", { name: "Historique des modifications" }).getByRole("listitem")).toHaveCount(2);
+  await page.keyboard.press("Escape");
   // Le premier, lui, n'a pas changé.
   await expect(message(page, "Premier message.")).not.toContainText("(modifié)");
 });

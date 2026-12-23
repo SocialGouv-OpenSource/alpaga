@@ -251,9 +251,14 @@ function ChannelView({ c }: { c: Channel }) {
                 </div>
                 <p>{channelIntro(c, teamName, external)}</p>
               </div>
+            ) : timeline?.error ? (
+              // Un élément à part (`key`) : une alerte n’est dite que si elle apparaît (#1031).
+              <div key="erreur" className="history-status" role="alert">
+                Impossible de charger ce canal : {timeline.error}
+              </div>
             ) : (
-              <div className="history-status">
-                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+              <div key="chargement" className="history-status">
+                Chargement de l’historique…
               </div>
             )}
             <MessageRows

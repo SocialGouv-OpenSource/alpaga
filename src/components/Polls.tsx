@@ -83,8 +83,14 @@ export function PollCard({ m, roomId, threadRoot }: { m: Message; roomId: string
           <button
             type="button"
             className="btn-link poll-end"
-            onClick={() => {
+            // Sous l’appui de confirmation, WebKit retirerait le focus au bouton, qui se
+            // désarmerait juste avant son second clic (#984).
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
               if (closing) return endPoll(roomId, threadRoot, m);
+              // WebKit ne donne pas le focus au bouton cliqué : sans lui, `onBlur` ne viendrait
+              // jamais, et la clôture resterait armée (#984).
+              e.currentTarget.focus();
               setClosing(true);
               // Le bouton change de nom sous le focus : le lecteur d’écran l’entend (#666).
               announce("Cliquez de nouveau pour confirmer la clôture du sondage.");

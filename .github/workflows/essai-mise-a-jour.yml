@@ -1,0 +1,101 @@
+# Essai de la mise à jour (#909) : la version candidate installée par-dessus la version
+# précédente, qui tourne. build.yml essaie l'installation neuve ; les défauts de mise à jour
+# (#713, #747, #756) ne s'y voient pas.
+#
+# - Sur une PR qui change ces essais ou les crochets de l'installateur : la dernière version
+#   publiée, par-dessus celle d'avant.
+# - À la demande : deux versions publiées, au choix.
+#     gh workflow run essai-mise-a-jour.yml --ref <branche> -f precedente=v0.4.17 -f candidate=v0.4.18
+# - Appelé par un autre workflow (`workflow_call`), avant une publication : `artefact` donne le
+#   paquet qui vient d'être construit, et `candidate` son numéro.
+#
+# Aucun secret : les versions publiées sont lues avec le jeton du workflow, en lecture seule.
+name: Essai de mise à jour
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/essai-mise-a-jour.yml"
+      - "outils/essai-mise-a-jour-*"
+      - "outils/version-precedente.sh"
+      - "src-tauri/nsis/**"
+  workflow_dispatch:
+    inputs:
+      precedente:
+        description: "Version installée d'abord (tag). Vide : celle d'avant la candidate."
+        required: false
+        default: ""
+      candidate:
+        description: "Version qui la met à jour (tag). Vide : la dernière publiée."
+        required: false
+        default: ""
+  workflow_call:
+    inputs:
+      plateforme:
+        description: "La seule plateforme à essayer (windows). Vide : toutes."
+        type: string
+        default: ""
+      precedente:
+        description: "Version installée d'abord (tag). Vide : celle d'avant la candidate."
+        type: string
+        default: ""
+      candidate:
+        description: "Numéro de la version candidate (vX.Y.Z)."
+        type: string
+        default: ""
+      artefact-windows:
+        description: "Artefact de ce lancement qui contient le setup candidat. Vide : la version publiée."
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  windows:
+    name: Mise à jour Windows
+    if: ${{ !inputs.plateforme || inputs.plateforme == 'windows' }}
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt et les versions publiées
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PRECEDENTE: ${{ inputs.precedente }}
+      CANDIDATE: ${{ inputs.candidate }}
+      ARTEFACT: ${{ inputs.artefact-windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - name: Les deux installateurs
+        shell: bash
+        run: |
+          candidate=${CANDIDATE:-$(outils/version-precedente.sh)}
+          precedente=${PRECEDENTE:-$(outils/version-precedente.sh "$candidate")}
+          echo "Mise à jour essayée : $precedente → $candidate${ARTEFACT:+ (artefact $ARTEFACT)}" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release download "$precedente" -p '*-setup.exe' -D precedente
+          [ -n "$ARTEFACT" ] || gh release download "$candidate" -p '*-setup.exe' -D candidate
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.artefact-windows
+        with:
+          name: ${{ inputs.artefact-windows }}
+          path: candidate
+
+      - name: Installer, lancer, mettre à jour
+        shell: pwsh
+        run: |
+          $precedent = Get-ChildItem precedente -Recurse -Filter "*-setup.exe" | Select-Object -First 1
+          $candidat = Get-ChildItem candidate -Recurse -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $precedent -or -not $candidat) { throw "Il manque un des deux installateurs." }
+          ./outils/essai-mise-a-jour-windows.ps1 -Precedent $precedent.FullName -Candidat $candidat.FullName -Sortie resultat
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mise-a-jour-windows
+          path: resultat
+          retention-days: 7

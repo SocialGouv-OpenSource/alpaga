@@ -621,8 +621,10 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   // d'écran y annonce l'auteur, l'heure et le texte.
   const id = useId();
   const keyboard = !IS_MOBILE;
+  // Message regroupé : ni nom ni heure au-dessus de lui, « (modifié) » suit alors son texte (#975).
+  const editedBelow = grouped && m.edited;
   const label = grouped
-    ? `${id}-who ${id}-when ${id}-text`
+    ? `${id}-who ${id}-when ${editedBelow ? `${id}-edited ` : ""}${id}-text`
     : compact
       ? `${id}-meta ${id}-when ${id}-text`
       : `${id}-meta ${id}-text`;
@@ -700,16 +702,23 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             />
           </div>
         ) : (
-          <div id={`${id}-text`}>
-            {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
-            {FOLDABLE.has(m.kind) ? (
-              <Foldable id={id}>
+          <>
+            <div id={`${id}-text`}>
+              {m.replyTo && <ReplyQuote reply={m.replyTo} roomId={roomId} threadRoot={threadRoot} />}
+              {FOLDABLE.has(m.kind) ? (
+                <Foldable id={id}>
+                  <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+                </Foldable>
+              ) : (
                 <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
-              </Foldable>
-            ) : (
-              <MessageContent m={m} roomId={roomId} threadRoot={threadRoot} />
+              )}
+            </div>
+            {editedBelow && (
+              <div id={`${id}-edited`}>
+                <EditedMark roomId={roomId} m={m} />
+              </div>
             )}
-          </div>
+          </>
         )}
         {/* Pendant l’envoi, la couleur atténuée (.pending) suffit : une ligne qui
             apparaît puis disparaît fait bouger le message (#765). Les lecteurs
