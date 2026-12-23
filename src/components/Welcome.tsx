@@ -166,6 +166,7 @@ export function WaitingBrowser({ homeserver, url }: { homeserver: string; url?: 
                 id="login-url"
                 className="field"
                 readOnly
+                autoComplete="off"
                 value={url}
                 spellCheck={false}
                 onFocus={(e) => e.currentTarget.select()}

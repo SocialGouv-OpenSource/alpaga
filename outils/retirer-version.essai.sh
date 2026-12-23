@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Essai de `outils/retirer-version.sh` (#818), sans réseau : un faux `gh` et un faux `curl` tiennent
+# Essai de `outils/retirer-version.sh` (#818, #1140), sans réseau : un faux `gh` et un faux `curl` tiennent
 # les versions dans un dossier, et notent chaque changement demandé.
 # Lancé par le workflow « Essais de la publication ».
 set -euo pipefail
@@ -24,8 +24,8 @@ for ((i = 0; i < $#; i++)); do
   esac
 done
 v="$VERSIONS/${3:-}"
-infos() { # les infos d'une version, avec ses fichiers et leur taille
-  (cd "$1/fichiers" && for f in *; do [ -e "$f" ] && jq -n --arg n "$f" --argjson t "$(wc -c < "$f")" '{name: $n, size: $t}'; done) |
+infos() { # les infos d'une version, avec ses fichiers, leur taille et leur empreinte
+  (cd "$1/fichiers" && for f in *; do [ -e "$f" ] && jq -n --arg n "$f" --argjson t "$(wc -c < "$f")" --arg e "sha256:$(shasum -a 256 < "$f" | cut -d' ' -f1)" '{name: $n, size: $t, digest: $e}'; done) |
     jq -s --slurpfile i "$1/infos" '$i[0] + {assets: .}'
 }
 changer() { jq "$2" "$1/infos" > "$1/infos.neuf" && mv "$1/infos.neuf" "$1/infos"; }
@@ -44,7 +44,10 @@ case "$1 $2" in
     case " $* " in *" --latest "*) echo "$3" > "$VERSIONS/latest" ;; esac
     case " $* " in *" --prerelease "*) changer "$v" '.isPrerelease = true' ;; esac
     [ -z "$titre" ] || changer "$v" ".name = \"$titre\"" ;;
-  "release delete-asset") echo "$*" >> "$CHANGEMENTS"; rm "$v/fichiers/$4" ;;
+  "release delete-asset")
+    echo "$*" >> "$CHANGEMENTS"
+    [ "${PANNE:-}" != "$4" ] || { echo "HTTP 502" >&2; exit 1; }
+    rm "$v/fichiers/$4" ;;
   "workflow run") echo "$*" >> "$CHANGEMENTS"; [ -z "${SITE_REFUSE:-}" ] ;;
   *) echo "faux gh : commande inconnue : $*" >&2; exit 9 ;;
 esac
@@ -90,7 +93,11 @@ latest() { [ "$(cat "$VERSIONS/latest")" = "$1" ] || echec "« Latest » est $(c
 preparer; avant=$(cd "$VERSIONS" && find . -type f -exec cksum {} + | sort)
 lancer "essai par défaut" 0 v0.4.13
 dit "v0.4.13 → v0.4.11"; dit "version 0.4.11, du"; dit "darwin-aarch64 : https://github.com/SocialGouv-OpenSource/alpaga/releases/download/v0.4.11/Alpaga-macOS.app.tar.gz"
-dit "[essai] gh release edit v0.4.11"; dit "[essai] gh release delete-asset v0.4.13 latest.json"; dit "[essai] gh workflow run versions.yml"
+dit "[essai] gh release edit v0.4.11"; dit "[essai] gh workflow run versions.yml"
+# Exactement ce que supprime le vrai retrait, et ce qui reste.
+printf '%s\n' latest.json $archives $(printf '%s.sig ' $archives) | sort > "$D/voulu"
+sed -n 's/^  \[essai\] \([^ ]*\) (.*sha256:.*/\1/p' <<<"$sortie" | sort | cmp - "$D/voulu" || echec "la liste des fichiers à supprimer est fausse"
+[ "$(sed -n '/Restent dans la version/,/^$/p' <<<"$sortie" | grep -c '^    ')" = 3 ] || echec "trois fichiers doivent rester"
 dit "rien n'a été changé"; tait "ATTENTION"
 [ "$avant" = "$(cd "$VERSIONS" && find . -type f -exec cksum {} + | sort)" ] || echec "un fichier a changé"
 rien_change
@@ -100,6 +107,8 @@ lancer "essai, numéro sans v" 0 0.4.13 --essai; rien_change
 lancer "retrait sans second numéro" 2 v0.4.13 --retirer; dit "une seconde fois"; rien_change
 lancer "second numéro différent" 2 v0.4.13 --retirer v0.4.12; dit "Les deux numéros diffèrent"; rien_change
 lancer "argument inconnu" 2 v0.4.13 --oui; rien_change
+lancer "suppression sans second numéro" 2 v0.4.13 --supprimer "$D/copie"; dit "une seconde fois"; rien_change
+lancer "suppression, second numéro différent" 2 v0.4.13 --supprimer v0.4.12 "$D/copie"; dit "Les deux numéros diffèrent"; rien_change
 lancer "numéro mal formé" 2 latest; rien_change
 lancer "aucun numéro" 2; rien_change
 lancer "version absente" 1 v9.9.9 --retirer v9.9.9; dit "introuvable"; rien_change
@@ -117,12 +126,10 @@ lancer "aucune version avant" 1 v0.4.13 --retirer v0.4.13; dit "retrait refusé"
 preparer; rm "$VERSIONS/v0.4.11/fichiers/Alpaga-Android.apk"
 lancer "précédente sans APK" 0 v0.4.13; dit "ATTENTION : Alpaga-Android.apk manque dans v0.4.11"; rien_change
 
-# Le vrai retrait.
-retiree() {
-  [ "$(jq -r '"\(.isPrerelease) \(.name)"' "$VERSIONS/$1/infos")" = "true Alpaga $1 (retirée)" ] || echec "$1 n'est pas marquée retirée"
-  [ ! -e "$VERSIONS/$1/fichiers/latest.json" ] || echec "$1 garde son latest.json"
-  [ -e "$VERSIONS/$1/fichiers/Alpaga-macOS.dmg" ] || echec "$1 a perdu ses installateurs"
-}
+# 1. Le retour à la version précédente : il ne supprime rien.
+marquee() { [ "$(jq -r '"\(.isPrerelease) \(.name)"' "$VERSIONS/$1/infos")" = "true Alpaga $1 (retirée)" ] || echec "$1 n'est pas marquée retirée"; }
+entiere() { [ "$(find "$VERSIONS/$1/fichiers" -type f | wc -l | tr -d ' ')" = 12 ] || echec "$1 a perdu des fichiers"; }
+retiree() { marquee "$1"; entiere "$1"; ! grep -q delete-asset "$CHANGEMENTS" || echec "rien ne doit être supprimé à ce stade"; }
 preparer
 lancer "retrait de « Latest »" 0 v0.4.13 --retirer 0.4.13
 latest v0.4.11; retiree v0.4.13; dit "propose maintenant la 0.4.11"; tait "[essai]"
@@ -143,5 +150,53 @@ lancer "reprise après la panne" 0 v0.4.13 --retirer v0.4.13; latest v0.4.11; re
 preparer
 SITE_REFUSE=1 lancer "site non relancé" 0 v0.4.13 --retirer v0.4.13; dit "il suivra dans les 15 minutes"; retiree v0.4.13; echo "bon : $titre"
 preparer
-ADRESSE_FIGEE=1 lancer "adresse publique restée sur la version retirée" 1 v0.4.13 --retirer v0.4.13; dit "à regarder tout de suite"; echo "bon : $titre"
+ADRESSE_FIGEE=1 lancer "adresse publique restée sur la version retirée" 1 v0.4.13 --retirer v0.4.13
+dit "à regarder tout de suite"; dit "Rien n'est supprimé"; retiree v0.4.13; echo "bon : $titre"
+
+# 2 et 3. La copie, puis la suppression.
+copie="$D/copie"
+revenir() { preparer; rm -rf "$copie"; lancer "retour" 0 v0.4.13 --retirer v0.4.13; }
+sans_suppression() { entiere v0.4.13; ! grep -q delete-asset "$CHANGEMENTS" || echec "quelque chose a été supprimé"; echo "bon : $titre"; }
+sans_mise_a_jour() { # plus rien de ce que nommait son latest.json ; le reste est là
+  local f
+  while IFS= read -r f; do
+    [ ! -e "$VERSIONS/v0.4.13/fichiers/$f" ] && [ ! -e "$VERSIONS/v0.4.13/fichiers/$f.sig" ] || echec "$f est encore en ligne"
+  done < <(jq -r '.platforms[].url | split("/") | last' "$1/latest.json")
+  [ "$(cd "$VERSIONS/v0.4.13/fichiers" && echo *)" = "Alpaga-Android.apk Alpaga-Linux-x64.deb Alpaga-macOS.dmg" ] || echec "il ne reste pas ce qu'il faut"
+}
+
+preparer; rm -rf "$copie"
+lancer "copie" 0 v0.4.13 --copier "$copie"
+[ "$(wc -l < "$copie/EMPREINTES-sha256.txt" | tr -d ' ')" = 9 ] || echec "neuf empreintes attendues"
+(cd "$copie" && shasum -a 256 -c EMPREINTES-sha256.txt > /dev/null) || echec "empreintes fausses"
+rien_change
+lancer "suppression d'une version encore « Latest »" 1 v0.4.13 --supprimer v0.4.13 "$copie"; dit "n'est pas encore retirée"; rien_change
+lancer "suppression d'une version publiée, pas « Latest »" 1 v0.4.11 --supprimer v0.4.11 "$copie"; dit "n'est pas encore retirée"; rien_change
+
+revenir; lancer "copie" 0 v0.4.13 --copier "$copie"
+ADRESSE_FIGEE=1 lancer "les apps lisent encore la version retirée" 1 v0.4.13 --supprimer v0.4.13 "$copie"; dit "rien n'est supprimé"; sans_suppression
+rm "$copie/Alpaga-Windows-x64.msi"
+lancer "copie incomplète" 1 v0.4.13 --supprimer v0.4.13 "$copie"; dit "Alpaga-Windows-x64.msi manque"; sans_suppression
+echo autre > "$copie/Alpaga-Windows-x64.msi"
+lancer "copie fausse" 1 v0.4.13 --supprimer v0.4.13 "$copie"; dit "n'a pas l'empreinte de l'original"; sans_suppression
+lancer "aucune copie" 1 v0.4.13 --supprimer v0.4.13 "$D/absent"; sans_suppression
+
+lancer "copie refaite par-dessus" 0 v0.4.13 --copier "$copie"
+lancer "suppression" 0 v0.4.13 --supprimer v0.4.13 "$copie"
+sans_mise_a_jour "$copie"; latest v0.4.11; marquee v0.4.13
+[ "$(grep delete-asset "$CHANGEMENTS" | head -1 | cut -d' ' -f4)" = latest.json ] || echec "latest.json doit partir en premier"
+[ "$(grep -c delete-asset "$CHANGEMENTS")" = 9 ] || echec "neuf suppressions attendues"
+! grep delete-asset "$CHANGEMENTS" | grep -qv " v0.4.13 " || echec "une autre version a été touchée"
+echo "bon : $titre"
+lancer "essai sur une version déjà vidée" 0 v0.4.13; dit "déjà supprimés"; echo "bon : $titre"
+lancer "suppression relancée" 0 v0.4.13 --supprimer v0.4.13 "$copie"; echo "bon : $titre"
+
+revenir; lancer "copie" 0 v0.4.13 --copier "$copie"; cp -R "$copie" "$D/premiere"
+PANNE=Alpaga-Windows-x64.msi lancer "panne pendant la suppression" 1 v0.4.13 --supprimer v0.4.13 "$copie"
+[ -e "$VERSIONS/v0.4.13/fichiers/Alpaga-Windows-x64.msi" ] || echec "le fichier devait rester"; echo "bon : $titre"
+# Comme une reprise du workflow : une copie neuve, de ce qui reste seulement.
+rm -rf "$copie"
+lancer "reprise : retour" 0 v0.4.13 --retirer v0.4.13
+lancer "reprise : copie" 0 v0.4.13 --copier "$copie"
+lancer "reprise : suppression" 0 v0.4.13 --supprimer v0.4.13 "$copie"; sans_mise_a_jour "$D/premiere"; echo "bon : $titre"
 echo "Tous les essais sont bons."
