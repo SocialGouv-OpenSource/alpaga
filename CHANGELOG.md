@@ -13,6 +13,12 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.24 — 23 décembre 2026
+
+- Quand un appel de groupe est en cours dans un de vos canaux, Alpaga l'affiche et vous propose de le rejoindre dans Tchap web. <!-- #1166 -->
+- Dans la version terminal, « alpaga-tui --version » et l'aide (« ? ») donnent maintenant le numéro de la version installée. <!-- #1182 -->
+- Si Alpaga se ferme plusieurs fois de suite à l'ouverture, il propose de se mettre à jour avant de charger les conversations. <!-- #1188 -->
+
 ## 0.4.23 — 23 décembre 2026
 
 Cette version corrige surtout la stabilité et la sécurité : installez-la sans attendre, sur tous vos appareils.
