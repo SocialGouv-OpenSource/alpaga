@@ -6,8 +6,8 @@
 #   gh workflow run repeter.yml --ref <branche> -f partie=navigateurs \
 #     -f essai=e2e/bureau/accessibilite.spec.ts:420 -f navigateur=webkit
 # Un essai qui ne tombe que parmi les autres se cherche par le mode « suite » : toute la suite du
-# moteur, N fois, ou les essais d'un filtre (un ou plusieurs débuts de nom). Compter 4 min par
-# passage de la suite entière, donc 25 passages au plus :
+# moteur, N fois, ou les essais d'un filtre (un ou plusieurs débuts de nom). Compter 5 min par
+# passage de la suite entière, donc 20 passages au plus :
 #   gh workflow run repeter.yml --ref <branche> -f mode=suite -f fois=20
 #   gh workflow run repeter.yml --ref <branche> -f mode=suite -f systeme=windows \
 #     -f essai="expired_calls unreadable_events" -f fois=5
@@ -38,7 +38,7 @@ on:
         type: string
         default: ""
       fois:
-        description: Nombre de fois (1 à 200 ; 25 au plus pour la suite entière)
+        description: Nombre de fois (1 à 200 ; 20 au plus pour la suite entière)
         type: number
         default: 20
       navigateur:
@@ -89,8 +89,8 @@ jobs:
             echo "::error::Le mode « suite » et Windows sont pour le moteur seulement."; exit 1
           fi
           if [ "$MODE" = suite ]; then
-            if [ -z "$ESSAI" ] && [ "$FOIS" -gt 25 ]; then
-              echo "::error::25 passages au plus pour la suite entière (4 min chacun) : $FOIS"; exit 1
+            if [ -z "$ESSAI" ] && [ "$FOIS" -gt 20 ]; then
+              echo "::error::20 passages au plus pour la suite entière (5 min chacun) : $FOIS"; exit 1
             fi
           elif [ -z "$ESSAI" ]; then echo "::error::Aucun essai demandé."; exit 1; fi
 
