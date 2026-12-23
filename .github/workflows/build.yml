@@ -672,6 +672,9 @@ jobs:
       # (src-tauri/gen/android/app/build.gradle.kts) ; sans eux, l'APK n'est pas signé.
       - name: Construire l'APK
         env:
+          # Une seule architecture : Gradle ne recompile pas le moteur que Tauri vient de compiler
+          # (#1148, src-tauri/gen/android/app/build.gradle.kts).
+          ALPAGA_RUST_DEJA_COMPILE: "1"
           ALPAGA_ANDROID_KEYSTORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
           # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
