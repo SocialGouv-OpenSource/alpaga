@@ -41,10 +41,14 @@ use crate::coque::{
     touches,
 };
 
-/// Les options que `wry` passe à WebView2, plus une : sans elle, la page
-/// proposerait d'ouvrir et d'enregistrer des fichiers du poste.
+/// Les options que `wry` passe à WebView2, plus ce qu'aucune page d'onglet n'a : ouvrir et
+/// enregistrer des fichiers du poste ; la dictée du navigateur, sous ses deux noms
+/// (`webkitSpeechRecognition`, puis `SpeechRecognition`), qui peut envoyer le son à un
+/// serveur sans passer par la politique de la page. Elles ne valent que pour cet onglet : le
+/// chat a son propre dossier, donc ses propres options. Leur effet se voit dans Chromium
+/// (`e2e/coque/dictee.spec.ts`) ; dans WebView2, il reste à mesurer.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-     --disable-blink-features=FileSystemAccessLocal";
+     --disable-blink-features=FileSystemAccessLocal,ScriptedSpeechRecognition,UnprefixedSpeechRecognition";
 
 thread_local! {
     /// Les vues des onglets, par la clé de leur intégration : elles n'existent

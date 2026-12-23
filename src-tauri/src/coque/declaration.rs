@@ -51,7 +51,16 @@ impl Form {
 
 /// Ce que la page peut demander au système. Rien d'autre n'existe encore. L'écran et la dictée,
 /// en particulier, ne se déclarent pas : aucune page ne peut demander l'écran, ni, sur Mac, la
-/// dictée. Sous Windows, rien ne coupe la dictée à part, et ce qu'elle y fait n'est pas vérifié.
+/// dictée. Sous Windows, une option de WebView2 la coupe ; voir la règle qui suit.
+///
+/// **Une page qui a le micro ne doit pas pouvoir le faire sortir par un service du système.** La
+/// dictée du navigateur en est un : elle peut envoyer le son à un serveur, sans passer par la
+/// politique de la page. Où en est cette règle :
+///
+/// - Mac : la dictée est coupée dans WebKit (`vue/webkit.rs`) ;
+/// - Windows : elle est coupée par une option de WebView2 (`vue/webview2.rs`), dont l'effet reste
+///   à mesurer. Avant d'y accorder le micro à une page, il faut un second verrou : un script posé
+///   avant elle, qui retire les deux noms de la dictée à la page et à ses cadres.
 ///
 /// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, ce
 /// filtre ne suffit pas. Pour le micro, le système pose sa question (« Alpaga souhaite accéder
