@@ -1,0 +1,151 @@
+# Essai jetable : la voix du PARC se compile-t-elle, se lie-t-elle et se lance-t-elle sous
+# Windows et sous Linux ? Seulement à la poussée de sa branche ; ce fichier n'ira pas sur main.
+# Aucun secret, rien n'est publié, machines de GitHub seulement.
+name: Essai de la voix
+
+on:
+  push:
+    branches: [gary/coque-parc-voix]
+
+permissions: {}
+
+env:
+  # Comme build.yml : objets NASM précompilés de la bibliothèque TLS, sous Windows.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  CMAKE_PARALLEL: "4"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  essai:
+    name: Compiler, lier, lancer (${{ matrix.systeme }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Les machines qui construisent les versions.
+        systeme: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.systeme }}
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Bibliothèques système de Tauri
+        if: runner.os == 'Linux'
+        run: outils/bibliotheques-tauri.sh
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: clippy
+
+      # Le vrai programme : il crée un objet de la bibliothèque, et reçoit d'elle une erreur.
+      - name: Écrire le petit essai
+        run: |
+          cmake --version | head -1; rustc --version
+          mkdir -p src-tauri/tests
+          cat > src-tauri/tests/voix_liee.rs <<'RUST'
+          //! La bibliothèque de la voix est liée, et répond.
+          #![cfg(feature = "voix")]
+          use ct2rs_sys::{Config, Device, StorageView, Whisper};
+
+          #[test]
+          fn la_bibliotheque_repond() {
+              let mut values = vec![0.5f32; 6];
+              let view = StorageView::new(&[2, 3], &mut values, Device::CPU).unwrap();
+              assert_eq!((view.size(), view.rank()), (6, 2));
+              // Un modèle absent : une erreur dite par la bibliothèque, pas un arrêt.
+              let Err(error) = Whisper::new("modele-absent", Config::default()) else { panic!("erreur attendue") };
+              println!("réponse de la bibliothèque : {error}");
+          }
+          RUST
+
+      - name: clippy sans la voix
+        id: sans
+        run: |
+          debut=$SECONDS
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+          echo "MESURE clippy sans la voix : $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: clippy avec la voix
+        id: avec
+        continue-on-error: true
+        run: |
+          debut=$SECONDS
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked --features voix -- -D warnings
+          echo "MESURE clippy avec la voix, en plus : $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Lier et lancer, tel quel
+        id: tel
+        continue-on-error: true
+        run: |
+          debut=$SECONDS
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features voix --test voix_liee -- --nocapture
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features voix --lib parc
+          echo "MESURE essais avec la voix : $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Lier et lancer, bibliothèque C++ statique
+        id: statique
+        if: runner.os == 'Windows' && steps.tel.outcome == 'failure'
+        continue-on-error: true
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_TARGET_DIR: ${{ github.workspace }}/cible-statique
+        run: |
+          debut=$SECONDS
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features voix --test voix_liee -- --nocapture
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --features voix --lib parc
+          echo "MESURE essais avec la voix, crt-static : $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Verdict
+        if: ${{ !cancelled() }}
+        run: |
+          echo "VERDICT ${{ runner.os }} : clippy avec la voix ${{ steps.avec.outcome }} ; tel quel ${{ steps.tel.outcome }} ; crt-static ${{ steps.statique.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "${{ steps.avec.outcome }}" = success ]
+          [ "${{ steps.tel.outcome }}" = success ] || [ "${{ steps.statique.outcome }}" = success ]
+
+  poids:
+    name: Poids ajouté (${{ matrix.systeme }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Les mêmes réglages que build.yml.
+          - { systeme: windows-latest, lto: thin, unites: "16", fichier: alpaga.exe }
+          - { systeme: ubuntu-22.04, lto: "true", unites: "1", fichier: alpaga }
+    runs-on: ${{ matrix.systeme }}
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.unites }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Bibliothèques système de Tauri
+        if: runner.os == 'Linux'
+        run: outils/bibliotheques-tauri.sh
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      # Sans la CLI de Tauri, l'interface n'est pas embarquée : seule la différence compte.
+      - name: Construire sans, puis avec
+        run: |
+          for avec in "" "--features voix"; do
+            debut=$SECONDS
+            cargo build --release --manifest-path src-tauri/Cargo.toml --locked --bin alpaga $avec
+            taille=$(wc -c < "src-tauri/target/release/${{ matrix.fichier }}" | tr -d ' ')
+            echo "MESURE ${{ runner.os }} ${avec:-sans la voix} : $taille octets, $((SECONDS - debut)) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
