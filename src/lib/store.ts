@@ -169,6 +169,8 @@ export type Modal =
   | "shortcuts"
   /** Accueil du premier lancement (#676), qu’on retrouve dans le menu du compte. */
   | "welcome"
+  /** Téléphone : où mettre ce qu’une autre app partage (#962), `src/mobile/incoming.ts`. */
+  | "incoming-share"
   /** Transférer le message `forwarding` (#616) : choix du canal ou de la conversation. */
   | "forward-message"
   /** Signaler le message `reporting` à la modération (#784) : motif et confirmation. */
@@ -1266,8 +1268,30 @@ function forgetAccount() {
   markTimers.clear();
 }
 
+/** Canaux que l’on quitte d’ici : leur disparition n’a pas à s’expliquer. */
+const leaving = new Set<string>();
+
+/**
+ * Le canal ouvert vient de sortir de la liste sans qu’on l’ait quitté d’ici (#1095) : quitté
+ * depuis un autre appareil, ou retiré par un administrateur. Sans un mot, l’app semblait sauter
+ * d’elle-même à un autre canal.
+ */
+function sayIfGone(before: Channel | undefined, update: RoomsUpdate) {
+  const present = (id: string) => update.channels.some((c) => c.id === id);
+  const expected = !!before && leaving.has(before.id);
+  for (const id of leaving) if (!present(id)) leaving.delete(id);
+  if (!before || before.invited || expected || !update.channels.length || present(before.id)) return;
+  notify(
+    isDirect(before)
+      ? `Vous n’êtes plus dans la conversation avec ${channelTitle(before)}.`
+      : `Vous n’êtes plus membre de ${channelTitle(before)}.`,
+  );
+}
+
 function onRooms(update: RoomsUpdate) {
+  const open = state.view === "channel" ? state.channels.find((c) => c.id === state.channelId) : undefined;
   setState(withPending(update));
+  sayIfGone(open, update);
   openJoinedTeam();
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
   for (const c of update.channels) if (!c.invited) restoreDraft(c.id, null);
@@ -2193,7 +2217,7 @@ export function setDraft(key: string, value: string) {
  */
 const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
-const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null }>();
+const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null; loaded: Promise<void> }>();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
@@ -2206,9 +2230,8 @@ let draftTurn = 0;
 function restoreDraft(roomId: string, threadRoot: string | null) {
   const key = tlKey(roomId, threadRoot);
   if (draftPlaces.has(key)) return;
-  draftPlaces.set(key, { roomId, threadRoot });
   const turn = draftTurn;
-  backend.draftLoad(roomId, threadRoot).then(
+  const loaded = backend.draftLoad(roomId, threadRoot).then(
     (kept) => {
       // Ce qui a été tapé entre-temps l’emporte, et sera rangé à son tour.
       if (turn !== draftTurn || state.drafts[key] !== undefined) return;
@@ -2221,6 +2244,16 @@ function restoreDraft(roomId: string, threadRoot: string | null) {
       // Illisible : la zone de saisie part vide, et la prochaine frappe le remplace.
     },
   );
+  draftPlaces.set(key, { roomId, threadRoot, loaded });
+}
+
+/** Ajoute un texte venu d’une autre app (#962) à la suite du brouillon du canal, sans en rien perdre. */
+export async function appendDraft(roomId: string, text: string) {
+  const key = tlKey(roomId, null);
+  restoreDraft(roomId, null);
+  await draftPlaces.get(key)?.loaded;
+  const before = (state.drafts[key] ?? "").trimEnd();
+  setDraft(key, before ? `${before}\n${text}` : text);
 }
 
 /** Range le brouillon de cette zone : peu après la dernière frappe, ou tout de suite s’il est vide. */
@@ -3437,9 +3470,11 @@ export async function soleAdmin(roomId: string): Promise<boolean> {
  * Ouvert, il se ferme : le bureau passe au premier canal de l’équipe, le téléphone revient à la liste.
  */
 export async function leaveChannel(roomId: string): Promise<string | null> {
+  leaving.add(roomId);
   try {
     await backend.leave(roomId);
   } catch (e) {
+    leaving.delete(roomId);
     return errorText(e);
   }
   setState({ modal: null, modalRoom: null });

@@ -54,6 +54,26 @@ class MainActivity : TauriActivity() {
     super.onCreate(savedInstanceState)
     // Photos prises avant ce lancement : la page n'en a plus rien à faire (#383).
     deletePhotos { true }
+    // Activité recréée (page plantée) : son intention est déjà passée.
+    if (savedInstanceState == null) receiveShare(intent)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    receiveShare(intent)
+  }
+
+  /**
+   * Partage venu d'une autre app (#962) : `IncomingShares` en garde une copie, et la page,
+   * prévenue par `alpaga-partage`, demande où le mettre. Rien ne part d'ici. Rouvrir Alpaga
+   * depuis les apps récentes redonne la même intention : elle ne compte pas deux fois.
+   */
+  private fun receiveShare(intent: Intent?) {
+    if (intent == null || !IncomingShares.isShare(intent)) return
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+    IncomingShares.receive(this, intent) {
+      runOnUiThread { page?.evaluateJavascript("dispatchEvent(new Event('alpaga-partage'))", null) }
+    }
   }
 
   /**
@@ -240,6 +260,23 @@ class MainActivity : TauriActivity() {
       runOnUiThread { startActivity(Intent.createChooser(send, null)) }
       return true
     }
+
+    /** Partage reçu d'une autre app (#962), décrit en JSON ; vide : aucun n'attend. */
+    @JavascriptInterface
+    fun pendingShare(): String = IncomingShares.pending(this@MainActivity)
+
+    /** Un morceau d'un de ses fichiers, en base64 ; vide à la fin, `null` s'il manque. */
+    @JavascriptInterface
+    fun readShare(id: String, index: Int, offset: Int): String? =
+      IncomingShares.read(this@MainActivity, id, index, offset)
+
+    /** Le partage est dans une zone de saisie, ou abandonné : sa copie est effacée. */
+    @JavascriptInterface
+    fun dropShare(id: String) = IncomingShares.drop(this@MainActivity, id)
+
+    /** Plus gros fichier que le serveur accepte : au-delà, un partage n'est pas copié. */
+    @JavascriptInterface
+    fun setShareLimit(bytes: Double) = IncomingShares.setLimit(this@MainActivity, bytes.toLong())
 
     /** Android 10 et plus : Téléchargements s'écrit sans autorisation. */
     @JavascriptInterface

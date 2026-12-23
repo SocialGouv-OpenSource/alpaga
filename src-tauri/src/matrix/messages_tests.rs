@@ -23,8 +23,7 @@ use serde_json::{Value, json};
 use super::{
     MatrixService,
     compose::OutgoingMentions,
-    search_tests::quiet_sliding_sync,
-    session_tests::{Bench, open_for, user_id},
+    session_tests::{Bench, open_for, quiet_sliding_sync, user_id},
 };
 use crate::model::Focus;
 
@@ -287,8 +286,8 @@ async fn quote_when(bench: &Bench, moment: &str, id: &str, state: &str) -> Value
     }
 }
 
-/// Une citation se retrouve quand le canal est reconstruit (#1093) : saut à une
-/// date, puis retour au direct. Elle restait sur « Recherche du message cité… »
+/// Une citation se retrouve quand le canal est reconstruit (#1093) : retour dans un
+/// canal quitté des yeux, ou saut à une date puis retour au direct. Elle restait sur « Recherche du message cité… »
 /// pour toute la session. Introuvable, elle le dit, sans être redemandée à
 /// chaque envoi de la liste.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -331,6 +330,19 @@ async fn une_citation_revient_apres_un_saut_dans_le_canal() {
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
     receive_reply(&bench, &server, "$reponse", "$cite").await;
     assert_eq!(quote_when(&bench, "première ouverture", "$reponse", "ready").await["excerpt"], "Réunion lundi ?");
+
+    // Quitter le canal, puis y revenir : le cas de tous les jours.
+    bench.service.timeline_close(ROOM.into(), None).await;
+    let before = bench.emitted("timeline").len();
+    bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    // Le dernier envoi d'avant montrait déjà la citation : seuls comptent les suivants.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while bench.emitted("timeline").len() == before {
+        assert!(Instant::now() < deadline, "rien d'envoyé au retour dans le canal");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let quote = quote_when(&bench, "retour dans le canal", "$reponse", "ready").await;
+    assert_eq!(quote["excerpt"], "Réunion lundi ?");
 
     // Le saut, puis le retour : la timeline est reconstruite deux fois.
     let context =

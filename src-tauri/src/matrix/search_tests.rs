@@ -22,7 +22,7 @@ use matrix_sdk::{
 use serde_json::json;
 
 #[cfg(not(windows))]
-use super::session_tests::Bench;
+use super::session_tests::{Bench, quiet_sliding_sync};
 use super::{
     messages_tests::{ROOM, session_with_room},
     search::{MAX_LOST, load_page},
@@ -154,21 +154,6 @@ async fn apres_trop_d_echecs_la_recherche_ne_lit_plus_que_l_appareil() {
     // La page suivante de la même recherche : plus rien n'est demandé.
     assert_eq!(ids(load_page(page(1000, 100), &lost).await), ["$garde"]);
     assert_eq!(asked().await, before);
-}
-
-/// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
-/// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
-/// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
-pub(super) async fn quiet_sliding_sync(server: &MatrixMockServer) {
-    Mock::given(method("POST"))
-        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
-                .set_delay(Duration::from_millis(300)),
-        )
-        .mount(server.server())
-        .await;
 }
 
 /// L'index d'un salon recréé vide par le SDK, faute de fichiers ouverts
