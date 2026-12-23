@@ -17,6 +17,7 @@ de description à la version publiée.
 
 - **Ouverture.** Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il attend votre choix avant de charger vos conversations, et propose de se mettre à jour. Vos messages ne sont pas perdus.
 - **Appels de groupe.** Quand un appel de groupe est en cours dans un de vos canaux, Alpaga l’affiche dans la liste et en haut du canal, sur ordinateur, et vous propose de le rejoindre dans Tchap web.
+- **Mentions.** En tapant « @ », vous trouvez aussi les personnes invitées dans le canal qui n’ont pas encore accepté. Elles ne sont prévenues qu’une fois entrées.
 - **Version terminal.** « alpaga-tui --version » et l’aide (« ? ») donnent le numéro de la version installée.
 
 ## 0.4.23 — 23 décembre 2026
