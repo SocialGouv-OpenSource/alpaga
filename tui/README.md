@@ -39,12 +39,53 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 
 ## Les touches
 
-| Où | Touches |
+### Liste des canaux
+
+| Touche | Effet |
 |---|---|
-| Liste des canaux | ↑ ↓ choisir, Entrée ouvrir, `n` une nouvelle conversation directe, `m` les messages qui vous mentionnent, `f` les fils où vous participez, Tab changer d'équipe, `v` vérifier la session, `c` clé de récupération, `d` se déconnecter, `q` quitter |
-| Canal ouvert | taper puis Entrée pour envoyer ; ↑ ↓ choisir un message, puis Entrée pour ouvrir son fil, ou 1 à 6 pour réagir (👍 ❤️ 😂 🎉 👀 ✅) ; PgPréc plus anciens ; Échap retour |
-| Fil ouvert | taper puis Entrée pour répondre dans le fil ; Échap fermer le fil |
-| Partout | Ctrl+K aller à un canal par son nom, dans toutes les équipes ; Ctrl+Q quitter |
+| ↑ ↓ | choisir un canal |
+| Entrée | l'ouvrir ; sur une invitation, la prendre ou la refuser |
+| Tab | équipe suivante |
+| `/` | rechercher dans les messages |
+| `p` | parcourir les canaux de l'équipe, en rejoindre un |
+| `n` | nouvelle conversation directe |
+| `m` | les messages qui vous mentionnent |
+| `f` | les fils où vous participez |
+| `u` | marquer le canal comme non lu, ou comme lu |
+| `+` | mettre le canal en favori, ou l'en retirer |
+| `-` | mettre le canal en basse priorité, ou l'en retirer |
+| `v` | vérifier cette session |
+| `c` | donner la clé de récupération |
+| `d` | se déconnecter |
+| `?` | la liste de ces touches |
+| `q` | quitter |
+
+### Canal ou fil ouvert
+
+| Touche | Effet |
+|---|---|
+| Entrée | envoyer le message, ou répondre dans le fil |
+| ↑ ↓ | choisir un message |
+| PgPréc | messages plus anciens |
+| Ctrl+U | effacer la saisie |
+| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+
+### Message choisi avec ↑ ↓, saisie vide
+
+| Touche | Effet |
+|---|---|
+| Entrée | ouvrir son fil |
+| `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
+| `e` | modifier son propre message |
+| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| Échap | ne plus choisir de message |
+
+### Partout
+
+| Touche | Effet |
+|---|---|
+| Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
+| Ctrl+Q | quitter |
 
 ## Où sont ses données
 
