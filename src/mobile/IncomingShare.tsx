@@ -43,7 +43,7 @@ function ShareTo({ share }: { share: IncomingShare }) {
               {share.files.map((f) => (
                 <li key={f.index}>
                   <span className="m-incoming-name">{isolated(f.name)}</span>
-                  {f.refused ? <span className="row-error">{f.refused}</span> : <small>{formatSize(f.size)}</small>}
+                  {f.refused ? <span className="row-error" role="alert">{f.refused}</span> : <small>{formatSize(f.size)}</small>}
                 </li>
               ))}
             </ul>
