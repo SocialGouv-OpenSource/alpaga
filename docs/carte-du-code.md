@@ -36,6 +36,7 @@ Pour un bug, partez de ce que la personne voit :
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
 | `autofill.rs` | Windows : efface une fois les mots que la saisie automatique de WebView2 avait gardés (#1129) |
 | `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé sur Mac pour un message vocal, et repris à sa fin (#964) |
+| `coque.rs`, `coque/` | Le contrat des onglets à venir à côté du chat : ce qu’une page intégrée déclare, et ce qui lui est refusé. Rien dans l’app ne l’appelle encore (#1163) |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
 | `app_menu.rs` | Mac : la barre des menus |
@@ -57,6 +58,7 @@ Dans `matrix/`, un module par domaine :
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
 | `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap |
+| `unmarked.rs` | Texte d’un message sans ses marques de mise en forme, pour les citations et les notifications. La page a sa version (`quotePreview`) ; les deux lisent les exemples de `src/lib/sans-marques.json` |
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |
@@ -102,7 +104,7 @@ Une erreur à ces endroits déconnecte les agents, perd des données ou expose d
 | Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
 | Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
 | Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
-| Contenu reçu | `src-tauri/ruma-html` (copie de la bibliothèque qui lit la mise en forme, avec des limites : voir son `COPIE.md`), `src-tauri/ruma-events` (copie de celle qui décrit les événements, pour la durée des appels : voir son `COPIE.md`), `src-tauri/ruma-common` (copie de celle qui applique les règles de notification : voir son `COPIE.md`), `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
+| Contenu reçu | `src-tauri/ruma-html` (copie de la bibliothèque qui lit la mise en forme, avec des limites : voir son `COPIE.md`), `src-tauri/ruma-events` (copie de celle qui décrit les événements, pour la durée des appels : voir son `COPIE.md`), `src-tauri/ruma-common` (copie de celle qui applique les règles de notification : voir son `COPIE.md`), `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `matrix/unmarked.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
 | Partage reçu d’une autre app | `IncomingShares.kt` (Android), `mobile/incoming.ts` | N’importe quelle app peut y envoyer une adresse, un nom, une taille ou un type mensongers ; seul le système de contenus lit l’adresse, et jamais chez Alpaga |
 
 Une PR qui touche une de ces zones le dit dans sa description, et se fait relire avant fusion.
@@ -147,7 +149,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Mise à jour automatique | les essais de `updates.rs` ; par-dessus la version précédente, `outils/essai-mise-a-jour-*` (`essai-mise-a-jour.yml`) | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
-| Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
+| Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs`, `unmarked.rs` | `markdown.test.ts`, `format.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Saisie automatique de la WebView | les essais de `autofill.rs` | `champs.test.ts` | |

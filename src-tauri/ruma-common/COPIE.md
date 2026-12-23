@@ -1,6 +1,6 @@
 # Copie de ruma-common
 
-`ruma-common` porte ce que les autres bibliothèques de ruma partagent, dont les règles de notification. Le SDK Matrix et Alpaga passent tous les deux par lui. Cette copie change la lecture d'un événement pour ces règles : un événement illisible ne déclenche rien. `[patch.crates-io]` la fait prendre à l'app (`src-tauri/Cargo.toml`) et à la version terminal (`tui/Cargo.toml`).
+`ruma-common` porte ce que les autres bibliothèques de ruma partagent, dont les règles de notification. Le SDK Matrix et Alpaga passent tous les deux par lui. Cette copie change la lecture d'un événement pour ces règles : un événement illisible ne déclenche rien, et un long message se lit en entier. `[patch.crates-io]` la fait prendre à l'app (`src-tauri/Cargo.toml`) et à la version terminal (`tui/Cargo.toml`).
 
 - **Origine** : [ruma-common 0.21.0](https://crates.io/crates/ruma-common/0.21.0), dépôt [ruma/ruma](https://github.com/ruma/ruma), commit `dac7be206b95ee0bb103e156c490908c4354d4b9`, dossier `crates/ruma-common`.
 - **Licence** : MIT, dans `LICENSE`, reprise du même commit.
@@ -11,6 +11,7 @@ Les lignes changées portent le mot « Alpaga », ou suivent une ligne qui le po
 
 - `src/push/condition/flattened_json.rs` : `try_from_raw` rend `None` si l'événement est illisible, ou si le total de ses chemins dépasse `MAX_PATHS_LEN` (1 Mio). `from_raw` rend alors un résultat vide.
 - `src/push.rs` : `get_match` s'arrête sur un événement illisible, sans appliquer aucune règle. Un résultat vide ne suffirait pas : la règle « tous les messages » d'un salon ne regarde que le salon.
+- `src/push/condition.rs` : `matches_word`, qui cherche un mot dans un message, avance par une boucle. L'original se rappelle lui-même après chaque mot.
 - `Cargo.toml` : sans les essais du dossier `tests`.
 
 Un événement ordinaire donne le même résultat qu'avec l'original, y compris près de la taille maximale : comparé sur deux millions d'événements au hasard.

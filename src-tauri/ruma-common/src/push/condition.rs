@@ -828,39 +828,41 @@ impl StrExt for str {
             let re = Regex::new(&regex).expect("regex construction should succeed");
             re.is_match(self.as_bytes())
         } else {
-            match self.find(pattern) {
-                Some(start) => {
-                    let end = start + pattern.len();
+            // Alpaga : une boucle, où l'original se rappelle lui-même après chaque mot.
+            let mut text = self;
 
-                    // Look if the match has word boundaries.
-                    let word_boundary_start = !self.char_at(start).is_word_char()
-                        || !self.find_prev_char(start).is_some_and(|c| c.is_word_char());
+            while let Some(start) = text.find(pattern) {
+                let end = start + pattern.len();
 
-                    if word_boundary_start {
-                        let word_boundary_end = end == self.len()
-                            || !self.find_prev_char(end).unwrap().is_word_char()
-                            || !self.char_at(end).is_word_char();
+                // Look if the match has word boundaries.
+                let word_boundary_start = !text.char_at(start).is_word_char()
+                    || !text.find_prev_char(start).is_some_and(|c| c.is_word_char());
 
-                        if word_boundary_end {
-                            return true;
-                        }
+                if word_boundary_start {
+                    let word_boundary_end = end == text.len()
+                        || !text.find_prev_char(end).unwrap().is_word_char()
+                        || !text.char_at(end).is_word_char();
+
+                    if word_boundary_end {
+                        return true;
                     }
-
-                    // Find next word.
-                    let non_word_str = &self[start..];
-                    let Some(non_word) = non_word_str.find(|c: char| !c.is_word_char()) else {
-                        return false;
-                    };
-
-                    let word_str = &non_word_str[non_word..];
-                    let Some(word) = word_str.find(|c: char| c.is_word_char()) else {
-                        return false;
-                    };
-
-                    word_str[word..].matches_word(pattern)
                 }
-                None => false,
+
+                // Find next word.
+                let non_word_str = &text[start..];
+                let Some(non_word) = non_word_str.find(|c: char| !c.is_word_char()) else {
+                    return false;
+                };
+
+                let word_str = &non_word_str[non_word..];
+                let Some(word) = word_str.find(|c: char| c.is_word_char()) else {
+                    return false;
+                };
+
+                text = &word_str[word..];
             }
+
+            false
         }
     }
 

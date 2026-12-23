@@ -85,6 +85,8 @@ outils/retirer-version.sh
 .github/workflows/retirer-version.yml
 outils/version-precedente.sh
 outils/apt-installer.sh
+outils/construire-apk.sh
+.github/workflows/cache-gradle.yml
 .github/workflows/version.yml
 .github/workflows/essai-mise-a-jour.yml
 .github/workflows/bout-en-bout.yml

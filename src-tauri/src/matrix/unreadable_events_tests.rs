@@ -11,7 +11,7 @@ use std::{
 use matrix_sdk::ruma::{
     OwnedRoomId, OwnedUserId,
     events::AnySyncTimelineEvent,
-    push::{Action, NewPushRule, NewSimplePushRule, PushConditionRoomCtx, Ruleset},
+    push::{Action, NewPatternedPushRule, NewPushRule, NewSimplePushRule, PushConditionRoomCtx, Ruleset},
     serde::Raw,
 };
 use serde_json::{Value, json, value::RawValue};
@@ -133,4 +133,24 @@ async fn un_evenement_illisible_ne_declenche_rien() {
             assert!(rules.get_actions(&raw(&event), &context).await.is_empty(), "{}", event["event_id"]);
         }
     }
+}
+
+/// Un mot-clé cherché dans un message de la plus grande taille, où il n'est
+/// d'abord que la fin d'autres mots. Sur une petite pile.
+#[test]
+fn un_long_message_se_lit_en_entier() {
+    let notifies = |body: String| {
+        let me: OwnedUserId = "@moi:localhost".try_into().unwrap();
+        let mut rules = Ruleset::new();
+        let keyword = NewPatternedPushRule::new("mot-clé".to_owned(), "zoe".to_owned(), vec![Action::Notify]);
+        rules.insert(NewPushRule::Content(keyword), None, None).unwrap();
+        let context = PushConditionRoomCtx::new(ROOM.try_into().unwrap(), 5_u32.into(), me, "moi".to_owned());
+        let raw: Raw<AnySyncTimelineEvent> = serde_json::from_value(text("$long", &body)).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let search = move || !runtime.block_on(rules.get_actions(&raw, &context)).is_empty();
+        std::thread::Builder::new().stack_size(256 * 1024).spawn(search).unwrap().join().unwrap()
+    };
+    let others = "xzoe ".repeat(12_000);
+    assert!(!notifies(others.clone()), "aucun de ces mots n'est le mot-clé");
+    assert!(notifies(others + "zoe"), "le dernier mot est le mot-clé");
 }

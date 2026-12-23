@@ -32,12 +32,19 @@ use matrix_sdk::{
     config::SyncSettings,
     room::MessagesOptions,
     ruma::{
-        RoomId,
-        api::client::room::create_room::v3::Request as NouveauSalon,
+        RoomId, RoomVersionId,
+        api::client::{
+            membership::joined_rooms,
+            room::{
+                create_room::v3::{Request as NouveauSalon, RoomPreset},
+                upgrade_room::v3::Request as Remplacer,
+            },
+        },
         events::{Mentions, room::message::RoomMessageEventContent},
         serde::Raw,
     },
 };
+use ratatui::{Terminal, backend::TestBackend};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
@@ -202,6 +209,14 @@ async fn recu_par_bob(bob: &Client, salon: &Room, quoi: &str, voulu: impl Fn(&Va
         }
         assert!(Instant::now() < limite, "{quoi} : pas chez bob, qui voit {vus:#?}");
     }
+}
+
+/// Ce que l'écran montre.
+fn ecran(appli: &Appli) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+    terminal.draw(|frame| alpaga_tui::vue::dessiner(frame, appli)).unwrap();
+    let cases: Vec<&str> = terminal.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+    cases.chunks(140).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
 }
 
 fn nom(quoi: &str) -> String {
@@ -507,6 +522,105 @@ async fn reel_quitter_un_canal() {
     };
     chez_bob(&bob, &salon, "départ d'alice", partie).await;
     assert!(canal(&tui.appli, &sien).is_some(), "l'autre canal est resté");
+}
+
+/// Un canal remplacé par une nouvelle version (#1150), par la vraie demande
+/// `/upgrade` : le bandeau mène à la nouvelle, l'ancien sort de la liste sans être
+/// quitté, et ses messages s'ouvrent encore depuis la recherche et les mentions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_canal_remplace() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let alice = identifiant(&tui);
+    let ouvert = |a: &Appli, id: &str| a.canal_ouvert.as_ref().is_some_and(|vue| vue.room_id == id);
+    let affiche = |a: &Appli, corps: &str| {
+        a.canal_ouvert.as_ref().is_some_and(|vue| vue.timeline.items.iter().any(|m| m.body == corps))
+    };
+
+    // Public, pour qu'alice entre dans la suite sans invitation ; chiffré.
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Remplacé"));
+    demande.preset = Some(RoomPreset::PublicChat);
+    let chiffrement =
+        json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+    demande.initial_state = vec![Raw::new(&chiffrement).unwrap().cast_unchecked()];
+    demande.invite = vec![alice.as_str().try_into().unwrap()];
+    let salon = bob.create_room(demande).await.expect("canal de bob");
+    let ancien = salon.room_id().to_string();
+    tui.attendre("invitation", |a| canal(a, &ancien).is_some_and(|c| c.invited)).await;
+    tui.aller_sur(AUTRES, &ancien);
+    tui.touche(KeyCode::Enter);
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("ancien canal ouvert", |a| ouvert(a, &ancien)).await;
+    let entree = |e: &Value| {
+        e["type"] == "m.room.member" && e["state_key"] == alice.as_str() && e["content"]["membership"] == "join"
+    };
+    chez_bob(&bob, &salon, "arrivée d'alice", entree).await;
+
+    // Un mot rare, à chercher, dans un message qui mentionne alice.
+    let mot = format!("girafe{}", random_hex(4).unwrap());
+    let corps = format!("Alice, regarde la {mot}");
+    let mut message = RoomMessageEventContent::text_plain(&corps);
+    message.mentions = Some(Mentions::with_user_ids([alice.as_str().try_into().unwrap()]));
+    salon.send(message).await.expect("message de bob");
+    tui.attendre("message de bob", |a| affiche(a, &corps)).await;
+    assert!(canal(&tui.appli, &ancien).unwrap().replaced_by.is_none());
+
+    let demande = Remplacer::new(salon.room_id().to_owned(), RoomVersionId::V11);
+    let nouveau = bob.send(demande).await.expect("canal remplacé").replacement_room.to_string();
+    // Pas rejointe : l'ancien reste dans la liste, et dit où aller.
+    tui.attendre("canal annoncé remplacé", |a| {
+        canal(a, &ancien).is_some_and(|c| c.replaced_by.as_ref() == Some(&nouveau))
+    })
+    .await;
+    assert!(canal(&tui.appli, &nouveau).is_none(), "déjà dans la nouvelle version : l'essai ne prouve rien");
+    assert!(ouvert(&tui.appli, &ancien) && ecran(&tui.appli).contains("Ctrl+N : y aller"), "{}", ecran(&tui.appli));
+
+    tui.ctrl('n');
+    tui.attendre("nouvelle version ouverte", |a| ouvert(a, &nouveau)).await;
+    tui.attendre("ancien canal hors de la liste", |a| canal(a, &ancien).is_none()).await;
+    assert_eq!(tui.appli.avis, None);
+    assert!(!ecran(&tui.appli).contains("Ctrl+N"), "{}", ecran(&tui.appli));
+    let serveur = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let rejoints = serveur.send(joined_rooms::v3::Request::new()).await.expect("salons rejoints").joined_rooms;
+    assert!(rejoints.iter().any(|id| id == salon.room_id()), "ancien canal quitté");
+
+    // Par la recherche, puis par les mentions : l'ancien canal, sur son message.
+    for par in ["recherche", "mentions"] {
+        tui.touche(KeyCode::Esc);
+        assert_eq!(tui.appli.zone, Zone::Liste);
+        if par == "recherche" {
+            // L'index suit les messages avec un peu de retard : chercher de nouveau.
+            let limite = Instant::now() + PATIENCE;
+            loop {
+                tui.touche(KeyCode::Char('/'));
+                tui.envoyer(&mot);
+                tui.attendre("réponse", |a| a.recherche.as_ref().is_some_and(|r| !r.en_cours)).await;
+                if !tui.appli.recherche.as_ref().unwrap().resultats.is_empty() {
+                    break;
+                }
+                assert!(Instant::now() < limite, "message de l'ancien canal introuvable");
+                tui.touche(KeyCode::Esc);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        } else {
+            tui.touche(KeyCode::Char('m'));
+            tui.attendre("mentions", |a| a.mentions.as_ref().is_some_and(|m| m.recue)).await;
+            let liste = tui.appli.mentions.as_mut().unwrap();
+            liste.choisi = liste.mentions.iter().position(|m| m.room_id == ancien).expect("mention de l'ancien canal");
+        }
+        assert!(!ecran(&tui.appli).contains("Canal inconnu"), "{}", ecran(&tui.appli));
+        tui.touche(KeyCode::Enter);
+        assert!(ouvert(&tui.appli, &ancien), "{par}");
+        tui.attendre(par, |a| affiche(a, &corps)).await;
+        assert!(ecran(&tui.appli).contains(&mot), "{par} : {}", ecran(&tui.appli));
+        // Le curseur de la liste est sur la suite, et Ctrl+N y mène sans rien rejoindre.
+        assert_eq!(tui.appli.canal.as_ref(), Some(&nouveau), "{par}");
+        tui.ctrl('n');
+        assert!(ouvert(&tui.appli, &nouveau), "{par}");
+    }
 }
 
 /// Autour de la liste : une mention (#949), non lu, favori et basse priorité

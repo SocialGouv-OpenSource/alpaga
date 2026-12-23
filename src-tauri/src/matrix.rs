@@ -79,7 +79,6 @@ use matrix_sdk::{
             space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
             tag::{TagInfo, TagName},
         },
-        html::{Children, Html},
         room::{JoinRuleSummary, RoomType},
         serde::{
             Raw,
@@ -187,6 +186,7 @@ mod state_messages_tests;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+pub(crate) mod unmarked;
 #[cfg(test)]
 mod unread_tests;
 #[cfg(test)]
@@ -4609,7 +4609,7 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
             MessageType::Video(_) => "Vidéo",
             MessageType::Audio(_) => "Message audio",
             MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked(other)),
+            other => return excerpt(&unmarked::unmarked(other)),
         },
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
@@ -4645,75 +4645,6 @@ async fn team_invite(room: &Room) -> TeamInvite {
 #[cfg(desktop)]
 fn backfills(dir: &Path) -> bool {
     cfg!(not(test)) || dir.join("essai-remontee").exists()
-}
-
-/// Au-delà, le Markdown n'est pas lu : l'extrait n'en montre que le début.
-const UNMARKED_CHARS: usize = 2_000;
-
-/// Texte d'un message sans ses marques de mise en forme (#1130) : celui de
-/// son HTML ou, sans HTML, de son Markdown, que la page lit aussi.
-fn unmarked(msgtype: &MessageType) -> String {
-    let formatted = match msgtype {
-        MessageType::Text(text) => text.formatted.as_ref(),
-        MessageType::Notice(notice) => notice.formatted.as_ref(),
-        MessageType::Emote(emote) => emote.formatted.as_ref(),
-        _ => None,
-    };
-    let body: String = strip_reply_fallback(msgtype.body()).chars().take(UNMARKED_CHARS).collect();
-    let html = formatted.and_then(html_body).or_else(|| {
-        // Lu comme du Markdown, « <nom> » passerait pour une balise et disparaîtrait.
-        (!body.contains('<')).then(|| FormattedBody::markdown(&body)).flatten().map(|html| html.body)
-    });
-    let mut text = String::new();
-    if let Some(html) = html {
-        push_text(Html::parse(&html).children(), None, &mut text);
-    }
-    if text.trim().is_empty() { body } else { text }
-}
-
-/// Ajoute le texte de ces éléments. `rank` : le numéro du premier, dans une
-/// liste numérotée.
-fn push_text(nodes: Children, mut rank: Option<u32>, text: &mut String) {
-    for node in nodes {
-        if let Some(words) = node.as_text() {
-            text.push_str(&words.borrow());
-            continue;
-        }
-        let Some(element) = node.as_element() else { continue };
-        let attribute = |name: &str| {
-            let attrs = element.attrs.borrow();
-            attrs.iter().find(|attr| &*attr.name.local == name).map(|attr| attr.value.to_string())
-        };
-        match &*element.name.local {
-            "mx-reply" => {}
-            "br" | "hr" => text.push(' '),
-            "img" => text.push_str(&attribute("alt").unwrap_or_default()),
-            // Masqué par son auteur : la citation ne le dévoile pas.
-            "span" if attribute("data-mx-spoiler").is_some() => text.push_str("Texte masqué"),
-            "li" => {
-                match &mut rank {
-                    Some(n) => {
-                        text.push_str(&format!(" {n}. "));
-                        *n = n.saturating_add(1);
-                    }
-                    None => text.push_str(" • "),
-                }
-                push_text(node.children(), None, text);
-            }
-            "ol" => {
-                let start = attribute("start").and_then(|start| start.parse().ok()).unwrap_or(1);
-                push_text(node.children(), Some(start), text);
-                text.push(' ');
-            }
-            "p" | "div" | "ul" | "blockquote" | "pre" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "td"
-            | "th" => {
-                text.push(' ');
-                push_text(node.children(), None, text);
-                text.push(' ');
-            }
-            _ => push_text(node.children(), None, text),
-        }
-    }
 }
 
 /// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.
@@ -4760,38 +4691,6 @@ mod tests {
         let long = "é".repeat(EXCERPT_CHARS + 5);
         assert_eq!(excerpt(&long), Some(format!("{}…", "é".repeat(EXCERPT_CHARS))));
         assert_eq!(excerpt(&"é".repeat(EXCERPT_CHARS)), Some("é".repeat(EXCERPT_CHARS)));
-    }
-
-    /// L'extrait cité n'a plus les marques de mise en forme (#1130).
-    #[test]
-    fn extrait_sans_markdown() {
-        use matrix_sdk::ruma::events::room::message::TextMessageEventContent;
-
-        let shown = |text: TextMessageEventContent| excerpt(&unmarked(&MessageType::Text(text))).unwrap_or_default();
-        let plain = |body: &str| shown(TextMessageEventContent::plain(body));
-        let html = |body: &str, html: &str| shown(TextMessageEventContent::html(body, html));
-
-        // Écrit dans Alpaga : le HTML accompagne le Markdown.
-        assert_eq!(
-            shown(TextMessageEventContent::markdown("**Réunion** à _10 h_, `salle_b`")),
-            "Réunion à 10 h, salle_b"
-        );
-        // Sans HTML, la page lit le Markdown : l'extrait aussi.
-        assert_eq!(plain("**Réunion** à *10 h*"), "Réunion à 10 h");
-        assert_eq!(
-            plain("# Ordre du jour\n\n- un\n- deux\n\n1. trois\n2. quatre"),
-            "Ordre du jour • un • deux 1. trois 2. quatre"
-        );
-        assert_eq!(plain("2 * 3 * 4, mon_nom_de_fichier"), "2 * 3 * 4, mon_nom_de_fichier");
-        assert_eq!(plain("Remplacer <nom> par **le vôtre**"), "Remplacer <nom> par **le vôtre**");
-        assert_eq!(plain("> <@a:exemple.fr> Question ?\n\n**Réponse**"), "Réponse");
-        // Dans un bloc de code, une étoile est une étoile.
-        assert_eq!(html("x", "<pre><code>a ** b</code></pre>"), "a ** b");
-        assert_eq!(html("x", "<p>un</p><p>deux<br>trois</p>"), "un deux trois");
-        assert_eq!(html("x", "Le code : <span data-mx-spoiler=\"\">1234</span>"), "Le code : Texte masqué");
-        assert_eq!(html("x", "<mx-reply>avant</mx-reply>après <img alt=\":chat:\" src=\"mxc://a/b\">"), "après :chat:");
-        // Un HTML sans texte : le texte brut.
-        assert_eq!(html("Bonjour", "<p></p>"), "Bonjour");
     }
 
     /// Messages d'état (#359) : le nom est isolé, sans ses propres contrôles

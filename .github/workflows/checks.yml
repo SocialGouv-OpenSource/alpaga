@@ -140,7 +140,7 @@ jobs:
             echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer)\.sh$|^outils/essai-mise-a-jour-windows\.ps1$')"
             echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
-            echo "android=$(touche '^src-tauri/gen/android/|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
+            echo "android=$(touche '^src-tauri/gen/android/|^outils/(construire-apk|cle-gradle)\.sh$|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
             # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
             echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
@@ -624,19 +624,23 @@ jobs:
 
       - run: npm ci
 
+      # Les paquets de Gradle, écrits sur main seulement (cache-gradle.yml) : sans eux, Maven
+      # Central refuse parfois les téléchargements des runners de GitHub (#1162).
+      - name: Clé du cache de Gradle
+        id: gradle
+        run: echo "cle=$(outils/cle-gradle.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cle }}
+          restore-keys: gradle-
+
+      # Un refus de téléchargement est réessayé, un vrai échec jamais (outils/construire-apk.sh).
       - name: APK de débogage (bibliothèque Rust, puis Kotlin)
-        run: |
-          # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
-          # GitHub (« 429 Too Many Requests ») : deux nouveaux essais, une minute plus tard,
-          # comme dans build.yml. Les dépendances déjà compilées ne le sont pas une seconde fois.
-          set -o pipefail
-          journal="$RUNNER_TEMP/build-android.log"
-          for essai in 1 2 3; do
-            if npm run tauri android build -- --debug --apk --target aarch64 2>&1 | tee "$journal"; then break; fi
-            if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
-            echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
-            sleep 60
-          done
+        run: outils/construire-apk.sh --debug
 
   # La syntaxe des réglages du projet de l'iPhone se vérifie sous Linux, sans Mac (#455) :
   # Info.plist et droits, options d'export, project.yml de XcodeGen, catalogues d'images, écran
