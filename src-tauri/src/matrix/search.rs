@@ -38,6 +38,9 @@ use super::{Arc, MatrixService, Result, saved::SavedMessage};
 pub enum IndexState {
     None,
     Building,
+    /// L'historique a déjà été indexé en entier : le passage de ce lancement n'y
+    /// ajoute que les messages reçus pendant que l'app était fermée (#1078).
+    Updating,
     Ready,
     Unavailable,
 }
@@ -205,7 +208,8 @@ pub(super) fn accent_variants(word: &str) -> Vec<String> {
 #[cfg(desktop)]
 mod desktop {
     use std::{
-        path::Path,
+        path::{Path, PathBuf},
+        sync::Mutex,
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         time::Duration,
     };
@@ -216,7 +220,7 @@ mod desktop {
         Client, Room, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy, ruma::OwnedEventId,
         search_index::SearchIndexStoreKind,
     };
-    use matrix_sdk_ui::sync_service::SyncService;
+    use matrix_sdk_ui::sync_service::{State, SyncService};
     use serde_json::Value;
     use sha2::{Digest, Sha256};
 
@@ -233,6 +237,30 @@ mod desktop {
 
     pub fn index_on_disk() -> bool {
         ON_DISK.load(Ordering::Relaxed)
+    }
+
+    /// Le dossier de l'index de la session, quand il est sur le disque.
+    static INDEX_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    /// Marqueur, dans ce dossier : l'historique a été remonté une fois en
+    /// entier (#1078). Il part avec l'index, à la déconnexion.
+    pub const FIRST_PASS: &str = "alpaga-premier-passage";
+
+    /// Ce que dit la page pendant la remontée : le SDK repasse tout
+    /// l'historique à chaque lancement, une seconde par salon et par semaine,
+    /// même quand il est déjà indexé. « En cours » n'est vrai que la première fois.
+    pub(crate) fn state_during_pass(dir: Option<&Path>) -> IndexState {
+        if dir.is_some_and(|dir| dir.join(FIRST_PASS).exists()) { IndexState::Updating } else { IndexState::Building }
+    }
+
+    /// Un passage est fini. Hors ligne, il n'a rien pu demander au serveur, et
+    /// le SDK ne le dit pas : il ne compte pas, et le lancement suivant dira
+    /// encore « en cours ».
+    pub(crate) fn pass_done(dir: Option<&Path>, online: bool) {
+        let Some(dir) = dir.filter(|_| online) else { return };
+        if let Err(e) = std::fs::write(dir.join(FIRST_PASS), b"") {
+            tracing::warn!("recherche : premier passage non noté (#1078) : {e}");
+        }
     }
 
     /// Un dossier nommé comme celui que le SDK donne à l'index d'un salon.
@@ -254,6 +282,7 @@ mod desktop {
         let dir = store_dir.join("recherche");
         let on_disk = room_dirs_allowed(&dir);
         ON_DISK.store(on_disk, Ordering::Relaxed);
+        *INDEX_DIR.lock().unwrap() = on_disk.then(|| dir.clone());
         if !on_disk {
             if dir.exists()
                 && let Err(e) = std::fs::remove_dir_all(&dir)
@@ -304,13 +333,15 @@ mod desktop {
             return;
         };
         // L'index se complète : la page le dit dès maintenant.
-        service.set_index_state(IndexState::Building);
+        let dir = INDEX_DIR.lock().unwrap().clone();
+        service.set_index_state(state_during_pass(dir.as_deref()));
         if !crate::matrix::first_sync(&sync).await {
             return;
         }
         tokio::time::sleep(BACKFILL_AFTER).await;
         tracing::info!("recherche : remontée de l'historique commencée");
         event_cache.run_search_backfill(SearchBackfillStrategy::Foreground).await;
+        pass_done(dir.as_deref(), matches!(sync.state().get(), State::Running));
         service.set_index_state(IndexState::Ready);
         crate::matrix::startup::step("index de recherche à jour", "");
     }
@@ -480,6 +511,33 @@ mod tests {
 
 #[cfg(all(test, desktop))]
 mod index_dir_tests {
+    /// « En cours » jusqu'au premier passage complet, puis la phrase discrète
+    /// aux lancements suivants (#1078). Un passage hors ligne ne compte pas.
+    #[test]
+    fn en_cours_ne_se_dit_que_jusqu_au_premier_passage_complet() {
+        use super::{
+            IndexState,
+            desktop::{pass_done, state_during_pass},
+        };
+        let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("alpaga-passage-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        let dir = Some(path.as_path());
+        let first = state_during_pass(dir);
+        pass_done(dir, false);
+        let after_offline = state_during_pass(dir);
+        pass_done(dir, true);
+        let after_pass = state_during_pass(dir);
+        let _ = std::fs::remove_dir_all(&path);
+        assert_eq!(first, IndexState::Building);
+        assert_eq!(after_offline, IndexState::Building);
+        assert_eq!(after_pass, IndexState::Updating);
+        // L'index effacé avec la session, ou gardé en mémoire : tout est à refaire.
+        assert_eq!(state_during_pass(dir), IndexState::Building);
+        assert_eq!(state_during_pass(None), IndexState::Building);
+        assert_eq!(serde_json::to_value(IndexState::Updating).unwrap(), serde_json::json!({ "kind": "updating" }));
+    }
+
     /// La sonde (#736) : Windows refuse le « : » des identifiants de salon dans
     /// un nom de dossier, Linux et Mac l'acceptent. Essai lancé aussi dans le
     /// job Windows de la CI.

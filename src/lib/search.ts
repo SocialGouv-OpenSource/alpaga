@@ -260,8 +260,13 @@ export function countLabel(f: SearchFilters, n: number): string {
 
 /** Ce que la recherche couvre, selon l’état de l’index de l’appareil (#25, #672). */
 export function indexLabel(index: SearchIndex, demo: boolean): string {
-  if (index.kind === "ready")
-    return "Recherche dans l’index de cet appareil : environ trois mois d’historique, plus tout ce qu’il a reçu, salons chiffrés compris.";
+  if (index.kind === "ready" || index.kind === "updating") {
+    const covers =
+      "Recherche dans l’index de cet appareil : environ trois mois d’historique, plus tout ce qu’il a reçu, salons chiffrés compris.";
+    return index.kind === "ready"
+      ? covers
+      : `${covers} Les messages reçus pendant qu’Alpaga était fermé s’y ajoutent peu à peu.`;
+  }
   if (index.kind === "building") {
     const done = index.progress === undefined ? "en cours" : `${index.progress} %`;
     return `Indexation de l’historique ${done}. En attendant, la recherche porte sur les messages déjà indexés ou chargés.`;
