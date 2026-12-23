@@ -14,4 +14,5 @@ pub mod membres;
 pub mod messages;
 pub mod sas;
 pub mod serveurs;
+pub mod sondages;
 pub mod vue;

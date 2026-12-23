@@ -9,6 +9,8 @@ use ratatui::{
 };
 use serde::Deserialize;
 
+use crate::sondages::Sondage;
+
 /// Les messages d'un canal (`thread_root` absent) ou d'un fil.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -47,6 +49,7 @@ pub struct Message {
     /// `sending` ou `failed` tant que le message n'est pas parti.
     pub send_state: Option<String>,
     pub reply_to: Option<Citation>,
+    pub poll: Option<Sondage>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -89,6 +92,11 @@ impl Message {
             && self.send_state.is_none()
             && self.est_un_message()
             && self.kind != "redacted"
+    }
+
+    /// Un sondage encore ouvert (#948).
+    pub fn votable(&self) -> bool {
+        self.event_id.is_some() && self.poll.as_ref().is_some_and(|s| !s.ended && !s.answers.is_empty())
     }
 
     /// Un message qui s'enregistre ou se rappelle (#944) : parti, lisible, pas supprimé.
@@ -195,6 +203,15 @@ pub fn lignes(message: &Message, largeur: usize, maintenant: DateTime<Local>, da
             let mut l = vec![Line::from(format!("{retrait}[pièce jointe : {nom}]").italic())];
             if !message.body.is_empty() && message.body != nom {
                 l.extend(couper(&message.body, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))));
+            }
+            l
+        }
+        "poll" => {
+            let sondage = message.poll.clone().unwrap_or_default();
+            let question = couper(&sondage.question, texte_largeur);
+            let mut l: Vec<Line> = question.into_iter().map(|t| Line::from(format!("{retrait}{t}").bold())).collect();
+            for reponse in sondage.lignes() {
+                l.extend(couper(&reponse, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))));
             }
             l
         }

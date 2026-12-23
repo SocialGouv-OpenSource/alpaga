@@ -128,6 +128,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre(frame, "Invitation", lignes, Line::from(consigne));
     } else if let Some(rappel) = &appli.rappel {
         crate::gardes::fenetre_rappel(frame, rappel);
+    } else if let Some(vote) = &appli.vote {
+        crate::sondages::dessiner(frame, vote);
     } else if let Some(membres) = &appli.membres {
         crate::membres::dessiner(frame, appli, membres);
     } else if let Some(alertes) = &appli.alertes {
@@ -780,6 +782,9 @@ fn aide_du_message(appli: &Appli) -> String {
     let mut touches = Vec::new();
     if appli.zone == Zone::Canal {
         touches.push("Entrée : son fil");
+    }
+    if message.votable() {
+        touches.push("v : voter");
     }
     if message.enregistrable() {
         touches.push("s : télécharger");

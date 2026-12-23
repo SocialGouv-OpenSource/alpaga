@@ -25,6 +25,7 @@ use crate::{
     membres::{self, Membres},
     messages::{Message, Timeline},
     serveurs::SERVEURS,
+    sondages::{self, Commande, Vote},
 };
 
 /// Les fils où l'on participe : l'événement du moteur, et la réponse à
@@ -205,6 +206,14 @@ pub enum Action {
     },
     /// Refuse l'invitation à un canal (#936).
     Refuser(String),
+    /// `/me` : une action à la troisième personne (#948).
+    EnvoyerUneAction {
+        room_id: String,
+        thread_root: Option<String>,
+        texte: String,
+    },
+    /// Vote à un sondage, ou change son vote (#948).
+    Voter(Vote),
     /// Lit les membres d'un canal (#947).
     LireLesMembres(String),
     /// Lit les messages enregistrés et les rappels (#944).
@@ -579,6 +588,8 @@ pub struct Appli {
     /// « Rejoindre ce canal ? », sur une invitation (#936).
     pub invitation: Option<Invitation>,
     attendu: Option<Attendu>,
+    /// « Voter », sur un sondage choisi (#948).
+    pub vote: Option<Vote>,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
     /// Le canal ouvert, et qui y écrit en ce moment (#947).
@@ -662,6 +673,7 @@ impl Appli {
             invitation: None,
             attendu: None,
             alertes: None,
+            vote: None,
             membres: None,
             ecrivent: Default::default(),
             gardes: None,
@@ -845,6 +857,7 @@ impl Appli {
                         self.invitation = None;
                         self.attendu = None;
                         self.alertes = None;
+                        self.vote = None;
                         self.membres = None;
                         self.ecrivent = Default::default();
                         self.gardes = None;
@@ -1026,6 +1039,9 @@ impl Appli {
         }
         if ouverte && self.rappel.is_some() {
             return self.touche_rappel(cle);
+        }
+        if ouverte && self.vote.is_some() {
+            return self.touche_vote(cle);
         }
         if ouverte && self.aller.is_some() {
             return self.touche_aller(cle, ctrl);
@@ -1713,8 +1729,17 @@ impl Appli {
                     return (texte != edition.origine.trim()).then_some(Action::Modifier { edition, texte });
                 }
                 if !texte.is_empty() {
+                    let action = match sondages::commande(&texte) {
+                        Commande::Texte(texte) => Action::Envoyer { room_id, thread_root, texte },
+                        Commande::Emote(texte) => Action::EnvoyerUneAction { room_id, thread_root, texte },
+                        // Rien ne part, et le texte reste.
+                        Commande::Refusee(avis) => {
+                            self.avis = Some(avis);
+                            return None;
+                        }
+                    };
                     self.brouillon.clear();
-                    return Some(Action::Envoyer { room_id, thread_root, texte });
+                    return Some(action);
                 }
                 if dans_un_fil {
                     return None;
@@ -1768,6 +1793,11 @@ impl Appli {
                 let event_id = self.en_main()?.event_id.clone()?;
                 self.info = Some("Téléchargement…".into());
                 Some(Action::Enregistrer(event_id))
+            }
+            // Voter, tant que le sondage est ouvert (#948).
+            KeyCode::Char('v') if !ctrl && self.en_main().is_some_and(Message::votable) => {
+                self.proposer_le_vote();
+                None
             }
             // Garder un message, ou se le faire rappeler (#944).
             KeyCode::Char('g') if !ctrl && self.en_main().is_some_and(Message::gardable) => self.garder_le_message(),
@@ -1971,7 +2001,7 @@ impl Appli {
             recherche.texte.push_str(texte.trim());
             return None;
         }
-        if self.suppression.is_some() || self.position.is_some() || self.rappel.is_some() {
+        if self.suppression.is_some() || self.position.is_some() || self.rappel.is_some() || self.vote.is_some() {
             return None;
         }
         if let Some(jointe) = self.jointe.as_mut() {
@@ -2275,6 +2305,22 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                             &Refus { avis: format!("{nom} n’est pas parti : {e}"), ..Default::default() },
                         );
                     }
+                }
+            });
+        }
+        Action::EnvoyerUneAction { room_id, thread_root, texte } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.send_emote(room_id, thread_root, texte).await {
+                    tracing::warn!("envoi : {e:#}");
+                }
+            });
+        }
+        Action::Voter(Vote { room_id, thread_root, event_id, coches, .. }) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                if let Err(e) = service.poll_vote(room_id, thread_root, event_id, coches).await {
+                    tracing::warn!("vote : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Vote non envoyé : {e}"), ..Default::default() });
                 }
             });
         }
