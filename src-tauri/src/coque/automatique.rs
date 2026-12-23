@@ -328,6 +328,7 @@ impl Course {
         );
 
         self.product();
+        self.reload();
         self.above("à l'ouverture");
         let before = window.inner_size().unwrap_or_default();
         for (width, height) in [(1100, 700), (1000, 640)] {
@@ -373,6 +374,47 @@ impl Course {
         tab(&self.app, "(document.querySelector('#accueil').click(), true)");
         // `inert`, pas `hidden` : une fenêtre recouverte ne finit pas ses animations.
         self.note("retour au mur", self.tab_is(5, "document.querySelector('#voile').inert"));
+    }
+
+    /// La page se recharge, comme quand on coupe le micro : elle revient où elle était,
+    /// et reçoit ce que le moteur lui a dit entre-temps. Il n'y a pas de micro ici.
+    fn reload(&mut self) {
+        const PLACE: &str = "(() => { const c = document.querySelector('#commande'); return JSON.stringify([document.querySelector('#panneau.fiche h2')?.textContent, document.querySelector('#voile').inert, c.value, c.selectionStart, c.selectionEnd, document.activeElement.id]); })()";
+        tab(&self.app, "(document.querySelector('#departements button').click(), true)");
+        self.tab_is(5, "document.querySelectorAll('#panneau:not(.fiche) .option').length > 0");
+        tab(&self.app, "(document.querySelector('.option').click(), true)");
+        self.tab_is(5, "!!document.querySelector('#panneau.fiche .faits')");
+        tab(
+            &self.app,
+            "(() => { const c = document.querySelector('#commande'); c.value = 'zoome sur'; c.focus(); c.setSelectionRange(2, 5); \
+             window.addEventListener('pagehide', () => sessionStorage.setItem('adieu', performance.timeOrigin + performance.now())); return true; })()",
+        );
+        let before = tab(&self.app, PLACE);
+        let born = tab(&self.app, "performance.timeOrigin");
+        SHELL.reload(KEY);
+        let _ = self.app.run_on_main_thread(|| {
+            vue::mute(KEY);
+        });
+        // Dit pendant le rechargement : la page d'avant ne doit pas le prendre pour elle.
+        super::eval(&self.app, KEY, "window.parvenu = true".into());
+        let fresh = self
+            .tab_is(15, &format!("performance.timeOrigin !== {born} && 'pret' in document.documentElement.dataset"));
+        self.note("page rechargée : elle revient", fresh);
+        let after = tab(&self.app, PLACE);
+        let same = !before.is_empty() && before == after;
+        self.note("page rechargée : même fiche, même commande, même curseur", same);
+        if !same {
+            tracing::info!("auto | mesure | avant {before}, après {after}");
+        }
+        self.note("page rechargée : ce qui lui a été dit l'attendait", self.tab_is(5, "window.parvenu === true"));
+        let blank = "Math.round(performance.timeOrigin + (performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? NaN) - sessionStorage.getItem('adieu'))";
+        tracing::info!("auto | mesure | page rechargée : {} ms sans image", tab(&self.app, blank));
+        self.picture("rechargee");
+        tab(
+            &self.app,
+            "(sessionStorage.clear(), document.querySelector('#commande').value = '', document.querySelector('#accueil').click(), true)",
+        );
+        self.note("retour au mur, page rechargée", self.tab_is(5, "document.querySelector('#voile').inert"));
     }
 
     /// L'autre écran du poste, s'il y en a un : son échelle peut être différente.

@@ -94,6 +94,9 @@ const DEFAULT_TOP: f64 = 40.0;
 /// WebView2 à elle, avec un dossier neuf.
 const BUILDING: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
 
+/// Scripts gardés, au plus, pour une page qui se recharge.
+const MAX_WAITING: usize = 32;
+
 /// Ce qu'une intégration calcule sans retenir la coque.
 pub type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -250,6 +253,8 @@ struct Open {
     received: usize,
     refused: usize,
     counting: bool,
+    /// Sa page se recharge : ce que le moteur lui dit attend qu'elle soit revenue.
+    reloading: Option<Vec<String>>,
 }
 
 impl Open {
@@ -266,6 +271,7 @@ impl Open {
             received: 0,
             refused: 0,
             counting: false,
+            reloading: None,
         }
     }
 
@@ -469,6 +475,7 @@ impl Shell {
                 tab.closing = None;
                 tab.status = Status::default();
                 tab.failure = None;
+                tab.reloading = None;
                 tab.received = 0;
                 tab.refused = 0;
             }
@@ -615,6 +622,37 @@ impl Shell {
     /// focus par ce chemin, et ne choisit pas où il va.
     fn gives_back(&self, key: &str) -> bool {
         self.front_view() == Some(key) && self.full().is_none()
+    }
+
+    /// La page de cet onglet se recharge.
+    fn reload(&self, key: &str) {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) {
+            tab.reloading.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// Un script pour la page de cet onglet. Rendu s'il peut partir ; gardé si elle se
+    /// recharge, car il se perdrait avec la page d'avant.
+    fn hold(&self, key: &str, script: String) -> Option<String> {
+        let mut inner = self.0.lock().unwrap();
+        match inner.tabs.iter_mut().find(|tab| tab.key() == key).and_then(|tab| tab.reloading.as_mut()) {
+            Some(waiting) => {
+                if waiting.len() < MAX_WAITING {
+                    waiting.push(script);
+                }
+                None
+            }
+            None => Some(script),
+        }
+    }
+
+    /// Sa page est revenue : ce qui l'attendait, dans l'ordre.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn reloaded(&self, key: &str) -> Vec<String> {
+        let mut inner = self.0.lock().unwrap();
+        let tab = inner.tabs.iter_mut().find(|tab| tab.key() == key);
+        tab.and_then(|tab| tab.reloading.take()).unwrap_or_default()
     }
 
     fn full(&self) -> Option<&'static str> {
@@ -892,12 +930,15 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
     emit(app);
 }
 
-/// La page vient de se charger, ou de se recharger : elle ne sait plus qu'elle a
-/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus.
+/// La page vient de se charger, ou de se recharger : elle ne sait plus si elle a
+/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus. Puis ce que
+/// le moteur lui a dit pendant qu'elle se rechargeait.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn page_ready(app: &AppHandle, key: &'static str) {
-    if SHELL.full() == Some(key) {
-        tell_fullscreen(app, key, true);
+    let waiting = SHELL.reloaded(key);
+    tell_fullscreen(app, key, SHELL.full() == Some(key));
+    for script in waiting {
+        eval(app, key, script);
     }
 }
 
@@ -931,7 +972,17 @@ pub fn listening() -> Option<&'static str> {
 fn cut(app: &AppHandle, only_if_gone: bool, why: &str) {
     let Some((key, behaviour)) = SHELL.stop_listening(only_if_gone) else { return };
     tracing::info!("coque : l'onglet «\u{a0}{key}\u{a0}» n'écoute plus ({why})");
-    let _ = app.run_on_main_thread(move || vue::mute(key));
+    // Avant tout le reste : la raison, dite juste après, attend alors la page revenue.
+    if vue::MUTE_RELOADS {
+        SHELL.reload(key);
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // Pas rechargée : personne ne dirait qu'elle est revenue.
+        if !vue::mute(key) && vue::MUTE_RELOADS {
+            page_ready(&handle, key);
+        }
+    });
     behaviour.silenced(app, why);
 }
 
@@ -952,9 +1003,13 @@ pub fn status(app: &AppHandle, key: &str, status: Status) {
 }
 
 /// Exécute un script dans la page de l'onglet de cette intégration. Faux si
-/// elle n'est plus là.
+/// elle n'est plus là. Si elle se recharge, il attend qu'elle soit revenue.
 pub fn eval(app: &AppHandle, key: &'static str, script: String) -> bool {
-    SHELL.is_loaded(key) && app.run_on_main_thread(move || vue::eval(key, &script)).is_ok()
+    if !SHELL.is_loaded(key) {
+        return false;
+    }
+    let Some(script) = SHELL.hold(key, script) else { return true };
+    app.run_on_main_thread(move || vue::eval(key, &script)).is_ok()
 }
 
 /// Ferme un onglet. Sa page, si elle est chargée, a le délai de sa déclaration
