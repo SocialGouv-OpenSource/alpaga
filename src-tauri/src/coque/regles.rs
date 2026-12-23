@@ -121,6 +121,14 @@ impl Rules {
         }
     }
 
+    /// Le script qui retire à la page de quoi demander le micro ou la caméra, si sa
+    /// déclaration n'a droit ni à l'un ni à l'autre. La barrière reste `permission`.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn no_capture(&self) -> Option<&'static str> {
+        let closed = !self.permission(Asked::Microphone) && !self.permission(Asked::Camera);
+        closed.then_some(include_str!("micro.js"))
+    }
+
     /// Le seul canal de la page vers le moteur : les genres de messages que sa
     /// déclaration nomme, et seulement depuis sa propre origine. `source` :
     /// l'adresse de la page qui écrit, donnée par la vue web.
@@ -293,6 +301,28 @@ mod tests {
         let bare: &'static Integration = Box::leak(Box::new(bare));
         let features = Rules::new(bare, Vec::new(), None, Vec::new()).unwrap().features();
         assert!(features.starts_with("microphone=(), camera=(), ") && !features.contains("self"));
+    }
+
+    /// Sans micro ni caméra déclarés, la page n'a pas de quoi les demander. Avec l'un des
+    /// deux, rien n'est retiré.
+    #[test]
+    fn sans_micro_ni_camera_la_page_ne_peut_rien_demander() {
+        for (permissions, closed) in [
+            (&[] as &[Permission], true),
+            (&[Permission::Microphone], false),
+            (&[Permission::Camera], false),
+            (&[Permission::Microphone, Permission::Camera], false),
+        ] {
+            let mut integration = FICHE;
+            integration.permissions = permissions;
+            let integration: &'static Integration = Box::leak(Box::new(integration));
+            let rules = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap();
+            assert_eq!(
+                rules.no_capture().is_some_and(|script| script.contains("getUserMedia")),
+                closed,
+                "{permissions:?}"
+            );
+        }
     }
 
     /// Le canal vers le moteur : les genres déclarés, depuis l'origine de l'onglet.

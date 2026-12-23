@@ -182,7 +182,12 @@ mod native {
         let (x, y, width, height) = frame((size.width, size.height), spec.top, true);
 
         let (url, rules) = (spec.url.clone(), spec.rules.clone());
-        let builder = guard(WebViewBuilder::new(), app, (x, y, width, height), spec)
+        // Le système poserait sa question avant que notre filtre soit consulté (`micro.js`).
+        let builder = match rules.no_capture() {
+            Some(script) => WebViewBuilder::new().with_initialization_script_for_main_only(script, false),
+            None => WebViewBuilder::new(),
+        };
+        let builder = guard(builder, app, (x, y, width, height), spec)
             .with_url(url)
             .with_permission_handler(move |kind| {
                 let asked = match kind {
