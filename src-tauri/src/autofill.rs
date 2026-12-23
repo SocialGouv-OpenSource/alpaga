@@ -26,6 +26,7 @@ const GENERAL_AUTOFILL: i32 = 1 << 10;
 
 /// La marque « fait », à côté du profil WebView2, dans les données locales de l'app.
 /// `outils/essai-mise-a-jour-windows.ps1` la cherche, ainsi que les lignes de `finish`.
+/// Un essai vérifie que son nom y est.
 const MARK: &str = "saisie-automatique-effacee";
 
 /// Reste-t-il à effacer, d'après la marque ?
@@ -156,6 +157,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         finish(&dir, Ok(()));
         assert!(pending(&dir));
+    }
+
+    /// L'essai de mise à jour Windows reconnaît à ce nom, dans le binaire, une version
+    /// qui sait effacer. Renommée ici seulement, il ne ferait plus qu'avertir.
+    #[test]
+    fn l_essai_de_mise_a_jour_cherche_cette_marque() {
+        let script = include_str!("../../outils/essai-mise-a-jour-windows.ps1");
+        assert!(script.contains(&format!("\"{MARK}\"")), "renommer aussi la marque dans le script");
     }
 
     /// `webview2-com` est celle de wry (`Cargo.toml`) : avec deux versions, la

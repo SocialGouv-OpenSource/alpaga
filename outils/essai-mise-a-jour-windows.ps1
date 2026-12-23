@@ -16,8 +16,9 @@
 # les données de l'agent doivent être restées.
 #
 # L'effacement de la saisie automatique de WebView2 (#1129, autofill.rs) est vérifié en même
-# temps, sur un vrai WebView2. Il n'a lieu qu'une fois : selon ce que contient la version
-# précédente, il se fait à son lancement ou à celui de la candidate. L'un ou l'autre convient.
+# temps, sur un vrai WebView2. Il n'a lieu qu'une fois, et la version précédente a pu le faire :
+# sa marque « fait » est retirée juste avant la mise à jour. La candidate doit donc toujours le
+# refaire, comme chez un agent venu d'une version sans effacement.
 #
 # Ce que l'essai ne joue pas : la recherche de mise à jour, le téléchargement et la signature.
 # L'adresse de latest.json est en dur dans l'app.
@@ -142,37 +143,49 @@ function Attendre-Fenetre($app, [string] $quoi) {
   Write-Host "$quoi : fenêtre « $($app.MainWindowTitle) » (pid $($app.Id)), toujours là après 10 s."
 }
 
-# L'issue de l'effacement, d'après la marque « fait » et les lignes du journal : « fait », une
-# erreur, ou « rien ». La marque l'emporte : elle n'est posée qu'après un effacement réussi, même
-# si un lancement d'avant avait échoué.
-function Juger-Effacement([bool] $marque, [string[]] $lignes) {
-  if ($marque -or ($lignes -match "saisie automatique de WebView2 : effacée")) { return "fait" }
+# La marque « fait » de l'effacement (`MARK`, autofill.rs, dont un essai vérifie que ce nom est ici).
+$marque = "saisie-automatique-effacee"
+$fichierMarque = Join-Path $env:LOCALAPPDATA "fr.gouv.social.alpaga\$marque"
+
+# Les lignes du journal sur l'effacement, écrites depuis $debut. Leur heure (UTC, en tête de
+# ligne) écarte celles de la version précédente, même si le journal a changé de fichier.
+function Lignes-Effacement([datetime] $debut) {
+  $journaux = Join-Path $env:LOCALAPPDATA "fr.gouv.social.alpaga\logs"
+  "alpaga.1.log", "alpaga.log" | ForEach-Object { Join-Path $journaux $_ } | Where-Object { Test-Path $_ } |
+    ForEach-Object { Get-Content $_ -Encoding utf8 } | Where-Object {
+      $_ -match "^\s*(\d{4}-\d\d-\d\dT\S+Z)\s.*saisie automatique de WebView2" -and
+      [datetimeoffset]::Parse($Matches[1], [cultureinfo]::InvariantCulture).UtcDateTime -ge $debut.ToUniversalTime()
+    }
+}
+
+# L'issue de l'effacement, d'après la marque et les lignes du journal : « fait », une erreur, ou
+# « rien ». La marque l'emporte : elle n'est posée qu'après un effacement réussi.
+function Juger-Effacement([bool] $posee, [string[]] $lignes) {
+  if ($posee -or ($lignes -match "saisie automatique de WebView2 : effacée")) { return "fait" }
   $erreur = $lignes -match "saisie automatique de WebView2 non effacée" | Select-Object -Last 1
   if ($erreur) { return $erreur.Trim() }
   return "rien"
 }
 
-# Les mots que WebView2 avait gardés sont-ils effacés (#1129) ? Une version d'avant l'effacement,
-# reconnue à son binaire, n'a rien à montrer : l'essai d'une PR joue des versions publiées.
-function Verifier-Effacement([string] $exe) {
-  $marque = "saisie-automatique-effacee"
+# La candidate a-t-elle effacé les mots que WebView2 avait gardés (#1129), depuis $debut ? Une
+# version d'avant l'effacement, reconnue à son binaire, n'a rien à montrer : l'essai d'une PR joue
+# des versions publiées.
+function Verifier-Effacement([string] $exe, [datetime] $debut) {
   $binaire = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($exe))
   if (-not $binaire.Contains($marque)) {
     Write-Host "::warning::Effacement de la saisie automatique non vérifié : cette version ne le contient pas (#1129)."
     return
   }
-  $local = Join-Path $env:LOCALAPPDATA "fr.gouv.social.alpaga"
+  # WebView2 efface de son côté : on lui laisse 30 s. Une erreur n'est jugée qu'à la fin.
   $issue = "rien"
-  # WebView2 efface de son côté : on lui laisse 30 s.
-  for ($i = 0; $i -lt 30 -and $issue -eq "rien"; $i++) {
+  for ($i = 0; $i -lt 30 -and $issue -ne "fait"; $i++) {
     if ($i) { Start-Sleep -Seconds 1 }
-    $lignes = @("alpaga.1.log", "alpaga.log" | ForEach-Object { Join-Path $local "logs\$_" } | Where-Object { Test-Path $_ } |
-        ForEach-Object { Get-Content $_ -Encoding utf8 } | Where-Object { $_ -match "saisie automatique de WebView2" })
-    $issue = Juger-Effacement (Test-Path (Join-Path $local $marque)) $lignes
+    $lignes = @(Lignes-Effacement $debut)
+    $issue = Juger-Effacement (Test-Path $fichierMarque) $lignes
   }
-  if ($issue -eq "rien") { Echec "saisie automatique de WebView2 : ni marque ni ligne au journal, elle n'a pas été effacée (#1129)" }
+  if ($issue -eq "rien") { Echec "saisie automatique de WebView2 : ni marque ni ligne au journal, la nouvelle version ne l'a pas effacée (#1129)" }
   if ($issue -ne "fait") { Echec "saisie automatique de WebView2 : $issue" }
-  Write-Host "Saisie automatique de WebView2 effacée ($($lignes.Count) ligne(s) au journal)."
+  Write-Host "Saisie automatique de WebView2 effacée par la nouvelle version ($($lignes.Count) ligne(s) au journal)."
   $lignes | ForEach-Object { Write-Host "  $_" }
 }
 
@@ -212,6 +225,11 @@ function Essayer([string] $nom, [bool] $seFerme) {
   # Les arguments du greffon, dans son ordre : passif, mise à jour, relance, puis ceux d'updates.rs.
   $arguments = "/P /UPDATE /R /ARGS /ALPAGAPID=$($app.Id)"
   Write-Host "Setup candidat ($attendue) : $arguments"
+  # L'effacement de la saisie automatique est à refaire par la candidate.
+  if (Test-Path $fichierMarque) {
+    Remove-Item $fichierMarque -Force
+    Write-Host "Marque de la version précédente retirée : l'effacement est à refaire."
+  }
   $debut = Get-Date
   $maj = Start-Process -FilePath $Candidat -ArgumentList $arguments -PassThru
   if ($seFerme) {
@@ -244,7 +262,7 @@ function Essayer([string] $nom, [bool] $seFerme) {
   Capturer ($nom -replace " ", "-")
   foreach ($temoin in $temoins) { if (-not (Test-Path $temoin)) { Echec "donnée de l'agent perdue : $temoin" } }
   Write-Host "Données gardées : $($temoins.Count) dossier(s)."
-  Verifier-Effacement $exe
+  Verifier-Effacement $exe $debut
 
   Arreter-Alpaga
   Desinstaller $exe
