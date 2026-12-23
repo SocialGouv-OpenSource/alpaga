@@ -35,7 +35,8 @@ fn pending(dir: &Path) -> bool {
 
 /// La fin d'un effacement : la marque est posée s'il a réussi, et seulement alors.
 fn finish(dir: &Path, outcome: Result<(), String>) {
-    match outcome.and_then(|()| std::fs::write(dir.join(MARK), "").map_err(|e| format!("marque non écrite : {e}"))) {
+    match outcome.and_then(|()| std::fs::write(dir.join(MARK), "").map_err(|e| format!("marque non écrite\u{a0}: {e}")))
+    {
         Ok(()) => tracing::info!("saisie automatique de WebView2 : effacée"),
         Err(e) => {
             tracing::warn!("saisie automatique de WebView2 non effacée, nouvel essai au prochain lancement : {e}")
