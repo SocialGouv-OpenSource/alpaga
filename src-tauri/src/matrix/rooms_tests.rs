@@ -394,7 +394,8 @@ fn report(line: &str) {
 async fn liste_de_500_salons_mesuree() {
     use super::room_rows::{Dirty, RowCache};
 
-    const SALONS: usize = 500;
+    #[allow(non_snake_case)]
+    let SALONS: usize = std::env::var("ALPAGA_SALONS").ok().and_then(|n| n.parse().ok()).unwrap_or(500);
     let server = MatrixMockServer::new().await;
     let bench = open_session(&server).await;
     let me = user_id();
@@ -511,7 +512,8 @@ async fn server_quiet(server: &MatrixMockServer) {
 async fn relance_avec_500_salons_mesuree() {
     use std::collections::BTreeMap;
 
-    const SALONS: usize = 500;
+    #[allow(non_snake_case)]
+    let SALONS: usize = std::env::var("ALPAGA_SALONS").ok().and_then(|n| n.parse().ok()).unwrap_or(500);
     const FENETRE: Duration = Duration::from_secs(3);
     let server = MatrixMockServer::new().await;
     let mut bench = open_session(&server).await;
