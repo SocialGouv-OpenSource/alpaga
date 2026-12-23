@@ -23,7 +23,9 @@
 #   cache de Rust que les versions relisent. Un tag ne relit que les
 #   caches de main, et un cache enregistré par un tag ne sert à aucun autre : seul main en
 #   enregistre (les caches du dépôt sont limités à 10 Go, et ceux d'un tag en prenaient 2,5).
-# Ni les PR ni les envois sur main ne lancent ce workflow.
+# - à chaque changement de dépendances sur main : les builds Linux et Windows, pour refaire leur
+#   cache (#1223).
+# Les PR ne lancent pas ce workflow.
 # Les secrets de signature du Mac, d'Android et de l'iPhone ne servent qu'aux tags v*
 # (environnement « versions » ; README, « Publier une version »).
 name: Build
@@ -31,6 +33,10 @@ name: Build
 on:
   push:
     tags: ["v*"]
+    # Sur main, quand les dépendances changent : les caches de Rust des builds Linux et Windows,
+    # que la prochaine version relira (#1223). GitHub n'applique pas « paths » aux tags.
+    branches: [main]
+    paths: [src-tauri/Cargo.lock, src-tauri/Cargo.toml]
   workflow_dispatch:
     inputs:
       plateforme:
@@ -48,8 +54,34 @@ on:
 permissions: {}
 
 jobs:
+  # Seulement sur un envoi à main : le numéro de version seul ne reconstruit rien. Sauté partout
+  # ailleurs : « windows », « linux » et tout job qui en dépend portent donc « !cancelled() ».
+  dependances:
+    name: Dépendances changées
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 5
+    outputs:
+      changees: ${{ steps.dependances.outputs.changees }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Dépendances changées
+        id: dependances
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AVANT_ENVOI: ${{ github.event.before }}
+        run: |
+          if outils/dependances-changees.sh --main build.yml; then changees=true; else changees=false; fi
+          echo "changees=$changees" | tee -a "$GITHUB_OUTPUT"
+
   windows:
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'windows' || inputs.plateforme == 'toutes' || github.event_name == 'schedule' }}
+    needs: dependances
+    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'windows' || inputs.plateforme == 'toutes' || github.event_name == 'schedule' || needs.dependances.outputs.changees == 'true') }}
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
@@ -73,9 +105,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          # Pas sur un tag, ici et plus bas : un tag n'est relu par personne d'autre, et son
-          # package-lock.json (numéro de version) ne retrouve jamais le cache de main.
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
+          # Sans cache npm, ici et plus bas (#1223), comme dans checks.yml (#728) : chaque branche
+          # en enregistrait une copie que les autres ne relisent pas.
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -91,12 +122,20 @@ jobs:
         with:
           toolchain: stable
 
-      # À froid, 8 min de dépendances avant le lien (#903) : le cache vient du lancement du lundi
-      # et du jeudi sur main.
+      # À froid, 8 min de dépendances avant le lien (#903) : le cache vient de main, refait quand les
+      # dépendances changent, et le lundi et le jeudi.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: rm -rf src-tauri/target
 
       - run: npm ci
 
@@ -244,7 +283,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
@@ -303,7 +341,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -466,7 +503,8 @@ jobs:
   # Linux (x86-64) : paquet .deb et AppImage, sans signature. Ubuntu 22.04, car une AppImage ne
   # tourne que sur une glibc égale ou plus récente que celle de son build.
   linux:
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'linux' || inputs.plateforme == 'toutes' }}
+    needs: dependances
+    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'linux' || inputs.plateforme == 'toutes' || needs.dependances.outputs.changees == 'true') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: read # la copie du dépôt
@@ -481,7 +519,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -502,9 +539,16 @@ jobs:
           toolchain: stable
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf src-tauri/target
 
       - run: npm ci
 
@@ -547,7 +591,8 @@ jobs:
   # 0.4.11 à la 0.4.23.
   demarrage-linux:
     name: Démarrage Linux (${{ matrix.forme }}, ${{ matrix.systeme }})
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'linux' || inputs.plateforme == 'toutes' }}
+    # « !cancelled() » : sans lui, « dependances », sauté sur un tag, ferait sauter aussi ce job.
+    if: ${{ !cancelled() && needs.linux.result == 'success' }}
     needs: linux
     strategy:
       fail-fast: false
@@ -621,7 +666,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -777,7 +821,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       - name: Vérifier que le tag correspond à la version
         if: startsWith(github.ref, 'refs/tags/v')

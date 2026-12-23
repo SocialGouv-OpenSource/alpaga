@@ -10,7 +10,8 @@
 # - Partage des vérifications (#693) : la PR a le contrôle rapide pour son auteur (le moteur, et
 #   Chromium si l'interface change, plus WebKit si elle change l'aspect : sans clippy Windows) ; la file de fusion a le
 #   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
-#   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
+#   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac, sauf quand les
+#   dépendances changent : le moteur, Windows et Android refont alors leur cache. Le contrôle
 #   exigé s'appelle « npm run verifier » dans les trois cas.
 # - Dans la file aussi, une partie ne tourne que si l'entrée touche ce qu'elle vérifie : le reste
 #   est l'arbre de l'entrée précédente, déjà essayé. Une PR de version (version.yml), qui ne
@@ -109,6 +110,7 @@ jobs:
       aspect: ${{ steps.liste.outputs.aspect }}
       version: ${{ steps.liste.outputs.version }}
       tui: ${{ steps.liste.outputs.tui }}
+      dependances: ${{ steps.dependances.outputs.changees }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,6 +150,19 @@ jobs:
             echo "tui=$(touche '^tui/|^src-tauri/(src|ruma-html|ruma-events|ruma-common)/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
             echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
+
+      # Sur main, le moteur, Windows et Android ne tournent que pour refaire leur cache de Rust
+      # (#1223). La comparaison part du dernier lancement réussi sur main, pas du commit précédent :
+      # la file fusionne parfois plusieurs PR d'un coup, et un échec laisse le cache à refaire.
+      - name: Dépendances changées
+        id: dependances
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AVANT_ENVOI: ${{ github.event.before }}
+        run: |
+          if outils/dependances-changees.sh --main checks.yml; then changees=true; else changees=false; fi
+          echo "changees=$changees" | tee -a "$GITHUB_OUTPUT"
 
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
@@ -387,6 +402,7 @@ jobs:
     needs: changements
     if: >-
       ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
       (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
     runs-on: windows-latest
     permissions:
@@ -409,9 +425,17 @@ jobs:
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: rm -rf src-tauri/target
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
       # embarquée, ni npm ni le build de Vite ne sont nécessaires.
@@ -435,8 +459,10 @@ jobs:
     name: Moteur (Linux)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.moteur != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
+      (github.event_name != 'push' && needs.changements.outputs.moteur != 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -460,9 +486,16 @@ jobs:
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf src-tauri/target
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
       # embarquée, ni npm ni le build de Vite ne sont nécessaires.
@@ -583,8 +616,10 @@ jobs:
     name: Android (Kotlin)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.android != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
+      (github.event_name != 'push' && needs.changements.outputs.android != 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -610,9 +645,16 @@ jobs:
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf src-tauri/target
 
       # Le JDK 17 et le SDK Android sont déjà sur le runner ; le NDK de la version voulue s'y
       # ajoute, comme dans build.yml.
