@@ -58,6 +58,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `-` | mettre le canal en basse priorité, ou l'en retirer |
 | `a` | ce qui notifie dans le canal, et vos mots-clés |
 | `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal |
+| `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
 | `v` | vérifier cette session |
 | `c` | donner la clé de récupération |
 | `d` | se déconnecter |
@@ -73,6 +74,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | ↑ ↓ | choisir un message |
 | PgPréc | messages plus anciens |
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
+| Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
@@ -86,6 +88,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `e` | modifier son propre message |
 | Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
 | `v` | voter à un sondage |
+| `c` | clore son propre sondage, après confirmation |
 | `s` | télécharger la pièce jointe dans Téléchargements |
 | `g` | enregistrer le message |
 | `r` | se le faire rappeler plus tard |
@@ -105,7 +108,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
-  - le fichier vide `ne-pas-deranger`, quand « Ne pas déranger » est actif.
+  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
 - La déconnexion (`d`, puis `o`) efface la session et la base locale.
 

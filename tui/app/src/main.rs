@@ -1,11 +1,11 @@
 //! `alpaga-tui` : Alpaga dans le terminal (#635).
 
-use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex, time::Duration};
+use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex, time::Duration, time::Instant};
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
     etat::{Appli, executer, garder_brouillon},
-    hote::{self, Evenement, Hote},
+    hote::{self, Evenement, Hote, Reglage},
     liens, vue,
 };
 use anyhow::{Context, Result};
@@ -111,8 +111,9 @@ async fn boucle(
     donnees: PathBuf,
 ) -> Result<()> {
     let mut appli = Appli::new();
-    appli.silence = hote::silence(&donnees);
-    let mut silence = appli.silence;
+    appli.silence = Reglage::Silence.lire(&donnees);
+    appli.signal.actif = Reglage::SignalerLaSaisie.lire(&donnees);
+    let (mut silence, mut signaler) = (appli.silence, appli.signal.actif);
     let mut titre = String::new();
     let mut touches = EventStream::new();
     while !appli.quitter {
@@ -125,6 +126,7 @@ async fn boucle(
             titre = appli.titre();
             let _ = execute!(io::stdout(), SetTitle(&titre));
         }
+        let pause = appli.signal.echeance();
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
@@ -140,6 +142,10 @@ async fn boucle(
                 }
                 _ => None,
             },
+            // Plus de frappe depuis un moment : on n'écrit plus (#1076).
+            () = tokio::time::sleep_until(pause.unwrap_or_else(Instant::now).into()), if pause.is_some() => {
+                appli.saisie_en_pause(Instant::now())
+            }
             else => break,
         };
         if let Some(action) = action {
@@ -147,7 +153,11 @@ async fn boucle(
         }
         if silence != appli.silence {
             silence = appli.silence;
-            hote::garder_le_silence(&donnees, silence);
+            Reglage::Silence.garder(&donnees, silence);
+        }
+        if signaler != appli.signal.actif {
+            signaler = appli.signal.actif;
+            Reglage::SignalerLaSaisie.garder(&donnees, signaler);
         }
     }
     // Le brouillon affiché survit à la fermeture (#940).

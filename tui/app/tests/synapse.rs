@@ -236,7 +236,8 @@ async fn reel_messages_fichier_et_sondage() {
     tui.touche(KeyCode::Char('o'));
     tui.attendre("canal rejoint et ouvert", |a| a.zone == Zone::Canal).await;
 
-    // Écrire, puis une action.
+    // Écrire, puis une action. Sans l'avoir activé, rien ne dit à bob qu'alice écrit (#1076).
+    let (_suivi, mut ecrivent) = salon.subscribe_to_typing_notifications();
     tui.envoyer("Bonjour à tous");
     let texte = |corps: &'static str| move |e: &Value| e["content"]["body"] == corps;
     let bonjour = chez_bob(&bob, &salon, "message", texte("Bonjour à tous")).await;
@@ -276,9 +277,21 @@ async fn reel_messages_fichier_et_sondage() {
     assert_eq!(recu["content"]["info"]["mimetype"], "text/plain");
     assert!(recu["content"]["file"]["url"].is_string(), "fichier chiffré : {recu:#}");
 
-    // Voter, puis changer d'avis.
-    let reponses = vec!["Lundi".to_owned(), "Mardi".to_owned()];
-    tui.service.clone().poll_create(id.clone(), "Quel jour ?".into(), reponses, true, 1).await.expect("sondage");
+    // Créer un sondage (#1075), voter, puis changer d'avis.
+    tui.ctrl('p');
+    for ligne in ["Quel jour ?", "Lundi", "Mardi"] {
+        tui.taper(ligne);
+        tui.touche(KeyCode::Enter);
+    }
+    for _ in 0..3 {
+        tui.touche(KeyCode::Down);
+    }
+    tui.touche(KeyCode::Enter);
+    tui.attendre("sondage envoyé", |a| a.info.as_deref() == Some("Sondage envoyé.")).await;
+    let finit_par = |fin: &'static str| move |e: &Value| e["type"].as_str().is_some_and(|t| t.ends_with(fin));
+    let sondage = chez_bob(&bob, &salon, "sondage", finit_par("poll.start")).await;
+    let corps = sondage["content"].to_string();
+    assert!(["Quel jour ?", "Lundi", "Mardi"].iter().all(|t| corps.contains(t)), "{corps}");
     let votes = |appli: &Appli| -> Option<Vec<(usize, bool)>> {
         let sondage = appli.vue_active()?.timeline.items.iter().find_map(|m| m.poll.as_ref())?;
         Some(sondage.answers.iter().map(|r| (r.votes, r.mine)).collect())
@@ -291,7 +304,16 @@ async fn reel_messages_fichier_et_sondage() {
     tui.touche(KeyCode::Down);
     tui.touche(KeyCode::Enter);
     tui.attendre("vote changé", |a| votes(a) == Some(vec![(0, false), (1, true)])).await;
-    chez_bob(&bob, &salon, "vote", |e| e["type"].as_str().is_some_and(|t| t.ends_with("poll.response"))).await;
+    chez_bob(&bob, &salon, "vote", finit_par("poll.response")).await;
+    // Le clore, après confirmation.
+    tui.touche(KeyCode::Char('c'));
+    tui.touche(KeyCode::Char('o'));
+    let clos = |appli: &Appli| {
+        let messages = appli.vue_active().map(|v| v.timeline.items.clone()).unwrap_or_default();
+        messages.iter().any(|m| m.poll.as_ref().is_some_and(|p| p.ended))
+    };
+    tui.attendre("sondage clos", clos).await;
+    chez_bob(&bob, &salon, "clôture", finit_par("poll.end")).await;
     tui.touche(KeyCode::Esc);
 
     // Qui est là, qui écrit.
@@ -300,6 +322,36 @@ async fn reel_messages_fichier_et_sondage() {
     tui.touche(KeyCode::Esc);
     salon.typing_notice(true).await.expect("bob écrit");
     tui.attendre("bob écrit", |a| a.qui_ecrit(&id).is_some_and(|qui| qui.contains("écrit"))).await;
+
+    // Le signal d'alice : rien jusqu'ici, puis bob la voit écrire, et s'arrêter.
+    synchroniser(&bob).await;
+    let mut vus = Vec::new();
+    while let Ok(noms) = ecrivent.try_recv() {
+        vus.extend(noms);
+    }
+    assert!(!vus.iter().any(|qui| qui.as_str() == identifiant(&tui)), "signalé sans accord : {vus:?}");
+    tui.touche(KeyCode::Esc);
+    assert_eq!(tui.appli.zone, Zone::Liste);
+    tui.touche(KeyCode::Char('t'));
+    tui.touche(KeyCode::Enter);
+    let alice = identifiant(&tui);
+    for (ecrit, geste) in [(true, "a"), (false, "")] {
+        if ecrit {
+            tui.taper(geste)
+        } else {
+            tui.ctrl('u')
+        }
+        let limite = Instant::now() + PATIENCE;
+        'vu: loop {
+            synchroniser(&bob).await;
+            while let Ok(noms) = ecrivent.try_recv() {
+                if noms.iter().any(|qui| qui.as_str() == alice) == ecrit {
+                    break 'vu;
+                }
+            }
+            assert!(Instant::now() < limite, "bob ne voit pas le signal (écrit : {ecrit})");
+        }
+    }
 }
 
 /// Autour de la liste : une mention (#949), non lu, favori et basse priorité

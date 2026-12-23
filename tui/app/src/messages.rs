@@ -99,6 +99,11 @@ impl Message {
         self.event_id.is_some() && self.poll.as_ref().is_some_and(|s| !s.ended && !s.answers.is_empty())
     }
 
+    /// Son propre sondage, encore ouvert (#1075).
+    pub fn cloturable(&self) -> bool {
+        self.own && self.votable()
+    }
+
     /// Un message qui s'enregistre ou se rappelle (#944) : parti, lisible, pas supprimé.
     pub fn gardable(&self) -> bool {
         let lisible = self.est_un_message() && !matches!(self.kind.as_str(), "redacted" | "utd");

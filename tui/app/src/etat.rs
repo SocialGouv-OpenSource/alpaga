@@ -7,7 +7,7 @@
 //! ajouté au modèle ne la gêne pas. Les essais sérialisent le vrai modèle pour
 //! vérifier qu'elle le lit toujours.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
 use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -24,8 +24,9 @@ use crate::{
     hote::Evenement,
     membres::{self, Membres},
     messages::{Message, Timeline},
+    saisie::Signal,
     serveurs::SERVEURS,
-    sondages::{self, Commande, Vote},
+    sondages::{self, Cloture, Commande, Creation, Vote},
 };
 
 /// Les fils où l'on participe : l'événement du moteur, et la réponse à
@@ -214,6 +215,15 @@ pub enum Action {
     },
     /// Vote à un sondage, ou change son vote (#948).
     Voter(Vote),
+    /// Envoie un nouveau sondage (#1075).
+    CreerUnSondage(Creation),
+    /// Clôt son sondage, définitivement (#1075).
+    Clore(Cloture),
+    /// Dit aux autres qu'on écrit dans ce canal, ou qu'on n'écrit plus (#1076).
+    SignalerLaSaisie {
+        room_id: String,
+        ecrit: bool,
+    },
     /// Lit les membres d'un canal (#947).
     LireLesMembres(String),
     /// Lit les messages enregistrés et les rappels (#944).
@@ -590,6 +600,12 @@ pub struct Appli {
     attendu: Option<Attendu>,
     /// « Voter », sur un sondage choisi (#948).
     pub vote: Option<Vote>,
+    /// « Créer un sondage », ouvert par Ctrl+P (#1075).
+    pub creation: Option<Creation>,
+    /// « Clore ce sondage ? » (#1075).
+    pub cloture: Option<Cloture>,
+    /// Signaler aux autres qu'on écrit : coupé par défaut (#1076).
+    pub signal: Signal,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
     /// Le canal ouvert, et qui y écrit en ce moment (#947).
@@ -674,6 +690,9 @@ impl Appli {
             attendu: None,
             alertes: None,
             vote: None,
+            creation: None,
+            cloture: None,
+            signal: Signal::default(),
             membres: None,
             ecrivent: Default::default(),
             gardes: None,
@@ -804,6 +823,10 @@ impl Appli {
             self.gardes_recus(nom, json);
             return None;
         }
+        if nom == sondages::CREE {
+            self.sondage_cree(json);
+            return None;
+        }
         if nom == membres::MEMBRES {
             self.membres_recus(json);
             return None;
@@ -858,6 +881,9 @@ impl Appli {
                         self.attendu = None;
                         self.alertes = None;
                         self.vote = None;
+                        self.creation = None;
+                        self.cloture = None;
+                        self.signal.fin();
                         self.membres = None;
                         self.ecrivent = Default::default();
                         self.gardes = None;
@@ -928,6 +954,7 @@ impl Appli {
     /// nouvelle revient. Envoyé ou effacé, il ne revient plus.
     fn suivre_la_saisie(&mut self, geste: impl FnOnce(&mut Self) -> Option<Action>) -> Option<Action> {
         let avant = self.lieu();
+        let texte_avant = self.brouillon.clone();
         let en_cours = self.brouillon_en_cours();
         let action = geste(self);
         let apres = self.lieu();
@@ -941,16 +968,31 @@ impl Appli {
         if let Some(b) = &garder {
             self.brouillons.insert((b.room_id.clone(), b.thread_root.clone()), b.texte.clone());
         }
-        if avant != apres
-            && let Some(texte) = apres.and_then(|lieu| self.brouillons.get(&lieu))
-        {
+        let reste_ici = avant == apres;
+        let signal = self.signaler_la_saisie(reste_ici && self.brouillon != texte_avant, reste_ici);
+        if !reste_ici && let Some(texte) = apres.and_then(|lieu| self.brouillons.get(&lieu)) {
             self.brouillon = texte.clone();
         }
-        match (garder, action) {
-            (Some(b), Some(action)) => Some(Action::Suite(vec![Action::GarderBrouillon(b), action])),
-            (Some(b), None) => Some(Action::GarderBrouillon(b)),
-            (None, action) => action,
+        let mut suite: Vec<Action> =
+            garder.map(Action::GarderBrouillon).into_iter().chain(action).chain(signal).collect();
+        if suite.len() > 1 { Some(Action::Suite(suite)) } else { suite.pop() }
+    }
+
+    /// Dit aux autres qu'on écrit (#1076), si le texte du canal vient de
+    /// `changer`, ou qu'on n'écrit plus : envoyé, vidé, ou canal quitté.
+    fn signaler_la_saisie(&mut self, change: bool, reste_ici: bool) -> Option<Action> {
+        let ecrit = reste_ici && self.edition.is_none() && !self.brouillon.trim().is_empty();
+        if !ecrit {
+            return self.signal.fin().map(|room_id| Action::SignalerLaSaisie { room_id, ecrit: false });
         }
+        let (room_id, None) = self.lieu()? else { return None };
+        let signaler = change && self.signal.frappe(&room_id, Instant::now());
+        signaler.then_some(Action::SignalerLaSaisie { room_id, ecrit: true })
+    }
+
+    /// Plus de frappe depuis un moment (#1076).
+    pub fn saisie_en_pause(&mut self, maintenant: Instant) -> Option<Action> {
+        self.signal.expirer(maintenant).map(|room_id| Action::SignalerLaSaisie { room_id, ecrit: false })
     }
 
     /// Le brouillon affiché, s'il diffère de celui que le moteur garde. Le
@@ -1043,6 +1085,13 @@ impl Appli {
         if ouverte && self.vote.is_some() {
             return self.touche_vote(cle);
         }
+        if ouverte && self.creation.is_some() {
+            return self.touche_creation(cle, ctrl);
+        }
+        // « Clore ce sondage ? » : « o » le clôt, toute autre touche referme.
+        if let Some(cloture) = self.cloture.take() {
+            return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Clore(cloture));
+        }
         if ouverte && self.aller.is_some() {
             return self.touche_aller(cle, ctrl);
         }
@@ -1120,6 +1169,16 @@ impl Appli {
                         "Ne pas déranger : une mention ne sonne plus."
                     } else {
                         "Une nouvelle mention fait sonner le terminal."
+                    };
+                    self.info = Some(info.into());
+                    None
+                }
+                KeyCode::Char('t') => {
+                    self.signal.actif = !self.signal.actif;
+                    let info = if self.signal.actif {
+                        "Les autres voient maintenant quand vous écrivez dans un canal."
+                    } else {
+                        "Les autres ne voient plus quand vous écrivez."
                     };
                     self.info = Some(info.into());
                     None
@@ -1785,6 +1844,14 @@ impl Appli {
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
+            KeyCode::Char('p') if ctrl => {
+                if dans_un_fil {
+                    self.avis = Some("Un sondage se crée dans le canal, pas dans un fil.".into());
+                } else {
+                    self.creation = Some(Creation::new(room_id));
+                }
+                None
+            }
             KeyCode::Char('f') if ctrl => {
                 self.jointe = Some(Jointe::default());
                 None
@@ -1797,6 +1864,10 @@ impl Appli {
             // Voter, tant que le sondage est ouvert (#948).
             KeyCode::Char('v') if !ctrl && self.en_main().is_some_and(Message::votable) => {
                 self.proposer_le_vote();
+                None
+            }
+            KeyCode::Char('c') if !ctrl && self.en_main().is_some_and(Message::cloturable) => {
+                self.proposer_la_cloture();
                 None
             }
             // Garder un message, ou se le faire rappeler (#944).
@@ -1965,6 +2036,10 @@ impl Appli {
     /// Du texte collé dans le terminal. Pendant la connexion, c'est le lien de
     /// retour : envoyé tout de suite s'il en a l'air.
     pub fn coller(&mut self, texte: &str) -> Option<Action> {
+        self.suivre_la_saisie(|appli| appli.coller_ici(texte))
+    }
+
+    fn coller_ici(&mut self, texte: &str) -> Option<Action> {
         if matches!(self.session, Session::NeedsRecovery { .. })
             || (matches!(self.session, Session::Ready { .. }) && self.saisir_cle)
         {
@@ -2001,7 +2076,16 @@ impl Appli {
             recherche.texte.push_str(texte.trim());
             return None;
         }
-        if self.suppression.is_some() || self.position.is_some() || self.rappel.is_some() || self.vote.is_some() {
+        if self.suppression.is_some()
+            || self.position.is_some()
+            || self.rappel.is_some()
+            || self.vote.is_some()
+            || self.cloture.is_some()
+        {
+            return None;
+        }
+        if let Some(creation) = self.creation.as_mut() {
+            creation.ecrire(texte.trim());
             return None;
         }
         if let Some(jointe) = self.jointe.as_mut() {
@@ -2312,6 +2396,34 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.send_emote(room_id, thread_root, texte).await {
                     tracing::warn!("envoi : {e:#}");
+                }
+            });
+        }
+        Action::CreerUnSondage(creation) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let (question, reponses, max) = creation.a_envoyer();
+                let fait = service.poll_create(creation.room_id, question, reponses, creation.visibles, max).await;
+                let refus = fait.err().map(|e| {
+                    tracing::warn!("sondage : {e:#}");
+                    format!("Sondage non envoyé : {e}")
+                });
+                let _ = retour.send(Evenement { nom: sondages::CREE.to_owned(), json: refus.unwrap_or_default() });
+            });
+        }
+        Action::Clore(Cloture { room_id, thread_root, event_id, .. }) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                if let Err(e) = service.poll_end(room_id, thread_root, event_id).await {
+                    tracing::warn!("clôture : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Sondage non clos : {e}"), ..Default::default() });
+                }
+            });
+        }
+        Action::SignalerLaSaisie { room_id, ecrit } => {
+            tokio::spawn(async move {
+                if let Err(e) = service.typing(room_id, ecrit).await {
+                    tracing::debug!("signal de saisie : {e:#}");
                 }
             });
         }
@@ -3061,6 +3173,59 @@ mod tests {
         );
         assert_eq!(appli.zone, Zone::Liste);
         assert!(appli.canal_ouvert.is_none());
+    }
+
+    /// Signaler qu'on écrit (#1076) : jamais sans l'avoir activé, ni dans un fil
+    /// ou en modifiant un message ; la fin se dit à l'envoi, vidé, ou parti.
+    #[test]
+    fn signaler_qu_on_ecrit() {
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+        let ecrit = |ecrit| Action::SignalerLaSaisie { room_id: "!s".into(), ecrit };
+        let timeline =
+            r#"{"roomId": "!s", "items": [{"id": "m", "eventId": "$m", "own": true, "kind": "text", "body": "x"}]}"#;
+        appli.touche(touche(KeyCode::Enter));
+        appli.recevoir("timeline", timeline);
+        // Coupé, comme au premier lancement.
+        assert_eq!(appli.touche(touche(KeyCode::Char('a'))), None);
+        appli.touche(touche(KeyCode::Backspace));
+        appli.touche(touche(KeyCode::Esc));
+        appli.touche(touche(KeyCode::Char('t')));
+
+        appli.touche(touche(KeyCode::Enter));
+        appli.recevoir("timeline", timeline);
+        assert_eq!(appli.touche(touche(KeyCode::Char('a'))), Some(ecrit(true)));
+        assert_eq!(appli.touche(touche(KeyCode::Char('b'))), None, "pas à chaque lettre");
+        let envoi = Action::Envoyer { room_id: "!s".into(), thread_root: None, texte: "ab".into() };
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Suite(vec![envoi, ecrit(false)])));
+        // Un collage aussi ; Échap quitte le canal, et la pause y met fin.
+        assert_eq!(appli.coller("collé"), Some(ecrit(true)));
+        assert!(
+            matches!(appli.touche(touche(KeyCode::Esc)), Some(Action::Suite(s)) if s.last() == Some(&ecrit(false)))
+        );
+        // Le brouillon rendu n'est pas une frappe.
+        assert!(matches!(appli.touche(touche(KeyCode::Enter)), Some(Action::Ouvrir { .. })));
+        assert_eq!(appli.touche(touche(KeyCode::Char('!'))), Some(ecrit(true)));
+        assert_eq!(appli.saisie_en_pause(Instant::now()), None);
+        let plus_tard = Instant::now() + std::time::Duration::from_secs(6);
+        assert_eq!(appli.saisie_en_pause(plus_tard), Some(ecrit(false)));
+        appli.touche(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+
+        // Ni en modifiant un message, ni dans un fil.
+        appli.recevoir("timeline", timeline);
+        appli.touche(touche(KeyCode::Up));
+        appli.touche(touche(KeyCode::Char('e')));
+        assert_eq!(appli.touche(touche(KeyCode::Char('y'))), None);
+        appli.touche(touche(KeyCode::Esc));
+        appli.touche(touche(KeyCode::Enter));
+        assert_eq!(appli.zone, Zone::Fil);
+        assert_eq!(appli.touche(touche(KeyCode::Char('z'))), None);
     }
 
     /// Une nouvelle mention sonne une fois (#949) ; ni celles d'avant le
