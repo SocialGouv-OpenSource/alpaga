@@ -53,8 +53,23 @@ public static class ArretDeWindows {
 
 function Lire-Journal { if (Test-Path $script:journal) { Get-Content $script:journal -Raw -Encoding utf8 } else { "" } }
 function Dit([string] $texte) { $contenu = Lire-Journal; $contenu -and $contenu.Contains($texte) }
+# Les processus WebView2 de l'app : ils se reconnaissent à leur dossier de données.
+function Lire-WebView2 {
+  @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+    Where-Object { $_.CommandLine -like "*fr.gouv.social.alpaga*" })
+}
+function Capturer([string] $nom) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $ecran = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image = New-Object System.Drawing.Bitmap $ecran.Width, $ecran.Height
+    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($ecran.Location, [System.Drawing.Point]::Empty, $ecran.Size)
+    $image.Save((Join-Path $Sortie "$nom.png"))
+  } catch { Write-Host "Capture impossible : $_" }
+}
 function Echec([string] $raison) {
   Write-Host "ÉCHEC (ouvertures) : $raison"
+  Capturer "ouvertures-echec"
   Write-Host "note : [$(if (Test-Path $note) { Get-Content $note -Raw } else { 'absente' })]"
   Copy-Item $note (Join-Path $Sortie "ouvertures-note.txt") -ErrorAction SilentlyContinue
   if ($script:journal) { Write-Host "--- fin du journal de l'app"; Get-Content $script:journal -Tail 40 -Encoding utf8 -ErrorAction SilentlyContinue }
@@ -71,7 +86,11 @@ function Lancer([string] $nom) {
     Start-Sleep -Milliseconds 500
     $script:app.Refresh()
     if ($script:app.HasExited) { Echec "$nom : l'app s'est arrêtée au lancement (code $($script:app.ExitCode))" }
-    if (((Dit $lance) -or (Dit $attend)) -and $script:app.MainWindowTitle -like "* – Alpaga") { return }
+    if (((Dit $lance) -or (Dit $attend)) -and $script:app.MainWindowTitle -like "* – Alpaga") {
+      # La page est affichée, donc WebView2 tourne : sinon Attendre-Fin n'attendrait rien.
+      if ((Lire-WebView2).Count -eq 0) { Echec "$nom : aucun processus WebView2 reconnu comme celui de l'app" }
+      return
+    }
   }
   Echec "$nom : ni moteur dans le journal, ni titre de la page en 60 s (titre : [$($script:app.MainWindowTitle)])"
 }
@@ -85,11 +104,9 @@ function Verifier-MoteurLance([string] $quoi) {
 }
 function Attendre-Fin([string] $quoi) {
   if (-not $script:app.WaitForExit(20000)) { Echec "$quoi : l'app tourne encore après 20 s" }
-  # WebView2 garde parfois des processus un instant : ceux de l'app se reconnaissent à leur dossier.
+  # WebView2 garde parfois des processus un instant.
   for ($i = 0; $i -lt 40; $i++) {
-    $restes = Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-      Where-Object { $_.CommandLine -like "*fr.gouv.social.alpaga*" }
-    if (-not $restes) { return }
+    if ((Lire-WebView2).Count -eq 0) { return }
     Start-Sleep -Milliseconds 500
   }
   Echec "$quoi : WebView2 tourne encore après 20 s"
@@ -120,6 +137,7 @@ foreach ($i in 1..2) {
 }
 # Lancer attend le titre de la page : l'écran est affiché.
 Lancer "secours"
+Capturer "ouvertures-secours"
 if (-not (Dit $attend)) { Echec "après deux arrêts forcés, le moteur devait attendre" }
 if (Dit $lance) { Echec "après deux arrêts forcés, le moteur est lancé quand même" }
 if ($script:app.MainWindowTitle -notlike "*$secours*") { Echec "l'écran de secours ne s'affiche pas : titre [$($script:app.MainWindowTitle)]" }

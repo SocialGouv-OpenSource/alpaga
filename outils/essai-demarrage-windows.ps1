@@ -91,8 +91,12 @@ if (Select-String -Path $exe -Pattern "ALPAGA_ESSAI_DEMARRAGE" -SimpleMatch -Qui
 }
 
 # L'écran de secours (#1186), sur l'app installée.
-& (Join-Path $PSScriptRoot "essai-ouvertures-windows.ps1") -Exe $exe -Sortie $Sortie
-if ($LASTEXITCODE -ne 0) { Echec "les ouvertures de l'app (voir plus haut)" }
+if ($env:CI -eq "true") {
+  & (Join-Path $PSScriptRoot "essai-ouvertures-windows.ps1") -Exe $exe -Sortie $Sortie
+  if ($LASTEXITCODE -ne 0) { Echec "les ouvertures de l'app (voir plus haut)" }
+} else {
+  Write-Host "Écran de secours : sauté hors de la CI, l'essai écrit dans les données de l'app."
+}
 
 Write-Host "=== Désinstallation silencieuse"
 $desinstalleur = Join-Path $dossier "uninstall.exe"
