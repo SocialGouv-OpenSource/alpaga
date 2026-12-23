@@ -61,6 +61,8 @@ vi.mock("./tauri", () => {
       ) as unknown as Backend,
     startupProbe: async () => false,
     startupProbeDone: async () => {},
+    startupHeld: async () => false,
+    startupOpen: async () => {},
     ...updates,
   };
 });

@@ -19,6 +19,7 @@ mod coque;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
+mod launches;
 #[cfg(desktop)]
 mod logs;
 mod matrix;
@@ -45,6 +46,7 @@ mod window_state;
 
 use std::{sync::Arc, time::Duration};
 
+use launches::Launches;
 use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
 use notifications::{Alerts, NotificationPrefs};
@@ -125,6 +127,42 @@ fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
     // La fenêtre est-elle à l'écran ? Une page prête dans une fenêtre cachée n'est pas un démarrage réussi.
     let window = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false));
     essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
+}
+
+/// Le moteur attend-il le choix de l'agent, après plusieurs ouvertures mal
+/// finies (#1186, `launches.rs`) ? La page montre alors l'écran qui le dit.
+#[tauri::command]
+fn startup_held(launches: State<'_, Launches>) -> bool {
+    launches.held()
+}
+
+/// « Ouvrir quand même » : le moteur est lancé, une seule fois.
+#[tauri::command]
+fn startup_open(app: AppHandle, launches: State<'_, Launches>, service: Service<'_>) {
+    if launches.release() {
+        tracing::info!("moteur lancé à la demande");
+        open_session(&app, service.inner().clone());
+    }
+}
+
+/// Reprend la session. Au bout d'un temps de marche normale, l'ouverture s'est
+/// bien passée (`launches.rs`).
+fn open_session(app: &AppHandle, service: Arc<MatrixService>) {
+    tauri::async_runtime::spawn(service.restore());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(launches::STEADY).await;
+        app.state::<Launches>().settle();
+    });
+}
+
+/// La note de ce lancement (`launches.rs`). Rien au téléphone, ni dans une
+/// compilation de développement, que l'on arrête et relance sans cesse.
+fn launch_note(app: &AppHandle) -> Option<std::path::PathBuf> {
+    if cfg!(any(mobile, debug_assertions)) {
+        return None;
+    }
+    app.path().app_data_dir().ok().map(|dir| dir.join(launches::FILE))
 }
 
 #[tauri::command]
@@ -911,6 +949,12 @@ pub fn run() {
                 let name = app.package_info().name.clone();
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
+            // Ce lancement est noté avant la fenêtre et la session (#1186, `launches.rs`) : la page
+            // demande tôt si le moteur attend.
+            let note = if probing { None } else { launch_note(app.handle()) };
+            let launches = Launches::begin(note, &app.package_info().version.to_string());
+            let held = launches.held();
+            app.manage(launches);
             main_window(app.handle())?;
             // Les mots tapés que WebView2 avait gardés (#1129). Pas pendant l'essai de
             // démarrage, qui n'écrit rien dans les dossiers de l'app.
@@ -963,7 +1007,13 @@ pub fn run() {
                 essai_demarrage::watch(app.package_info().version.to_string());
                 return Ok(());
             }
-            tauri::async_runtime::spawn(service.restore());
+            // Plusieurs ouvertures mal finies (#1186) : le moteur attend, et la fenêtre se montre
+            // pour le dire, même quand le système a ouvert Alpaga.
+            if held {
+                show_main(app.handle());
+            } else {
+                open_session(app.handle(), service);
+            }
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
@@ -1005,6 +1055,8 @@ pub fn run() {
             quit,
             startup_probe,
             startup_probe_done,
+            startup_held,
+            startup_open,
             timeline_open,
             timeline_close,
             timeline_paginate,
@@ -1109,6 +1161,10 @@ pub fn run() {
             // En quittant Alpaga, le canal ouvert est lu jusqu'ici (#390) : deux
             // secondes au plus, pour ne pas retenir la sortie sans réseau.
             if let tauri::RunEvent::Exit = _event {
+                // Une sortie normale n'est pas une ouverture mal finie (#1186).
+                if let Some(launches) = _app.try_state::<Launches>() {
+                    launches.settle();
+                }
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
