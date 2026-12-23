@@ -133,6 +133,7 @@ mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
+mod left_rooms;
 mod memory;
 #[cfg(test)]
 mod messages_tests;
@@ -853,6 +854,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
+            tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone())),
         ];
         // Bureau : sortie de veille et changement de réseau (#700). Pas dans les
         // essais, où l'horloge et le réseau sont ceux de la machine.
