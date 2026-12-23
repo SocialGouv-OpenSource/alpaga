@@ -5,6 +5,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { Backend, BackendEvents } from "./types";
 
 let events: BackendEvents | null = null;
+/** Fait échouer le dernier envoi de la demande. */
+let failStart: (reason: string) => void = () => {};
 
 vi.mock("./demo", () => ({
   createDemoBackend: (): Backend =>
@@ -19,6 +21,7 @@ vi.mock("./demo", () => ({
         roomsSnapshot: async () => ({ teams: [], channels: [], sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
         savedMessages: async () => [],
+        verificationStart: () => new Promise((_, reject) => (failStart = reject)),
       } as Record<string, unknown>,
       { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
     ) as unknown as Backend,
@@ -53,4 +56,17 @@ it("suit les étapes, puis les ignore une fois la vérification abandonnée", ()
 
   startVerification();
   expect(getState().verification).toEqual({ stage: "requested" });
+});
+
+it("ignore l’échec d’une commande arrivé après l’abandon", async () => {
+  startVerification();
+  failStart("Réseau coupé");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getState().verification).toEqual({ stage: "cancelled", reason: "Réseau coupé" });
+
+  startVerification();
+  cancelVerification();
+  failStart("Réseau coupé");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getState().verification).toBeNull();
 });

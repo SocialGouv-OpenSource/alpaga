@@ -1842,7 +1842,9 @@ export function skipRecovery() {
   void backend.skipRecovery().catch(() => {});
 }
 
-const verificationFailed = (e: unknown) => setState({ verification: { stage: "cancelled", reason: errorText(e) } });
+/** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
+const verificationFailed = (e: unknown) =>
+  state.verification && setState({ verification: { stage: "cancelled", reason: errorText(e) } });
 
 /** Demande à un autre appareil (Tchap sur le téléphone…) de vérifier cette session. */
 export function startVerification() {
