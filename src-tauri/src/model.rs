@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 pub enum SessionState {
     /// Démarrage : lecture de la session enregistrée.
     Loading,
+    /// Écran de secours (#1186) : Alpaga s'est fermé plusieurs fois de suite à
+    /// l'ouverture. Rien n'est lu ni synchronisé avant le choix de l'agent
+    /// (`launches.rs`). L'app seulement, pas la version terminal.
+    Rescue,
     /// Aucune session ouverte : écran de connexion. `kept` : une session reste
     /// rangée dans le trousseau, illisible pour l'instant (accès refusé). Elle
     /// reprendra au lancement suivant : l'interface garde ce qu'elle a pour elle.
@@ -156,6 +160,9 @@ pub struct Channel {
     /// @room ne vaut plus une mention dans ce canal (#500) : rangé dans les
     /// règles de notification du compte, comme le niveau.
     pub ignore_room_mention: bool,
+    /// Personnes dans l'appel de groupe en cours dans ce salon, lancé depuis
+    /// Tchap web (#1160). 0 : pas d'appel.
+    pub call_participants: u64,
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente calculé par le SDK.
     pub order: u32,

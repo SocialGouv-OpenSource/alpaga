@@ -4,6 +4,7 @@
 //! l'ouverture d'un canal, qui avance quand on le quitte. Sur le banc d'essai
 //! de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -173,7 +174,7 @@ async fn non_lus_de_la_conversation_principale_hors_fils() {
     const MUTED: &str = "!sourdine:localhost";
     const READ: &str = "!lu:localhost";
     const THREAD_ONLY: &str = "!fil-seul:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(
         &bench,
@@ -218,7 +219,7 @@ async fn non_lus_de_la_conversation_principale_hors_fils() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repere_de_lecture_a_l_ouverture_puis_avance_en_quittant() {
     const ROOM: &str = "!repere:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     // Lu jusqu'au premier message, sur Tchap web. Votre message qui suit ne compte
     // pas : le repère va au suivant de l'autre membre.
@@ -279,7 +280,7 @@ async fn repere_de_lecture_a_l_ouverture_puis_avance_en_quittant() {
 async fn pas_de_repere_si_tout_est_lu_ou_si_la_position_n_est_pas_chargee() {
     const ALL_READ: &str = "!tout-lu:localhost";
     const NOT_LOADED: &str = "!position-ancienne:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let messages = |prefix: &str| (1..=3).map(|n| message(OTHER, &format!("${prefix}{n}"), n + 1, "Message")).collect();
     sync(
@@ -309,7 +310,7 @@ async fn pas_de_repere_si_tout_est_lu_ou_si_la_position_n_est_pas_chargee() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_fil_n_a_pas_de_repere_et_le_fermer_n_avance_rien() {
     const ROOM: &str = "!fil:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(
         &bench,
@@ -342,7 +343,7 @@ async fn un_fil_n_a_pas_de_repere_et_le_fermer_n_avance_rien() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn en_arriere_plan_la_position_lue_du_canal_ouvert_avance_pas_celle_de_ses_fils() {
     const ROOM: &str = "!ouvert:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(
         &bench,

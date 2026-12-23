@@ -78,7 +78,7 @@ test("« Envoyer un message » à une personne sans conversation : créée au pr
   await ouvrirDemo(page, depart);
   const PERSONNE = "Sophie Martin";
   await expect(canaux(page).getByRole("button", { name: PERSONNE, exact: true })).toHaveCount(0);
-  await canaux(page).getByRole("button", { name: "migration-tchap", exact: true }).click();
+  await canaux(page).getByRole("button", { name: /^migration-tchap(,|$)/ }).click();
   await expect(titre(page)).toHaveText(/migration-tchap/);
   await nomDansLeCanal(page, PERSONNE).click();
   await fiche(page, PERSONNE).getByRole("button", { name: "Envoyer un message" }).click();

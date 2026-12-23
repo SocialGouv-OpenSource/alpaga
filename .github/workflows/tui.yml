@@ -11,8 +11,10 @@
 #   sinon il est sauté, et le résumé du lancement le dit. Jamais chez GitHub, où il prend une
 #   heure sur un Mac Intel (#1101). Pas à chaque poussée sur main : presque toutes touchent le
 #   moteur.
-# - Sur main et à la demande, les binaires optimisés sont gardés 30 jours : artefacts
-#   alpaga-tui-linux, et alpaga-tui-macos pour les Mac Apple Silicon.
+# - Les binaires optimisés sont gardés 30 jours : alpaga-tui-linux, à la demande seulement
+#   (#1178 : 10 à 17 min, et deux tiers du cache, à chaque poussée sur main), et alpaga-tui-macos,
+#   pour les Mac Apple Silicon, à la demande et chaque nuit. Ceux des versions, que prend
+#   tui/installer.sh, viennent de tui-version.yml.
 # Dépôt public : aucun droit par défaut, lecture du dépôt seulement, jeton non gardé. Seul main
 # enregistre le cache de Rust. Actions épinglées par SHA, comme dans checks.yml.
 name: TUI
@@ -23,6 +25,8 @@ on:
       - "tui/**"
       - "src-tauri/src/**"
       - "src-tauri/ruma-html/**"
+      - "src-tauri/ruma-events/**"
+      - "src-tauri/ruma-common/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
       - ".github/workflows/tui.yml"
@@ -32,6 +36,8 @@ on:
       - "tui/**"
       - "src-tauri/src/**"
       - "src-tauri/ruma-html/**"
+      - "src-tauri/ruma-events/**"
+      - "src-tauri/ruma-common/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
       - ".github/workflows/tui.yml"
@@ -63,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
-    # Dans la file, 4 min 30 au pire ; sur main, le binaire optimisé en plus, 17 min au pire.
+    # À la demande, le binaire optimisé en plus : 17 min au pire. Sans cache, 6 min environ dans la file.
     timeout-minutes: ${{ github.event_name == 'merge_group' && 15 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,9 +82,19 @@ jobs:
           components: clippy, rustfmt
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: tui -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Un cache neuf (#1178) : l'ancien porte encore les dépendances du binaire optimisé.
+          key: sans-binaire
+          # Pas à la demande : le binaire optimisé y reviendrait.
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+
+      # Les dépendances ont changé : main repart de zéro. Sinon, le nouveau cache garderait aussi
+      # les anciennes compilations, et grossirait à chaque fois. Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true' }}
+        run: rm -rf tui/target
 
       # Le trousseau du bureau (Secret Service) passe par D-Bus.
       - name: Bibliothèques du système
@@ -107,6 +123,9 @@ jobs:
             exit 1
           fi
           echo "Versions alignées."
+
+      - name: Copies de ruma, les mêmes que dans l'app et que dans le dépôt
+        run: outils/copies-ruma.sh
 
       - name: Format
         run: cargo fmt --manifest-path tui/Cargo.toml --all --check
@@ -153,14 +172,14 @@ jobs:
         if: ${{ always() && steps.synapse.outcome != 'skipped' }}
         run: outils/synapse-essai.sh arreter
 
-      # Sur main et à la demande : le binaire optimisé, à télécharger
+      # À la demande : le binaire optimisé, à télécharger
       # (`gh run download <lancement> -n alpaga-tui-linux`).
       - name: Binaire optimisé
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         run: cargo build --manifest-path tui/Cargo.toml --locked --release -p alpaga-tui
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: alpaga-tui-linux
           path: tui/target/release/alpaga-tui

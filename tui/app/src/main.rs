@@ -21,13 +21,17 @@ use crossterm::{
 use futures_util::StreamExt;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-const AIDE: &str = "alpaga-tui : Alpaga, client Tchap, dans le terminal.
+const AIDE: &str = concat!(
+    "alpaga-tui ",
+    env!("CARGO_PKG_VERSION"),
+    " : Alpaga, client Tchap, dans le terminal.
 
 Usage :
   alpaga-tui                  ouvre Alpaga
   alpaga-tui lien <url>       passe le lien de retour de la connexion à Alpaga ouvert
   alpaga-tui installer-lien   (Linux) le navigateur renvoie la connexion à alpaga-tui
-  alpaga-tui --version";
+  alpaga-tui --version"
+);
 
 /// Les fils ont une pile de 8 Mio, comme dans l'app (`engine_threads`).
 fn main() -> Result<()> {

@@ -70,6 +70,14 @@ Rien ne s’installe sans votre clic. Dans « À propos d’Alpaga », le bouton
 
 Sur Mac, au premier lancement d’une nouvelle version, macOS demande l’accès au trousseau, où Alpaga garde votre session. Saisissez le mot de passe de votre session Mac, puis choisissez « Toujours autoriser ».
 
+### Si Alpaga ne s’ouvre pas normalement
+
+Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il affiche un écran de secours au lieu de vos conversations. Vos messages ne sont pas perdus : ils sont toujours dans Tchap. Vous avez trois choix :
+
+- **Mettre à jour Alpaga.** À essayer en premier. Sur Mac, sous Windows et avec l’AppImage de Linux, Alpaga installe la nouvelle version et se relance seul. Avec le paquet `.deb` et sur Android, le bouton ouvre le site d’Alpaga. Sur iPhone, ouvrez TestFlight.
+- **Ouvrir quand même.** Alpaga charge vos conversations comme d’habitude.
+- **Ouvrir Tchap web.** Vos conversations s’ouvrent dans votre navigateur, en attendant.
+
 Les nouveautés de chaque version sont décrites dans les [notes de version](../CHANGELOG.md).
 
 ## Se connecter
@@ -201,6 +209,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - de copier le lien du canal ;
   - de voir ses fichiers (« Fichiers du canal ») et ses messages épinglés (« Messages épinglés »).
 - **Retrouver un fichier.** « Fichiers du canal », dans le menu du canal, ou « Fichiers… » au clic droit sur un canal ou une conversation, ouvre à droite les images et documents partagés, les plus récents d’abord. Alpaga les cherche dans l’historique enregistré sur votre appareil, car le serveur ne lit pas les canaux chiffrés : le panneau dit jusqu’à quelle date il a cherché, et « Chercher plus loin » remonte encore. Rouvert pendant la même séance, il s’affiche aussitôt. Sur le téléphone, « Fichiers du canal » est dans le menu qui s’ouvre en touchant le nom du canal.
+- **Appel de groupe en cours.** Quand un appel de groupe a lieu dans un canal, lancé depuis Tchap web, un combiné et le nombre de participants s’affichent à côté de son nom dans la liste, même si le canal est en sourdine. Dans le canal, un bandeau sous l’en-tête le dit aussi : « Ouvrir dans Tchap web » ouvre le canal dans votre navigateur, où vous pouvez rejoindre l’appel. Le signe disparaît quand l’appel se termine. Ce n’est pas une réunion Visio, qui s’ouvre avec un lien (voir [La Suite numérique](#la-suite-numérique)). Sur ordinateur seulement pour l’instant.
 - **Messages épinglés.** « Messages épinglés », dans le menu du canal, ou le nombre à côté de la punaise dans l’en-tête, ouvre à droite tous les messages épinglés du canal, avec ou sans lien, les plus récents d’abord. Un clic mène au message. Si vous pouvez épingler, la croix d’un message le retire des épinglés ; il reste dans le canal.
 - **Ranger un canal.** Vous pouvez le mettre en favori, en basse priorité, ou dans une de vos sections. Sur ordinateur, glissez sa rangée sur la section voulue : elle s’encadre quand elle peut le recevoir. Favoris et Basse priorité, même vides, s’affichent le temps du geste. Au clavier, « Ranger dans », dans le menu « … » de la rangée, fait la même chose.
 - **Répondre à une invitation.** Les invitations sont en tête de la liste, sous « Invitations ». Cliquez une invitation à un canal ou à une conversation pour la rejoindre ou la refuser. Une invitation à une équipe s’y affiche aussi, dans toutes vos équipes : cliquez-la (au téléphone, touchez-la), puis « Rejoindre l’équipe » ou « Refuser ». L’équipe rejointe s’ouvre, et « Parcourir les canaux » montre ceux que vous pouvez rejoindre.
@@ -283,7 +292,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
 Le bouton de la Suite numérique, dans la barre des équipes, mène aux outils de l’État dans votre navigateur : Visio, Docs, Grist, Fichiers, France Transfert.
 
 Dans un canal :
-- **Visio.** Pour passer d’une discussion à un appel, cliquez sur « Visio », dans l’en-tête du canal, puis « Lancer une visio », ou envoyez `/visio` : Alpaga pose dans la conversation le lien d’une nouvelle salle Visio, que chacun ouvre dans son navigateur. La salle se crée quand une personne connectée par ProConnect suit le lien. Ce lien suffit pour entrer dans la salle : il n’est posé que dans la conversation où vous le demandez. Vous pouvez aussi associer une salle de visio au canal : ensuite, « Rejoindre la visio », dans l’en-tête du canal, l’ouvre en un clic, pour tous ses membres.
+- **Réunion Visio.** Pour réunir des personnes dans le navigateur, y compris hors de Tchap, cliquez sur « Réunion Visio », dans l’en-tête du canal, puis « Lancer une réunion Visio », ou envoyez `/visio` : Alpaga pose dans la conversation le lien d’une nouvelle salle Visio, que chacun ouvre dans son navigateur. La salle se crée quand une personne connectée par ProConnect suit le lien. Ce lien suffit pour entrer dans la salle : il n’est posé que dans la conversation où vous le demandez. Vous pouvez aussi associer une salle Visio au canal : ensuite, « Rejoindre la réunion Visio », dans l’en-tête du canal, l’ouvre en un clic, pour tous ses membres.
 - **Signets.** Épinglez des liens utiles en haut du canal, comme dans Tchap : tous ses membres les voient.
 
 ## Sur le téléphone

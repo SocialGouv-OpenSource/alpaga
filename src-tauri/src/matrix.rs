@@ -117,6 +117,8 @@ mod access_rules;
 mod alerts_tests;
 pub(crate) mod antivirus;
 #[cfg(test)]
+mod calls_tests;
+#[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;
 mod dates;
@@ -124,6 +126,8 @@ pub(crate) mod drafts;
 #[cfg(test)]
 mod drafts_tests;
 pub(crate) mod edits;
+#[cfg(test)]
+mod expired_calls_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
@@ -187,6 +191,8 @@ mod threads_tests;
 pub(crate) mod unmarked;
 #[cfg(test)]
 mod unread_tests;
+#[cfg(test)]
+mod unreadable_events_tests;
 pub(crate) mod uploads;
 #[cfg(test)]
 mod verification_tests;
@@ -579,6 +585,13 @@ impl MatrixService {
             .build()
             .await
             .context("création du client Matrix")
+    }
+
+    /// Au démarrage, après plusieurs ouvertures mal finies (#1186) : l'écran de
+    /// secours, sans rien lire. `restore` attend le choix de l'agent.
+    #[cfg(not(sans_tauri))]
+    pub fn wait_for_choice(&self) {
+        self.set_state(SessionState::Rescue);
     }
 
     /// Au démarrage : reprend la session enregistrée, s'il y en a une.
@@ -2112,6 +2125,7 @@ impl MatrixService {
                 low_priority: room.is_low_priority(),
                 notify,
                 ignore_room_mention,
+                call_participants: room_rows::call_participants(room),
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
                 aliases: room

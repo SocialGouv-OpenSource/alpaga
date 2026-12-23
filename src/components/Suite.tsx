@@ -131,7 +131,10 @@ export function useChannelLinks(roomId: string | null) {
   return { ...links, canPin: !!pins?.canPin, loaded: !!pins };
 }
 
-/** En-tête du canal : rejoindre sa visio d’un clic, ou lui en associer une. */
+/**
+ * En-tête du canal : rejoindre sa réunion Visio d’un clic, ou lui en associer une. Toujours
+ * « réunion Visio », jamais « visio » seul : l’appel de groupe de Tchap est autre chose (#1160).
+ */
 export function VisioButton({ c }: { c: Channel }) {
   const { visio } = useChannelLinks(c.id);
   const room = visio?.suite?.room;
@@ -140,8 +143,8 @@ export function VisioButton({ c }: { c: Channel }) {
       <button
         type="button"
         className="head-icon"
-        aria-label="Visio"
-        title="Visio : lancer une visio, ou associer une salle à cette conversation"
+        aria-label="Réunion Visio"
+        title="Réunion Visio : en lancer une, ou associer une salle à cette conversation"
         onClick={() => openModal("visio", c.id)}
       >
         <IconVideo size={18} />
@@ -153,7 +156,7 @@ export function VisioButton({ c }: { c: Channel }) {
       <button
         type="button"
         className="head-visio-join"
-        aria-label="Rejoindre la visio"
+        aria-label="Rejoindre la réunion Visio"
         title={`Rejoindre la salle ${room} (navigateur)`}
         onClick={() => openExternal(visio.href)}
       >
@@ -162,8 +165,8 @@ export function VisioButton({ c }: { c: Channel }) {
       <button
         type="button"
         className="head-visio-more"
-        aria-label="Changer ou retirer la visio"
-        title="Changer ou retirer la visio"
+        aria-label="Changer ou retirer la réunion Visio"
+        title="Changer ou retirer la réunion Visio"
         onClick={() => openModal("visio", c.id)}
       >
         <IconChevron />

@@ -144,14 +144,12 @@ pub(super) async fn servers_to(client: &Client, id: &str) -> Vec<OwnedServerName
 
 #[cfg(test)]
 mod tests {
+    use crate::matrix::session_tests::mock_server;
     use matrix_sdk::{
         config::SyncSettings,
-        test_utils::{
-            mocks::MatrixMockServer,
-            wiremock::{
-                Mock, ResponseTemplate,
-                matchers::{method, path, query_param},
-            },
+        test_utils::wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path, query_param},
         },
     };
     use serde_json::{Value, json};
@@ -265,7 +263,7 @@ mod tests {
         const OLD: &str = "!ancien:localhost";
         const NEW: &str = "!nouveau:localhost";
         const TEAM: &str = "!equipe:localhost";
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = open_session(&server).await;
         let child = |id: &str, ts: u64| {
             state("m.space.child", id, &user_id(), &format!("$enfant-{ts}"), ts, json!({ "via": ["localhost"] }))
@@ -292,7 +290,7 @@ mod tests {
     async fn l_ancien_canal_laisse_sa_place_puis_la_reprend() {
         const OLD: &str = "!ancien:localhost";
         const NEW: &str = "!nouveau:localhost";
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         server.mock_versions().ok().mount().await;
         quiet_sliding_sync(&server).await;
         let bench = Bench::new();

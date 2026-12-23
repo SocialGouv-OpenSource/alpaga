@@ -1001,11 +1001,14 @@ export async function checkForUpdate(asked = false) {
     if (installing()) return;
     setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
   } catch (e) {
-    if (asked) setState({ update: { kind: "failed", message: errorText(e), version: null } });
+    // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
+    if (asked && checking())
+      setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
 
 const installing = () => state.update.kind === "installing";
+const checking = () => state.update.kind === "checking";
 
 /** « Plus tard » : l’avis de cette version se ferme jusqu’au prochain lancement. */
 export function dismissUpdate() {
@@ -1864,6 +1867,20 @@ export function skipRecovery() {
   cancelVerification();
   setState({ showRecovery: false });
   void backend.skipRecovery().catch(() => {});
+}
+
+/** Écran de secours, « Ouvrir quand même ». Un refus rend la main à l’écran, qui le dit. */
+export const openAnyway = () => backend.openAnyway();
+
+/**
+ * Écran de secours, « Mettre à jour Alpaga » : cherche une version et l’installe, d’un seul clic.
+ * `update` dit où on en est ; Alpaga redémarre de lui-même à la fin.
+ */
+export async function updateNow() {
+  const found = () =>
+    state.update.kind === "available" || (state.update.kind === "failed" && state.update.version !== null);
+  if (!found()) await checkForUpdate(true);
+  if (found()) await installUpdate();
 }
 
 /** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
@@ -4173,10 +4190,10 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
   const url = newVisioUrl();
   try {
-    await backend.sendMessage(roomId, threadRoot, `Visio : rejoignez la salle ${url}`);
+    await backend.sendMessage(roomId, threadRoot, `Réunion Visio : rejoignez la salle ${url}`);
     return null;
   } catch (e) {
-    return `Lien de visio non envoyé : ${errorText(e)}`;
+    return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
   }
 }
 

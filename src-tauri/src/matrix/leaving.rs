@@ -73,14 +73,12 @@ impl MatrixService {
 
 #[cfg(test)]
 mod tests {
+    use crate::matrix::session_tests::mock_server;
     use matrix_sdk::{
         RoomState,
-        test_utils::{
-            mocks::MatrixMockServer,
-            wiremock::{
-                Mock, ResponseTemplate,
-                matchers::{method, path_regex},
-            },
+        test_utils::wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path_regex},
         },
     };
     use serde_json::{Value, json};
@@ -126,7 +124,7 @@ mod tests {
     /// répond, la base locale le sait ; l'invitation refusée est oubliée.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn les_anciennes_versions_ne_sont_pas_quittees() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = open_session(&server).await;
         let me = user_id();
         sync(

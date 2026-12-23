@@ -128,6 +128,7 @@ fn missing(believed: Vec<Room>, joined: &[OwnedRoomId]) -> Vec<Room> {
 
 #[cfg(test)]
 mod tests {
+    use crate::matrix::session_tests::mock_server;
     use std::{
         sync::{
             Arc,
@@ -167,7 +168,7 @@ mod tests {
     /// dit alors que l'on n'y est plus. Seulement après la relance : la première
     /// session ouvre le canal, donc s'y abonne, et doit le garder rejoint.
     async fn server(joined: Value) -> Fake {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let relaunched = Arc::new(AtomicBool::new(false));
         let left = relaunched.clone();
         Mock::given(method("POST"))

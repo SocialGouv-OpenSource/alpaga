@@ -10,7 +10,12 @@ Ce qu'il fait :
 
 ## L'installer
 
-Dans un terminal, sur un Mac Apple Silicon ou sous Linux x86-64 :
+Il faut :
+
+- un Mac Apple Silicon, sous macOS 11 ou plus récent ;
+- ou Linux x86-64, avec glibc 2.34 ou plus récente et `libdbus-1` : Ubuntu 22.04 ou Debian 12 au minimum. Si `libdbus-1.so.3` manque : `sudo apt install libdbus-1-3`.
+
+Dans un terminal, pour l'installer ou le mettre à jour (`alpaga-tui --version` donne le numéro installé) :
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/tui/installer.sh | sh
@@ -18,13 +23,16 @@ curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/t
 
 Le script prend le binaire de la dernière version publiée et le met dans `~/.local/bin`, ou dans le dossier donné par `ALPAGA_TUI_DOSSIER`. Le relancer met alpaga-tui à jour. Le binaire n'est pas signé, mais téléchargé ainsi, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
 
-Les binaires de `main`, plus récents que la dernière version, sont construits par le workflow « TUI » et gardés 30 jours :
+Pour un binaire de `main`, plus récent que la dernière version, lancez le workflow « TUI » à la demande. Une fois le lancement fini, téléchargez le binaire, gardé 30 jours :
 
 ```bash
-gh run list --workflow tui.yml --branch main --limit 1
+gh workflow run tui.yml --ref main
+gh run list --workflow tui.yml --branch main --event workflow_dispatch --limit 1
 gh run download <numéro du lancement> -n alpaga-tui-macos   # ou alpaga-tui-linux
 chmod +x alpaga-tui
 ```
+
+Celui du Mac n'est construit que si le Mac qui sert aux builds est libre ; le résumé du lancement le dit. Il est aussi construit chaque nuit : pour le prendre, remplacez `workflow_dispatch` par `schedule`.
 
 ## La première connexion
 
@@ -63,7 +71,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `v` | vérifier cette session |
 | `c` | donner la clé de récupération |
 | `d` | se déconnecter |
-| `?` | la liste de ces touches |
+| `?` | la liste de ces touches, et le numéro de version |
 | `q` | quitter |
 
 ### Canal ou fil ouvert
@@ -123,6 +131,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
   - Le moteur envoie du JSON, que la TUI lit dans ses propres structures. Des essais sérialisent le vrai modèle du moteur pour vérifier qu'elle le lit toujours.
 - `moteur/` : la crate `alpaga-moteur`. Elle compile les fichiers du moteur là où ils sont, dans `src-tauri/src`, depuis `src-tauri/src/moteur.rs`. Son `build.rs` pose `sans_tauri`, qui retire ce qui touche Tauri.
 - `tauri-tokio/` : `tauri::async_runtime` sur tokio, renommée `tauri` pour le seul moteur.
+- `numero.rs` : le numéro affiché est celui de l'app, lu dans `src-tauri/tauri.conf.json` à la compilation. Celui des `Cargo.toml` de ce dossier ne sert pas.
 - `Cargo.lock` suit les versions de `src-tauri/Cargo.lock`. Pour le réaligner : `./aligner-versions.sh`.
 - La vérification est le workflow `TUI` (`.github/workflows/tui.yml`). Les essais tournent sur le faux serveur Matrix de matrix-sdk, jamais sur un compte réel.
 

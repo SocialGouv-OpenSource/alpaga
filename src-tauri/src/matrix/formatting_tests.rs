@@ -2,6 +2,7 @@
 //! conversation : à l'arrivée, après une modification et dans une citation. Sur
 //! le banc d'essai de `messages_tests`, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -32,8 +33,10 @@ fn copie_de_ruma_html_prise() {
     let found: Vec<&str> =
         lock.split("[[package]]\n").filter(|package| package.starts_with("name = \"ruma-html\"\n")).collect();
     assert_eq!(found.len(), 1, "une seule version de ruma-html attendue : {found:?}");
-    // Un paquet pris dans un dossier n'a pas de ligne « source ».
-    assert!(!found[0].contains("\nsource = "), "la copie de ruma-html n'est plus prise : {}", found[0]);
+    // Prise par git dans ce dépôt ; laissée de côté, sa source serait crates.io.
+    // `outils/copies-ruma.sh` vérifie que ce commit porte bien le dossier d'ici.
+    let source = "\nsource = \"git+https://github.com/SocialGouv-OpenSource/alpaga?rev=";
+    assert!(found[0].contains(source), "la copie de ruma-html n'est plus prise : {}", found[0]);
 }
 
 fn message(id: &str, body: &str, html: &str) -> Value {
@@ -73,7 +76,7 @@ async fn sent_to_page(bench: &Bench, moment: &str, id: &str, ready: impl Fn(&Val
 /// Un message à l'arrivée, puis le même contenu par une modification et dans
 /// une citation. Rend le HTML des deux premiers et l'extrait cité.
 async fn through_the_conversation(html: &str) -> (String, String, String) {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     quiet_sliding_sync(&server).await;
     let bench = session_with_room(&server).await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();

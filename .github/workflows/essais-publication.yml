@@ -16,6 +16,7 @@ on:
       - outils/veille-mac*
       - outils/apt-installer.sh
       - outils/construire-apk*
+      - outils/copies-ruma*
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -51,6 +52,10 @@ jobs:
       # Avec un faux npm : rien n'est construit.
       - name: APK, refus de téléchargement et vrais échecs, cas fabriqués
         run: outils/construire-apk.essai.sh
+
+      # Dans un petit dépôt fabriqué, sans réseau.
+      - name: Copies de ruma, cas fabriqués
+        run: outils/copies-ruma.essai.sh
 
       - name: Signatures, cas fabriqués
         run: outils/verifier-signatures.essai.sh

@@ -4,6 +4,7 @@
 //! déconnexion. Sur le banc d'essai de `session_tests` : faux hôte, et faux
 //! serveur Matrix quand il faut un client.
 
+use crate::matrix::session_tests::mock_server;
 use std::{sync::atomic::Ordering, time::Duration};
 
 use matrix_sdk::{
@@ -157,7 +158,7 @@ fn key_description() -> SecretStorageKeyEventContent {
 /// absente reçoit un 404 `M_NOT_FOUND`, comme de Synapse. Pas de sauvegarde
 /// des clés non plus.
 async fn server_with_secret_storage() -> MatrixMockServer {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     let me = UserId::parse(user_id()).unwrap();
     server.mock_get_default_secret_storage_key().ok(&me, KEY_ID).mount().await;

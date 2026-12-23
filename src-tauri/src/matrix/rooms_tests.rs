@@ -4,6 +4,7 @@
 //! étiquettes des salons. Sur le banc d'essai de `session_tests` : faux serveur
 //! Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -191,7 +192,7 @@ pub(super) fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn equipes_canaux_messages_directs_et_invitations() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, first_sync()).await;
     // Les équipes viennent du service des espaces, qui suit la liste des salons à
@@ -239,7 +240,7 @@ async fn equipes_canaux_messages_directs_et_invitations() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sections_puis_changements_venus_de_tchap_web() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, first_sync()).await;
 
@@ -288,7 +289,7 @@ fn direct_message() -> Value {
 /// reçoit le dernier compte dès qu'elle répond (#253).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_liste_n_attend_pas_la_pastille() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     bench.hold_badge(true);
 
@@ -320,7 +321,7 @@ async fn la_liste_n_attend_pas_la_pastille() {
 async fn noms_sans_caractere_visible() {
     const GROUP: &str = "!groupe-sans-nom:localhost";
     const THIRD: &str = "@tiers:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
@@ -401,7 +402,7 @@ async fn liste_de_500_salons_mesuree() {
     use super::room_rows::{Dirty, RowCache};
 
     let salons = salons();
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
@@ -519,7 +520,7 @@ async fn relance_avec_500_salons_mesuree() {
 
     let salons = salons();
     const FENETRE: Duration = Duration::from_secs(3);
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let mut bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
@@ -604,7 +605,7 @@ fn le_chemin_d_une_requete_sans_identifiants() {
 async fn la_regle_d_acces_d_un_salon_arrive_apres_la_premiere_liste() {
     const FIRST: &str = "!premier:localhost";
     const LATER: &str = "!arrive-ensuite:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
@@ -668,7 +669,7 @@ async fn la_regle_d_acces_d_un_salon_arrive_apres_la_premiere_liste() {
 async fn la_regle_d_acces_lue_est_gardee_pour_la_relance() {
     const ROOM: &str = "!garde:localhost";
     const RULES: &str = "im.vector.room.access_rules";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
@@ -739,7 +740,7 @@ async fn un_salon_sans_regle_d_acces_n_est_pas_redemande_a_la_relance() {
     const FIREWALL: &str = "!page-pare-feu:localhost";
     let rules_of =
         |room: &str| format!(r"^/_matrix/client/v3/rooms/[^/]*{room}[^/]*/state/im\.vector\.room\.access_rules/?$");
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     Mock::given(method("GET"))
         .and(path_regex(rules_of("sans-regle")))
         .respond_with(
@@ -833,7 +834,7 @@ async fn un_salon_sans_regle_d_acces_n_est_pas_redemande_a_la_relance() {
 async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
     const ROOM: &str = "!relu:localhost";
     const RULES: &str = r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // La première lecture reçoit la page du pare-feu ; les suivantes, la règle. Un 404 :
     // le SDK ne le relance pas de lui-même, c'est bien la relecture du moteur qui est essayée.
     Mock::given(method("GET"))
@@ -881,7 +882,7 @@ async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
 async fn une_invitation_a_une_equipe_est_transmise_puis_repondue() {
     const TEAM: &str = "!equipe-invitee:localhost";
     const UNNAMED: &str = "!equipe-sans-nom:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let space = json!({ "creator": OTHER, "room_version": "10", "type": "m.space" });
