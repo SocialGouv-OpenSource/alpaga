@@ -332,6 +332,11 @@ impl Course {
         self.picture("parc");
         // La même fenêtre, dessous : la barre d'onglets est dans la page du chat.
         self.draw("parc-barre", false);
+        // La fenêtre a sa barre de titre : pas de place gardée pour les boutons du Mac.
+        let start = "document.querySelector('.coque [role=\"tab\"]').getBoundingClientRect().left";
+        let edge = self.page_is(5, &format!("{start} < 24"));
+        self.note("la barre d'onglets part du bord gauche", edge);
+        tracing::info!("auto | mesure | premier onglet à {} px du bord", page(&self.app, start));
         let told = until(60, || TOTALS.load(Ordering::Relaxed) > 0);
         self.note(
             "la sonde a fini, tout est refusé",
@@ -384,6 +389,9 @@ impl Course {
         let again = "l'onglet se rouvre après window.close()";
         if closed {
             self.open_tab(again);
+            // Plus que le délai d'une fermeture, et qu'un signal de la vue arrivé en retard.
+            let left = until(5, || !SHELL.is_loaded(KEY));
+            self.note("rouvert après window.close(), il reste ouvert", !left && front());
         } else {
             self.note(again, false);
         }
