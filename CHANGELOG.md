@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.18 — 23 décembre 2026
+
+- **L’app Mac est signée et contrôlée par Apple.** Alpaga s’ouvre dès l’installation, sans passer par « Ouvrir quand même ». Après cette mise à jour, macOS peut vous redemander l’accès au trousseau : choisissez « Toujours autoriser ».
+
 ## 0.4.17 — 23 décembre 2026
 
 - **Messages vocaux.** Sur Mac, cliquez sur le micro de la zone de saisie pour enregistrer un message vocal. Réécoutez-le, puis envoyez-le.
