@@ -163,6 +163,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |
+| Journal capté par un essai | `journal_tests.rs` | | |
 | Contraste renforcé du système | | | `bureau/contraste-renforce.spec.ts` |
 
 Le faux serveur ne chiffre pas. Le chiffrement de bout en bout et la vérification entre appareils sont essayés contre un vrai serveur (essais `reel_*`), et leurs écrans dans les navigateurs, où l’autre appareil est simulé par la démo (#890). Le même job joue la mise à jour d’une version à la suivante (#910) : le moteur de la version précédente écrit un profil (`profil_precedent_ecrit`), celui de la version candidate le rouvre (`profil_precedent_relu`). Le SSO de Tchap n’a aucun essai automatique. La recette ([`recette.md`](recette.md)) vérifie le tout à la main, avec deux comptes, avant chaque version.
@@ -193,6 +194,7 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 
 **Dans les essais**
 
+- **Un journal d’essai se bâtit par `journal_tests::scoped`.** Sans l’abonné global qu’il pose, une ligne de journal qu’un fil sans abonné écrit le premier n’est plus captée par le journal d’un autre fil : l’assertion rougit au hasard, ou passe à vide (#1021).
 - **Attendre un fait, pas une durée.** Un essai qui attend « 2 secondes » échoue sur une machine chargée. Attendre l’événement (`until_emitted`, `rooms_when`), avec la patience commune (`PATIENCE`).
 - **Les animations faussent les gestes.** Au téléphone, un appui long ou un clic lancé pendant qu’un écran glisse tombe à côté. Attendre que l’écran soit en place avant le geste (#727, #796).
 - **Sur une machine saturée, un tap devient un appui long.** Le navigateur lève le doigt en retard : à partir de 450 ms, l’app ouvre la feuille de l’appui long, à raison. L’essai s’arrête alors sur « Le tap a duré … ms » (`tapBref`, `e2e/outils.ts`). L’app n’est pas en cause : relancer avec moins de processus (`--workers`), sans délai de plus (#889).

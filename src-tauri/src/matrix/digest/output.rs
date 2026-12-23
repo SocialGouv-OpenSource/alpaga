@@ -2,9 +2,10 @@
 //! types et la présence de trois champs : le moteur revalide tout.
 //!
 //! Ce texte vient d'un service tiers, qui a lu des messages d'autres comptes.
-//! Un point ne cite que des messages du lot ; une adresse web que le lot ne
-//! contient pas est retirée ; aucun caractère invisible ni de sens d'écriture
-//! ne reste dans ce qui sera affiché.
+//! Un point ne cite que des messages du lot ; une adresse web ou un lien de
+//! messagerie (`mailto:`) que le lot ne contient pas est retiré ; aucun
+//! caractère invisible ni de sens d'écriture ne reste dans ce qui sera
+//! affiché, hors le sélecteur de présentation d'un émoji.
 //!
 //! Une sortie trop longue est coupée à ses bornes, pas refusée : un refus
 //! garde les repères, et le même lot repartirait à chaque passage vers un
@@ -32,10 +33,12 @@ const POINTS: usize = 20;
 const IMPORTANCES: [&str; 3] = ["act", "important", "info"];
 /// Extrait d'un message cité, en caractères.
 const EXCERPT_CHARS: usize = 280;
+/// Sources d'un point.
+const SOURCES: usize = 10;
 /// Le titre d'une synthèse dont le modèle n'a rien rendu de lisible.
 const NO_TITLE: &str = "Synthèse";
-/// Débuts d'une adresse web, sans égard à la casse.
-const URL_STARTS: [&str; 3] = ["https://", "http://", "www."];
+/// Débuts d'une adresse web ou d'un lien de messagerie, sans égard à la casse.
+const URL_STARTS: [&str; 4] = ["https://", "http://", "www.", "mailto:"];
 /// Ponctuation qui suit une adresse sans en faire partie.
 const AFTER_URL: [char; 14] = ['.', ',', ';', ':', '!', '?', '\'', '"', ')', ']', '}', '»', '…', '’'];
 
@@ -43,8 +46,9 @@ const AFTER_URL: [char; 14] = ['.', ',', ';', ':', '!', '?', '\'', '"', ')', ']'
 /// vrai, ou aucun point n'est valide. Refusée en entier : ce n'est pas un
 /// objet, `nothing` n'est pas un booléen, `title` n'est pas une chaîne ou
 /// `points` n'est pas un tableau. Au-delà de leurs bornes, les points, les
-/// titres et les résumés sont coupés. Un point mal formé, sans titre ni
-/// résumé lisible, ou qui cite un message absent du lot, est rejeté seul ;
+/// titres, les résumés et les sources d'un point sont coupés. Un point mal
+/// formé, sans titre ni résumé lisible, ou qui cite un message absent du lot,
+/// est rejeté seul ;
 /// les champs inconnus sont ignorés. Une synthèse sans titre lisible reçoit
 /// un titre fixe.
 pub(super) fn validated(output: &Value, batch: &Batch) -> Result<Option<Summary>, Invalid> {
@@ -75,7 +79,8 @@ pub(super) fn validated(output: &Value, batch: &Batch) -> Result<Option<Summary>
 
 /// Un point de la synthèse, s'il est valide : un titre et un résumé lisibles,
 /// une importance connue, et au moins une source, toutes dans le lot. Un
-/// message cité deux fois ne donne qu'une source.
+/// message cité deux fois ne donne qu'une source, et seules les `SOURCES`
+/// premières se gardent.
 fn item(point: &Value, messages: &HashMap<&str, &Message>, batch: &Batch) -> Option<DigestItem> {
     let title = shown(point.get("title")?.as_str()?, TITLE_CHARS, batch);
     let summary = shown(point.get("summary")?.as_str()?, SUMMARY_CHARS, batch);
@@ -85,9 +90,12 @@ fn item(point: &Value, messages: &HashMap<&str, &Message>, batch: &Batch) -> Opt
     for id in point.get("sources")?.as_array()? {
         // Un message absent du lot : le point entier est rejeté.
         let message = messages.get(id.as_str()?)?;
-        if cited.insert(message.id.as_str()) {
+        if cited.insert(message.id.as_str()) && sources.len() < SOURCES {
             sources.push(source(message));
         }
+    }
+    if cited.len() > SOURCES {
+        tracing::warn!("synthèse : sources coupées, {} citées, {SOURCES} gardées", cited.len());
     }
     if sources.is_empty() || !readable(&title) || !readable(&summary) {
         return None;
@@ -136,23 +144,38 @@ fn readable(text: &str) -> bool {
     text.chars().any(|c| !texte::invisible(c))
 }
 
-/// Le texte sans ses contrôles, ses caractères de mise en forme invisibles ni
-/// ses contrôles du sens d'écriture ; les espaces restent, et un saut de
-/// ligne ou une tabulation devient une espace.
+/// Le texte sans ses caractères qui ne s'affichent pas (`texte::invisible`) ni
+/// ses caractères de mise en forme : contrôles, sens d'écriture, espaces sans
+/// chasse, remplissages, sélecteurs de variante. Les espaces restent, et un
+/// saut de ligne ou une tabulation devient une espace. Un sélecteur de
+/// présentation (U+FE0E, U+FE0F) reste s'il suit le caractère qu'il présente :
+/// un émoji le porte.
 fn visible(text: &str) -> String {
-    text.chars()
-        .filter_map(|c| {
-            if c.is_whitespace() {
-                Some(if c.is_control() || texte::is_line_separator(c) { ' ' } else { c })
-            } else {
-                Some(c).filter(|&c| !c.is_control() && !texte::is_format(c))
+    let mut shown = String::with_capacity(text.len());
+    // Le dernier caractère gardé s'affiche, et n'a pas encore de sélecteur.
+    let mut presentable = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            shown.push(if c.is_control() || texte::is_line_separator(c) { ' ' } else { c });
+            presentable = false;
+        } else if matches!(c, '\u{fe0e}' | '\u{fe0f}') {
+            if presentable {
+                shown.push(c);
             }
-        })
-        .collect()
+            presentable = false;
+        } else if texte::invisible(c) || texte::is_format(c) {
+            presentable = false;
+        } else {
+            shown.push(c);
+            presentable = true;
+        }
+    }
+    shown
 }
 
-/// Où sont les adresses web de `text`, dans l'ordre. Une adresse va jusqu'au
-/// premier blanc, chevron ou guillemet droit, sans la ponctuation qui la suit.
+/// Où sont les adresses de `text` (web, ou lien de messagerie), dans l'ordre.
+/// Une adresse va jusqu'au premier blanc, chevron ou guillemet droit, sans la
+/// ponctuation qui la suit.
 fn url_spans(text: &str) -> Vec<Range<usize>> {
     let bytes = text.as_bytes();
     let mut spans = Vec::new();
@@ -180,13 +203,13 @@ fn url_spans(text: &str) -> Vec<Range<usize>> {
     spans
 }
 
-/// Les adresses web d'un texte, dans l'ordre : `http://`, `https://` et
-/// `www.`, sans la ponctuation qui les suit.
+/// Les adresses d'un texte, dans l'ordre : `http://`, `https://`, `www.` et
+/// `mailto:`, sans la ponctuation qui les suit.
 fn urls(text: &str) -> Vec<&str> {
     url_spans(text).into_iter().map(|span| &text[span]).collect()
 }
 
-/// Le texte sans les adresses web qu'aucun message du lot ne contient. Une
+/// Le texte sans les adresses qu'aucun message du lot ne contient. Une
 /// adresse du lot reste telle qu'un message l'écrit, à la lettre près.
 fn without_foreign_urls(text: &str, batch: &Batch) -> String {
     let known: HashSet<&str> = batch.messages.iter().flat_map(|message| urls(&message.text)).collect();

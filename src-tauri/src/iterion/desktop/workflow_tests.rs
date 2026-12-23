@@ -151,7 +151,7 @@ impl Journal {
     /// Un abonné qui écrit ici tout ce qui se journalise, au niveau le plus bavard.
     pub(crate) fn subscriber(&self) -> tracing::Dispatch {
         let writer = self.clone();
-        tracing::Dispatch::new(
+        crate::journal_tests::scoped(
             tracing_subscriber::fmt()
                 .with_max_level(tracing::Level::TRACE)
                 .with_ansi(false)
@@ -270,6 +270,7 @@ fn seul_l_environnement_utile_passe_au_lancement() {
             "HOME",
             "HTTPS_PROXY",
             "ITERION_HOME",
+            "ITERION_MCP_AUTOLOAD",
             "ITERION_MODEL_SPECS",
             "OPENAI_COMPATIBLE_API_KEY",
             "OPENAI_COMPATIBLE_BASE_URL",
@@ -287,6 +288,7 @@ fn seul_l_environnement_utile_passe_au_lancement() {
         assert_eq!(value(&built, name), dir.home(), "{name} est dans le dossier de travail");
     }
     assert_eq!(value(&built, "ITERION_MODEL_SPECS"), "off");
+    assert_eq!(value(&built, "ITERION_MCP_AUTOLOAD"), "false", "aucun serveur MCP n'est chargé d'office");
     assert_eq!(value(&built, "OPENAI_COMPATIBLE_API_KEY"), KEY);
     assert_eq!(value(&built, "OPENAI_COMPATIBLE_BASE_URL"), "https://modeles.exemple.invalid", "sans son /v1");
 }
@@ -326,6 +328,22 @@ fn une_adresse_en_http_ne_construit_aucune_commande() {
     assert!(message.contains("https"), "{message}");
     assert!(!message.contains("modeles.exemple.invalid"), "l'adresse n'est pas répétée : {message}");
     assert!(!message.contains(KEY), "la clé n'est pas citée");
+}
+
+/// Le nom du modèle passe en argument, que tout compte du poste peut lire :
+/// un nom qui porte la clé du service ne construit aucune commande.
+#[test]
+fn un_modele_qui_porte_la_cle_ne_construit_aucune_commande() {
+    let mut asked = launching(PathBuf::from("iterion"), PathBuf::from("travail"), service());
+    asked.model = format!("fournisseur/{KEY}");
+    let refused = invocation(&asked, &nowhere(), std::iter::empty()).err().expect("un modèle qui porte la clé");
+    assert_eq!(format!("{refused:#}"), "Modèle refusé\u{a0}: il contient la clé du service.");
+    assert!(!format!("{refused:?}").contains(KEY), "la clé n'est pas citée");
+    // Une clé de moins de seize caractères est dans bien des noms : elle ne fait rien refuser.
+    let short = Service::new(ADDRESS.to_owned(), "x".repeat(15));
+    let mut asked = launching(PathBuf::from("iterion"), PathBuf::from("travail"), short);
+    asked.model = format!("mixtral-8{}7b", "x".repeat(15));
+    assert!(invocation(&asked, &nowhere(), std::iter::empty()).is_ok(), "une clé courte fait refuser un modèle");
 }
 
 #[test]
@@ -580,10 +598,28 @@ async fn la_liste_des_modeles_rend_les_identifiants_et_la_cle_part_en_en_tete() 
     let local = Service::local(format!("{}/v1", server.uri()), KEY.to_owned());
     let models = models(&models_client(MODELS_LIMIT).unwrap(), &local).await.unwrap();
     assert_eq!(models, ["a", "b"]);
+    // Le faux serveur est repris d'une réserve : une demande d'un autre essai peut encore y arriver.
     let requests = server.received_requests().await.unwrap();
+    let requests: Vec<_> = requests.iter().filter(|request| request.url.path() == "/v1/models").collect();
     assert_eq!(requests.len(), 1);
     let authorization = requests[0].headers.get("authorization").map(|value| value.to_str().unwrap().to_owned());
     assert_eq!(authorization, Some(format!("Bearer {KEY}")));
+}
+
+/// Un service qui rend la clé reçue comme nom de modèle : ce nom ne va pas
+/// plus loin, les autres restent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_liste_des_modeles_ecarte_un_nom_qui_porte_la_cle() {
+    let server = MockServer::start().await;
+    let listed = json!({ "data": [{ "id": "a" }, { "id": KEY }, { "id": format!("modele-{KEY}-b") }, { "id": "b" }] });
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(listed))
+        .mount(&server)
+        .await;
+    let local = Service::local(server.uri(), KEY.to_owned());
+    let models = models(&models_client(MODELS_LIMIT).unwrap(), &local).await.unwrap();
+    assert_eq!(models, ["a", "b"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -658,7 +694,9 @@ async fn une_redirection_n_est_pas_suivie_et_une_adresse_en_http_ne_recoit_rien(
     assert!(format!("{refused:#}").contains("302"), "{refused:#}");
     // La même adresse, en `http`, pour le service saisi par l'agent : rien ne part.
     let plain = models(&client, &Service::new(server.uri(), KEY.to_owned())).await;
-    assert_eq!(asked_paths(&server).await.len(), 1, "une adresse en http n'a rien reçu");
+    let asked = asked_paths(&server).await;
+    let times = asked.iter().filter(|path| *path == "/v1/models").count();
+    assert_eq!(times, 1, "une adresse en http n'a rien reçu : {asked:?}");
     let refused = plain.unwrap_err();
     assert!(format!("{refused:#}").contains("https"), "{refused:#}");
 }

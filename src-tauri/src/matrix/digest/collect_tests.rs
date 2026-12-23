@@ -225,7 +225,7 @@ async fn with_journal<T>(work: impl Future<Output = T>) -> (T, String) {
         tracing::info!("temoin-du-journal");
         work.await
     }
-    .with_subscriber(tracing::Dispatch::new(subscriber))
+    .with_subscriber(crate::journal_tests::scoped(subscriber))
     .await;
     let written = String::from_utf8_lossy(&journal.0.lock().unwrap()).into_owned();
     assert!(written.contains("temoin-du-journal"), "le journal ne capte rien : {written}");
@@ -595,7 +595,8 @@ async fn la_remontee_s_arrete_a_l_evenement_du_repere_pas_a_son_heure() {
     assert!(!journal.contains("repère introuvable"), "repère trouvé, et dit introuvable : {journal}");
 }
 
-/// Sans repère, la lecture s'arrête au premier événement de plus de 24 h.
+/// Sans repère, un événement de plus de 24 h n'entre pas dans le lot ; seul,
+/// il n'arrête pas la lecture.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sans_repere_un_message_de_plus_d_un_jour_n_entre_pas() {
     let server = MatrixMockServer::new().await;
@@ -608,13 +609,13 @@ async fn sans_repere_un_message_de_plus_d_un_jour_n_entre_pas() {
     page(&server, ROOM, None, events, None).await;
 
     let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
-    assert_eq!(texts(&batch), ["Dans la journée"]);
+    assert_eq!(texts(&batch), ["Derrière la borne", "Dans la journée"]);
     assert_eq!(batch.cursors, cursor_at(ROOM, "$journee", NOW - 23 * HOUR));
     assert!(!batch.truncated, "la borne d'heure n'est pas un plafond");
 }
 
-/// Un repère introuvable laisse lire jusqu'à sept jours, pas au-delà,
-/// et le journal le dit sans rien des messages.
+/// Un repère introuvable laisse entrer les messages de sept jours au plus,
+/// pas les autres, et le journal le dit sans rien des messages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_repere_introuvable_borne_la_lecture_a_sept_jours() {
     let server = MatrixMockServer::new().await;
@@ -635,10 +636,13 @@ async fn un_repere_introuvable_borne_la_lecture_a_sept_jours() {
     let cursors = cursor_at(ROOM, "$disparu", NOW - 2 * HOUR);
     let scope = only(&[ROOM]);
     let (batch, journal) = with_journal(collected(&client, &scope, &cursors)).await;
-    assert_eq!(texts(&batch), ["Message de six jours", "Message de trois jours", "Message récent"]);
+    assert_eq!(
+        texts(&batch),
+        ["Derrière la borne", "Message de six jours", "Message de trois jours", "Message récent"]
+    );
     assert_eq!(batch.cursors, cursor_at(ROOM, "$recent", NOW - HOUR));
     assert!(!batch.truncated);
-    assert_eq!(pages_asked(&server, ROOM).await, 2);
+    assert_eq!(pages_asked(&server, ROOM).await, 3, "un seul message trop ancien n'arrête pas la remontée");
     assert!(journal.contains("repère introuvable"), "{journal}");
     for said in ["Message", "Autre Membre", "Projet Atlas", "$disparu"] {
         assert!(!journal.contains(said), "« {said} » dans le journal : {journal}");
@@ -1104,4 +1108,442 @@ async fn un_canal_plus_lent_que_son_delai_est_saute() {
     assert_eq!((batch.rooms, batch.skipped), (0, 1));
     assert!(batch.messages.is_empty() && batch.cursors.is_empty(), "{batch:?}");
     assert_eq!(journal.matches("canal sauté").count(), 1, "{journal}");
+}
+
+/// La citation de repli d'une réponse à une action (`m.emote`), qui porte
+/// « * » devant l'identifiant de l'auteur cité, ne reste ni dans le texte d'un
+/// message, sur une ou plusieurs lignes, ni dans celui d'une modification.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_citation_de_repli_d_une_reponse_a_une_action_ne_part_pas() {
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let quoted = |body: &str| format!("> * <{STRANGER}> applaudit la décision\n> et la salue\n\n{body}");
+    let reply = typed(
+        OTHER,
+        "$reponse",
+        NOW - 2 * MINUTE,
+        json!({
+            "msgtype": "m.text", "body": quoted("Merci, on valide."),
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$action" } },
+        }),
+    );
+    let events = vec![
+        edit(OTHER, "$retouche", NOW - MINUTE, "$a-retoucher", &quoted("Réponse retouchée")),
+        reply,
+        text(OTHER, "$a-retoucher", NOW - 3 * MINUTE, "Message à retoucher"),
+    ];
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    assert_eq!(texts(&batch), ["Réponse retouchée", "Merci, on valide."]);
+    assert!(!sent_without_sender(&batch).contains(TELLTALE), "{:?}", batch.messages);
+}
+
+/// Les noms d'un lot, canal puis auteur, dans l'ordre de ses messages.
+fn names(batch: &Batch) -> Vec<(&str, &str)> {
+    batch.messages.iter().map(|message| (message.room_name.as_str(), message.sender_name.as_str())).collect()
+}
+
+/// Un nom d'auteur ou de canal qui porte un identifiant Matrix (compte,
+/// adresse de salon, salon), seul, au milieu d'un texte ou coupé par un
+/// caractère invisible, ne part pas : l'auteur s'appelle « Membre », le canal
+/// « Canal sans nom », la conversation privée « Conversation ».
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_nom_qui_porte_un_identifiant_matrix_prend_le_repli() {
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let room = |tag: &str, name: &str, display: &str| {
+        room_state(tag, vec![named(tag, name), member(tag, OTHER, Some(display))])
+    };
+    let rooms = json!({
+        ROOM: room("atlas", "#reconnaissable:localhost", STRANGER),
+        SECOND_ROOM: room("budget", "Suivi (!reconnaissable:localhost)", "Camille (@reconnaissable:localhost)"),
+        THIRD_ROOM: room("conseil", "$reconnaissable:localhost", "@reconnais\u{200b}sable:localhost"),
+        DIRECT: room("direct", "@reconnaissable:localhost", "Autre Membre"),
+    });
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "account_data": { "events": [{ "type": "m.direct", "content": { OTHER: [DIRECT] } }] },
+            "rooms": { "join": rooms },
+        }),
+    )
+    .await;
+    let client = bench.service.client().await.unwrap();
+    let all = [ROOM, SECOND_ROOM, THIRD_ROOM, DIRECT];
+    for room in all {
+        page(&server, room, None, vec![text(OTHER, "$message", NOW - MINUTE, "Bonjour")], None).await;
+    }
+
+    let batch = collected(&client, &only(&all), &Cursors::new()).await;
+    assert_eq!(
+        names(&batch),
+        [
+            ("Canal sans nom", "Membre"),
+            ("Canal sans nom", "Membre"),
+            ("Canal sans nom", "Membre"),
+            ("Conversation", "Autre Membre"),
+        ]
+    );
+    assert!(!sent_without_sender(&batch).contains(TELLTALE), "{:?}", names(&batch));
+}
+
+/// Un nom qui porte un des signes d'un identifiant sans en être un part tel
+/// qu'il est : un mot-dièse, une arobase isolée, une adresse de messagerie,
+/// un deux-points suivi d'une espace, un deux-points juste après le signe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_nom_qui_porte_un_signe_sans_identifiant_part_tel_quel() {
+    let server = MatrixMockServer::new().await;
+    let room = |tag: &str, name: &str, display: &str| {
+        room_state(tag, vec![named(tag, name), member(tag, OTHER, Some(display))])
+    };
+    let rooms = json!({
+        ROOM: room("atlas", "#général", "camille.martin@exemple.invalid"),
+        SECOND_ROOM: room("budget", "Point n°3 : budget !", "Camille @ Paris"),
+        THIRD_ROOM: room("conseil", "Comité #2: suivi", "Bravo !:)"),
+    });
+    let (_bench, client) = session(&server, rooms).await;
+    let all = [ROOM, SECOND_ROOM, THIRD_ROOM];
+    for room in all {
+        page(&server, room, None, vec![text(OTHER, "$message", NOW - MINUTE, "Bonjour")], None).await;
+    }
+
+    let batch = collected(&client, &only(&all), &Cursors::new()).await;
+    assert_eq!(
+        names(&batch),
+        [
+            ("#général", "camille.martin@exemple.invalid"),
+            ("Point n°3 : budget !", "Camille @ Paris"),
+            ("Comité #2: suivi", "Bravo !:)"),
+        ]
+    );
+}
+
+/// Un nom de canal ou d'auteur part coupé à 200 caractères, entre deux caractères.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_nom_trop_long_part_coupe_a_deux_cents_caracteres() {
+    let server = MatrixMockServer::new().await;
+    let (long_room, long_author) = ("é".repeat(300), "ü".repeat(300));
+    let atlas = room_state("atlas", vec![named("atlas", &long_room), member("atlas", OTHER, Some(&long_author))]);
+    let (_bench, client) = session(&server, json!({ ROOM: atlas })).await;
+    page(&server, ROOM, None, vec![text(OTHER, "$message", NOW - MINUTE, "Bonjour")], None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    assert_eq!(names(&batch), [("é".repeat(200).as_str(), "ü".repeat(200).as_str())]);
+}
+
+/// Un message plus long que sa borne part coupé à 6 000 caractères, et le lot
+/// le dit. À lui seul, il ne fait sortir aucun message plus ancien, ni de son
+/// canal ni d'un autre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_trop_long_part_coupe_sans_vider_le_lot() {
+    let server = MatrixMockServer::new().await;
+    let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
+    let (_bench, client) = session(&server, rooms).await;
+    let pasted = format!("Journal{}", "é".repeat(61_000));
+    let atlas =
+        vec![text(OTHER, "$colle", NOW - MINUTE, &pasted), text(OTHER, "$atlas", NOW - HOUR, "On livre jeudi.")];
+    page(&server, ROOM, None, atlas, None).await;
+    page(&server, SECOND_ROOM, None, vec![text(OTHER, "$budget", NOW - 2 * HOUR, "Budget validé.")], None).await;
+
+    let batch = collected(&client, &only(&[ROOM, SECOND_ROOM]), &Cursors::new()).await;
+    let kept: Vec<(usize, String)> = batch
+        .messages
+        .iter()
+        .map(|message| (message.text.chars().count(), message.text.chars().take(15).collect()))
+        .collect();
+    assert_eq!(
+        kept,
+        [(15, "On livre jeudi.".to_owned()), (6_000, "Journaléééééééé".to_owned()), (14, "Budget validé.".to_owned())]
+    );
+    assert!(batch.truncated, "un message coupé, et le lot ne le dit pas");
+    assert_eq!(read_rooms(&batch), [ROOM, SECOND_ROOM]);
+}
+
+/// Un message à la borne n'est pas coupé, et le lot n'est pas dit tronqué.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_a_sa_borne_part_entier() {
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    page(&server, ROOM, None, vec![text(OTHER, "$long", NOW - MINUTE, &"é".repeat(6_000))], None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    assert_eq!(batch.messages[0].text.chars().count(), 6_000);
+    assert!(!batch.truncated, "un message entier, et le lot est dit tronqué");
+}
+
+/// Le plafond de caractères se tient sur le lot entier, pas canal après
+/// canal : aucun message gardé n'est plus ancien qu'un message sorti, quel
+/// que soit l'ordre des canaux.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_plus_anciens_sortent_d_abord_d_un_canal_a_l_autre() {
+    let server = MatrixMockServer::new().await;
+    let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
+    let (_bench, client) = session(&server, rooms).await;
+    let sized = |tag: &str, chars: usize| format!("{tag}{}", "z".repeat(chars - tag.len()));
+    // Le premier canal dépasse seul le plafond : 64 000 caractères.
+    let mut atlas: Vec<Value> = (0..10)
+        .map(|rank| text(OTHER, &format!("$recent-{rank}"), NOW - HOUR - rank * 1000, &sized("recent", 5_900)))
+        .collect();
+    atlas.push(text(OTHER, "$deux-heures", NOW - 2 * HOUR, &sized("deux-heures", 5_000)));
+    page(&server, ROOM, None, atlas, None).await;
+    // Le second, lu ensuite, tient dans la place que le premier laisse une fois coupé.
+    let budget = vec![text(OTHER, "$vingt-heures", NOW - 20 * HOUR, &sized("vingt-heures", 1_000))];
+    page(&server, SECOND_ROOM, None, budget, None).await;
+
+    let batch = collected(&client, &only(&[ROOM, SECOND_ROOM]), &Cursors::new()).await;
+    let has = |tag: &str| batch.messages.iter().any(|message| message.text.starts_with(tag));
+    assert_eq!(batch.messages.iter().filter(|message| message.text.starts_with("recent")).count(), 10);
+    assert!(
+        !has("vingt-heures"),
+        "un message de vingt heures gardé, celui de deux heures sorti : {}",
+        has("deux-heures")
+    );
+    assert!(batch.truncated);
+    assert_eq!(read_rooms(&batch), [ROOM, SECOND_ROOM]);
+}
+
+/// Ce que le modèle lit d'un lot, en caractères : ses messages tels que la
+/// recette les porte, où iterion écrit `<`, `>` et `&` en six caractères.
+fn read_by_model(batch: &Batch) -> usize {
+    let recipe = super::super::recipe::recipe(batch, "", &[], "");
+    let messages = serde_json::to_string(&recipe["preset_vars"]["messages_json"]).unwrap();
+    messages.chars().map(|c| if matches!(c, '<' | '>' | '&') { 6 } else { 1 }).sum()
+}
+
+/// Ce qui part tient dans son plafond de 240 000 caractères, compté comme le
+/// modèle le lit : un lot de chevrons, que le plafond du texte laisse entier,
+/// perd ses messages les plus anciens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn des_chevrons_comptent_pour_ce_qu_iterion_en_ecrit() {
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    // Douze messages de 5 000 chevrons : 60 000 caractères de texte, le plafond du texte, pas plus.
+    let events: Vec<Value> = (0..12)
+        .map(|rank| text(OTHER, &format!("$chevrons-{rank}"), NOW - MINUTE - rank * 1000, &"<".repeat(5_000)))
+        .collect();
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    let read = read_by_model(&batch);
+    assert!(read <= 240_000, "{read} caractères lus par le modèle, pour {} messages", batch.messages.len());
+    // Les plus récents restent : sept messages de 30 000 caractères lus et plus.
+    assert_eq!(batch.messages.len(), 7, "{read} caractères lus par le modèle");
+    assert_eq!(batch.messages.last().map(|message| message.event_id.as_str()), Some("$chevrons-0"));
+    assert!(batch.truncated);
+}
+
+/// Les noms et l'enveloppe de chaque message comptent aussi : beaucoup de
+/// messages courts, aux noms longs, tiennent dans le plafond de ce qui part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_noms_et_l_enveloppe_comptent_dans_ce_qui_part() {
+    let server = MatrixMockServer::new().await;
+    let all = [ROOM, SECOND_ROOM, THIRD_ROOM];
+    let mut rooms = serde_json::Map::new();
+    for (index, room) in all.iter().enumerate() {
+        let tag = format!("salon{index}");
+        let state = room_state(&tag, vec![named(&tag, &"C".repeat(200)), member(&tag, OTHER, Some(&"A".repeat(200)))]);
+        rooms.insert((*room).to_owned(), state);
+    }
+    let (_bench, client) = session(&server, Value::Object(rooms)).await;
+    let tokens = [None, Some("p2"), Some("p3"), Some("p4"), None];
+    for room in all {
+        for at in 0..4 {
+            let events: Vec<Value> = (at as u64 * 50..(at as u64 + 1) * 50)
+                .map(|rank| text(OTHER, &format!("$ok-{rank}"), NOW - MINUTE - rank * 1000, "ok"))
+                .collect();
+            page(&server, room, tokens[at], events, tokens[at + 1]).await;
+        }
+    }
+
+    let batch = collected(&client, &only(&all), &Cursors::new()).await;
+    let text: usize = batch.messages.iter().map(|message| message.text.chars().count()).sum();
+    let read = read_by_model(&batch);
+    assert!(read <= 240_000, "{read} caractères lus par le modèle, pour {text} caractères de texte");
+    // Le témoin : le plafond coupe, il ne vide pas.
+    assert!(read > 230_000 && batch.messages.len() > 400, "{read} caractères, {} messages", batch.messages.len());
+    assert!(batch.truncated);
+    assert_eq!(read_rooms(&batch), all);
+}
+
+/// La racine d'un fil ne se garde que si c'est un identifiant d'événement de
+/// 255 octets au plus : elle se range avec chaque source.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_racine_de_fil_qui_n_est_pas_un_identifiant_d_evenement_n_est_pas_gardee() {
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let in_thread = |id: &str, root: &str| {
+        let relation = json!({ "rel_type": "m.thread", "event_id": root });
+        typed(OTHER, id, NOW - MINUTE, json!({ "msgtype": "m.text", "body": "Dans un fil", "m.relates_to": relation }))
+    };
+    let events = vec![
+        in_thread("$texte", &format!("pas-un-identifiant {}", "R".repeat(50_000))),
+        in_thread("$long", &format!("${}", "r".repeat(255))),
+        in_thread("$court", "pas-un-identifiant"),
+        in_thread("$borne", &format!("${}", "r".repeat(254))),
+    ];
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    let roots: Vec<(&str, Option<usize>)> = batch
+        .messages
+        .iter()
+        .map(|message| (message.event_id.as_str(), message.thread_root.as_ref().map(String::len)))
+        .collect();
+    assert_eq!(roots, [("$borne", Some(255)), ("$court", None), ("$long", None), ("$texte", None)]);
+}
+
+/// Un canal choisi que le compte a quitté n'est pas lu, et le journal en dit
+/// le nombre : les autres canaux choisis restent lus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_canal_choisi_puis_quitte_se_dit_au_journal() {
+    let server = MatrixMockServer::new().await;
+    let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
+    let (bench, client) = session(&server, rooms).await;
+    let me = user_id();
+    let left = json!({ "timeline": {
+        "events": [state("m.room.member", &me, &me, "$depart", 5, json!({ "membership": "leave" }))],
+        "limited": false,
+    } });
+    sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "leave": { SECOND_ROOM: left } } })).await;
+    for room in [ROOM, SECOND_ROOM] {
+        page(&server, room, None, vec![text(OTHER, "$message", NOW - MINUTE, "Bonjour")], None).await;
+    }
+
+    let scope = only(&[ROOM, SECOND_ROOM]);
+    let cursors = Cursors::new();
+    let (batch, journal) = with_journal(collected(&client, &scope, &cursors)).await;
+    assert_eq!((read_rooms(&batch), batch.rooms, batch.skipped), (vec![ROOM], 1, 0));
+    assert_eq!(pages_asked(&server, SECOND_ROOM).await, 0, "le canal quitté a été lu");
+    assert!(journal.contains("canaux choisis qui ne sont plus rejoints : 1 sur 2"), "{journal}");
+
+    // Le témoin : tous rejoints, le journal n'en dit rien.
+    let scope = only(&[ROOM]);
+    let (_, journal) = with_journal(collected(&client, &scope, &cursors)).await;
+    assert!(!journal.contains("plus rejoints"), "{journal}");
+}
+
+/// Une heure trop ancienne sur un seul événement n'arrête pas la remontée :
+/// l'heure est déclarée par le serveur d'origine. L'événement n'entre pas, et
+/// ceux qui le suivent sont lus, avec un repère comme à la première lecture.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_heure_trop_ancienne_sur_un_evenement_n_arrete_pas_la_remontee() {
+    let server = MatrixMockServer::new().await;
+    let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
+    let (_bench, client) = session(&server, rooms).await;
+    // Avec un repère : une réaction datée de huit jours, entre des messages d'il y a trois minutes.
+    let with_cursor = vec![
+        text(OTHER, "$m3", NOW - MINUTE, "Troisième"),
+        reaction("$horloge-fausse", NOW - 8 * DAY, "$m3"),
+        text(OTHER, "$m2", NOW - 2 * MINUTE, "Deuxième"),
+        text(OTHER, "$m1", NOW - 3 * MINUTE, "Premier"),
+        text(OTHER, "$repere", NOW - HOUR, "Dernier message lu"),
+        text(OTHER, "$avant", NOW - 2 * HOUR, "Déjà lu"),
+    ];
+    page(&server, ROOM, None, with_cursor, None).await;
+    // Sans repère : une réaction datée de vingt-cinq heures, en tête.
+    let first_read = vec![
+        reaction("$datee-d-hier", NOW - 25 * HOUR, "$b2"),
+        text(OTHER, "$b2", NOW - MINUTE, "Second du budget"),
+        text(OTHER, "$b1", NOW - 2 * MINUTE, "Premier du budget"),
+    ];
+    page(&server, SECOND_ROOM, None, first_read, None).await;
+
+    let scope = only(&[ROOM, SECOND_ROOM]);
+    let cursors = cursor_at(ROOM, "$repere", NOW - HOUR);
+    let (batch, journal) = with_journal(collected(&client, &scope, &cursors)).await;
+    assert_eq!(texts(&batch), ["Premier", "Deuxième", "Troisième", "Premier du budget", "Second du budget"]);
+    assert_eq!(batch.cursors[ROOM], Cursor { event_id: "$m3".to_owned(), ts: NOW - MINUTE });
+    assert_eq!(batch.cursors[SECOND_ROOM], Cursor { event_id: "$datee-d-hier".to_owned(), ts: NOW - 25 * HOUR });
+    assert!(!batch.truncated);
+    assert!(!journal.contains("repère introuvable"), "repère trouvé, et dit introuvable : {journal}");
+}
+
+/// Une page entière d'événements au-delà de la borne arrête la remontée : un
+/// repère perdu ne fait pas relire tout le canal. Un de moins, et elle continue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_page_entiere_au_dela_de_la_borne_arrete_la_remontee() {
+    let server = MatrixMockServer::new().await;
+    let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
+    let (_bench, client) = session(&server, rooms).await;
+    let old = |rank: u64| text(OTHER, &format!("$vieux-{rank}"), NOW - 8 * DAY - rank * 1000, "Vieux message");
+    // Cinquante événements de suite au-delà des sept jours : la page suivante n'est pas demandée.
+    page(&server, ROOM, None, vec![text(OTHER, "$recent", NOW - HOUR, "Message récent")], Some("p2")).await;
+    page(&server, ROOM, Some("p2"), (0..50).map(old).collect(), Some("p3")).await;
+    page(&server, ROOM, Some("p3"), vec![text(OTHER, "$loin", NOW - 2 * HOUR, "Trop loin")], None).await;
+    // Quarante-neuf seulement : le message qui les suit est lu.
+    let mut almost = vec![text(OTHER, "$recent", NOW - HOUR, "Récent du budget")];
+    almost.extend((0..49).map(old));
+    almost.push(text(OTHER, "$derriere", NOW - 2 * HOUR, "Derrière les vieux"));
+    // Un de plus ensuite : ils ne se suivent pas, le compte est reparti de zéro.
+    almost.push(old(49));
+    almost.push(text(OTHER, "$encore", NOW - 3 * HOUR, "Encore derrière"));
+    page(&server, SECOND_ROOM, None, almost, None).await;
+
+    let scope = only(&[ROOM, SECOND_ROOM]);
+    let mut cursors = cursor_at(ROOM, "$disparu", NOW - 3 * HOUR);
+    cursors.extend(cursor_at(SECOND_ROOM, "$disparu", NOW - 3 * HOUR));
+    let (batch, journal) = with_journal(collected(&client, &scope, &cursors)).await;
+    assert_eq!(texts(&batch), ["Message récent", "Encore derrière", "Derrière les vieux", "Récent du budget"]);
+    assert_eq!(pages_asked(&server, ROOM).await, 2, "la page d'après les cinquante est demandée");
+    assert!(!batch.truncated, "la borne d'heure n'est pas un plafond");
+    assert_eq!(journal.matches("repère introuvable").count(), 2, "{journal}");
+}
+
+/// « Sans les conversations privées » écarte les salons que le compte a
+/// marqués comme tels (`m.direct`), ceux que la liste des salons range parmi
+/// les conversations privées. Une conversation à deux sans cette marque est
+/// lue comme un canal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_conversation_a_deux_sans_marque_privee_est_lue_comme_un_canal() {
+    let server = MatrixMockServer::new().await;
+    let pair = room_state("direct", vec![member("direct", OTHER, Some("Autre Membre"))]);
+    let (_bench, client) = session(&server, json!({ DIRECT: pair })).await;
+    page(&server, DIRECT, None, vec![text(OTHER, "$message", NOW - MINUTE, "Message à deux")], None).await;
+
+    let batch = collected(&client, &DigestScope::All { include_direct: false }, &Cursors::new()).await;
+    assert_eq!(texts(&batch), ["Message à deux"]);
+    assert_eq!(names(&batch), [("Canal sans nom", "Autre Membre")]);
+}
+
+/// Un message que l'appareil ne sait pas déchiffrer n'entre pas dans le lot :
+/// il est compté, et le repère passe au-dessus de lui. Sous le repère, ou
+/// supprimé, il ne compte pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_indechiffrable_se_compte_sans_entrer_dans_le_lot() {
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let unreadable = |id: &str, ts: u64| {
+        json!({
+            "type": "m.room.encrypted", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
+            "content": {
+                "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+                "session_id": "session",
+            },
+        })
+    };
+    let mut redacted = unreadable("$supprime", NOW - 3 * MINUTE);
+    redacted["content"] = json!({});
+    redacted["unsigned"] = json!({ "redacted_because": {
+        "type": "m.room.redaction", "content": {}, "event_id": "$suppression", "sender": OTHER,
+        "origin_server_ts": NOW - 3 * MINUTE,
+    } });
+    let events = vec![
+        text(OTHER, "$m2", NOW - MINUTE, "Après"),
+        unreadable("$cle-en-retard", NOW - 2 * MINUTE),
+        redacted,
+        text(OTHER, "$m1", NOW - 4 * MINUTE, "Avant"),
+        text(OTHER, "$repere", NOW - HOUR, "Dernier message lu"),
+        unreadable("$deja-passe", NOW - 2 * HOUR),
+    ];
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &cursor_at(ROOM, "$repere", NOW - HOUR)).await;
+    assert_eq!(texts(&batch), ["Avant", "Après"]);
+    assert_eq!(batch.undecryptable, 1);
+    assert_eq!(batch.cursors, cursor_at(ROOM, "$m2", NOW - MINUTE));
+    assert!(!batch.truncated);
 }

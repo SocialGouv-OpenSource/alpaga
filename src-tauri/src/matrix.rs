@@ -346,6 +346,10 @@ pub struct MatrixService {
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
+    /// Synthèse (#1021) : la poignée de la dernière exécution lancée, hors de
+    /// la session, pour que la sortie de l'app arrête iterion sans l'attendre.
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest_handle: StdMutex<Option<crate::iterion::workflow::Handle>>,
     access_rules: StdMutex<HashMap<String, Option<bool>>>,
     /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
     /// `None` tant que les règles gardées ne sont pas chargées.
@@ -434,6 +438,8 @@ impl MatrixService {
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest_handle: StdMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
             access_asked: StdMutex::new(None),
             ignored_cache: StdMutex::new(None),
@@ -4487,10 +4493,10 @@ fn excerpt(text: &str) -> Option<String> {
     })
 }
 
-/// Corps d'une réponse sans la citation de repli des anciens clients
-/// (« > <@auteur> texte », puis une ligne vide), comme `stripReplyFallback`.
+/// Corps d'une réponse sans la citation de repli que les anciens clients
+/// recopient en tête, sur une ou plusieurs lignes, puis une ligne vide.
 fn strip_reply_fallback(body: &str) -> &str {
-    if !body.starts_with("> <") {
+    if !starts_with_reply_fallback(body) {
         return body;
     }
     let mut rest = body;
@@ -4498,6 +4504,13 @@ fn strip_reply_fallback(body: &str) -> &str {
         rest = rest.split_once('\n').map_or("", |(_, after)| after);
     }
     rest.trim_start_matches('\n')
+}
+
+/// Le corps commence par la citation de repli d'une réponse : « > <@auteur>
+/// texte », ou « > * <@auteur> texte » quand le message cité est une action
+/// (`m.emote`).
+pub(crate) fn starts_with_reply_fallback(body: &str) -> bool {
+    body.starts_with("> <") || body.starts_with("> * <")
 }
 
 #[cfg(test)]
@@ -4510,6 +4523,9 @@ mod tests {
     fn extrait_du_message_cite() {
         assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse"), "Réponse");
         assert_eq!(strip_reply_fallback("> une citation écrite à la main"), "> une citation écrite à la main");
+        // La citation de repli d'une réponse à une action (`m.emote`) porte « * » devant l'auteur cité.
+        assert_eq!(strip_reply_fallback("> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse"), "Réponse");
+        assert_eq!(strip_reply_fallback("> * une liste citée à la main"), "> * une liste citée à la main");
         assert_eq!(
             excerpt("Bonjour,\n\n  la réunion   est à 10 h."),
             Some("Bonjour, la réunion est à 10 h.".to_owned())

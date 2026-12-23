@@ -32,7 +32,8 @@ use serde_json::Value;
 use super::{
     super::{Active, Arc, MatrixService, reminders::now_ms, saved::SavedStore},
     AVAILABLE, CONFIG_KEY, DIGEST_CHANGED, DigestConfig, DigestEntry, DigestRun, DigestSchedule, DigestState,
-    ENTRIES_KEY, LAST_RUN_KEY, NO_KEY, check_model, checked, checked_key, checked_url,
+    ENTRIES_KEY, LAST_RUN_KEY, NO_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule, checked, checked_key,
+    checked_url,
     collect::collect,
     joined_by, kept,
     model::{Batch, Cursors, Progress, RUN_DIR, Summary},
@@ -51,6 +52,8 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(2);
 const KEPT_ENTRIES: usize = 50;
 /// Titres des dernières synthèses redonnés au modèle.
 const RECENT_TITLES: usize = 10;
+/// Noms de modèles rendus à la page, au plus : les premiers, dans l'ordre du service.
+const MODELS: usize = 1_000;
 /// Intervalle entre deux regards sur le rythme.
 #[cfg(not(test))]
 const TICK: Duration = Duration::from_secs(60);
@@ -71,6 +74,8 @@ const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
 const NO_KEY_FOR: &str = "Saisissez la clé de ce service.";
 const BUSY: &str = "Une synthèse est déjà en cours.";
 const DISABLED: &str = "La synthèse n'est pas activée.";
+/// Un rythme rangé que les réglages refuseraient.
+const BAD_SCHEDULE: &str = "Le rythme de la synthèse est illisible\u{a0}: enregistrez de nouveau ses réglages.";
 /// Un mot qu'iterion ne donne pas.
 const UNKNOWN: &str = "inconnu";
 
@@ -191,7 +196,8 @@ struct Plan {
     config: DigestConfig,
     /// D'où lire chaque canal ; sans repère, ses dernières 24 heures.
     cursors: Cursors,
-    /// Les titres des dernières synthèses, de la plus ancienne à la plus récente.
+    /// Les titres des dernières synthèses écrites pour ce service et ces
+    /// canaux, de la plus ancienne à la plus récente.
     recent: Vec<String>,
 }
 
@@ -243,9 +249,24 @@ impl MatrixService {
     }
 
     /// Sortie de l'app : iterion, s'il tourne, est arrêté. Il tient la clé du
-    /// service dans son environnement.
+    /// service dans son environnement. L'arrêt ne passe pas par la session,
+    /// qu'une déconnexion ou une autre commande peut tenir longtemps ; le
+    /// rythme, lui, s'arrête si elle se libère à temps.
     pub async fn digest_quit(&self) {
-        if let Some(active) = self.active.lock().await.as_mut() {
+        let launched = self.digest_handle.lock().unwrap().clone();
+        if let Some(handle) = launched {
+            // Sans effet sur une exécution finie : rien ne tourne plus sous cette poignée.
+            handle.stop();
+            let ended = tauri::async_runtime::spawn_blocking(move || handle.wait(QUIT_PATIENCE)).await;
+            if !matches!(ended, Ok(true)) {
+                tracing::warn!(
+                    "synthèse : iterion n'a pas rendu la main en {} s, son dossier de travail peut rester",
+                    QUIT_PATIENCE.as_secs()
+                );
+            }
+        }
+        let Ok(mut active) = tokio::time::timeout(QUIT_PATIENCE, self.active.lock()).await else { return };
+        if let Some(active) = active.as_mut() {
             active.digest.halt(QUIT_PATIENCE).await;
         }
     }
@@ -320,25 +341,47 @@ impl MatrixService {
 
     /// Un passage du rythme à `now` (ms) : relit les réglages et la dernière
     /// exécution, puis lance une exécution si `due` le dit pour ce rythme.
-    /// L'échéance compte depuis la dernière exécution, réussie ou non ; sans
-    /// elle, depuis `started`, le démarrage de la tâche. Sans réglages : rien.
+    /// L'échéance compte depuis le plus récent de la dernière exécution,
+    /// réussie ou non, et des derniers réglages rangés. Des réglages rangés
+    /// sans leur instant le reçoivent ici : `started`, le démarrage de la
+    /// tâche. Sans réglages : rien. Un rythme rangé que les réglages
+    /// refuseraient ne lance rien : la dernière exécution et le journal le
+    /// disent, une fois.
     async fn digest_tick(
         self: &Arc<Self>,
         started: u64,
         now: u64,
         due: impl FnOnce(&DigestSchedule, u64, u64) -> Result<bool>,
     ) -> Result<()> {
-        let (config, last_run) = {
+        // Le verrou de la base est rendu avant l'exécution, qui le reprend.
+        let (schedule, after) = {
             let store = self.saved_store().await?;
             let config: Option<DigestConfig> =
                 store.read_value(CONFIG_KEY).await.context("réglages de la synthèse illisibles")?;
+            let Some(config) = config else { return Ok(()) };
             let last_run: Option<DigestRun> =
                 store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?;
-            (config, last_run)
+            if check_schedule(&config.schedule).is_err() {
+                // Déjà dit par la dernière exécution : les passages suivants ne le redisent pas.
+                if last_run.and_then(|run| run.error).as_deref() != Some(BAD_SCHEDULE) {
+                    tracing::warn!("synthèse : rythme rangé refusé, aucune exécution ne part");
+                    write(&store, Verdict::Failed(BAD_SCHEDULE.to_owned())).await?;
+                    self.changed(&store).await?;
+                }
+                return Ok(());
+            }
+            let since: Option<u64> =
+                store.read_value(SINCE_KEY).await.context("instant des réglages de la synthèse illisible")?;
+            let since = match since {
+                Some(since) => since,
+                None => {
+                    store.write_value(SINCE_KEY, &started).await?;
+                    started
+                }
+            };
+            (config.schedule, last_run.map_or(since, |run| run.ts.max(since)))
         };
-        let Some(config) = config else { return Ok(()) };
-        let after = last_run.map_or(started, |run| run.ts);
-        if due(&config.schedule, after, now)? {
+        if due(&schedule, after, now)? {
             self.digest_run().await?;
         }
         Ok(())
@@ -376,6 +419,7 @@ impl MatrixService {
             Ticket { store_dir: active.store_dir.clone(), client: active.client.clone(), handle: Handle::new() };
         self.app.emit(DIGEST_CHANGED, kept.state(true))?;
         active.digest.current = Some(ticket.handle.clone());
+        *self.digest_handle.lock().unwrap() = Some(ticket.handle.clone());
         tracing::info!("synthèse : exécution commencée");
         Ok(ticket)
     }
@@ -387,7 +431,8 @@ impl MatrixService {
     }
 
     /// Ce qu'une exécution lit dans la base avant de partir : les réglages, le
-    /// service avec sa clé, les repères, les titres des dernières synthèses.
+    /// service avec sa clé, les repères, les titres des dernières synthèses
+    /// écrites depuis le dernier changement de service ou de canaux.
     /// Rien : la synthèse n'est pas activée. Le verrou de la base est rendu
     /// avant la suite : il ne se tient pas pendant que le modèle écrit.
     async fn digest_plan(&self) -> Result<Option<Plan>, Failure> {
@@ -409,8 +454,14 @@ impl MatrixService {
             .map_err(Failure::unread)?;
         let entries: Vec<DigestEntry> =
             store.read_value(ENTRIES_KEY).await.context("synthèses rangées illisibles").map_err(Failure::unread)?;
-        let first = entries.len().saturating_sub(RECENT_TITLES);
-        let recent = entries[first..].iter().map(|entry| entry.title.clone()).collect();
+        let since: u64 = store
+            .read_value(RECENT_SINCE_KEY)
+            .await
+            .context("instant du dernier changement de service ou de canaux illisible")
+            .map_err(Failure::unread)?;
+        let titles: Vec<String> =
+            entries.into_iter().filter(|entry| entry.ts >= since).map(|entry| entry.title).collect();
+        let recent = titles[titles.len().saturating_sub(RECENT_TITLES)..].to_vec();
         let cursors = progress.map(|progress| progress.cursors).unwrap_or_default();
         Ok(Some(Plan { service, config, cursors, recent }))
     }
@@ -419,6 +470,8 @@ impl MatrixService {
     /// base : le verdict dit quoi ranger.
     async fn digest_attempt(self: &Arc<Self>, ticket: &Ticket, plan: Plan) -> Result<Verdict, Failure> {
         let Plan { service, config, cursors, recent } = plan;
+        // Gardé pour juger la sortie : le lancement prend le sien.
+        let witness = service.clone();
         let batch =
             collect(&ticket.client, &config.scope, &cursors, now_ms()).await.map_err(Failure::caused(NO_ROOM_READ))?;
         tracing::info!(
@@ -426,9 +479,11 @@ impl MatrixService {
             skipped = batch.skipped,
             messages = batch.messages.len(),
             truncated = batch.truncated,
+            undecryptable = batch.undecryptable,
             "synthèse : lot collecté"
         );
-        if batch.rooms == 0 && batch.skipped > 0 {
+        // Aucun canal lu : tous sautés, ou plus aucun à lire dans le périmètre.
+        if batch.rooms == 0 {
             return Err(Failure::new(NO_ROOM_READ));
         }
         // Rien de neuf : iterion n'est pas lancé, les canaux lus sont à jour.
@@ -457,6 +512,10 @@ impl MatrixService {
             .map_err(Failure::caused(NOT_LAUNCHED))?;
         let output = finished(outcome)?;
         match validated(&output, &batch) {
+            Ok(Some(summary)) if echoes_key(&summary, &witness) => {
+                tracing::warn!("synthèse : sortie du service refusée, elle porte la clé du service");
+                Err(Failure::new(UNUSABLE))
+            }
             Ok(Some(summary)) => {
                 let entry = drafted(summary, &batch, now_ms()).map_err(Failure::caused(NOT_LAUNCHED))?;
                 Ok(Verdict::Written(entry, batch.cursors))
@@ -571,6 +630,13 @@ fn finished(outcome: Outcome) -> Result<Value, Failure> {
     Err(failure)
 }
 
+/// Un texte écrit par le service porte sa clé : le titre de la synthèse, ou le
+/// titre ou le résumé d'un point, tels qu'ils seraient rangés.
+fn echoes_key(summary: &Summary, service: &Service) -> bool {
+    let written = summary.items.iter().flat_map(|item| [&item.title, &item.summary]).chain([&summary.title]);
+    written.into_iter().any(|text| service.names_key(text))
+}
+
 /// La période qu'un lot couvre, à `now` (ms) : de la plus ancienne à la plus
 /// récente heure de ses messages qui en ont une, la fin bornée à maintenant.
 /// Sans message daté : maintenant.
@@ -597,11 +663,17 @@ fn drafted(summary: Summary, batch: &Batch, now: u64) -> Result<DigestEntry> {
     })
 }
 
-/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent.
+/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent :
+/// les `MODELS` premiers, et le journal dit la coupe sans aucun nom.
 async fn models_of(service: &Service) -> Result<Vec<String>> {
     let client = workflow::models_client(workflow::MODELS_LIMIT)?;
     let listed = workflow::models(&client, service).await?;
-    Ok(listed.into_iter().filter(|model| check_model(model).is_ok()).collect())
+    let mut models: Vec<String> = listed.into_iter().filter(|model| check_model(model).is_ok()).collect();
+    if models.len() > MODELS {
+        tracing::warn!("synthèse : liste des modèles coupée, {} noms de modèles rendus, {MODELS} gardés", models.len());
+        models.truncate(MODELS);
+    }
+    Ok(models)
 }
 
 /// Le rythme demande une exécution à `now` (ms), à l'heure locale du poste.

@@ -16,6 +16,8 @@ mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
 mod iterion;
+#[cfg(test)]
+mod journal_tests;
 #[cfg(desktop)]
 mod logs;
 mod matrix;

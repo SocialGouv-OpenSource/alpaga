@@ -8,7 +8,7 @@ const HOUR_MS: u64 = 3_600_000;
 const DAY_MS: i64 = 86_400_000;
 
 /// Une exécution est due : une échéance du rythme est passée depuis `after`.
-/// `after` : la dernière exécution, ou le démarrage de la tâche s'il n'y en a jamais eu.
+/// `after` : le plus récent de la dernière exécution et des derniers réglages rangés.
 /// `offset_minutes` : heure locale moins heure UTC, en minutes. Pure.
 ///
 /// Une heure que `is_clock` refuse n'est jamais due. Le décalage donné vaut pour

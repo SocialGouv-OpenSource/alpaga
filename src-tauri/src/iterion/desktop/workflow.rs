@@ -41,9 +41,17 @@ pub(crate) const MODELS_LIMIT: Duration = Duration::from_secs(10);
 /// Octets lus, au plus, de la réponse du service à la demande de la liste des modèles.
 const MODELS_BYTES: usize = 1 << 20;
 
+/// Caractères d'une clé, au moins, pour qu'un texte qui la contient la porte
+/// ([`Service::names_key`]).
+const KEY_CHARS: usize = 16;
+
+/// Le refus d'un nom de modèle qui porte la clé du service.
+pub(crate) const MODEL_HOLDS_KEY: &str = "Modèle refusé\u{a0}: il contient la clé du service.";
+
 /// Le service de modèles : son adresse et sa clé, ensemble. Ni l'une ni
 /// l'autre ne se relit hors de ce fichier, et rien ne l'affiche : ni `Debug`,
 /// ni journal.
+#[derive(Clone)]
 pub(crate) struct Service {
     base_url: String,
     key: String,
@@ -77,6 +85,13 @@ impl Service {
             bail!("Adresse du service refusée\u{a0}: elle doit commencer par https://.");
         }
         Ok(api_root(&self.base_url))
+    }
+
+    /// `text` porte la clé du service : il la contient, et elle fait au moins
+    /// `KEY_CHARS` caractères. Une clé plus courte est une valeur de
+    /// remplissage (« x ») que bien des noms contiennent sans rien en dire.
+    pub(crate) fn names_key(&self, text: &str) -> bool {
+        self.key.chars().count() >= KEY_CHARS && text.contains(&self.key)
     }
 }
 
@@ -435,7 +450,8 @@ struct Model {
 
 /// Les modèles que le service annonce : `GET <racine>/v1/models`, la clé en
 /// `Authorization: Bearer`, lue jusqu'à 1 Mio. Rend les `id` de `data`, dans
-/// l'ordre, tels que le service les écrit. Une erreur est une phrase fixe,
+/// l'ordre, tels que le service les écrit, sauf ceux qui portent la clé
+/// ([`Service::names_key`]). Une erreur est une phrase fixe,
 /// avec le code HTTP s'il y en a un : ni l'adresse, ni la clé, ni la réponse.
 pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Result<Vec<String>> {
     let url = format!("{}/v1/models", service.root()?);
@@ -462,20 +478,25 @@ pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Resul
     // La cause n'est pas jointe : une erreur de lecture cite le texte lu.
     let listed: Listed =
         serde_json::from_slice(&body).map_err(|_| anyhow!("Le service a rendu une liste des modèles illisible."))?;
-    Ok(listed.data.into_iter().map(|model| model.id).collect())
+    Ok(listed.data.into_iter().map(|model| model.id).filter(|id| !service.names_key(id)).collect())
 }
 
 /// Ce qu'iterion reçoit : ses arguments et tout son environnement, soit ce
 /// qui passe de `inherited` plus ce que le moteur pose. Pure. Le modèle est
 /// donné au nœud du lancement (`--model <nœud>=openai_compatible/<modèle>`) :
 /// un « = » dans son identifiant n'est alors pas lu comme un sélecteur.
-/// Refuse une adresse que [`Service::root`] refuse.
+/// Refuse une adresse que [`Service::root`] refuse, et un modèle dont le nom
+/// porte la clé : sous Linux, les arguments d'un processus se lisent depuis
+/// les autres comptes du poste.
 fn invocation(
     launch: &Launch,
     dir: &Workdir,
     inherited: impl Iterator<Item = (OsString, OsString)>,
 ) -> Result<Invocation> {
     let root = launch.service.root()?;
+    if launch.service.names_key(&launch.model) {
+        bail!(MODEL_HOLDS_KEY);
+    }
     let mut args: Vec<OsString> = vec![
         "run".into(),
         dir.bot().into(),
@@ -503,6 +524,8 @@ fn invocation(
         ("TMP", dir.tmp().into()),
         // Sans elle, iterion va lire la liste des modèles d'un site public.
         ("ITERION_MODEL_SPECS", "off".into()),
+        // Sans elle, iterion lance le serveur MCP que nomme un `.mcp.json` posé à côté du workflow.
+        ("ITERION_MCP_AUTOLOAD", "false".into()),
     ];
     if launch.service.allow_local {
         set.push(("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", "1".into()));

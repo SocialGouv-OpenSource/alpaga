@@ -1133,6 +1133,29 @@ async fn les_restes_d_un_lancement_interrompu_s_effacent_a_l_ouverture_de_la_ses
     assert!(listed(&runs).is_empty(), "restes d'un lancement après l'ouverture : {:?}", listed(&runs));
 }
 
+/// Un faux iterion qui ne finit pas, et son témoin, sorti de son groupe de
+/// processus (`setsid`) pour survivre à son arrêt. À la mort d'iterion, le
+/// témoin écrit dans `seen` si le dossier de travail du lancement existe
+/// encore : « present » ou « absent ». Il tient la sortie d'iterion jusque-là :
+/// le lancement ne rend pas la main avant, ni qui attend son arrêt.
+#[cfg(target_os = "linux")]
+fn witnessed(pid: &Path, seen: &Path) -> String {
+    // Le témoin guette sans lancer de programme : il voit la mort d'iterion à l'instant.
+    let witness = r#"while kill -0 "$1" 2>/dev/null; do :; done
+if [ -d "$2" ]; then echo present; else echo absent; fi > "$3.ecrit"
+mv "$3.ecrit" "$3""#;
+    format!(
+        "store=\nwhile [ $# -gt 0 ]; do [ \"$1\" = --store-dir ] && store=$2; shift; done\n\
+         setsid sh -c '{witness}' temoin \"$$\" \"$store\" {seen} &\n\
+         echo $$ > {pid}.ecrit && mv {pid}.ecrit {pid}\nexec sleep 120\n",
+        seen = quoted(seen),
+        pid = quoted(pid)
+    )
+}
+
+/// L'ordre se lit par un témoin : quand iterion meurt, son dossier de travail,
+/// qui est dans la base du compte, existe encore.
+#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_deconnexion_arrete_iterion_avant_d_effacer_la_base() {
     let server = MatrixMockServer::new().await;
@@ -1140,14 +1163,16 @@ async fn la_deconnexion_arrete_iterion_avant_d_effacer_la_base() {
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
     let dir = Dir::new();
-    let pid = dir.0.join("pid");
-    install(&bench, &dir, &sleeping(&pid));
+    let (pid, seen) = (dir.0.join("pid"), dir.0.join("dossier-a-la-mort-d-iterion"));
+    install(&bench, &dir, &witnessed(&pid, &seen));
 
     let hanging = start(&bench);
     until("iterion lancé", || running(&pid)).await;
     bench.service.clone().logout().await.unwrap();
     let announced_after = announced(&bench).len();
     until("iterion arrêté par la déconnexion", || !running(&pid)).await;
+    until("le témoin a vu iterion mourir", || seen.exists()).await;
+    assert_eq!(fs::read_to_string(&seen).unwrap().trim(), "present", "la base effacée avant l'arrêt d'iterion");
     assert!(bench.stores().is_empty(), "bases restées après la déconnexion : {:?}", bench.stores());
 
     // L'exécution rend la main sans rien ranger ni annoncer : sa session est fermée.
@@ -1189,6 +1214,29 @@ async fn desactiver_arrete_iterion_et_efface_tout() {
     assert_eq!(refusal("exécution désactivée en route", stopped), "La synthèse a été arrêtée.");
     assert_eq!(raw(&bench, LAST_RUN_KEY).await, None, "exécution notée après la désactivation");
     assert_eq!(bench.emitted("digest").last(), Some(&serde_json::to_value(&disabled).unwrap()));
+}
+
+/// La désactivation arrête iterion avant d'effacer les dossiers des
+/// lancements : quand iterion meurt, son dossier de travail existe encore.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desactiver_arrete_iterion_avant_d_effacer_les_restes() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let (pid, seen) = (dir.0.join("pid"), dir.0.join("dossier-a-la-mort-d-iterion"));
+    install(&bench, &dir, &witnessed(&pid, &seen));
+    let runs = runs_dir(&bench).await;
+
+    let hanging = start(&bench);
+    until("iterion lancé", || running(&pid)).await;
+    bench.service.clone().digest_disable().await.unwrap();
+    until("le témoin a vu iterion mourir", || seen.exists()).await;
+    assert_eq!(fs::read_to_string(&seen).unwrap().trim(), "present", "le ménage est passé avant l'arrêt d'iterion");
+    assert!(listed(&runs).is_empty(), "dossiers restés après la désactivation : {:?}", listed(&runs));
+    ended(hanging).await.unwrap_err();
 }
 
 /// Un reste qui ne s'efface pas : la désactivation le dit, une fois tout le reste effacé.
@@ -1313,15 +1361,23 @@ async fn un_passage_du_rythme_lance_l_execution_due_et_elle_seule() {
     service.digest_tick(1_000, 2_000, |_, _, _| panic!("rythme consulté sans réglages")).await.unwrap();
     assert!(announced(&bench).is_empty());
 
-    // Jamais exécutée : l'échéance compte depuis le démarrage de la tâche. Pas due : rien ne part.
+    // Jamais exécutée : l'échéance compte depuis les réglages rangés. Pas due : rien ne part.
+    let before = now_ms();
     configure(&bench, every(2)).await;
+    let configured = since(&bench).await.expect("l'instant des réglages est rangé avec eux");
+    assert!(configured >= before, "réglages rangés à {configured}, avant {before}");
     let mut asked = Vec::new();
-    let not_due = |schedule: &DigestSchedule, after: u64, now: u64| {
+    let mut not_due = |schedule: &DigestSchedule, after: u64, now: u64| {
         asked.push((schedule.clone(), after, now));
         Ok(false)
     };
-    service.digest_tick(1_000, 2_000, not_due).await.unwrap();
-    assert_eq!(asked, [(DigestSchedule::Every { hours: 2 }, 1_000, 2_000)]);
+    service.digest_tick(1_000, 2_000, &mut not_due).await.unwrap();
+    // Des réglages rangés sans leur instant : il vaut le démarrage de la tâche, et se range.
+    service.saved_store().await.unwrap().remove_value(SINCE_KEY).await.unwrap();
+    service.digest_tick(1_000, 2_000, &mut not_due).await.unwrap();
+    let every_two = DigestSchedule::Every { hours: 2 };
+    assert_eq!(asked, [(every_two.clone(), configured, 2_000), (every_two, 1_000, 2_000)]);
+    assert_eq!(since(&bench).await, Some(1_000));
     assert!(!launched.exists(), "une exécution lancée hors de son échéance");
     assert_eq!(raw(&bench, LAST_RUN_KEY).await, None);
 
@@ -1372,4 +1428,627 @@ fn la_periode_d_une_synthese_va_du_premier_au_dernier_message_date() {
     assert_eq!((entry.rooms, entry.messages, entry.truncated), (2, 4, true));
     assert_eq!((entry.title.as_str(), entry.items), ("Titre", stored(1).items));
     assert_eq!(entry.id.len(), 32, "un identifiant tiré au hasard : {}", entry.id);
+}
+
+// ------------------------------------------------------------ ce qui part
+
+/// La garantie, par le chemin public : un corpus hostile, puis « Lancer
+/// maintenant ». De tout ce que la recette donne à iterion, le seul
+/// identifiant Matrix est celui qu'un membre a tapé lui-même dans son message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_corpus_hostile_ne_fait_partir_aucun_identifiant_matrix() {
+    const ALIASED: &str = "!budget:localhost";
+    const HOLDING: &str = "!conseil:localhost";
+    const DIRECT: &str = "!direct:localhost";
+    /// L'identifiant qu'un membre tape lui-même : le témoin, qui part avec son texte.
+    const TYPED: &str = "@collegue:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let a_room = |tag: &str, name: &str, display: &str| {
+        let named = json!({ "membership": "join", "displayname": display });
+        joined(
+            vec![
+                state(
+                    "m.room.create",
+                    "",
+                    OTHER,
+                    &format!("$creation-{tag}"),
+                    1,
+                    json!({ "creator": OTHER, "room_version": "10" }),
+                ),
+                state("m.room.member", &me, &me, &format!("$arrivee-{tag}"), 2, json!({ "membership": "join" })),
+                state("m.room.name", "", OTHER, &format!("$nom-{tag}"), 3, json!({ "name": name })),
+                state("m.room.member", OTHER, OTHER, &format!("$membre-{tag}"), 4, named),
+            ],
+            vec![],
+        )
+    };
+    let rooms = json!({
+        ROOM: a_room("atlas", "Projet Atlas", "Autre Membre"),
+        ALIASED: a_room("budget", "#reconnaissable:localhost", STRANGER),
+        HOLDING: a_room("conseil", "Suivi (!reconnaissable:localhost)", "Camille (@reconnaissable:localhost)"),
+        DIRECT: a_room("direct", "@reconnaissable:localhost", "@reconnais\u{200b}sable:localhost"),
+    });
+    let direct = json!({ "events": [{ "type": "m.direct", "content": { OTHER: [DIRECT] } }] });
+    sync(&bench, &server, json!({ "next_batch": "s1", "account_data": direct, "rooms": { "join": rooms } })).await;
+
+    let quoted = |mark: &str, body: &str| format!("> {mark}<{STRANGER}> Texte cité\n> suite de {STRANGER}\n\n{body}");
+    let mut replies = text("$reponse", 3, &quoted("", "Réponse à un message"));
+    replies["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$question-reconnaissable" } });
+    let mut applauds = text("$reponse-action", 4, &quoted("* ", "Réponse à une action"));
+    applauds["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$action-reconnaissable" } });
+    let mut edited = text("$retouche", 5, "* Réponse retouchée");
+    edited["content"]["m.new_content"] = json!({ "msgtype": "m.text", "body": quoted("* ", "Réponse retouchée") });
+    edited["content"]["m.relates_to"] = json!({ "rel_type": "m.replace", "event_id": "$a-retoucher" });
+    let mut threaded = text("$dans-le-fil", 7, "Suite du fil");
+    threaded["content"]["m.relates_to"] = json!({ "rel_type": "m.thread", "event_id": "$racine-reconnaissable" });
+    let mut verifying =
+        text_from(STRANGER, "$verification", 8, &format!("{STRANGER} is requesting to verify your key"));
+    verifying["content"]["msgtype"] = json!("m.key.verification.request");
+    let atlas = vec![
+        text("$tape", 1, &format!("Voyez avec {TYPED} pour la suite.")),
+        text_from(STRANGER, "$sans-fiche", 2, "Message d'un compte sans fiche"),
+        replies,
+        applauds,
+        edited,
+        text("$a-retoucher", 6, "Message à retoucher"),
+        threaded,
+        verifying,
+    ];
+    let elsewhere = |room: &str, body: &str| {
+        let mut event = text(&format!("$message-{body}"), 1, body);
+        event["room_id"] = json!(room);
+        vec![event]
+    };
+    for (room, events) in [
+        (ROOM, atlas),
+        (ALIASED, elsewhere(ALIASED, "budget")),
+        (HOLDING, elsewhere(HOLDING, "conseil")),
+        (DIRECT, elsewhere(DIRECT, "direct")),
+    ] {
+        let messages = format!("/_matrix/client/v3/rooms/{room}/messages");
+        Mock::given(method("GET")).and(path(messages)).respond_with(page(events)).mount(server.server()).await;
+    }
+    configure(&bench, DigestConfig { scope: DigestScope::All { include_direct: true }, ..config() }).await;
+    let dir = Dir::new();
+    let received = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &nothing_output()));
+
+    run(&bench).await.unwrap();
+    let recipe = fs::read_to_string(&received).expect("iterion a été lancé, et a reçu une recette");
+    let sent: Value = serde_json::from_str(&recipe).unwrap();
+    let messages = sent["preset_vars"]["messages_json"].as_array().expect("des messages").clone();
+    let field = |name: &str| -> Vec<String> {
+        messages.iter().map(|message| message[name].as_str().unwrap_or_default().to_owned()).collect()
+    };
+    // Ce qui doit partir est parti : chaque texte sans sa citation de repli, et le témoin avec son identifiant.
+    let mut texts = field("text");
+    texts.sort();
+    assert_eq!(
+        texts,
+        [
+            "Message d'un compte sans fiche",
+            "Réponse retouchée",
+            "Réponse à un message",
+            "Réponse à une action",
+            "Suite du fil",
+            "Voyez avec @collegue:localhost pour la suite.",
+            "budget",
+            "conseil",
+            "direct",
+        ]
+    );
+    // Les noms : jamais un identifiant, ni rien qui en porte un.
+    let channels: HashSet<String> = field("channel").into_iter().collect();
+    let authors: HashSet<String> = field("author").into_iter().collect();
+    let set = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<HashSet<String>>();
+    assert_eq!(channels, set(&["Projet Atlas", "Canal sans nom", "Conversation"]));
+    assert_eq!(authors, set(&["Autre Membre", "Membre"]));
+    // Toute la recette : le serveur des identifiants n'y est nommé qu'une fois, par le témoin.
+    assert_eq!(recipe.matches("localhost").count(), 1, "un identifiant Matrix dans la recette : {recipe}");
+    assert_eq!(recipe.matches(TYPED).count(), 1, "le témoin est parti avec son texte : {recipe}");
+    for (sigil, typed) in [('@', 1), ('!', 0), ('#', 0), ('$', 0)] {
+        assert_eq!(recipe.matches(sigil).count(), typed, "«\u{a0}{sigil}\u{a0}» dans la recette : {recipe}");
+    }
+    assert!(!recipe.contains("reconnaissable"), "un identifiant cité dans la recette : {recipe}");
+}
+
+/// La liste des modèles rendue à la page est coupée à ses mille premiers
+/// noms, dans l'ordre du service, et le journal dit la coupe sans aucun nom.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_liste_des_modeles_est_coupee_a_mille_noms() {
+    let service = MockServer::start().await;
+    let listed = |count: usize| json!({ "data": (0..count).map(|n| json!({ "id": format!("modele-{n}") })).collect::<Vec<_>>() });
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(listed(1_500)))
+        .mount(&service)
+        .await;
+    let local = Service::local(service.uri(), KEY.to_owned());
+
+    let (models, journal) = with_journal(models_of(&local)).await;
+    let models = models.unwrap();
+    assert_eq!(models.len(), 1_000);
+    assert_eq!((models[0].as_str(), models[999].as_str()), ("modele-0", "modele-999"));
+    assert!(journal.contains("1500 noms de modèles rendus, 1000 gardés"), "{journal}");
+    assert!(!journal.contains("modele-"), "le journal cite le service : {journal}");
+
+    // Mille noms tout juste : aucun ne sort, et le journal ne dit rien.
+    let service = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(listed(1_000)))
+        .mount(&service)
+        .await;
+    let (models, journal) = with_journal(models_of(&Service::local(service.uri(), KEY.to_owned()))).await;
+    assert_eq!(models.unwrap().len(), 1_000);
+    assert!(!journal.contains("liste des modèles coupée"), "{journal}");
+}
+
+// ------------------------------------------------------------ la clé dans un texte
+
+fn with_model(model: &str) -> DigestConfig {
+    DigestConfig { service: DigestService { model: model.to_owned(), ..config().service }, ..config() }
+}
+
+/// Un nom de modèle qui porte la clé du service est refusé par les réglages,
+/// que la clé soit donnée ou déjà rangée, et rien n'en est rangé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_modele_qui_porte_la_cle_est_refuse_par_les_reglages() {
+    const REFUSED: &str = "Modèle refusé\u{a0}: il contient la clé du service.";
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    // La clé donnée avec les réglages.
+    let given = bench.service.clone().digest_configure(with_model(&format!("modele-{KEY}")), Some(KEY.to_owned()));
+    assert_eq!(refusal("modèle qui porte la clé donnée", given.await), REFUSED);
+    assert_eq!(raw(&bench, CONFIG_KEY).await, None, "réglages rangés malgré le refus");
+    let state = read_state(&bench).await;
+    assert!(!state.enabled && !state.has_key, "clé rangée malgré le refus");
+
+    // La clé déjà rangée.
+    configure(&bench, config()).await;
+    let kept = bench.service.clone().digest_configure(with_model(KEY), None);
+    assert_eq!(refusal("modèle qui porte la clé rangée", kept.await), REFUSED);
+    let state = read_state(&bench).await;
+    assert_eq!(state.config.map(|config| config.service.model).as_deref(), Some("modele-essai"));
+}
+
+/// Une clé de moins de seize caractères ne fait refuser aucun modèle : « x »
+/// est dans bien des noms. À seize, elle compte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_courte_ne_fait_refuser_aucun_modele() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    let configured = |model: String, key: String| bench.service.clone().digest_configure(with_model(&model), Some(key));
+    configured("mixtral-8x7b-instruct".to_owned(), "x".to_owned()).await.expect("une clé d'un caractère");
+    let fifteen = "k".repeat(15);
+    configured(format!("modele-{fifteen}"), fifteen).await.expect("une clé de quinze caractères");
+    let sixteen = "k".repeat(16);
+    let refused = refusal("modèle qui porte une clé de seize caractères", configured(sixteen.clone(), sixteen).await);
+    assert!(refused.contains("il contient la clé du service"), "{refused}");
+}
+
+/// Un service qui recopie la clé dans sa synthèse : la sortie est refusée, et
+/// rien n'en est rangé, annoncé ni journalisé. La clé coupée par un caractère
+/// invisible, que le moteur retire, compte aussi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_synthese_qui_redit_la_cle_est_refusee() {
+    const UNUSABLE: &str = "Le service a rendu une réponse inutilisable.";
+    let cut = format!("{}\u{200b}{}", &KEY[..10], &KEY[10..]);
+    for (what, field, said) in [
+        ("dans le titre de la synthèse", "/title", format!("Clé {KEY}")),
+        ("dans le titre d'un point", "/points/0/title", KEY.to_owned()),
+        ("dans un résumé, coupée par un caractère invisible", "/points/0/summary", format!("Voir {cut}.")),
+    ] {
+        let server = MatrixMockServer::new().await;
+        let bench = session(&server).await;
+        history(&server, two_messages()).await;
+        configure(&bench, config()).await;
+        let dir = Dir::new();
+        let mut output = summary_output();
+        *output.pointer_mut(field).expect("un champ de la sortie") = json!(said);
+        install(&bench, &dir, &finishing(recipe::NODE, &output));
+
+        let (done, journal) = with_journal(run(&bench)).await;
+        let done = done.unwrap();
+        assert_eq!(done.last_run.as_ref().and_then(|run| run.error.as_deref()), Some(UNUSABLE), "{what}");
+        assert!(done.entries.is_empty() && raw(&bench, ENTRIES_KEY).await.is_none(), "{what} : synthèse rangée");
+        assert!(read_up_to(&bench).await.is_empty(), "{what} : repère avancé");
+        let (state, events) = (serde_json::to_string(&done).unwrap(), sent(&bench));
+        let places = [("état rendu", state.as_str()), ("annonce", events.as_str()), ("journal", journal.as_str())];
+        assert_eq!(leaks(&places, &[KEY, &KEY[10..]]), Vec::<String>::new(), "{what}");
+
+        // Un aperçu de la même sortie est refusé par la même phrase.
+        let preview = bench.service.clone().digest_preview(config(), None).await;
+        assert_eq!(refusal("aperçu qui redit la clé", preview), UNUSABLE, "{what}");
+    }
+}
+
+// ------------------------------------------------------------ le périmètre
+
+/// Les titres que l'exécution suivante redonne au modèle. Elle relit le canal
+/// de zéro, et le faux iterion rend `output`.
+async fn titles_given(bench: &Bench, dir: &Dir, output: &Value) -> Value {
+    put(bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true }).await;
+    let received = dir.0.join(format!("recette-{}.json", crate::storage::random_hex(4).unwrap()));
+    install(bench, dir, &keeping_recipe(&received, recipe::NODE, output));
+    run(bench).await.unwrap();
+    let recipe: Value = serde_json::from_slice(&fs::read(&received).expect("iterion a été lancé")).unwrap();
+    recipe["preset_vars"]["recent_json"].clone()
+}
+
+/// Les titres des synthèses déjà écrites ne repartent ni vers un autre
+/// service, ni après un changement des canaux choisis : ils ont été tirés
+/// d'autres canaux, ou écrits par un autre service. Une synthèse écrite
+/// ensuite repart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_titre_ecrit_avant_un_changement_de_service_ou_de_canaux_ne_repart_pas() {
+    let elsewhere =
+        || DigestConfig { service: DigestService { base_url: ELSEWHERE.to_owned(), ..config().service }, ..config() };
+    let all = || DigestConfig { scope: DigestScope::All { include_direct: false }, ..config() };
+    for (what, changed) in [("autre service", elsewhere()), ("autres canaux", all())] {
+        let server = MatrixMockServer::new().await;
+        let bench = session(&server).await;
+        history(&server, two_messages()).await;
+        configure(&bench, config()).await;
+        let dir = Dir::new();
+        assert_eq!(titles_given(&bench, &dir, &summary_output()).await, json!([]), "{what} : première exécution");
+        // Le témoin : sans changement, puis avec une autre consigne, le titre repart.
+        assert_eq!(titles_given(&bench, &dir, &nothing_output()).await, json!(["Mise en production"]), "{what}");
+        configure(&bench, DigestConfig { brief: "Une autre consigne.".to_owned(), ..config() }).await;
+        assert_eq!(titles_given(&bench, &dir, &nothing_output()).await, json!(["Mise en production"]), "{what}");
+
+        configure(&bench, changed).await;
+        let mut later = summary_output();
+        later["title"] = json!("Recette finie");
+        assert_eq!(titles_given(&bench, &dir, &later).await, json!([]), "{what} : un titre d'avant est reparti");
+        assert_eq!(titles_given(&bench, &dir, &nothing_output()).await, json!(["Recette finie"]), "{what} : ensuite");
+    }
+}
+
+/// Sans aucun canal à lire, l'exécution le dit au lieu de « rien à signaler » :
+/// le canal choisi a été quitté, ou le compte n'a plus aucun salon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sans_aucun_canal_a_lire_l_execution_le_dit() {
+    // Un canal choisi, puis quitté.
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let me = user_id();
+    let left = json!({ "timeline": {
+        "events": [state("m.room.member", &me, &me, "$depart", 5, json!({ "membership": "leave" }))],
+        "limited": false,
+    } });
+    sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "leave": { ROOM: left } } })).await;
+    let dir = Dir::new();
+    let launched = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
+    let done = run(&bench).await.expect("un échec de l'exécution n'est pas une erreur de la commande");
+    let last = done.last_run.expect("exécution notée");
+    assert_eq!((last.error.as_deref(), last.found), (Some("Aucun canal n'a pu être lu."), false));
+    assert_eq!(history_asked(&server).await, 0, "le canal quitté a été lu");
+    assert!(!launched.exists(), "iterion lancé sans canal");
+
+    // Tous les canaux, pour un compte sans aucun salon.
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    configure(&bench, DigestConfig { scope: DigestScope::All { include_direct: false }, ..config() }).await;
+    install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
+    let done = run(&bench).await.expect("un échec de l'exécution n'est pas une erreur de la commande");
+    let last = done.last_run.expect("exécution notée");
+    assert_eq!((last.error.as_deref(), last.found), (Some("Aucun canal n'a pu être lu."), false));
+    assert!(!launched.exists(), "iterion lancé sans canal");
+}
+
+// ------------------------------------------------------------ ce qui ne se perd pas en silence
+
+/// Un message que l'appareil ne sait pas déchiffrer n'entre pas dans le lot,
+/// et le repère du canal passe au-dessus de lui : le journal en dit le nombre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_messages_indechiffrables_se_comptent_au_journal() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    let unreadable = json!({
+        "type": "m.room.encrypted", "sender": OTHER, "event_id": "$cle-en-retard", "room_id": ROOM,
+        "origin_server_ts": now_ms() - 90_000,
+        "content": {
+            "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+            "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+            "session_id": "session",
+        },
+    });
+    history(&server, vec![text("$m2", 1, "Après"), unreadable, text("$m1", 2, "Avant")]).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    install(&bench, &dir, &finishing(recipe::NODE, &nothing_output()));
+
+    let (done, journal) = with_journal(run(&bench)).await;
+    done.unwrap();
+    assert!(journal.contains("messages=2") && journal.contains("undecryptable=1"), "{journal}");
+    assert_eq!(read_up_to(&bench).await, up_to("$m2"), "le repère passe au-dessus du message illisible");
+    assert!(!journal.contains("$cle-en-retard"), "le journal cite un message : {journal}");
+}
+
+const SINCE_KEY: &[u8] = b"alpaga.digest.since";
+const MINUTE_MS: u64 = 60_000;
+const HOUR_MS: u64 = 60 * MINUTE_MS;
+const DAY_MS: u64 = 24 * HOUR_MS;
+
+/// L'instant des derniers réglages, tel qu'il est rangé.
+async fn since(bench: &Bench) -> Option<u64> {
+    bench.service.saved_store().await.unwrap().read_value(SINCE_KEY).await.expect("instant des réglages lisible")
+}
+
+/// Un rythme quotidien jamais exécuté part au premier passage après l'heure
+/// choisie, même si l'app ne s'ouvre chaque jour qu'après elle : l'échéance
+/// compte depuis les réglages rangés, pas depuis l'ouverture de l'app.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_rythme_quotidien_jamais_execute_part_quand_l_app_s_ouvre_apres_l_heure() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    let dir = Dir::new();
+    let launched = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
+    configure(&bench, DigestConfig { schedule: DigestSchedule::Daily { at: "08:00".to_owned() }, ..config() }).await;
+    // Le poste est à UTC+1. Les réglages datent du jour 0, à 10 h, heure locale.
+    let day = now_ms() / DAY_MS * DAY_MS;
+    let local =
+        |days: u64, hours: u64, minutes: u64| day + days * DAY_MS + hours * HOUR_MS + minutes * MINUTE_MS - HOUR_MS;
+    put(&bench, SINCE_KEY, &local(0, 10, 0)).await;
+
+    // L'app s'ouvre à 10 h le jour 0, puis à 9 h les jours suivants, et reste ouverte jusqu'à 18 h.
+    let mut first = None;
+    'days: for (days, opened) in [(0, 10), (1, 9), (2, 9), (3, 9), (4, 9)] {
+        let started = local(days, opened, 0);
+        let mut now = started + MINUTE_MS;
+        while now <= local(days, 18, 0) {
+            let due = |schedule: &DigestSchedule, after: u64, now: u64| Ok(schedule::due(schedule, after, now, 60));
+            bench.service.digest_tick(started, now, due).await.unwrap();
+            if launched.exists() {
+                first = Some((days, (now - local(days, 0, 0)) / MINUTE_MS));
+                break 'days;
+            }
+            now += 10 * MINUTE_MS;
+        }
+    }
+    assert_eq!(first, Some((1, 9 * 60 + 1)), "le premier lancement : le jour, et la minute de l'heure locale");
+}
+
+/// De nouveaux réglages font repartir l'échéance de maintenant, même après
+/// une exécution : elle ne compte plus depuis cette exécution.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn de_nouveaux_reglages_font_repartir_l_echeance_de_maintenant() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: false }).await;
+    let before = now_ms();
+    configure(&bench, every(2)).await;
+    let mut asked = None;
+    let not_due = |_: &DigestSchedule, after: u64, _: u64| {
+        asked = Some(after);
+        Ok(false)
+    };
+    bench.service.digest_tick(1_000, 2_000, not_due).await.unwrap();
+    let after = asked.expect("rythme consulté");
+    assert!(after >= before, "l'échéance compte depuis {after}, avant les réglages rangés à {before}");
+    assert_eq!(since(&bench).await, Some(after));
+}
+
+/// Un rythme rangé que les réglages refuseraient : aucune exécution ne part,
+/// et la dernière exécution le dit, une fois, comme le journal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_rythme_range_invalide_se_dit_et_ne_lance_rien() {
+    const SAID: &str = "Le rythme de la synthèse est illisible\u{a0}: enregistrez de nouveau ses réglages.";
+    for (what, schedule) in [
+        ("toutes les zéro heure", DigestSchedule::Every { hours: 0 }),
+        ("une heure hors du cadran", DigestSchedule::Daily { at: "25:99".to_owned() }),
+    ] {
+        let server = MatrixMockServer::new().await;
+        let bench = session(&server).await;
+        history(&server, two_messages()).await;
+        configure(&bench, config()).await;
+        put(&bench, CONFIG_KEY, &DigestConfig { schedule, ..config() }).await;
+        let dir = Dir::new();
+        let launched = dir.0.join("recette-recue.json");
+        install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
+        let announced_before = bench.emitted("digest").len();
+
+        let now = now_ms();
+        let passes = async {
+            let mut noted = Vec::new();
+            for minutes in 1..=3 {
+                let due = |schedule: &DigestSchedule, after: u64, now: u64| Ok(schedule::due(schedule, after, now, 0));
+                bench.service.digest_tick(now, now + minutes * MINUTE_MS, due).await.expect("un passage sans erreur");
+                noted.push(read_state(&bench).await.last_run);
+            }
+            noted
+        };
+        let (noted, journal) = with_journal(passes).await;
+        assert!(!launched.exists(), "{what} : une exécution est partie");
+        let first = noted[0].clone().expect("le refus est noté dès le premier passage");
+        assert_eq!((first.error.as_deref(), first.found), (Some(SAID), false), "{what}");
+        assert_eq!(noted, [Some(first.clone()), Some(first.clone()), Some(first)], "{what} : noté une seule fois");
+        assert_eq!(journal.matches("rythme rangé refusé").count(), 1, "{what} : {journal}");
+        let announced = bench.emitted("digest");
+        assert_eq!(announced.len(), announced_before + 1, "{what} : le refus est annoncé une fois");
+        assert_eq!(announced.last().map(|state| &state["lastRun"]["error"]), Some(&json!(SAID)), "{what}");
+    }
+}
+
+// ------------------------------------------------------------ la sortie de l'app
+
+/// Le serveur met vingt secondes à répondre à la déconnexion, qui tient la
+/// session : la sortie de l'app n'attend pas, ni pour la synthèse ni ensuite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quitter_pendant_une_deconnexion_lente_ne_retient_pas_la_sortie() {
+    use matrix_sdk::test_utils::wiremock::matchers::path_regex;
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"/logout$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})).set_delay(Duration::from_secs(20)))
+        .mount(server.server())
+        .await;
+    let logout = tokio::spawn(bench.service.clone().logout());
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let asked = server.server().received_requests().await.unwrap_or_default();
+        if asked.iter().any(|request| request.url.path().ends_with("/logout")) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "la déconnexion n'a jamais été demandée au serveur");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // Ce que fait la sortie de l'app, dans le même ordre (`RunEvent::Exit`).
+    let started = Instant::now();
+    let exited = tokio::time::timeout(Duration::from_secs(8), async {
+        bench.service.digest_quit().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), bench.service.advance_read_markers()).await;
+    })
+    .await;
+    let took = started.elapsed();
+    ended(logout).await.unwrap();
+    assert!(exited.is_ok(), "la sortie de l'app attend encore après {took:?}");
+}
+
+/// Une autre commande tient la session plus longtemps que la patience de la
+/// sortie : iterion est arrêté quand même, sans attendre la session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quitter_arrete_iterion_meme_quand_la_session_est_tenue() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let pid = dir.0.join("pid");
+    install(&bench, &dir, &sleeping(&pid));
+    let runs = runs_dir(&bench).await;
+    let hanging = start(&bench);
+    until("iterion lancé", || running(&pid)).await;
+    let service = bench.service.clone();
+    let (held, holding) = tokio::sync::oneshot::channel();
+    let holder = tokio::spawn(async move {
+        let _session = service.active.lock().await;
+        held.send(()).expect("l'essai attend la prise de la session");
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    });
+    holding.await.unwrap();
+
+    let started = Instant::now();
+    bench.service.digest_quit().await;
+    let took = started.elapsed();
+    // Sans attendre : la sortie de l'app suit aussitôt, et personne d'autre n'arrêterait iterion.
+    let (alive, left) = (running(&pid), listed(&runs));
+    ended(holder).await;
+    ended(hanging).await.unwrap_err();
+    assert!(!alive, "la sortie a rendu la main en {took:?} sans arrêter iterion");
+    assert!(left.is_empty(), "dossier de travail resté après l'arrêt : {left:?}");
+    assert!(took < Duration::from_secs(6), "la sortie a attendu la session : {took:?}");
+}
+
+/// La place de la session ne tient plus l'exécution, comme après un arrêt
+/// dont la patience n'a pas suffi : la sortie de l'app arrête iterion par sa
+/// poignée, et ne rend la main qu'une fois iterion arrêté et son dossier de
+/// travail effacé, dans sa patience.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quitter_attend_l_arret_d_iterion_que_la_session_ne_suit_plus() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let pid = dir.0.join("pid");
+    install(&bench, &dir, &sleeping(&pid));
+    let runs = runs_dir(&bench).await;
+    let hanging = start(&bench);
+    until("iterion lancé", || running(&pid)).await;
+    let emptied = bench.service.active.lock().await.as_mut().expect("une session").digest.current.take();
+    assert!(emptied.is_some(), "l'exécution tenait la place");
+
+    let started = Instant::now();
+    bench.service.digest_quit().await;
+    let took = started.elapsed();
+    // Sans attendre : la sortie de l'app suit aussitôt. Le dossier se lit
+    // d'abord : `running` lance `ps`, le temps qu'iterion finisse de mourir.
+    let left = listed(&runs);
+    let alive = running(&pid);
+    ended(hanging).await.unwrap_err();
+    assert!(left.is_empty(), "la sortie a rendu la main en {took:?}, dossier de travail encore là : {left:?}");
+    assert!(!alive, "la sortie a rendu la main en {took:?} sans attendre l'arrêt d'iterion");
+    assert!(took < QUIT_PATIENCE + Duration::from_secs(1), "la sortie a dépassé sa patience : {took:?}");
+}
+
+// ------------------------------------------------------------ l'aperçu et l'heure du poste
+
+/// Un aperçu passe ses réglages par les contrôles des réglages avant de rien
+/// lire : refusés, il ne demande aucun canal et ne lance rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_apercu_aux_reglages_refuses_ne_lit_rien_et_ne_lance_rien() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    let dir = Dir::new();
+    let launched = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
+    let preview = |config: DigestConfig| bench.service.clone().digest_preview(config, Some(KEY.to_owned()));
+    let with_service = |service: DigestService| DigestConfig { service, ..config() };
+
+    let http = DigestService { base_url: "http://modeles.exemple.invalid/v1".to_owned(), ..config().service };
+    let refused = refusal("aperçu d'une adresse en http", preview(with_service(http)).await);
+    assert_eq!(refused, "Adresse du service refusée\u{a0}: elle doit commencer par https://.");
+    let elsewhere = DigestScope::Selected { rooms: vec!["!absent:localhost".to_owned()] };
+    let refused =
+        refusal("aperçu d'un canal non rejoint", preview(DigestConfig { scope: elsewhere, ..config() }).await);
+    assert!(refused.contains("ce compte ne l'a pas rejoint"), "{refused}");
+    let effort = DigestService { effort: Some("--fausse-option".to_owned()), ..config().service };
+    let refused = refusal("aperçu à l'effort refusé", preview(with_service(effort)).await);
+    assert!(refused.contains("les valeurs possibles sont low, medium, high, xhigh et max"), "{refused}");
+    assert_eq!(history_asked(&server).await, 0, "un aperçu refusé a lu le canal");
+    assert!(!launched.exists(), "un aperçu refusé a lancé iterion");
+    assert!(announced(&bench).is_empty(), "un aperçu refusé a pris la place");
+
+    // Le témoin : les réglages du banc passent, lisent le canal et lancent iterion.
+    preview(config()).await.expect("l'aperçu des réglages du banc");
+    assert!(history_asked(&server).await > 0 && launched.exists(), "l'aperçu des réglages du banc lit et lance");
+}
+
+/// L'échéance du rythme se lit à l'heure locale du poste. L'essai se relance
+/// sous un fuseau en avance de cinq heures et demie : sous celui de la CI,
+/// l'heure UTC, un décalage oublié ou de signe inversé ne se verrait pas.
+#[test]
+fn l_echeance_du_rythme_se_lit_a_l_heure_locale_du_poste() {
+    const RELAUNCHED: &str = "ALPAGA_ESSAI_ECHEANCE_LOCALE";
+    const SAID: &str = "echeances-dues=";
+    // Le 15 janvier 2026 à minuit UTC.
+    const DAY: u64 = 1_768_435_200_000;
+    let daily = DigestSchedule::Daily { at: "08:00".to_owned() };
+    // Une heure du 15 janvier à Calcutta (UTC+5 h 30), en millisecondes UTC.
+    let at = |hours: u64, minutes: u64| DAY + (hours * 60 + minutes) * 60_000 - 330 * 60_000;
+    if std::env::var_os(RELAUNCHED).is_some() {
+        // L'essai relancé : il lit et le dit, la comparaison se fait dans le processus qui l'a lancé.
+        let after = due_locally(&daily, at(7, 59), at(8, 1)).expect("l'heure locale se lit");
+        let before = due_locally(&daily, at(7, 58), at(7, 59)).expect("l'heure locale se lit");
+        println!("{SAID}{after},{before}");
+        return;
+    }
+    let name = format!("{}::l_echeance_du_rythme_se_lit_a_l_heure_locale_du_poste", module_path!());
+    let (_, name) = name.split_once("::").expect("le chemin du module commence par la crate");
+    #[cfg(target_os = "linux")]
+    let binary = PathBuf::from("/proc/self/exe");
+    #[cfg(not(target_os = "linux"))]
+    let binary = std::env::current_exe().expect("le chemin de l'exécutable d'essai");
+    let output = std::process::Command::new(binary)
+        .args([name, "--exact", "--nocapture"])
+        .env("TZ", "Asia/Kolkata")
+        .env(RELAUNCHED, "1")
+        .output()
+        .expect("l'exécutable d'essai se relance");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let said = stdout.split_once(SAID).map(|(_, said)| said.lines().next().unwrap_or_default().to_owned());
+    // Due une minute après 8 h, heure de Calcutta ; pas une minute avant.
+    assert_eq!(said.as_deref(), Some("true,false"), "sous Asia/Kolkata : {stdout}");
 }

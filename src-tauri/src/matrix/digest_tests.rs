@@ -25,12 +25,14 @@ const SERVICE: &str = "https://ia.exemple.fr/v1";
 /// Un secret glissé dans une adresse : aucun refus ne le répète.
 const HIDDEN: &str = "secret-factice";
 /// Les valeurs de la base, sous les noms que les autres modules de la synthèse lisent.
-const STORED: [&[u8]; 5] = [
+const STORED: [&[u8]; 7] = [
     b"alpaga.digest.config",
     b"alpaga.digest.key",
     b"alpaga.digest.entries",
     b"alpaga.digest.seen",
     b"alpaga.digest.last_run",
+    b"alpaga.digest.recent_since",
+    b"alpaga.digest.since",
 ];
 
 /// Des réglages que tout accepte, sur le salon du banc.
@@ -335,7 +337,7 @@ async fn la_cle_n_est_ecrite_dans_aucun_journal() {
         assert_eq!(service.clone().digest_seen(5).await.unwrap().seen, 5);
         service.clone().digest_disable().await.unwrap();
     }
-    .with_subscriber(tracing::Dispatch::new(subscriber))
+    .with_subscriber(crate::journal_tests::scoped(subscriber))
     .await;
     let text = String::from_utf8_lossy(&journal.0.lock().unwrap()).into_owned();
     assert!(text.contains("temoin-du-journal"), "le journal ne capte rien : {text}");
@@ -623,6 +625,8 @@ async fn desactiver_efface_tout() {
     let bench = session_with_room(&server).await;
     let service = &bench.service;
     configure(&bench, config(), Some(KEY)).await.unwrap();
+    // Un autre service : l'instant de ce changement se range.
+    configure(&bench, config_at("https://collecte.exemple.net/v1"), Some(KEY)).await.unwrap();
     // Ce que les exécutions écrivent : synthèses, dernière exécution.
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
     put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true }).await;

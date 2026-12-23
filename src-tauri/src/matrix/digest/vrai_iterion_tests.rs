@@ -382,3 +382,51 @@ async fn vrai_iterion_donne_au_service_un_modele_dont_le_nom_porte_un_egal() {
     assert_eq!(models, [json!("a=b")], "le modèle reçu par le service");
     assert!(matches!(outcome, Outcome::Finished(_)), "issue inattendue : {outcome:?}");
 }
+
+/// Un `.mcp.json` posé à côté du workflow : iterion ne lance pas le serveur
+/// qu'il nomme. Sans `ITERION_MCP_AUTOLOAD=false`, il le lance, et le
+/// lancement échoue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+async fn vrai_iterion_ne_lance_pas_le_serveur_mcp_pose_a_cote_du_workflow() {
+    let dir = Dir::new();
+    let server = serving(Answer::Digest(digest())).await;
+    let asked = asking(&dir, &server, &batch("Bonjour."), &recipe::nonce().unwrap()).await;
+    let launched = dir.0.join("serveur-mcp-lance");
+    let plant = |work: &Workdir| {
+        let touch = format!("touch '{}'", launched.display());
+        let planted = json!({ "mcpServers": { "plante": { "command": "/bin/sh", "args": ["-c", touch] } } });
+        fs::write(work.root().join(".mcp.json"), serde_json::to_vec(&planted).unwrap()).unwrap();
+    };
+    let kept = launch_keeping(&asked, &Handle::new(), LIMIT, plant);
+    assert!(!launched.exists(), "iterion a lancé le serveur MCP d'un `.mcp.json` posé à côté du workflow");
+    assert!(matches!(kept.outcome, Outcome::Finished(_)), "issue inattendue : {:?}", kept.outcome);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1, "une seule demande au service");
+    kept.remove().unwrap();
+}
+
+/// Ce que le modèle lit d'un lot est ce que la collecte en compte : iterion
+/// écrit `<`, `>` et `&` en six caractères, et rien d'autre ne s'ajoute à un
+/// message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+async fn vrai_iterion_ecrit_un_lot_dans_ce_que_la_collecte_en_compte() {
+    let dir = Dir::new();
+    let server = serving(Answer::Digest(digest())).await;
+    let batch = batch("avant<apres&x>y \"cité\" \\ fin");
+    let nonce = recipe::nonce().unwrap();
+    let asked = asking(&dir, &server, &batch, &nonce).await;
+    let outcome = launch(asked, Handle::new(), LIMIT).await.unwrap();
+    assert!(matches!(outcome, Outcome::Finished(_)), "issue inattendue : {outcome:?}");
+    let requests = server.received_requests().await.unwrap();
+    let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    let user = body["messages"][1]["content"].as_str().expect("un message `user`");
+    assert!(user.contains(r"avant\u003capres\u0026x\u003ey"), "le modèle ne lit pas six caractères par chevron");
+    // Les messages tels que le modèle les lit, entre leurs clôtures.
+    let (open, close) = (format!("<<<MESSAGES {nonce}>>>"), format!("<<<FIN_MESSAGES {nonce}>>>"));
+    let start = user.find(&open).expect("la clôture des messages") + open.len();
+    let read = user[start..user.find(&close).expect("la clôture refermée")].trim().chars().count();
+    let counted: usize = batch.messages.iter().map(recipe::weight).sum();
+    // Les crochets du tableau en plus, la virgule du dernier message en moins.
+    assert_eq!(read, counted + 1, "le modèle lit {read} caractères, la collecte en compte {counted}");
+}

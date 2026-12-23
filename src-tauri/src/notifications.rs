@@ -1402,7 +1402,11 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
 /// devient vide : la bannière n'en montre alors rien.
 fn clean(body: &str) -> String {
     let body = match body.split_once("\n\n") {
-        Some((quote, reply)) if quote.starts_with("> <") && quote.lines().all(|line| line.starts_with('>')) => reply,
+        Some((quote, reply))
+            if crate::matrix::starts_with_reply_fallback(quote) && quote.lines().all(|line| line.starts_with('>')) =>
+        {
+            reply
+        }
         _ => body,
     };
     let text = without_direction_controls(body).split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2084,6 +2088,7 @@ mod tests {
     #[test]
     fn reply_quote_is_dropped() {
         assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), "Oui, à 14 h");
+        assert_eq!(clean("> * <@julie:agent.tchap.gouv.fr> applaudit\n\nMoi aussi"), "Moi aussi");
         assert_eq!(clean("> une vraie citation\n\nma réponse"), "> une vraie citation ma réponse");
         assert_eq!(clean("  plusieurs\n lignes  "), "plusieurs lignes");
         assert_eq!(clean(&"a".repeat(300)).chars().count(), 200);

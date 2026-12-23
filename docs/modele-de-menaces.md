@@ -71,7 +71,7 @@ Deux cas sortent de ce modèle :
 - **Limite : la synthèse (#1018, #1020, #1021).** La CSP ne couvre pas ce que le moteur envoie lui-même. Du code injecté dans la page peut :
   - ranger, par `digest_configure`, sa propre adresse de service avec sa propre clé : la synthèse y envoie ensuite les messages des canaux choisis, à chaque exécution, longtemps après le message piégé ;
   - demander un aperçu, par `digest_preview`, avec ses propres réglages et sa propre clé : si iterion est installé, les messages des dernières 24 heures des canaux qu’il nomme partent aussitôt vers son adresse, sans rien changer aux réglages rangés, que la synthèse soit activée ou non ;
-  - faire demander par le moteur, par `digest_models`, la page `/v1/models` d’une adresse `https` de son choix, et en lire le code HTTP ou des identifiants de 200 caractères au plus. Une adresse du réseau du poste n’est pas refusée.
+  - faire demander par le moteur, par `digest_models`, la page `/v1/models` d’une adresse `https` de son choix, et en lire le code HTTP ou mille identifiants au plus, de 200 caractères au plus. Une adresse du réseau du poste n’est pas refusée.
 
   Seule la défense du rendu des messages (A1) l’empêche. Ce que le moteur garantit :
   - la clé saisie par l’agent ne part jamais vers une autre adresse que la sienne, et ne revient jamais à la page ;
@@ -84,11 +84,11 @@ Deux cas sortent de ce modèle :
 - **Défense.**
   - Le prompt donne les messages, la consigne et les titres comme des données, entre des marqueurs qui portent un nombre tiré par le moteur à chaque exécution : un message ne peut pas le connaître pour refermer un marqueur.
   - Le workflow ne donne aucun outil au modèle : il ne peut qu’écrire sa réponse.
-  - Le moteur revalide cette réponse. Un point ne peut citer que des messages du lot, et ses sources sont refaites d’après ces messages, pas d’après le modèle. Une adresse web que le lot ne contient pas est retirée. Les caractères invisibles et les contrôles du sens d’écriture sont retirés. Les longueurs sont bornées.
+  - Le moteur revalide cette réponse. Un point ne peut citer que des messages du lot, et ses sources sont refaites d’après ces messages, pas d’après le modèle. Une adresse web ou un lien de messagerie (`mailto:`) que le lot ne contient pas est retiré. Les caractères invisibles et les contrôles du sens d’écriture sont retirés. Les longueurs sont bornées, comme le nombre de sources d’un point.
   - Aucun texte d’erreur du service ni d’iterion n’est rendu à la page, annoncé ni journalisé : seulement des phrases fixes du moteur.
 - **Limites.**
   - Le moteur ne juge pas le sens. Un point faux ou alarmant passe, s’il cite un vrai message du lot.
-  - Une adresse écrite sans `http://`, `https://` ni `www.`, ou une adresse e-mail, n’est pas retirée.
+  - Une adresse écrite sans `http://`, `https://`, `www.` ni `mailto:` n’est pas retirée : un nom de domaine seul, une adresse e-mail seule.
   - iterion ajoute son propre texte autour du prompt, et aucun moyen de l’ôter n’a été trouvé (relevé sur la version épinglée pendant #1021).
   - Aucun essai ne mesure la tenue de ce prompt devant un vrai modèle : les essais parlent à un faux service, qui rend une réponse écrite d’avance.
 - **À relire.** `src-tauri/src/matrix/digest/digest.bot`, `src-tauri/src/matrix/digest/recipe.rs`, `validated` dans `src-tauri/src/matrix/digest/output.rs` et ses essais (`output_tests.rs`). Le détail est dans « Synthèse, exécution » de [securite.md](securite.md).
@@ -153,6 +153,7 @@ Deux cas sortent de ce modèle :
 - **Limites.**
   - Le temps d’un lancement, les messages du lot sont lisibles par tout programme lancé par l’agent.
   - Si l’app plante, ou si iterion ne rend pas la main à l’arrêt (5 secondes de patience, 2 à la sortie de l’app), le dossier peut rester jusqu’à l’ouverture de session suivante, « Désactiver et effacer » ou la déconnexion.
+  - Si l’app plante ou est tuée pendant un lancement, rien n’arrête iterion : il peut survivre jusqu’à son propre délai (`--timeout 150s`), la clé du service dans son environnement, et encore écrire dans son dossier de travail.
   - Sous Windows, aucun droit n’est posé sur ce dossier, et l’arrêt ne touche qu’iterion, pas ses descendants.
   - Que le vrai iterion n’écrive la clé dans aucun fichier n’est gardé que par un essai lancé à la main (`vrai_iterion_n_ecrit_la_cle_dans_aucun_fichier`).
 - **À relire.** `Workdir`, `sweep`, `execute` et `blocking` dans `src-tauri/src/iterion/desktop/workflow.rs` ; `Slot::halt`, `digest_opened` et `digest_halted` dans `src-tauri/src/matrix/digest/run.rs` ; `teardown` dans `src-tauri/src/matrix.rs`.

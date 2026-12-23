@@ -102,8 +102,12 @@ pub(super) struct Batch {
     pub(super) rooms: u32,
     /// Canaux sautés : lecture en échec, ou plus longue que son délai.
     pub(super) skipped: u32,
-    /// Des messages sont restés hors du lot, faute de place.
+    /// Des messages, ou la fin d'un message trop long, sont restés hors du
+    /// lot, faute de place.
     pub(super) truncated: bool,
+    /// Messages des canaux lus que l'appareil ne sait pas déchiffrer : ils ne
+    /// sont pas dans le lot, et les nouveaux repères passent au-dessus d'eux.
+    pub(super) undecryptable: u32,
 }
 
 /// La synthèse, une fois la sortie du modèle revalidée : chaque point a au

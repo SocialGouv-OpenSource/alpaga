@@ -6,16 +6,20 @@
 //! qui est un identifiant d'événement : `/messages` suit l'ordre du serveur,
 //! pas celui des heures, et une heure est déclarée par le serveur d'origine.
 //! L'heure ne sert que de borne approximative, à la première lecture d'un
-//! canal (24 h) et comme garde-fou (7 jours).
+//! canal (24 h) et comme garde-fou (7 jours) : un événement plus ancien
+//! n'entre pas dans le lot, et seule une page entière de tels événements
+//! arrête la remontée.
 //!
-//! Tous les canaux du périmètre sont lus, chacun dans ses plafonds. Quand le
-//! texte du lot dépasse son plafond, ses messages les plus anciens sortent :
-//! « ancien » se lit dans l'heure déclarée, qui n'est ici qu'un ordre de
-//! priorité approximatif.
+//! Tous les canaux du périmètre sont lus, chacun dans ses plafonds, et un
+//! message plus long que sa borne est coupé. Puis le lot entier tient dans
+//! deux plafonds, celui de son texte et celui de ce qui part : au-delà, ses
+//! messages les plus anciens sortent. « Ancien » se lit dans l'heure déclarée,
+//! qui n'est ici qu'un ordre de priorité approximatif.
 //!
 //! Les noms envoyés au modèle ne viennent jamais d'un identifiant Matrix :
 //! `MatrixService::person`, `person_name`, `room_label` et le nom calculé du
-//! SDK s'y rabattent tous, et ne servent donc pas ici.
+//! SDK s'y rabattent tous, et ne servent donc pas ici. Un nom donné qui porte
+//! un identifiant ne part pas non plus ([`sendable_name`]).
 
 use std::{collections::HashMap, time::Duration};
 
@@ -25,7 +29,7 @@ use matrix_sdk::{
     Client, Room, RoomState,
     deserialized_responses::TimelineEvent,
     room::MessagesOptions,
-    ruma::{MilliSecondsSinceUnixEpoch, OwnedUserId, RoomId, UserId},
+    ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedUserId, RoomId, UserId},
 };
 use serde_json::Value;
 
@@ -33,6 +37,7 @@ use super::{
     super::{strip_reply_fallback, threads::root_content},
     DigestScope,
     model::{Batch, Cursor, Cursors, Kind, Message},
+    recipe,
 };
 use crate::notifications::readable;
 
@@ -43,8 +48,17 @@ const PAGE: u32 = 50;
 const ROOM_PAGES: usize = 20;
 /// Messages gardés par canal, au plus : les plus récents.
 const ROOM_MESSAGES: usize = 200;
+/// Caractères gardés du texte d'un message, au plus : au-delà, il est coupé.
+const MESSAGE_CHARS: usize = 6_000;
 /// Caractères de texte gardés dans tout le lot, au plus.
 const TOTAL_CHARS: usize = 60_000;
+/// Caractères du lot tel que la recette le porte, au plus : chaque message
+/// avec ses noms, son heure et sa marque ([`recipe::weight`]).
+const SENT_CHARS: usize = 240_000;
+/// Caractères gardés d'un nom d'auteur ou de canal, au plus.
+const NAME_CHARS: usize = 200;
+/// Octets d'un identifiant d'événement, au plus.
+const EVENT_ID_BYTES: usize = 255;
 /// Canaux lus en même temps.
 const READS: usize = 8;
 /// Délai de lecture d'un canal : au-delà, il est sauté. Il borne aussi les
@@ -70,8 +84,8 @@ pub(super) async fn collect(client: &Client, scope: &DigestScope, cursors: &Curs
 
 /// [`collect`], avec le délai de lecture d'un canal en argument. Les canaux
 /// sont lus à plusieurs à la fois et rangés dans l'ordre de leur identifiant ;
-/// le plafond de caractères est tenu après chacun, et les messages gardés
-/// prennent leur nom dans le lot à la fin.
+/// les plafonds du lot sont tenus une fois tous les canaux lus, et les
+/// messages gardés prennent leur nom dans le lot à la fin.
 async fn collect_within(
     client: &Client,
     scope: &DigestScope,
@@ -98,9 +112,12 @@ async fn collect_within(
             batch.cursors.insert(room.room_id().to_string(), cursor);
         }
         batch.messages.extend(read.messages);
-        let trimmed = fit(&mut batch.messages, TOTAL_CHARS);
-        batch.truncated |= read.truncated || trimmed;
+        batch.truncated |= read.truncated;
+        batch.undecryptable += read.undecryptable;
     }
+    // Sur le lot entier : le plus ancien sort d'abord, quel que soit son canal.
+    batch.truncated |= fit(&mut batch.messages, TOTAL_CHARS);
+    batch.truncated |= fit_sent(&mut batch.messages, SENT_CHARS);
     for (index, message) in batch.messages.iter_mut().enumerate() {
         message.id = format!("m{}", index + 1);
     }
@@ -109,7 +126,8 @@ async fn collect_within(
 
 /// Les salons à lire, dans l'ordre de leur identifiant : ceux choisis et
 /// encore rejoints, ou tous les salons rejoints hors espaces, les
-/// conversations privées seulement si `include_direct`.
+/// conversations privées seulement si `include_direct`. Le journal dit
+/// combien de canaux choisis ne sont plus rejoints.
 fn rooms_in_scope(client: &Client, scope: &DigestScope) -> Vec<Room> {
     let candidates: Vec<Room> = match scope {
         DigestScope::Selected { rooms } => {
@@ -125,6 +143,16 @@ fn rooms_in_scope(client: &Client, scope: &DigestScope) -> Vec<Room> {
     let mut rooms: Vec<Room> = candidates.into_iter().filter(|room| room.state() == RoomState::Joined).collect();
     rooms.sort_by(|a, b| a.room_id().cmp(b.room_id()));
     rooms.dedup_by(|a, b| a.room_id() == b.room_id());
+    // Les réglages ne rangent que des canaux rejoints, chacun une fois : il en manque, ils ont été quittés.
+    if let DigestScope::Selected { rooms: chosen } = scope
+        && rooms.len() < chosen.len()
+    {
+        tracing::warn!(
+            "synthèse : canaux choisis qui ne sont plus rejoints : {} sur {}",
+            chosen.len() - rooms.len(),
+            chosen.len()
+        );
+    }
     rooms
 }
 
@@ -135,8 +163,11 @@ struct RoomRead {
     messages: Vec<Message>,
     /// Le dernier événement du canal ; rien si le serveur n'en rend aucun.
     cursor: Option<Cursor>,
-    /// Arrêtée par un plafond avant d'atteindre son repère.
+    /// Arrêtée par un plafond avant d'atteindre son repère, ou un de ses
+    /// messages est coupé.
     truncated: bool,
+    /// Messages que l'appareil ne sait pas déchiffrer, restés sous le nouveau repère.
+    undecryptable: u32,
 }
 
 /// Lit un canal dans son délai. Rien s'il échoue ou tarde : il est sauté, et
@@ -158,10 +189,13 @@ async fn read_or_skip(room: &Room, cursor: Option<&Cursor>, now: u64, patience: 
 }
 
 /// Remonte un canal page par page jusqu'à son repère, au début du salon, à
-/// la borne d'heure ou à un plafond (messages gardés, pages lues). Une page
-/// vide suivie d'un jeton ne l'arrête pas. Une modification ne remplace le
-/// texte d'un message que si elle vient de son auteur : celle d'un autre
-/// compte est écartée, comme celle dont le message n'est pas dans le lot.
+/// une page entière d'événements au-delà de la borne d'heure, ou à un plafond
+/// (messages gardés, pages lues). Une page vide suivie d'un jeton ne l'arrête
+/// pas, un événement isolé au-delà de la borne non plus : il n'entre pas dans
+/// le lot. Un message indéchiffrable est compté. Une modification ne remplace
+/// le texte d'un message que si elle vient de son auteur : celle d'un autre
+/// compte est écartée, comme celle dont le message n'est pas dans le lot. Un
+/// texte plus long que sa borne est coupé, entre deux caractères.
 async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<RoomRead> {
     let room_id = room.room_id().to_string();
     let room_name = channel_name(room);
@@ -176,6 +210,9 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
     let mut newest = None;
     let mut cursor_met = false;
     let mut truncated = false;
+    let mut undecryptable = 0;
+    // Événements de suite au-delà de la borne d'heure.
+    let mut stale = 0;
     let mut from: Option<String> = None;
     let mut pages = 0;
     'pages: loop {
@@ -197,7 +234,18 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
             }
             if bound_reached(event_id.map(|id| id.as_str()), ts, cursor, now) {
                 cursor_met = cursor.is_some_and(|cursor| event_id.is_some_and(|id| id == cursor.event_id.as_str()));
-                break 'pages;
+                // Le repère arrête la remontée. Une heure trop ancienne, seulement
+                // quand toute une page de suite la porte : elle est déclarée par le
+                // serveur d'origine, et l'ordre des pages n'est pas celui des heures.
+                stale += 1;
+                if cursor_met || stale == PAGE {
+                    break 'pages;
+                }
+                continue;
+            }
+            stale = 0;
+            if event.kind.is_utd() {
+                undecryptable += 1;
             }
             let (Some(event_id), Some(sender)) = (event_id, event.sender()) else { continue };
             match sorted(event) {
@@ -255,9 +303,14 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
         if let Some((_, text)) = by_author {
             message.text.clone_from(text);
         }
+        // Coupé après sa modification : à lui seul, un message ne vide pas le lot.
+        if let Some((end, _)) = message.text.char_indices().nth(MESSAGE_CHARS) {
+            message.text.truncate(end);
+            truncated = true;
+        }
     }
     messages.reverse();
-    Ok(RoomRead { messages, cursor: newest, truncated })
+    Ok(RoomRead { messages, cursor: newest, truncated, undecryptable })
 }
 
 /// L'heure que le serveur d'origine déclare, lue dans l'événement : rien pour
@@ -268,7 +321,7 @@ fn declared_ts(event: &TimelineEvent) -> Option<u64> {
     Some(u64::from(ts.0)).filter(|ts| *ts != 0)
 }
 
-/// La remontée s'arrête à cet événement : c'est celui du repère, ou son heure
+/// Cet événement n'entre pas dans le lot : c'est celui du repère, ou son heure
 /// passe sous la borne (7 jours ; 24 h sans repère). Une heure nulle ou
 /// absente ne borne rien.
 fn bound_reached(event_id: Option<&str>, ts: Option<u64>, cursor: Option<&Cursor>, now: u64) -> bool {
@@ -287,7 +340,23 @@ fn bound_reached(event_id: Option<&str>, ts: Option<u64>, cursor: Option<&Cursor
 /// déclarée, un ordre de priorité approximatif ; un message sans heure passe
 /// pour le plus ancien, et à heure égale le premier du lot sort d'abord.
 fn fit(messages: &mut Vec<Message>, max: usize) -> bool {
-    let sizes: Vec<usize> = messages.iter().map(|message| message.text.chars().count()).collect();
+    drop_oldest(messages, max, |message| message.text.chars().count())
+}
+
+/// Retire du lot ses messages les plus anciens, comme [`fit`], tant que ce
+/// que la recette en porte dépasse `max` caractères : chaque message y pèse
+/// son texte, ses noms, son heure et sa marque ([`recipe::weight`]), et son
+/// nom dans le lot, pas encore posé, compté pour le plus long.
+fn fit_sent(messages: &mut Vec<Message>, max: usize) -> bool {
+    // Les noms (`m1`, `m2`…) se posent après la coupe : aucun n'est plus long que celui du dernier.
+    let name = format!("m{}", messages.len()).len();
+    drop_oldest(messages, max, |message| recipe::weight(message) + name)
+}
+
+/// Retire du lot ses messages les plus anciens tant que la somme de leurs
+/// tailles (`size`) dépasse `max`, et dit s'il en a retiré.
+fn drop_oldest(messages: &mut Vec<Message>, max: usize, size: impl Fn(&Message) -> usize) -> bool {
+    let sizes: Vec<usize> = messages.iter().map(size).collect();
     let mut total: usize = sizes.iter().sum();
     if total <= max {
         return false;
@@ -346,29 +415,53 @@ fn sorted(event: &TimelineEvent) -> Sorted {
             _ => Sorted::Dropped,
         };
     }
-    let thread_root =
-        (relation["rel_type"] == "m.thread").then(|| relation["event_id"].as_str().map(str::to_owned)).flatten();
+    // La racine se range avec chaque source : un identifiant d'événement, ou rien.
+    let thread_root = (relation["rel_type"] == "m.thread")
+        .then(|| relation["event_id"].as_str().filter(|id| id.len() <= EVENT_ID_BYTES && EventId::parse(id).is_ok()))
+        .flatten()
+        .map(str::to_owned);
     Sorted::Message { kind, text: strip_reply_fallback(&body).to_owned(), thread_root }
 }
 
 /// Le nom d'auteur envoyé au modèle : le nom affiché de sa fiche de membre
-/// dans la base locale s'il est lisible. Sans fiche, ou avec une fiche sans
-/// nom affiché lisible : « Membre », jamais un nom tiré de l'identifiant.
+/// dans la base locale, s'il peut partir ([`sendable_name`]). Sans fiche, ou
+/// avec une fiche sans un tel nom : « Membre », jamais un nom tiré de
+/// l'identifiant.
 async fn author_name(room: &Room, user: &UserId) -> Result<String> {
     let member = room.get_member_no_sync(user).await.context("fiche de membre illisible dans la base locale")?;
-    let name = member.as_ref().and_then(|member| member.display_name()).filter(|name| readable(name));
-    Ok(name.unwrap_or(NO_AUTHOR).to_owned())
+    let name = member.as_ref().and_then(|member| member.display_name()).and_then(sendable_name);
+    Ok(name.unwrap_or_else(|| NO_AUTHOR.to_owned()))
 }
 
-/// Le nom de canal envoyé au modèle : le nom donné au salon s'il est lisible,
-/// sinon « Conversation » pour une conversation privée et « Canal sans nom »
-/// pour le reste. Jamais le nom que le SDK calcule d'après les membres.
+/// Le nom de canal envoyé au modèle : le nom donné au salon, s'il peut partir
+/// ([`sendable_name`]), sinon « Conversation » pour une conversation privée et
+/// « Canal sans nom » pour le reste. Jamais le nom que le SDK calcule d'après
+/// les membres.
 fn channel_name(room: &Room) -> String {
-    match room.name().filter(|name| readable(name)) {
+    match room.name().as_deref().and_then(sendable_name) {
         Some(name) => name,
         None if room.direct_targets().is_empty() => NO_CHANNEL_NAME.to_owned(),
         None => NO_DIRECT_NAME.to_owned(),
     }
+}
+
+/// Un nom tel qu'il part vers le modèle et se range dans une source : ses
+/// `NAME_CHARS` premiers caractères. Rien s'il n'est pas lisible, ou s'il
+/// porte un identifiant Matrix. Le seul passage d'un nom vers le lot.
+fn sendable_name(name: &str) -> Option<String> {
+    (readable(name) && !holds_identifier(name)).then(|| name.chars().take(NAME_CHARS).collect())
+}
+
+/// Le texte porte un identifiant Matrix avec son serveur, seul ou parmi
+/// d'autres mots : un compte (`@nom:serveur`), une adresse de salon
+/// (`#nom:serveur`), un salon (`!nom:serveur`) ou un événement
+/// (`$nom:serveur`). Seul un blanc finit le mot qui suit le signe : un
+/// caractère invisible ne coupe pas un identifiant.
+fn holds_identifier(text: &str) -> bool {
+    text.split(['@', '#', '!', '$']).skip(1).any(|after| {
+        let word = after.split(char::is_whitespace).next().unwrap_or_default();
+        word.split_once(':').is_some_and(|(name, server)| !name.is_empty() && !server.is_empty())
+    })
 }
 
 /// Sur le banc d'essai, avec `/messages` simulé : périmètre, genres,

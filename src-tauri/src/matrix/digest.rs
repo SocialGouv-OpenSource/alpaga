@@ -54,6 +54,12 @@ const ENTRIES_KEY: &[u8] = b"alpaga.digest.entries";
 const SEEN_KEY: &[u8] = b"alpaga.digest.seen";
 /// La dernière exécution, et jusqu'où chaque canal a été lu.
 const LAST_RUN_KEY: &[u8] = b"alpaga.digest.last_run";
+/// L'instant (ms) du dernier changement de service ou de canaux : le titre
+/// d'une synthèse écrite avant lui n'est plus redonné au modèle.
+const RECENT_SINCE_KEY: &[u8] = b"alpaga.digest.recent_since";
+/// L'instant (ms) des derniers réglages rangés : l'échéance du rythme compte
+/// depuis lui tant qu'aucune exécution ne l'a suivi.
+const SINCE_KEY: &[u8] = b"alpaga.digest.since";
 /// Événement de l'interface : l'état de la synthèse a changé.
 const DIGEST_CHANGED: &str = "digest";
 /// La synthèse lance un programme à part, qui n'existe que sur le bureau.
@@ -299,6 +305,18 @@ impl MatrixService {
         let store = self.saved_store().await?;
         // Lu avant toute écriture : une valeur illisible arrête la commande sans rien changer.
         let kept = kept(&store).await?;
+        // Le nom du modèle va à la page, et en argument à iterion : il ne porte pas la clé.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        {
+            use crate::iterion::workflow::{MODEL_HOLDS_KEY, Service};
+            let service = match key {
+                Some(key) => Some(Service::new(config.service.base_url.clone(), key.to_owned())),
+                None => secret::service(&store, &config.service.base_url).await?,
+            };
+            if service.is_some_and(|service| service.names_key(&config.service.model)) {
+                return Err(anyhow::anyhow!(MODEL_HOLDS_KEY));
+            }
+        }
         match key {
             Some(key) => secret::keep(&store, &config.service.base_url, key).await?,
             None if kept.key_for.is_none() => return Err(anyhow::anyhow!(NO_KEY)),
@@ -309,8 +327,21 @@ impl MatrixService {
             }
             None => {}
         }
-        // L'interface reçoit l'état réel même si cette écriture échoue : la clé a pu changer.
-        let written = store.write_value(CONFIG_KEY, &config).await;
+        // Un autre service, ou d'autres canaux : les titres déjà écrits ne repartent pas.
+        let moved = kept
+            .config
+            .as_ref()
+            .is_some_and(|old| old.service.base_url != config.service.base_url || old.scope != config.scope);
+        // L'interface reçoit l'état réel même si une écriture échoue : la clé a pu changer.
+        let written = async {
+            let now = super::reminders::now_ms();
+            if moved {
+                store.write_value(RECENT_SINCE_KEY, &now).await?;
+            }
+            store.write_value(SINCE_KEY, &now).await?;
+            store.write_value(CONFIG_KEY, &config).await
+        }
+        .await;
         #[cfg(all(desktop, not(sans_tauri)))]
         if written.is_ok() {
             self.digest_rescheduled().await;
@@ -329,7 +360,7 @@ impl MatrixService {
         let swept = self.digest_halted().await;
         store.remove_value(CONFIG_KEY).await?;
         secret::forget(&store).await?;
-        for key in [ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY] {
+        for key in [ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {
             store.remove_value(key).await?;
         }
         let state = self.changed(&store).await?;
