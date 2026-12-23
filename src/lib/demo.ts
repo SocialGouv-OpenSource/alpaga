@@ -1633,6 +1633,7 @@ export function createDemoBackend(): Backend {
       // Comme le moteur : le réglage de @room ne survit pas à une sourdine.
       if (mode === "mute") c.ignoreRoomMention = false;
       later(emitRooms);
+      return true;
     },
     setRoomMentionIgnored: async (roomId, ignored) => {
       await pause(300);

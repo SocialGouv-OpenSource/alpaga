@@ -18,7 +18,13 @@ use matrix_sdk::{
         push::{Action, Ruleset},
         serde::Raw,
     },
-    test_utils::mocks::{MatrixMockServer, PushRuleIdSpec},
+    test_utils::{
+        mocks::{MatrixMockServer, PushRuleIdSpec},
+        wiremock::{
+            Mock, MockGuard, ResponseTemplate,
+            matchers::{method, path_regex},
+        },
+    },
 };
 use serde_json::{Value, json};
 
@@ -135,6 +141,16 @@ async fn rule_requests(server: &MatrixMockServer, from: usize) -> Vec<(String, S
         .collect()
 }
 
+/// Les règles d'un @room ignoré ne passent plus, tant que le garde vit.
+async fn refuse_room_mention_rules(server: &MatrixMockServer) -> MockGuard {
+    Mock::given(method("PUT"))
+        .and(path_regex(r"/pushrules/global/override/fr\.gouv\.social\.alpaga\."))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé." })))
+        .with_priority(1)
+        .mount_as_scoped(server.server())
+        .await
+}
+
 fn ignored_in(rooms: &Value, id: &str) -> (Value, Value) {
     let room = channel(rooms, id).unwrap();
     (room["ignoreRoomMention"].clone(), room["notify"].clone())
@@ -191,7 +207,7 @@ async fn le_reglage_survit_a_un_changement_de_niveau_pas_a_une_sourdine() {
 
     // « Tous les messages » : le SDK pose la règle du salon et efface les
     // deux règles ; le moteur les repose.
-    bench.service.set_notify_mode(CHANNEL.into(), Some(NotifyMode::All)).await.unwrap();
+    assert!(bench.service.set_notify_mode(CHANNEL.into(), Some(NotifyMode::All)).await.unwrap());
     let requests = rule_requests(&server, sent).await;
     assert_eq!(
         requests[requests.len() - 2..],
@@ -252,4 +268,30 @@ async fn le_reglage_survit_a_un_changement_de_niveau_pas_a_une_sourdine() {
     bench.service.set_notify_mode(CHANNEL.into(), None).await.unwrap();
     let rooms = rooms_when(&bench, "sourdine levée", |rooms| ignored_in(rooms, CHANNEL).1 == Value::Null).await;
     assert_eq!(ignored_in(&rooms, CHANNEL), (json!(false), Value::Null));
+}
+
+/// #1194 : le niveau passe, mais les règles d'un @room ignoré ne peuvent pas être
+/// reposées. Le moteur le dit, et la liste montre @room tel qu'il est.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_reglage_perdu_au_changement_de_niveau_se_dit() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    // Rien à garder : rien à dire, même si ces règles ne passent pas.
+    let refused = refuse_room_mention_rules(&server).await;
+    assert!(bench.service.set_notify_mode(CHANNEL.into(), Some(NotifyMode::Mentions)).await.unwrap());
+    drop(refused);
+    bench.service.set_room_mention_ignored(CHANNEL.into(), true).await.unwrap();
+    rooms_when(&bench, "@room ignoré", |rooms| ignored_in(rooms, CHANNEL).0 == json!(true)).await;
+
+    let refused = refuse_room_mention_rules(&server).await;
+    assert!(!bench.service.set_notify_mode(CHANNEL.into(), Some(NotifyMode::All)).await.unwrap());
+    drop(refused);
+    let rooms = rooms_when(&bench, "tous les messages", |rooms| ignored_in(rooms, CHANNEL).1 == json!("all")).await;
+    assert_eq!(ignored_in(&rooms, CHANNEL), (json!(false), json!("all")));
+
+    // L'agent recoche la case : le réglage tient de nouveau.
+    bench.service.set_room_mention_ignored(CHANNEL.into(), true).await.unwrap();
+    assert!(bench.service.set_notify_mode(CHANNEL.into(), None).await.unwrap());
+    let rooms = rooms_when(&bench, "par défaut", |rooms| ignored_in(rooms, CHANNEL).1 == Value::Null).await;
+    assert_eq!(ignored_in(&rooms, CHANNEL), (json!(true), Value::Null));
 }
