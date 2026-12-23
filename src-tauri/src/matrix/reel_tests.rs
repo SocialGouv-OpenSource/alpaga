@@ -7,7 +7,8 @@
 //! - carole et david, pour la clé de récupération et la vérification entre
 //!   sessions : ces essais donnent des clés de signature à leur compte, ce
 //!   qui changerait le démarrage du moteur pour les essais d'alice ;
-//! - émile, pour le profil qu'une version laisse à la suivante (#910).
+//! - émile, pour le profil qu'une version laisse à la suivante (#910), et pour
+//!   la bannière d'un message laissé non lu (#575).
 //!
 //! Ce que seul un vrai serveur montre (#845) : le chiffrement de bout en bout
 //! (échange des clés, message chiffré dans les deux sens) et les vraies
@@ -42,7 +43,7 @@ use matrix_sdk::{
             uiaa,
         },
         events::{
-            InitialStateEvent, Mentions,
+            InitialStateEvent,
             fully_read::FullyReadEventContent,
             key::verification::request::ToDeviceKeyVerificationRequestEvent,
             receipt::{ReceiptThread, ReceiptType},
@@ -439,44 +440,46 @@ async fn reel_salon_chiffre_messages_dans_les_deux_sens() {
     assert_eq!(genre, "text", "le message de bob est resté illisible");
 }
 
-/// La bannière d'un message chiffré, d'un bout à l'autre (#575) : bob mentionne
-/// alice dans un canal chiffré ; le message arrive par la vraie synchronisation,
-/// le SDK le déchiffre et le juge avec les vraies règles du compte, et l'app
-/// demande la bannière au système, en clair. Un message ordinaire n'en a pas.
-/// L'affichage lui-même, par macOS, Windows ou Linux, reste à la recette.
+/// La bannière d'un message chiffré, d'un bout à l'autre (#575) : il arrive par
+/// la vraie synchronisation, le SDK le déchiffre et le juge avec les vraies
+/// règles du compte, et l'app demande la bannière au système, en clair, avec
+/// son canal. Ce qui n'a pas de bannière est vu par `alerts_tests`. L'affichage
+/// lui-même, par macOS, Windows ou Linux, reste à la recette.
+///
+/// Émile, et non alice : le message reste non lu, et la pastille d'alice est
+/// comptée par un autre essai. Avec bob seul, le canal n'a que deux membres :
+/// pour Matrix, chaque message y notifie comme un message direct.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
-async fn reel_banniere_d_une_mention_chiffree() {
+async fn reel_banniere_d_un_message_chiffre() {
     let serveur = serveur();
     let (bench, bureau) = Bench::with_alerts();
-    let bench = connecter(bench, &serveur, &serveur.alice).await;
-    let alice = bench.service.client().await.unwrap().user_id().unwrap().to_owned();
+    let bench = connecter(bench, &serveur, &serveur.emile).await;
     let bob = bob(&serveur).await;
     let (id, salon) = canal_chiffre_avec_bob(&bench, &bob).await;
 
-    // Le message ordinaire d'abord, jusqu'à l'écran : sa clé est arrivée.
-    const ORDINAIRE: &str = "Bonjour à tous";
-    const MENTION: &str = "Alice, une question pour toi";
+    // Un premier message, jusqu'à l'écran : la clé de bob est arrivée.
+    const PREMIER: &str = "Bonjour émile";
+    const MESSAGE: &str = "Tu as une minute ?";
     bench.service.clone().timeline_open(id.clone(), None).await.expect("canal ouvert");
-    salon.send(RoomMessageEventContent::text_plain(ORDINAIRE)).await.expect("message ordinaire de bob");
-    message_affiche(&bench, &id, ORDINAIRE).await;
-    let mention = RoomMessageEventContent::text_plain(MENTION).add_mentions(Mentions::with_user_ids([alice]));
-    let envoye = salon.send(mention).await.expect("mention de bob").response.event_id;
-    assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "la mention est en clair");
+    salon.send(RoomMessageEventContent::text_plain(PREMIER)).await.expect("premier message de bob");
+    message_affiche(&bench, &id, PREMIER).await;
+    let envoye =
+        salon.send(RoomMessageEventContent::text_plain(MESSAGE)).await.expect("message de bob").response.event_id;
+    assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "le message est en clair");
 
     let limite = Instant::now() + PATIENCE;
     let banniere = loop {
         let bannieres = bureau.banners.lock().unwrap().clone();
-        if let Some(banniere) = bannieres.iter().find(|b| b.body.contains(MENTION)) {
+        if let Some(banniere) = bannieres.iter().find(|b| b.body.contains(MESSAGE)) {
             break banniere.clone();
         }
-        assert!(Instant::now() < limite, "la mention n'a pas eu sa bannière : {bannieres:?}");
+        assert!(Instant::now() < limite, "le message n'a pas eu sa bannière : {bannieres:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    assert_eq!(banniere.body, format!("bob\u{a0}: {MENTION}"));
-    assert_eq!(banniere.room_id.as_deref(), Some(id.as_str()), "un clic ouvre le canal de la mention");
-    let toutes = bureau.banners.lock().unwrap().clone();
-    assert!(!toutes.iter().any(|b| b.body.contains(ORDINAIRE)), "un message ordinaire a eu sa bannière : {toutes:?}");
+    assert_eq!(banniere.body, format!("bob\u{a0}: {MESSAGE}"));
+    assert!(banniere.title.starts_with("Chiffré "), "le titre est le canal : {banniere:?}");
+    assert_eq!(banniere.room_id.as_deref(), Some(id.as_str()), "un clic ouvre le canal du message");
 }
 
 /// La règle d'accès Tchap d'un salon, contre un vrai serveur (#845, #735) :
