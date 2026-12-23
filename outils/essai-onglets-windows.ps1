@@ -178,7 +178,7 @@ function Parcourir([string] $passage, [switch] $Intruse) {
   Voir "$passage : la fenêtre est devant au départ" ([Poste]::Devant($app.MainWindowHandle))
   $prises = 0
   $passee = $false
-  $fin = (Get-Date).AddMinutes(8)
+  $fin = (Get-Date).AddMinutes(12)
   while (-not $app.HasExited -and (Get-Date) -lt $fin) {
     Start-Sleep -Milliseconds 400
     $texte = (Lire).Substring($avant)
@@ -194,7 +194,7 @@ function Parcourir([string] $passage, [switch] $Intruse) {
     }
   }
   $code = $null
-  if (-not $app.HasExited) { Photo "$passage-blocage"; Stop-Process -Id $app.Id -Force; Voir "$passage : le parcours finit en 8 min" $false }
+  if (-not $app.HasExited) { Photo "$passage-blocage"; Stop-Process -Id $app.Id -Force; Voir "$passage : le parcours finit en 12 min" $false }
   else { $app.WaitForExit(); $code = $app.ExitCode }
   Start-Sleep -Seconds 4
   if ($autre) {
@@ -210,8 +210,11 @@ function Parcourir([string] $passage, [switch] $Intruse) {
   $lignes | Where-Object { $_ -match "auto \||sonde de l|interface \||panique|canal de l|WebView2|coque : micro" } | ForEach-Object { Write-Host $_.TrimEnd() }
 
   $sautees = @($lignes | Where-Object { $_ -match "auto \| NON JOUÉ" })
-  $ailleurs = @($sautees | Where-Object { $_ -notmatch "second écran" })
-  $second = $sautees.Count - $ailleurs.Count
+  $second = @($sautees | Where-Object { $_ -match "second écran" }).Count
+  # Sans tactile sur cette machine, les gestes du doigt sont sautés, et le journal dit pourquoi.
+  $sansDoigt = [bool] ($lignes | Where-Object { $_ -match "le tactile n'est pas disponible" })
+  if ($sansDoigt) { Write-Host "::warning::$passage : pas de tactile sur cette machine, le doigt n'est pas joué" }
+  $ailleurs = @($sautees | Where-Object { $_ -notmatch "second écran" -and -not ($sansDoigt -and $_ -match "au doigt") })
   $ecrans = [System.Windows.Forms.Screen]::AllScreens.Count
   Voir "$passage : aucun échec" (-not ($lignes | Where-Object { $_ -match "auto \| ÉCHEC" }))
   Voir "$passage : le bilan compte juste" ([bool] ($lignes | Where-Object { $_ -match "auto \| bilan \| \d+ vérifications, 0 en échec, $($sautees.Count) non jouées" }))
@@ -231,9 +234,9 @@ function Parcourir([string] $passage, [switch] $Intruse) {
   $recu = @(Get-Content $vu -Encoding utf8)
   Write-Host "L'autre fenêtre a noté : $($recu -join ', ')"
   Voir "l'autre fenêtre est passée devant" ("devant" -in $recu)
-  Voir "elle a reçu la touche du script, et elle seule" (($recu | Where-Object { $_ -like "touche *" }) -join "," -eq "touche X")
+  Voir "elle a reçu la touche du script, et elle seule" (($recu | Where-Object { $_ -like "touche *" -or $_ -eq "appui" }) -join "," -eq "touche X")
   Voir "les touches d'avant sont jouées" ([bool] ($lignes | Where-Object { $_ -match "auto \| OK \| Ctrl\+1 depuis" }))
-  Voir "toutes celles d'après sont sautées" (@($ailleurs | Where-Object { $_ -match "Ctrl\+2|Ctrl\+Tab|Ctrl\+Maj|Maj\+Tab :|Tab : de|F5|de retour dans la fenêtre|Ctrl\+W|le chat reste|se rouvre par" }).Count -eq 10)
+  Voir "toutes celles d'après sont sautées" (@($ailleurs | Where-Object { $_ -match "Ctrl\+2|Ctrl\+Tab|Ctrl\+Maj|Maj\+Tab :|Tab : de|F5|de retour dans la fenêtre|Ctrl\+W|le chat reste|se rouvre par" }).Count -eq 10 -and [bool] ($sautees | Where-Object { $_ -match "au doigt, après" }))
   Voir "le journal dit pourquoi" ([bool] ($lignes | Where-Object { $_ -match "auto \| poste \| une autre fenêtre est devant" }))
 }
 # Trois postes en un : l'écran d'origine, puis deux échelles courantes.

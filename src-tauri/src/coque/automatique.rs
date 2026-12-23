@@ -161,6 +161,10 @@ struct Course {
     ours: isize,
     /// Une autre fenêtre est passée devant : plus aucune touche, même si la nôtre revient.
     away: bool,
+    /// Ce poste ne veut pas de faux doigt.
+    touchless: bool,
+    /// Le premier plan ne se demande qu'une fois.
+    asked: bool,
     /// Les images de nos pages, à côté du journal, et combien.
     pictures: Option<PathBuf>,
     taken: u32,
@@ -184,7 +188,18 @@ impl Course {
             }
             let _ = std::fs::create_dir_all(dir);
         }
-        Self { app: app.clone(), done: 0, failed: 0, skipped: 0, ours: 0, away: false, pictures, taken: 0 }
+        Self {
+            app: app.clone(),
+            done: 0,
+            failed: 0,
+            skipped: 0,
+            ours: 0,
+            away: false,
+            touchless: false,
+            asked: false,
+            pictures,
+            taken: 0,
+        }
     }
 
     /// Ce que le poste n'a pas permis de regarder : ni bon, ni en échec.
@@ -328,7 +343,6 @@ impl Course {
         );
 
         self.product();
-        self.reload();
         self.above("à l'ouverture");
         let before = window.inner_size().unwrap_or_default();
         for (width, height) in [(1100, 700), (1000, 640)] {
@@ -350,8 +364,17 @@ impl Course {
         let _ = window.unmaximize();
         pause(800);
 
+        self.names(&window);
+        self.fingers(&window);
+        self.reload();
         self.second_screen(&window);
         self.keys(&window);
+        self.finger(
+            "au doigt, après les touches : un appui ouvre la fiche",
+            "document.querySelectorAll('.tuile')[0]",
+            (0., 0.),
+            |c| c.tab_is(5, "!!document.querySelector('#panneau.fiche')"),
+        );
 
         // La page se ferme d'elle-même : l'onglet s'en remet, et se rouvre.
         let _ = self.app.run_on_main_thread(|| vue::eval(KEY, "window.close()"));
@@ -376,45 +399,241 @@ impl Course {
         self.note("retour au mur", self.tab_is(5, "document.querySelector('#voile').inert"));
     }
 
-    /// La page se recharge, comme quand on coupe le micro : elle revient où elle était,
-    /// et reçoit ce que le moteur lui a dit entre-temps. Il n'y a pas de micro ici.
-    fn reload(&mut self) {
-        const PLACE: &str = "(() => { const c = document.querySelector('#commande'); return JSON.stringify([document.querySelector('#panneau.fiche h2')?.textContent, document.querySelector('#voile').inert, c.value, c.selectionStart, c.selectionEnd, document.activeElement.id]); })()";
-        tab(&self.app, "(document.querySelector('#departements button').click(), true)");
-        self.tab_is(5, "document.querySelectorAll('#panneau:not(.fiche) .option').length > 0");
-        tab(&self.app, "(document.querySelector('.option').click(), true)");
-        self.tab_is(5, "!!document.querySelector('#panneau.fiche .faits')");
-        tab(
-            &self.app,
-            "(() => { const c = document.querySelector('#commande'); c.value = 'zoome sur'; c.focus(); c.setSelectionRange(2, 5); \
-             window.addEventListener('pagehide', () => sessionStorage.setItem('adieu', performance.timeOrigin + performance.now())); return true; })()",
-        );
-        let before = tab(&self.app, PLACE);
+    /// Recharge la page comme la coque le fait pour couper le micro, puis lui dit
+    /// `then`. Vrai quand la page neuve est prête.
+    fn mute(&self, then: &str) -> bool {
         let born = tab(&self.app, "performance.timeOrigin");
         SHELL.reload(KEY);
         let _ = self.app.run_on_main_thread(|| {
             vue::mute(KEY);
         });
-        // Dit pendant le rechargement : la page d'avant ne doit pas le prendre pour elle.
-        super::eval(&self.app, KEY, "window.parvenu = true".into());
-        let fresh = self
-            .tab_is(15, &format!("performance.timeOrigin !== {born} && 'pret' in document.documentElement.dataset"));
-        self.note("page rechargée : elle revient", fresh);
+        super::eval(&self.app, KEY, then.into());
+        self.tab_is(15, &format!("performance.timeOrigin !== {born} && 'pret' in document.documentElement.dataset"))
+    }
+
+    /// La page se recharge pendant une écoute : elle revient où elle était, et dit
+    /// pourquoi le micro s'est coupé. Sans la voix dans cette version, l'écoute s'arrête
+    /// à la demande du micro, que le moteur n'accorde pas ; la coupure, elle, est la vraie.
+    fn reload(&mut self) {
+        const PLACE: &str = "(() => { const c = document.querySelector('#commande'); return JSON.stringify([document.querySelector('#panneau.fiche h2')?.textContent, document.querySelector('#voile').inert, c.value, c.selectionStart, c.selectionEnd, document.activeElement.id]); })()";
+        // Chaque page neuve rejoue la sonde : on la laisse finir avant de continuer.
+        let probed = |before: u32| until(60, || TOTALS.load(Ordering::Relaxed) > before);
+        let count = TOTALS.load(Ordering::Relaxed);
+        crate::essai::SPEAKS.store(true, Ordering::Relaxed);
+        let ready = self.mute("") && self.tab_is(5, "!document.querySelector('#micro').hidden") && probed(count);
+        self.note("rechargement : la page avec son bouton du micro", ready);
+        tab(
+            &self.app,
+            "(document.querySelector('#accueil').click(), document.querySelector('#departements button').click(), true)",
+        );
+        self.tab_is(5, "document.querySelectorAll('#panneau:not(.fiche) .option').length > 0");
+        tab(&self.app, "(document.querySelector('.option').click(), true)");
+        self.tab_is(5, "!!document.querySelector('#panneau.fiche .faits')");
+        tab(
+            &self.app,
+            "(() => { document.querySelector('#micro').click(); \
+             const c = document.querySelector('#commande'); c.value = 'zoome sur'; c.focus(); c.setSelectionRange(2, 5); \
+             window.addEventListener('pagehide', () => sessionStorage.setItem('adieu', performance.timeOrigin + performance.now())); return true; })()",
+        );
+        let listening = self.tab_is(5, "document.querySelector('#micro').dataset.etat === 'ouverture'");
+        self.note("rechargement : la page demande le micro", listening);
+        let before = tab(&self.app, PLACE);
+        let count = TOTALS.load(Ordering::Relaxed);
+        // Dit juste après la coupure, comme le fait le moteur : la page d'avant ne doit pas le prendre pour elle.
+        let fresh = self.mute(
+            "window.dispatchEvent(new CustomEvent('alpaga-voix', { detail: { etat: 'coupe', raison: 'trois minutes sans ordre' } }))",
+        );
+        self.note("rechargement : la page revient", fresh);
         let after = tab(&self.app, PLACE);
         let same = !before.is_empty() && before == after;
-        self.note("page rechargée : même fiche, même commande, même curseur", same);
+        self.note("rechargement : même fiche, même texte, même curseur, même focus", same);
         if !same {
             tracing::info!("auto | mesure | avant {before}, après {after}");
         }
-        self.note("page rechargée : ce qui lui a été dit l'attendait", self.tab_is(5, "window.parvenu === true"));
+        let told = self.tab_is(
+            5,
+            r"/^Micro coupé\s: trois minutes sans ordre\.$/.test(document.querySelector('#etat').textContent)",
+        ) && self.tab_is(2, "document.querySelector('#micro').dataset.etat === 'ferme'");
+        self.note("rechargement : la page dit pourquoi le micro s'est coupé", told);
+        if !told {
+            tracing::info!("auto | mesure | état : {}", tab(&self.app, "document.querySelector('#etat').textContent"));
+        }
         let blank = "Math.round(performance.timeOrigin + (performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? NaN) - sessionStorage.getItem('adieu'))";
-        tracing::info!("auto | mesure | page rechargée : {} ms sans image", tab(&self.app, blank));
+        tracing::info!("auto | mesure | rechargement : {} ms sans image", tab(&self.app, blank));
         self.picture("rechargee");
+        probed(count);
+        let count = TOTALS.load(Ordering::Relaxed);
+        crate::essai::SPEAKS.store(false, Ordering::Relaxed);
         tab(
             &self.app,
-            "(sessionStorage.clear(), document.querySelector('#commande').value = '', document.querySelector('#accueil').click(), true)",
+            "(document.querySelector('#commande').value = '', document.querySelector('#accueil').click(), true)",
         );
-        self.note("retour au mur, page rechargée", self.tab_is(5, "document.querySelector('#voile').inert"));
+        let back = self.mute("") && self.tab_is(5, "document.querySelector('#micro').hidden") && probed(count);
+        self.note("rechargement : sans la voix, plus de bouton du micro", back);
+        tab(&self.app, "(sessionStorage.clear(), true)");
+    }
+
+    /// Un mur de tant de produits inventés, dont des noms longs d'un seul mot.
+    fn wall(&self, count: usize) -> bool {
+        const LONG: &str = "['Champignonnière', 'HYDROMÉTÉOROLOGIE', 'Constantinopolitaine', 'Bourgmestre-greffier', 'ANTHROPOPHAGIQUEMENT', 'STRCHMPFTZWRGBKL', 'Réf12345678901234567890']";
+        tab(
+            &self.app,
+            &format!(
+                "(fetch('parc.json').then((r) => r.json()).then((d) => {{ const longs = {LONG}; \
+                 const produits = Array.from({{ length: {count} }}, (_, i) => ({{ ...d.produits[Math.floor((i * d.produits.length) / {count})], nom: longs[i] ?? d.produits[i % d.produits.length].nom }})); \
+                 window.dispatchEvent(new CustomEvent('alpaga-parc', {{ detail: {{ ...d, produits }} }})); }}), true)"
+            ),
+        );
+        self.tab_is(8, &format!("document.querySelectorAll('.tuile').length === {count}"))
+    }
+
+    /// Aucun mot coupé sans trait d'union, avec la police et l'échelle de ce poste.
+    fn whole(&mut self, what: &str) {
+        const CUT: &str = r"[...document.querySelectorAll('.tuile span, .repere span')].flatMap((t) => { const n = t.firstChild, m = n.data, r = document.createRange(); let avant = 0; for (let i = 0; i < m.length; i++) { if (/[\s\u00ad]/.test(m[i])) continue; r.setStart(n, i); r.setEnd(n, i + 1); const c = [...r.getClientRects()].at(-1); if (i && c.top > avant + c.height / 2 && !/[\s\u00ad-]/.test(m[i - 1])) return [m.slice(0, i) + ' / ' + m.slice(i)]; avant = c.top; } return []; }).slice(0, 3)";
+        pause(500);
+        let cut = tab(&self.app, CUT);
+        tracing::info!(
+            "auto | mesure | noms longs, {what} : {}",
+            tab(&self.app, "document.querySelector('#mur').style.fontSize + ', échelle ' + devicePixelRatio")
+        );
+        if !self.note(&format!("noms longs, {what} : aucun mot coupé sans trait d'union"), cut == "[]") {
+            tracing::info!("auto | mesure | {cut}");
+        }
+    }
+
+    fn names(&mut self, window: &WebviewWindow) {
+        let before = window.inner_size().unwrap_or_default();
+        for count in [32, 225] {
+            let there = self.wall(count);
+            self.note(&format!("noms longs : le mur de {count} produits"), there);
+            self.whole(&format!("{count} produits, fenêtre"));
+            let _ = window.set_size(tauri::LogicalSize::new(1000, 640));
+            self.whole(&format!("{count} produits, petite fenêtre"));
+            let _ = window.set_size(before);
+            tab(&self.app, "(document.querySelector('#plein').click(), true)");
+            until(8, || window.is_fullscreen().unwrap_or(false));
+            self.whole(&format!("{count} produits, plein écran"));
+            self.picture(&format!("noms-{count}"));
+            tab(&self.app, "(document.querySelector('#plein').click(), true)");
+            until(8, || !window.is_fullscreen().unwrap_or(true));
+            pause(700);
+        }
+    }
+
+    /// Un geste du doigt depuis le milieu de cet élément, puis ce qu'on doit voir. `by`
+    /// est en points de la page. Même garde que les touches : à la première autre
+    /// fenêtre, plus rien ne part.
+    fn finger(&mut self, what: &str, element: &str, by: (f64, f64), look: impl FnOnce(&Self) -> bool) {
+        if self.away || self.touchless {
+            return self.skip(what);
+        }
+        let asked = format!(
+            "(() => {{ const r = {element}.getBoundingClientRect(); return [(r.x + r.width / 2) * devicePixelRatio, (r.y + r.height / 2) * devicePixelRatio, innerHeight * devicePixelRatio, devicePixelRatio]; }})()"
+        );
+        let found: Vec<f64> = serde_json::from_str(&tab(&self.app, &asked)).unwrap_or_default();
+        let window = self.app.get_webview_window("main");
+        let inside = window.and_then(|window| Some((window.inner_position().ok()?, window.inner_size().ok()?)));
+        let (&[x, y, height, scale], Some((at, size))) = (&found[..], inside) else {
+            self.note(what, false);
+            return;
+        };
+        // La vue remplit le bas de la fenêtre (`above`) : son coin se déduit de sa hauteur.
+        let from = (at.x + x as i32, at.y + size.height as i32 - height as i32 + y as i32);
+        match poste::touch(self.ours, from, ((by.0 * scale) as i32, (by.1 * scale) as i32)) {
+            poste::Touched::Done => {
+                let good = look(self);
+                self.note(what, good);
+            }
+            poste::Touched::Elsewhere => {
+                self.lost();
+                self.skip(what);
+            }
+            poste::Touched::Hidden => {
+                tracing::warn!("auto | poste | point caché, en {from:?}");
+                self.skip(what);
+            }
+            poste::Touched::Refused(why) => {
+                self.touchless = true;
+                tracing::warn!("auto | poste | le tactile n'est pas disponible : {why}");
+                self.skip(what);
+            }
+        }
+    }
+
+    /// De vrais contacts, donnés à Windows comme ceux d'un écran tactile.
+    fn fingers(&mut self, window: &WebviewWindow) {
+        // En haut à gauche, et assez petite pour tenir au-dessus de la barre des tâches.
+        let (at, before) = (window.outer_position().ok(), window.inner_size().unwrap_or_default());
+        let corner = window.current_monitor().ok().flatten().map(|monitor| *monitor.position()).unwrap_or_default();
+        let _ = window.set_size(tauri::LogicalSize::new(1000, 600));
+        let _ = window.set_position(corner);
+        pause(700);
+        self.wall(32);
+        self.come();
+        let sheet = |rank: u32| {
+            format!(
+                "!!document.querySelector('#panneau.fiche') && document.querySelector('#panneau').textContent.includes('Produit {rank} sur 32')"
+            )
+        };
+        self.finger("au doigt : un appui ouvre la fiche", "document.querySelectorAll('.tuile')[8]", (0., 0.), |c| {
+            c.tab_is(5, &sheet(9))
+        });
+        pause(600);
+        self.finger(
+            "au doigt : un balayage passe à la suivante",
+            "document.querySelector('#panneau')",
+            (-220., 0.),
+            |c| c.tab_is(5, &sheet(10)),
+        );
+        self.finger("au doigt : l'appui qui suit compte", "document.querySelector('.pages button')", (0., 0.), |c| {
+            c.tab_is(5, &sheet(9))
+        });
+        pause(600);
+        self.finger(
+            "au doigt : la croix ferme la fiche",
+            "document.querySelector('#panneau .fermer')",
+            (0., 0.),
+            |c| c.tab_is(5, "document.querySelector('#voile').inert"),
+        );
+        pause(600);
+        self.finger("au doigt : un premier appui à côté", "document.querySelector('#source')", (0., 0.), |c| {
+            c.tab_is(2, "visualViewport.scale === 1")
+        });
+        self.finger(
+            "au doigt : un second n'agrandit pas la page",
+            "document.querySelector('#source')",
+            (0., 0.),
+            |c| {
+                pause(500);
+                c.tab_is(1, "visualViewport.scale === 1")
+            },
+        );
+        self.finger("au doigt : le bouton du plein écran", "document.querySelector('#plein')", (0., 0.), |_| {
+            until(8, || window.is_fullscreen().unwrap_or(false))
+        });
+        pause(800);
+        self.finger("au doigt : le même bouton en sort", "document.querySelector('#plein')", (0., 0.), |_| {
+            until(8, || !window.is_fullscreen().unwrap_or(true))
+        });
+        // Quoi qu'il en soit du doigt, la suite part d'une fenêtre normale.
+        if window.is_fullscreen().unwrap_or(false) {
+            tab(&self.app, "(document.querySelector('#plein').click(), true)");
+            until(8, || !window.is_fullscreen().unwrap_or(true));
+        }
+        self.wall(225);
+        pause(800);
+        self.finger(
+            "au doigt : le mur défile, sans rien ouvrir",
+            "document.querySelector('#scene')",
+            (0., -120.),
+            |c| c.tab_is(5, "document.querySelector('#mur').scrollTop > 60 && document.querySelector('#voile').inert"),
+        );
+        self.picture("doigt");
+        let _ = window.set_size(before);
+        if let Some(at) = at {
+            let _ = window.set_position(at);
+        }
+        pause(700);
     }
 
     /// L'autre écran du poste, s'il y en a un : son échelle peut être différente.
@@ -497,10 +716,24 @@ impl Course {
         !self.away
     }
 
+    /// Notre fenêtre doit être devant. Une seule demande : si Windows refuse, ou si une
+    /// autre a pris la place depuis, quelqu'un se sert du poste.
+    fn come(&mut self) {
+        if !self.asked && !poste::ahead(self.ours) {
+            poste::ask(self.ours);
+        }
+        self.asked = true;
+        if !until(3, || poste::ahead(self.ours)) {
+            self.lost();
+        }
+    }
+
     fn lost(&mut self) {
         if !self.away {
             self.away = true;
-            tracing::warn!("auto | poste | une autre fenêtre est devant : plus aucune touche jusqu'à la fin");
+            tracing::warn!(
+                "auto | poste | une autre fenêtre est devant : plus aucune touche ni aucun appui jusqu'à la fin"
+            );
         }
     }
 
@@ -520,13 +753,7 @@ impl Course {
 
     fn keys(&mut self, window: &WebviewWindow) {
         use poste::touche::{CTRL, F5, F12, ONE, P, R, SHIFT, TAB, TWO, W};
-        // Une seule demande. Si Windows refuse, quelqu'un se sert du poste.
-        if !poste::ahead(self.ours) {
-            poste::ask(self.ours);
-        }
-        if !until(3, || poste::ahead(self.ours)) {
-            self.lost();
-        }
+        self.come();
         if !self.away {
             let _ = self.app.run_on_main_thread(|| {
                 vue::focus(KEY);

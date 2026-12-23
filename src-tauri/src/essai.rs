@@ -22,6 +22,10 @@ pub fn check(identifier: &str) -> Result<(), String> {
 /// Le mode automatique (`coque::automatique`) : l'app joue seule son parcours.
 pub const AUTOMATIC: &str = "ESSAI_ONGLETS_AUTO";
 
+/// Le parcours automatique demande la page avec son bouton du micro, sans la voix
+/// derrière : de quoi voir ce que devient une écoute que la coque coupe.
+pub static SPEAKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Joue-t-elle ce parcours ? Il part alors toujours du même point, quoi que la
 /// personne ait réglé, et n'y touche pas : ni ses cases, ni ses épingles, ni ses
 /// produits ne sont lus ou écrits.

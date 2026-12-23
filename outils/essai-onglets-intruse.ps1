@@ -33,6 +33,9 @@ $fenetre.Controls.Add($champ)
 $etat = @{ devant = $false; fin = $false }
 # Dès qu'elle est devant : avant, c'est le script qui place les fenêtres.
 $fenetre.Add_KeyDown({ param($s, $e) if ($etat.devant) { Noter "touche $($e.KeyCode)" } })
+# Un appui ou un clic, sur elle ou sur son champ.
+$fenetre.Add_MouseDown({ if ($etat.devant) { Noter "appui" } })
+$champ.Add_MouseDown({ if ($etat.devant) { Noter "appui" } })
 $montre = New-Object System.Windows.Forms.Timer -Property @{ Interval = 150 }
 $montre.Add_Tick({
   if (-not $etat.devant -and (Test-Path "$Notes.devant")) {

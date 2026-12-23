@@ -107,6 +107,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell",
     "Win32_System_Power",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Pointer",
     "Win32_UI_WindowsAndMessaging",
 ] }
 # La vue d'un onglet, comme sur Mac. `webview2-com` est celui de wry : par lui

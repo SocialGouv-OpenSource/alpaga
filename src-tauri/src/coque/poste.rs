@@ -38,22 +38,37 @@ pub fn handle(window: &WebviewWindow) -> isize {
 }
 
 #[cfg(windows)]
-pub use native::{Key, ahead, ask, press, system};
+pub use native::{Key, ahead, ask, press, system, touch};
 #[cfg(not(windows))]
-pub use stub::{Key, ahead, ask, handle, press, system};
+pub use stub::{Key, ahead, ask, handle, press, system, touch};
+
+/// Ce qu'est devenu un geste du doigt.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Touched {
+    Done,
+    /// Une autre fenêtre est devant : rien n'est parti, ou le geste s'est annulé.
+    Elsewhere,
+    /// Ce point est caché, ou hors de l'écran : rien n'est parti.
+    Hidden,
+    /// Windows n'en veut pas sur ce poste.
+    Refused(String),
+}
 
 #[cfg(windows)]
 mod native {
     use windows::{
         Win32::{
-            Foundation::HWND,
+            Foundation::{HWND, POINT, RECT},
             System::Registry::{
                 HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
                 RegGetValueW,
             },
             UI::{
-                Input::KeyboardAndMouse::*,
-                WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow},
+                Input::{KeyboardAndMouse::*, Pointer::*},
+                WindowsAndMessaging::{
+                    GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, PT_TOUCH, SetForegroundWindow,
+                    TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION, TOUCH_MASK_PRESSURE, WindowFromPoint,
+                },
             },
         },
         core::{HSTRING, PCWSTR, w},
@@ -106,6 +121,70 @@ mod native {
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
         true
+    }
+
+    /// Un doigt se pose en `from`, glisse de `by`, et se lève ; en pixels de l'écran.
+    /// Un contact va à la fenêtre qui est sous lui, même si une autre est devant : il
+    /// faut donc que la nôtre soit les deux. Une fois posé, il reste à elle.
+    pub fn touch(ours: isize, from: (i32, i32), by: (i32, i32)) -> super::Touched {
+        use super::Touched::{Done, Elsewhere, Hidden, Refused};
+        static READY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        // SAFETY : une demande à Windows, sans donnée d'ici.
+        let refused = READY.get_or_init(|| {
+            unsafe { InitializeTouchInjection(1, TOUCH_FEEDBACK_NONE) }.err().map(|error| error.to_string())
+        });
+        if let Some(why) = refused {
+            return Refused(why.clone());
+        }
+        let contact = |(x, y): (i32, i32), flags| {
+            let mut touch = POINTER_TOUCH_INFO {
+                touchMask: TOUCH_MASK_CONTACTAREA | TOUCH_MASK_ORIENTATION | TOUCH_MASK_PRESSURE,
+                rcContact: RECT { left: x - 2, top: y - 2, right: x + 2, bottom: y + 2 },
+                orientation: 90,
+                pressure: 32000,
+                ..Default::default()
+            };
+            touch.pointerInfo.pointerType = PT_TOUCH;
+            touch.pointerInfo.ptPixelLocation = POINT { x, y };
+            touch.pointerInfo.pointerFlags = flags;
+            // SAFETY : un contact bien formé, copié par Windows.
+            unsafe { InjectTouchInput(&[touch]) }
+        };
+        let under = |(x, y): (i32, i32)| {
+            // SAFETY : deux lectures ; un point hors de toute fenêtre rend zéro.
+            let root = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+            root.0 as isize == ours
+        };
+        let down = POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+        // Les derniers regards avant l'envoi : rien entre eux et lui.
+        if !under(from) {
+            return Hidden;
+        }
+        if !ahead(ours) {
+            return Elsewhere;
+        }
+        if let Err(error) = contact(from, down | POINTER_FLAG_DOWN) {
+            return Refused(error.to_string());
+        }
+        let steps = if by == (0, 0) { 2 } else { 15 };
+        let mut at = from;
+        for step in 1..=steps {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            at = (from.0 + by.0 * step / steps, from.1 + by.1 * step / steps);
+            // Une autre fenêtre est passée devant : le geste s'annule là où il est.
+            if !ahead(ours) {
+                let _ = contact(at, POINTER_FLAG_UP | POINTER_FLAG_CANCELED);
+                return Elsewhere;
+            }
+            if let Err(error) = contact(at, down | POINTER_FLAG_UPDATE) {
+                let _ = contact(at, POINTER_FLAG_UP | POINTER_FLAG_CANCELED);
+                return Refused(error.to_string());
+            }
+        }
+        match contact(at, POINTER_FLAG_UP) {
+            Ok(()) => Done,
+            Err(error) => Refused(error.to_string()),
+        }
     }
 
     fn number(root: HKEY, path: PCWSTR, name: PCWSTR) -> Option<u32> {
@@ -180,6 +259,9 @@ mod stub {
     pub fn ask(_ours: isize) {}
     pub fn press(_ours: isize, _keys: &[Key]) -> bool {
         false
+    }
+    pub fn touch(_ours: isize, _from: (i32, i32), _by: (i32, i32)) -> super::Touched {
+        super::Touched::Refused("pas sous Windows".into())
     }
     pub fn system() -> Vec<String> {
         Vec::new()

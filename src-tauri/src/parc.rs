@@ -249,7 +249,8 @@ fn served(read: Result<Option<Park>, String>) -> Served {
 fn current(dir: &Path, failed: Option<String>) -> Served {
     // Le parcours automatique enregistre des images : jamais les produits du poste.
     if crate::essai::automatic() {
-        return Served { demonstration: Some("parcours automatique".into()), ..served(Ok(None)) };
+        let voix = VOICE || crate::essai::SPEAKS.load(std::sync::atomic::Ordering::Relaxed);
+        return Served { demonstration: Some("parcours automatique".into()), voix, ..served(Ok(None)) };
     }
     let settings = grist::Settings::read(dir);
     let kept = settings.as_ref().ok().and_then(|settings| grist::kept(dir, settings.as_ref()?));
