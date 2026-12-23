@@ -24,7 +24,9 @@ interface MobileState {
   teams: boolean;
 }
 
-let state: MobileState = { tab: "home", sheet: null, teams: false };
+/** Comme au premier lancement : la liste des canaux, rien par-dessus. */
+const START: MobileState = { tab: "home", sheet: null, teams: false };
+let state = START;
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<MobileState>) {
@@ -44,6 +46,8 @@ export function useNav<T>(selector: (s: MobileState) => T): T {
   );
 }
 
+/** Session fermée : la suivante s’ouvre sur la liste des canaux, pas sur l’onglet quitté (#999). */
+export const resetNav = () => set(START);
 export const setTab = (tab: Tab) => set({ tab });
 export const openSheet = (sheet: Sheet) => set({ sheet });
 export const openTeams = () => set({ teams: true });
