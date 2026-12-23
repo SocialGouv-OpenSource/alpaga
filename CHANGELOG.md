@@ -16,7 +16,7 @@ de description à la version publiée.
 ## 0.4.20 — 23 décembre 2026
 
 - **Messages cités.** Quand on revient dans un canal, ou après un saut à une date, un message cité ne reste plus bloqué sur « Recherche du message cité… ». En affichage compact, la citation, le code et les listes ne recouvrent plus le nom de l’auteur.
-- **Équipes.** Une invitation à une équipe s’affiche maintenant sous « Invitations » : cliquez-la pour rejoindre l’équipe ou refuser. Sur ordinateur pour l’instant.
+- **Équipes.** Une invitation à une équipe s’affiche maintenant sous « Invitations » : cliquez-la pour rejoindre l’équipe ou refuser. Sur ordinateur et dans la version terminal pour l’instant.
 - **Apparence.** « Contraste » permet de renforcer les textes, les traits et les bords d’Alpaga, sans changer le réglage de votre appareil.
 - **Recherche.** Elle ne dit plus « Indexation en cours » à chaque lancement, une fois votre historique indexé.
 - **Emoji.** Le sélecteur s’ouvre plus vite, et ne fige plus Alpaga sur les ordinateurs lents.
