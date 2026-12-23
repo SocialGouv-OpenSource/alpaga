@@ -16,11 +16,11 @@ import {
   IconSearch,
   IconUsers,
 } from "../components/icons";
-import { Avatar, AvatarImage, RoomImage } from "../components/ui";
+import { Avatar, AvatarImage, isolated, RoomImage } from "../components/ui";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
-import { buildSections } from "../components/Navigation";
+import { buildSections, withTeamInvites } from "../components/Navigation";
 import {
   canCreateChannels,
   inTeam,
@@ -38,7 +38,7 @@ import {
   useStore,
   type RailTeam,
 } from "../lib/store";
-import type { Channel } from "../lib/types";
+import type { Channel, TeamInvite } from "../lib/types";
 import { mentionCount } from "../lib/unread";
 import { IconCompose, IconDown } from "./icons";
 import { closeTeams, getNav, openSheet, openTeams, useNav } from "./nav";
@@ -115,6 +115,29 @@ function Row({ c }: { c: Channel }) {
         // Le nom de la rangée dit déjà « non lu ».
         <span className="m-unread-dot" aria-hidden="true" />
       ) : null}
+    </button>
+  );
+}
+
+/**
+ * Invitation à une équipe (#1080), comme au bureau : la toucher ouvre la fenêtre où répondre.
+ * Pas d’appui long : tant qu’on n’y est pas entré, l’équipe n’a pas d’options.
+ */
+function TeamInviteRow({ invite }: { invite: TeamInvite }) {
+  return (
+    <button
+      type="button"
+      className="m-row unread"
+      aria-label={`Équipe ${invite.name}, invitation à rejoindre`}
+      aria-haspopup="dialog"
+      onClick={() => openModal("team-invite", invite.id)}
+    >
+      <TeamAvatar team={{ ...invite, memberCount: null }} size={34} />
+      <span className="m-row-text">
+        <span className="m-row-name ellipsis">Équipe {isolated(invite.name)}</span>
+        <span className="m-row-sub ellipsis">Invitation à rejoindre</span>
+      </span>
+      <span className="m-unread-dot" aria-hidden="true" />
     </button>
   );
 }
@@ -354,10 +377,14 @@ export function Home() {
   const grouping = useStore((s) => s.unreadFirst);
   const held = useStore((s) => s.unreadHeld);
   const unreadFirst = useMemo(() => (grouping ? { held } : null), [grouping, held]);
+  const teamInvites = useStore((s) => s.teamInvites);
   const sections = useMemo(
     () =>
-      buildSections(channels, team?.id ?? "", custom, order, teams, unreadFirst).filter((x) => x.items.length > 0),
-    [channels, team?.id, custom, order, teams, unreadFirst],
+      withTeamInvites(
+        buildSections(channels, team?.id ?? "", custom, order, teams, unreadFirst).filter((x) => x.items.length > 0),
+        teamInvites.length,
+      ),
+    [channels, team?.id, custom, order, teams, unreadFirst, teamInvites.length],
   );
   const realTeam = team && team.memberCount !== null;
   const several = rail.length > 1;
@@ -412,6 +439,7 @@ export function Home() {
           {sections.map((section) => {
             const open = !collapsed[section.id];
             const items = open ? section.items : section.items.filter((c) => c.unread || c.mentions || c.invited);
+            const invitedTeams = section.id === "invites" ? teamInvites : [];
             return (
               <div className="m-section" key={section.id}>
                 <h2 className="m-section-h">
@@ -425,8 +453,13 @@ export function Home() {
                     {section.label}
                   </button>
                 </h2>
-                {items.length > 0 && (
+                {items.length + invitedTeams.length > 0 && (
                   <div role="list">
+                    {invitedTeams.map((t) => (
+                      <div key={t.id} role="listitem">
+                        <TeamInviteRow invite={t} />
+                      </div>
+                    ))}
                     {items.map((c) => (
                       <div key={c.id} role="listitem">
                         <Row c={c} />
@@ -437,7 +470,7 @@ export function Home() {
               </div>
             );
           })}
-          {channels.length === 0 && (
+          {channels.length === 0 && teamInvites.length === 0 && (
             <div className="m-empty">
               <div className="spinner" />
               Chargement de vos salons…
