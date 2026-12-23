@@ -1,6 +1,7 @@
 //! Le dessin de l'écran, d'après l'état ([`Appli`]). Rien n'y change l'état :
 //! les essais dessinent sur un faux terminal et lisent le texte.
 
+use alpaga_moteur::model::NotifyMode;
 use chrono::Local;
 use ratatui::{
     Frame,
@@ -117,6 +118,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         let lignes = vec![Line::from(invitation.nom.clone().bold()), Line::from("On vous invite dans ce canal.")];
         let consigne = groupes(&["o : rejoindre", "r : refuser", "Échap : plus tard"]).bold();
         fenetre(frame, "Invitation", lignes, Line::from(consigne));
+    } else if let Some(alertes) = &appli.alertes {
+        crate::alertes::dessiner(frame, appli, alertes);
     } else if let Some(parcours) = &appli.parcours {
         fenetre_parcours(frame, parcours, appli.on_rejoint());
     } else if let Some(suppression) = &appli.suppression {
@@ -148,7 +151,7 @@ fn ligne_de_cle(appli: &Appli) -> Line<'static> {
 /// Une fenêtre au milieu de l'écran, par-dessus le reste. Sa hauteur compte
 /// les lignes une fois repliées à sa largeur, et la consigne des touches a sa
 /// place réservée en bas : elle reste visible même si le texte est coupé (#769).
-fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>, consigne: Line<'static>) {
+pub(crate) fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>, consigne: Line<'static>) {
     let ecran = frame.area();
     let largeur = ecran.width.saturating_sub(4).min(76);
     let interieur = largeur.saturating_sub(2);
@@ -172,7 +175,7 @@ fn fenetre(frame: &mut Frame, titre: &str, lignes: Vec<Line<'static>>, consigne:
 
 /// Une consigne de touches dont chaque groupe (« Échap : annuler ») ne se
 /// coupe jamais en fin de ligne : ses espaces sont insécables (#769).
-fn groupes(touches: &[&str]) -> String {
+pub(crate) fn groupes(touches: &[&str]) -> String {
     touches.iter().map(|g| g.replace(' ', "\u{a0}")).collect::<Vec<_>>().join("   ")
 }
 
@@ -199,7 +202,7 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 17] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 18] = [
     ("↑ ↓", "choisir un canal"),
     ("Entrée", "l’ouvrir"),
     ("Tab", "équipe suivante"),
@@ -212,6 +215,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 17] = [
     ("u", "marquer le canal comme non lu, ou comme lu"),
     ("+", "mettre le canal dans les favoris, ou l’en retirer"),
     ("-", "mettre le canal en basse priorité, ou l’en retirer"),
+    ("a", "notifications du canal, et vos mots-clés"),
     ("z", "ne pas déranger : une mention ne sonne plus"),
     ("v", "vérifier cette session"),
     ("c", "donner la clé de récupération"),
@@ -778,6 +782,10 @@ fn ligne_de_canal(canal: &Canal) -> Line<'static> {
     } else {
         Span::raw(nom)
     }];
+    // En sourdine, il passe en retrait, comme sur le bureau.
+    if canal.notify == Some(NotifyMode::Mute) {
+        morceaux = morceaux.into_iter().map(|m| m.dim()).collect();
+    }
     if canal.mentions > 0 {
         morceaux.push(Span::raw(format!("  {}", canal.mentions)).red().bold());
     }

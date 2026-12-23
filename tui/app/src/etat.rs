@@ -9,13 +9,14 @@
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use alpaga_moteur::{MatrixService, matrix::URL_SCHEME};
+use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
+    alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
     fichiers,
@@ -202,6 +203,15 @@ pub enum Action {
     },
     /// Refuse l'invitation à un canal (#936).
     Refuser(String),
+    /// Lit les mots-clés du compte (#933).
+    LireLesMots,
+    AjouterUnMot(String),
+    RetirerUnMot(String),
+    /// Ce qui notifie dans un canal (#933) ; sans mode, le réglage par défaut.
+    Notifier {
+        room_id: String,
+        mode: Option<NotifyMode>,
+    },
     /// Range un canal (#942) : `fav`, `low`, ou `none` pour le remettre dans
     /// Canaux ou Messages directs.
     Ranger {
@@ -559,6 +569,8 @@ pub struct Appli {
     /// « Rejoindre ce canal ? », sur une invitation (#936).
     pub invitation: Option<Invitation>,
     attendu: Option<Attendu>,
+    /// La fenêtre « Notifications », ouverte par « a » (#933).
+    pub alertes: Option<Alertes>,
     /// « Ne pas déranger » (#949) : une mention ne sonne pas.
     pub silence: bool,
     /// Le terminal a le focus ; faux tant qu'il ne l'a pas dit, tous ne le disent pas.
@@ -629,6 +641,7 @@ impl Appli {
             parcours: None,
             invitation: None,
             attendu: None,
+            alertes: None,
             silence: false,
             au_premier_plan: false,
             derniere_mention: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default(),
@@ -750,6 +763,10 @@ impl Appli {
             self.position = serde_json::from_str(json).ok();
             return None;
         }
+        if nom == MOTS {
+            self.mots_recus(json);
+            return None;
+        }
         if nom == PARCOURS {
             self.parcours_recu(json);
             return None;
@@ -790,6 +807,7 @@ impl Appli {
                         self.parcours = None;
                         self.invitation = None;
                         self.attendu = None;
+                        self.alertes = None;
                         self.aide = false;
                         self.avis = None;
                         self.tenu = None;
@@ -1007,6 +1025,7 @@ impl Appli {
             Session::Ready { .. } if self.mentions.is_some() => self.touche_mentions(cle),
             Session::Ready { .. } if self.direct.is_some() => self.touche_direct(cle, ctrl),
             Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
+            Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -1019,6 +1038,7 @@ impl Appli {
                     None
                 }
                 KeyCode::Char('p') => self.parcourir(),
+                KeyCode::Char('a') => self.ouvrir_les_alertes(),
                 KeyCode::Char('z') => {
                     self.silence = !self.silence;
                     let info = if self.silence {
@@ -1241,6 +1261,7 @@ impl Appli {
                 self.mentions = None;
                 self.direct = None;
                 self.parcours = None;
+                self.alertes = None;
                 self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
             }
             _ => None,
@@ -1454,6 +1475,7 @@ impl Appli {
             && self.mentions.is_none()
             && self.direct.is_none()
             && self.invitation.is_none()
+            && self.alertes.is_none()
             && self.verification.is_none();
         if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
     }
@@ -1855,6 +1877,10 @@ impl Appli {
             aller.choisi = 0;
             return None;
         }
+        if let (Session::Ready { .. }, Some(alertes)) = (&self.session, self.alertes.as_mut()) {
+            alertes.texte.push_str(texte.trim());
+            return None;
+        }
         if let (Session::Ready { .. }, Some(parcours)) = (&self.session, self.parcours.as_mut()) {
             parcours.texte.push_str(texte.trim());
             parcours.choisi = 0;
@@ -1939,6 +1965,20 @@ async fn joindre(service: Arc<MatrixService>, envoi: Envoi) -> anyhow::Result<Ev
     } else {
         Evenement { nom: INFO.to_owned(), json: format!("{nom} est envoyé.") }
     })
+}
+
+/// Les mots-clés du compte, après une lecture ou un changement (#933).
+fn rendre_les_mots(retour: &UnboundedSender<Evenement>, mots: anyhow::Result<Vec<String>>) {
+    match mots {
+        Ok(mots) => {
+            let json = serde_json::to_string(&mots).unwrap_or_default();
+            let _ = retour.send(Evenement { nom: MOTS.to_owned(), json });
+        }
+        Err(e) => {
+            tracing::warn!("mots-clés : {e:#}");
+            prevenir(retour, &Refus { avis: format!("Mots-clés : {e}"), ..Default::default() });
+        }
+    }
 }
 
 /// Un refus du moteur, à dire à l'écran.
@@ -2127,6 +2167,27 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                             &Refus { avis: format!("{nom} n’est pas parti : {e}"), ..Default::default() },
                         );
                     }
+                }
+            });
+        }
+        Action::LireLesMots => {
+            let retour = retour.clone();
+            tokio::spawn(async move { rendre_les_mots(&retour, service.notify_keywords().await) });
+        }
+        Action::AjouterUnMot(mot) => {
+            let retour = retour.clone();
+            tokio::spawn(async move { rendre_les_mots(&retour, service.add_notify_keyword(mot).await) });
+        }
+        Action::RetirerUnMot(mot) => {
+            let retour = retour.clone();
+            tokio::spawn(async move { rendre_les_mots(&retour, service.remove_notify_keyword(mot).await) });
+        }
+        Action::Notifier { room_id, mode } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                if let Err(e) = service.set_notify_mode(room_id, mode).await {
+                    tracing::warn!("notifications du canal : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Réglage non enregistré : {e}"), ..Default::default() });
                 }
             });
         }
