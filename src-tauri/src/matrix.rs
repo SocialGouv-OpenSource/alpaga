@@ -1842,12 +1842,18 @@ impl MatrixService {
             _ => Layout::read(&sections::Settings::new()),
         };
         let mut channels = Vec::new();
+        let mut team_invites = Vec::new();
         // Les règles du compte, pour les canaux où @room est ignoré (#500).
         let ruleset = notification_settings.ruleset().await;
         let mut present = HashSet::new();
         for (order, item) in rooms.iter().enumerate() {
             let room: &Room = item;
             if room.is_space() {
+                // Une équipe rejointe vient des filtres d'espaces, plus haut. Une
+                // invitation, elle, n'est que dans cette liste (#1080).
+                if room.state() == RoomState::Invited {
+                    team_invites.push(team_invite(room).await);
+                }
                 continue;
             }
             let id = room.room_id().to_string();
@@ -1997,7 +2003,7 @@ impl MatrixService {
             channels.push(channel);
         }
         rows.retain(&present);
-        RoomsUpdate { teams, channels, sections: layout.sections, section_order: layout.order }
+        RoomsUpdate { teams, team_invites, channels, sections: layout.sections, section_order: layout.order }
     }
 
     // --------------------------------------------------------------- sections
@@ -2223,7 +2229,14 @@ impl MatrixService {
         // Un identifiant (`!…`) ou une adresse (`#…`, /join #742).
         let target = <&RoomOrAliasId>::try_from(room_id.as_str()).context("adresse de canal invalide")?;
         let servers: Vec<OwnedServerName> = via.iter().filter_map(|s| ServerName::parse(s).ok()).collect();
-        client.join_room_by_id_or_alias(target, &servers).await.context("impossible de rejoindre ce canal")?;
+        // Une invitation à une équipe s'accepte par le même appel (#1080).
+        let space = <&RoomId>::try_from(room_id.as_str()).ok().and_then(|id| client.get_room(id));
+        let refused = if space.is_some_and(|room| room.is_space()) {
+            "impossible de rejoindre cette équipe"
+        } else {
+            "impossible de rejoindre ce canal"
+        };
+        client.join_room_by_id_or_alias(target, &servers).await.context(refused)?;
         Ok(())
     }
 
@@ -2691,7 +2704,12 @@ impl MatrixService {
     pub async fn leave(&self, room_id: String) -> Result<()> {
         let client = self.client().await?;
         let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
-        room.leave().await.context("impossible de quitter ce canal")?;
+        let refused = match (room.is_space(), room.state()) {
+            (true, RoomState::Invited) => "impossible de refuser cette invitation",
+            (true, _) => "impossible de quitter cette équipe",
+            _ => "impossible de quitter ce canal",
+        };
+        room.leave().await.context(refused)?;
         Ok(())
     }
 
@@ -4452,6 +4470,26 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
         _ => return None,
     };
     excerpt(text)
+}
+
+/// Invitation en attente à un espace. La personne qui invite se lit dans
+/// l'invitation elle-même : l'espace n'est pas encore synchronisé.
+async fn team_invite(room: &Room) -> TeamInvite {
+    let inviter = match room.invite_details().await {
+        Ok(invite) => Some(notifications::member_name(room, &invite.inviter_id).await),
+        Err(e) => {
+            tracing::debug!("invitation à une équipe sans personne qui invite : {e}");
+            None
+        }
+    };
+    let name = room.cached_display_name().map(|name| name.to_string()).or_else(|| room.name()).unwrap_or_default();
+    TeamInvite {
+        id: room.room_id().to_string(),
+        name: notifications::named(name, notifications::UNNAMED_TEAM),
+        avatar: room.avatar_url().map(|url| url.to_string()),
+        topic: room.topic().unwrap_or_default(),
+        inviter,
+    }
 }
 
 /// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.

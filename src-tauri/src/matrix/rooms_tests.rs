@@ -873,3 +873,74 @@ async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
+
+/// Une invitation à une équipe (#1080) : transmise à part des canaux, avec son
+/// nom et la personne qui invite, puis retirée une fois acceptée ou refusée.
+/// Avant, elle était écartée avec les espaces, et ne s'affichait nulle part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_invitation_a_une_equipe_est_transmise_puis_repondue() {
+    const TEAM: &str = "!equipe-invitee:localhost";
+    const UNNAMED: &str = "!equipe-sans-nom:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let space = json!({ "creator": OTHER, "room_version": "10", "type": "m.space" });
+    let invite = |name: &str, topic: &str| {
+        json!({ "invite_state": { "events": [
+            { "type": "m.room.create", "state_key": "", "sender": OTHER, "content": space },
+            { "type": "m.room.name", "state_key": "", "sender": OTHER, "content": { "name": name } },
+            { "type": "m.room.topic", "state_key": "", "sender": OTHER, "content": { "topic": topic } },
+            { "type": "m.room.member", "state_key": OTHER, "sender": OTHER,
+              "content": { "membership": "join", "displayname": "Alice Martin" } },
+            { "type": "m.room.member", "state_key": me, "sender": OTHER, "content": { "membership": "invite" } },
+        ] } })
+    };
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s1", "rooms": { "invite": {
+            TEAM: invite("Équipe numérique", "Les projets"),
+            UNNAMED: invite("\u{200B}", ""),
+        } } }),
+    )
+    .await;
+    let invites = |rooms: &Value| rooms["teamInvites"].as_array().cloned().unwrap_or_default();
+    let rooms = rooms_when(&bench, "deux invitations à une équipe", |rooms| invites(rooms).len() == 2).await;
+    let of = |id: &str| invites(&rooms).into_iter().find(|invite| invite["id"] == id).unwrap();
+    assert_eq!(
+        of(TEAM),
+        json!({ "id": TEAM, "name": "Équipe numérique", "avatar": null, "topic": "Les projets", "inviter": "Alice Martin" })
+    );
+    assert_eq!(of(UNNAMED)["name"], "Équipe sans nom");
+    // Ni un canal, ni une équipe tant qu'elle n'est pas acceptée.
+    assert!(channel(&rooms, TEAM).is_none(), "{rooms:#}");
+    assert_eq!(rooms["teams"], json!([]));
+
+    // Tchap refuse : l'erreur parle d'une équipe.
+    let refused = bench.service.join(TEAM.into(), vec![]).await.unwrap_err();
+    assert_eq!(refused.to_string(), "impossible de rejoindre cette équipe");
+    let refused = bench.service.leave(TEAM.into()).await.unwrap_err();
+    assert_eq!(refused.to_string(), "impossible de refuser cette invitation");
+
+    // Acceptée, elle passe parmi les équipes ; refusée, elle disparaît.
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s2", "rooms": {
+            "join": { TEAM: joined(vec![
+                state("m.room.create", "", OTHER, "$e1", 1, space.clone()),
+                state("m.room.name", "", OTHER, "$e2", 2, json!({ "name": "Équipe numérique" })),
+                state("m.room.member", me.as_str(), me.as_str(), "$e3", 3, json!({ "membership": "join" })),
+            ], vec![]) },
+            "leave": { UNNAMED: { "state": { "events": [] }, "timeline": { "events": [
+                state("m.room.member", me.as_str(), me.as_str(), "$e4", 4, json!({ "membership": "leave" })),
+            ], "limited": false } } },
+        } }),
+    )
+    .await;
+    let rooms = rooms_when(&bench, "équipe rejointe, plus d'invitation", |rooms| {
+        invites(rooms).is_empty() && rooms["teams"].as_array().is_some_and(|teams| !teams.is_empty())
+    })
+    .await;
+    assert_eq!(rooms["teams"][0]["id"], TEAM);
+}

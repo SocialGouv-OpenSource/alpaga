@@ -1480,7 +1480,7 @@ pub(crate) fn room_label(name: String, space: bool, direct: &[String]) -> String
 
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
 /// de son identifiant ([`crate::matrix::person_name`]).
-async fn member_name(room: &Room, user_id: &UserId) -> String {
+pub(crate) async fn member_name(room: &Room, user_id: &UserId) -> String {
     let member = room.get_member_no_sync(user_id).await.ok().flatten();
     crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
 }
