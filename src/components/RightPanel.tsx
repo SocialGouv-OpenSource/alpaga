@@ -8,6 +8,7 @@ import { formatSize } from "../lib/attachments";
 import { errorText, fold, formatDay, formatRelative, formatTime, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
+  channelById,
   channelTitle,
   closeRhs,
   getState,
@@ -159,7 +160,7 @@ function Result({
   onOpen,
   sameChannel = false,
 }: ResultProps) {
-  const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
   const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
   // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés.
@@ -198,7 +199,7 @@ function Result({
 function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const thread = useStore((s) => s.timelines[tlKey(roomId, rootId)]);
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -464,7 +465,7 @@ function DraftsPanel() {
         {list.length > 0 && (
           <div role="list">
             {list.map((d) => {
-              const channel = channels.find((c) => c.id === d.roomId);
+              const channel = channelById(getState(), d.roomId);
               const name = channel ? channelTitle(channel) : "Canal";
               return (
                 <div key={d.key} role="listitem" style={{ position: "relative" }}>
@@ -681,7 +682,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   );
   const title = useStore((s) => {
     if (team) return s.teams.find((t) => t.id === s.teamId)?.name ?? "";
-    const c = s.channels.find((x) => x.id === s.channelId);
+    const c = channelById(s, s.channelId);
     return c ? channelTitle(c) : "";
   });
   const myId = useStore((s) => ("userId" in s.session ? s.session.userId : ""));
@@ -814,7 +815,7 @@ const FILE_FILTERS: { id: FileFilter; label: string }[] = [
  * d’abord. Le panneau dit jusqu’où il a cherché, et « Chercher plus loin » remonte encore.
  */
 function FilesPanel({ roomId }: { roomId: string }) {
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const found = useStore((s) => s.roomFiles[roomId]);
   const [filter, setFilter] = useState<FileFilter>("all");
   const files = (found?.files ?? []).filter(({ message: m }) =>
@@ -879,7 +880,7 @@ function FilesPanel({ roomId }: { roomId: string }) {
  * plus récents d’abord. Un clic mène au message ; qui peut épingler peut aussi les retirer.
  */
 function PinsPanel({ roomId }: { roomId: string }) {
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const pins = useStore((s) => s.pins[roomId]);
   const items = useMemo(() => [...(pins?.items ?? [])].sort((a, b) => b.ts - a.ts), [pins]);
   // Le sous-titre (le canal) est caché aux lecteurs d’écran par la région status : elle le dit.

@@ -11,7 +11,10 @@
 
 use std::collections::HashSet;
 
-use matrix_sdk::{Client, RoomState, ruma::RoomId};
+use matrix_sdk::{
+    Client, RoomState,
+    ruma::{OwnedServerName, RoomId},
+};
 
 use crate::model::Channel;
 
@@ -81,6 +84,18 @@ pub(super) fn set_aside(client: &Client, channels: &mut Vec<Channel>) -> Vec<Cha
     replaced
 }
 
+/// Par quels serveurs rejoindre la nouvelle version `id` : ceux de l'ancien canal, où
+/// ses membres sont déjà. Son identifiant ne le dit pas toujours. Vide pour un autre
+/// canal.
+pub(super) async fn servers_to(client: &Client, id: &str) -> Vec<OwnedServerName> {
+    let old =
+        client.joined_rooms().into_iter().find(|room| room.successor_room().is_some_and(|next| next.room_id == id));
+    match old {
+        Some(old) => old.route().await.unwrap_or_default(),
+        None => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use matrix_sdk::{
@@ -89,7 +104,7 @@ mod tests {
             mocks::MatrixMockServer,
             wiremock::{
                 Mock, ResponseTemplate,
-                matchers::{method, path},
+                matchers::{method, path, query_param},
             },
         },
     };
@@ -194,6 +209,16 @@ mod tests {
 
         sync("s1", json!({ "join": { OLD: room("projet", Some(NEW)) } })).await;
         listed(&[(OLD, Some(NEW))], &[]).await;
+
+        // « Aller au nouveau canal » : la demande passe par un serveur de l'ancien.
+        Mock::given(method("POST"))
+            .and(path(format!("/_matrix/client/v3/join/{NEW}")))
+            .and(query_param("via", "localhost"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "room_id": NEW })))
+            .expect(1)
+            .mount(server.server())
+            .await;
+        bench.service.join(NEW.to_owned(), Vec::new()).await.unwrap();
 
         sync("s2", json!({ "join": { NEW: room("projet", None) } })).await;
         let update = listed(&[(NEW, None)], &[(OLD, Some(NEW))]).await;
