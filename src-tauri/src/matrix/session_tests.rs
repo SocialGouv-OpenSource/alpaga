@@ -178,7 +178,7 @@ impl Bench {
     }
 
     /// Dossier des bases locales, comme dans l'app.
-    fn stores_dir(&self) -> PathBuf {
+    pub(super) fn stores_dir(&self) -> PathBuf {
         self.root.join("stores")
     }
 
