@@ -6,6 +6,7 @@ import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatRelative, plainPreview, plural } from "../lib/format";
 import { newMessagesLine } from "../lib/readmarker";
 import {
+  channelById,
   channelTitle,
   copyChannelLink,
   declineInvite,
@@ -40,6 +41,7 @@ import {
 } from "../lib/store";
 import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
+import { ReplacedBanner } from "./ReplacedBanner";
 import {
   IconAlert,
   IconBell,
@@ -234,6 +236,7 @@ function ChannelView({ c }: { c: Channel }) {
       <ChannelHeader c={c} />
       {!c.invited && <Bookmarks c={c} />}
       <SessionBanner />
+      <ReplacedBanner c={c} />
       {c.invited ? (
         <InviteView c={c} />
       ) : (
@@ -414,7 +417,7 @@ function ThreadsView() {
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
           {threads.map(({ roomId, root, fresh }) => {
-            const c = channels.find((x) => x.id === roomId);
+            const c = channelById(getState(), roomId);
             if (!c || !root.thread || !root.eventId) return null;
             const rootId = root.eventId;
             return (
@@ -693,7 +696,7 @@ function DrawerToggle() {
 export function Main() {
   const drawer = useDrawer();
   const view = useStore((s) => s.view);
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const channel = useStore((s) => channelById(s, s.channelId));
   const draft = useStore((s) => s.directDraft);
   const loaded = useStore((s) => s.channels.length > 0);
   // Nom du repère « contenu principal » : ce qui y est affiché, comme le titre de la fenêtre.

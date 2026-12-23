@@ -278,9 +278,11 @@ impl Shown {
 /// invitation en attente. Leurs notifications peuvent partir (#491, #787).
 #[cfg(any(target_os = "android", all(target_os = "macos", not(sans_tauri)), test))]
 fn read_rooms(update: &RoomsUpdate) -> HashSet<&str> {
+    // Un canal remplacé (#1139) n'a plus de non-lu à montrer : ses bannières partent aussi.
     update
         .channels
         .iter()
+        .chain(&update.replaced)
         .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
         .map(|channel| channel.id.as_str())
         .collect()
@@ -1731,6 +1733,7 @@ mod tests {
             order: 0,
             section: None,
             aliases: Vec::new(),
+            replaced_by: None,
         }
     }
 

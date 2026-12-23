@@ -37,6 +37,7 @@ import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview } from "../lib/format";
 import {
+  channelById,
   askDelete,
   askForward,
   askReminder,
@@ -355,7 +356,7 @@ const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix pr
  * aussitôt. Libellés et annonces sont ceux du magasin, communs avec le bureau.
  */
 function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
-  const c = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const c = useStore((s) => channelById(s, roomId));
   const group = useRef<HTMLDivElement>(null);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   /** Le réglage enregistré, pour VoiceOver et TalkBack : à l’écran, la coche et l’interrupteur suffisent. */
@@ -496,7 +497,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
 }
 
 function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList?: boolean; onNotify: () => void }) {
-  const c = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const c = useStore((s) => channelById(s, roomId));
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);

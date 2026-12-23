@@ -13,6 +13,7 @@ import { plural } from "../lib/format";
 import { parsePermalink } from "../lib/permalinks";
 import type { SessionState } from "../lib/types";
 import {
+  channelById,
   boot,
   channelTitle,
   closeChannel,
@@ -420,7 +421,7 @@ const TAB_TITLES: Record<Tab, string> = {
 function topScreen(s: State, tab: Tab): string | undefined {
   if (s.session.kind !== "ready") return sessionScreen(s.session.kind);
   if (s.rhs && isLayer(s.rhs)) return panelTitle(s.rhs);
-  const channel = s.channels.find((c) => c.id === s.channelId);
+  const channel = channelById(s, s.channelId);
   return channel ? channelTitle(channel) : TAB_TITLES[tab];
 }
 
@@ -453,7 +454,7 @@ function useScrolledMark() {
 }
 
 function Shell() {
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const channel = useStore((s) => channelById(s, s.channelId));
   const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
   const page = useScrolledMark();

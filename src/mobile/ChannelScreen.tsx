@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 import { Composer } from "../components/Composer";
 import { BottomScroller, MessageRows } from "../components/Messages";
+import { ReplacedBanner } from "../components/ReplacedBanner";
 import { channelIntro, channelName, sentence } from "../components/ui";
 import { plural } from "../lib/format";
 import {
@@ -107,6 +108,7 @@ export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) 
         </h1>
       </header>
       <SyncBanner />
+      <ReplacedBanner c={c} mobile />
       {c.invited ? (
         <Invite c={c} />
       ) : (

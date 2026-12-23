@@ -165,6 +165,7 @@ mod reel_tests;
 pub(crate) mod reminders;
 #[cfg(test)]
 mod reminders_tests;
+mod replaced;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
@@ -2120,12 +2121,14 @@ impl MatrixService {
                     .map(|alias| alias.to_string())
                     .collect(),
                 id: id.clone(),
+                replaced_by: None,
             };
             rows.keep(id, fingerprint, local_rule, channel.clone());
             channels.push(channel);
         }
         rows.retain(&present);
-        RoomsUpdate { teams, team_invites, channels, sections: layout.sections, section_order: layout.order }
+        let replaced = replaced::set_aside(client, &mut channels);
+        RoomsUpdate { teams, team_invites, channels, replaced, sections: layout.sections, section_order: layout.order }
     }
 
     // --------------------------------------------------------------- sections
@@ -2350,7 +2353,10 @@ impl MatrixService {
         let client = self.client().await?;
         // Un identifiant (`!…`) ou une adresse (`#…`, /join #742).
         let target = <&RoomOrAliasId>::try_from(room_id.as_str()).context("adresse de canal invalide")?;
-        let servers: Vec<OwnedServerName> = via.iter().filter_map(|s| ServerName::parse(s).ok()).collect();
+        let mut servers: Vec<OwnedServerName> = via.iter().filter_map(|s| ServerName::parse(s).ok()).collect();
+        if servers.is_empty() {
+            servers = replaced::servers_to(&client, &room_id).await;
+        }
         // Une invitation à une équipe s'accepte par le même appel (#1080).
         let space = <&RoomId>::try_from(room_id.as_str()).ok().and_then(|id| client.get_room(id));
         let refused = if space.is_some_and(|room| room.is_space()) {

@@ -33,9 +33,14 @@ export function clearHistory() {
 
 /** Ouvre le canal précédent (-1) ou suivant (1). Un canal quitté entre-temps est sauté. */
 export function stepHistory(step: 1 | -1): boolean {
-  const known = new Set(getState().channels.map((c) => c.id));
+  const { channels, replaced } = getState();
+  const known = new Set(channels.map((c) => c.id));
+  // Canal remplacé depuis (#1139) : sa nouvelle version prend sa place, sans passage à vide sur elle-même.
+  const here = visited[at];
+  for (let k = 0; k < visited.length; k += 1)
+    if (k !== at) visited[k] = replaced.find((c) => c.id === visited[k])?.replacedBy ?? visited[k];
   let i = at + step;
-  while (i >= 0 && i < visited.length && !known.has(visited[i])) i += step;
+  while (i >= 0 && i < visited.length && (!known.has(visited[i]) || visited[i] === here)) i += step;
   if (i < 0 || i >= visited.length) return false;
   at = i;
   void openChannel(visited[i], true);
