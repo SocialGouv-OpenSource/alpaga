@@ -90,6 +90,7 @@ export function createTauriBackend(): Backend {
     cancelLogin: () => invoke("cancel_login"),
     recover: (key) => invoke("recover", { key }),
     skipRecovery: () => invoke("skip_recovery"),
+    openAnyway: () => invoke("session_open_anyway"),
     verificationStart: () => invoke("verification_start"),
     verificationConfirm: () => invoke("verification_confirm"),
     verificationMismatch: () => invoke("verification_mismatch"),

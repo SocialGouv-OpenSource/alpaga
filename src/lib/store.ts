@@ -1866,6 +1866,20 @@ export function skipRecovery() {
   void backend.skipRecovery().catch(() => {});
 }
 
+/** Écran de secours, « Ouvrir quand même ». Un refus rend la main à l’écran, qui le dit. */
+export const openAnyway = () => backend.openAnyway();
+
+/**
+ * Écran de secours, « Mettre à jour Alpaga » : cherche une version et l’installe, d’un seul clic.
+ * `update` dit où on en est ; Alpaga redémarre de lui-même à la fin.
+ */
+export async function updateNow() {
+  const found = () =>
+    state.update.kind === "available" || (state.update.kind === "failed" && state.update.version !== null);
+  if (!found()) await checkForUpdate(true);
+  if (found()) await installUpdate();
+}
+
 /** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
 const verificationFailed = (e: unknown) =>
   state.verification && setState({ verification: { stage: "cancelled", reason: errorText(e) } });

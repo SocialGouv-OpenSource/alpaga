@@ -5,6 +5,7 @@ import { Modals } from "./components/Dialogs";
 import { Main } from "./components/Main";
 import { Sidebar, stepChannel, TeamRail } from "./components/Navigation";
 import { RightPanel } from "./components/RightPanel";
+import { RescueScreen } from "./components/Rescue";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
@@ -164,6 +165,8 @@ export default function App() {
       return <WaitingBrowser homeserver={session.homeserver} url={session.url} />;
     case "syncing":
       return <LoadingScreen text="Synchronisation de vos salons…" />;
+    case "rescue":
+      return <RescueScreen />;
     case "needsRecovery":
       return <RecoveryScreen error={session.error} />;
     case "ready":

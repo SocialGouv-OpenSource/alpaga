@@ -39,7 +39,7 @@ function Brand() {
   );
 }
 
-function Card({ children }: { children: ReactNode }) {
+export function Card({ children }: { children: ReactNode }) {
   // L'écran entier est la zone principale (RGAA 9.2) : connexion, attente, vérification.
   return (
     <main className="welcome">
@@ -53,7 +53,7 @@ function Card({ children }: { children: ReactNode }) {
   );
 }
 
-function ErrorBox({ text }: { text?: string | null }) {
+export function ErrorBox({ text }: { text?: string | null }) {
   if (!text) return null;
   return (
     <div className="error" role="alert">

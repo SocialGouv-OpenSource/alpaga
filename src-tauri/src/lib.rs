@@ -129,18 +129,12 @@ fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
     essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
 }
 
-/// Le moteur attend-il le choix de l'agent, après plusieurs ouvertures mal
-/// finies (#1186, `launches.rs`) ? La page montre alors l'écran qui le dit.
+/// Écran de secours, « Ouvrir quand même » (#1186, `launches.rs`) : la session
+/// s'ouvre comme au lancement. Un second appel ne fait rien.
 #[tauri::command]
-fn startup_held(launches: State<'_, Launches>) -> bool {
-    launches.held()
-}
-
-/// « Ouvrir quand même » : le moteur est lancé, une seule fois.
-#[tauri::command]
-fn startup_open(app: AppHandle, launches: State<'_, Launches>, service: Service<'_>) {
+fn session_open_anyway(app: AppHandle, launches: State<'_, Launches>, service: Service<'_>) {
     if launches.release() {
-        tracing::info!("moteur lancé à la demande");
+        tracing::info!("session ouverte à la demande");
         open_session(&app, service.inner().clone());
     }
 }
@@ -949,8 +943,7 @@ pub fn run() {
                 let name = app.package_info().name.clone();
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
-            // Ce lancement est noté avant la fenêtre et la session (#1186, `launches.rs`) : la page
-            // demande tôt si le moteur attend.
+            // Ce lancement est noté avant la fenêtre et la session (#1186, `launches.rs`).
             let note = if probing { None } else { launch_note(app.handle()) };
             let launches = Launches::begin(note, &app.package_info().version.to_string());
             let held = launches.held();
@@ -1010,6 +1003,7 @@ pub fn run() {
             // Plusieurs ouvertures mal finies (#1186) : le moteur attend, et la fenêtre se montre
             // pour le dire, même quand le système a ouvert Alpaga.
             if held {
+                service.wait_for_choice();
                 show_main(app.handle());
             } else {
                 open_session(app.handle(), service);
@@ -1041,6 +1035,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             session_state,
+            session_open_anyway,
             rooms_snapshot,
             login,
             cancel_login,
@@ -1055,8 +1050,6 @@ pub fn run() {
             quit,
             startup_probe,
             startup_probe_done,
-            startup_held,
-            startup_open,
             timeline_open,
             timeline_close,
             timeline_paginate,

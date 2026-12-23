@@ -587,6 +587,13 @@ impl MatrixService {
             .context("création du client Matrix")
     }
 
+    /// Au démarrage, après plusieurs ouvertures mal finies (#1186) : l'écran de
+    /// secours, sans rien lire. `restore` attend le choix de l'agent.
+    #[cfg(not(sans_tauri))]
+    pub fn wait_for_choice(&self) {
+        self.set_state(SessionState::Rescue);
+    }
+
     /// Au démarrage : reprend la session enregistrée, s'il y en a une.
     pub async fn restore(self: Arc<Self>) {
         self.set_state(SessionState::Loading);
