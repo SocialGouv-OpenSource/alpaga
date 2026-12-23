@@ -24,6 +24,7 @@
         "hiddenTitle": true,
         "trafficLightPosition": { "x": 16, "y": 20 },
         "zoomHotkeysEnabled": true,
+        "generalAutofillEnabled": false,
         "dragDropEnabled": false
       }
     ],
