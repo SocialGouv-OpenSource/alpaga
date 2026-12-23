@@ -621,9 +621,22 @@ impl Course {
                 return Err(format!("le processus {id} n'est pas un moteur de page : rien n'est arrêté"));
             }
         }
-        match ours.iter().all(|id| poste::stop(*id)) {
+        // Un onglet a parfois deux processus sous Windows. Le premier arrêté, la coque détruit
+        // la vue, et l'autre part de lui-même : il peut n'y avoir plus rien à arrêter. Ce qui
+        // compte : un arrêt réussi au moins, et plus aucun des deux ensuite.
+        let mut stopped = 0;
+        for id in &ours {
+            match poste::stop(*id) {
+                Ok(()) => stopped += 1,
+                Err(why) => tracing::info!("auto | mesure | arrêt de {id} : {why}"),
+            }
+        }
+        if stopped == 0 {
+            return Err("le système a refusé l'arrêt".into());
+        }
+        match until(5, || !ours.iter().any(|id| poste::alive(*id))) {
             true => Ok(()),
-            false => Err("le système a refusé l'arrêt".into()),
+            false => Err("un des processus de l'onglet tourne encore".into()),
         }
     }
 

@@ -279,8 +279,29 @@ pub fn is_engine(id: u32) -> bool {
     told.is_ok_and(|told| String::from_utf8_lossy(&told.stdout).trim_end().ends_with("/com.apple.WebKit.WebContent"))
 }
 
-/// Arrête ce processus, par son numéro et lui seul, sans rien lui demander.
-pub fn stop(id: u32) -> bool {
+/// Ce processus tourne-t-il encore ? Dans le doute, oui.
+pub fn alive(id: u32) -> bool {
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = std::process::Command::new("tasklist");
+        command.args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {id}")]).creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut command = {
+        let mut command = std::process::Command::new("/bin/ps");
+        command.args(["-o", "pid=", "-p", &id.to_string()]);
+        command
+    };
+    // Trouvé, son numéro est dans la réponse ; sinon, une phrase dans la langue du poste, ou rien.
+    command.output().map_or(true, |told| String::from_utf8_lossy(&told.stdout).contains(&id.to_string()))
+}
+
+/// Arrête ce processus, par son numéro et lui seul, sans rien lui demander. Sinon, ce que le
+/// système en dit.
+pub fn stop(id: u32) -> Result<(), String> {
     #[cfg(windows)]
     let mut command = {
         use std::os::windows::process::CommandExt;
@@ -296,7 +317,11 @@ pub fn stop(id: u32) -> bool {
         command.args(["-9", &id.to_string()]);
         command
     };
-    command.output().is_ok_and(|done| done.status.success())
+    match command.output() {
+        Ok(done) if done.status.success() => Ok(()),
+        Ok(done) => Err(String::from_utf8_lossy(&done.stderr).trim().to_owned()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Les touches du parcours, par leur code virtuel.
