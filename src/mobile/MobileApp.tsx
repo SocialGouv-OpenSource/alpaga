@@ -29,7 +29,7 @@ import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { ChannelScreen } from "./ChannelScreen";
 import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
-import { closeSheet, closeTeams, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
+import { closeSheet, closeTeams, getNav, openSheet, resetNav, setTab, useNav, type Tab } from "./nav";
 import { ActionSheet } from "./Sheets";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
@@ -169,6 +169,13 @@ function useBackButton(depth: number) {
 }
 let pushed = 0;
 let skip = 0;
+
+/** Session fermée : les entrées de ses couches quittent l’historique, avec elles (#999). */
+function resetBackStack() {
+  if (pushed > 0) history.go(-pushed);
+  pushed = 0;
+  skip = 0;
+}
 
 /**
  * Appui long : sur un message, ses actions (réagir, répondre, copier,
@@ -491,6 +498,13 @@ export default function MobileApp() {
     setAutoOpen(false);
     void boot();
   }, []);
+  // Déconnexion, ou session fermée ailleurs : la navigation repart de zéro.
+  const loggedOut = session.kind === "loggedOut";
+  useEffect(() => {
+    if (!loggedOut) return;
+    resetNav();
+    resetBackStack();
+  }, [loggedOut]);
 
   switch (session.kind) {
     case "loading":
