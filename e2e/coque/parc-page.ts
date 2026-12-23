@@ -65,3 +65,13 @@ export const GRAND_MUR = {
     departement: `D${Math.floor(i / 48) + 1}`, phase: i % 7, audience: i % 7,
   })),
 };
+
+/** Le milieu d'un bouton du panneau, une fois tout posé : là où une main vise, puis appuie sans attendre. */
+export async function viser(page: Page, nom: string | RegExp) {
+  await expect(page.locator(".bouge")).toHaveCount(0);
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+  const { x, y, width, height } = (await panneau(page).getByRole("button", { name: nom }).boundingBox())!;
+  return [x + width / 2, y + height / 2] as const;
+}
+/** Un département de 40 produits : trois pages pleines, et une dernière plus courte. */
+export const QUATRE_PAGES = { ...GRAND_MUR, produits: GRAND_MUR.produits.slice(0, 40) };
