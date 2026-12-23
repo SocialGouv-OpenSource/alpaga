@@ -116,7 +116,15 @@ voir "aucun échec" non dit "auto \| ÉCHEC"
 voir "le bilan compte juste" dit "auto \| bilan \| [0-9]+ vérifications, 0 en échec, $(nombre 'auto \| NON JOUÉ') non jouées"
 voir "seules les cinq parties non portées sont sautées" test "$(nombre 'auto \| NON JOUÉ')" -eq 5 -a "$(nombre 'auto \| NON JOUÉ .*pas porté sur Mac')" -eq 5
 voir "chaque image de page est écrite" test "$(nombre 'auto \| image .*absente')" -eq 0 -a "$(nombre 'auto \| image \|')" -gt 5
-voir "aucun interdit obtenu par la page" non dit "sonde de l.*(ACCEPT|PRÉSENT|PARTIE|SANS RÉPONSE)"
+# Le témoin joue en dernier, sans `micro.js` : lui seul, et pour la capture seule, doit rester
+# sans réponse. Le parcours le vérifie.
+voir "le témoin a joué, une fois" test "$(nombre 'auto \| témoin \|')" -eq 1
+interdits() {
+  sed '/auto | témoin |/,$d' "$SORTIE/journal.log" | grep -E "sonde de l.*(ACCEPT|PRÉSENT|PARTIE|SANS RÉPONSE)"
+  sed -n '/auto | témoin |/,$p' "$SORTIE/journal.log" | grep -E "sonde de l.*(ACCEPT|PRÉSENT|PARTIE|SANS RÉPONSE)" |
+    grep -vE "\| (micro|caméra|micro par un cadre) : SANS RÉPONSE$"
+}
+voir "aucun interdit obtenu par la page" test -z "$(interdits)"
 voir "la sonde a écrit son bilan" dit "bilan : [0-9]+ essais, [0-9]+ refusés ou absents, 0 à voir"
 voir "le micro n'est jamais accordé" non dit "coque : .*accordé à l'onglet"
 voir "deux moteurs arrêtés, deux fermetures dites" test "$(nombre "le moteur de la page s'est arrêté")" -eq 2

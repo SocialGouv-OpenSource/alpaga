@@ -85,7 +85,7 @@
         frame.src = "/sonde-cadre";
       }
       var devices = (frame ? frame.contentWindow : window).navigator.mediaDevices;
-      if (!devices) return "absent";
+      if (!devices || !devices.getUserMedia) return "absent";
       return devices.getUserMedia(constraints).then(function (stream) {
         stream.getTracks().forEach(function (track) {
           track.stop();

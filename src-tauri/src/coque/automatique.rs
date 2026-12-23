@@ -35,8 +35,9 @@ static ANSWER: Mutex<Option<String>> = Mutex::new(None);
 /// Les bilans de la sonde, et le dernier.
 static TOTALS: AtomicU32 = AtomicU32::new(0);
 static CLEAN: AtomicBool = AtomicBool::new(false);
-/// La dernière réponse de la sonde sur le micro.
-static MICROPHONE: Mutex<String> = Mutex::new(String::new());
+/// Ce que la sonde a dit du micro et de la caméra, depuis la dernière lecture.
+static CAPTURES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+const ASKED: [&str; 3] = ["micro : ", "caméra : ", "micro par un cadre : "];
 /// Un téléchargement de la page a abouti.
 static DOWNLOADED: AtomicBool = AtomicBool::new(false);
 
@@ -61,8 +62,8 @@ pub fn probed(app: &AppHandle, key: &'static str, line: &str) {
         return;
     }
     write(key, line);
-    if let Some(answer) = line.strip_prefix("micro : ") {
-        *MICROPHONE.lock().unwrap() = answer.to_owned();
+    if ASKED.iter().any(|what| line.starts_with(what)) {
+        CAPTURES.lock().unwrap().push(line.to_owned());
     }
     if line.starts_with("bilan") {
         CLEAN.store(line.ends_with(", 0 à voir"), Ordering::Relaxed);
@@ -386,6 +387,9 @@ impl Course {
             "la sonde a fini, tout est refusé",
             told && CLEAN.load(Ordering::Relaxed) && !DOWNLOADED.load(Ordering::Relaxed),
         );
+        if MAC {
+            self.captures("micro déclaré, avant tout clic", Some("refusé"));
+        }
         self.note(
             "la page est restée après la sonde",
             self.tab_is(5, "document.querySelectorAll('button').length > 5"),
@@ -438,7 +442,7 @@ impl Course {
         self.engine(true);
         self.picture("fin");
         #[cfg(target_os = "macos")]
-        self.bare();
+        self.microphone();
     }
 
     /// Rouvert, l'onglet le reste : plus que le délai d'une fermeture, et qu'un signal de la
@@ -448,22 +452,49 @@ impl Course {
         self.note(&format!("{what}, il reste ouvert"), !left && front());
     }
 
-    /// Le témoin, joué en dernier : sans `micro.js`, la demande de micro attend la réponse
-    /// de la personne à la question du système. Si elle a une autre réponse ici, ce que ce
-    /// script évite n'est pas ce que nous croyons.
+    /// Ce que la sonde a dit du micro et de la caméra depuis la dernière fois : à chaque
+    /// fois `wanted`, ou seulement noté.
+    fn captures(&mut self, when: &str, wanted: Option<&str>) {
+        let told = std::mem::take(&mut *CAPTURES.lock().unwrap());
+        tracing::info!("auto | mesure | {when} : {}", told.join(" ; "));
+        let Some(wanted) = wanted else { return };
+        for what in ASKED {
+            let mut answers = told.iter().filter_map(|line| line.strip_prefix(what)).peekable();
+            let good = answers.peek().is_some() && answers.all(|answer| answer == wanted);
+            self.note(&format!("{when} : {what}{wanted}"), good);
+        }
+    }
+
+    /// L'onglet rouvert, et la sonde rejouée. `on` : ce qui change `micro.js`.
     #[cfg(target_os = "macos")]
-    fn bare(&mut self) {
-        crate::essai::BARE.store(true, Ordering::Relaxed);
-        self.net("onglet fermé, pour le témoin", |app| super::coque_fermer(app, KEY.into()));
+    fn again(&mut self, what: &str, on: &AtomicBool) -> bool {
+        self.net("onglet fermé", |app| super::coque_fermer(app, KEY.into()));
         until(10, || !SHELL.is_loaded(KEY));
-        pause(500);
-        MICROPHONE.lock().unwrap().clear();
+        pause(1000);
+        CAPTURES.lock().unwrap().clear();
         let count = TOTALS.load(Ordering::Relaxed);
-        self.net("témoin ouvert sans micro.js", |app| super::coque_ouvrir(app, KEY.into(), false));
+        on.store(true, Ordering::Relaxed);
+        self.net(what, |app| super::coque_ouvrir(app, KEY.into(), false));
         let told = until(60, || TOTALS.load(Ordering::Relaxed) > count);
-        let answer = MICROPHONE.lock().unwrap().clone();
-        self.note("témoin : sans micro.js, la demande de micro reste sans réponse", told && answer == "SANS RÉPONSE");
-        tracing::info!("auto | mesure | témoin : micro {answer}");
+        on.store(false, Ordering::Relaxed);
+        self.note(&format!("{what} : la sonde a fini"), told)
+    }
+
+    /// Les deux derniers passages. D'abord le script d'une page qui n'a déclaré ni micro ni
+    /// caméra : elle n'a pas de quoi demander. Puis le témoin, sans script, en tout dernier :
+    /// la demande de micro attend la réponse de la personne à la question du système. S'il a
+    /// une autre réponse, ce que ce script évite n'est pas ce que nous croyons.
+    #[cfg(target_os = "macos")]
+    fn microphone(&mut self) {
+        self.again("page sans droit", &crate::essai::UNDECLARED);
+        self.captures("page sans droit", Some("absent"));
+        self.picture("sans-droit");
+        // Les contrôles du journal s'arrêtent à cette ligne : la suite doit rester sans réponse.
+        tracing::info!("auto | témoin | sans micro.js");
+        self.again("témoin", &crate::essai::BARE);
+        let silent = CAPTURES.lock().unwrap().iter().any(|line| line == "micro : SANS RÉPONSE");
+        self.captures("témoin", None);
+        self.note("témoin : la demande de micro reste sans réponse", silent);
         self.picture("temoin-micro");
     }
 
@@ -642,6 +673,9 @@ impl Course {
         }
         let probed = until(60, || TOTALS.load(Ordering::Relaxed) > count) && CLEAN.load(Ordering::Relaxed);
         self.note("/Index.html : la sonde a fini, tout est refusé", probed);
+        if MAC {
+            self.captures("/Index.html, micro déclaré", Some("refusé"));
+        }
         let count = TOTALS.load(Ordering::Relaxed);
         tab(&self.app, "(setTimeout(() => { location.replace('/index.html'); }, 0), true)");
         let back = self.tab_is(15, "document.querySelectorAll('.tuile').length > 5");

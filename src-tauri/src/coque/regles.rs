@@ -128,6 +128,12 @@ impl Rules {
     pub fn capture_script(&self, key: &str) -> Option<String> {
         let (microphone, camera) = (self.permission(Asked::Microphone), self.permission(Asked::Camera));
         let listens = self.integration.listens;
+        #[cfg(feature = "essai-onglets")]
+        let (microphone, camera, listens) = if crate::essai::UNDECLARED.load(std::sync::atomic::Ordering::Relaxed) {
+            (false, false, false)
+        } else {
+            (microphone, camera, listens)
+        };
         (!microphone || !camera || listens).then(|| {
             include_str!("micro.js")
                 .replace("__MICRO__", &microphone.to_string())

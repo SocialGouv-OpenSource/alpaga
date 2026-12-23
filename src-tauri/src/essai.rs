@@ -26,6 +26,11 @@ pub const AUTOMATIC: &str = "ESSAI_ONGLETS_AUTO";
 /// derrière : de quoi voir ce que devient une écoute que la coque coupe.
 pub static SPEAKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Le parcours sur Mac : l'onglet s'ouvre avec le `micro.js` d'une page qui n'a déclaré ni
+/// micro, ni caméra, ni écoute.
+#[cfg(any(target_os = "macos", test))]
+pub static UNDECLARED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Le témoin du parcours sur Mac : l'onglet s'ouvre sans `micro.js`, pour voir ce que
 /// devient alors une demande de micro.
 #[cfg(target_os = "macos")]

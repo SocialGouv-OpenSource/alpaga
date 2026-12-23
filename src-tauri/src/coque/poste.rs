@@ -27,7 +27,8 @@ pub fn describe(window: &WebviewWindow) -> Vec<String> {
             if home == Some(*at) { ", porte la fenêtre" } else { "" }
         ));
     }
-    told.push("micro et caméra factices".into());
+    // Donnés au moteur web par les arguments de Windows (`essai.rs`) ; sur Mac, rien de tel.
+    told.push(if cfg!(windows) { "micro et caméra factices" } else { "micro et caméra du poste" }.into());
     told
 }
 
