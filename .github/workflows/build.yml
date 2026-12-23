@@ -545,8 +545,8 @@ jobs:
   # Essai de démarrage sous xvfb (#525, #501) : l'app démarre, « Se connecter » demande d'ouvrir un
   # navigateur (faux xdg-open), puis le retour de la connexion arrive : xdg-mime désigne Alpaga et
   # le vrai xdg-open envoie le lien à l'app ouverte. L'AppImage sous Ubuntu 22.04 et 24.04, et le
-  # .deb installé par apt sous 24.04. Informatif pour l'instant : il ne bloque pas la publication
-  # tant qu'on ne sait pas s'il est stable.
+  # .deb installé par apt sous 24.04. Un échec empêche la publication : 39 réussites sur 39, de la
+  # 0.4.11 à la 0.4.23.
   demarrage-linux:
     name: Démarrage Linux (${{ matrix.forme }}, ${{ matrix.systeme }})
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'linux' || inputs.plateforme == 'toutes' }}
@@ -581,8 +581,7 @@ jobs:
         if: matrix.forme == 'deb'
         # Sans desktop-file-utils : c'est le .deb qui doit l'amener (Depends, #754).
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick dbus-x11 xdg-utils
+          outils/apt-installer.sh xvfb xdotool imagemagick dbus-x11 xdg-utils
           sudo apt-get purge -y desktop-file-utils || true
           ! dpkg -s desktop-file-utils >/dev/null 2>&1
 
@@ -982,14 +981,14 @@ jobs:
     uses: ./.github/workflows/bout-en-bout.yml
 
   # Sur un tag v*, une fois les builds Windows, Mac et Linux réussis, leurs essais de démarrage
-  # (#816, #817) et de mise à jour (#909), et le bout en bout (#1088) : version en brouillon de ce
+  # (#816, #817, #525) et de mise à jour (#909), et le bout en bout (#1088) : version en brouillon de ce
   # dépôt, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job
   # échoue, « Re-run failed jobs » ne relance que lui.
   # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
   # réussi : signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
   publication:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' && needs.mise-a-jour-windows.result == 'success' && needs.mise-a-jour-mac.result == 'success' && needs.mise-a-jour-linux.result == 'success' && needs.bout-en-bout.result == 'success' }}
-    needs: [windows, macos, linux, android, essai-mac, essai-windows, mise-a-jour-windows, mise-a-jour-mac, mise-a-jour-linux, bout-en-bout]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' && needs.demarrage-linux.result == 'success' && needs.mise-a-jour-windows.result == 'success' && needs.mise-a-jour-mac.result == 'success' && needs.mise-a-jour-linux.result == 'success' && needs.bout-en-bout.result == 'success' }}
+    needs: [windows, macos, linux, android, essai-mac, essai-windows, demarrage-linux, mise-a-jour-windows, mise-a-jour-mac, mise-a-jour-linux, bout-en-bout]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
