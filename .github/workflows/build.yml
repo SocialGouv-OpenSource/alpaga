@@ -203,6 +203,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       machine: ${{ steps.choix.outputs.machine }}
+      lots: ${{ steps.choix.outputs.lots }}
     steps:
       - name: Choisir
         id: choix
@@ -239,9 +240,13 @@ jobs:
           else
             pourquoi="${libres} machine(s) libre(s), signal il y a ${age} s"
           fi
+          # Un lot par job : les deux architectures dans un seul sur le Mac de l'utilisateur, qui a
+          # les cœurs et la mémoire pour les compiler en même temps ; une par job chez GitHub.
           machine='["self-hosted","alpaga-mac"]'
+          lots='["aarch64-apple-darwin x86_64-apple-darwin"]'
           case "$libres" in
             0)
+              lots='["aarch64-apple-darwin","x86_64-apple-darwin"]'
               case "$REF" in
                 refs/tags/v*)
                   machine='"macos-26-intel"'; niveau=warning
@@ -250,27 +255,27 @@ jobs:
                   machine='"macos-latest"'
                   lieu="les deux binaires Mac sur des Mac Apple Silicon de GitHub" ;;
               esac ;;
-            1) lieu="les deux binaires Mac sur le Mac de l'utilisateur, l'un après l'autre" ;;
             *) lieu="les deux binaires Mac sur le Mac de l'utilisateur, en même temps" ;;
           esac
           echo "::$niveau title=Choix du Mac::$lieu : $pourquoi"
           echo "**Choix du Mac : $lieu.** $pourquoi (MAC_LOCAL « ${MAC_LOCAL:-absent} »)." >> "$GITHUB_STEP_SUMMARY"
           echo "machine=$machine" >> "$GITHUB_OUTPUT"
+          echo "lots=$lots" >> "$GITHUB_OUTPUT"
 
-  # Le moteur du Mac, une architecture par job, en parallèle (#690) : le build universel en série
-  # prenait 46 à 50 minutes (25 min pour aarch64, 21 pour x86_64, dont 7 de dépendances chacun et
-  # un lien LTO d'une quinzaine de minutes). « macos » assemble ensuite les deux binaires. Pas de
+  # Le moteur du Mac, les deux architectures en même temps : dans un seul job sur le Mac de
+  # l'utilisateur (#1233), une par job chez GitHub (#690), où le build universel en série prenait 46
+  # à 50 minutes. « macos » assemble ensuite les deux binaires. Pas de
   # cache de Rust chez GitHub : il ne servirait qu'au repli, pour 2 des 10 Go du dépôt.
   # Sur un Mac Intel de GitHub, à froid (23/12) : 49 min pour aarch64, 55 pour x86_64.
   macos-binaire:
-    name: macos-binaire (${{ matrix.cible }})
+    name: macos-binaire (${{ matrix.cibles }})
     needs: choix-mac
     if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
     strategy:
       fail-fast: true
       matrix:
-        cible: [aarch64-apple-darwin, x86_64-apple-darwin]
-    # La machine de « choix-mac » ; s'il a échoué, un Mac Intel de GitHub.
+        cibles: ${{ fromJSON(needs.choix-mac.outputs.lots || '["aarch64-apple-darwin","x86_64-apple-darwin"]') }}
+    # La machine de « choix-mac » ; s'il a échoué, un Mac Intel de GitHub par architecture.
     runs-on: ${{ fromJSON(needs.choix-mac.outputs.machine || '"macos-26-intel"') }}
     permissions:
       contents: read # la copie du dépôt
@@ -287,35 +292,36 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         with:
           toolchain: stable
-          targets: ${{ matrix.cible }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       # Sur le Mac de l'utilisateur, un dossier de compilation qui reste d'un job à l'autre, par
-      # cible.
+      # architecture. Le runner y tourne en priorité basse (Nice 5, outils/mac-local.sh).
       - name: Dossier de compilation
-        env:
-          CIBLE: ${{ matrix.cible }}
-          ENVIRONNEMENT: ${{ runner.environment }}
-        run: |
-          if [ "$ENVIRONNEMENT" = self-hosted ]; then
-            dossier="/Users/$(id -un)/cibles/app-$CIBLE"
-            echo "CARGO_TARGET_DIR=$dossier" >> "$GITHUB_ENV"
-          else
-            dossier="$PWD/src-tauri/target"
-          fi
-          echo "BINAIRE=$dossier/$CIBLE/release/alpaga" >> "$GITHUB_ENV"
+        if: runner.environment == 'self-hosted'
+        run: echo "CIBLES_MAC=/Users/$(id -un)/cibles" >> "$GITHUB_ENV"
 
       - run: npm ci
 
-      # Sans paquet : « macos » les fait, avec les signatures.
-      - name: Construire le binaire
-        run: npm run tauri build -- --no-bundle --target ${{ matrix.cible }}
+      - name: Construire les binaires
+        env:
+          CIBLES: ${{ matrix.cibles }}
+        run: outils/binaires-mac.sh $CIBLES
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: contains(matrix.cibles, 'aarch64-apple-darwin')
         with:
-          name: binaire-mac-${{ matrix.cible }}
+          name: binaire-mac-aarch64-apple-darwin
           if-no-files-found: error
           retention-days: 1
-          path: ${{ env.BINAIRE }}
+          path: binaires-mac/aarch64-apple-darwin/alpaga
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: contains(matrix.cibles, 'x86_64-apple-darwin')
+        with:
+          name: binaire-mac-x86_64-apple-darwin
+          if-no-files-found: error
+          retention-days: 1
+          path: binaires-mac/x86_64-apple-darwin/alpaga
 
   macos:
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' }}
