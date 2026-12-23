@@ -2,7 +2,7 @@
 # épingle, tourne-t-il sur un Mac, et que laisse-t-il derrière lui ? Un workflow d'un seul nœud,
 # sans outil, sur vingt conversations fictives, contre un faux serveur sur la machine elle-même.
 # Aucun secret, aucun modèle, aucun vrai message. Ne part que de cette branche ; à supprimer avec
-# elle. Mac hébergés par GitHub seulement, et après Linux : une erreur du script n'en prend aucun.
+# elle. Mac hébergés par GitHub seulement.
 name: Essai iterion
 
 on:
@@ -18,21 +18,25 @@ concurrency:
   group: essai-iterion
   cancel-in-progress: true
 
+# Troisième lancement : le Mac Apple seul ; Linux et Intel sont mesurés. GitHub abandonne un job
+# au bout de 15 minutes sans machine : faute de « machine = oui », le suivant redemande, sur
+# l'autre version de macOS. Dès qu'un essai a tourné, réussi ou non, les suivants sont sautés.
+# Pour tout arrêter : une annulation forcée, car « always() » survit à une annulation simple.
 jobs:
-  linux:
-    name: Linux
-    runs-on: ubuntu-latest
+  apple1:
+    name: Mac Apple, demande 1 (macos-15)
+    runs-on: macos-15
     timeout-minutes: 15
+    outputs:
+      machine: ${{ steps.machine.outputs.obtenue }}
     permissions:
       contents: read # la copie du dépôt
-    steps:
+    steps: &etapes
+      - id: machine
+        run: echo "obtenue=oui" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Outils
-        run: |
-          node --version
-          command -v strace || sudo apt-get install -y -q strace
       - name: L'appel direct du prototype, seul
         run: cargo build --release --locked --manifest-path outils/essai-iterion/direct/Cargo.toml
       - name: Essai
@@ -40,33 +44,78 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mesures-linux
+          name: mesures-${{ github.job }}
           path: mesures.json
           retention-days: 14
 
-  mac:
-    name: Mac (${{ matrix.systeme }})
-    needs: linux
-    strategy:
-      fail-fast: false
-      matrix:
-        # Second lancement : le Mac Apple seul, faute de machine au premier ; Intel y est passé.
-        systeme: [macos-latest]
-    runs-on: ${{ matrix.systeme }}
+  apple2:
+    name: Mac Apple, demande 2 (macos-26)
+    needs: apple1
+    if: always() && needs.apple1.result != 'skipped' && needs.apple1.outputs.machine != 'oui'
+    runs-on: macos-26
     timeout-minutes: 15
+    outputs:
+      machine: ${{ steps.machine.outputs.obtenue }}
     permissions:
       contents: read # la copie du dépôt
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: L'appel direct du prototype, seul
-        run: cargo build --release --locked --manifest-path outils/essai-iterion/direct/Cargo.toml
-      - name: Essai
-        run: node outils/essai-iterion/essai.mjs mesures.json outils/essai-iterion/direct/target/release/appel-direct
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: mesures-${{ matrix.systeme }}
-          path: mesures.json
-          retention-days: 14
+    steps: *etapes
+
+  apple3:
+    name: Mac Apple, demande 3 (macos-15)
+    needs: apple2
+    if: always() && needs.apple2.result != 'skipped' && needs.apple2.outputs.machine != 'oui'
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      machine: ${{ steps.machine.outputs.obtenue }}
+    permissions:
+      contents: read # la copie du dépôt
+    steps: *etapes
+
+  apple4:
+    name: Mac Apple, demande 4 (macos-26)
+    needs: apple3
+    if: always() && needs.apple3.result != 'skipped' && needs.apple3.outputs.machine != 'oui'
+    runs-on: macos-26
+    timeout-minutes: 15
+    outputs:
+      machine: ${{ steps.machine.outputs.obtenue }}
+    permissions:
+      contents: read # la copie du dépôt
+    steps: *etapes
+
+  apple5:
+    name: Mac Apple, demande 5 (macos-15)
+    needs: apple4
+    if: always() && needs.apple4.result != 'skipped' && needs.apple4.outputs.machine != 'oui'
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      machine: ${{ steps.machine.outputs.obtenue }}
+    permissions:
+      contents: read # la copie du dépôt
+    steps: *etapes
+
+  apple6:
+    name: Mac Apple, demande 6 (macos-26)
+    needs: apple5
+    if: always() && needs.apple5.result != 'skipped' && needs.apple5.outputs.machine != 'oui'
+    runs-on: macos-26
+    timeout-minutes: 15
+    outputs:
+      machine: ${{ steps.machine.outputs.obtenue }}
+    permissions:
+      contents: read # la copie du dépôt
+    steps: *etapes
+
+  apple7:
+    name: Mac Apple, demande 7 (macos-15)
+    needs: apple6
+    if: always() && needs.apple6.result != 'skipped' && needs.apple6.outputs.machine != 'oui'
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      machine: ${{ steps.machine.outputs.obtenue }}
+    permissions:
+      contents: read # la copie du dépôt
+    steps: *etapes
