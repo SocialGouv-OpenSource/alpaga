@@ -12,6 +12,7 @@ mod autostart;
 mod backup;
 mod browser;
 mod capture;
+mod digest_confirm;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
@@ -856,6 +857,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        // La confirmation de l'adresse de la synthèse, réservée à sa fenêtre (#1033).
+        .plugin(digest_confirm::plugin())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .setup(move |app| {
             // Bureau : la sortie standard, et un fichier dans le dossier des
@@ -1046,6 +1049,8 @@ pub fn run() {
             matrix::digest::digest_configure,
             matrix::digest::digest_disable,
             matrix::digest::digest_seen,
+            matrix::digest::digest_room_include,
+            matrix::digest::digest_room_dismiss,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,

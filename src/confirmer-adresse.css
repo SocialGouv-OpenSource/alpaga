@@ -1,0 +1,120 @@
+/* Fenêtre de confirmation de l'adresse du service de synthèse (#1033). */
+:root {
+  color-scheme: light dark;
+  --text: #1f2329;
+  --text-2: #3d434c;
+  --bg: #fff;
+  --border: #c9ced6;
+  --accent: #1f5fbf;
+  --accent-text: #fff;
+  --warning-bg: #fff4e0;
+  --focus: #1f5fbf;
+  font-family: "Inter Variable", system-ui, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e3e7ee;
+    --text-2: #c2c9d5;
+    --bg: #161b24;
+    --border: #4a5261;
+    --accent: #8ab4f8;
+    --accent-text: #10141b;
+    --warning-bg: #3a2e17;
+    --focus: #8ab4f8;
+  }
+}
+
+body {
+  margin: 0;
+}
+
+.confirm {
+  padding: 24px 28px;
+  max-width: 640px;
+}
+
+h1 {
+  font-size: 1.25rem;
+  margin: 0 0 12px;
+}
+
+.confirm-list {
+  margin: 16px 0;
+}
+
+.confirm-row {
+  margin-bottom: 12px;
+}
+
+.confirm-row dt {
+  color: var(--text-2);
+  font-size: 0.9rem;
+}
+
+.confirm-row dd {
+  margin: 2px 0 0;
+}
+
+.confirm-host {
+  display: block;
+  font-size: 1.1rem;
+}
+
+.confirm-url {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+
+.confirm-warning {
+  background: var(--warning-bg);
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+
+.confirm-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 16px 0 8px;
+}
+
+.confirm-button {
+  font: inherit;
+  padding: 8px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.confirm-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.confirm-button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.confirm-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.confirm-hint {
+  color: var(--text-2);
+  font-size: 0.9rem;
+}
+
+.confirm-status:empty {
+  display: none;
+}

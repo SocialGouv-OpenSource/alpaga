@@ -69,6 +69,10 @@ src-tauri/src/capture.rs
 src-tauri/Entitlements.plist
 src-tauri/Info.plist
 src-tauri/capabilities/*
+src-tauri/build.rs
+src-tauri/src/digest_confirm.rs
+confirmer-adresse.html
+src/confirmer-adresse.ts
 src-tauri/tauri.conf.json ~ csp|pubkey|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
 src-tauri/tauri.ios.conf.json ! "(version|bundleVersion)":
 src-tauri/tauri.android.conf.json ! "version":
