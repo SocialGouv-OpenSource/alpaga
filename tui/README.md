@@ -18,13 +18,16 @@ curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/t
 
 Le script prend le binaire de la dernière version publiée et le met dans `~/.local/bin`, ou dans le dossier donné par `ALPAGA_TUI_DOSSIER`. Le relancer met alpaga-tui à jour. Le binaire n'est pas signé, mais téléchargé ainsi, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
 
-Les binaires de `main`, plus récents que la dernière version, sont construits par le workflow « TUI » et gardés 30 jours :
+Pour un binaire de `main`, plus récent que la dernière version, lancez le workflow « TUI » à la demande. Une fois le lancement fini, téléchargez le binaire, gardé 30 jours :
 
 ```bash
-gh run list --workflow tui.yml --branch main --limit 1
+gh workflow run tui.yml --ref main
+gh run list --workflow tui.yml --branch main --event workflow_dispatch --limit 1
 gh run download <numéro du lancement> -n alpaga-tui-macos   # ou alpaga-tui-linux
 chmod +x alpaga-tui
 ```
+
+Celui du Mac n'est construit que si le Mac qui sert aux builds est libre ; le résumé du lancement le dit. Il est aussi construit chaque nuit : pour le prendre, remplacez `workflow_dispatch` par `schedule`.
 
 ## La première connexion
 
