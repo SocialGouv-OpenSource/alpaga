@@ -148,6 +148,8 @@ interface ResultProps {
    * est montré et la ligne ne mène nulle part : ce n’est plus un bouton.
    */
   roomName?: string;
+  /** La ligne se lit sans mener nulle part (source d’une synthèse d’essai, #1023) : ce n’est pas un bouton. */
+  still?: boolean;
 }
 
 /** Un message hors de sa conversation (recherche, mentions, enregistrés, sources d’une synthèse) : un clic y mène. */
@@ -165,6 +167,7 @@ export function Result({
   onOpen,
   sameChannel = false,
   roomName,
+  still = false,
 }: ResultProps) {
   const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
@@ -204,7 +207,7 @@ export function Result({
   // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés, sources d’une synthèse.
   return (
     <div role="listitem" style={{ position: "relative" }}>
-      {gone ? (
+      {gone || still ? (
         // Le fond est posé ici : sans lui, le survol d’un résultat cliquable s’appliquerait.
         <div className="result" style={{ background: "var(--surface)" }}>
           {content}

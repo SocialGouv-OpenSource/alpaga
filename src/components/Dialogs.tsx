@@ -109,6 +109,7 @@ import type {
 } from "../lib/types";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
+import { DigestSetupDialog } from "./DigestSetup";
 import {
   IconAlert,
   IconBellOff,
@@ -135,9 +136,11 @@ interface OverlayProps {
   top?: number;
   /** Confirmation (role alertdialog) : identifiants du titre et du texte. */
   alert?: { title: string; text: string };
+  /** Clic sur le fond : la fenêtre décide (une saisie à ne pas perdre, #1023), au lieu de se fermer. */
+  onClose?: () => void;
 }
 
-function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+export function Overlay({ children, label, top = 80, alert, onClose = closeModal }: OverlayProps) {
   const shell = useRef<HTMLDivElement>(null);
   useDialogFocus(shell);
   return (
@@ -145,7 +148,7 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
       className="overlay"
       style={{ "--overlay-top": `${top}px` } as CSSProperties}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeModal();
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
@@ -164,14 +167,22 @@ function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   );
 }
 
-function DialogHead({ title, sub }: { title: string; sub: ReactNode }) {
+export function DialogHead({
+  title,
+  sub,
+  onClose = closeModal,
+}: {
+  title: string;
+  sub: ReactNode;
+  onClose?: () => void;
+}) {
   return (
     <div className="dialog-head">
       <div className="dialog-head-text">
         <h2>{title}</h2>
         <p>{sub}</p>
       </div>
-      <button type="button" className="icon-btn icon-btn-lg" onClick={closeModal} aria-label="Fermer" title="Fermer">
+      <button type="button" className="icon-btn icon-btn-lg" onClick={onClose} aria-label="Fermer" title="Fermer">
         <IconClose />
       </button>
     </div>
@@ -2411,6 +2422,7 @@ export function Modals() {
   if (modal === "about") return <AboutDialog />;
   if (modal === "remind") return <RemindDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
+  if (modal === "digest") return <DigestSetupDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
 }

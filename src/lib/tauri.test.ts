@@ -3,7 +3,7 @@
 // aucune erreur de compilation, la ligne « Synthèse » ne s'afficherait simplement jamais.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { BackendEvents, DigestState } from "./types";
+import type { BackendEvents, DigestConfig, DigestState, EngineProgress } from "./types";
 
 const bridge = vi.hoisted(() => ({
   calls: [] as Array<[string, unknown]>,
@@ -55,5 +55,44 @@ describe("pont vers le moteur : Synthèse (#1022)", () => {
     expect(received).toEqual([state]);
     stop();
     expect(bridge.listeners.has("digest")).toBe(false);
+  });
+
+  it("assistant et réglages (#1023) : digest_configure, digest_disable, digest_models et digest_preview, avec leurs arguments", async () => {
+    const backend = createTauriBackend();
+    const config = { brief: "consigne" } as DigestConfig;
+    expect(await backend.digestConfigure(config, "cle")).toEqual({ command: "digest_configure" });
+    expect(await backend.digestConfigure(config, null)).toEqual({ command: "digest_configure" });
+    expect(await backend.digestDisable()).toEqual({ command: "digest_disable" });
+    expect(await backend.digestModels("https://modeles.exemple.fr", "cle")).toEqual({ command: "digest_models" });
+    expect(await backend.digestModels("https://modeles.exemple.fr", null)).toEqual({ command: "digest_models" });
+    expect(await backend.digestPreview(config, null)).toEqual({ command: "digest_preview" });
+    expect(bridge.calls).toEqual([
+      ["digest_configure", { config, key: "cle" }],
+      ["digest_configure", { config, key: null }],
+      ["digest_disable", undefined],
+      ["digest_models", { baseUrl: "https://modeles.exemple.fr", key: "cle" }],
+      ["digest_models", { baseUrl: "https://modeles.exemple.fr", key: null }],
+      ["digest_preview", { config, key: null }],
+    ]);
+  });
+
+  it("moteur de synthèse (#1023) : iterion_state, iterion_install, et l'événement « iterion-progress »", async () => {
+    const backend = createTauriBackend();
+    expect(await backend.iterionState()).toEqual({ command: "iterion_state" });
+    expect(await backend.iterionInstall()).toEqual({ command: "iterion_install" });
+    expect(bridge.calls).toEqual([
+      ["iterion_state", undefined],
+      ["iterion_install", undefined],
+    ]);
+
+    const received: EngineProgress[] = [];
+    const handlers = new Proxy({} as BackendEvents, {
+      get: (_, name) => (name === "iterionProgress" ? (progress: EngineProgress) => received.push(progress) : () => {}),
+    });
+    const stop = await backend.on(handlers);
+    bridge.listeners.get("iterion-progress")?.({ payload: { downloaded: 5, total: 10 } });
+    expect(received).toEqual([{ downloaded: 5, total: 10 }]);
+    stop();
+    expect(bridge.listeners.has("iterion-progress")).toBe(false);
   });
 });

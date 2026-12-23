@@ -536,6 +536,8 @@ export interface BackendEvents {
   notificationSound(cue: SoundCue): void;
   /** Synthèse (#1018) : son état a changé (exécution lancée ou finie, synthèse écrite, réglage). */
   digest(state: DigestState): void;
+  /** Moteur de synthèse (#1023) : avancée de son téléchargement. */
+  iterionProgress(progress: EngineProgress): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -721,6 +723,22 @@ export interface DigestState {
   seen: number;
 }
 
+/** Le moteur de synthèse, un programme à part que l’app télécharge (#1018). */
+export interface Engine {
+  /** Faux sur le téléphone, et sur un système sans moteur. */
+  supported: boolean;
+  version: string;
+  /** Taille du téléchargement, en octets. */
+  size: number;
+  installed: boolean;
+}
+
+/** Avancée du téléchargement du moteur de synthèse, en octets. */
+export interface EngineProgress {
+  downloaded: number;
+  total: number;
+}
+
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {
   id: string;
@@ -851,6 +869,22 @@ export interface Backend {
   digestSeen(ts: number): Promise<DigestState>;
   /** Écrit une synthèse maintenant ; rend l’état une fois l’exécution finie. */
   digestRunNow(): Promise<DigestState>;
+  /**
+   * Enregistre les réglages et active la Synthèse (#1023) ; rend l’état. Le moteur valide tout
+   * et refuse par une phrase. `key` : la clé du service, `null` pour garder celle qui est rangée ;
+   * elle est exigée à la première activation et dès que l’adresse change.
+   */
+  digestConfigure(config: DigestConfig, key: string | null): Promise<DigestState>;
+  /** Désactive la Synthèse et efface réglages, clé et synthèses ; rend l’état. */
+  digestDisable(): Promise<DigestState>;
+  /** Les modèles que propose le service à cette adresse. */
+  digestModels(baseUrl: string, key: string | null): Promise<string[]>;
+  /** Une synthèse d’essai des dernières 24 heures, non enregistrée ; `null` : rien à signaler. */
+  digestPreview(config: DigestConfig, key: string | null): Promise<DigestEntry | null>;
+  /** Le moteur de synthèse : pris en charge ici, déjà téléchargé ? */
+  iterionState(): Promise<Engine>;
+  /** Télécharge le moteur de synthèse (événement `iterionProgress`) ; rend son état. */
+  iterionInstall(): Promise<Engine>;
   /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
   savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
   /** Retire un message de la liste, sur tous les appareils ; rend la liste. */

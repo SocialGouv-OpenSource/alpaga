@@ -13,6 +13,7 @@ import { stepHistory, useChannelHistory } from "./lib/history";
 import { useHoverBarEscape } from "./lib/hoverbar";
 import {
   closeModal,
+  digestAsksBeforeLeaving,
   closeRhs,
   getState,
   mainLabel,
@@ -45,6 +46,7 @@ function useShortcuts() {
       if ((IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && e.key === "/") {
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "shortcuts") closeModal();
         else openModal("shortcuts");
         return;
@@ -52,6 +54,7 @@ function useShortcuts() {
       // Windows et Linux : « Réglages » à Ctrl+, comme ⌘, dans le menu du Mac (#636).
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "," && !IS_MAC) {
         e.preventDefault();
+        if (digestAsksBeforeLeaving()) return;
         openModal("appearance");
         return;
       }
@@ -93,12 +96,14 @@ function useShortcuts() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
       } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
         // Le même champ, la recherche portant sur le canal ouvert (#178).
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "switcher") closeModal();
         else openModal("switcher", s.view === "channel" ? s.channelId : null);
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {

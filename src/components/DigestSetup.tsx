@@ -1,0 +1,1182 @@
+// Synthèse (#1023) : l’assistant qui l’active, en six étapes, et la fenêtre qui la règle une fois
+// activée. La saisie vit dans le magasin (`digestSetup`), sauf la clé du service : elle reste
+// dans son champ, part au moteur avec la demande, et disparaît avec la fenêtre. Tout texte venu
+// du moteur ou du service (refus, modèles, synthèse d’essai) est montré en texte brut.
+
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type InputHTMLAttributes,
+  type ReactNode,
+} from "react";
+import { clip } from "../lib/digest";
+import { BRIEF_MAX, buildBrief, GROUPINGS, IGNORED, LENGTHS, MATTERS, type BriefChoice } from "../lib/digest-brief";
+import {
+  briefBlocker,
+  channelGroups,
+  chars,
+  DEFAULT_DAILY,
+  draftChanged,
+  keyBlocker,
+  keyRequired,
+  megabytes,
+  scheduleBlocker,
+  scopeBlocker,
+  serviceUrl,
+  SETUP_STEPS,
+  stepBlocker,
+  type DigestSetup,
+  type DigestTrial,
+} from "../lib/digest-setup";
+import { plural } from "../lib/format";
+import {
+  checkDigestService,
+  closeDigestSetup,
+  closeModal,
+  digestKeyEdited,
+  disableDigest,
+  editDigestDraft,
+  digestWindowGone,
+  installEngine,
+  rebuildDigestBrief,
+  retryDigest,
+  saveDigest,
+  setDigestQuestion,
+  tryDigest,
+  useStore,
+} from "../lib/store";
+import type { DigestAnswers, DigestSchedule } from "../lib/types";
+import { DialogHead, Overlay } from "./Dialogs";
+import { DigestCard } from "./Main";
+import { ChannelIcon, channelName } from "./ui";
+
+/** Nom de la fenêtre : celui de l’entrée « Synthèse… » du menu du compte, qui l’ouvre. */
+const WINDOW_LABEL = "Synthèse…";
+
+/** Longueur montrée d’un refus : le service du modèle peut répondre une page entière. */
+const ERROR_MAX = 500;
+
+/** Un refus du moteur, tel qu’il l’a dit, après ce qu’il empêche. */
+const said = (lead: string, text: string) => `${lead}\u00a0: ${clip(text, ERROR_MAX)}`;
+
+/** Un bouton au long libellé : sur plusieurs lignes dans une fenêtre étroite, au lieu de sortir de l’écran. */
+const LONG_LABEL = { height: "auto", minHeight: 36, whiteSpace: "normal" } as const;
+
+/** Zone d’erreur toujours en place : son texte est annoncé dès qu’il arrive. */
+function Problem({ id, text }: { id?: string; text: string | null }) {
+  return (
+    <div role="alert" id={id}>
+      {text && (
+        <p className="row-error" style={{ margin: "6px 0 0", fontSize: 13, overflowWrap: "anywhere" }}>
+          {text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Le focus revient où il était quand une question se referme sans que rien ne soit fait. Ce qui
+ * l’avait reste monté pendant la question, caché : c’est le même élément qui le retrouve. Il
+ * n’est rendu que s’il est perdu : quand la question tombe d’elle-même pendant une frappe, le
+ * champ où l’agent écrit le garde.
+ */
+function useFocusBack(open: boolean) {
+  const from = useRef<HTMLElement | null>(null);
+  const was = useRef(false);
+  if (open && !was.current) from.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  useLayoutEffect(() => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (was.current && !open && lost && from.current?.isConnected) from.current.focus();
+    was.current = open;
+  }, [open]);
+}
+
+/**
+ * La question de fermeture. `loss` dit ce qu’une fermeture ferait perdre : tant qu’il y en a
+ * une, ce par quoi l’agent demande à quitter la fenêtre (Échap, clic sur le fond, « Fermer »,
+ * « Annuler ») pose la question au lieu de fermer. Un raccourci global ou une action du menu la
+ * posent aussi, par le magasin. Tout le reste remplace cette fenêtre comme une autre. `escape`
+ * passe avant pour Échap, quand une autre question est déjà posée (elle rend vrai quand elle a
+ * pris la touche).
+ */
+function useGuardedClose(loss: string | null, escape?: () => boolean) {
+  const [asking, setAsking] = useState(false);
+  const live = useRef({ loss, asking, escape });
+  live.current = { loss, asking, escape };
+  useFocusBack(asking);
+  const request = useRef(() => {
+    if (live.current.loss === null) closeModal();
+    else setAsking(true);
+  }).current;
+  useEffect(() => {
+    setDigestQuestion(() => {
+      if (live.current.loss === null) return false;
+      setAsking(true);
+      return true;
+    });
+    // En capture : le raccourci global d’Échap fermerait la fenêtre sans rien demander.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (live.current.escape?.()) return;
+      if (live.current.asking) setAsking(false);
+      else request();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      setDigestQuestion(null);
+      document.removeEventListener("keydown", onKey, true);
+      // La fenêtre quitte l’écran : fermée par autre chose que l’agent, elle le dit.
+      digestWindowGone();
+    };
+  }, [request]);
+  // Plus rien à perdre (la clé effacée, l’enregistrement parti) : la question tombe, et ne
+  // revient pas d’elle-même quand il y a de nouveau quelque chose à perdre.
+  if (asking && loss === null) setAsking(false);
+  return { asking, loss, request, stay: () => setAsking(false) };
+}
+
+/** Une question posée dans la fenêtre, avant un geste qui perd ou efface quelque chose. */
+function Question({
+  text,
+  confirm,
+  cancel,
+  danger,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  text: string;
+  confirm: string;
+  cancel: string;
+  danger?: boolean;
+  busy?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    // Un nom fixe : celui du texte répéterait les mots d’un champ voisin (« consigne »).
+    <div role="group" aria-label="Confirmation" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div className="note warn" role="alert">
+        <span style={{ minWidth: 0 }}>{text}</span>
+      </div>
+      <div className="dialog-foot" style={{ padding: "0 0 20px", flexWrap: "wrap" }}>
+        <span className="grow" />
+        {/* Pendant que le moteur travaille, renoncer ne déferait rien : le bouton reste, sans effet. */}
+        <button
+          type="button"
+          className="btn btn-secondary"
+          autoFocus
+          aria-disabled={busy || undefined}
+          onClick={() => {
+            if (!busy) onCancel();
+          }}
+        >
+          {cancel}
+        </button>
+        <button
+          type="button"
+          className={`btn ${danger ? "btn-danger" : "btn-secondary"}`}
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
+          onClick={onConfirm}
+        >
+          {confirm}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * La clé du service, dans son champ seulement. Elle ne vaut que pour l’adresse sous laquelle
+ * elle a été tapée : dès que l’adresse change, elle est effacée, pour l’assistant comme pour
+ * les réglages, avant tout envoi. Le magasin apprend qu’elle a changé, jamais ce qu’elle vaut.
+ */
+function useServiceKey(baseUrl: string): [string, (secret: string) => void] {
+  // Comme le moteur la range : une barre finale ou une majuscule de plus ne font pas une autre adresse.
+  const address = serviceUrl(baseUrl);
+  const [held, setHeld] = useState({ secret: "", address });
+  // Pendant le rendu : aucun rendu, donc aucun bouton, ne voit la clé d’une autre adresse.
+  if (held.address !== address) setHeld({ secret: "", address });
+  const secret = held.address === address ? held.secret : "";
+  const setSecret = (next: string) => {
+    setHeld({ secret: next, address });
+    digestKeyEdited(next.trim() !== "");
+  };
+  return [secret, setSecret];
+}
+
+/**
+ * Le champ de la clé. Non contrôlé : React recopierait la valeur d’un champ contrôlé dans
+ * l’attribut `value`, donc dans le HTML de la page. Seule la propriété du champ la porte.
+ */
+function SecretInput({
+  secret,
+  setSecret,
+  ...props
+}: { secret: string; setSecret: (secret: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "defaultValue">) {
+  const field = useRef<HTMLInputElement>(null);
+  // Le champ retrouvé (retour à l’étape du service) reprend la clé ; la clé effacée vide le champ.
+  useLayoutEffect(() => {
+    if (field.current && field.current.value !== secret) field.current.value = secret;
+  }, [secret]);
+  return (
+    <input
+      {...props}
+      ref={field}
+      type="password"
+      autoComplete="off"
+      spellCheck={false}
+      onChange={(e) => setSecret(e.target.value)}
+    />
+  );
+}
+
+interface FieldsProps {
+  setup: DigestSetup;
+}
+
+interface SecretProps extends FieldsProps {
+  /** La clé du service : dans son champ seulement, jamais dans le magasin. */
+  secret: string;
+  setSecret: (secret: string) => void;
+}
+
+/** Le service : son adresse, sa clé, « Vérifier », et le modèle. */
+function ServiceFields({ setup, secret, setSecret }: SecretProps) {
+  const digest = useStore((s) => s.digest);
+  const id = useId();
+  const { draft, models } = setup;
+  const needed = setup.keyWiped || keyRequired(digest, draft.baseUrl);
+  const listed = models && draft.model && !models.includes(draft.model) ? [draft.model, ...models] : models;
+  return (
+    <>
+      <div>
+        <label className="label" htmlFor={`${id}-url`}>
+          Adresse du service
+        </label>
+        <input
+          id={`${id}-url`}
+          className="field"
+          type="text"
+          inputMode="url"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          placeholder="https://modeles.exemple.fr"
+          value={draft.baseUrl}
+          aria-describedby={`${id}-url-hint ${id}-check`}
+          onChange={(e) => editDigestDraft({ baseUrl: e.target.value })}
+        />
+        <p className="field-hint" id={`${id}-url-hint`}>
+          L’adresse en https du service qui donne accès au modèle. Les messages des canaux choisis y sont envoyés.
+        </p>
+      </div>
+      <div>
+        <label className="label" htmlFor={`${id}-key`}>
+          Clé du service
+        </label>
+        <SecretInput
+          id={`${id}-key`}
+          className="field"
+          required={needed}
+          secret={secret}
+          setSecret={setSecret}
+          aria-describedby={`${id}-key-hint ${id}-check`}
+        />
+        <p className="field-hint" id={`${id}-key-hint`}>
+          {setup.keyWiped
+            ? "La clé que vous aviez tapée a été effacée, l’adresse ayant changé\u00a0: retapez-la."
+            : needed
+              ? "Alpaga la range chiffrée sur cet appareil, pour cette adresse seulement. Elle ne s’affiche plus ensuite."
+            : "Laissez vide pour garder la clé rangée. Une autre adresse en demandera une nouvelle."}
+        </p>
+      </div>
+      <div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          aria-disabled={setup.checking || undefined}
+          aria-busy={setup.checking || undefined}
+          onClick={() => void checkDigestService(secret)}
+        >
+          {setup.checking ? "Vérification…" : "Vérifier"}
+        </button>
+        <Problem
+          id={`${id}-check`}
+          text={setup.modelsError === null ? null : said("La vérification du service a échoué", setup.modelsError)}
+        />
+        {setup.modelsError !== null && (
+          <p className="field-hint">Vous pouvez saisir le nom du modèle à la main.</p>
+        )}
+      </div>
+      <div>
+        <label className="label" htmlFor={`${id}-model`}>
+          Modèle
+        </label>
+        {listed ? (
+          <select
+            id={`${id}-model`}
+            className="field"
+            value={draft.model}
+            aria-describedby={`${id}-model-hint`}
+            onChange={(e) => editDigestDraft({ model: e.target.value })}
+          >
+            {draft.model === "" && <option value="">Choisir un modèle</option>}
+            {listed.map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            id={`${id}-model`}
+            className="field"
+            type="text"
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            maxLength={200}
+            value={draft.model}
+            aria-describedby={`${id}-model-hint`}
+            onChange={(e) => editDigestDraft({ model: e.target.value })}
+          />
+        )}
+        <p className="field-hint" id={`${id}-model-hint`}>
+          {models
+            ? `${plural(models.length, "modèle proposé", "modèles proposés")} par le service.`
+            : "«\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose."}
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** Le moteur de synthèse : son état, son téléchargement et son avancée. */
+function EngineBlock() {
+  const engine = useStore((s) => s.digestEngine);
+  const id = useId();
+  const status = useRef<HTMLParagraphElement>(null);
+  const installed = !!engine.state?.installed;
+  const was = useRef(installed);
+  // Le bouton de téléchargement disparaît quand le moteur est là : s’il avait le focus, il passe à l’état.
+  useLayoutEffect(() => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (installed && !was.current && lost) status.current?.focus();
+    was.current = installed;
+  }, [installed]);
+  const { state, download } = engine;
+  return (
+    <div>
+      <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Moteur de synthèse</h3>
+      {!state && engine.error === null && <p style={{ margin: 0 }}>Recherche du moteur de synthèse…</p>}
+      {state && !state.supported && (
+        <div className="note warn">
+          <span>
+            {"Ce système n’a pas de moteur de synthèse\u00a0: la Synthèse ne peut pas y être activée."}
+          </span>
+        </div>
+      )}
+      {state?.supported && installed && (
+        <p ref={status} tabIndex={-1} style={{ margin: 0, outline: "none" }}>
+          Le moteur de synthèse est téléchargé{state.version ? ` (version ${state.version})` : ""}.
+        </p>
+      )}
+      {state?.supported && !installed && (
+        <>
+          <p style={{ margin: "0 0 8px" }} id={`${id}-about`}>
+            La synthèse est écrite par un programme à part, qu’Alpaga télécharge une fois depuis GitHub. Le
+            téléchargement continue pendant les étapes suivantes.
+          </p>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={LONG_LABEL}
+            aria-describedby={`${id}-about`}
+            aria-disabled={download ? true : undefined}
+            aria-busy={download ? true : undefined}
+            onClick={() => void installEngine()}
+          >
+            {download ? "Téléchargement en cours…" : `Télécharger le moteur de synthèse (${megabytes(state.size)})`}
+          </button>
+          {download && (
+            <div style={{ marginTop: 8 }}>
+              <progress
+                className="index-progress"
+                max={100}
+                value={download.percent ?? undefined}
+                aria-label="Téléchargement du moteur de synthèse"
+              />
+              {download.percent !== null && (
+                <span aria-hidden="true" className="field-hint">
+                  {`${download.percent}\u00a0%`}
+                </span>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      <Problem
+        text={
+          engine.error === null
+            ? null
+            : said(state ? "Le téléchargement du moteur de synthèse a échoué" : "Moteur de synthèse introuvable", engine.error)
+        }
+      />
+    </div>
+  );
+}
+
+/** Les canaux que la synthèse a le droit de lire : ceux cochés, ou tous. */
+function ChannelsFields({ setup }: FieldsProps) {
+  const teams = useStore((s) => s.teams);
+  const channels = useStore((s) => s.channels);
+  const groups = useMemo(() => channelGroups(teams, channels), [teams, channels]);
+  const name = useId();
+  const { draft } = setup;
+  const picked = new Set(draft.rooms);
+  const listed = groups.flatMap((group) => group.channels);
+  const count = listed.filter((c) => picked.has(c.id)).length;
+  const toggle = (roomId: string, on: boolean) =>
+    editDigestDraft({ rooms: on ? [...draft.rooms, roomId] : draft.rooms.filter((id) => id !== roomId) });
+  return (
+    <fieldset className="choice-group">
+      <legend className="label">Canaux lus pour la synthèse</legend>
+      <label className={`choice${draft.scope === "selected" ? " on" : ""}`}>
+        <input
+          type="radio"
+          name={name}
+          checked={draft.scope === "selected"}
+          onChange={() => editDigestDraft({ scope: "selected" })}
+        />
+        <span>
+          <span className="choice-title">Les canaux que je coche</span>
+          <span className="choice-desc">Un canal rejoint plus tard n’est lu que si vous le cochez ici.</span>
+        </span>
+      </label>
+      {draft.scope === "selected" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => editDigestDraft({ rooms: listed.map((c) => c.id) })}
+            >
+              Tout cocher
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => editDigestDraft({ rooms: [] })}>
+              Tout décocher
+            </button>
+            <span className="field-hint" style={{ margin: 0 }} role="status">
+              {count === 0 ? "Aucun canal coché" : plural(count, "canal coché", "canaux cochés")}
+            </span>
+          </div>
+          <div
+            style={{
+              maxHeight: 260,
+              overflowY: "auto",
+              border: "1px solid var(--line)",
+              borderRadius: 10,
+              padding: "10px 4px",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+            }}
+          >
+            {groups.map((group) => (
+              <fieldset key={group.id} className="choice-group" style={{ gap: 2 }}>
+                <legend className="menu-label">{group.label}</legend>
+                {group.channels.map((c) => (
+                  <label key={c.id} className="choice plain">
+                    <input type="checkbox" checked={picked.has(c.id)} onChange={(e) => toggle(c.id, e.target.checked)} />
+                    <span style={{ display: "inline-flex", gap: 6, alignItems: "center", minWidth: 0 }}>
+                      <span aria-hidden="true" style={{ display: "inline-flex", flex: "none" }}>
+                        <ChannelIcon channel={c} />
+                      </span>
+                      <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>{channelName(c)}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+        </div>
+      )}
+      <label className={`choice${draft.scope === "all" ? " on" : ""}`}>
+        <input type="radio" name={name} checked={draft.scope === "all"} onChange={() => editDigestDraft({ scope: "all" })} />
+        <span>
+          <span className="choice-title">Tous mes canaux, y compris ceux que je rejoindrai</span>
+          <span className="choice-desc">Les messages de tout canal rejoint plus tard partiront aussi vers le service.</span>
+        </span>
+      </label>
+      {draft.scope === "all" && (
+        <label className="choice plain">
+          <input
+            type="checkbox"
+            checked={draft.includeDirect}
+            onChange={(e) => editDigestDraft({ includeDirect: e.target.checked })}
+          />
+          <span>
+            <span className="choice-title">et mes conversations privées</span>
+            <span className="choice-desc">Messages directs et groupes, présents et à venir.</span>
+          </span>
+        </label>
+      )}
+    </fieldset>
+  );
+}
+
+/** Une liste de cases dont les réponses gardent les identifiants cochés. */
+function Checks({
+  legend,
+  choices,
+  picked,
+  onChange,
+  children,
+}: {
+  legend: string;
+  choices: BriefChoice[];
+  picked: string[];
+  onChange: (picked: string[]) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <fieldset className="choice-group" style={{ gap: 2 }}>
+      <legend className="label">{legend}</legend>
+      {choices.map((choice) => (
+        <label key={choice.id} className="choice plain">
+          <input
+            type="checkbox"
+            checked={picked.includes(choice.id)}
+            onChange={(e) =>
+              onChange(e.target.checked ? [...picked, choice.id] : picked.filter((id) => id !== choice.id))
+            }
+          />
+          <span>{choice.label}</span>
+        </label>
+      ))}
+      {children}
+    </fieldset>
+  );
+}
+
+/** Un choix parmi quelques-uns, dont la réponse garde l’identifiant. */
+function Radios({
+  legend,
+  choices,
+  value,
+  onChange,
+}: {
+  legend: string;
+  choices: BriefChoice[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const name = useId();
+  return (
+    <fieldset className="choice-group" style={{ gap: 2 }}>
+      <legend className="label">{legend}</legend>
+      {choices.map((choice) => (
+        <label key={choice.id} className="choice plain">
+          <input type="radio" name={name} checked={value === choice.id} onChange={() => onChange(choice.id)} />
+          <span>{choice.label}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** Les questions de l’assistant : d’elles vient la consigne. */
+function QuestionsFields({ setup }: FieldsProps) {
+  const id = useId();
+  const { answers } = setup.draft;
+  const answer = (patch: Partial<DigestAnswers>) => editDigestDraft({ answers: { ...answers, ...patch } });
+  return (
+    <>
+      <div>
+        <label className="label" htmlFor={`${id}-role`}>
+          Mon rôle et mes sujets
+        </label>
+        <textarea
+          id={`${id}-role`}
+          className="field field-area"
+          rows={3}
+          maxLength={1000}
+          value={answers.role}
+          aria-describedby={`${id}-role-hint`}
+          onChange={(e) => answer({ role: e.target.value })}
+        />
+        <p className="field-hint" id={`${id}-role-hint`}>
+          Par exemple, votre fonction, votre équipe et les projets que vous suivez.
+        </p>
+      </div>
+      <Checks legend="Ce qui compte" choices={MATTERS} picked={answers.matters} onChange={(matters) => answer({ matters })}>
+        <label className="sr-only" htmlFor={`${id}-matters`}>
+          Autre chose qui compte
+        </label>
+        <input
+          id={`${id}-matters`}
+          className="field"
+          type="text"
+          maxLength={500}
+          placeholder="Autre chose qui compte"
+          value={answers.mattersMore}
+          onChange={(e) => answer({ mattersMore: e.target.value })}
+        />
+      </Checks>
+      <Checks
+        legend="Ce qui ne compte pas"
+        choices={IGNORED}
+        picked={answers.ignore}
+        onChange={(ignore) => answer({ ignore })}
+      >
+        <label className="sr-only" htmlFor={`${id}-ignore`}>
+          Autre chose qui ne compte pas
+        </label>
+        <input
+          id={`${id}-ignore`}
+          className="field"
+          type="text"
+          maxLength={500}
+          placeholder="Autre chose qui ne compte pas"
+          value={answers.ignoreMore}
+          onChange={(e) => answer({ ignoreMore: e.target.value })}
+        />
+      </Checks>
+      <Radios legend="Longueur" choices={LENGTHS} value={answers.length} onChange={(length) => answer({ length })} />
+      <Radios
+        legend="Regroupement"
+        choices={GROUPINGS}
+        value={answers.grouping}
+        onChange={(grouping) => answer({ grouping })}
+      />
+    </>
+  );
+}
+
+/** La synthèse d’essai, ou ce qui l’a empêchée. Elle se lit comme dans la vue « Synthèse », sans s’ouvrir. */
+function Trial({ trial }: { trial: DigestTrial }) {
+  return (
+    <>
+      <div role="status">
+        {trial.kind === "running" && "Essai en cours…"}
+        {trial.kind === "empty" && "Rien à signaler sur les dernières 24 heures."}
+        {trial.kind === "entry" && "Synthèse d’essai, non enregistrée\u00a0:"}
+      </div>
+      <Problem text={trial.kind === "error" ? said("L’essai a échoué", trial.text) : null} />
+      {trial.kind === "entry" && (
+        <div style={{ border: "1px solid var(--line)", borderRadius: 10, overflow: "hidden" }}>
+          <DigestCard entry={trial.entry} fresh={false} day={new Date().toDateString()} still />
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * La consigne, son compteur, et « Essayer ». `rebuild` : dans l’assistant, elle se reconstruit
+ * des réponses ; modifiée à la main, elle n’est remplacée qu’après une question.
+ */
+function BriefFields({ setup, secret, rebuild }: Omit<SecretProps, "setSecret"> & { rebuild: boolean }) {
+  const installed = useStore((s) => !!s.digestEngine.state?.installed);
+  const digest = useStore((s) => s.digest);
+  const [replacing, setReplacing] = useState(false);
+  const id = useId();
+  const { draft, trial } = setup;
+  const length = chars(draft.brief);
+  const over = length > BRIEF_MAX;
+  const running = trial.kind === "running";
+  // Le champ de la clé n’est pas à l’écran dans l’assistant : la raison dit où il est.
+  const missing = keyBlocker(secret, digest, draft.baseUrl, rebuild ? ", à l’étape 2" : "", setup.keyWiped);
+  const why = !installed
+    ? "«\u00a0Essayer\u00a0» attend le moteur de synthèse, qui n’est pas encore téléchargé."
+    : missing;
+  useFocusBack(replacing);
+  // Échap referme cette question, pas la fenêtre. Sur `window` : avant la garde de la fenêtre.
+  useEffect(() => {
+    if (!replacing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setReplacing(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [replacing]);
+  return (
+    <>
+      <div>
+        <label className="label" htmlFor={`${id}-brief`}>
+          Consigne
+        </label>
+        <textarea
+          id={`${id}-brief`}
+          className="field field-area"
+          rows={10}
+          value={draft.brief}
+          aria-invalid={over || undefined}
+          aria-describedby={`${id}-brief-hint ${id}-brief-count`}
+          onChange={(e) => editDigestDraft({ brief: e.target.value, briefEdited: true })}
+        />
+        <p className="field-hint" id={`${id}-brief-hint`}>
+          Ce que le modèle doit retenir et laisser de côté. Elle part vers le service avec les messages.
+        </p>
+        <p className={over ? "row-error" : "field-hint"} id={`${id}-brief-count`}>
+          {length} sur {BRIEF_MAX} caractères{over ? "\u00a0: la consigne est trop longue" : ""}
+        </p>
+        {rebuild && draft.briefEdited && buildBrief(draft.answers) !== draft.brief && (
+          <p className="field-hint">
+            {"Modifiée à la main, la consigne ne suit plus vos réponses\u00a0; «\u00a0Reconstruire depuis mes réponses\u00a0» la refait."}
+          </p>
+        )}
+      </div>
+      {replacing && (
+        <Question
+          text="La consigne modifiée à la main sera remplacée par celle de vos réponses."
+          cancel="Garder la mienne"
+          confirm="Remplacer"
+          onCancel={() => setReplacing(false)}
+          onConfirm={() => {
+            setReplacing(false);
+            rebuildDigestBrief();
+          }}
+        />
+      )}
+      <div style={{ display: replacing ? "none" : "flex", gap: 8, flexWrap: "wrap" }}>
+        {rebuild && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            style={LONG_LABEL}
+            onClick={() => (draft.briefEdited ? setReplacing(true) : rebuildDigestBrief())}
+          >
+            Reconstruire depuis mes réponses
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={why !== null}
+          aria-describedby={why === null ? undefined : `${id}-try-why`}
+          aria-disabled={running || undefined}
+          aria-busy={running || undefined}
+          onClick={() => void tryDigest(secret)}
+        >
+          Essayer
+        </button>
+      </div>
+      {why !== null && (
+        <p className="field-hint" id={`${id}-try-why`} style={{ margin: 0 }}>
+          {why}
+        </p>
+      )}
+      <Trial trial={trial} />
+    </>
+  );
+}
+
+const sameSchedule = (a: DigestSchedule, b: DigestSchedule) =>
+  a.kind === b.kind && (a.kind !== "every" || (b.kind === "every" && a.hours === b.hours));
+
+/** Le rythme : à la demande, toutes les 2 ou 4 heures, ou une fois par jour à une heure choisie. */
+function ScheduleFields({ setup }: FieldsProps) {
+  const name = useId();
+  const { schedule } = setup.draft;
+  const at = schedule.kind === "daily" ? schedule.at : DEFAULT_DAILY;
+  const choices: { schedule: DigestSchedule; title: string; desc?: string }[] = [
+    {
+      schedule: { kind: "manual" },
+      title: "À la demande",
+      desc: "Seulement quand vous cliquez sur «\u00a0Actualiser\u00a0», dans la vue «\u00a0Synthèse\u00a0».",
+    },
+    { schedule: { kind: "every", hours: 2 }, title: "Toutes les 2 heures" },
+    { schedule: { kind: "every", hours: 4 }, title: "Toutes les 4 heures" },
+    { schedule: { kind: "daily", at }, title: "Une fois par jour" },
+  ];
+  return (
+    <fieldset className="choice-group">
+      <legend className="label">Quand écrire une synthèse</legend>
+      {choices.map((choice) => {
+        const on = sameSchedule(choice.schedule, schedule);
+        return (
+          <label key={choice.title} className={`choice${on ? " on" : ""}`}>
+            <input type="radio" name={name} checked={on} onChange={() => editDigestDraft({ schedule: choice.schedule })} />
+            <span>
+              <span className="choice-title">{choice.title}</span>
+              {choice.desc && <span className="choice-desc">{choice.desc}</span>}
+            </span>
+          </label>
+        );
+      })}
+      {schedule.kind === "daily" && (
+        <div>
+          <label className="label" htmlFor={`${name}-at`}>
+            Heure de la synthèse
+          </label>
+          <input
+            id={`${name}-at`}
+            className="field"
+            type="time"
+            required
+            style={{ width: "auto" }}
+            value={schedule.at}
+            onChange={(e) => editDigestDraft({ schedule: { kind: "daily", at: e.target.value } })}
+          />
+        </div>
+      )}
+      <p className="field-hint" style={{ margin: 0 }}>
+        Alpaga doit être ouvert pour écrire une synthèse.
+      </p>
+    </fieldset>
+  );
+}
+
+/** Étape 1 : ce qui sort de l’appareil, et l’accord de l’agent. */
+function ConsentFields({ setup }: FieldsProps) {
+  const { consent } = setup.draft;
+  return (
+    <>
+      <p style={{ margin: 0 }}>
+        La Synthèse lit les messages récents des canaux que vous choisissez, et les envoie à un modèle d’IA qui en
+        écrit un résumé. Elle est désactivée tant que vous ne l’activez pas ici.
+      </p>
+      <ul className="welcome-tour-list">
+        <li>
+          <strong>{"Ce qui part vers le service dont vous saisissez l’adresse\u00a0:"}</strong> le texte des messages
+          des canaux choisis, le nom affiché de leur auteur, le nom du canal et l’heure, avec votre consigne (votre
+          rôle et vos sujets compris). Ces messages sont chiffrés
+          dans Tchap{"\u00a0"}; ils sont déchiffrés sur cet appareil avant de partir.
+        </li>
+        <li>
+          <strong>{"Ce que GitHub voit\u00a0:"}</strong> l’adresse IP de ce poste, l’heure, qu’il s’agit d’Alpaga (sa
+          version) et, par le fichier demandé, le système de l’ordinateur, au téléchargement du moteur de synthèse.
+        </li>
+        <li>
+          <strong>{"Ce qui reste sur cet appareil\u00a0:"}</strong> les synthèses, vos réglages et la clé du service,
+          chiffrés, et effacés à la déconnexion.
+        </li>
+      </ul>
+      <label className={`choice${consent ? " on" : ""}`}>
+        <input type="checkbox" checked={consent} onChange={(e) => editDigestDraft({ consent: e.target.checked })} />
+        <span>
+          <span className="choice-title">
+            J’ai compris que les messages des canaux choisis seront envoyés à ce service
+          </span>
+          <span className="choice-desc">Vérifiez que votre administration autorise ce service pour ces échanges.</span>
+        </span>
+      </label>
+    </>
+  );
+}
+
+/** Ce que l’agent lit d’un enregistrement qui n’a pas tout pris. */
+function Notice({ text }: { text: string | null }) {
+  return (
+    <div role="alert">
+      {text && (
+        <div className="note warn">
+          <span style={{ minWidth: 0 }}>{text}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** L’assistant d’activation : une étape à la fois, « Précédent » et « Suivant », « Activer » à la fin. */
+function DigestWizard({ setup }: FieldsProps) {
+  const digest = useStore((s) => s.digest);
+  const engine = useStore((s) => s.digestEngine);
+  const { draft } = setup;
+  const [secret, setSecret] = useServiceKey(draft.baseUrl);
+  const id = useId();
+  const step = Math.min(Math.max(draft.step, 0), SETUP_STEPS.length - 1);
+  const last = step === SETUP_STEPS.length - 1;
+  const blocker = stepBlocker(step, draft, secret, digest, engine, setup.keyWiped);
+  const channels = useStore((s) => s.channels);
+  // « Activer » accepté, l’assistant resté ouvert sur une saisie faite pendant l’attente : la
+  // Synthèse est activée, la fenêtre rouvrira sur ses réglages, et cette saisie n’y sera pas.
+  const unsaved = digest.enabled && digest.config ? secret !== "" || draftChanged(draft, digest.config, channels) : null;
+  // Pendant « Activer », ce qui est parti au clic est parti, et son issue sera dite : pas de
+  // question. Ce qui est saisi depuis se perd à la fermeture, et un message le dit alors.
+  const close = useGuardedClose(
+    setup.saving
+      ? null
+      : unsaved !== null
+        ? unsaved
+          ? UNSAVED
+          : null
+        : secret === ""
+          ? null
+          : "La clé saisie sera oubliée à la fermeture. Vos autres réponses sont gardées jusqu’à ce que vous quittiez Alpaga ou vous déconnectiez.",
+  );
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Le focus va au titre de l’étape, dès l’ouverture : le lecteur d’écran lit où l’on est, et ce
+  // qui sort de l’appareil avant la case qui l’accepte. Cet effet passe après celui de la fenêtre.
+  useEffect(() => {
+    heading.current?.focus();
+  }, [step]);
+  const go = (to: number) => editDigestDraft({ step: to });
+  return (
+    <Overlay label={WINDOW_LABEL} top={48} onClose={close.request}>
+      <div className="dialog welcome-tour">
+        <div className="dialog-body" style={{ paddingTop: 18 }}>
+          <p className="welcome-tour-count" id={`${id}-count`}>
+            Activer la Synthèse, étape {step + 1} sur {SETUP_STEPS.length}
+          </p>
+          <h2 ref={heading} tabIndex={-1} aria-describedby={`${id}-count`}>
+            {SETUP_STEPS[step]}
+          </h2>
+          {step === 0 && <ConsentFields setup={setup} />}
+          {step === 1 && (
+            <>
+              <ServiceFields setup={setup} secret={secret} setSecret={setSecret} />
+              <EngineBlock />
+            </>
+          )}
+          {step === 2 && <ChannelsFields setup={setup} />}
+          {step === 3 && <QuestionsFields setup={setup} />}
+          {step === 4 && <BriefFields setup={setup} secret={secret} rebuild />}
+          {step === 5 && <ScheduleFields setup={setup} />}
+          {last && <Problem text={setup.error === null ? null : said("Le moteur a refusé d’activer la Synthèse", setup.error)} />}
+          <Notice text={setup.notice} />
+          {blocker !== null && (
+            <p className="field-hint" id={`${id}-why`} style={{ margin: 0 }}>
+              {blocker}
+            </p>
+          )}
+          <div className="welcome-tour-dots" aria-hidden="true">
+            {SETUP_STEPS.map((title, i) => (
+              <span key={title} className={i === step ? "on" : undefined} />
+            ))}
+          </div>
+          {close.asking && close.loss !== null && (
+            <Question
+              text={close.loss}
+              cancel="Continuer la saisie"
+              confirm="Fermer"
+              onCancel={close.stay}
+              onConfirm={closeDigestSetup}
+            />
+          )}
+        </div>
+        {/* Caché pendant la question, pas démonté : son bouton retrouve le focus si l’agent reste. */}
+        <div className="dialog-foot" style={close.asking ? { display: "none" } : undefined}>
+          <button type="button" className="btn btn-secondary" onClick={close.request}>
+            Fermer
+          </button>
+          <span className="grow" />
+          {step > 0 && (
+            <button type="button" className="btn btn-secondary" onClick={() => go(step - 1)}>
+              Précédent
+            </button>
+          )}
+          {last ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={blocker !== null}
+              aria-describedby={blocker === null ? undefined : `${id}-why`}
+              aria-disabled={setup.saving || undefined}
+              aria-busy={setup.saving || undefined}
+              onClick={() => void saveDigest(secret)}
+            >
+              Activer
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={blocker !== null}
+              aria-describedby={blocker === null ? undefined : `${id}-why`}
+              onClick={() => go(step + 1)}
+            >
+              Suivant
+            </button>
+          )}
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+const SECTION_TITLE = { margin: "6px 0 0", fontSize: 15 } as const;
+
+const UNSAVED = "Vos changements ne sont pas enregistrés\u00a0: ils seront perdus à la fermeture.";
+
+const ERASED =
+  "Désactiver la Synthèse efface de cet appareil ses réglages, la clé du service et toutes les synthèses déjà écrites. Le moteur de synthèse reste téléchargé.";
+
+/** Les réglages de la Synthèse activée : les mêmes choix sur une page, et « Désactiver et effacer ». */
+function DigestSettings({ setup }: FieldsProps) {
+  const digest = useStore((s) => s.digest);
+  const engine = useStore((s) => s.digestEngine);
+  const channels = useStore((s) => s.channels);
+  const { draft } = setup;
+  const [secret, setSecret] = useServiceKey(draft.baseUrl);
+  const [erasing, setErasing] = useState(false);
+  const id = useId();
+  const changed = secret !== "" || (!!digest.config && draftChanged(draft, digest.config, channels));
+  const escape = useRef<() => boolean>(() => false);
+  // Échap renonce à effacer, sans fermer les réglages ; l’effacement parti, il n’y a plus à renoncer.
+  escape.current = () => {
+    if (!erasing || setup.saving) return false;
+    setErasing(false);
+    return true;
+  };
+  // Pendant « Enregistrer » ou l’effacement, ce qui est parti au clic est parti : pas de question.
+  // Ce qui est saisi depuis se perd à la fermeture, et un message le dit alors.
+  const close = useGuardedClose(
+    changed && !setup.saving ? UNSAVED : null,
+    () => escape.current(),
+  );
+  useFocusBack(erasing);
+  // Le bloc du moteur, montré tant qu’il manque, reste une fois le moteur là : sa ligne d’état reçoit le focus.
+  const engineShown = useRef(false);
+  if ((engine.state && !engine.state.installed) || engine.error !== null) engineShown.current = true;
+  const blocker =
+    stepBlocker(1, draft, secret, digest, engine, setup.keyWiped) ?? scopeBlocker(draft) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
+  const question = erasing || close.asking;
+  return (
+    <Overlay label={WINDOW_LABEL} top={48} onClose={close.request}>
+      <div className="dialog dialog-wide">
+        <DialogHead
+          title="Réglages de la Synthèse"
+          sub="Le service, les canaux lus, la consigne et le rythme."
+          onClose={close.request}
+        />
+        <div className="dialog-body">
+          <h3 style={SECTION_TITLE}>Service</h3>
+          <ServiceFields setup={setup} secret={secret} setSecret={setSecret} />
+          {engineShown.current && <EngineBlock />}
+          <h3 style={SECTION_TITLE}>Canaux</h3>
+          <ChannelsFields setup={setup} />
+          <h3 style={SECTION_TITLE}>Consigne</h3>
+          <BriefFields setup={setup} secret={secret} rebuild={false} />
+          <h3 style={SECTION_TITLE}>Rythme</h3>
+          <ScheduleFields setup={setup} />
+          <Problem text={setup.error === null ? null : said("Le moteur a refusé", setup.error)} />
+          <Notice text={setup.notice} />
+          {blocker !== null && !question && (
+            <p className="field-hint" id={`${id}-why`} style={{ margin: 0 }}>
+              {blocker}
+            </p>
+          )}
+          {erasing && (
+            <Question
+              text={ERASED}
+              cancel="Annuler"
+              confirm="Désactiver et effacer"
+              danger
+              busy={setup.saving}
+              onCancel={() => setErasing(false)}
+              onConfirm={() => void disableDigest()}
+            />
+          )}
+          {!erasing && close.asking && close.loss !== null && (
+            <Question
+              text={close.loss}
+              cancel="Continuer la saisie"
+              confirm="Fermer sans enregistrer"
+              onCancel={close.stay}
+              onConfirm={closeDigestSetup}
+            />
+          )}
+          {/* Caché pendant une question, pas démonté : son bouton retrouve le focus si l’agent renonce. */}
+          <div
+            className="dialog-foot"
+            style={{ padding: "4px 0 20px", flexWrap: "wrap", display: question ? "none" : undefined }}
+          >
+            <button type="button" className="btn btn-secondary" onClick={() => setErasing(true)}>
+              Désactiver et effacer…
+            </button>
+            <span className="grow" />
+            <button type="button" className="btn btn-secondary" onClick={close.request}>
+              Annuler
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={blocker !== null}
+              aria-describedby={blocker === null ? undefined : `${id}-why`}
+              aria-disabled={setup.saving || undefined}
+              aria-busy={setup.saving || undefined}
+              onClick={() => void saveDigest(secret)}
+            >
+              Enregistrer
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * Le moteur n’a pas pu lire la Synthèse : son refus, « Réessayer », et « Désactiver et effacer »,
+ * que le moteur garde possible pour sortir de là.
+ */
+function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
+  const [erasing, setErasing] = useState(false);
+  useFocusBack(erasing);
+  return (
+    <Overlay label={WINDOW_LABEL} top={48}>
+      <div className="dialog">
+        <DialogHead title="Réglages de la Synthèse" sub="Les données de la Synthèse sont illisibles." />
+        <div className="dialog-body">
+          <Problem text={said("Le moteur ne peut pas lire la Synthèse", text)} />
+          <Problem text={setup.error === null ? null : said("Le moteur a refusé", setup.error)} />
+          {erasing && (
+            <Question
+              text={ERASED}
+              cancel="Annuler"
+              confirm="Désactiver et effacer"
+              danger
+              busy={setup.saving}
+              onCancel={() => setErasing(false)}
+              onConfirm={() => void disableDigest()}
+            />
+          )}
+          <div
+            className="dialog-foot"
+            style={{ padding: "4px 0 20px", flexWrap: "wrap", display: erasing ? "none" : undefined }}
+          >
+            <button type="button" className="btn btn-secondary" onClick={() => setErasing(true)}>
+              Désactiver et effacer…
+            </button>
+            <span className="grow" />
+            <button type="button" className="btn btn-secondary" onClick={retryDigest}>
+              Réessayer
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Fermer
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * « Synthèse… » : l’assistant tant que la fonction n’est pas activée, ses réglages ensuite.
+ * Chaque ouverture monte une fenêtre neuve : la clé tapée dans une autre ne s’y retrouve jamais.
+ */
+export function DigestSetupDialog() {
+  const setup = useStore((s) => s.digestSetup);
+  const unreadable = useStore((s) => s.digestUnreadable);
+  if (!setup) return null;
+  if (unreadable !== null) return <DigestUnreadable key={setup.opening} setup={setup} text={unreadable} />;
+  return setup.kind === "setup" ? (
+    <DigestWizard key={setup.opening} setup={setup} />
+  ) : (
+    <DigestSettings key={setup.opening} setup={setup} />
+  );
+}

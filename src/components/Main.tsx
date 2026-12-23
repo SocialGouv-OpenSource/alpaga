@@ -30,6 +30,7 @@ import {
   openModal,
   openThread,
   railTeams,
+  openDigestSetup,
   runDigest,
   send,
   sendFirstMessage,
@@ -520,6 +521,10 @@ function DigestView() {
         >
           Actualiser
         </button>
+        {/* Une icône : avec « Actualiser », un second libellé sortirait d’une fenêtre de 320 px. */}
+        <button type="button" className="icon-btn icon-btn-lg" aria-label="Réglages" title="Réglages" onClick={openDigestSetup}>
+          <IconSettings />
+        </button>
       </header>
       <SessionBanner />
       {/* L’échec, dit tout de suite ; les synthèses déjà écrites restent dessous. */}
@@ -547,8 +552,18 @@ function DigestView() {
  * courant (`day`) : la carte n’est redessinée que pour une autre synthèse (`id`, `ts`), un autre
  * « Nouvelle » ou un autre jour, pas à chaque état reçu du moteur.
  */
-const DigestCard = memo(
-  function DigestCard({ entry, fresh }: { entry: DigestEntry; fresh: boolean; day: string }) {
+export const DigestCard = memo(
+  function DigestCard({
+    entry,
+    fresh,
+    still = false,
+  }: {
+    entry: DigestEntry;
+    fresh: boolean;
+    day: string;
+    /** Synthèse d’essai (#1023) : ses sources se lisent sans s’ouvrir. */
+    still?: boolean;
+  }) {
     const titleId = `synthese-${useId()}`;
     return (
       <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} style={{ flex: "none" }}>
@@ -594,6 +609,7 @@ const DigestCard = memo(
                           ts={source.ts}
                           body={clip(source.excerpt, EXCERPT_MAX)}
                           onOpen={() => void goToMessage(source.roomId, source.eventId, source.threadRoot)}
+                          still={still}
                         />
                       ))}
                     </div>
@@ -608,6 +624,7 @@ const DigestCard = memo(
   },
   (before, after) =>
     before.fresh === after.fresh &&
+    before.still === after.still &&
     before.day === after.day &&
     before.entry.id === after.entry.id &&
     before.entry.ts === after.entry.ts,

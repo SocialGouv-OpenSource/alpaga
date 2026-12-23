@@ -12,7 +12,7 @@ Pour un bug, partez de ce que la personne voit :
 
 | Ce qui ne va pas | Où regarder d’abord |
 | --- | --- |
-| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête, canal, vues « Fils de discussion » et « Synthèse »), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres) |
+| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête, canal, vues « Fils de discussion » et « Synthèse »), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres, sauf l’assistant et les réglages de la Synthèse : `DigestSetup.tsx`) |
 | Le même défaut sur téléphone seulement | `src/mobile/` : `Home.tsx`, `ChannelScreen.tsx`, `Sheets.tsx` (feuilles du bas), `nav.ts` |
 | Un état faux à l’écran (non-lu, brouillon, canal ouvert) alors que le serveur a raison | `src/lib/store.ts`, le seul magasin d’état de la page |
 | Une donnée fausse dès qu’elle arrive du moteur | le module du moteur qui la produit (tableau plus bas), et `model.rs`, qui la décrit |
@@ -134,6 +134,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Synthèse (#1022), côté écran | | `digest.test.ts`, `store.digest.test.ts` (moteur simulé), `tauri.test.ts` (noms des commandes), `demo.digest.test.ts` | `bureau/synthese.spec.ts` (démo ouverte avec `?synthese`, `?synthese-vide`, `?synthese-erreur` ou `?synthese-hostile`) |
+| Synthèse (#1023), assistant et réglages | | `digest-brief.test.ts` (la consigne), `digest-setup.test.ts` (brouillon, règle de la clé, étapes, ce que le moteur refuserait), `store.digest-setup.test.ts` (moteur simulé), `tauri.test.ts`, `demo.digest-setup.test.ts` (les règles du moteur, en table), `components/DigestSetup.test.tsx` (la fenêtre dessinée : ce qui part avec la clé) | `bureau/synthese-assistant.spec.ts` (démo ouverte avec `?synthese-assistant` ou `?synthese` ; refus : `?refus-synthese-service`, `?refus-synthese-moteur`, `?refus-synthese-reglages`, `?synthese-sans-moteur` ; aussi `?synthese-moteur-absent` et `?synthese-illisible`), `bureau/accessibilite.spec.ts` (« Synthèse… », depuis un menu) |
 | Mise à jour automatique | les essais de `updates.rs` | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs` | `markdown.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts` |
 | Accessibilité | | `a11y.test.ts` | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
@@ -164,6 +165,9 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **Les textes suivent la typographie française.** Une espace insécable devant « : ; ? ! » et dans les guillemets. `typographie.test.ts` et `typographie_tests.rs` refusent le reste : lancez-les après tout changement de texte.
 - **Le jour collé en haut de la conversation peut cacher le focus.** Chromium s’arrête sous lui grâce à `scroll-padding-top`, WebKit l’ignore quand le focus fait défiler : `uncover` dans `messagelist.ts` rattrape (#954).
 - **Démo et moteur doivent rester d’accord.** Une méthode ajoutée à `Backend` sans son pendant dans `demo.ts` casse la démo, donc tous les essais de navigateur.
+- **Une clé ne va ni dans le magasin ni dans le stockage du navigateur.** La clé du service de la Synthèse (#1023) reste dans son champ (`DigestSetup.tsx`), part au moteur en argument d’une action, et disparaît avec la fenêtre : le moteur ne la rend jamais. Ce que l’assistant garde entre deux ouvertures est dans `digestSetup`, sans elle. Elle ne vaut que pour l’adresse sous laquelle elle a été tapée : `useServiceKey` l’efface dès que l’adresse change, et le champ est non contrôlé, pour que React ne la recopie pas dans le HTML.
+- **Un résultat ne vaut que pour la saisie qui l’a produit.** Les modèles proposés par « Vérifier » et la synthèse d’« Essayer » s’effacent dès que change une saisie dont ils dépendent, et une réponse arrivée après est laissée (`digestCheck`, `digestTry` dans `store.ts`) (#1023).
+- **La fenêtre de la Synthèse est une fenêtre ordinaire.** La retenir à l’écran quand autre chose la remplaçait a coûté une question de fichiers avalée et une annonce effacée. Ce qui remplace une fenêtre la remplace. Sa question de fermeture ne se pose qu’aux sorties demandées par l’agent : dans le composant, et par `digestAsksBeforeLeaving` dans `useShortcuts` (`App.tsx`) et `onMenu`. Remplacée autrement, ou rebâtie par une réponse du moteur, elle dit ce qui se perd (`digestWindowGone`) (#1023).
 - **Pas de nouveau `.css` sans raison.** Une PR qui touche un `.css` fait aussi tourner WebKit, et change souvent les captures de référence, à refaire depuis les artefacts `captures-linux-*` de la CI.
 
 **Dans les essais**

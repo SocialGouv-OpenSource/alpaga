@@ -246,6 +246,34 @@ Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre com
 
 **Sur iPhone**, Alpaga vous prévient aussi quand il n’est pas ouvert, mais c’est iOS qui choisit quand le réveiller : de quelques minutes à plusieurs heures après le message. Si vous fermez Alpaga d’un balayage vers le haut, il n’est plus réveillé jusqu’à sa prochaine ouverture.
 
+## Synthèse
+
+Sur ordinateur, la Synthèse résume pour vous les messages récents des canaux que vous choisissez. Un modèle d’IA écrit ce résumé : Alpaga lui envoie les messages par un service dont vous saisissez l’adresse et la clé. La Synthèse est désactivée tant que vous ne l’activez pas, et n’existe pas sur le téléphone.
+
+**Ce qui sort de votre appareil.** Les messages de Tchap sont chiffrés ; pour les résumer, Alpaga les déchiffre sur votre ordinateur, puis en envoie une partie hors de Tchap :
+- vers le service dont vous saisissez l’adresse : le texte des messages des canaux choisis, le nom affiché de leur auteur, le nom du canal et l’heure, avec votre consigne ;
+- vers GitHub : rien de vos messages. Quand Alpaga y télécharge le moteur de synthèse, GitHub voit l’adresse IP de votre poste, l’heure, qu’il s’agit d’Alpaga (sa version) et, par le fichier demandé, le système de l’ordinateur.
+
+Les synthèses, vos réglages et la clé du service restent sur l’appareil, chiffrés, et sont effacés à la déconnexion. Vérifiez que votre administration autorise ce service pour ces échanges.
+
+**L’activer.** Dans le menu de votre compte, « Synthèse… » ouvre un assistant en six étapes. « Précédent » et « Suivant » passent de l’une à l’autre ; « Suivant » dit ce qui manque quand il est inactif.
+1. **Ce qui sort de l’appareil.** Cochez la case pour continuer.
+2. **Le service.** Saisissez son adresse, en https, et sa clé. « Vérifier » demande au service les modèles qu’il propose ; s’il ne répond pas, l’erreur s’affiche et vous pouvez saisir le nom du modèle à la main. Plus bas, « Télécharger le moteur de synthèse » : le téléchargement continue pendant les étapes suivantes.
+3. **Les canaux.** « Les canaux que je coche » : les canaux d’équipe et les forums sont cochés d’avance, pas les canaux sur invitation ni les conversations privées. Ou « Tous mes canaux, y compris ceux que je rejoindrai », avec une case à part pour vos conversations privées.
+4. **Ce qui compte pour vous.** Votre rôle et vos sujets, ce qui compte, ce qui ne compte pas, et la forme voulue.
+5. **La consigne.** Alpaga l’écrit d’après vos réponses ; vous pouvez la modifier, dans la limite de 8000 caractères. Modifiée à la main, elle ne suit plus vos réponses : « Reconstruire depuis mes réponses » la refait, après vous avoir demandé si vous gardez la vôtre. « Essayer » montre une synthèse d’essai des dernières 24 heures, qui n’est pas gardée ; il attend que le moteur de synthèse soit téléchargé. L’essai montré vaut pour ce qui est saisi : il s’efface si vous changez l’adresse, la clé, le modèle, les canaux ou la consigne.
+6. **Le rythme.** À la demande, toutes les 2 heures, toutes les 4 heures, ou une fois par jour à l’heure choisie. Alpaga doit être ouvert pour écrire une synthèse.
+
+« Activer » enregistre le tout. Si un réglage est refusé, la raison s’affiche et l’assistant reste ouvert. Sinon la ligne « Synthèse » apparaît en haut de la liste des canaux, et sa vue s’ouvre.
+
+Vous pouvez fermer l’assistant et y revenir : vos réponses sont gardées jusqu’à ce que vous quittiez Alpaga ou vous déconnectiez. La clé, elle, n’est gardée qu’une fois la Synthèse activée. Si vous l’avez déjà saisie, Alpaga vous prévient quand vous demandez à fermer l’assistant (Échap, un clic à côté, « Fermer ») ou à ouvrir autre chose par un raccourci ou par le menu, et vous la redemandera. Si l’assistant est remplacé par autre chose (une conversation qui s’ouvre, une question sur un fichier que vous envoyez), il se ferme et un message vous dit que la clé tapée n’a pas été gardée. La clé vaut pour l’adresse sous laquelle vous l’avez tapée : si vous remplacez l’adresse par une autre, le champ de la clé se vide, et Alpaga vous demande de la retaper. Une barre à la fin de l’adresse, ou des majuscules dans le nom du serveur, n’en font pas une autre ; des majuscules dans la suite de l’adresse, si.
+
+**La lire.** La ligne « Synthèse » ouvre les synthèses, de la plus ancienne à la plus récente. Chaque point cite les messages dont il vient : un clic ouvre le message dans son canal. « Actualiser » écrit une synthèse tout de suite.
+
+**La régler.** « Réglages », en haut de la vue « Synthèse », ou « Synthèse… » dans le menu de votre compte : le service, les canaux, la consigne (avec « Essayer ») et le rythme, puis « Enregistrer ». Laissez le champ de la clé vide pour garder celle qui est rangée ; si vous remplacez l’adresse du service par une autre, Alpaga vous redemande la clé. Si vous veniez d’en taper une, elle est effacée et reste à retaper, même si vous remettez l’adresse d’avant. Un canal que vous avez quitté sort des canaux cochés. Si vous fermez la fenêtre pendant l’enregistrement, un message vous dit ensuite s’il a abouti ; ce que vous auriez changé après avoir cliqué « Enregistrer » n’en fait pas partie, et le message le dit. Si les réglages sont remplacés par autre chose alors que vous y aviez changé quelque chose, un message dit « Les réglages de la Synthèse se sont fermés : vos changements n’ont pas été enregistrés. ».
+
+**La désactiver.** Dans les réglages, « Désactiver et effacer… », puis confirmez : les réglages, la clé et toutes les synthèses sont effacés de l’appareil, et la ligne « Synthèse » disparaît. Si Alpaga ne peut plus lire ce qu’il garde de la Synthèse, « Synthèse… » ouvre une fenêtre qui le dit, avec « Réessayer » et « Désactiver et effacer… ».
+
 ## Apparence et confort
 
 - **Thème.** Dans le menu de votre compte, « Apparence » propose le thème Système (celui de votre ordinateur), Clair ou Sombre.
