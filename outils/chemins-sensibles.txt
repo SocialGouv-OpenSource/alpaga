@@ -38,6 +38,10 @@ src-tauri/src/lib.rs fn login|logout|sso
 
 [Session et trousseau]
 src-tauri/src/storage.rs
+# L'identifiant de l'app : le nom de son entrée dans le trousseau.
+src-tauri/src/identite.rs
+src-tauri/build.rs
+src-tauri/tauri.essai.conf.json
 src-tauri/src/app_group.rs
 src-tauri/gen/android/app/src/main/java/fr/gouv/social/alpaga/SessionCipher.kt
 src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements
