@@ -78,7 +78,7 @@ test("« Renommer… » : le nom actuel est proposé, rien à enregistrer tant q
 
   await expect(titres(page).filter({ hasText: "Migration Mattermost" })).toHaveCount(0);
   await expect(
-    section(page, "Bascule vers Tchap").getByRole("button", { name: "migration-tchap", exact: true }),
+    section(page, "Bascule vers Tchap").getByRole("button", { name: /^migration-tchap(,|$)/ }),
   ).toBeVisible();
   // Son menu suit le nouveau nom.
   await options(page, "Bascule vers Tchap").click();
@@ -106,14 +106,14 @@ test("« Supprimer la section… » : « Annuler » la garde ; supprimée, ses c
   await fen.getByRole("button", { name: "Annuler" }).click();
   await expect(fen).toBeHidden();
   await expect(
-    section(page, "Migration Mattermost").getByRole("button", { name: "migration-tchap", exact: true }),
+    section(page, "Migration Mattermost").getByRole("button", { name: /^migration-tchap(,|$)/ }),
   ).toBeVisible();
 
   await ouvrir();
   await fen.getByRole("button", { name: "Supprimer", exact: true }).click();
   await expect(fen).toBeHidden();
   await expect(titres(page)).toHaveText(["Non lus", "Canaux", "Messages directs"]);
-  await expect(section(page, "Canaux").getByRole("button", { name: "migration-tchap", exact: true })).toBeVisible();
+  await expect(section(page, "Canaux").getByRole("button", { name: /^migration-tchap(,|$)/ })).toBeVisible();
   // Son canal non lu reste en tête, dans « Non lus », et rejoint « Canaux » une fois lu.
   await expect(section(page, "Non lus").getByRole("button", { name: "support-utilisateurs, 2 non lus" })).toBeVisible();
 });

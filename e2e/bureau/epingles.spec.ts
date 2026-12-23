@@ -24,9 +24,9 @@ test("le nombre d'épinglés ouvre leur liste, la plus récente d'abord ; un cli
   await expect(liste).toHaveCount(2);
   // Avec ou sans lien de visio : tous y sont, le plus récent en haut.
   await expect(liste.nth(0)).toContainText("Le plan détaillé est dans Docs");
-  await expect(liste.nth(1)).toContainText("Visio du canal");
+  await expect(liste.nth(1)).toContainText("Réunion Visio du canal");
   await liste.nth(1).getByRole("button").first().click();
-  await expect(page.getByRole("main").getByRole("link", { name: "Visio du canal" })).toBeInViewport();
+  await expect(page.getByRole("main").getByRole("link", { name: "Réunion Visio du canal" })).toBeInViewport();
   // Un second clic sur le nombre referme le panneau.
   await bouton.click();
   await expect(panneau).toHaveCount(0);

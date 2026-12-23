@@ -6,6 +6,7 @@ import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
+  channelById,
   announce,
   answerUncleaned,
   browseTeam,
@@ -355,7 +356,7 @@ export function QuickSwitcher() {
       ? "Aller à un canal, une personne ou une équipe"
       : "Aller à ou rechercher";
   const roomName = (id: string) => {
-    const c = channels.find((x) => x.id === id);
+    const c = channelById(getState(), id);
     return !c ? "Canal quitté" : isDirect(c) ? "Message privé" : channelName(c);
   };
 
@@ -897,7 +898,7 @@ export function InviteDialog() {
   const roomId = useStore((s) => s.modalRoom ?? s.channelId);
   const isTeam = useStore((s) => s.teams.some((t) => t.id === (s.modalRoom ?? s.channelId)));
   const team = useStore((s) => s.teams.find((t) => t.id === (s.modalRoom ?? s.channelId)));
-  const channel = useStore((s) => s.channels.find((x) => x.id === (s.modalRoom ?? s.channelId)));
+  const channel = useStore((s) => channelById(s, s.modalRoom ?? s.channelId));
   const sub = team ? sentence`Dans l’équipe ${team.name}` : channel ? sentence`Dans ${channelName(channel)}` : "";
   const place = isTeam ? "cette équipe" : "ce canal";
   const [info, setInfo] = useState<Members | null>(null);
@@ -1874,7 +1875,7 @@ const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix pr
  * choix part aussitôt, comme dans le menu du canal.
  */
 export function ChannelNotificationsDialog() {
-  const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
+  const channel = useStore((s) => channelById(s, s.modalRoom ?? s.channelId));
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Niveau choisi aux flèches, pas encore envoyé.
@@ -1907,7 +1908,7 @@ export function ChannelNotificationsDialog() {
     window.clearTimeout(timer.current);
     flush.current = null;
     setWaiting(null);
-    if (mode === (getState().channels.find((c) => c.id === channel.id)?.notify ?? null)) return;
+    if (mode === (channelById(getState(), channel.id)?.notify ?? null)) return;
     void setNotifyMode(channel.id, mode, true).then((refusal) => {
       if (refusal) setError(kept(refusal));
       else announce(notifySaved(channel, mode));
@@ -2747,7 +2748,7 @@ function localDay(ts: number): string {
 /** « Aller à une date » : un jour proposé, d’un clic, ou une date choisie. */
 function GoToDateDialog() {
   const roomId = useStore((s) => s.modalRoom);
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const channel = useStore((s) => channelById(s, s.modalRoom));
   const [custom, setCustom] = useState(() => localDay(Date.now()));
   const id = useId();
   if (!roomId) return null;
@@ -3084,7 +3085,7 @@ export function SectionNameDialog() {
   const renaming = useStore((s) => s.modal === "rename-section");
   const target = useStore((s) => s.modalRoom);
   const section = useStore((s) => (renaming ? s.sections.find((x) => x.id === s.modalRoom) : undefined));
-  const channel = useStore((s) => (renaming ? undefined : s.channels.find((c) => c.id === s.modalRoom)));
+  const channel = useStore((s) => (renaming ? undefined : channelById(s, s.modalRoom)));
   const [name, setName] = useState(section?.name ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -3461,7 +3462,7 @@ export function TeamInviteDialog() {
  * administrateur est prévenu : après lui, personne ne pourra plus changer les réglages.
  */
 export function LeaveChannelDialog() {
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const channel = useStore((s) => channelById(s, s.modalRoom));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // null : vérification en cours. « Quitter » attend la réponse, « Annuler » non.
@@ -3624,7 +3625,7 @@ const POLL_MAX = 20;
  */
 function PollCreateDialog() {
   const roomId = useStore((s) => s.modalRoom);
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.modalRoom));
+  const channel = useStore((s) => channelById(s, s.modalRoom));
   const [question, setQuestion] = useState("");
   const [answers, setAnswers] = useState(["", ""]);
   const [disclosed, setDisclosed] = useState(true);
@@ -4077,7 +4078,7 @@ export function UncleanedFilesDialog() {
 /** Fenêtre ouverte sur un canal : son identifiant, son titre et s’il s’agit d’une conversation directe. */
 function useModalChannel() {
   const roomId = useStore((s) => s.modalRoom ?? s.channelId);
-  const channel = useStore((s) => s.channels.find((c) => c.id === (s.modalRoom ?? s.channelId)));
+  const channel = useStore((s) => channelById(s, s.modalRoom ?? s.channelId));
   const direct = channel?.kind === "dm" || channel?.kind === "group";
   return { roomId, where: channel ? channelName(channel) : "ce canal", direct };
 }
@@ -4109,7 +4110,7 @@ export function VisioDialog() {
   const mayPin = !loaded || canPin;
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
-  const title = direct ? "Visio de la conversation" : "Visio du canal";
+  const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
 
   const finish = (failure: string | null) => {
     setBusy(false);
@@ -4167,7 +4168,7 @@ export function VisioDialog() {
           {!room && (
             <div className="link-card">
               <div className="link-card-text">
-                <div className="link-card-title">Lancer une visio maintenant</div>
+                <div className="link-card-title">Lancer une réunion Visio maintenant</div>
                 <div className="link-card-sub">
                   Alpaga pose dans {where} le lien d’une nouvelle salle Visio. Qui a ce lien peut y entrer.
                 </div>
@@ -4179,19 +4180,19 @@ export function VisioDialog() {
                 disabled={busy}
                 onClick={() => void launch()}
               >
-                Lancer une visio
+                Lancer une réunion Visio
               </button>
             </div>
           )}
           {!mayPin ? (
-            <PinRightsNote where={where} what="une visio" />
+            <PinRightsNote where={where} what="une réunion Visio" />
           ) : room ? (
             <p style={{ margin: 0 }}>Pour changer de salle, collez le lien d’une autre.</p>
           ) : (
             <p style={{ margin: 0 }}>
-              Ou associez une salle à {where} : un bouton « Rejoindre la visio » apparaîtra en haut, pour tous ses
-              membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses messages
-              épinglés.
+              Ou associez une salle à {where} : un bouton « Rejoindre la réunion Visio » apparaîtra en haut, pour
+              tous ses membres. Le lien est aussi envoyé dans la conversation et épinglé : Tchap l’affiche dans ses
+              messages épinglés.
             </p>
           )}
           <div>
@@ -4230,7 +4231,7 @@ export function VisioDialog() {
               Annuler
             </button>
             <button type="submit" className="btn btn-primary" disabled={!url || busy}>
-              {busy ? "Envoi…" : !mayPin ? "Partager le lien" : room ? "Changer de salle" : "Épingler la visio"}
+              {busy ? "Envoi…" : !mayPin ? "Partager le lien" : room ? "Changer de salle" : "Épingler la réunion Visio"}
             </button>
           </div>
         </form>

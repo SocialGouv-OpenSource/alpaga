@@ -541,13 +541,7 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
 /// les plus récents d'abord, avec leur canal.
 /// Le nom d'un canal, d'après la liste des salons.
 pub(crate) fn nom_du_canal(appli: &Appli, room_id: &str) -> String {
-    appli
-        .salons
-        .channels
-        .iter()
-        .find(|c| c.id == room_id)
-        .map(|c| c.name.clone())
-        .unwrap_or_else(|| "Canal inconnu".to_owned())
+    appli.salons.canal(room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal inconnu".to_owned())
 }
 
 /// La vue « Fils » (#930) : les fils où l'on participe, non lus d'abord.
@@ -711,13 +705,7 @@ fn accueil(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &st
 fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool) {
     let titre = match &vue.thread_root {
         Some(_) => "Fil".to_owned(),
-        None => appli
-            .salons
-            .channels
-            .iter()
-            .find(|c| c.id == vue.room_id)
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| "Canal".to_owned()),
+        None => appli.salons.canal(&vue.room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal".to_owned()),
     };
     let mut bloc = cadre(&titre);
     if actif {
@@ -725,7 +713,13 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     }
     let interieur = bloc.inner(zone);
     frame.render_widget(bloc, zone);
-    let [haut, bas] = Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).areas(interieur);
+    let bandeau = appli.bandeau(vue);
+    let place = bandeau.as_ref().map_or(0, |l| repliees(l, interieur.width));
+    let [annonce, haut, bas] =
+        Layout::vertical([Constraint::Length(place), Constraint::Min(1), Constraint::Length(2)]).areas(interieur);
+    if let Some(bandeau) = bandeau {
+        frame.render_widget(Paragraph::new(bandeau).wrap(Wrap { trim: false }), annonce);
+    }
 
     let largeur = usize::from(haut.width.saturating_sub(1));
     let maintenant = chrono::Local::now();

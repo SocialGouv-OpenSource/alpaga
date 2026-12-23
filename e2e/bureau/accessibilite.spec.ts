@@ -312,7 +312,7 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     ["Parcourir les canaux", (page) => page.getByRole("button", { name: "Parcourir les canaux", exact: true })],
     ["Nouveau canal", (page) => page.getByRole("button", { name: "Nouveau canal", exact: true })],
     ["Nouveau message", (page) => page.getByRole("button", { name: "Nouveau message", exact: true })],
-    ["Visio du canal", (page) => page.getByRole("button", { name: "Visio", exact: true })],
+    ["Réunion Visio du canal", (page) => page.getByRole("button", { name: "Réunion Visio", exact: true })],
   ];
 
   for (const [nom, ouvreur] of FENETRES) {

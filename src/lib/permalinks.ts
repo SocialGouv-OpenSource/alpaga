@@ -43,6 +43,8 @@ export function isPermalinkTo(c: Channel, { kind, id }: Permalink): boolean {
 /** Le serveur d’un identifiant ou d’une adresse Matrix, ou null : un salon de version 12 n’en a pas (#850). */
 const serverOf = (id: string): string | null => (id.includes(":") ? id.slice(id.indexOf(":") + 1) : null);
 
+const TCHAP_WEB_ROOM = "https://tchap.gouv.fr/#/room/";
+
 /** Au plus trois serveurs dans un lien, comme Element. */
 const MAX_VIA = 3;
 
@@ -70,10 +72,13 @@ function roomLink(roomId: string, servers: string[]) {
   const via = own ? [own] : servers.slice(0, MAX_VIA);
   const tchap = via.some((server) => /(^|\.)tchap\.gouv\.fr$/.test(server));
   return {
-    link: `${tchap ? "https://tchap.gouv.fr/#/room/" : "https://matrix.to/#/"}${roomId}`,
+    link: `${tchap ? TCHAP_WEB_ROOM : "https://matrix.to/#/"}${roomId}`,
     query: via.length ? `?${via.map((server) => `via=${encodeURIComponent(server)}`).join("&")}` : "",
   };
 }
+
+/** Le salon ouvert dans Tchap web, pour qui en est déjà membre : pas besoin de serveurs (#1160). */
+export const tchapWebRoom = (roomId: string): string => `${TCHAP_WEB_ROOM}${roomId}`;
 
 /** Lien de partage d’un canal : celui de Tchap pour un salon Tchap, comme son bouton « Copier le lien ». */
 export function roomPermalink(roomId: string, servers: string[] = []): string {

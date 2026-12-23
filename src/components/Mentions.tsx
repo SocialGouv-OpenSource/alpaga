@@ -3,7 +3,7 @@
 
 import { Fragment, useMemo, type ReactNode } from "react";
 import { matchedRanges, matchesPerson, matchesRoom } from "../lib/mentions";
-import { useStore, type TimelineState } from "../lib/store";
+import { isDirect, useStore, type TimelineState } from "../lib/store";
 import { IconAt } from "./icons";
 import { Avatar } from "./ui";
 
@@ -42,7 +42,7 @@ export function useMentionOptions(roomId: string | undefined, query: string | nu
   const me = useStore((s) => (s.session.kind === "ready" ? s.session.userId : ""));
   // Message direct ou de groupe : une conversation, pas un canal.
   const direct = useStore(
-    (s) => active && s.channels.some((c) => c.id === roomId && (c.kind === "dm" || c.kind === "group")),
+    (s) => active && [...s.channels, ...s.replaced].some((c) => c.id === roomId && isDirect(c)),
   );
   const options = useMemo(() => {
     if (!roomId || query === null || !timelines) return [];

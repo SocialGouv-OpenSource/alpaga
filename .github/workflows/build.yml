@@ -668,6 +668,20 @@ jobs:
 
       - run: npm ci
 
+      # Les paquets de Gradle, écrits sur main seulement (cache-gradle.yml) : sans eux, Maven
+      # Central refuse parfois les téléchargements des runners de GitHub (#1162).
+      - name: Clé du cache de Gradle
+        id: gradle
+        run: echo "cle=$(outils/cle-gradle.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cle }}
+          restore-keys: gradle-
+
       # Avec ALPAGA_ANDROID_KEYSTORE et son mot de passe, Gradle signe l'APK
       # (src-tauri/gen/android/app/build.gradle.kts) ; sans eux, l'APK n'est pas signé.
       - name: Construire l'APK
@@ -677,17 +691,8 @@ jobs:
           ALPAGA_RUST_DEJA_COMPILE: "1"
           ALPAGA_ANDROID_KEYSTORE_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
-          # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
-          # GitHub (« 429 Too Many Requests ») : deux nouveaux essais, une minute plus tard. Les
-          # dépendances du moteur, déjà compilées, ne le sont pas une seconde fois.
-          set -o pipefail
-          journal="$RUNNER_TEMP/build-android.log"
-          for essai in 1 2 3; do
-            if npm run tauri android build -- --apk --target aarch64 $DEBOGAGE 2>&1 | tee "$journal"; then break; fi
-            if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
-            echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
-            sleep 60
-          done
+          # Un refus de téléchargement est réessayé, un vrai échec jamais.
+          outils/construire-apk.sh $DEBOGAGE
           sortie=src-tauri/gen/android/app/build/outputs/apk/universal/$PROFIL
           apks=("$sortie"/*.apk)
           if [ "${#apks[@]}" -ne 1 ] || [ ! -f "${apks[0]}" ]; then

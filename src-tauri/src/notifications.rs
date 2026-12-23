@@ -48,7 +48,7 @@ use tauri_plugin_notification::NotificationExt;
 
 #[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
-use crate::matrix::room_mentions;
+use crate::matrix::{room_mentions, unmarked::unmarked};
 use crate::model::{NotifyMode, RoomsUpdate};
 use crate::sound;
 // Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
@@ -278,9 +278,11 @@ impl Shown {
 /// invitation en attente. Leurs notifications peuvent partir (#491, #787).
 #[cfg(any(target_os = "android", all(target_os = "macos", not(sans_tauri)), test))]
 fn read_rooms(update: &RoomsUpdate) -> HashSet<&str> {
+    // Un canal remplacé (#1139) n'a plus de non-lu à montrer : ses bannières partent aussi.
     update
         .channels
         .iter()
+        .chain(&update.replaced)
         .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
         .map(|channel| channel.id.as_str())
         .collect()
@@ -1442,8 +1444,8 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
                 MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
                 MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
                 MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                MessageType::Emote(emote) => What::Does(clean(&emote.body)),
-                other => What::Says(clean(other.body())),
+                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote))),
+                other => What::Says(clean(&unmarked(other))),
             }
         }
         AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
@@ -1456,15 +1458,11 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
     })
 }
 
-/// Texte sur une ligne, sans la citation d'une réponse, coupé s'il est long.
-/// Un message fait seulement de caractères de contrôle du sens d'écriture
-/// devient vide : la bannière n'en montre alors rien.
-fn clean(body: &str) -> String {
-    let body = match body.split_once("\n\n") {
-        Some((quote, reply)) if quote.starts_with("> <") && quote.lines().all(|line| line.starts_with('>')) => reply,
-        _ => body,
-    };
-    let text = without_direction_controls(body).split_whitespace().collect::<Vec<_>>().join(" ");
+/// Texte sur une ligne, coupé s'il est long. Un message fait seulement de
+/// caractères de contrôle du sens d'écriture devient vide : la bannière n'en
+/// montre alors rien.
+fn clean(text: &str) -> String {
+    let text = without_direction_controls(text).split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
 }
 
@@ -1727,10 +1725,12 @@ mod tests {
             low_priority: false,
             notify,
             ignore_room_mention: false,
+            call_participants: 0,
             invited: false,
             order: 0,
             section: None,
             aliases: Vec::new(),
+            replaced_by: None,
         }
     }
 
@@ -2140,12 +2140,78 @@ mod tests {
         assert!(!is_fresh(now - 5_000, now, Some(started), now - 1_000, false));
     }
 
+    /// Un événement reçu, avec ce contenu.
+    fn received(kind: &str, content: serde_json::Value) -> AnySyncTimelineEvent {
+        serde_json::from_value(serde_json::json!({
+            "type": kind, "sender": "@autre:exemple.org", "event_id": "$message", "origin_server_ts": 1,
+            "content": content,
+        }))
+        .unwrap()
+    }
+
+    /// Texte de la bannière d'un message dans un canal, avec ou sans son
+    /// contenu selon le réglage.
+    fn banner(event: &AnySyncTimelineEvent, preview: bool) -> String {
+        compose(describe(event).unwrap(), "Julie", "DNU", false, false, preview).1
+    }
+
     #[test]
-    fn reply_quote_is_dropped() {
-        assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), "Oui, à 14 h");
-        assert_eq!(clean("> une vraie citation\n\nma réponse"), "> une vraie citation ma réponse");
+    fn banner_text_is_one_short_line() {
         assert_eq!(clean("  plusieurs\n lignes  "), "plusieurs lignes");
         assert_eq!(clean(&"a".repeat(300)).chars().count(), 200);
+    }
+
+    /// La bannière montre le texte sans les marques de mise en forme (#1145),
+    /// ni la citation que les anciens clients recopient en tête.
+    #[test]
+    fn banner_text_without_markdown() {
+        let text = |body: &str| received("m.room.message", serde_json::json!({ "msgtype": "m.text", "body": body }));
+        assert_eq!(
+            banner(&text("**Réunion** : [le plan](https://exemple.gouv.fr), `salle_b`"), true),
+            "Julie\u{a0}: Réunion : le plan, salle_b"
+        );
+        assert_eq!(
+            banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            "Julie\u{a0}: Oui, à 14 h"
+        );
+        let emote = serde_json::json!({ "msgtype": "m.emote", "body": "part en *réunion*" });
+        assert_eq!(banner(&received("m.room.message", emote), true), "Julie part en réunion");
+        // Un passage masqué par son auteur le reste.
+        let spoiler = serde_json::json!({
+            "msgtype": "m.text", "body": "Le code : 1234", "format": "org.matrix.custom.html",
+            "formatted_body": "Le code : <span data-mx-spoiler>1234</span>",
+        });
+        assert_eq!(banner(&received("m.room.message", spoiler), true), "Julie\u{a0}: Le code : Texte masqué");
+    }
+
+    /// Le réglage qui masque le contenu : rien du message, mis en forme ou non
+    /// (#1145).
+    #[test]
+    fn banner_with_hidden_content_shows_nothing_of_the_message() {
+        for kind in ["m.text", "m.emote", "m.notice"] {
+            let content = serde_json::json!({
+                "msgtype": kind, "body": "**secret**", "format": "org.matrix.custom.html",
+                "formatted_body": "<strong>secret</strong>",
+            });
+            assert_eq!(banner(&received("m.room.message", content), false), "Nouveau message de Julie", "{kind}");
+        }
+    }
+
+    /// Un message pas encore déchiffré : la bannière dit qu'il y en a un, sans
+    /// rien de plus, même quand le contenu est montré (#1145).
+    #[test]
+    fn banner_of_an_undecrypted_message_shows_nothing_of_it() {
+        let encrypted = received(
+            "m.room.encrypted",
+            serde_json::json!({
+                "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+                "session_id": "session", "body": "**secret**",
+            }),
+        );
+        for preview in [true, false] {
+            assert_eq!(banner(&encrypted, preview), "Nouveau message de Julie");
+        }
     }
 
     #[test]

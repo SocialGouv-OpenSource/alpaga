@@ -189,6 +189,13 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
 /**
+ * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
+ * #général une minute après l'ouverture, avec une personne ; une deuxième entre à la deuxième
+ * minute ; il finit à la troisième (#1160).
+ */
+const PASSING_CALL = typeof location !== "undefined" && new URLSearchParams(location.search).has("appel-qui-passe");
+
+/**
  * `?session-a-verifier` dans l'adresse (essais, maquettes) : la démo s'ouvre sur « Vérifiez
  * cette session », comme après une connexion sur un nouvel appareil (#890). Une clé de
  * récupération qui commence par « Es » est acceptée, toute autre est refusée, avec le
@@ -255,7 +262,7 @@ const DEV = ["!dev:demo"];
 function joinedChannels(): Channel[] {
   return [
     channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, unreadThreads: ["$p1"], topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
-    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42 }),
+    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42, callParticipants: 3 }),
     channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", section: MIGRATION, unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
     channel({ id: "general", teamIds: DN, name: "général", kind: "team", topic: "Informations de la direction", memberCount: 186, aliases: ["#general:demo"] }),
     channel({ id: "annonces", teamIds: DN, name: "annonces", kind: "team", unread: true, topic: "Annonces officielles", memberCount: 186 }),
@@ -315,6 +322,18 @@ function invitedChannels(): Channel[] {
     channel({ id: "inv-seminaire", teamIds: DN, name: "séminaire-direction", kind: "invite", invited: true, topic: "Préparation du séminaire de direction", memberCount: 7 }),
     channel({ id: "inv-tg", peer: "@tg:demo", name: "Thomas Girard", kind: "dm", invited: true }),
   ];
+}
+
+/**
+ * `?canal-remplace` dans l'adresse (essais, maquettes) : « refonte-site » est remplacé par une
+ * nouvelle version, pas encore rejointe (#1139).
+ */
+const REPLACED = typeof location !== "undefined" && new URLSearchParams(location.search).has("canal-remplace");
+
+/** L'ancien canal, et sa nouvelle version. */
+function replacedChannels(): [Channel, Channel] {
+  const seed = { teamIds: DN, name: "refonte-site", kind: "team" as const, topic: "Refonte du site", memberCount: 12 };
+  return [channel({ ...seed, id: "refonte-1", replacedBy: "refonte-2" }), channel({ ...seed, id: "refonte-2" })];
 }
 
 const escapeHtml = (text: string) =>
@@ -506,8 +525,8 @@ function seedMessages(): Record<string, Message[]> {
     migration: [
       // Visio du canal, épinglée comme le fait Alpaga.
       {
-        ...message("m0", "jm", "08:40", "Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
-        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Visio du canal</a>',
+        ...message("m0", "jm", "08:40", "Réunion Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
+        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Réunion Visio du canal</a>',
       },
       message("m1", "jm", "09:12", "Bonjour à tous ! Les créations de canaux Mattermost sont gelées depuis ce matin. Les canaux actifs seront recréés dans l’espace de la direction d’ici vendredi.", [["👍", 12], ["✅", 5]]),
       message("m2", "kb", "09:20", "Pour les notifications GitLab et Sentry, on passe par un bot dédié. Elles arriveront toujours dans #incidents-prod."),
@@ -694,8 +713,11 @@ export function createDemoBackend(): Backend {
     : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
   if (INVITATIONS) channels.push(...invitedChannels());
+  const upgrade = REPLACED ? replacedChannels() : null;
+  if (upgrade) channels.push(upgrade[0]);
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
+  if (upgrade) browseOnly.push(upgrade[1]);
   /** Personnes ignorées par le compte de démo (#783). */
   const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
@@ -755,7 +777,13 @@ export function createDemoBackend(): Backend {
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
-  const snapshot = () => ({
+  const snapshot = () => {
+    const all = roomsNow();
+    // Comme le moteur (#1139) : l’ancien canal sort de la liste quand la suite est rejointe.
+    const old = (c: Channel) => !!c.replacedBy && all.channels.some((x) => x.id === c.replacedBy);
+    return { ...all, channels: all.channels.filter((c) => !old(c)), replaced: all.channels.filter(old) };
+  };
+  const roomsNow = () => ({
     teams: [...TEAMS, ...joinedTeams].map((t) => ({ ...t })),
     teamInvites: teamInvites.map((t) => ({ ...t })),
     channels: channels.map((c) => ({
@@ -794,6 +822,16 @@ export function createDemoBackend(): Backend {
   };
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
+
+  if (PASSING_CALL) {
+    [1, 2, 0].forEach((participants, i) =>
+      window.setTimeout(() => {
+        const general = channels.find((c) => c.id === "general");
+        if (general) general.callParticipants = participants;
+        emitRooms();
+      }, (i + 1) * 60_000),
+    );
+  }
 
   const teamInvites = TEAM_INVITATION ? [INVITED_TEAM] : [];
   let teamAnswerRefused = false;

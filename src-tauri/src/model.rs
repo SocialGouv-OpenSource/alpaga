@@ -156,6 +156,9 @@ pub struct Channel {
     /// @room ne vaut plus une mention dans ce canal (#500) : rangé dans les
     /// règles de notification du compte, comme le niveau.
     pub ignore_room_mention: bool,
+    /// Personnes dans l'appel de groupe en cours dans ce salon, lancé depuis
+    /// Tchap web (#1160). 0 : pas d'appel.
+    pub call_participants: u64,
     pub invited: bool,
     /// Rang dans l'ordre d'activité récente calculé par le SDK.
     pub order: u32,
@@ -163,6 +166,9 @@ pub struct Channel {
     pub section: Option<String>,
     /// Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi.
     pub aliases: Vec<String>,
+    /// Le canal est remplacé par une nouvelle version (`m.room.tombstone`, #1139) :
+    /// celle où aller.
+    pub replaced_by: Option<String>,
 }
 
 /// Section personnelle de la barre latérale, au format d'Element : Tchap web
@@ -185,6 +191,9 @@ pub struct RoomsUpdate {
     /// Invitations à une équipe, en attente d'une réponse (#1080).
     pub team_invites: Vec<TeamInvite>,
     pub channels: Vec<Channel>,
+    /// Canaux remplacés dont on a rejoint la suite (#1139) : hors de la liste et des
+    /// non-lus, mais leurs messages restent à lire (recherche, enregistrés, rappels).
+    pub replaced: Vec<Channel>,
     /// Sections personnelles, dans leur ordre.
     pub sections: Vec<Section>,
     /// Ordre des sections qu'on peut déplacer : sections personnelles,

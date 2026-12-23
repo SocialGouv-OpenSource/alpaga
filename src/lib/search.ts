@@ -139,8 +139,9 @@ function criteria(s: State, f: SearchFilters, now: number): Criteria {
     if (!v) continue;
     if (prefix === "de") c.senders.push((m) => fold(m.senderName).includes(v) || fold(m.sender).includes(v));
     else if (prefix === "dans") {
+      // Avec les canaux remplacés (#1139) : leurs messages d’avant portent le même nom.
       const ids = new Set(
-        (s.channels ?? []).filter((ch) => fold(ch.name).includes(v) || ch.id === value).map((ch) => ch.id),
+        [...(s.channels ?? []), ...(s.replaced ?? [])].filter((ch) => fold(ch.name).includes(v) || ch.id === value).map((ch) => ch.id),
       );
       c.rooms.push((roomId) => ids.has(roomId) || roomId === value);
     } else {

@@ -97,12 +97,19 @@ export interface Channel {
    * téléphone. Ne survit pas à une sourdine. Absent : non.
    */
   ignoreRoomMention?: boolean;
+  /**
+   * Personnes dans l’appel de groupe en cours dans ce salon, lancé depuis Tchap web (#1160).
+   * Absent ou 0 : pas d’appel.
+   */
+  callParticipants?: number;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */
   section: string | null;
   /** Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi. */
   aliases: string[];
+  /** Remplacé par une nouvelle version (`m.room.tombstone`, #1139) : le canal où aller. */
+  replacedBy?: string | null;
 }
 
 /** Section personnelle de la barre latérale, au format d’Element : Tchap web montre les mêmes. */
@@ -133,6 +140,11 @@ export interface RoomsUpdate {
   /** Absent : aucune. */
   teamInvites?: TeamInvite[];
   channels: Channel[];
+  /**
+   * Canaux remplacés dont on a rejoint la suite (#1139) : hors de la liste, mais leurs
+   * messages restent à lire. Leur `replacedBy` est dans `channels`. Absent : aucun.
+   */
+  replaced?: Channel[];
   /** Sections personnelles, dans leur ordre. */
   sections: Section[];
   /** Ordre des sections déplaçables : sections personnelles, `channels` (Canaux) et `dms` (Messages directs). */

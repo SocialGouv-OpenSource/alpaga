@@ -13,6 +13,15 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.23 — 23 décembre 2026
+
+Cette version corrige surtout la stabilité et la sécurité : installez-la sans attendre, sur tous vos appareils.
+
+Si Alpaga se ferme dès son ouverture, téléchargez cette version sur le site et installez-la par-dessus l’ancienne, sans désinstaller ni rien effacer. Sur iPhone, passez par TestFlight.
+
+- **Canaux.** Un canal remplacé par une nouvelle version n’apparaît plus en double. Si vous ouvrez l’ancien, Alpaga vous conduit au nouveau.
+- **Notifications.** Le texte d’une notification s’affiche sans les marques de mise en forme.
+
 ## 0.4.22 — 23 décembre 2026
 
 Cette version améliore aussi la stabilité et la sécurité : installez-la dès que possible.
