@@ -29,8 +29,12 @@ Usage :
   alpaga-tui installer-lien   (Linux) le navigateur renvoie la connexion à alpaga-tui
   alpaga-tui --version";
 
-#[tokio::main]
-async fn main() -> Result<()> {
+/// Les fils ont une pile de 8 Mio, comme dans l'app (`engine_threads`).
+fn main() -> Result<()> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build()?.block_on(lancer())
+}
+
+async fn lancer() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => ouvrir().await,
