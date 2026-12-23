@@ -92,7 +92,7 @@ jobs:
       # Le trousseau du bureau (Secret Service) passe par D-Bus.
       - name: Bibliothèques du système
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev pkg-config
+        run: outils/apt-installer.sh libdbus-1-dev pkg-config
 
       - name: Compilation
         env:

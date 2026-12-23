@@ -1051,7 +1051,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq minisign
+          outils/apt-installer.sh minisign
           precedente=$(gh release view -R "$DEPOT" --json tagName -q .tagName)
           echo "Clé publique de $precedente"
           gh api -H "Accept: application/vnd.github.raw+json" \
