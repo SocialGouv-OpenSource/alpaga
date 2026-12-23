@@ -22,6 +22,7 @@ use crate::{
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
     hote::Evenement,
+    membres::{self, Membres},
     messages::{Message, Timeline},
     serveurs::SERVEURS,
 };
@@ -204,6 +205,8 @@ pub enum Action {
     },
     /// Refuse l'invitation à un canal (#936).
     Refuser(String),
+    /// Lit les membres d'un canal (#947).
+    LireLesMembres(String),
     /// Lit les messages enregistrés et les rappels (#944).
     LireLesGardes,
     Garder(Garde),
@@ -576,6 +579,10 @@ pub struct Appli {
     /// « Rejoindre ce canal ? », sur une invitation (#936).
     pub invitation: Option<Invitation>,
     attendu: Option<Attendu>,
+    /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
+    pub membres: Option<Membres>,
+    /// Le canal ouvert, et qui y écrit en ce moment (#947).
+    pub(crate) ecrivent: (String, Vec<String>),
     /// Les rappels et les messages enregistrés, ouverts par « g » (#944).
     pub gardes: Option<Gardes>,
     /// « Me le rappeler », sur un message choisi (#944).
@@ -655,6 +662,8 @@ impl Appli {
             invitation: None,
             attendu: None,
             alertes: None,
+            membres: None,
+            ecrivent: Default::default(),
             gardes: None,
             rappel: None,
             echus: Vec::new(),
@@ -783,6 +792,14 @@ impl Appli {
             self.gardes_recus(nom, json);
             return None;
         }
+        if nom == membres::MEMBRES {
+            self.membres_recus(json);
+            return None;
+        }
+        if nom == membres::ECRIVENT {
+            self.ecrivent_recus(json);
+            return None;
+        }
         if nom == MOTS {
             self.mots_recus(json);
             return None;
@@ -828,6 +845,8 @@ impl Appli {
                         self.invitation = None;
                         self.attendu = None;
                         self.alertes = None;
+                        self.membres = None;
+                        self.ecrivent = Default::default();
                         self.gardes = None;
                         self.rappel = None;
                         self.echus.clear();
@@ -1057,6 +1076,7 @@ impl Appli {
             Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
             Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
+            Session::Ready { .. } if self.membres.is_some() => self.touche_membres(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -1070,6 +1090,10 @@ impl Appli {
                 }
                 KeyCode::Char('p') => self.parcourir(),
                 KeyCode::Char('a') => self.ouvrir_les_alertes(),
+                KeyCode::Char('l') => {
+                    let room_id = self.canal_choisi()?.id.clone();
+                    self.ouvrir_les_membres(room_id)
+                }
                 KeyCode::Char('g') => {
                     self.gardes = Some(Gardes::default());
                     Some(Action::LireLesGardes)
@@ -1268,6 +1292,7 @@ impl Appli {
         self.parcours = None;
         self.alertes = None;
         self.gardes = None;
+        self.membres = None;
         self.jointe = None;
     }
 
@@ -1519,6 +1544,7 @@ impl Appli {
             && self.invitation.is_none()
             && self.alertes.is_none()
             && self.gardes.is_none()
+            && self.membres.is_none()
             && self.verification.is_none();
         if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
     }
@@ -1733,6 +1759,7 @@ impl Appli {
                 let cle = REACTIONS[usize::from(c as u8 - b'1')].to_owned();
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
             }
+            KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
             KeyCode::Char('f') if ctrl => {
                 self.jointe = Some(Jointe::default());
                 None
@@ -1924,6 +1951,11 @@ impl Appli {
         if let (Session::Ready { .. }, Some(aller)) = (&self.session, self.aller.as_mut()) {
             aller.texte.push_str(texte.trim());
             aller.choisi = 0;
+            return None;
+        }
+        if let (Session::Ready { .. }, Some(membres)) = (&self.session, self.membres.as_mut()) {
+            membres.texte.push_str(texte.trim());
+            membres.choisi = 0;
             return None;
         }
         if let (Session::Ready { .. }, Some(alertes)) = (&self.session, self.alertes.as_mut()) {
@@ -2244,6 +2276,18 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                         );
                     }
                 }
+            });
+        }
+        Action::LireLesMembres(room_id) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let membres = service.members(room_id.clone()).await;
+                if let Err(e) = &membres {
+                    tracing::warn!("membres : {e:#}");
+                }
+                let membres = membres.ok().map(|m| m.members);
+                let json = serde_json::json!({ "roomId": room_id, "members": membres }).to_string();
+                let _ = retour.send(Evenement { nom: membres::MEMBRES.to_owned(), json });
             });
         }
         Action::LireLesGardes => {

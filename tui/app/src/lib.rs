@@ -10,6 +10,7 @@ pub mod fichiers;
 pub mod gardes;
 pub mod hote;
 pub mod liens;
+pub mod membres;
 pub mod messages;
 pub mod sas;
 pub mod serveurs;

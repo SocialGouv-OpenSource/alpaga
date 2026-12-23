@@ -87,7 +87,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
-                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+L : membres   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -128,6 +128,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         fenetre(frame, "Invitation", lignes, Line::from(consigne));
     } else if let Some(rappel) = &appli.rappel {
         crate::gardes::fenetre_rappel(frame, rappel);
+    } else if let Some(membres) = &appli.membres {
+        crate::membres::dessiner(frame, appli, membres);
     } else if let Some(alertes) = &appli.alertes {
         crate::alertes::dessiner(frame, appli, alertes);
     } else if let Some(parcours) = &appli.parcours {
@@ -207,7 +209,7 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 19] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("↑ ↓", "choisir un canal"),
     ("Entrée", "l’ouvrir"),
     ("Tab", "équipe suivante"),
@@ -216,6 +218,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 19] = [
     ("p", "parcourir les canaux de l’équipe, en rejoindre un"),
     ("n", "nouveau message direct"),
     ("m", "vos mentions"),
+    ("l", "liste des membres du canal"),
     ("f", "vos fils"),
     ("g", "vos rappels et messages enregistrés"),
     ("u", "marquer le canal comme non lu, ou comme lu"),
@@ -742,7 +745,10 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     } else {
         "Message"
     };
-    let saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
+    let mut saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
+    if let Some(qui) = appli.qui_ecrit(&vue.room_id).filter(|_| vue.thread_root.is_none()) {
+        saisie = saisie.title(Line::from(format!(" {qui} ").italic()).right_aligned());
+    }
     let zone_saisie = saisie.inner(bas);
     frame.render_widget(saisie, bas);
     if actif {
