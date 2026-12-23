@@ -56,6 +56,9 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
 /* La marge intérieure garde le bas des lettres (g, p, q), que Segoe UI descend sous la ligne ;
    la marge négative la rend à la mise en page. */
 .tuile span,.repere span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-width:100%;overflow:hidden;padding-block:.14em;margin-block:-.14em;hyphens:manual;-webkit-hyphens:manual;overflow-wrap:break-word}
+/* Le temps de mesurer les noms (`mesurer`), dans la police et les graisses des tuiles. */
+.mesure{position:absolute;visibility:hidden;white-space:pre;font-size:14px}
+.mesure span{position:absolute}.mesure .nom{font-weight:585}.mesure .departement{font-weight:700}
 .tuile:focus-visible,.tuile.choisie{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}
 @media(hover:hover){.tuile:hover{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}}
 .tuile.estompee{opacity:.25}

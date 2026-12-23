@@ -47,13 +47,46 @@ const pluriel = (n) => `${n} produit${n > 1 ? "s" : ""}`;
 const ton = (departement) => departements.indexOf(departement) % TONS;
 const decrire = (p) => `${p.nom}, département ${p.departement}, ${PHASES[p.phase]}`;
 
+const VOYELLE = "[aeiouyàâäéèêëîïôöùûüœæ]";
+const CONSONNE = "(?![aeiouyàâäéèêëîïôöùûüœæ])\\p{L}";
 /**
- * Un nom à écrire dans une tuile : des césures possibles dans les mots longs, entre une
- * voyelle et la syllabe suivante, jamais à moins de trois lettres d'un bout. Le navigateur
- * n'en trouve pas dans les sigles ni les capitales. Le nom dit, lui, reste entier.
+ * Où un mot long peut se couper, trois lettres au moins de chaque côté : avant une syllabe
+ * (« écu|reuils », « champi|gnon »), ou entre deux consonnes qui ne vont pas ensemble
+ * (« champignon|nière »).
+ */
+const SYLLABE = new RegExp(
+  `(?<=\\p{L}{2}${VOYELLE})(?=(?:gn|(?:${CONSONNE})[rlh]?)${VOYELLE}\\p{L})` +
+    `|(?<=\\p{L}${VOYELLE}(?:${CONSONNE}))(?=(?!h)(?:${CONSONNE})${VOYELLE}\\p{L})(?<!g(?=n))(?<![bcdfgkptv](?=[rl]))`,
+  "giu",
+);
+/**
+ * Un nom à écrire dans une tuile, avec ses traits d'union possibles. Le navigateur n'en trouve
+ * pas dans les sigles ni les capitales. Ce qui n'a pas de syllabe, un code par exemple, en
+ * reçoit de dix en dix. Le nom dit, lui, reste entier.
  */
 const cesures = (nom) =>
-  nom.replace(/\p{L}{9,}/gu, (mot) => mot.replace(/(?<=\p{L}{2}[aeiouyàâäéèêëîïôöùûü])(?=[^aeiouyàâäéèêëîïôöùûü][aeiouyàâäéèêëîïôöùûürlh]\p{L})/giu, "\u00ad"));
+  nom.replace(/\p{L}{9,}/gu, (mot) => mot.replace(SYLLABE, "\u00ad")).replace(/[^\s\u00ad-]{15,}/gu, (bloc) => bloc.replace(/.{10}(?=.{3})/gu, "$&\u00ad"));
+
+/**
+ * La largeur du plus long morceau qui ne se coupe pas, en tailles de texte, avec la vraie police.
+ * Mesuré à la plus petite taille du mur : une police y est souvent plus large, en proportion.
+ */
+function mesurer() {
+  const regle = el("div", "mesure");
+  const ajouter = (nom, classe) => {
+    for (const bout of nom.split(/(?<=[\s-])/u))
+      bout.split("\u00ad").forEach((morceau, i, tous) => regle.append(el("span", classe, morceau.trim() + (i < tous.length - 1 ? "\u2010" : ""))));
+  };
+  produits.forEach((p) => ajouter(cesures(p.nom), "nom"));
+  departements.forEach((d) => ajouter(cesures(d), "departement"));
+  scene.append(regle);
+  // Le trait d'union est celui du navigateur, plus large que le tiret dans certaines polices.
+  const large = (classe) => Math.max(0, ...[...regle.getElementsByClassName(classe)].map((bout) => bout.getBoundingClientRect().width)) / PETIT;
+  // Le département a son nombre de produits à côté de lui.
+  const vu = Math.max(large("nom"), large("departement") + 0.4 + 0.65 * String(produits.length).length);
+  regle.remove();
+  return vu;
+}
 
 function dire(texte, genre = "") {
   $("etat").textContent = texte;
@@ -83,7 +116,7 @@ function batirLeMur() {
     rang.setAttribute("aria-label", `${departement}, ${pluriel(siens.length)}`);
     const repere = el("div", "repere");
     repere.setAttribute("aria-hidden", "true");
-    repere.append(el("span", "", departement), el("b", "", siens.length));
+    repere.append(el("span", "", cesures(departement)), el("b", "", siens.length));
     rang.dataset.ton = ton(departement);
     rang.append(repere);
     for (const i of siens) {
@@ -101,23 +134,29 @@ function batirLeMur() {
     filtre.append(el("b", "", siens.length));
     $("departements").append(filtre);
   });
+  morceau = mesurer();
   disposer();
 }
 
 /** Taille d'une tuile, en tailles de texte : deux lignes de treize lettres environ. */
 const [LARGE, HAUTE] = [7.6, 2.75];
 const [PETIT, GRAND] = [14, 48];
+/** Le plus long morceau de nom, en tailles de texte (`mesurer`), et le bord de sa tuile en pixels. */
+let morceau = 0;
+const BORD = 9;
 /**
  * Le texte du mur suit la fenêtre : le plus grand où tout tient, et jamais moins de 14 px.
- * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus.
+ * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus. Les colonnes sont assez
+ * larges pour que rien ne se coupe sans trait d'union.
  */
-function disposer() {
+function disposer(encore = true) {
   const cases = produits.length + departements.length;
   const style = getComputedStyle(mur);
   const [ecart, marge] = [parseFloat(style.columnGap), 2 * parseFloat(style.paddingTop)];
-  const [largeur, hauteur] = [mur.clientWidth - marge, scene.clientHeight - marge];
+  const dedans = mur.clientWidth;
+  const [largeur, hauteur] = [dedans - marge, scene.clientHeight - marge];
   if (!cases || largeur <= 0) return;
-  const colonnes = (taille) => Math.max(1, Math.floor((largeur + ecart) / (LARGE * taille + ecart)));
+  const colonnes = (taille) => Math.max(1, Math.floor((largeur + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
   // En plein écran, ou sans souris, on touche les tuiles : 44 px de haut au moins (`parc.css`).
   const haute = (taille) => Math.max(HAUTE * taille, plein || tactile.matches ? 44 : 0);
   const tient = (taille) => Math.ceil(cases / colonnes(taille)) * (haute(taille) + ecart) - ecart <= hauteur;
@@ -125,8 +164,10 @@ function disposer() {
   while (taille > PETIT && !tient(taille)) taille -= 0.5;
   mur.style.fontSize = `${taille}px`;
   mur.style.setProperty("--colonnes", Math.min(colonnes(taille), cases));
+  // Sous Windows, une barre de défilement qui paraît prend sa place sur les tuiles.
+  if (encore === true && mur.clientWidth !== dedans) disposer(false);
 }
-new ResizeObserver(disposer).observe(scene);
+new ResizeObserver(() => disposer()).observe(scene);
 
 /** Dernier pas vers le haut ou le bas : la tuile atteinte, et la colonne que l'on suit. */
 let colonneSuivie = { tuile: null, x: 0 };
@@ -210,7 +251,7 @@ function remplirLePanneau() {
     option.dataset.ton = ton(p.departement);
     const etiquette = el("span", "etiquette numero", p.departement);
     etiquette.dataset.numero = n + 1;
-    option.append(etiquette, el("strong", "", p.nom), el("small", "", PHASES[p.phase]));
+    option.append(etiquette, el("strong", "", cesures(p.nom)), el("small", "", PHASES[p.phase]));
     const ligne = el("li");
     ligne.append(option);
     liste.append(ligne);

@@ -508,6 +508,55 @@ test("mouvement réduit : la fiche s'ouvre et se ferme sans animation", async ({
   await expect(tuile(page, "Dune")).toBeFocused();
 });
 
+/** Les mots coupés sans trait d'union, parmi ces textes. */
+const coupes = (page: Page, ou: string) =>
+  page.locator(ou).evaluateAll((textes) =>
+    textes.flatMap((texte) => {
+      const noeud = texte.firstChild as Text;
+      const mot = noeud.data;
+      const lettre = document.createRange();
+      let avant = 0;
+      for (let i = 0; i < mot.length; i++) {
+        if (/[\s\u00ad]/.test(mot[i])) continue;
+        lettre.setStart(noeud, i);
+        lettre.setEnd(noeud, i + 1);
+        // Après un trait d'union, le premier cadre est encore sur la ligne d'avant.
+        const { top, height } = [...lettre.getClientRects()].at(-1)!;
+        if (i && top > avant + height / 2 && !/[\s\u00ad-]/.test(mot[i - 1])) return [`${mot.slice(0, i)} / ${mot.slice(i)}`];
+        avant = top;
+      }
+      return [];
+    }),
+  );
+const LONGS = ["Champignonnière", "HYDROMÉTÉOROLOGIE", "Constantinopolitaine", "Bourgmestre-greffier", "ANTHROPOPHAGIQUEMENT", "STRCHMPFTZWRGBKL", "Réf12345678901234567890"];
+
+for (const [quoi, width, height] of [
+  ["1920 × 1080", 1920, 1080],
+  ["1920 × 1080 à 125 %", 1536, 864],
+  ["1920 × 1080 à 150 %", 1280, 720],
+  ["fenêtre moyenne", 1024, 600],
+  ["petite fenêtre à 150 %", 686, 460],
+  ["200 %", 480, 360],
+  ["3840 × 2160", 3840, 2160],
+] as const)
+  test(`${quoi} : un mot ne se coupe jamais sans trait d'union`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const nommer = (produits: { nom: string }[]) => produits.map((p, i) => (i < LONGS.length ? { ...p, nom: LONGS[i] } : p));
+    for (const produits of [DEMO, nommer(DEMO), GRAND_MUR.produits, nommer(GRAND_MUR.produits)]) {
+      await page.unrouteAll();
+      await ouvrirParc(page, { ...GRAND_MUR, produits });
+      for (const plein of [false, true]) {
+        await accorder(page, plein);
+        expect(await coupes(page, ".tuile span, .repere span"), `${produits.length} produits, plein écran : ${plein}`).toEqual([]);
+        expect(await page.locator("#mur").evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
+      }
+      await page.locator("#departements button").first().click();
+      expect(await coupes(page, ".option strong"), "la liste").toEqual([]);
+      await page.locator(".option").first().click();
+      expect(await coupes(page, "#panneau h2"), "la fiche").toEqual([]);
+    }
+  });
+
 test("le bas des lettres (g, p, q) tient dans la tuile, avec la police de Windows aussi", async ({ page }) => {
   await ouvrirParc(page);
   // Segoe UI, en parts du corps : elle monte de 1,079 et descend de 0,251.

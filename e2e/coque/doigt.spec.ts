@@ -5,7 +5,7 @@
 
 import { type Page } from "@playwright/test";
 import { expect, test } from "./outils";
-import { DEMO, GRAND_MUR, accorder, champ, etat, ouvrirParc, panneau, recus, tuile } from "./parc-page";
+import { DEMO, GRAND_MUR, accorder, champ, etat, ouvrirParc, panneau, recus } from "./parc-page";
 
 test.use({ hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
 test.skip(({ browserName }) => browserName !== "chromium", "le moteur de Windows");
