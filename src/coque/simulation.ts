@@ -186,6 +186,15 @@ export function creerSimulation(scenario: Scenario): Simulation {
     liste.add(recevoir);
     return () => void liste.delete(recevoir);
   };
+  // Ce que le scénario fait arriver tout seul, une fois.
+  let arrive = scenario !== "attention" && scenario !== "alerte";
+  const arriver = () => {
+    arrive = true;
+    if (scenario === "attention") return simulation.demander();
+    const alerte = "une piste muette";
+    const detail = "en cours, micro ouvert, une piste muette";
+    dire({ ...etat, onglets: etat.onglets.map((o) => (o.id === "studio" ? { ...o, alerte, detail } : o)) });
+  };
   const simulation: Simulation = {
     etat: () => etat,
     suivre: (recevoir) => abonner(suivis, recevoir),
@@ -224,18 +233,16 @@ export function creerSimulation(scenario: Scenario): Simulation {
       if (onglet) simulation.activer(onglet.id);
     },
     demander: () => attentifs.forEach((recevoir) => recevoir()),
-    attention: (recevoir) => abonner(attentifs, recevoir),
+    attention(recevoir) {
+      const stop = abonner(attentifs, recevoir);
+      // La barre écoute les demandes du chat dès que son premier état, un onglet devant, est
+      // affiché : c'est le signal attendu. À une heure fixe, l'événement pouvait arriver avant
+      // elle, et ne plus rien changer à ses yeux.
+      if (!arrive) window.setTimeout(() => !arrive && attentifs.has(recevoir) && arriver());
+      return stop;
+    },
     rendre: (bout) => retours.forEach((recevoir) => recevoir(bout)),
     retour: (recevoir) => abonner(retours, recevoir),
   };
-  // Ce que le scénario fait arriver tout seul, une fois la barre montée.
-  if (scenario === "attention") window.setTimeout(() => simulation.demander(), 400);
-  if (scenario === "alerte") {
-    window.setTimeout(() => {
-      const alerte = "une piste muette";
-      const detail = "en cours, micro ouvert, une piste muette";
-      dire({ ...etat, onglets: etat.onglets.map((o) => (o.id === "studio" ? { ...o, alerte, detail } : o)) });
-    }, 400);
-  }
   return simulation;
 }
