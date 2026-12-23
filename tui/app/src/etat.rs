@@ -19,6 +19,7 @@ use crate::{
     alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
+    citer::{Cite, ReponseCitee},
     depart::Depart,
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
@@ -192,6 +193,8 @@ pub enum Action {
         /// Les personnes que le texte mentionne (#1118).
         citees: Vec<Citee>,
     },
+    /// Répond en citant un message (#1216).
+    Repondre(ReponseCitee),
     /// Ajoute ou retire sa réaction sur un message (#929).
     Reagir {
         room_id: String,
@@ -437,6 +440,8 @@ struct Refus {
     avis: String,
     edition: Option<Edition>,
     texte: String,
+    /// Une réponse citée qui n'est pas partie (#1216).
+    reponse: Option<ReponseCitee>,
 }
 
 /// Une nouvelle conversation directe (#934), comme « Nouveau message » du
@@ -626,7 +631,9 @@ pub struct Appli {
     pub(crate) mentionnables: Option<Mentionnables>,
     /// Les brouillons des autres zones de saisie, tels que le moteur les garde
     /// (#940) ; vide pour un brouillon effacé.
-    brouillons: HashMap<Lieu, Brouillon>,
+    pub(crate) brouillons: HashMap<Lieu, Brouillon>,
+    /// Le message auquel répond chaque zone de saisie (#1216).
+    pub(crate) cites: HashMap<Lieu, Cite>,
     /// La saisie modifie ce message au lieu d'en écrire un nouveau (#932).
     pub edition: Option<Edition>,
     /// « Supprimer ce message ? » est affiché (#932).
@@ -729,6 +736,7 @@ impl Appli {
             proposition: None,
             mentionnables: None,
             brouillons: HashMap::new(),
+            cites: HashMap::new(),
             edition: None,
             suppression: None,
             jointe: None,
@@ -923,6 +931,7 @@ impl Appli {
                         self.fil_ouvert = None;
                         self.vider_la_saisie();
                         self.brouillons.clear();
+                        self.cites.clear();
                         self.mentionnables = None;
                         self.suppression = None;
                         self.jointe = None;
@@ -1006,7 +1015,7 @@ impl Appli {
         })
     }
 
-    fn lieu(&self) -> Option<Lieu> {
+    pub(crate) fn lieu(&self) -> Option<Lieu> {
         self.vue_active().map(|vue| (vue.room_id.clone(), vue.thread_root.clone()))
     }
 
@@ -1873,6 +1882,9 @@ impl Appli {
                     self.vider_la_saisie();
                     return None;
                 }
+                if self.ne_plus_citer().is_some() {
+                    return None;
+                }
                 if self.vue_active_mut().and_then(|vue| vue.choisi.take()).is_some() {
                     return None;
                 }
@@ -1900,7 +1912,15 @@ impl Appli {
                     let action = match sondages::commande(&texte) {
                         Commande::Texte(texte) => {
                             let citees = citations::presentes(&texte, &self.citees);
-                            Action::Envoyer { room_id, thread_root, texte, citees }
+                            match self.ne_plus_citer() {
+                                Some(cite) => {
+                                    if let Some(vue) = self.vue_active_mut() {
+                                        vue.choisi = None;
+                                    }
+                                    Action::Repondre(ReponseCitee { room_id, thread_root, texte, citees, cite })
+                                }
+                                None => Action::Envoyer { room_id, thread_root, texte, citees },
+                            }
                         }
                         Commande::Emote(texte) => Action::EnvoyerUneAction { room_id, thread_root, texte },
                         // Rien ne part, et le texte reste.
@@ -1912,7 +1932,7 @@ impl Appli {
                     self.vider_la_saisie();
                     return Some(action);
                 }
-                if dans_un_fil {
+                if dans_un_fil || self.cite().is_some() {
                     return None;
                 }
                 // Le fil du message choisi.
@@ -1990,6 +2010,10 @@ impl Appli {
                 self.proposer_la_cloture();
                 None
             }
+            KeyCode::Char('a') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.citer();
+                None
+            }
             // Garder un message, ou se le faire rappeler (#944).
             KeyCode::Char('g') if !ctrl && self.en_main().is_some_and(Message::gardable) => self.garder_le_message(),
             KeyCode::Char('r') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
@@ -2058,7 +2082,8 @@ impl Appli {
     /// Le message choisi, tant que rien ne s'écrit : les touches 1 à 6, « e »
     /// et Suppr agissent sur lui.
     pub fn en_main(&self) -> Option<&Message> {
-        (self.brouillon.is_empty() && self.edition.is_none()).then(|| self.message_choisi()).flatten()
+        let rien = self.brouillon.is_empty() && self.edition.is_none() && self.cite().is_none();
+        rien.then(|| self.message_choisi()).flatten()
     }
 
     fn vider_la_saisie(&mut self) {
@@ -2074,6 +2099,9 @@ impl Appli {
         self.info = None;
         self.avis = Some(refus.avis);
         self.attendu = None;
+        if let Some(reponse) = refus.reponse {
+            self.reponse_refusee(reponse);
+        }
         let Some(edition) = refus.edition else { return };
         let affiche = self
             .vue_active()
@@ -2358,7 +2386,7 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 if let Err(e) = service.edit_message(room_id, thread_root, event_id, markdown, mentions).await {
                     tracing::warn!("modification : {e:#}");
                     let avis = format!("Modification non enregistrée : {e}");
-                    prevenir(&retour, &Refus { avis, edition: Some(edition), texte });
+                    prevenir(&retour, &Refus { avis, edition: Some(edition), texte, ..Default::default() });
                 }
             });
         }
@@ -2781,6 +2809,21 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
             });
         }
+        Action::Repondre(reponse) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let ReponseCitee { room_id, thread_root, texte, citees, cite } = reponse.clone();
+                let (markdown, mentions) = citations::rendre(&texte, &citees);
+                let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
+                let envoi =
+                    service.send_message(room_id, thread_root, markdown, mentions, Vec::new(), Some(cite.event_id));
+                if let Err(e) = envoi.await {
+                    tracing::warn!("réponse : {e:#}");
+                    let avis = format!("Réponse non envoyée : {e}");
+                    prevenir(&retour, &Refus { avis, reponse: Some(reponse), ..Default::default() });
+                }
+            });
+        }
         Action::Recuperer(cle) => {
             // L'erreur revient par l'état de la session ; la clé n'est pas écrite.
             tokio::spawn(async move {
@@ -2866,6 +2909,7 @@ mod tests {
                 avatar: None,
                 verified: true,
                 keys_missing: false,
+                other_server: false,
             }),
             Session::Ready {
                 user_id: "@agent:serveur".into(),
@@ -3857,7 +3901,8 @@ mod tests {
         assert!(appli.brouillon.is_empty() && appli.edition.is_none());
 
         // Refusée : l'avis s'affiche et le texte revient ; vidé, il ne part ni ne supprime.
-        let refus = Refus { avis: "Refusé".into(), edition: Some(edition), texte: texte.clone() };
+        let refus =
+            Refus { avis: "Refusé".into(), edition: Some(edition), texte: texte.clone(), ..Default::default() };
         appli.recevoir(AVIS, &serde_json::to_string(&refus).unwrap());
         assert_eq!((appli.avis.as_deref(), &appli.brouillon), (Some("Refusé"), &texte));
         for _ in texte.chars() {

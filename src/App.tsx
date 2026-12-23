@@ -96,8 +96,9 @@ function useShortcuts() {
         noteShortcut();
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
-      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "f") {
-        // Le même champ, la recherche portant sur le canal ouvert (#178).
+      } else if (e.metaKey !== e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
+        // Le même champ, la recherche portant sur le canal ouvert (#178). Les deux touches
+        // ensemble, ⌃⌘F, sont le plein écran du Mac (#1219).
         e.preventDefault();
         noteShortcut();
         if (s.modal === "switcher") closeModal();

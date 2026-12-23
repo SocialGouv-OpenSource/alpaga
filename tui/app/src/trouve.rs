@@ -99,6 +99,7 @@ impl Appli {
         let vers = match &action {
             Action::Envoyer { room_id, thread_root: None, .. }
             | Action::EnvoyerUneAction { room_id, thread_root: None, .. } => room_id,
+            Action::Repondre(reponse) if reponse.thread_root.is_none() => &reponse.room_id,
             Action::Joindre(envoi) if envoi.thread_root.is_none() => &envoi.room_id,
             Action::CreerUnSondage(creation) => &creation.room_id,
             _ => return action,

@@ -8,6 +8,7 @@ mod app_menu;
 mod appearance;
 mod autofill;
 mod autostart;
+mod autre_serveur;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
@@ -73,6 +74,26 @@ fn rooms_snapshot(service: Service<'_>) -> RoomsUpdate {
 #[tauri::command]
 async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
     service.inner().clone().login(homeserver).await.map_err(fail)
+}
+
+/// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
+/// fichier du poste le demande.
+#[tauri::command]
+fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
+    autre_serveur::current(&app)
+}
+
+/// Connexion par mot de passe à un serveur hors Tchap (#1179).
+#[tauri::command]
+async fn login_password(
+    app: AppHandle,
+    service: Service<'_>,
+    address: String,
+    user: String,
+    password: String,
+) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_password(address, user, password).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -1068,6 +1089,8 @@ pub fn run() {
             session_open_anyway,
             rooms_snapshot,
             login,
+            other_server,
+            login_password,
             cancel_login,
             recover,
             skip_recovery,

@@ -59,7 +59,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Ouvrir Alpaga à l’ouverture de session, au choix (Apparence, décoché par défaut) : l’app reste dans la barre des menus, fenêtre cachée, et prévient des nouveaux messages | ✅ |
 | Raccourcis d’emoji transformés pendant la saisie : `:)` devient 🙂, de même `:(` `;)` `:D` `:P` `8)` `<3` et `:'(` ; jamais dans du code ni au milieu d’un mot ; Retour arrière juste après garde le texte tapé ; réglage dans Apparence | ✅ |
 | Codes d’emoji comme dans Mattermost : `:pou` propose 👍 et les autres, choisis aux flèches et à Entrée ou au doigt ; `:+1:` tapé en entier devient 👍 ; jamais dans du code, une heure ni une adresse | ✅ |
-| La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio en un clic depuis un canal (« Lancer une visio » ou `/visio`) et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
+| La Suite numérique : cartes sous les liens Visio, Docs, Grist, Fichiers et France Transfert ; visio en un clic depuis un canal (« Lancer une réunion Visio » ou `/visio`) et signets ; menu des services dans la barre des équipes (voir plus bas) | ✅ |
 | Liens Tchap (`tchap.gouv.fr`, `matrix.to`) vers un canal ou une personne : ouverts dans Alpaga, aussi collés dans « Aller à… » ; « Copier le lien du canal » | ✅ |
 | Version mobile, iPhone et Android : même moteur, interface pour le téléphone (voir plus bas) | ⚠️ en test : iPhone sur TestFlight, Android par l’APK joint aux versions |
 | Envoi d’images et de fichiers, jusqu’à 20 Mio : trombone, glisser-déposer ou image collée ; photos envoyées sans leur position ni leurs autres métadonnées | ✅ |
@@ -75,9 +75,10 @@ Un **mode démo** (bouton sur l’écran de connexion) montre l’interface avec
 Alpaga relie Tchap aux autres outils de l’État sans compte ni autorisation particulière : tout s’ouvre dans le navigateur, où l’agent est déjà connecté (ProConnect).
 
 - **Cartes.** Un lien vers une salle Visio, un document Docs ou Grist, un partage Fichiers ou un envoi France Transfert devient, sous le message, une carte avec son bouton (« Rejoindre », « Ouvrir »).
-- **Visio du canal et signets.** Ce sont des messages épinglés, au format Matrix : le lien est envoyé dans le canal, puis épinglé. Le dernier lien Visio épinglé devient le bouton « Rejoindre la visio » de l’en-tête ; les autres liens épinglés, des signets sous l’en-tête. Tchap web les montre dans ses messages épinglés. Comme dans Tchap, seuls les administrateurs du canal épinglent ; les autres membres peuvent partager le lien dans la conversation.
+- **Réunion Visio du canal et signets.** Ce sont des messages épinglés, au format Matrix : le lien est envoyé dans le canal, puis épinglé. Le dernier lien Visio épinglé devient le bouton « Rejoindre la réunion Visio » de l’en-tête ; les autres liens épinglés, des signets sous l’en-tête. Tchap web les montre dans ses messages épinglés. Comme dans Tchap, seuls les administrateurs du canal épinglent ; les autres membres peuvent partager le lien dans la conversation.
+- **Appels de groupe.** Quand un appel de groupe est en cours dans un de vos canaux, Alpaga l’affiche, sur ordinateur, dans la liste et en haut du canal, et propose de le rejoindre dans Tchap web. Il ne passe pas lui-même les appels.
 - **Liens Tchap.** Un lien vers un canal dont on est membre, ou vers une personne, s’ouvre dans Alpaga ; sinon dans Tchap web. Dans un document ou un courriel, ces liens ouvrent Tchap web : seuls ceux cliqués dans Alpaga ouvrent Alpaga.
-- **Pas encore.** Créer une salle Visio depuis Alpaga demande l’API de Visio, réservée aux applications enregistrées auprès de la DINUM. En attendant, la fenêtre « Visio du canal » ouvre Visio pour créer la salle, puis on y colle son lien.
+- **Nouvelle salle.** « Lancer une réunion Visio » ou `/visio` pose dans la conversation le lien d’une nouvelle salle. La salle se crée quand une personne connectée par ProConnect suit le lien ; qui a ce lien peut y entrer.
 
 ## Identité visuelle
 
@@ -148,7 +149,7 @@ Ce qu’il fait :
 
 C’est un appareil à part de l’app de bureau : sa session est séparée, et sa base locale est chiffrée de la même façon.
 
-Les binaires sont construits par le workflow « TUI » sur `main` (artefacts `alpaga-tui-macos`, pour Apple Silicon, et `alpaga-tui-linux`). Installation, première connexion et touches : [`tui/README.md`](tui/README.md).
+Les binaires sont joints à chaque version. Installation, première connexion et touches : [`tui/README.md`](tui/README.md).
 
 ## Lancer en développement
 

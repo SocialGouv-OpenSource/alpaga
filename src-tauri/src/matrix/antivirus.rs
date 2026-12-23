@@ -210,11 +210,20 @@ impl Antivirus {
 }
 
 impl MatrixService {
+    /// Le verdict de l'antivirus. Un serveur hors Tchap n'en a pas (#1179) :
+    /// sans feu vert, rien n'est téléchargé, et le serveur n'est pas interrogé.
+    async fn verdict(&self, client: &Client, files: &MediaFiles) -> Result<Verdict> {
+        if self.on_other_server() {
+            return Err(anyhow!("ce serveur n'a pas l'antivirus de Tchap"));
+        }
+        self.antivirus.check(client, files).await
+    }
+
     /// Verdict de l'antivirus sur la pièce jointe d'un message affiché.
     pub async fn media_scan(&self, event_id: String) -> Result<Verdict> {
         let files = self.antivirus.files(EventId::parse(&event_id)?.as_str())?;
         let client = self.client().await?;
-        self.antivirus.check(&client, &files).await
+        self.verdict(&client, &files).await
     }
 
     /// Image d'un message, pour la page : sa vignette (sinon l'image
@@ -225,7 +234,7 @@ impl MatrixService {
     pub async fn preview_image(&self, event_id: &str, index: usize) -> Result<Vec<u8>> {
         let files = self.antivirus.files(&preview_key(EventId::parse(event_id)?.as_str(), index))?;
         let client = self.client().await?;
-        if self.antivirus.check(&client, &files).await? != Verdict::Clean {
+        if self.verdict(&client, &files).await? != Verdict::Clean {
             return Err(anyhow!("vignette bloquée par l'antivirus de Tchap"));
         }
         let request = MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File };
@@ -238,7 +247,7 @@ impl MatrixService {
             return Err(anyhow!("cette pièce jointe n'est pas une image"));
         }
         let client = self.client().await?;
-        if self.antivirus.check(&client, &files).await? != Verdict::Clean {
+        if self.verdict(&client, &files).await? != Verdict::Clean {
             return Err(anyhow!("image bloquée par l'antivirus de Tchap"));
         }
         let request = if full {
@@ -291,7 +300,7 @@ impl MatrixService {
     async fn clean_file(&self, event_id: &EventId) -> Result<(MediaFiles, Vec<u8>)> {
         let files = self.antivirus.files(event_id.as_str())?;
         let client = self.client().await?;
-        if self.antivirus.check(&client, &files).await? != Verdict::Clean {
+        if self.verdict(&client, &files).await? != Verdict::Clean {
             return Err(anyhow!("fichier bloqué par l'antivirus de Tchap"));
         }
         let request = MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File };

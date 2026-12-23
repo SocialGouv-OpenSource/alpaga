@@ -85,6 +85,7 @@ impl Tui {
             session,
             passphrase: random_hex(32).unwrap(),
             store_id: random_hex(8).unwrap(),
+            other_server: false,
         };
         hote.save_session(&gardee).unwrap();
         let retour = hote.emetteur();
@@ -621,6 +622,58 @@ async fn reel_canal_remplace() {
         tui.ctrl('n');
         assert!(ouvert(&tui.appli, &nouveau), "{par}");
     }
+}
+
+/// Répondre en citant (#1216), dans un canal chiffré puis dans un fil : bob voit
+/// quel message est cité, et il est prévenu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_repondre_en_citant() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let salon = invitation_de_bob(&bob, &identifiant(&tui)).await;
+    let id = salon.room_id().to_string();
+    tui.attendre("invitation", |a| canal(a, &id).is_some_and(|c| c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("canal ouvert", |a| a.zone == Zone::Canal).await;
+    tui.envoyer("Me voilà");
+    chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Me voilà").await;
+
+    let question = "On se voit à 14 h ?";
+    let cite = salon.send(RoomMessageEventContent::text_plain(question)).await.expect("question de bob");
+    let cite = json!(cite.response.event_id);
+    let finit_par =
+        |fin: &'static str| move |e: &Value| e["content"]["body"].as_str().is_some_and(|b| b.ends_with(fin));
+    tui.choisir(question).await;
+    tui.touche(KeyCode::Char('a'));
+    tui.envoyer("Oui, à 14 h");
+    let (recu, alerte) = recu_par_bob(&bob, &salon, "réponse", finit_par("Oui, à 14 h")).await;
+    let relation = &recu["content"]["m.relates_to"];
+    assert_eq!(relation["m.in_reply_to"]["event_id"], cite, "{recu:#}");
+    assert!(relation["rel_type"].is_null() && alerte, "{recu:#}");
+    // La réponse s'affiche avec sa citation.
+    let citee = |a: &Appli| {
+        let vue = a.vue_active()?;
+        vue.timeline.items.iter().find(|m| m.body.ends_with("Oui, à 14 h"))?.reply_to.clone()
+    };
+    tui.attendre("citation à l'écran", |a| citee(a).is_some_and(|c| c.excerpt.as_deref() == Some(question))).await;
+
+    // Dans le fil de la question, la réponse y reste.
+    tui.choisir(question).await;
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.zone, Zone::Fil);
+    tui.choisir(question).await;
+    tui.touche(KeyCode::Char('a'));
+    tui.envoyer("Salle 3");
+    let recu = chez_bob(&bob, &salon, "réponse dans le fil", finit_par("Salle 3")).await;
+    let relation = &recu["content"]["m.relates_to"];
+    assert_eq!((&relation["rel_type"], &relation["event_id"]), (&json!("m.thread"), &cite), "{recu:#}");
+    assert_eq!(relation["m.in_reply_to"]["event_id"], cite, "{recu:#}");
+    assert_ne!(relation["is_falling_back"], true, "une vraie citation : {recu:#}");
+    assert_eq!(tui.appli.avis, None);
 }
 
 /// Une mention d'il y a longtemps (#1215) : le canal s'ouvre sur elle, PgSuiv
