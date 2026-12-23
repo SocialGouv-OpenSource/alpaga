@@ -10,5 +10,8 @@ export const IS_MOBILE =
 /** Android (sinon iOS, sur téléphone) : pour nommer les bons réglages. */
 export const IS_ANDROID = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
 
+/** iPhone, dans l’app ou un navigateur. */
+export const IS_IPHONE = typeof navigator !== "undefined" && /iPhone|iPod/i.test(navigator.userAgent);
+
 /** Android 13 et plus confirme lui-même chaque copie. */
 export const SYSTEM_COPY_FEEDBACK = IS_ANDROID && Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13;

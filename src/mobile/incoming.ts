@@ -1,13 +1,16 @@
-// Partage reçu d’une autre app (#962). Android en garde une copie dans le cache de l’app
-// (`IncomingShares.kt`), après avoir contrôlé d’où elle vient et sa taille ; la page la lit
+// Partage reçu d’une autre app (#962). Le téléphone en garde une copie, après avoir contrôlé
+// d’où elle vient et sa taille : dans le cache de l’app sur Android (`IncomingShares.kt`), dans
+// le groupe d’apps sur iPhone (extension `ShareExtension`, puis `incoming.rs`). La page la lit
 // par morceaux, une fois le canal choisi, puis la fait effacer. Rien ne part d’ici : les
 // fichiers et le texte attendent dans la zone de saisie, et passent à l’envoi par le même
 // nettoyage que toute pièce jointe. Tout ce qui arrive vient d’une autre app : le nom, le
 // type et le texte sont repris à zéro.
 
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { attachmentName } from "../lib/attachments";
 import { frenchList, plural } from "../lib/format";
+import { isTauri } from "../lib/links";
 import {
   appendDraft,
   attachFiles,
@@ -22,6 +25,7 @@ import {
 } from "../lib/store";
 import { formatMib } from "../lib/uploads";
 import { closeSheet, closeTeams } from "./nav";
+import { IS_IPHONE } from "./platform";
 
 export interface IncomingFile {
   /** Rang du fichier dans le partage : c’est par lui que le pont le désigne. */
@@ -49,6 +53,44 @@ interface Bridge {
   setShareLimit?(bytes: number): void;
 }
 const bridge = () => (window as { AlpagaAndroid?: Bridge }).AlpagaAndroid;
+
+/** Où attend le partage. Les deux téléphones le décrivent de la même façon. */
+interface Source {
+  /** Le partage qui attend, en JSON ; vide s’il n’y en a pas. */
+  pending(): string | Promise<string>;
+  /** Un morceau d’un fichier ; vide à la fin, null s’il manque. */
+  read(id: string, index: number, offset: number): Promise<Uint8Array<ArrayBuffer> | null>;
+  drop(id: string): void;
+  setLimit(bytes: number): void;
+}
+
+const ANDROID: Source = {
+  pending: () => bridge()?.pendingShare?.() ?? "",
+  read: async (id, index, offset) => {
+    const chunk = bridge()?.readShare?.(id, index, offset);
+    // Le pont bloque la page : entre deux morceaux, elle reprend la main.
+    await new Promise((resolve) => window.setTimeout(resolve));
+    return typeof chunk === "string" ? Uint8Array.from(atob(chunk), (c) => c.charCodeAt(0)) : null;
+  },
+  drop: (id) => bridge()?.dropShare?.(id),
+  setLimit: (bytes) => bridge()?.setShareLimit?.(bytes),
+};
+
+const IPHONE: Source = {
+  pending: () => invoke<string>("share_pending").catch(() => ""),
+  read: (id, index, offset) =>
+    invoke<ArrayBuffer>("share_read", { id, index, offset }).then(
+      (bytes) => new Uint8Array(bytes),
+      () => null,
+    ),
+  drop: (id) => void invoke("share_drop", { id }).catch(() => {}),
+  setLimit: (bytes) => void invoke("share_limit", { bytes }).catch(() => {}),
+};
+
+function source(): Source | null {
+  if (bridge()?.pendingShare) return ANDROID;
+  return IS_IPHONE && isTauri() ? IPHONE : null;
+}
 
 /** Au-delà, un partage oublié (app arrêtée avant la connexion) n’est plus proposé. */
 const EXPIRES = 60 * 60_000;
@@ -139,22 +181,36 @@ export const useIncoming = () =>
   );
 
 let slow: number | undefined;
+let again: number | undefined;
+/** Partages déjà placés ou abandonnés : une lecture partie avant ne les propose pas à nouveau. */
+const done = new Set<string>();
+let reading: Promise<void> = Promise.resolve();
 
-/** Demande à Android ce qui attend : au démarrage de la page, puis à chaque `alpaga-partage`. */
-export function checkIncoming() {
-  // Perdu : l’agent le sait, puis un partage plus ancien, s’il attend toujours, est proposé.
-  const lost = readPending(null);
-  if (lost) readPending(lost);
+/**
+ * Demande au téléphone ce qui attend : au démarrage de la page, à chaque `alpaga-partage`
+ * d’Android, et sur iPhone chaque fois qu’Alpaga revient à l’écran. Une lecture à la fois.
+ */
+export function checkIncoming(): Promise<void> {
+  const read = async () => {
+    // Perdu : l’agent le sait, puis un partage plus ancien, s’il attend toujours, est proposé.
+    const lost = await readPending(null);
+    if (lost) await readPending(lost);
+  };
+  // Une lecture ratée n’empêche pas les suivantes.
+  reading = reading.then(read).catch(() => {});
+  return reading;
 }
 
 /**
- * Lit ce qu’Android a à dire, et rend le message affiché s’il annonce un partage perdu ; il ne
+ * Lit ce que le téléphone a à dire, et rend le message affiché s’il annonce un partage perdu ; il ne
  * l’annonce qu’une fois. `lost` : ce message, à la seconde lecture. Un seul s’affiche à la
  * fois : celui-là ne doit pas être remplacé avant d’avoir été vu.
  */
-function readPending(lost: string | null): string | null {
-  const pending = bridge()?.pendingShare?.();
+async function readPending(lost: string | null): Promise<string | null> {
+  const from = source();
+  const pending = await from?.pending();
   window.clearTimeout(slow);
+  window.clearTimeout(again);
   if (!pending) return null;
   let json: Record<string, unknown>;
   try {
@@ -165,6 +221,8 @@ function readPending(lost: string | null): string | null {
   if (json.receiving === true) {
     // Un fichier rangé en ligne se télécharge d’abord : un mot, s’il le faut.
     slow = window.setTimeout(() => notify("Réception du partage…"), 600);
+    // Android prévient à la fin de la copie ; l’iPhone, non.
+    if (from === IPHONE) again = window.setTimeout(() => void checkIncoming(), 1000);
     return null;
   }
   if (json.failed === true) {
@@ -178,9 +236,9 @@ function readPending(lost: string | null): string | null {
     return message;
   }
   const share = readManifest(json);
-  if (!share || share.id === current?.id) return null;
+  if (!share || share.id === current?.id || done.has(share.id)) return null;
   if (Date.now() - number(json.at) > EXPIRES) {
-    bridge()?.dropShare?.(share.id);
+    from?.drop(share.id);
     notify(
       lost
         ? `${lost} Un autre, reçu il y a plus d’une heure, a été effacé.`
@@ -194,9 +252,10 @@ function readPending(lost: string | null): string | null {
   return null;
 }
 
-/** Efface la copie gardée par Android et oublie le partage. */
+/** Efface la copie gardée par le téléphone et oublie le partage. */
 export function dropIncoming(share: IncomingShare) {
-  bridge()?.dropShare?.(share.id);
+  done.add(share.id);
+  source()?.drop(share.id);
   if (current?.id === share.id) set(null);
 }
 
@@ -208,18 +267,15 @@ export function abandonIncoming(share: IncomingShare) {
 
 /** Lit un fichier du partage dans la mémoire de la page, un morceau à la fois. */
 async function readFile(share: IncomingShare, file: IncomingFile): Promise<File> {
-  const android = bridge();
+  const from = source();
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let read = 0;
   while (read < file.size) {
-    const chunk = android?.readShare?.(share.id, file.index, read);
+    const bytes = await from?.read(share.id, file.index, read);
     // Vide avant la fin, ou absent : la copie n’est plus là.
-    if (!chunk) throw new Error("copie incomplète");
-    const bytes = Uint8Array.from(atob(chunk), (c) => c.charCodeAt(0));
+    if (!bytes?.length) throw new Error("copie incomplète");
     parts.push(bytes);
     read += bytes.length;
-    // Le pont bloque la page : entre deux morceaux, elle reprend la main.
-    await new Promise((resolve) => window.setTimeout(resolve));
   }
   return new File(parts, file.name, { type: file.type });
 }
@@ -261,13 +317,21 @@ export function useIncomingShare() {
   const limit = useStore((s) => (s.mode === "tauri" ? s.uploadLimit : null));
   const offered = useRef<string | null>(null);
   useEffect(() => {
-    checkIncoming();
+    const check = () => {
+      if (document.visibilityState === "visible") void checkIncoming();
+    };
+    void checkIncoming();
     window.addEventListener("alpaga-partage", checkIncoming);
-    return () => window.removeEventListener("alpaga-partage", checkIncoming);
+    // L’extension de l’iPhone ne prévient pas la page : l’agent ouvre Alpaga, qui regarde.
+    if (IS_IPHONE) document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("alpaga-partage", checkIncoming);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, []);
-  // Android refuse un fichier trop lourd avant de le copier : il lui faut la limite du serveur.
+  // Le téléphone refuse un fichier trop lourd avant de le copier : il lui faut la limite du serveur.
   useEffect(() => {
-    if (limit) bridge()?.setShareLimit?.(limit);
+    if (limit) source()?.setLimit(limit);
   }, [limit]);
   useEffect(() => {
     if (!share) return;

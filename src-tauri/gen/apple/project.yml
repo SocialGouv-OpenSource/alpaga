@@ -86,6 +86,9 @@ targets:
       - sdk: Security.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
+      # Extension de partage, rangée dans PlugIns/ de l'app.
+      - target: alpaga_ShareExtension
+        embed: true
     preBuildScripts:
       - script: |
           npm run -- tauri ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${FORCE_COLOR} ${ARCHS:?}
@@ -94,3 +97,40 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+
+  # « Alpaga » dans la feuille de partage des autres apps (#962). L'extension range ce qu'elle
+  # reçoit dans le dossier du groupe d'apps ; Alpaga le reprend à son ouverture
+  # (src-tauri/src/incoming.rs). Swift seul : ni moteur, ni session.
+  alpaga_ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    settings:
+      base:
+        PRODUCT_NAME: AlpagaPartage
+        PRODUCT_BUNDLE_IDENTIFIER: fr.gouv.social.alpaga.partage
+        DEVELOPMENT_TEAM: 76GBKHVK25
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        SWIFT_VERSION: "5.0"
+        # iPhone et iPad, comme l'app.
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_BITCODE: false
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+        ARCHS: [arm64]
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+    postBuildScripts:
+      - script: |
+          # Apple veut pour l'extension les numéros de version de l'app, que Tauri écrit dans
+          # son Info.plist avant chaque build.
+          app="${SRCROOT:?}/alpaga_iOS/Info.plist"
+          extension="${TARGET_BUILD_DIR:?}/${INFOPLIST_PATH:?}"
+          for cle in CFBundleShortVersionString CFBundleVersion; do
+            valeur=$(/usr/libexec/PlistBuddy -c "Print :$cle" "$app")
+            /usr/libexec/PlistBuddy -c "Set :$cle $valeur" "$extension"
+          done
+        name: Versions de l'app
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
