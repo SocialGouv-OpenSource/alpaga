@@ -246,7 +246,7 @@ jobs:
             pourquoi="aucune machine libre sur le Mac de l'utilisateur (${raison:-raison non donnée})"
             if [ "$raison" = occupé ]; then
               version=$(gh api "repos/$DEPOT/actions/workflows/build.yml/runs?per_page=20" \
-                -q '[.workflow_runs[] | select(.status != "completed" and (.head_branch | test("^v[0-9]")))][0].head_branch // empty') || version=""
+                -q '[.workflow_runs[] | select(.status != "completed" and ((.head_branch // "") | test("^v[0-9]")))][0].head_branch // empty') || version=""
               if [ -n "$version" ]; then
                 pourquoi="il est occupé, et la $version se construit : elle passe d'abord"
               else

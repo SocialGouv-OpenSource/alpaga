@@ -9,7 +9,8 @@
 # - échoué : ce script échoue aussi, et la synthèse avec lui ;
 # - sans machine depuis SANS_MACHINE secondes, ou en cours depuis EN_COURS secondes : écrit
 #   « <clé>=oui » dans GITHUB_OUTPUT, et le même job part chez GitHub ;
-# - annulé : sur main, un commit plus récent l'a remplacé, rien à faire ; ailleurs, chez GitHub.
+# - annulé : sur main, un commit plus récent l'a sans doute remplacé, un avertissement le dit ;
+#   ailleurs, chez GitHub.
 # Une réponse illisible de GitHub n'arrête rien : les délais, eux, courent toujours.
 #
 # Lit : DEPOT, LANCEMENT (github.run_id), EVENEMENT (github.event_name), GH_TOKEN.
@@ -41,10 +42,13 @@ while :; do
   for element in "${restants[@]}"; do
     cle=${element%%=*}; nom=${element#*=}
     etat=$(awk -F'\t' -v n="$nom" '$1 == n { print $2 " " $3; exit }' <<< "$etats")
+    # Déjà vu en cours : une réponse illisible ne le remet pas en attente.
+    if [ -z "$etat" ]; then case "$vus" in *" $cle:"*) etat="in_progress null" ;; esac; fi
     case "$etat" in
       "completed success" | "completed skipped") echo "« $nom » : ${etat#completed }" ;;
       "completed cancelled")
-        if [ "$EVENEMENT" = push ]; then echo "« $nom » : remplacé par un commit plus récent"
+        if [ "$EVENEMENT" = push ]; then
+          echo "::warning title=Mac de l'utilisateur::« $nom » annulé, sans doute remplacé par un commit plus récent : rien n'a été vérifié ici."
         else basculer "$cle" "$nom" "annulé sur le Mac de l'utilisateur"; fi ;;
       completed*) echo "::error::« $nom » a échoué sur le Mac de l'utilisateur (${etat#completed })."; echec=1 ;;
       in_progress*)

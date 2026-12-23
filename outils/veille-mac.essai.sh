@@ -19,7 +19,7 @@ essai() {
   rm -rf "$tmp/e"; mkdir "$tmp/e"; : > "$tmp/sortie"
   for e in "$@"; do i=$((i + 1)); printf '%b\n' "$e" > "$tmp/e/$i"; done
   PATH="$tmp/bin:$PATH" ETATS="$tmp/e" DEPOT=d/d LANCEMENT=1 EVENEMENT=$evenement \
-    SANS_MACHINE=3 EN_COURS=3 PAUSE=1 GITHUB_OUTPUT="$tmp/sortie" GITHUB_STEP_SUMMARY=/dev/null \
+    SANS_MACHINE=3 EN_COURS=${EN_COURS:-3} PAUSE=1 GITHUB_OUTPUT="$tmp/sortie" GITHUB_STEP_SUMMARY=/dev/null \
     timeout 30 "$ici/veille-mac.sh" "clippy=Clippy" "navigateurs=Navigateurs" > "$tmp/journal" 2>&1 || recu=$?
   obtenu=$(sort "$tmp/sortie" | tr '\n' ' ')
   if [ "$recu" = "$code" ] && [ "$obtenu" = "$attendu" ]; then echo "ok    $nom"
@@ -39,4 +39,9 @@ essai "annulé sur main" push 0 "" "Clippy\tcompleted\tcancelled\nNavigateurs\tc
 essai "GitHub en panne un instant" merge_group 0 "" "PANNE" "Clippy\t$ok\nNavigateurs\t$ok"
 essai "GitHub en panne tout du long" merge_group 0 "clippy=oui navigateurs=oui " "PANNE"
 essai "jobs absents de la liste" merge_group 0 "clippy=oui navigateurs=oui " "Autre\t$ok"
+# Un job déjà commencé, puis des réponses illisibles au-delà de SANS_MACHINE : il reste en cours.
+c="Clippy\t$cours\nNavigateurs\t$ok"
+EN_COURS=20 essai "panne pendant un job, puis un échec" merge_group 1 "" "$c" "$c" PANNE PANNE PANNE PANNE "Clippy\tcompleted\tfailure"
+EN_COURS=20 essai "panne pendant un job, puis une réussite" merge_group 0 "" "$c" "$c" PANNE PANNE PANNE PANNE "Clippy\t$ok"
+essai "panne pendant un job, et le Mac s'endort" merge_group 0 "clippy=oui " "$c" PANNE
 [ "$rates" -eq 0 ] || { echo "$rates essai(s) raté(s)."; exit 1; }
