@@ -2244,10 +2244,12 @@ impl MatrixService {
     /// Notifications d'un canal : tous les messages, mentions et mots-clés, ou
     /// aucune (`None` : le réglage par défaut du compte). Le choix va dans les
     /// règles de notification du compte, comme avec Tchap web et Element : il
-    /// vaut aussi sur le téléphone.
-    pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<()> {
+    /// vaut aussi sur le téléphone. Faux : le niveau est enregistré, mais @room,
+    /// qui était ignoré, ne l'est peut-être plus (#1194).
+    pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<bool> {
         let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
         let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        let own = self.client().await?.user_id().context("non connecté")?.to_owned();
         let _one_at_a_time = self.rule_changes.lock().await;
         // Le SDK efface toutes les règles sur mesure du salon, celles d'un
         // @room ignoré comprises (#500) : elles sont reposées ensuite, sauf en
@@ -2258,22 +2260,23 @@ impl MatrixService {
             None => settings.delete_user_defined_room_rules(&room_id).await,
         }
         .context("Tchap a refusé le réglage")?;
+        let mut kept = true;
         if ignored && !room_mentions::is_ignored(&settings.ruleset().await, &room_id) {
-            let own = self.client().await?.user_id().context("non connecté")?.to_owned();
             // Le niveau, lui, est enregistré : un échec ici n'est pas un refus du
-            // réglage demandé. Après un second essai, la case revient décochée.
-            let mut kept = room_mentions::ignore(&settings, &own, &room_id).await;
-            if kept.is_err() {
-                kept = room_mentions::ignore(&settings, &own, &room_id).await;
+            // réglage demandé. Après un second essai, l'interface le dit à l'agent.
+            let mut rules = room_mentions::ignore(&settings, &own, &room_id).await;
+            if rules.is_err() {
+                rules = room_mentions::ignore(&settings, &own, &room_id).await;
             }
-            if let Err(e) = kept {
+            if let Err(e) = rules {
+                kept = false;
                 tracing::warn!("@room n'est plus ignoré dans {room_id} après le changement de niveau : {e:#}");
             }
         }
         // Les règles gardées ici sont déjà à jour : la liste suit sans attendre
         // que la synchronisation les rapporte.
         self.rooms_refresh.notify_one();
-        Ok(())
+        Ok(kept)
     }
 
     /// Ignorer @room dans ce canal, ou non (#500) : `room_mentions`.

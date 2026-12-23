@@ -514,7 +514,7 @@ async fn set_channel_section(service: Service<'_>, room_id: String, target: Stri
 }
 
 #[tauri::command]
-async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<(), String> {
+async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<bool, String> {
     service.set_notify_mode(room_id, mode).await.map_err(fail)
 }
 

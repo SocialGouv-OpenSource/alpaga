@@ -52,6 +52,7 @@ import {
   unreadIn,
   notify,
   notifyLevels,
+  notifyRefusal,
   notifySaved,
   notifyScope,
   notifyTitle,
@@ -1867,9 +1868,6 @@ export function NotificationsDialog() {
 /** Délai avant d’envoyer un niveau choisi aux flèches : on ne règle pas le canal à chaque pas. */
 const NOTIFY_SETTLE_MS = 400;
 
-/** Le refus de Tchap, suivi de ce qu’il advient du choix. */
-const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
-
 /**
  * « Notifications de #canal » (#500) : le niveau du canal, expliqué. C’est un réglage du
  * compte, qui vaut sur tous les appareils et dans Tchap web ; la note du bas rappelle ce que
@@ -1912,7 +1910,7 @@ export function ChannelNotificationsDialog() {
     setWaiting(null);
     if (mode === (channelById(getState(), channel.id)?.notify ?? null)) return;
     void setNotifyMode(channel.id, mode, true).then((refusal) => {
-      if (refusal) setError(kept(refusal));
+      if (refusal) setError(notifyRefusal(refusal));
       else announce(notifySaved(channel, mode));
     });
   };
@@ -1924,7 +1922,7 @@ export function ChannelNotificationsDialog() {
     // Un niveau choisi aux flèches part d’abord : le moteur traite les deux dans l’ordre.
     flush.current?.();
     void setRoomMentionIgnored(channel.id, ignored).then((refusal) => {
-      if (refusal) setError(kept(refusal));
+      if (refusal) setError(notifyRefusal(refusal));
       else announce(roomMentionSaved(channel, ignored));
     });
   };

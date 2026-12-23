@@ -58,6 +58,7 @@ import {
   NOTIFY_CHOICES,
   NOTIFY_SCOPE,
   notifyLevels,
+  notifyRefusal,
   notifySaved,
   notifyTitle,
   openFiles,
@@ -346,9 +347,6 @@ function placeChoices(c: Channel, sections: Section[], order: string[]) {
   return { current, choices: [{ id: "fav", label: "Favoris" }, ...middle, { id: "low", label: "Basse priorité" }] };
 }
 
-/** Le refus de Tchap, suivi de ce qu’il advient du choix : les mots de la fenêtre du bureau. */
-const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
-
 /**
  * Notifications d’un canal (#500) : les quatre niveaux, « Ignorer les mentions @room » dans
  * un canal, puis l’état des notifications du téléphone. La feuille reste ouverte après un
@@ -395,7 +393,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
     const refusal = await send();
     // La feuille est fermée, ou ce même réglage est reparti depuis : c’est lui qui répondra.
     if (!open.current || lastChoice.current[setting] !== choice) return;
-    if (refusal) setErrors((shown) => ({ ...shown, [setting]: kept(refusal) }));
+    if (refusal) setErrors((shown) => ({ ...shown, [setting]: notifyRefusal(refusal) }));
     else setSaid(saved);
   };
   const choose = (mode: NotifyMode | null) => {

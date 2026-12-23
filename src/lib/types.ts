@@ -904,8 +904,11 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
-  /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
-  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
+  /**
+   * Règle les notifications d’un canal (`null` : réglage par défaut du compte). Faux : le
+   * niveau est enregistré, mais @room, qui était ignoré, ne l’est peut-être plus (#1194).
+   */
+  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<boolean>;
   /** Ignore @room dans un canal, ou non (#500). Refusé pour un canal en sourdine. */
   setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<void>;
   /**

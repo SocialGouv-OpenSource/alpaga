@@ -3865,7 +3865,8 @@ export async function placeChannel(roomId: string, target: Placement) {
  * ou le réglage par défaut du compte (`null`). Le choix vaut aussi dans Tchap
  * web et sur le téléphone.
  *
- * Rend le refus de Tchap, ou `null`. Depuis un menu, le refus s’affiche dans le message
+ * Rend le refus de Tchap, ou `null` ; ou `ROOM_MENTION_LOST`, quand le niveau est
+ * enregistré sans le réglage de @room. Depuis un menu, ce texte s’affiche dans le message
  * bref de l’app ; `quiet` : l’appelant le montre lui-même (fenêtre et feuille
  * « Notifications de … », #500).
  */
@@ -3874,14 +3875,21 @@ export async function setNotifyMode(roomId: string, mode: NotifyMode | null, qui
   pendingNotify.set(roomId, { mode, token });
   // La sourdine efface le réglage de @room, même encore en attente de la synchronisation.
   if (mode === "mute") pendingRoomMention.delete(roomId);
+  const roomMention = pendingRoomMention.get(roomId);
   setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? notified(c, mode) : c)) }));
   const release = () => {
     if (pendingNotify.get(roomId)?.token === token) pendingNotify.delete(roomId);
   };
   try {
-    await backend.setNotifyMode(roomId, mode);
+    const kept = await backend.setNotifyMode(roomId, mode);
     window.setTimeout(release, SETTLE_MS);
-    return null;
+    if (kept !== false) return null;
+    // La case montre ce que le moteur sait, pas un choix d’avant encore en attente ; un
+    // choix fait depuis, lui, reste affiché.
+    if (roomMention && pendingRoomMention.get(roomId) === roomMention) pendingRoomMention.delete(roomId);
+    if (!quiet) notify(ROOM_MENTION_LOST);
+    await resyncRooms();
+    return ROOM_MENTION_LOST;
   } catch (e) {
     release();
     const refusal = `Réglage des notifications impossible : ${errorText(e)}`;
@@ -3890,6 +3898,17 @@ export async function setNotifyMode(roomId: string, mode: NotifyMode | null, qui
     return refusal;
   }
 }
+
+/** Le niveau d’un canal est enregistré, mais « ignorer @room » n’a pas pu être remis (#1194). */
+export const ROOM_MENTION_LOST =
+  "Le niveau est enregistré, mais Tchap n’a pas gardé le réglage qui ignore @room. Vérifiez-le dans les notifications du canal.";
+
+/**
+ * Ce que disent la fenêtre et la feuille « Notifications de … » quand un réglage n’est pas
+ * passé : le refus de Tchap, suivi de ce qu’il advient du choix.
+ */
+export const notifyRefusal = (refusal: string) =>
+  refusal === ROOM_MENTION_LOST ? refusal : `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
 
 /** Choix des notifications d’un canal, dans l’ordre des menus (bureau et mobile). */
 export const NOTIFY_CHOICES: { mode: NotifyMode | null; label: string }[] = [
