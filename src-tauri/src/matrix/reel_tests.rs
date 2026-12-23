@@ -37,9 +37,14 @@ use matrix_sdk::{
     config::SyncSettings,
     encryption::verification::{Verification, VerificationRequestState},
     ruma::{
-        EventId, OwnedEventId, OwnedTransactionId,
+        EventId, OwnedEventId, OwnedTransactionId, RoomVersionId,
         api::client::{
-            room::{create_room::v3::Request as NewRoom, get_room_event},
+            membership::joined_rooms,
+            room::{
+                create_room::v3::{Request as NewRoom, RoomPreset},
+                get_room_event,
+                upgrade_room::v3::Request as Remplacer,
+            },
             uiaa,
         },
         events::{
@@ -482,6 +487,175 @@ async fn reel_canal_quitte_depuis_un_autre_appareil() {
         "sorti de la liste : app ouverte {app_ouverte}, app fermée {app_fermee}, position oubliée \
          {position_oubliee} ; au clic (ouvert, parti) {au_clic:?}"
     );
+}
+
+/// Où est un canal dans la liste du moteur : « listé », « listé, vers X », « remplacé
+/// par X » ou « absent ».
+fn place(bench: &Bench, id: &str) -> String {
+    let liste = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
+    let vers = |canal: &Value| canal["replacedBy"].as_str().map(str::to_owned);
+    if let Some(canal) = channel(&liste, id) {
+        return vers(canal).map_or("listé".to_owned(), |vers| format!("listé, vers {vers}"));
+    }
+    match liste["replaced"].as_array().unwrap().iter().find(|canal| canal["id"] == id) {
+        Some(canal) => format!("remplacé par {}", vers(canal).unwrap()),
+        None => "absent".to_owned(),
+    }
+}
+
+/// Un canal remplacé par une nouvelle version (#1139), par la vraie demande
+/// `/upgrade` : la nouvelle version rejointe, pas rejointe, puis quittée, app
+/// ouverte et app relancée. Deux salons malveillants, l'un qui se dit remplacé
+/// par un canal vivant, l'autre qui dit en remplacer un, ne masquent rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_canal_remplace_par_une_nouvelle_version() {
+    async fn canal(client: &Client, nom: &str, remplace: Option<&str>) -> Room {
+        let mut demande = NewRoom::new();
+        demande.name = Some(format!("{nom} {}", random_hex(4).unwrap()));
+        demande.preset = Some(RoomPreset::PublicChat);
+        if let Some(ancien) = remplace {
+            let creation = json!({ "predecessor": { "room_id": ancien, "event_id": "$invente" } });
+            demande.creation_content = Some(Raw::new(&creation).unwrap().cast_unchecked());
+        }
+        client.create_room(demande).await.expect("canal créé")
+    }
+    async fn remplacer(client: &Client, salon: &Room) -> String {
+        let demande = Remplacer::new(salon.room_id().to_owned(), RoomVersionId::V11);
+        client.send(demande).await.expect("salon remplacé").replacement_room.to_string()
+    }
+    /// Attend que chaque canal soit à sa place, puis qu'un canal créé après arrive :
+    /// la synchronisation est passée, et rien n'a bougé.
+    async fn en_place(bench: &Bench, telephone: &Client, moment: &str, attendu: &[(&str, &str, String)]) {
+        let limite = Instant::now() + PATIENCE;
+        let ecarts = || {
+            let faux = |(nom, id, voulu): &&(&str, &str, String)| {
+                let vu = place(bench, id);
+                (vu != *voulu).then(|| format!("{nom} : {vu}, au lieu de {voulu}"))
+            };
+            attendu.iter().filter_map(|cas| faux(&cas)).collect::<Vec<_>>()
+        };
+        while !ecarts().is_empty() {
+            assert!(Instant::now() < limite, "{moment} : {:?}", ecarts());
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let temoin = canal(telephone, "Témoin", None).await.room_id().to_string();
+        salons_quand(bench, "canal témoin", |liste| channel(liste, &temoin).is_some()).await;
+        assert!(ecarts().is_empty(), "{moment}, après le témoin : {:?}", ecarts());
+        println!("REMPLACE | {moment} : en place");
+    }
+
+    let serveur = serveur();
+    let mut bench = Bench::new();
+    let store_id = random_hex(8).unwrap();
+    let dir = bench.service.stores_root().unwrap().join(&store_id);
+    let passphrase = random_hex(32).unwrap();
+    let client = MatrixService::build_client(&serveur.adresse, &dir, &passphrase).await.unwrap();
+    client.matrix_auth().login_username(&serveur.alice, &serveur.mot_de_passe).send().await.expect("connexion");
+    bench.set_stored(StoredSession {
+        homeserver: serveur.adresse.clone(),
+        session: client.matrix_auth().session().expect("session après la connexion"),
+        passphrase: passphrase.clone(),
+        store_id,
+    });
+    bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
+    let telephone = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
+    telephone.matrix_auth().login_username(&serveur.alice, &serveur.mot_de_passe).send().await.expect("téléphone");
+    let bob = bob(&serveur).await;
+
+    // Remplacé par alice, elle entre d'office dans la nouvelle version ; par bob, non.
+    let par_alice = canal(&telephone, "Par alice", None).await;
+    let par_bob = canal(&bob, "Par bob", None).await;
+    let ferme_alice = canal(&telephone, "App fermée, par alice", None).await;
+    let ferme_bob = canal(&bob, "App fermée, par bob", None).await;
+    let vivant = canal(&bob, "Vivant", None).await;
+    let menteur = canal(&bob, "Se dit remplacé", None).await;
+    let usurpateur = canal(&bob, "Dit remplacer", Some(vivant.room_id().as_str())).await;
+    for salon in [&par_bob, &ferme_bob, &vivant, &menteur, &usurpateur] {
+        telephone.join_room_by_id(salon.room_id()).await.expect("alice entre");
+    }
+    let [par_alice_id, par_bob_id, ferme_alice_id, ferme_bob_id, vivant_id, menteur_id, usurpateur_id] =
+        [&par_alice, &par_bob, &ferme_alice, &ferme_bob, &vivant, &menteur, &usurpateur]
+            .map(|salon| salon.room_id().to_string());
+    let liste = || "listé".to_owned();
+    en_place(
+        &bench,
+        &telephone,
+        "avant",
+        &[
+            ("par alice", &par_alice_id, liste()),
+            ("par bob", &par_bob_id, liste()),
+            ("app fermée, par alice", &ferme_alice_id, liste()),
+            ("app fermée, par bob", &ferme_bob_id, liste()),
+            ("vivant", &vivant_id, liste()),
+            ("menteur", &menteur_id, liste()),
+            ("usurpateur", &usurpateur_id, liste()),
+        ],
+    )
+    .await;
+
+    // App ouverte.
+    let mensonge = json!({ "body": "Remplacé", "replacement_room": vivant_id });
+    menteur.send_state_event_raw("m.room.tombstone", "", mensonge).await.expect("salon qui se dit remplacé");
+    let suite_alice = remplacer(&telephone, &par_alice).await;
+    let suite_bob = remplacer(&bob, &par_bob).await;
+    let mut malveillants = vec![
+        ("vivant", vivant_id.as_str(), liste()),
+        ("menteur", menteur_id.as_str(), liste()),
+        ("usurpateur", usurpateur_id.as_str(), liste()),
+    ];
+    let mut attendu = malveillants.clone();
+    attendu.extend([
+        ("par alice", par_alice_id.as_str(), format!("remplacé par {suite_alice}")),
+        ("suite d'alice", suite_alice.as_str(), liste()),
+        ("par bob", par_bob_id.as_str(), format!("listé, vers {suite_bob}")),
+        ("suite de bob", suite_bob.as_str(), "absent".to_owned()),
+    ]);
+    en_place(&bench, &telephone, "app ouverte", &attendu).await;
+    let moteur = bench.service.client().await.unwrap();
+    assert!(moteur.get_room(menteur.room_id()).unwrap().is_tombstoned(), "le mensonge n'est pas arrivé");
+
+    // « Aller au nouveau canal », puis le quitter : l'ancien laisse sa place, et la reprend.
+    bench.service.join(suite_bob.clone(), Vec::new()).await.expect("nouvelle version rejointe");
+    attendu.truncate(malveillants.len() + 2);
+    let mut rejoint = attendu.clone();
+    rejoint.push(("par bob", &par_bob_id, format!("remplacé par {suite_bob}")));
+    rejoint.push(("suite de bob", &suite_bob, liste()));
+    en_place(&bench, &telephone, "nouvelle version rejointe", &rejoint).await;
+    bench.service.leave(suite_bob.clone()).await.expect("nouvelle version quittée");
+    attendu.push(("par bob", &par_bob_id, format!("listé, vers {suite_bob}")));
+    attendu.push(("suite de bob", &suite_bob, "absent".to_owned()));
+    en_place(&bench, &telephone, "nouvelle version quittée", &attendu).await;
+
+    // Remplacés pendant que l'app est fermée.
+    drop(moteur);
+    bench.close_app().await;
+    let suite_ferme_alice = remplacer(&telephone, &ferme_alice).await;
+    let suite_ferme_bob = remplacer(&bob, &ferme_bob).await;
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    attendu.extend([
+        ("app fermée, par alice", ferme_alice_id.as_str(), format!("remplacé par {suite_ferme_alice}")),
+        ("suite, app fermée, d'alice", suite_ferme_alice.as_str(), liste()),
+        ("app fermée, par bob", ferme_bob_id.as_str(), format!("listé, vers {suite_ferme_bob}")),
+        ("suite, app fermée, de bob", suite_ferme_bob.as_str(), "absent".to_owned()),
+    ]);
+    en_place(&bench, &telephone, "app relancée", &attendu).await;
+
+    // Relancée après une longue absence : la synchronisation repart de zéro.
+    bench.close_app().await;
+    positions_oubliees();
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    en_place(&bench, &telephone, "app relancée, position oubliée", &attendu).await;
+
+    // Les anciens canaux n'ont jamais été quittés : le serveur le dit.
+    let rejoints = telephone.send(joined_rooms::v3::Request::new()).await.expect("salons rejoints").joined_rooms;
+    malveillants.retain(|(_, id, _)| !rejoints.iter().any(|salon| salon == id));
+    assert!(malveillants.is_empty(), "canaux quittés : {malveillants:?}");
+    for salon in [&par_alice, &par_bob, &ferme_alice, &ferme_bob] {
+        assert!(rejoints.iter().any(|id| id == salon.room_id()), "ancien canal quitté par Alpaga");
+    }
 }
 
 /// Le texte d'un message du salon, tel que le moteur l'a envoyé à l'interface :

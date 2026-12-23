@@ -5,6 +5,11 @@
 //! seulement de la liste, et l'ouvrir mène à elle. Sinon il y reste, avec de quoi
 //! y aller.
 //!
+//! Masquer un canal vivant serait pire qu'un doublon. Il faut donc que les deux
+//! salons le disent : l'ancien désigne le nouveau, et le nouveau, dans son
+//! événement de création, nomme l'ancien. Un salon peut en désigner un autre sans
+//! rapport ; il ne masque alors rien.
+//!
 //! Le filtre du SDK (`deduplicate_versions`) ne convient pas : il masque aussi
 //! l'ancien quand la nouvelle version a été quittée. L'agent n'aurait plus aucun
 //! des deux.
@@ -27,19 +32,39 @@ enum Lead {
     Away(String),
 }
 
+/// Le nouveau salon reconnaît-il l'ancien ?
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Predecessor {
+    Confirmed,
+    /// Il en nomme un autre, ou aucun : ce n'est pas un remplacement.
+    Denied,
+    /// Pas rejoint : son événement de création n'est pas connu.
+    Unknown,
+}
+
 /// Suit les remplacements depuis `id` : A, remplacé par B, puis par C. `None` sans
 /// remplacement, ou quand ils tournent en rond : masquer chacun au profit de
-/// l'autre les ferait tous disparaître.
-fn lead(id: &str, successor: impl Fn(&str) -> Option<String>, joined: impl Fn(&str) -> bool) -> Option<Lead> {
+/// l'autre les ferait tous disparaître. Seule une suite de remplacements tous
+/// confirmés mène à une version rejointe.
+fn lead(
+    id: &str,
+    successor: impl Fn(&str) -> Option<(String, Predecessor)>,
+    joined: impl Fn(&str) -> bool,
+) -> Option<Lead> {
     let mut seen = HashSet::from([id.to_owned()]);
     let mut last = None;
     let mut last_joined = None;
+    let mut confirmed = true;
     let mut next = successor(id);
-    while let Some(version) = next {
+    while let Some((version, predecessor)) = next {
+        if predecessor == Predecessor::Denied {
+            break;
+        }
+        confirmed &= predecessor == Predecessor::Confirmed;
         if !seen.insert(version.clone()) {
             return None;
         }
-        if joined(&version) {
+        if confirmed && joined(&version) {
             last_joined = Some(version.clone());
         }
         next = successor(&version);
@@ -52,7 +77,17 @@ fn lead(id: &str, successor: impl Fn(&str) -> Option<String>, joined: impl Fn(&s
 /// non-lu. Les autres canaux remplacés y restent, avec leur suite.
 pub(super) fn set_aside(client: &Client, channels: &mut Vec<Channel>) -> Vec<Channel> {
     let room = |id: &str| <&RoomId>::try_from(id).ok().and_then(|id| client.get_room(id));
-    let successor = |id: &str| room(id)?.successor_room().map(|next| next.room_id.to_string());
+    let successor = |id: &str| {
+        let next = room(id)?.successor_room()?.room_id;
+        let predecessor = match client.get_room(&next).and_then(|room| room.create_content()) {
+            None => Predecessor::Unknown,
+            Some(created) if created.predecessor.as_ref().is_some_and(|old| old.room_id == id) => {
+                Predecessor::Confirmed
+            }
+            Some(_) => Predecessor::Denied,
+        };
+        Some((next.to_string(), predecessor))
+    };
     // Rejointe et déjà dans la liste : masquer l'ancien avant laisserait un trou.
     let listed: HashSet<String> =
         channels.iter().filter(|channel| !channel.invited).map(|channel| channel.id.clone()).collect();
@@ -118,8 +153,28 @@ mod tests {
 
     /// `links` : qui remplace qui ; `joined` : les versions rejointes.
     fn lead_of(id: &str, links: &[(&str, &str)], joined: &[&str]) -> Option<Lead> {
-        let successor = |id: &str| links.iter().find(|(old, _)| *old == id).map(|(_, new)| (*new).to_owned());
+        lead_with(id, &links.iter().map(|(old, new)| (*old, *new, Predecessor::Confirmed)).collect::<Vec<_>>(), joined)
+    }
+
+    /// La même chose, en disant pour chacun si le nouveau reconnaît l'ancien.
+    fn lead_with(id: &str, links: &[(&str, &str, Predecessor)], joined: &[&str]) -> Option<Lead> {
+        let successor =
+            |id: &str| links.iter().find(|(old, ..)| *old == id).map(|(_, new, by)| ((*new).to_owned(), *by));
         lead(id, successor, |id| joined.contains(&id))
+    }
+
+    /// Un salon qui en désigne un autre sans rapport ne masque rien, seul ou au milieu
+    /// d'une chaîne.
+    #[test]
+    fn sans_predecesseur_reconnu_rien_n_est_masque() {
+        use Predecessor::{Confirmed, Denied, Unknown};
+        assert_eq!(lead_with("a", &[("a", "b", Denied)], &["a", "b"]), None);
+        assert_eq!(lead_with("a", &[("a", "b", Unknown)], &["a", "b"]), Some(Lead::Away("b".into())));
+        let chain = [("a", "b", Confirmed), ("b", "c", Denied)];
+        assert_eq!(lead_with("a", &chain, &["a", "b", "c"]), Some(Lead::Joined("b".into())));
+        assert_eq!(lead_with("b", &chain, &["a", "b", "c"]), None, "b reste");
+        let chain = [("a", "b", Unknown), ("b", "c", Confirmed)];
+        assert_eq!(lead_with("a", &chain, &["a", "c"]), Some(Lead::Away("c".into())));
     }
 
     #[test]
@@ -144,12 +199,16 @@ mod tests {
         }
     }
 
-    /// Un canal, remplacé ou non, avec un message non lu.
-    fn room(name: &str, next: Option<&str>) -> Value {
+    /// Un canal, avec des messages non lus : ce qu'il remplace, et ce qui le remplace.
+    fn room(name: &str, old: Option<&str>, next: Option<&str>) -> Value {
         let me = user_id();
         let id = |suffix: &str| format!("${name}-{suffix}");
+        let mut created = json!({ "room_version": "10" });
+        if let Some(old) = old {
+            created["predecessor"] = json!({ "room_id": old, "event_id": "$remplace" });
+        }
         let mut events = vec![
-            state("m.room.create", "", "@autre:localhost", &id("creation"), 1, json!({ "room_version": "10" })),
+            state("m.room.create", "", "@autre:localhost", &id("creation"), 1, created),
             state("m.room.member", &me, &me, &id("arrivee"), 2, json!({ "membership": "join" })),
             state("m.room.name", "", "@autre:localhost", &id("nom"), 3, json!({ "name": name })),
         ];
@@ -207,7 +266,7 @@ mod tests {
                 .await
         };
 
-        sync("s1", json!({ "join": { OLD: room("projet", Some(NEW)) } })).await;
+        sync("s1", json!({ "join": { OLD: room("projet", None, Some(NEW)) } })).await;
         listed(&[(OLD, Some(NEW))], &[]).await;
 
         // « Aller au nouveau canal » : la demande passe par un serveur de l'ancien.
@@ -220,14 +279,19 @@ mod tests {
             .await;
         bench.service.join(NEW.to_owned(), Vec::new()).await.unwrap();
 
-        sync("s2", json!({ "join": { NEW: room("projet", None) } })).await;
+        sync("s2", json!({ "join": { NEW: room("projet", Some(OLD), None) } })).await;
         let update = listed(&[(NEW, None)], &[(OLD, Some(NEW))]).await;
         let old = &update.replaced[0];
         assert_eq!((old.unread, old.unread_count, old.mentions), (false, 0, 0), "l'ancien compte encore");
         assert_eq!(client.get_room(OLD.try_into().unwrap()).unwrap().state(), RoomState::Joined, "ancien canal quitté");
 
         let left = state("m.room.member", &user_id(), &user_id(), "$depart", 9, json!({ "membership": "leave" }));
-        sync("s3", json!({ "leave": { NEW: { "timeline": { "events": [left], "limited": false } } } })).await;
-        listed(&[(OLD, Some(NEW))], &[]).await;
+        // Un salon désigne le nouveau canal, qui ne le reconnaît pas : tout reste en place.
+        const FAKE: &str = "!faux:localhost";
+        sync("s3", json!({ "join": { FAKE: room("faux", None, Some(NEW)) } })).await;
+        listed(&[(NEW, None), (FAKE, None)], &[(OLD, Some(NEW))]).await;
+
+        sync("s4", json!({ "leave": { NEW: { "timeline": { "events": [left], "limited": false } } } })).await;
+        listed(&[(OLD, Some(NEW)), (FAKE, None)], &[]).await;
     }
 }
