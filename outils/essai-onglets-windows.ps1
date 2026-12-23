@@ -226,6 +226,7 @@ function Parcourir([string] $passage, [switch] $Intruse) {
   # La politique de la page laisse passer le micro : c'est donc notre filtre qui a répondu.
   Voir "$passage : le micro, déclaré mais écoute éteinte, est refusé par notre filtre" ([bool] ($lignes | Where-Object { $_ -match "coque : micro refusé à l'onglet" }))
   Voir "$passage : le micro n'est jamais accordé" (-not ($lignes | Where-Object { $_ -match "coque : micro accordé" }))
+  Voir "$passage : deux moteurs arrêtés, deux fermetures dites" (@($lignes | Where-Object { $_ -match "le moteur de la page s'est arrêté" }).Count -eq 2)
   Voir "$passage : aucune panique" ($texte -notmatch "panique")
   if (-not $Intruse) {
     Voir "$passage : toutes les touches sont jouées" ($ailleurs.Count -eq 0)
