@@ -11,6 +11,7 @@ import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../
 import { pageTitle, sessionScreen } from "../lib/a11y";
 import { plural } from "../lib/format";
 import { parsePermalink } from "../lib/permalinks";
+import type { SessionState } from "../lib/types";
 import {
   boot,
   channelTitle,
@@ -29,6 +30,8 @@ import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { ChannelScreen } from "./ChannelScreen";
 import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
+import { useIncomingShare } from "./incoming";
+import { IncomingShareDialog, IncomingShareWaiting } from "./IncomingShare";
 import { closeSheet, closeTeams, getNav, openSheet, resetNav, setTab, useNav, type Tab } from "./nav";
 import { ActionSheet, findMessage } from "./Sheets";
 import icone from "./mascotte/icone.webp";
@@ -472,6 +475,7 @@ function Shell() {
       </main>
       <TabBar covered={covered} />
       <Modals />
+      <IncomingShareDialog />
       <RecoveryDialog />
       <TeamDrawer />
       <ActionSheet />
@@ -502,6 +506,7 @@ export default function MobileApp() {
   usePageTitle();
   useViewportHeight();
   useResumeRead();
+  useIncomingShare();
   useEffect(() => {
     setAutoOpen(false);
     void boot();
@@ -514,6 +519,19 @@ export default function MobileApp() {
     resetBackStack();
   }, [loggedOut]);
 
+  if (session.kind === "ready") return <Shell />;
+  return (
+    <div className="m-session">
+      <SessionScreen session={session} />
+      {/* Partage reçu avant la connexion (#962) : il attend, sous chacun de ses écrans. */}
+      <IncomingShareWaiting />
+      <Toast />
+    </div>
+  );
+}
+
+/** L’écran d’une session pas encore ouverte. */
+function SessionScreen({ session }: { session: Exclude<SessionState, { kind: "ready" }> }) {
   switch (session.kind) {
     case "loading":
       return <SplashScreen text="Ouverture de votre session…" />;
@@ -525,8 +543,6 @@ export default function MobileApp() {
       return <SplashScreen text="Synchronisation de vos salons…" />;
     case "needsRecovery":
       return <RecoveryScreen error={session.error} />;
-    case "ready":
-      return <Shell />;
   }
 }
 
