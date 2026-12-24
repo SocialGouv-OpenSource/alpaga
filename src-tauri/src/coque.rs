@@ -273,6 +273,13 @@ struct Inner {
     restored: bool,
 }
 
+impl Inner {
+    /// L'onglet devant, si sa page est une vue.
+    fn front_view(&self) -> Option<&'static str> {
+        self.active.filter(|key| self.tabs.iter().any(|tab| tab.key() == *key && tab.loaded))
+    }
+}
+
 pub struct Shell(Mutex<Inner>);
 
 static SHELL: Shell = Shell::new();
@@ -577,8 +584,7 @@ impl Shell {
 
     /// L'onglet devant, si sa page est une vue.
     fn front_view(&self) -> Option<&'static str> {
-        let inner = self.0.lock().unwrap();
-        inner.active.filter(|key| inner.tabs.iter().any(|tab| tab.key() == *key && tab.loaded))
+        self.0.lock().unwrap().front_view()
     }
 
     /// Ce que cette page, qui vient de se charger, doit savoir : est-elle devant ?
@@ -661,8 +667,9 @@ impl Shell {
     /// Donne tout l'écran à cet onglet. Seulement si sa déclaration y a droit,
     /// et s'il est devant avec sa page chargée. Vrai si cela change quelque chose.
     fn enter_full(&self, key: &str) -> bool {
-        let front = self.front_view() == Some(key);
+        // Lu sous le verrou qui donne l'écran : l'onglet devant ne change pas entre les deux.
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view() == Some(key);
         let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else { return false };
         if !front || !tab.integration.fullscreen || tab.closing.is_some() || inner.full.is_some() {
             return false;
@@ -674,8 +681,8 @@ impl Shell {
     /// Sort du plein écran : `only_if_gone`, seulement si son onglet n'est plus
     /// devant avec sa page, ou se ferme. Rend l'onglet qui l'avait.
     fn leave_full(&self, only_if_gone: bool) -> Option<&'static str> {
-        let front = self.front_view();
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view();
         let key = inner.full?;
         let closing = inner.tabs.iter().any(|tab| tab.key() == key && tab.closing.is_some());
         if only_if_gone && front == Some(key) && !closing {
