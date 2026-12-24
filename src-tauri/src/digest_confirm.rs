@@ -20,9 +20,12 @@
 use std::sync::Arc;
 
 use tauri::{
-    Manager, Runtime, Webview, WebviewUrl, WebviewWindowBuilder,
+    Manager, Runtime, Webview,
     plugin::{Builder, TauriPlugin},
 };
+#[cfg(desktop)]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+#[cfg(desktop)]
 use url::Url;
 
 use crate::matrix::{MatrixService, digest::PendingAddress};
@@ -33,7 +36,9 @@ const PLUGIN: &str = "digest-confirm";
 /// L'étiquette de la fenêtre, celle de `capabilities/digest-confirm.json`.
 pub const WINDOW: &str = "digest-confirm";
 /// La page de la fenêtre, une entrée du build de Vite (`vite.config.ts`) ;
-/// `build.rs` vérifie qu'elle est dans le build livré.
+/// `build.rs` vérifie qu'elle est dans le build livré. Bureau seulement : la
+/// synthèse n'existe pas sur un téléphone.
+#[cfg(desktop)]
 const PAGE: &str = "confirmer-adresse.html";
 
 /// Le greffon et ses deux commandes, `plugin:digest-confirm|pending` et
@@ -78,6 +83,7 @@ fn service<R: Runtime>(webview: &Webview<R>) -> Result<Arc<MatrixService>, Strin
 /// d'abord. Une autre page de l'app est refusée : Tauri sert `index.html`
 /// pour un chemin inconnu, et l'app principale tournerait sous l'étiquette
 /// qui décide.
+#[cfg(desktop)]
 pub(crate) fn page_allowed(url: &Url, dev: Option<&Url>) -> bool {
     if url.scheme() == "about" {
         return url.path() == "blank";
@@ -93,6 +99,7 @@ pub(crate) fn page_allowed(url: &Url, dev: Option<&Url>) -> bool {
 /// `maximizable(false)` : sous Windows et Mac, la fenêtre principale ne peut
 /// pas l'agrandir ; sous Linux, tao l'ignore (risque écrit dans
 /// `docs/securite.md`).
+#[cfg(desktop)]
 fn window_builder<R: Runtime, M: Manager<R>>(manager: &M, dev: Option<Url>) -> WebviewWindowBuilder<'_, R, M> {
     WebviewWindowBuilder::new(manager, WINDOW, WebviewUrl::App(PAGE.into()))
         .title("Confirmer l'adresse du service de synthèse – Alpaga")
@@ -271,6 +278,7 @@ mod tests {
 
     /// La fenêtre de confirmation ne charge que sa page, à l'adresse que
     /// construit [`open`] : jamais une autre page de l'app.
+    #[cfg(desktop)]
     #[test]
     fn la_fenetre_ne_charge_que_sa_page() {
         let app = app();
@@ -306,6 +314,7 @@ mod tests {
     }
 
     /// La page existe, et le build de Vite la produit.
+    #[cfg(desktop)]
     #[test]
     fn la_page_est_une_entree_du_build() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
