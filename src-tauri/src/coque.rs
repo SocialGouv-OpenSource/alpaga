@@ -46,6 +46,7 @@ pub mod epingles;
 #[cfg(test)]
 mod essais;
 pub mod fichiers;
+mod lancement;
 pub mod menus;
 pub mod registre;
 pub mod reglage;
@@ -222,6 +223,8 @@ struct Open {
     counting: bool,
     /// Ce que sa page sait : est-elle devant ? Rien tant qu'elle n'a pas fini de se charger.
     front: Option<bool>,
+    /// Ouvert au lancement (`lancement.rs`) : tout l'écran reste à proposer à sa page.
+    launching: bool,
 }
 
 impl Open {
@@ -245,6 +248,7 @@ impl Open {
             refused: 0,
             counting: false,
             front: None,
+            launching: false,
         }
     }
 
@@ -484,6 +488,8 @@ impl Shell {
             return false;
         }
         inner.active = target;
+        // Autre chose est passé devant : l'écran ne se propose plus.
+        inner.tabs.iter_mut().filter(|tab| Some(tab.key()) != target).for_each(|tab| tab.launching = false);
         true
     }
 
@@ -514,6 +520,7 @@ impl Shell {
             Finished { behaviour: tab.behaviour.clone(), key: tab.key(), told: counts(tab.received, tab.refused) };
         if tab.pinned && tab.closing != Some(true) {
             tab.loaded = false;
+            tab.launching = false;
             tab.closing = None;
             tab.status = Status::default();
         } else {
@@ -577,9 +584,33 @@ impl Shell {
         true
     }
 
+    /// Cet onglet s'ouvre au lancement, ou ne s'y ouvre plus.
+    fn launching(&self, key: &str, on: bool) {
+        let mut inner = self.0.lock().unwrap();
+        inner.tabs.iter_mut().filter(|tab| tab.key() == key).for_each(|tab| tab.launching = on);
+    }
+
+    fn is_launching(&self, key: &str) -> bool {
+        self.0.lock().unwrap().tabs.iter().any(|tab| tab.key() == key && tab.launching)
+    }
+
+    /// Faut-il proposer tout l'écran à cette page ? Une seule fois, celle du lancement, quand
+    /// elle a fini de se charger et qu'elle est devant.
+    fn take_offer(&self, key: &str) -> bool {
+        let mut inner = self.0.lock().unwrap();
+        let active = inner.active;
+        let ready = |tab: &&mut Open| tab.key() == key && tab.front.is_some() && tab.is_front(active);
+        inner.tabs.iter_mut().find(ready).is_some_and(|tab| std::mem::take(&mut tab.launching))
+    }
+
     /// Un autre onglet que le chat est devant.
     fn covered(&self) -> bool {
         self.0.lock().unwrap().active.is_some()
+    }
+
+    /// Cet onglet est devant, page chargée ou non.
+    fn is_front(&self, key: &str) -> bool {
+        self.0.lock().unwrap().active == Some(key)
     }
 
     /// L'onglet devant, si sa page est une vue.
@@ -909,6 +940,17 @@ pub fn page_ready(app: &AppHandle, key: &'static str) {
     }
     // WebView2 peut aussi changer la taille d'une page en la chargeant.
     zoom_page(key, chat_zoom());
+    offer_fullscreen(key);
+}
+
+/// Propose tout l'écran à la page ouverte au lancement (`lancement.rs`). À elle de le
+/// demander, comme sur un geste : elle seule sait qu'elle marche, et que sa touche pour en
+/// sortir répond. Sur le fil principal.
+fn offer_fullscreen(key: &'static str) {
+    if SHELL.take_offer(key) {
+        tracing::info!("coque : plein écran proposé à l'onglet «\u{a0}{key}\u{a0}», ouvert au lancement");
+        run(key, "window.dispatchEvent(new CustomEvent('alpaga-au-lancement'))");
+    }
 }
 
 /// Taille du texte du chat : celle qu'une page d'onglet prend en s'ouvrant.
@@ -1125,13 +1167,18 @@ fn open_alone(app: &AppHandle, key: &str, dark: bool) {
         emit(app);
     }
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = act(&app, integration.key, behaviour, OPEN_ACTION.to_owned(), dark).await {
-            tracing::warn!("coque : onglet «\u{a0}{}\u{a0}» non ouvert : {error}", integration.key);
-            // L'onglet vide reste, avec de quoi réessayer.
-            activate(&app, integration.key);
-        }
-    });
+    tauri::async_runtime::spawn(async move { act_or_show(&app, integration.key, behaviour, dark).await });
+}
+
+/// Ouvre la page d'un onglet vide. Sinon il passe devant, avec de quoi réessayer. Vrai si elle
+/// s'est ouverte.
+async fn act_or_show(app: &AppHandle, key: &'static str, behaviour: Arc<dyn Behaviour>, dark: bool) -> bool {
+    let done = act(app, key, behaviour, OPEN_ACTION.to_owned(), dark).await;
+    if let Err(error) = &done {
+        tracing::warn!("coque : onglet «\u{a0}{key}\u{a0}» non ouvert : {error}");
+        activate(app, key);
+    }
+    done.is_ok()
 }
 
 /// L'action d'une intégration, qui peut ouvrir sa page. Si la session du chat se ferme
@@ -1361,6 +1408,7 @@ pub async fn coque_reglages(app: AppHandle, secrets: Option<bool>) -> Vec<Settin
     // La page appelle au lancement, puis après chaque réglage : la session du chat est
     // suivie dès qu'une intégration de ce poste a pu garder un secret.
     source::watch(&app);
+    lancement::follow(&app);
     let without = boxes(&app);
     if secrets != Some(true) {
         return without;
