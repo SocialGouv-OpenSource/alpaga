@@ -188,7 +188,7 @@ export function posteMac({ app, sortie, travail }) {
       return { vu: vu === "oui", place };
     },
     souris: (ou) => void mac("souris", ou),
-    echap: () => void mac("echap", pid),
+    touche: (laquelle) => void mac("touche", pid, laquelle),
     /** Toutes les fenêtres à l'écran : « numéro|programme|calque|taille ». */
     fenetres: () => mac("ecran").split("\n").filter(Boolean),
     async saisir(vue, nom, texte) {

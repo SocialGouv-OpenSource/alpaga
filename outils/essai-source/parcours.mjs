@@ -42,6 +42,7 @@ const COMPTE = "~^Mon compte";
 /** L'onglet du chat, dans la barre. */
 const CHAT = "~^Chat($|[ :,])";
 /** Ce qui dit que la page du PARC est là. */
+const FERMER = "~^Fermer l’onglet Le PARC";
 const PAGE = "~^(Actualiser|Lecture…)$";
 const FICHIER = "source-parc.json";
 /** Ce qui dit qu'une clé est gardée ; puis le nom qu'il prend quand tout est à effacer (#1248). */
@@ -530,15 +531,27 @@ export async function jouer(celui, { travail, notes = carnet() }) {
       await reglages();
       voir("la session, elle, reste ouverte, sans clé enregistrée", await montre("Aucune clé n’est enregistrée."));
 
+      const seDeconnecter = async () => {
+        if (await poste.voit("chat", CHAT)) await poste.cliquer("chat", CHAT);
+        const avant = tchap.vu.deconnexions;
+        await poste.cliquer("chat", COMPTE);
+        await poste.cliquer("chat", "Se déconnecter");
+        voir("l'app est revenue à la connexion", await attendre(() => poste.voit("chat", "Autre serveur"), 40));
+        voir("le serveur a reçu la déconnexion", tchap.vu.deconnexions === avant + 1);
+      };
       await ranger();
-      if (await poste.voit("chat", CHAT)) await poste.cliquer("chat", CHAT);
-      const avant = tchap.vu.deconnexions;
-      await poste.cliquer("chat", COMPTE);
-      await poste.cliquer("chat", "Se déconnecter");
-      voir("l'app est revenue à la connexion", await attendre(() => poste.voit("chat", "Autre serveur"), 40));
-      voir("le serveur a reçu la déconnexion", tchap.vu.deconnexions === avant + 1);
+      await seDeconnecter();
       voir("se déconnecter efface la clé, les produits et la trace", await attendre(plusRien, 20));
-      voir("le journal le dit", (propre(poste.journal()).match(/source de « parc » effacée/g) ?? []).length === 2);
+
+      // Le dossier d'Alpaga vidé à la main, sauf ce que le chat y tient ouvert.
+      tchap.vider();
+      await entrer("essai");
+      await ranger();
+      for (const nom of [trace, garde]) rmSync(nom);
+      temoin("la trace disparue, la clé est encore au trousseau", poste.clePresente());
+      await seDeconnecter();
+      voir("se déconnecter efface la clé même sans trace, et ne laisse aucune marque", await attendre(plusRien, 20));
+      voir("le journal dit les trois effacements", (propre(poste.journal()).match(/source de « parc » effacée/g) ?? []).length === 3);
       image("5-deconnecte");
     });
     if (tchap.vu.inconnues.size) observer(`demandes que le faux serveur Matrix ne connaît pas : ${[...tchap.vu.inconnues].join(" ; ")}`);
@@ -1005,6 +1018,7 @@ export async function dock(poste, { barrieres, notes = carnet() }) {
     await reglages();
     await ouvrir();
     if (!condition(`avant, le Dock est à l'écran (${poste.dock().place})`, await auRepos())) throw new Error("la suite ne prouverait rien");
+    const croix = await poste.voit("chat", FERMER);
     await entrerEnGrand();
     voir("passer en plein écran ne ferme pas l'app", poste.vit());
     const demande = poste.presentation();
@@ -1018,15 +1032,17 @@ export async function dock(poste, { barrieres, notes = carnet() }) {
     if (corrige) voir("la souris menée en bas, le Dock ne vient pas", !venu);
     else temoin("sans le correctif, la souris menée en bas fait venir le Dock : la mesure le voit", venu);
     poste.souris("milieu");
-    poste.echap();
+    poste.touche("echap");
     voir("Échap rend l'écran", await attendre(async () => !(await ouvert()), 10));
     voir("et le Dock revient", await auRepos());
     if (corrige) {
       await entrerEnGrand();
-      await poste.cliquer("chat", "~^Fermer l’onglet Le PARC");
-      voir("la croix de l'onglet ferme la page", await attendre(async () => !(await poste.voit("onglet", PAGE).catch(() => false)), 15));
+      // La barre est inerte et sous la page : sa croix n'est à personne. ⌃W reste, par le menu de l'app.
+      observer(`la croix de l'onglet se trouve : ${croix ? "oui" : "non"} avant le plein écran, ${(await poste.voit("chat", FERMER)) ? "oui" : "non"} pendant`);
+      poste.touche("ctrl-w");
+      voir("⌃W ferme l'onglet, page en plein écran", await attendre(async () => !(await poste.voit("onglet", PAGE).catch(() => false)), 15));
       voir("et le Dock revient aussi", await auRepos());
-      image("apres-la-croix");
+      image("apres-ctrl-w");
       voir("l'app tourne toujours", poste.vit());
     }
   } catch (erreur) {

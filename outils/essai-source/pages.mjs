@@ -4,11 +4,13 @@
 import { attendre, motif } from "./commun.mjs";
 
 export function gestes(page) {
+  // Ce qui est inerte n'est à personne : ni clic, ni touche, ni lecteur d'écran.
+  const vif = (p, trouve) => trouve.and(p.locator(":not([inert], [inert] *)"));
   const commandes = (p, nom) => {
     const options = { name: motif(nom), exact: true };
-    return ["menuitem", "tab", "checkbox"].reduce((tous, role) => tous.or(p.getByRole(role, options)), p.getByRole("button", options)).first();
+    return vif(p, ["menuitem", "tab", "checkbox"].reduce((tous, role) => tous.or(p.getByRole(role, options)), p.getByRole("button", options))).first();
   };
-  const lieu = (p, nom, genre) => (genre === "champ" ? p.getByLabel(motif(nom), { exact: true }).and(p.locator("input, textarea")).first() : commandes(p, nom));
+  const lieu = (p, nom, genre) => (genre === "champ" ? vif(p, p.getByLabel(motif(nom), { exact: true })).and(p.locator("input, textarea")).first() : commandes(p, nom));
   const voit = async (vue, nom, genre = "commande") => (await lieu(await page(vue), nom, genre).count()) > 0;
   return {
     voit,

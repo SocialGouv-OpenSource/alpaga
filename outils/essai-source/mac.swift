@@ -12,7 +12,7 @@
 //   presentation                  ce que l'app devant demande au système : Dock et barre des menus
 //   dock                          le Dock est-il à l'écran, et où
 //   souris <bas|milieu>           mener la souris au bord bas de l'écran, ou l'en retirer
-//   echap <pid>                   la touche Échap
+//   touche <pid> <echap|ctrl-w>   une touche, l'app devant
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
 //
 // <nom> : le nom exact, ou une expression régulière précédée de « ~ ».
@@ -164,11 +164,14 @@ case "souris":
     geste.post(tap: .cghidEventTap)
     usleep(25_000)
   }
-case "echap":
+case "touche":
+  // La place de W sur le clavier de cette machine, qui est américain.
+  guard let (code, avec): (CGKeyCode, CGEventFlags) = ["echap": (53, []), "ctrl-w": (13, .maskControl)][nom(3)] else { finir("touche inconnue : \(nom(3))") }
   NSRunningApplication(processIdentifier: pid())?.activate()
   usleep(300_000)
   for enfoncee in [true, false] {
-    guard let touche = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: enfoncee) else { finir("touche impossible") }
+    guard let touche = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: enfoncee) else { finir("touche impossible") }
+    touche.flags = avec
     touche.post(tap: .cghidEventTap)
     usleep(50_000)
   }
