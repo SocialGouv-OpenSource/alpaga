@@ -838,7 +838,54 @@ pub(crate) fn show_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        if let Err(e) = app.run_on_main_thread(move || raise_on_x11(&window)) {
+            tracing::warn!("fenêtre pas remise au premier plan : {e}");
+        }
     }
+}
+
+/// Linux, X11 : affiche la fenêtre et l'active avec l'heure du serveur X, sur
+/// le fil principal (#1291). Un gestionnaire de fenêtres qui empêche le vol
+/// de focus, comme Muffin sous Cinnamon, compare l'heure d'une fenêtre qui
+/// s'affiche ou demande le focus à celle du dernier geste dans une autre
+/// fenêtre : plus ancienne, elle reste dessous. Or `set_focus` (tao) passe
+/// l'horodatage 0, que GTK remplace par l'heure du dernier geste dans Alpaga ;
+/// un clic sur l'icône de la zone de notification arrive par D-Bus, sans
+/// événement GTK, et ne la rafraîchit pas. D'où, dans cet ordre :
+/// - l'heure du serveur posée comme heure du dernier geste sur la fenêtre,
+///   avant de l'afficher : Muffin la lit à l'affichage ;
+/// - la fenêtre affichée, puis activée et remontée : cachée,
+///   `present_with_time` ne fait que l'afficher, sans transmettre l'heure.
+///
+/// Sous Wayland, la fenêtre n'est pas une fenêtre X11 : `set_focus` fait ce
+/// que permet le compositeur.
+#[cfg(target_os = "linux")]
+fn raise_on_x11(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    let gtk_window = match window.gtk_window() {
+        Ok(gtk_window) => gtk_window,
+        Err(e) => {
+            tracing::warn!("fenêtre GTK introuvable, pas de premier plan : {e}");
+            return;
+        }
+    };
+    if gtk_window.window().is_none() {
+        gtk_window.realize();
+    }
+    let Some(surface) = gtk_window.window() else {
+        tracing::warn!("fenêtre GTK sans fenêtre GDK, pas de premier plan");
+        return;
+    };
+    let Ok(x11) = surface.downcast::<gdkx11::X11Window>() else { return };
+    let now = gdkx11::x11_get_server_time(&x11);
+    x11.set_user_time(now);
+    gtk_window.deiconify();
+    gtk_window.show_all();
+    gtk_window.present_with_time(now);
+    // Muffin active sans remonter quand « remonter au clic » est décoché :
+    // la fenêtre déjà à l'écran, derrière une autre, resterait dessous.
+    x11.upcast_ref::<gtk::gdk::Window>().raise();
 }
 
 /// Range la fenêtre sans quitter : Alpaga continue de prévenir des nouveaux
