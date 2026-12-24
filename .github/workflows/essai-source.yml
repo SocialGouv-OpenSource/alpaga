@@ -78,6 +78,13 @@ jobs:
         timeout-minutes: 4
         run: node outils/essai-source/taille-webkit.mjs
 
+      # Une vraie vue, et le micro inventé de WebKit : aucun vrai micro, aucune question de macOS.
+      - name: Le micro redemandé après une coupure, dans une vue WebKit
+        id: joue-micro-webkit
+        if: ${{ !cancelled() && steps.plan.outputs.micro == 'oui' }}
+        timeout-minutes: 4
+        run: node outils/essai-source/micro-webkit.mjs
+
       # Avant de compiler : si rien ne peut se piloter, tout s'arrête ici, en deux minutes. Ce qui ne
       # sert qu'à la source donne un avertissement.
       - name: Ce que la machine permet

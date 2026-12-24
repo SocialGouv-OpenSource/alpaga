@@ -1,6 +1,6 @@
 # Les sujets à jouer, un nom par ligne. Aucun nom : tous.
 #
-# Mac     : ecran onglet dock tardive zoom source
+# Mac     : micro ecran onglet dock tardive zoom source
 # Windows : source micro ecran onglet tardive voix zoom
 #
 # Un sujet se joue entier, avec ses témoins. Un lancement qui n'en joue que quelques-uns le dit au

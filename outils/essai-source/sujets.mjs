@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 /** Les sujets de chaque système, et les apps dont chacun a besoin. L'étape d'un sujet s'appelle « joue-<sujet> », avec un suffixe s'il en a plusieurs. */
 export const SUJETS = {
-  darwin: { ecran: ["ouverte"], onglet: ["ouverte"], dock: ["ouverte"], tardive: ["ouverte"], zoom: ["telle-quelle"], source: ["telle-quelle"] },
+  darwin: { micro: [], ecran: ["ouverte"], onglet: ["ouverte"], dock: ["ouverte"], tardive: ["ouverte"], zoom: ["telle-quelle"], source: ["telle-quelle"] },
   win32: {
     source: ["telle-quelle"],
     micro: ["telle-quelle", "ouverte"],
