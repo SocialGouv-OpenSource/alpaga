@@ -3,7 +3,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, dicter, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, simulerLeMicro } from "./parc-page";
+import { DEMO, dicter, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, phrase, simulerLeMicro } from "./parc-page";
 
 const ENTENDU = "Zoom sur, Bel vais d’air";
 const VERIFIE = `J’ai entendu «\u00a0${ENTENDU}\u00a0». Je vérifie le nom, un instant…`;
@@ -61,9 +61,9 @@ for (const [width, height] of [[1280, 760], [3840, 2160]] as const)
       await expect(etat(page)).toHaveText(VERIFIE);
       await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère.", seconde: true });
       await expect(panneau(page)).toHaveAccessibleName("Belvédère");
-      // Chaque message une fois, dans l'ordre.
+      // Chaque annonce une fois, dans l'ordre. « Lecture de la phrase… » se lit, sans s'annoncer.
       const suite = await dits(page);
-      expect(suite).toEqual(["Lecture de la phrase…", VERIFIE, expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/)]);
+      expect(suite).toEqual([VERIFIE, expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/)]);
     });
 
     test("le bouton du micro montre l'attente par une forme, et garde son libellé", async ({ page }) => {
@@ -169,9 +169,9 @@ test("plus rien n'attend : la page ne dit plus qu'elle lit", async ({ page }) =>
   await ecouter(page);
   const moteur = moteurDe(page);
   await dicter(page);
-  await expect(etat(page)).toHaveText("Lecture de la phrase…");
+  await expect(phrase(page)).toHaveText("Lecture de la phrase…");
   await moteur({ etat: "texte", rang: 1, texte: "Je te rappelle dans cinq minutes, promis.", seconde: false });
-  await expect(etat(page)).toHaveText("À l’écoute.");
+  await expect(phrase(page)).toHaveText("À l’écoute.");
   // La seconde lecture qui ne donne qu'une conversation, ou rien.
   for (const [rang, texte] of [[2, "Je te rappelle dans cinq minutes, promis."], [3, ""]] as const) {
     await relire(page, rang);
@@ -179,4 +179,30 @@ test("plus rien n'attend : la page ne dit plus qu'elle lit", async ({ page }) =>
     await expect(etat(page)).toHaveText("Je n’ai pas entendu d’ordre.");
   }
   await expect(page.locator("#voile")).toBeHidden();
+});
+
+test("un bruit ou une conversation n'annoncent rien ; un ordre, un refus et une coupure, si", async ({ page }) => {
+  await ecouter(page);
+  const moteur = moteurDe(page);
+  for (let rang = 1; rang <= 3; rang++) {
+    await commencer(page);
+    await expect(phrase(page)).toHaveText("Je vous écoute…");
+    await dicter(page);
+    await expect(phrase(page)).toHaveText("Lecture de la phrase…");
+    await expect(phrase(page)).toHaveAttribute("data-genre", "attente");
+    await moteur({ etat: "texte", rang, texte: "Je te rappelle dans cinq minutes, promis.", seconde: false });
+    await expect(phrase(page)).toHaveText("À l’écoute.");
+  }
+  expect(await dits(page)).toEqual([]);
+  await expect(etat(page)).toBeEmpty();
+  // Le même ordre, dit deux fois de suite : chaque résultat s'annonce.
+  for (const rang of [4, 5]) {
+    await dicter(page);
+    await moteur({ etat: "texte", rang, texte: "Zoome sur Belvédère.", seconde: false });
+  }
+  await dicter(page);
+  await moteur({ etat: "texte", rang: 6, texte: "", seconde: false });
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: (await messages(page)).find((m) => m.contenu === "ouvrir").rang });
+  const ouverte = expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/);
+  expect(await dits(page)).toEqual([ouverte, ouverte, "Je n’ai pas entendu d’ordre.", "Micro coupé\u00a0: trois minutes sans ordre."]);
 });

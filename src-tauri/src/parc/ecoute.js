@@ -24,13 +24,14 @@ function enBase64(son) {
 
 export class Ecoute {
   /**
+   * `dire(texte, genre)` annonce ; `afficher(texte, genre)` écrit au même endroit, sans annoncer.
    * `montrer(etat, niveau, attente)` : l'écoute, le son reçu, et si une phrase attend.
    * `comprendre(texte, options)` rend ce que le texte a donné : `true` si un ordre a eu un effet,
    * sinon les rangs des produits à proposer pour une seconde lecture, ou `null`.
    * `libre()` : plus aucune phrase n'attend son texte.
    */
-  constructor({ dire, montrer, comprendre, libre }) {
-    Object.assign(this, { dire, montrer, comprendre, libre });
+  constructor({ dire, afficher, montrer, comprendre, libre }) {
+    Object.assign(this, { dire, afficher, montrer, comprendre, libre });
     this.etat = "ferme";
     /** Les phrases qui attendent leur texte, ou leur seconde lecture. */
     this.attendues = new Set();
@@ -134,7 +135,7 @@ export class Ecoute {
       const noeud = new AudioWorkletNode(this.contexte, "capture-parc");
       const phrases = new Phrases(this.contexte.sampleRate, (son) => {
         // Une autre attend déjà : ce que la page en dit reste.
-        if (!this.attendues.size) this.dire("Lecture de la phrase…", "attente");
+        if (!this.attendues.size) this.afficher("Lecture de la phrase…", "attente");
         this.attendues.add(++this.rang);
         [this.avant, this.gardee] = [this.gardee, this.rang];
         envoyer("phrase", this.rang, enBase64(son));
@@ -144,7 +145,7 @@ export class Ecoute {
         const avant = phrases.commencee;
         const niveau = Math.min(1, phrases.pousser(e.data) * 10);
         this.montrer(this.etat, niveau, this.attendues.size > 0);
-        if (phrases.commencee && !avant && !this.attendues.size) this.dire("Je vous écoute…");
+        if (phrases.commencee && !avant && !this.attendues.size) this.afficher("Je vous écoute…");
       };
       this.phrases = phrases;
       this.contexte.createMediaStreamSource(flux).connect(noeud);

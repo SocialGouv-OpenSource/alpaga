@@ -117,9 +117,9 @@ form:focus-within{outline:3px solid #fff;outline-offset:1px}
 form:has(button:focus-visible){outline:none}
 form input:focus-visible{outline:none}
 .bas{gap:1em;color:var(--doux);justify-content:space-between;min-height:1.35em}
-#etat{overflow-wrap:anywhere}
-#etat[data-genre="erreur"]{color:#ffc48f}
-#etat[data-genre="attente"]{color:var(--texte)}
+#phrase{overflow-wrap:anywhere}
+#phrase[data-genre="erreur"]{color:#ffc48f}
+#phrase[data-genre="attente"]{color:var(--texte)}
 #source{text-align:right}
 .lecture{display:flex;align-items:center;justify-content:flex-end;gap:.8em}
 #actualiser{flex:none;min-height:32px;padding:0 .9em;border-radius:.7em;border:1px solid var(--bord);color:var(--texte);font-weight:600}
