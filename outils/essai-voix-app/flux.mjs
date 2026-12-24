@@ -27,7 +27,9 @@ export async function jouer(poste, { voir, dire }) {
   const LUE = /voix : phrase de ([\d.]+) s lue en (\d+) ms, entrée de (\d+) s, (\d+) caractères( \(seconde lecture\))?/g;
   const lues = () => [...journal().matchAll(LUE)].map(([, son, ms, entree, signes, seconde]) => ({ son, ms: Number(ms), entree, signes: Number(signes), seconde: !!seconde }));
   let page = null;
-  const dits = () => page.evaluate(() => window.__dits);
+  // Gardés ici aussi : sous Windows, couper le micro recharge la page, et son relevé part avec elle.
+  let gardes = [];
+  const dits = async () => (gardes = (await page.evaluate(() => window.__dits)) ?? gardes);
   try {
     await poste.lancer("voix", { NO_COLOR: "1" });
     voir("l'app démarre et montre sa page", true);
@@ -59,6 +61,7 @@ export async function jouer(poste, { voir, dire }) {
     voir("une phrase est lue, et son texte n'est pas vide", toutes.some(({ signes, seconde }) => signes > 0 && !seconde));
     voir("la première lecture prend l'entrée de 13 s, la seconde celle de 30 s", toutes.length > 0 && toutes.every(({ entree, seconde }) => entree === (seconde ? "30" : "13")));
     voir("la page montre le texte entendu", await attendre(async () => (await dits()).some(([, dit]) => /[Ee]ntendu « .+ »/.test(dit)), 5));
+    await dits();
     if (await la("onglet", "Micro ouvert, couper", { secondes: 2 })) {
       await poste.cliquerPourDeVrai("onglet", "Micro ouvert, couper");
       voir("le bouton coupe le micro", await la("onglet", "Parler", { secondes: 15 }));
@@ -69,7 +72,8 @@ export async function jouer(poste, { voir, dire }) {
     voir(erreur.message, false);
     dire(`à l'écran : ${(await enCeMoment().catch(() => "illisible")).slice(0, 1200)}`);
   }
-  const tous = page ? await dits().catch(() => []) : [];
+  if (page) await dits().catch(() => {});
+  const tous = gardes;
   tous.forEach(([t, dit]) => dire(`la page, ${(t / 1000).toFixed(2)} s « ${dit} »`));
   attentes(tous).forEach((attente) => dire(attente));
   try {
