@@ -960,7 +960,10 @@ fn le_trousseau_ne_retient_aucun_fil_du_chat() {
     let own = include_str!("source.rs");
     let body = own.split("fn clean_all(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
     assert!(own.contains("move |turn| clean_all(&handle, turn)"));
-    assert!(body.contains("spawn_blocking(clearing(readers.collect(), turn));"));
+    assert!(body.contains("let clear = clearing(readers.collect(), turn);"));
+    let after = body.split("spawn_blocking(move || {\n        clear();").nth(1).unwrap();
+    // Une page ouverte avant la session se relit, une fois ce qui est à un autre effacé.
+    assert!(after.contains("if turn == Turn::Opened {") && after.contains("refresh(&app, integration.key);"));
     assert_eq!(own.matches(".clean(").count(), 1);
 }
 
@@ -977,4 +980,18 @@ fn fermer_une_page_abandonne_sa_lecture() {
     assert!(source.contains("if message.genre == REFRESH_GENRE {\n                source::refresh(app, key);"));
     let own = include_str!("source.rs");
     assert_eq!(own.matches("    refresh(app, key);").count(), 1);
+}
+
+/// Toute action qui peut ouvrir une page passe par `act`, qui la referme si la session du
+/// chat s'est fermée entre-temps. Lu dans le source : ce chemin demande l'app.
+#[test]
+fn aucune_page_n_arrive_apres_la_session() {
+    let source = include_str!("../coque.rs");
+    assert_eq!(source.matches("behaviour.act(").count(), 1);
+    let body = source.split("async fn act(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    let order = ["listen(app);", "ENDED.load(", "behaviour.act(", "!= before {", "Close::Page"];
+    let places: Vec<_> = order.iter().map(|step| body.find(step).unwrap()).collect();
+    assert!(places.is_sorted(), "{places:?}");
+    let hears = source.split("app.listen_any(SESSION").nth(1).unwrap();
+    assert!(hears.find("ENDED.fetch_add(").unwrap() < hears.find("SHELL.loaded()").unwrap());
 }
