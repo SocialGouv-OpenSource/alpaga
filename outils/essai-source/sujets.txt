@@ -6,9 +6,11 @@
 # Un sujet se joue entier, avec ses témoins. Un lancement qui n'en joue que quelques-uns le dit au
 # journal : ce n'est pas une preuve complète.
 
-# Ici, le code qui partira : sa page ne lit pas encore de service, donc pas de « source ». Mac seulement.
+# Ici, le code qui partira : sa page ne lit pas encore de service et n'a pas de voix. Donc ni
+# « source », ni « voix ».
 ecran
 onglet
 dock
 tardive
+micro
 zoom

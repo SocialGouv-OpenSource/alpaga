@@ -37,7 +37,7 @@ export const COMPILATION = {
   },
   win32: {
     env: { ...VITE, AWS_LC_SYS_PREBUILT_NASM: "1" },
-    options: { "telle-quelle": ["--no-bundle"], ouverte: ["--no-bundle", "--features", "voix"] },
+    options: { "telle-quelle": ["--no-bundle"], ouverte: ["--no-bundle"] },
     produit: "src-tauri/target/release/alpaga.exe",
     app: "alpaga.exe",
     binaire: "alpaga.exe",

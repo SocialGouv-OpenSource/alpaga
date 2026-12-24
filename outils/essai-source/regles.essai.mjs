@@ -7,12 +7,18 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { chronometrer, surveiller } from "./chrono.mjs";
 import { BRUTES, lectures } from "./lectures.mjs";
+import { ouvertes } from "./ouvrir-les-barrieres.mjs";
 
 /** Les postes et les pages les fabriquent, `lectures.mjs` les attend. Personne d'autre n'y touche. */
 const FABRIQUE = new Set(["lectures.mjs", "pages.mjs", "poste-mac.mjs", "poste-windows.mjs", "regles.essai.mjs"]);
 const [NOMS, SANS_COMMENTAIRE] = [`(${BRUTES.join("|")})`, /^\s*(\/\/|\*|\/\*).*/];
 const DIRECTE = new RegExp(`\\b${NOMS}\\s*\\(|\\bposte\\??\\.${NOMS}\\b|["']${NOMS}["']`);
 const directes = (texte) => texte.split("\n").flatMap((ligne, i) => (DIRECTE.test(ligne.replace(SANS_COMMENTAIRE, "")) ? [`${i + 1} : ${ligne.trim()}`] : []));
+
+/** Un texte à changer qui ne se trouve plus ne se voyait qu'à la seconde compilation. */
+test("les retouches de la seconde app s'appliquent à ce code", () => {
+  for (const [fichier, texte] of Object.entries(ouvertes(process.platform))) assert.notEqual(texte, readFileSync(fichier, "utf8"), fichier);
+});
 
 test("la page ne se lit que par une attente", () => {
   const fautes = readdirSync(import.meta.dirname)

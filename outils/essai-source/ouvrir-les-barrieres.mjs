@@ -7,9 +7,7 @@
 // - **Windows** : la politique de la page n'interdit plus ni le micro ni l'écran, pour voir ce que
 //   font les filtres quand la demande leur parvient ; la même variable laisse passer l'écran, et le journal le dit.
 //   L'option qui coupe la dictée est retirée : c'est son témoin, regardé sans être appelé.
-//   La voix du PARC est compilée (`--features voix`), avec un moteur factice à la place de la
-//   bibliothèque en C++. Le micro n'est accordé à la page que si ALPAGA_ESSAI_VOIX est posée : sans
-//   elle, les témoins du micro, de l'écran et de la dictée voient la même page qu'avant ;
+//   Le filtre du micro ne change pas : la page n'y a pas droit, il refuse ;
 // - **les deux** : avec ALPAGA_ESSAI_OUVERTURE_LENTE, la page du PARC met une minute à s'ouvrir, et le
 //   témoin ne referme pas celle qui arrive après la session.
 
@@ -17,7 +15,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SANS = 'std::env::var_os("ALPAGA_ESSAI_SANS_BARRIERE")';
-const VOIX = 'std::env::var_os("ALPAGA_ESSAI_VOIX")';
 const ici = (nom) => readFileSync(join(import.meta.dirname, nom), "utf8");
 
 /** Mac : les processus des deux pages, au journal, trois secondes après la création de l'onglet. */
@@ -77,13 +74,8 @@ export const changements = {
   },
   win32: {
     ...LENTE,
-    "src-tauri/Cargo.toml": (texte) => changer(texte, 'voix = ["dep:ct2rs-sys"]', "voix = []"),
-    "src-tauri/src/parc/voix/moteur.rs": () => ici("moteur-factice.rs"),
-    "src-tauri/src/parc/ecoute.js": (texte) => changer(texte, 'envoyer("ecoute", 0, "revenue");', 'if (!window.__essaiMuette) envoyer("ecoute", 0, "revenue");'),
-    "src-tauri/src/coque/regles.rs": (entier) => {
-      const texte = changer(entier, "self.integration.allows(Permission::Microphone)", `${VOIX}.is_some() && self.integration.allows(Permission::Microphone)`);
-      return changer(changer(texte, 'open("microphone", Asked::Microphone)', '"microphone=(self)".to_owned(), "display-capture=(self)".to_owned()'), /^ +"display-capture",\r?\n(?= +"encrypted-media")/m, "");
-    },
+    "src-tauri/src/coque/regles.rs": (texte) =>
+      changer(changer(texte, 'open("microphone", Asked::Microphone)', '"microphone=(self)".to_owned(), "display-capture=(self)".to_owned()'), /^ +"display-capture",\r?\n(?= +"encrypted-media")/m, ""),
     "src-tauri/src/coque/vue/webview2.rs": (entier) => {
       const texte = changer(entier, ",ScriptedSpeechRecognition,UnprefixedSpeechRecognition\"", '"');
       const debut = texte.indexOf("capture d'écran refusée");
