@@ -57,22 +57,25 @@ describe("pont vers le moteur : Synthèse (#1022)", () => {
     expect(bridge.listeners.has("digest")).toBe(false);
   });
 
-  it("assistant et réglages (#1023) : digest_configure, digest_disable, digest_models et digest_preview, avec leurs arguments", async () => {
+  it("assistant et réglages (#1023) : les commandes et leurs arguments, sans aucune clé", async () => {
     const backend = createTauriBackend();
     const config = { brief: "consigne" } as DigestConfig;
-    expect(await backend.digestConfigure(config, "cle")).toEqual({ command: "digest_configure" });
-    expect(await backend.digestConfigure(config, null)).toEqual({ command: "digest_configure" });
+    expect(await backend.digestConfigure(config)).toEqual({ command: "digest_configure" });
+    expect(await backend.digestRequestKey()).toEqual({ command: "digest_request_key" });
     expect(await backend.digestDisable()).toEqual({ command: "digest_disable" });
-    expect(await backend.digestModels("https://modeles.exemple.fr", "cle")).toEqual({ command: "digest_models" });
-    expect(await backend.digestModels("https://modeles.exemple.fr", null)).toEqual({ command: "digest_models" });
-    expect(await backend.digestPreview(config, null)).toEqual({ command: "digest_preview" });
+    expect(await backend.digestRoomInclude("!a:exemple.org")).toEqual({ command: "digest_room_include" });
+    expect(await backend.digestRoomDismiss("!b:exemple.org")).toEqual({ command: "digest_room_dismiss" });
+    expect(await backend.digestModels("https://modeles.exemple.fr")).toEqual({ command: "digest_models" });
+    expect(await backend.digestPreview(config)).toEqual({ command: "digest_preview" });
+    // Les noms des arguments sont ceux des commandes du moteur : la clé n'en est aucun.
     expect(bridge.calls).toEqual([
-      ["digest_configure", { config, key: "cle" }],
-      ["digest_configure", { config, key: null }],
+      ["digest_configure", { config }],
+      ["digest_request_key", undefined],
       ["digest_disable", undefined],
-      ["digest_models", { baseUrl: "https://modeles.exemple.fr", key: "cle" }],
-      ["digest_models", { baseUrl: "https://modeles.exemple.fr", key: null }],
-      ["digest_preview", { config, key: null }],
+      ["digest_room_include", { roomId: "!a:exemple.org" }],
+      ["digest_room_dismiss", { roomId: "!b:exemple.org" }],
+      ["digest_models", { baseUrl: "https://modeles.exemple.fr" }],
+      ["digest_preview", { config }],
     ]);
   });
 

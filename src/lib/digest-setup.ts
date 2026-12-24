@@ -1,10 +1,21 @@
 // Synthèse (#1023) : ce que l’assistant d’activation et la fenêtre de réglages tiennent en
 // mémoire, et ce qu’ils en tirent pour le moteur. La clé du service n’y figure nulle part : elle
-// reste dans son champ, le temps de la fenêtre.
+// se saisit dans la fenêtre de confirmation, que le moteur ouvre, et ne passe jamais par la page.
 
 import { BRIEF_MAX, buildBrief, NO_ANSWERS } from "./digest-brief";
-import { hasInvisible, hasVisibleText } from "./format";
-import type { Channel, DigestAnswers, DigestConfig, DigestEntry, DigestSchedule, DigestState, Engine, Team } from "./types";
+import { hasInvisible, hasVisibleText, plural } from "./format";
+import type {
+  Channel,
+  DigestAnswers,
+  DigestConfig,
+  DigestConfigSent,
+  DigestEntry,
+  DigestExclusion,
+  DigestSchedule,
+  DigestState,
+  Engine,
+  Team,
+} from "./types";
 
 /** Les étapes de l’assistant, dans l’ordre. */
 export const SETUP_STEPS = [
@@ -16,7 +27,7 @@ export const SETUP_STEPS = [
   "Le rythme",
 ] as const;
 
-/** Ce que l’agent a saisi, sans la clé. */
+/** Ce que l’agent a saisi. La clé n’en fait jamais partie. */
 export interface DigestDraft {
   /** Étape ouverte de l’assistant, à partir de 0. */
   step: number;
@@ -24,11 +35,13 @@ export interface DigestDraft {
   consent: boolean;
   baseUrl: string;
   model: string;
-  /** `selected` : les canaux cochés (`rooms`) ; `all` : tous, ceux à venir compris. */
+  /**
+   * `selected` : les canaux cochés (`rooms`) ; `all` : tous ceux que la synthèse peut lire, que
+   * le moteur retient au passage. Un canal rejoint ensuite attend d’être ajouté ou écarté.
+   */
   scope: "selected" | "all";
   /** Gardés quand l’agent passe à « tous », pour les retrouver s’il revient. */
   rooms: string[];
-  includeDirect: boolean;
   answers: DigestAnswers;
   brief: string;
   /** La consigne a été modifiée à la main : elle ne suit plus les réponses. */
@@ -47,7 +60,7 @@ export type DigestTrial =
 /** L’assistant (`setup`) ou les réglages (`settings`), avec ce que le moteur a répondu. */
 export interface DigestSetup {
   kind: "setup" | "settings";
-  /** L’ouverture de la fenêtre qui porte cette saisie : la clé tapée ne survit pas à une autre. */
+  /** L’ouverture de la fenêtre qui porte cette saisie : une réponse tardive n’agit pas sur une autre. */
   opening: number;
   draft: DigestDraft;
   /** Les modèles que le service propose, `null` tant qu’il n’a pas été vérifié à cette adresse. */
@@ -61,13 +74,10 @@ export interface DigestSetup {
   error: string | null;
   /** Ce que la fenêtre a à dire d’un enregistrement qui n’a pas tout pris. */
   notice: string | null;
-  /** Une clé est tapée dans le champ. Le magasin sait qu’elle y est, jamais ce qu’elle vaut. */
-  keyTyped: boolean;
-  /**
-   * Une clé tapée a été effacée parce que l’adresse a changé : tant qu’elle n’est pas retapée,
-   * la clé rangée ne la remplace pas, même si l’adresse est revenue à la sienne.
-   */
-  keyWiped: boolean;
+  /** « Saisir la clé… » attend le moteur, qui ouvre la fenêtre de confirmation. */
+  requesting: boolean;
+  /** Le refus du moteur à « Saisir la clé… », tel qu’il l’a dit. */
+  requestError: string | null;
 }
 
 /** Le moteur de synthèse côté page : son état, son téléchargement en cours et sa dernière erreur. */
@@ -83,19 +93,36 @@ export const NO_ENGINE: DigestEngine = { state: null, download: null, error: nul
 /** Heure proposée pour « une fois par jour ». */
 export const DEFAULT_DAILY = "08:00";
 
-/** Pré-cochés dans l’assistant : les canaux d’équipe et les forums, jamais une conversation privée ni un canal sur invitation. */
-const preselected = (c: Channel) => !c.invited && (c.kind === "team" || c.kind === "forum");
+/** Les canaux que la synthèse peut lire, d’après le moteur : lui seul en juge (`joinedRooms`). */
+export const admittedRooms = (digest: DigestState): Set<string> =>
+  new Set(digest.joinedRooms.filter((room) => room.exclusion === null).map((room) => room.roomId));
+
+/** Les canaux cochés que la synthèse peut encore lire : le moteur refuserait les autres. */
+export const keptRooms = (rooms: string[], digest: DigestState): string[] => {
+  const admitted = admittedRooms(digest);
+  return rooms.filter((id) => admitted.has(id));
+};
+
+/** Les canaux proposés : ceux de la barre latérale que la synthèse peut lire. */
+export const offeredChannels = (channels: Channel[], digest: DigestState): Channel[] => {
+  const admitted = admittedRooms(digest);
+  return channels.filter((c) => admitted.has(c.id));
+};
+
+/** Pré-cochés dans l’assistant, parmi les canaux admis : les canaux d’équipe et les forums. */
+const preselected = (c: Channel) => c.kind === "team" || c.kind === "forum";
 
 /** Le brouillon d’un assistant jamais ouvert. */
-export function newDraft(channels: Channel[]): DigestDraft {
+export function newDraft(channels: Channel[], digest: DigestState): DigestDraft {
   return {
     step: 0,
     consent: false,
     baseUrl: "",
     model: "",
     scope: "selected",
-    rooms: channels.filter(preselected).map((c) => c.id),
-    includeDirect: false,
+    rooms: offeredChannels(channels, digest)
+      .filter(preselected)
+      .map((c) => c.id),
     answers: NO_ANSWERS,
     brief: buildBrief(NO_ANSWERS),
     briefEdited: false,
@@ -112,7 +139,6 @@ export function draftFromConfig(config: DigestConfig): DigestDraft {
     model: config.service.model,
     scope: config.scope.kind,
     rooms: config.scope.kind === "selected" ? config.scope.rooms : [],
-    includeDirect: config.scope.kind === "all" && config.scope.includeDirect,
     answers: config.answers,
     brief: config.brief,
     briefEdited: true,
@@ -120,12 +146,20 @@ export function draftFromConfig(config: DigestConfig): DigestDraft {
   };
 }
 
-/** Les réglages à confier au moteur. `effort` n’a pas de champ : celui qui est rangé est gardé. */
-export function draftConfig(draft: DigestDraft, effort: string | null): DigestConfig {
+/**
+ * Les réglages à confier au moteur, d’après ceux qu’il garde (`kept`). `effort` n’a pas de champ :
+ * celui qui est rangé est gardé. « Tous » déjà rangé repart tel que le moteur l’a rendu ; au
+ * passage à « Tous », `{ kind: "all" }` seul : le moteur retient les canaux admis à l’instant.
+ */
+export function draftConfig(draft: DigestDraft, kept: DigestConfig | null): DigestConfigSent {
   return {
-    service: { baseUrl: draft.baseUrl.trim(), model: draft.model.trim(), effort },
+    service: { baseUrl: draft.baseUrl.trim(), model: draft.model.trim(), effort: kept?.service.effort ?? null },
     scope:
-      draft.scope === "all" ? { kind: "all", includeDirect: draft.includeDirect } : { kind: "selected", rooms: draft.rooms },
+      draft.scope === "all"
+        ? kept?.scope.kind === "all"
+          ? kept.scope
+          : { kind: "all" }
+        : { kind: "selected", rooms: draft.rooms },
     brief: draft.brief,
     answers: draft.answers,
     schedule: draft.schedule,
@@ -135,12 +169,28 @@ export function draftConfig(draft: DigestDraft, effort: string | null): DigestCo
 }
 
 /**
- * Faut-il saisir la clé ? Oui tant qu’aucune n’est rangée, et dès que l’adresse n’est plus celle
- * pour laquelle elle l’a été : le moteur ne l’envoie jamais à une autre adresse. Les adresses
- * se comparent comme le moteur les range : « …/v1/ » et « …/v1 » sont la même.
+ * L’adresse saisie est-elle celle des réglages rangés ? Les adresses se comparent comme le moteur
+ * les range : « …/v1/ » et « …/v1 » sont la même.
  */
-export const keyRequired = (digest: DigestState, baseUrl: string): boolean =>
-  !digest.hasKey || !digest.config || serviceUrl(digest.config.service.baseUrl) !== serviceUrl(baseUrl);
+export const sameAddress = (digest: DigestState, baseUrl: string): boolean =>
+  !!digest.config && serviceUrl(digest.config.service.baseUrl) === serviceUrl(baseUrl);
+
+/**
+ * Ce qui empêche de parler au service avec la clé (« Vérifier », « Essayer ») ; `null` : rien.
+ * Le moteur n’emploie que la clé confirmée pour l’adresse des réglages : sans elle, ou pour une
+ * autre adresse, il refuserait.
+ */
+export function keyBlocker(digest: DigestState, baseUrl: string): string | null {
+  if (!digest.enabled || !digest.config) {
+    return "La clé du service se saisit après «\u00a0Activer\u00a0», dans la fenêtre de confirmation qui s’ouvre alors.";
+  }
+  if (!sameAddress(digest, baseUrl)) {
+    return "Cette adresse n’est pas encore enregistrée\u00a0: «\u00a0Enregistrer\u00a0» ouvre la fenêtre où la confirmer et saisir sa clé.";
+  }
+  if (digest.pendingAddress !== null) return "Confirmez l’adresse et saisissez la clé dans la fenêtre qui s’est ouverte.";
+  if (!digest.hasKey) return "Aucune clé n’est confirmée pour cette adresse\u00a0: «\u00a0Saisir la clé…\u00a0» ouvre la fenêtre où la saisir.";
+  return null;
+}
 
 /** L’adresse comme le moteur la range (norme WHATWG, sans barre finale) ; illisible, telle quelle. */
 export function serviceUrl(baseUrl: string): string {
@@ -152,25 +202,14 @@ export function serviceUrl(baseUrl: string): string {
   }
 }
 
-/** La clé à envoyer : `null` pour un champ laissé vide, celle qui est rangée sert alors. */
-export const keyToSend = (key: string): string | null => key.trim() || null;
-
-/** Dit comme un refus du moteur : la fenêtre le montre à la même place. */
-export const KEY_NEEDED = "la clé du service est à saisir pour cette adresse.";
-
 /** Longueur en caractères, comme le moteur la compte : un emoji vaut un, pas deux. */
 export const chars = (text: string): number => [...text].length;
 
 /** Les bornes du moteur, en caractères. */
-const URL_MAX = 2048;
+const URL_MAX = 256;
 const MODEL_MAX = 200;
-const KEY_MAX = 512;
 
-/** Les canaux cochés que le compte a encore : le moteur refuse un canal quitté. Liste des canaux pas encore reçue, rien n’est retiré. */
-export const joinedRooms = (rooms: string[], channels: Channel[]): string[] =>
-  channels.length === 0 ? rooms : rooms.filter((id) => channels.some((c) => c.id === id && !c.invited));
-
-/** Ce dont une synthèse d’essai dépend, hors la clé : tout ce que la demande emporte, que le moteur relit et peut refuser. */
+/** Ce dont une synthèse d’essai dépend : tout ce que la demande emporte, que le moteur relit et peut refuser. */
 export const trialInputs = (draft: DigestDraft): string => JSON.stringify(draftConfig(draft, null));
 
 /** Ce que le moteur refuserait de l’adresse ; `null` : rien. */
@@ -192,18 +231,6 @@ function urlBlocker(baseUrl: string): string | null {
   return null;
 }
 
-/**
- * Ce qui manque à la clé pour partir ; `null` : rien. `where` : où la saisir, dit quand le champ
- * n’est pas à l’écran (les étapes de l’assistant qui suivent celle du service).
- */
-export function keyBlocker(key: string, digest: DigestState, baseUrl: string, where = "", wiped = false): string | null {
-  const secret = keyToSend(key);
-  if (secret === null) return wiped || keyRequired(digest, baseUrl) ? `Saisissez la clé du service${where}.` : null;
-  if (chars(secret) > KEY_MAX) return `La clé du service dépasse ${KEY_MAX} caractères.`;
-  if (hasInvisible(secret)) return "La clé du service contient une espace ou un caractère invisible.";
-  return null;
-}
-
 function modelBlocker(model: string): string | null {
   const name = model.trim();
   if (!name) return "Choisissez ou saisissez un modèle.";
@@ -212,9 +239,8 @@ function modelBlocker(model: string): string | null {
   return null;
 }
 
-/** Ce qui manque au service : l’adresse, la clé, puis le modèle. */
-export const serviceBlocker = (draft: DigestDraft, key: string, digest: DigestState, wiped = false): string | null =>
-  urlBlocker(draft.baseUrl) ?? keyBlocker(key, digest, draft.baseUrl, "", wiped) ?? modelBlocker(draft.model);
+/** Ce qui manque au service : l’adresse, puis le modèle. La clé n’en est pas : elle se saisit dans la fenêtre de confirmation. */
+export const serviceBlocker = (draft: DigestDraft): string | null => urlBlocker(draft.baseUrl) ?? modelBlocker(draft.model);
 
 export const scopeBlocker = (draft: DigestDraft): string | null =>
   draft.scope === "selected" && draft.rooms.length === 0 ? "Cochez au moins un canal." : null;
@@ -235,39 +261,42 @@ const NO_SUPPORT = "Ce système n’a pas de moteur de synthèse\u00a0: la Synth
 const NOT_INSTALLED =
   "Le moteur de synthèse n’est pas encore téléchargé\u00a0: lancez ou attendez son téléchargement, à l’étape 2.";
 
-/**
- * Ce qui empêche de quitter cette étape de l’assistant, ou d’activer à la dernière ; `null` : rien.
- * `wiped` : une clé tapée a été effacée par un changement d’adresse, elle est à retaper.
- */
-export function stepBlocker(
-  step: number,
-  draft: DigestDraft,
-  key: string,
-  digest: DigestState,
-  engine: DigestEngine,
-  wiped = false,
-): string | null {
+/** Ce qui empêche de quitter cette étape de l’assistant, ou d’activer à la dernière ; `null` : rien. */
+export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngine): string | null {
   if (step === 0) return draft.consent ? null : "Cochez la case pour continuer.";
-  if (step === 1) return engine.state && !engine.state.supported ? NO_SUPPORT : serviceBlocker(draft, key, digest, wiped);
+  if (step === 1) return engine.state && !engine.state.supported ? NO_SUPPORT : serviceBlocker(draft);
   if (step === 2) return scopeBlocker(draft);
   if (step === 4) return briefBlocker(draft);
-  if (step === 5) {
-    // L’assistant rouvert plus loin que le service n’a plus la clé : elle se saisit à l’étape 2.
-    const missing = scheduleBlocker(draft) ?? keyBlocker(key, digest, draft.baseUrl, ", à l’étape 2", wiped);
-    return missing ?? (engine.state?.installed ? null : NOT_INSTALLED);
-  }
+  if (step === 5) return scheduleBlocker(draft) ?? (engine.state?.installed ? null : NOT_INSTALLED);
   return null;
 }
 
 /**
  * Le brouillon a-t-il quitté ce que le moteur garde ? Les réglages le disent avant de fermer.
- * Un canal quitté, sorti du brouillon à l’ouverture, n’est pas un changement de l’agent.
+ * Un canal que la synthèse ne lit plus, sorti du brouillon à l’ouverture, n’est pas un
+ * changement de l’agent.
  */
-export function draftChanged(draft: DigestDraft, config: DigestConfig, channels: Channel[]): boolean {
+export function draftChanged(draft: DigestDraft, config: DigestConfig, digest: DigestState): boolean {
   const kept = draftFromConfig(config);
-  const reference = { ...kept, rooms: joinedRooms(kept.rooms, channels) };
-  const { effort } = config.service;
-  return JSON.stringify(draftConfig(draft, effort)) !== JSON.stringify(draftConfig(reference, effort));
+  const reference = { ...kept, rooms: keptRooms(kept.rooms, digest) };
+  return JSON.stringify(draftConfig(draft, config)) !== JSON.stringify(draftConfig(reference, config));
+}
+
+/** Les raisons de ne pas lire un salon, au singulier et au pluriel, dans l’ordre où l’écran les dit. */
+const UNADMITTED: { reason: DigestExclusion; one: string; many: string }[] = [
+  { reason: "direct", one: "message direct", many: "messages directs" },
+  { reason: "external", one: "salon ouvert aux externes", many: "salons ouverts aux externes" },
+  { reason: "unknownRule", one: "salon à la règle d’accès pas encore connue", many: "salons à la règle d’accès pas encore connue" },
+  { reason: "space", one: "espace", many: "espaces" },
+];
+
+/** Ce que la liste des canaux ne propose pas, et pourquoi, d’après le moteur ; `null` : rien. */
+export function unadmittedSummary(digest: DigestState): string | null {
+  const parts = UNADMITTED.map(({ reason, one, many }) => {
+    const count = digest.joinedRooms.filter((room) => room.exclusion === reason).length;
+    return count === 0 ? null : plural(count, one, many);
+  }).filter((part): part is string => part !== null);
+  return parts.length === 0 ? null : `Non proposés, la synthèse ne les lit pas\u00a0: ${parts.join(", ")}.`;
 }
 
 /** Nombre de modèles montrés : la liste vient du service. */
@@ -300,9 +329,10 @@ export interface ChannelGroup {
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
 
 /**
- * Les canaux que l’agent peut cocher, regroupés comme la barre latérale : une équipe après
- * l’autre, puis les canaux hors équipe, puis les conversations privées. Sans les invitations en
- * attente ; un canal rangé dans deux équipes n’est montré que dans la première.
+ * Les canaux que l’agent peut cocher (ceux que l’appelant donne : les admis), regroupés comme la
+ * barre latérale : une équipe après l’autre, puis les canaux hors équipe, puis les conversations
+ * à plusieurs. Sans les invitations en attente ; un canal rangé dans deux équipes n’est montré
+ * que dans la première.
  */
 export function channelGroups(teams: Team[], channels: Channel[]): ChannelGroup[] {
   const joined = channels.filter((c) => !c.invited);

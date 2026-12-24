@@ -5,11 +5,14 @@ import {
   checkedDigest,
   clip,
   coverage,
+  DIGEST_STOPPED,
   digestStatus,
   digestTitle,
   EXCERPT_MAX,
+  exclusionText,
   groupItems,
   latestDigest,
+  NO_CONFIRMED_KEY,
   NO_DIGEST,
   period,
   unreadDigests,
@@ -164,6 +167,27 @@ describe("ligne d’état", () => {
     );
   });
 
+  it("une exécution arrêtée (réglages, clé, canaux changés) n'est pas un échec", () => {
+    const stopped = { text: "La dernière synthèse a été arrêtée\u00a0: ses réglages, sa clé ou ses canaux ont changé.", error: false };
+    expect(digestStatus(state(), DIGEST_STOPPED, now)).toEqual(stopped);
+    expect(digestStatus(state({ lastRun: { ts: at(22, 14), error: DIGEST_STOPPED, found: false } }), null, now)).toEqual(stopped);
+    // La phrase est celle du moteur, à la lettre (`run.rs`).
+    expect(DIGEST_STOPPED).toBe("La synthèse a été arrêtée.");
+  });
+
+  it("sans clé confirmée, l'échec propose de saisir la clé ; un autre échec, non", () => {
+    expect(NO_CONFIRMED_KEY).toBe(
+      "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.",
+    );
+    expect(digestStatus(state(), NO_CONFIRMED_KEY, now)).toEqual({
+      text: `La dernière synthèse a échoué\u00a0: ${NO_CONFIRMED_KEY}`,
+      error: true,
+      needsKey: true,
+    });
+    expect(digestStatus(state({ lastRun: { ts: at(22, 14), error: NO_CONFIRMED_KEY, found: false } }), null, now).needsKey).toBe(true);
+    expect(digestStatus(state(), "Le service refuse la clé.", now).needsKey).toBeUndefined();
+  });
+
   it("jamais vérifié", () => {
     expect(digestStatus(state(), null, now)).toEqual({ text: "Aucune vérification pour l’instant.", error: false });
   });
@@ -246,5 +270,62 @@ describe("réponse du moteur", () => {
     for (const reply of [undefined, null, "non", {}, { entries: [] }, { entries: "x", seen: 0 }, { seen: 0 }]) {
       expect(() => checkedDigest(reply)).toThrow("réponse du moteur illisible.");
     }
+  });
+});
+
+describe("canaux de la Synthèse dans l’état du moteur (#1023)", () => {
+  const full = (over: Record<string, unknown> = {}) => ({
+    ...state(),
+    hasKey: false,
+    pendingAddress: "https://modeles.exemple.fr/v1",
+    joinedRooms: [
+      { roomId: "!a:exemple.org", exclusion: null },
+      { roomId: "!d:exemple.org", exclusion: "direct" },
+      { roomId: "!e:exemple.org", exclusion: "external" },
+      { roomId: "!n:exemple.org", exclusion: "notJoined" },
+      { roomId: "!s:exemple.org", exclusion: "space" },
+      { roomId: "!u:exemple.org", exclusion: "unknownRule" },
+    ],
+    pendingRooms: ["!b:exemple.org"],
+    excludedRooms: [{ roomId: "!d:exemple.org", reason: "direct" }],
+    ...over,
+  });
+
+  it("NO_DIGEST porte les nouveaux champs, vides", () => {
+    expect(NO_DIGEST).toMatchObject({ pendingAddress: null, joinedRooms: [], pendingRooms: [], excludedRooms: [] });
+    expect(checkedDigest(NO_DIGEST)).toBe(NO_DIGEST);
+  });
+
+  it("un état complet est accepté, tel quel", () => {
+    const reply = full();
+    expect(checkedDigest(reply)).toBe(reply);
+    expect(checkedDigest(full({ pendingAddress: null })).pendingAddress).toBeNull();
+  });
+
+  it("des listes de canaux illisibles sont une erreur, pas un canal lu", () => {
+    const broken: [string, Record<string, unknown>][] = [
+      ["joinedRooms absent", { joinedRooms: undefined }],
+      ["joinedRooms pas un tableau", { joinedRooms: {} }],
+      ["une exclusion inconnue", { joinedRooms: [{ roomId: "!a:exemple.org", exclusion: "private" }] }],
+      ["une exclusion absente", { joinedRooms: [{ roomId: "!a:exemple.org" }] }],
+      ["un identifiant qui n’est pas un texte", { joinedRooms: [{ roomId: 3, exclusion: null }] }],
+      ["un salon nul", { joinedRooms: [null] }],
+      ["pendingRooms absent", { pendingRooms: undefined }],
+      ["pendingRooms non textuel", { pendingRooms: [3] }],
+      ["excludedRooms absent", { excludedRooms: undefined }],
+      ["une raison inconnue", { excludedRooms: [{ roomId: "!d:exemple.org", reason: "private" }] }],
+      ["une raison nulle", { excludedRooms: [{ roomId: "!d:exemple.org", reason: null }] }],
+      ["pendingAddress non textuel", { pendingAddress: 42 }],
+      ["pendingAddress absent", { pendingAddress: undefined }],
+    ];
+    for (const [what, over] of broken) expect(() => checkedDigest(full(over)), what).toThrow("réponse du moteur illisible.");
+  });
+
+  it("chaque raison d’exclusion a sa phrase", () => {
+    expect(exclusionText("notJoined")).toBe("vous ne l’avez pas rejoint");
+    expect(exclusionText("space")).toBe("c’est un espace, pas un canal");
+    expect(exclusionText("direct")).toBe("message direct, jamais lu");
+    expect(exclusionText("external")).toBe("ouvert aux externes, jamais lu");
+    expect(exclusionText("unknownRule")).toBe("règle d’accès pas encore connue");
   });
 });

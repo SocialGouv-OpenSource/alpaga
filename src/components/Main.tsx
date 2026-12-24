@@ -31,6 +31,7 @@ import {
   openThread,
   railTeams,
   openDigestSetup,
+  requestDigestKey,
   runDigest,
   send,
   sendFirstMessage,
@@ -534,6 +535,12 @@ function DigestView() {
             <IconAlert />
             {/* Le texte vient du service du modèle : sans espace, il est coupé où il faut. */}
             <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{status.text}</span>
+            {/* La clé se saisit dans la fenêtre de confirmation, que le moteur ouvre. */}
+            {status.needsKey && (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={() => void requestDigestKey()}>
+                Saisir la clé…
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -578,7 +585,7 @@ export const DigestCard = memo(
         </h2>
         <div className="card-meta">
           {coverage(entry)}, {period(entry)}
-          {entry.truncated && " · des messages ont été laissés de côté, faute de place"}
+          {entry.truncated && " · des messages sont restés hors de la synthèse"}
         </div>
         {groupItems(entry.items).map((group) => (
           <div key={group.importance}>

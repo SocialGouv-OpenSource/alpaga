@@ -1,13 +1,14 @@
-// Assistant et réglages de la Synthèse (#1023), côté magasin : la saisie gardée à la fermeture, la
-// clé qui ne reste nulle part, la clé exigée quand l'adresse change, le refus du moteur montré, la
-// réponse tardive qui n'agit ni sur une fenêtre fermée ni sur un autre compte, le moteur de
-// synthèse et son téléchargement, et tout vidé à la déconnexion. Un faux moteur répond quand
-// l'essai le décide.
+// Assistant et réglages de la Synthèse (#1023), côté magasin : la saisie gardée à la fermeture,
+// aucune clé dans aucune demande (elle se saisit dans la fenêtre de confirmation du moteur), la
+// clé confirmée attendue avant « Vérifier », « Essayer » et « Synthèse activée. », les canaux
+// d'après le moteur, le refus du moteur montré, la réponse tardive qui n'agit ni sur une fenêtre
+// fermée ni sur un autre compte, le moteur de synthèse et son téléchargement, et tout vidé à la
+// déconnexion. Un faux moteur répond quand l'essai le décide.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NO_DIGEST } from "./digest";
+import { DIGEST_STOPPED, digestStatus, NO_CONFIRMED_KEY, NO_DIGEST } from "./digest";
 import { buildBrief, NO_ANSWERS } from "./digest-brief";
-import { KEY_NEEDED, NO_ENGINE } from "./digest-setup";
+import { NO_ENGINE } from "./digest-setup";
 import type { Backend, BackendEvents, DigestConfig, DigestEntry, DigestState, Engine } from "./types";
 
 interface Pending<Args> {
@@ -27,10 +28,15 @@ const engine = vi.hoisted(() => ({
   /** `digestState` échoue avec ce message, comme sur une valeur illisible. */
   unreadable: null as string | null,
   states: 0,
-  models: [] as Pending<[string, string | null]>[],
-  previews: [] as Pending<[DigestConfig, string | null]>[],
-  configures: [] as Pending<[DigestConfig, string | null]>[],
+  // Chaque demande garde TOUS ses arguments : une clé ajoutée en second se verrait.
+  models: [] as Pending<unknown[]>[],
+  previews: [] as Pending<unknown[]>[],
+  configures: [] as Pending<unknown[]>[],
   disables: [] as Pending<[]>[],
+  requestKeys: [] as Pending<unknown[]>[],
+  includes: [] as Pending<unknown[]>[],
+  dismisses: [] as Pending<unknown[]>[],
+  runs: [] as Pending<unknown[]>[],
   installs: [] as Pending<[]>[],
   /** Tout ce que la page a écrit dans le stockage du navigateur. */
   stored: [] as string[],
@@ -62,6 +68,10 @@ vi.mock("./demo", () => {
           digestPreview: held(engine.previews),
           digestConfigure: held(engine.configures),
           digestDisable: held(engine.disables),
+          digestRequestKey: held(engine.requestKeys),
+          digestRoomInclude: held(engine.includes),
+          digestRoomDismiss: held(engine.dismisses),
+          digestRunNow: held(engine.runs),
           iterionState: async () => {
             engine.states++;
             if (engine.iterionFails) throw new Error("dossier illisible.");
@@ -79,7 +89,8 @@ const {
   checkDigestService,
   closeDigestSetup,
   closeModal,
-  digestKeyEdited,
+  DIGEST_KEY_WINDOW,
+  digestRoomChoice,
   disableDigest,
   editDigestDraft,
   enterDemo,
@@ -90,14 +101,15 @@ const {
   openDigestSetup,
   openModal,
   rebuildDigestBrief,
+  requestDigestKey,
   retryDigest,
+  runDigest,
   saveDigest,
   setDigestQuestion,
   setState,
   tryDigest,
 } = await import("./store");
 
-const KEY = "CLE-SECRETE-1023";
 const URL_A = "https://modeles.exemple.fr/v1";
 const URL_B = "https://modeles.exemple.fr/v2";
 
@@ -109,17 +121,25 @@ const CONFIG: DigestConfig = {
   schedule: { kind: "every", hours: 2 },
   banner: true,
 };
+/** Les salons rejoints, tels que le moteur les juge : « a » et « b » se lisent. */
+const JOINED: DigestState["joinedRooms"] = [
+  { roomId: "a", exclusion: null },
+  { roomId: "b", exclusion: null },
+];
 /** La Synthèse proposée, pas encore activée. */
-const offered = (): DigestState => ({ ...NO_DIGEST, available: true });
-/** La Synthèse activée, sa clé rangée pour `URL_A`. */
+const offered = (): DigestState => ({ ...NO_DIGEST, available: true, joinedRooms: JOINED });
+/** La Synthèse activée, sa clé confirmée pour `URL_A`. */
 const enabled = (over: Partial<DigestState> = {}): DigestState => ({
   ...NO_DIGEST,
   available: true,
   enabled: true,
   hasKey: true,
   config: CONFIG,
+  joinedRooms: JOINED,
   ...over,
 });
+/** Activée, la clé pas encore confirmée : l'adresse attend la fenêtre de confirmation. */
+const waiting = (over: Partial<DigestState> = {}): DigestState => enabled({ hasKey: false, pendingAddress: URL_A, ...over });
 const INSTALLED: Engine = { supported: true, version: "1.2.3", size: 96_000_000, installed: true };
 const ABSENT: Engine = { ...INSTALLED, installed: false };
 const entry = (id: string): DigestEntry => ({
@@ -186,7 +206,18 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.iterions.length = 0;
     engine.unreadable = null;
     engine.states = 0;
-    for (const list of [engine.models, engine.previews, engine.configures, engine.disables, engine.installs]) list.length = 0;
+    for (const list of [
+      engine.models,
+      engine.previews,
+      engine.configures,
+      engine.disables,
+      engine.installs,
+      engine.requestKeys,
+      engine.includes,
+      engine.dismisses,
+      engine.runs,
+    ])
+      list.length = 0;
     engine.stored.length = 0;
   });
 
@@ -270,76 +301,290 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().draft.model).toBe("modele");
   });
 
-  // ------------------------------------------------------------------ la clé
+  // ------------------------------------------------------------------ la clé, hors de la page
 
-  it("la clé part au moteur avec chaque demande, et ne reste ni dans l'état ni dans le stockage du navigateur", async () => {
-    await open();
-    await fill();
-    const held = () => `${JSON.stringify(getState())}\n${engine.stored.join("\n")}`;
-
-    void checkDigestService(KEY);
-    expect(engine.models[0].args).toEqual([URL_A, KEY]);
-    expect(held()).not.toContain(KEY);
-    engine.models[0].resolve(["modele"]);
-    await settle();
-
-    void tryDigest(KEY);
-    expect(engine.previews[0].args[1]).toBe(KEY);
-    engine.previews[0].resolve(null);
-    await settle();
-    expect(held()).not.toContain(KEY);
-
-    void saveDigest(KEY);
-    expect(engine.configures[0].args[1]).toBe(KEY);
-    expect(held()).not.toContain(KEY);
-    closeModal();
-    openDigestSetup();
-    expect(held()).not.toContain(KEY);
-    engine.configures[0].resolve(enabled());
-    await settle();
-    expect(held()).not.toContain(KEY);
-    // Le témoin : le reste de la saisie, lui, est bien dans l'état relu.
-    expect(held()).toContain(URL_A);
-  });
-
-  it("première activation sans clé : refusée avant le moteur, et dite", async () => {
-    await open();
-    await fill();
-    void saveDigest("  ");
-    await settle();
-    expect(engine.configures).toHaveLength(0);
-    expect(setup()).toMatchObject({ saving: false, error: KEY_NEEDED });
-    expect(getState().modal).toBe("digest");
-  });
-
-  it("l'adresse inchangée : le champ vide garde la clé rangée (`null`) ; l'adresse changée : la clé est exigée partout", async () => {
+  it("aucune demande ne porte de clé : « Vérifier », « Essayer », « Enregistrer » et « Saisir la clé… » partent sans elle", async () => {
     await open(enabled());
     openDigestSetup();
-    void saveDigest("");
-    expect(engine.configures).toHaveLength(1);
-    expect(engine.configures[0].args[1]).toBeNull();
-    engine.configures[0].reject("refus.");
-    await settle();
+    void checkDigestService();
+    void tryDigest();
+    void saveDigest();
+    void requestDigestKey();
+    expect(engine.models.map((call) => call.args)).toEqual([[URL_A]]);
+    expect(engine.previews.map((call) => call.args.length)).toEqual([1]);
+    expect(engine.configures.map((call) => call.args.length)).toEqual([1]);
+    expect(engine.requestKeys.map((call) => call.args)).toEqual([[]]);
+    expect(engine.previews[0].args[0]).toMatchObject({ service: { baseUrl: URL_A, model: "modele", effort: "high" } });
+  });
 
+  it("« Vérifier » et « Essayer » attendent la clé confirmée de l'adresse des réglages : sinon, rien ne part", async () => {
+    const blocked: [string, DigestState, string][] = [
+      ["l'assistant, pas encore activé", offered(), URL_A],
+      ["activée, aucune clé confirmée", enabled({ hasKey: false }), URL_A],
+      ["l'adresse en attente de la fenêtre", waiting(), URL_A],
+      ["une autre adresse que celle des réglages", enabled(), URL_B],
+    ];
+    for (const [what, initial, baseUrl] of blocked) {
+      await open(initial);
+      await fill();
+      editDigestDraft({ baseUrl });
+      await checkDigestService();
+      await tryDigest();
+      expect([engine.models.length, engine.previews.length], what).toEqual([0, 0]);
+      expect(setup(), what).toMatchObject({ checking: false, trial: { kind: "idle" } });
+      engine.events?.session({ kind: "loggedOut", error: null });
+    }
+    // Le témoin : la clé confirmée, la même adresse sous une autre forme, les deux partent.
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: `${URL_A}/` });
+    void checkDigestService();
+    void tryDigest();
+    expect([engine.models.length, engine.previews.length]).toEqual([1, 1]);
+  });
+
+  // ------------------------------------------------ première activation : la clé attend la fenêtre
+
+  it("« Activer » accepté sans clé confirmée : rien n'annonce « Synthèse activée. » ; les réglages prennent la place et disent la fenêtre ; la clé confirmée, elle est annoncée et la vue s'ouvre", async () => {
+    await open();
+    await fill();
+    const done = saveDigest();
+    engine.configures[0].resolve(waiting());
+    await done;
+    expect(getState().toast).toBeNull();
+    expect(getState().spoken).toBe(`Synthèse enregistrée. ${DIGEST_KEY_WINDOW}`);
+    expect(getState()).toMatchObject({ modal: "digest", view: "channel", digest: { enabled: true, hasKey: false, pendingAddress: URL_A } });
+    expect(setup()).toMatchObject({ kind: "settings", saving: false, draft: { baseUrl: URL_A } });
+
+    // La fenêtre refusée : toujours pas de clé, toujours rien d'annoncé.
+    engine.events?.digest(enabled({ hasKey: false }));
+    expect(getState().spoken).not.toBe("Synthèse activée.");
+    expect(getState().modal).toBe("digest");
+
+    engine.events?.digest(enabled());
+    expect(getState().spoken).toBe("Synthèse activée.");
+    expect(getState()).toMatchObject({ modal: null, view: "digest", digestSetup: null });
+    expect(getState().toast).toBeNull();
+
+    // Une seule fois : l'état suivant n'annonce plus rien.
+    setState({ spoken: null });
+    engine.events?.digest(enabled({ seen: 3 }));
+    expect(getState().spoken).toBeNull();
+  });
+
+  it("la clé confirmée, les réglages ouverts avec une saisie changée : « Synthèse activée. » est dit, la fenêtre reste", async () => {
+    await open();
+    await fill();
+    const done = saveDigest();
+    engine.configures[0].resolve(waiting());
+    await done;
+    editDigestDraft({ model: "autre" });
+    engine.events?.digest(enabled());
+    expect(getState().toast).toBe("Synthèse activée.");
+    expect(getState()).toMatchObject({ modal: "digest", view: "channel" });
+    expect(setup().draft.model).toBe("autre");
+  });
+
+  it("la clé confirmée après la fermeture des réglages : « Synthèse activée. » est dit, rien ne s'ouvre", async () => {
+    await open();
+    await fill();
+    const done = saveDigest();
+    engine.configures[0].resolve(waiting());
+    await done;
+    closeModal();
+    engine.events?.digest(enabled());
+    expect(getState().toast).toBe("Synthèse activée.");
+    expect(getState()).toMatchObject({ modal: null, view: "channel" });
+  });
+
+  it("désactivée pendant l'attente de la clé : l'attente est oubliée, une clé confirmée plus tard n'annonce rien", async () => {
+    await open();
+    await fill();
+    const done = saveDigest();
+    engine.configures[0].resolve(waiting());
+    await done;
+    engine.events?.digest(offered());
+    setState({ spoken: null, toast: null });
+    engine.events?.digest(enabled());
+    expect(getState().spoken).toBeNull();
+    expect(getState().toast).toBeNull();
+    expect(getState().view).toBe("channel");
+  });
+
+  it("fermé pendant « Activer », accepté sans clé : le message dit la fenêtre, pas « Synthèse activée. » ; la clé confirmée, il le dit", async () => {
+    await open();
+    await fill();
+    const done = saveDigest();
+    closeModal();
+    engine.configures[0].resolve(waiting());
+    await done;
+    expect(getState().toast).toBe(`Synthèse enregistrée. ${DIGEST_KEY_WINDOW}`);
+    engine.events?.digest(enabled());
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getState().toast).toBe("Synthèse activée.");
+  });
+
+  it("« Enregistrer » vers une nouvelle adresse : le message dit la fenêtre de confirmation", async () => {
+    await open(enabled());
+    openDigestSetup();
     editDigestDraft({ baseUrl: URL_B });
-    void saveDigest("");
-    await settle();
-    expect(engine.configures).toHaveLength(1);
-    expect(setup().error).toBe(KEY_NEEDED);
-    void checkDigestService("");
-    await settle();
-    expect(engine.models).toHaveLength(0);
-    expect(setup()).toMatchObject({ checking: false, modelsError: KEY_NEEDED });
-    void tryDigest("");
-    await settle();
-    expect(engine.previews).toHaveLength(0);
-    expect(setup().trial).toEqual({ kind: "error", text: KEY_NEEDED });
+    const done = saveDigest();
+    engine.configures[0].resolve(enabled({ hasKey: false, pendingAddress: URL_B, config: { ...CONFIG, service: { ...CONFIG.service, baseUrl: URL_B } } }));
+    await done;
+    expect(getState().modal).toBeNull();
+    expect(getState().toast).toBe(`Réglages de la Synthèse enregistrés. ${DIGEST_KEY_WINDOW}`);
+  });
 
-    // La clé redonnée, tout repart, vers la nouvelle adresse.
-    void saveDigest(KEY);
-    expect(engine.configures).toHaveLength(2);
-    expect(engine.configures[1].args[0].service.baseUrl).toBe(URL_B);
-    expect(engine.configures[1].args[1]).toBe(KEY);
+  // ------------------------------------------------ « Saisir la clé… »
+
+  it("« Saisir la clé… » : le moteur ouvre la fenêtre, son état entre en mémoire ; son refus reste dans la fenêtre, ou est dit", async () => {
+    await open(enabled({ hasKey: false }));
+    openDigestSetup();
+    const asked = requestDigestKey();
+    expect(setup().requesting).toBe(true);
+    void requestDigestKey();
+    expect(engine.requestKeys).toHaveLength(1);
+    engine.requestKeys[0].resolve(waiting());
+    await asked;
+    expect(getState().digest.pendingAddress).toBe(URL_A);
+    expect(setup()).toMatchObject({ requesting: false, requestError: null });
+    expect(getState().spoken).toBe(DIGEST_KEY_WINDOW);
+
+    const refused = requestDigestKey();
+    engine.requestKeys[1].reject("fenêtre de confirmation de l'adresse non ouverte");
+    await refused;
+    expect(setup()).toMatchObject({ requesting: false, requestError: "fenêtre de confirmation de l'adresse non ouverte" });
+    expect(getState().toast).toBeNull();
+
+    closeModal();
+    const late = requestDigestKey();
+    engine.requestKeys[2].reject("pas activée.");
+    await late;
+    expect(getState().toast).toBe("Synthèse\u00a0: la fenêtre de confirmation ne s’est pas ouverte (pas activée.)");
+  });
+
+  it("« Saisir la clé… » depuis la vue, après une demande finie fenêtre fermée : la nouvelle demande part", async () => {
+    await open(enabled({ hasKey: false }));
+    openDigestSetup();
+    const first = requestDigestKey();
+    closeModal();
+    engine.requestKeys[0].resolve(waiting());
+    await first;
+    void requestDigestKey();
+    expect(engine.requestKeys).toHaveLength(2);
+  });
+
+  // ------------------------------------------------ « Tous » : les listes du moteur
+
+  it("« Tous » au passage : `{ kind: \"all\" }` seul, à l'enregistrement comme à l'essai ; déjà rangé, le scope du moteur tel quel", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ scope: "all" });
+    void tryDigest();
+    void saveDigest();
+    expect((engine.previews[0].args[0] as DigestConfig).scope).toEqual({ kind: "all" });
+    expect((engine.configures[0].args[0] as DigestConfig).scope).toEqual({ kind: "all" });
+    engine.events?.session({ kind: "loggedOut", error: null });
+
+    const all: DigestConfig["scope"] = { kind: "all", rooms: ["a"], dismissed: ["c"] };
+    await open(enabled({ config: { ...CONFIG, scope: all }, pendingRooms: ["b"] }));
+    openDigestSetup();
+    expect(setup().draft.scope).toBe("all");
+    void tryDigest();
+    void saveDigest();
+    expect((engine.previews[1].args[0] as DigestConfig).scope).toEqual(all);
+    expect((engine.configures[1].args[0] as DigestConfig).scope).toEqual(all);
+  });
+
+  it("« Ajouter » et « Écarter » : le moteur range le choix, son état entre en mémoire ; son refus va dans la fenêtre, ou est dit", async () => {
+    const all: DigestConfig["scope"] = { kind: "all", rooms: ["a"], dismissed: [] };
+    await open(enabled({ config: { ...CONFIG, scope: all }, pendingRooms: ["b"] }));
+    openDigestSetup();
+    const added = digestRoomChoice("b", true);
+    expect(engine.includes.map((call) => call.args)).toEqual([["b"]]);
+    const included = enabled({ config: { ...CONFIG, scope: { kind: "all", rooms: ["a", "b"], dismissed: [] } } });
+    engine.includes[0].resolve(included);
+    await added;
+    expect(getState().digest).toEqual(included);
+    // Rangé par le moteur : la fenêtre ouverte n'a rien de changé à perdre.
+    setState({ toast: null });
+
+    const dismissed = digestRoomChoice("a", false);
+    expect(engine.dismisses.map((call) => call.args)).toEqual([["a"]]);
+    engine.dismisses[0].reject("Canal «\u00a0a\u00a0» refusé\u00a0: la synthèse n'est pas activée.");
+    await dismissed;
+    expect(setup().error).toBe("Canal «\u00a0a\u00a0» refusé\u00a0: la synthèse n'est pas activée.");
+    expect(getState().toast).toBeNull();
+
+    closeModal();
+    const late = digestRoomChoice("a", false);
+    engine.dismisses[1].reject("base verrouillée.");
+    await late;
+    expect(getState().toast).toBe("Synthèse\u00a0: canal non écarté (base verrouillée.)");
+  });
+
+  // ------------------------------------------------ les canaux, d'après le moteur
+
+  it("à l'ouverture, un canal coché que le moteur dit exclu ou qui n'est plus rejoint sort du brouillon, sans compter comme un changement", async () => {
+    const joinedRooms: DigestState["joinedRooms"] = [
+      { roomId: "a", exclusion: null },
+      { roomId: "b", exclusion: "external" },
+      { roomId: "d", exclusion: "direct" },
+    ];
+    await open(enabled({ joinedRooms, config: { ...CONFIG, scope: { kind: "selected", rooms: ["a", "b", "c", "d"] } } }));
+    openDigestSetup();
+    expect(setup().draft.rooms).toEqual(["a"]);
+    setState({ toast: null });
+    openModal("about");
+    digestWindowGone();
+    expect(getState().toast).toBeNull();
+  });
+
+  it("l'assistant ne coche d'avance que les canaux d'équipe que le moteur dit lisibles", async () => {
+    const team = { invited: false, kind: "team", teamIds: [], name: "x" };
+    await open(offered());
+    engine.events?.digest({ ...offered(), joinedRooms: [{ roomId: "a", exclusion: null }, { roomId: "b", exclusion: "external" }] });
+    setState({ channels: [{ ...team, id: "a" }, { ...team, id: "b" }, { ...team, id: "c" }] as never });
+    openDigestSetup();
+    expect(setup().draft.rooms).toEqual(["a"]);
+  });
+
+  // ------------------------------------------------ un enregistrement des réglages en vol
+
+  it("un « Enregistrer » des réglages en vol, « Désactiver et effacer » accepté avant lui, puis l'assistant remplacé : rien n'est dit perdu", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-1" });
+    void saveDigest();
+    closeModal();
+    openDigestSetup();
+    const disabled = disableDigest();
+    engine.disables[0].resolve(offered());
+    await disabled;
+    openDigestSetup();
+    expect(setup().kind).toBe("setup");
+    editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } });
+    setState({ toast: null });
+    openModal("about");
+    digestWindowGone();
+    expect(getState().toast).toBeNull();
+  });
+
+  // ------------------------------------------------ « Actualiser » arrêté, ou sans clé
+
+  it("« Actualiser » arrêté par de nouveaux réglages n'est pas un échec ; refusé faute de clé confirmée, la vue propose de la saisir", async () => {
+    await open(enabled());
+    const stopped = runDigest();
+    engine.runs[0].reject(DIGEST_STOPPED);
+    await stopped;
+    const line = digestStatus(getState().digest, getState().digestError);
+    expect(line.error).toBe(false);
+    expect(line.text).toMatch(/arrêtée/);
+
+    const refused = runDigest();
+    engine.runs[1].reject(NO_CONFIRMED_KEY);
+    await refused;
+    expect(digestStatus(getState().digest, getState().digestError)).toMatchObject({ error: true, needsKey: true });
   });
 
   // ------------------------------------------------------------------ activer, enregistrer
@@ -348,7 +593,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await open();
     await fill();
     editDigestDraft({ schedule: { kind: "daily", at: "07:30" } });
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     expect(setup().saving).toBe(true);
     expect(engine.configures[0].args[0]).toEqual({
       service: { baseUrl: URL_A, model: "modele", effort: null },
@@ -358,8 +603,9 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
       schedule: { kind: "daily", at: "07:30" },
       banner: false,
     });
+    expect(engine.configures[0].args).toHaveLength(1);
     // Un second clic pendant l'attente ne repart pas.
-    void saveDigest(KEY);
+    void saveDigest();
     expect(engine.configures).toHaveLength(1);
 
     engine.configures[0].resolve(enabled());
@@ -373,7 +619,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("le moteur refuse : son message reste dans la fenêtre, qui ne se ferme pas ; une saisie l'efface", async () => {
     await open();
     await fill();
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     engine.configures[0].reject("l’adresse du service doit commencer par https://.");
     await done;
     expect(getState().modal).toBe("digest");
@@ -388,7 +634,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("une réponse illisible du moteur est un refus, pas une activation", async () => {
     await open();
     await fill();
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     engine.configures[0].resolve({ enabled: true });
     await done;
     expect(setup().error).toBe("réponse du moteur illisible.");
@@ -399,8 +645,8 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ schedule: { kind: "every", hours: 4 } });
-    const done = saveDigest("");
-    expect(engine.configures[0].args[0].service.effort).toBe("high");
+    const done = saveDigest();
+    expect((engine.configures[0].args[0] as DigestConfig).service.effort).toBe("high");
     const saved = enabled({ config: { ...CONFIG, schedule: { kind: "every", hours: 4 } } });
     engine.configures[0].resolve(saved);
     await done;
@@ -415,7 +661,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("la fenêtre fermée avant l'acceptation : la Synthèse est activée, mais rien ne se ferme ni ne s'ouvre à sa place", async () => {
     await open();
     await fill();
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     closeModal();
     openModal("account");
     engine.configures[0].resolve(enabled());
@@ -430,7 +676,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("un refus arrivé après la fermeture ne s'affiche pas dans la fenêtre rouverte", async () => {
     await open();
     await fill();
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     closeModal();
     openDigestSetup();
     engine.configures[0].reject("trop tard.");
@@ -439,35 +685,35 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
 
   it("les modèles d'une vérification dépassée sont laissés : fenêtre rouverte, ou adresse changée entre-temps", async () => {
-    await open();
-    await fill();
-    const first = checkDigestService(KEY);
+    await open(enabled());
+    openDigestSetup();
+    const first = checkDigestService();
     closeModal();
     openDigestSetup();
     engine.models[0].resolve(["ancien"]);
     await first;
     expect(setup()).toMatchObject({ models: null, checking: false, modelsError: null });
 
-    const second = checkDigestService(KEY);
+    const second = checkDigestService();
     expect(setup().checking).toBe(true);
-    editDigestDraft({ baseUrl: URL_B });
+    editDigestDraft({ baseUrl: `${URL_A}/` });
     expect(setup().checking).toBe(false);
-    engine.models[1].resolve(["de-l-ancienne-adresse"]);
+    engine.models[1].resolve(["de-l-ancienne-saisie"]);
     await second;
     expect(setup().models).toBeNull();
 
-    const third = checkDigestService(KEY);
+    const third = checkDigestService();
     editDigestDraft({ baseUrl: URL_A });
-    engine.models[2].reject("refus de l’ancienne adresse.");
+    engine.models[2].reject("refus de l’ancienne saisie.");
     await third;
     expect(setup().modelsError).toBeNull();
   });
 
   it("la fenêtre fermée, sans être rouverte : ni les modèles ni l'essai arrivés ensuite n'entrent en mémoire, et rien n'est annoncé", async () => {
-    await open();
-    await fill();
-    const checking = checkDigestService(KEY);
-    const trying = tryDigest(KEY);
+    await open(enabled());
+    openDigestSetup();
+    const checking = checkDigestService();
+    const trying = tryDigest();
     closeModal();
     engine.models[0].resolve(["tardif-1", "tardif-2", "tardif-3"]);
     engine.previews[0].resolve(entry("tardive"));
@@ -482,9 +728,9 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
 
   it("une synthèse d'essai arrivée après la fermeture n'entre pas dans la fenêtre rouverte", async () => {
-    await open();
-    await fill();
-    const done = tryDigest(KEY);
+    await open(enabled());
+    openDigestSetup();
+    const done = tryDigest();
     closeModal();
     openDigestSetup();
     engine.previews[0].resolve(entry("tardive"));
@@ -493,10 +739,11 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
 
   it("un autre compte : ni l'acceptation ni les modèles du compte quitté n'y entrent", async () => {
-    await open();
-    await fill();
-    const saving = saveDigest(KEY);
-    const checking = checkDigestService(KEY);
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-du-compte-quitte" });
+    const saving = saveDigest();
+    const checking = checkDigestService();
     engine.events?.session({ kind: "loggedOut", error: null });
     expect(getState().digestSetup).toBeNull();
     engine.events?.session({ kind: "ready", userId: "@autre:exemple.org", displayName: "Autre", avatar: null, verified: true });
@@ -516,21 +763,21 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   // ------------------------------------------------------------------ vérifier, essayer
 
   it("« Vérifier » : les modèles du service, relus ; une liste vide ou un refus sont dits, et le modèle reste à saisir", async () => {
-    await open();
-    await fill();
-    const first = checkDigestService(KEY);
+    await open(enabled());
+    openDigestSetup();
+    const first = checkDigestService();
     expect(setup().checking).toBe(true);
     engine.models[0].resolve(["m1", "m1", "m2", 3]);
     await first;
     expect(setup()).toMatchObject({ checking: false, models: ["m1", "m2"], modelsError: null });
     expect(getState().spoken).toBe("Service vérifié\u00a0: 2 modèles proposés.");
 
-    const second = checkDigestService(KEY);
+    const second = checkDigestService();
     engine.models[1].resolve([]);
     await second;
     expect(setup()).toMatchObject({ models: null, modelsError: "le service ne propose aucun modèle utilisable." });
 
-    const third = checkDigestService(KEY);
+    const third = checkDigestService();
     expect(setup().modelsError).toBeNull();
     engine.models[2].reject("le service a refusé la clé (401).");
     await third;
@@ -538,29 +785,29 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
 
   it("« Essayer » : une synthèse d'essai, « rien à signaler », ou l'erreur ; jamais dans les synthèses gardées", async () => {
-    await open();
-    await fill();
-    const first = tryDigest(KEY);
+    await open(enabled());
+    openDigestSetup();
+    const first = tryDigest();
     expect(setup().trial).toEqual({ kind: "running" });
-    void tryDigest(KEY);
+    void tryDigest();
     expect(engine.previews).toHaveLength(1);
     engine.previews[0].resolve(entry("essai"));
     await first;
     expect(setup().trial).toEqual({ kind: "entry", entry: entry("essai") });
     expect(getState().digest.entries).toEqual([]);
 
-    const second = tryDigest(KEY);
+    const second = tryDigest();
     engine.previews[1].resolve(null);
     await second;
     expect(setup().trial).toEqual({ kind: "empty" });
 
-    const third = tryDigest(KEY);
+    const third = tryDigest();
     engine.previews[2].reject("le modèle ne répond pas.");
     await third;
     expect(setup().trial).toEqual({ kind: "error", text: "le modèle ne répond pas." });
 
     // Une synthèse d'essai mal formée ne sera pas dessinée : elle viderait la page.
-    const fourth = tryDigest(KEY);
+    const fourth = tryDigest();
     engine.previews[3].resolve({ id: "x", items: [{ sources: [{}] }] });
     await fourth;
     expect(setup().trial).toEqual({ kind: "error", text: "réponse du moteur illisible." });
@@ -659,9 +906,9 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
 
   // ------------------------------------------------ un résultat ne vaut que pour sa saisie
 
-  /** Chaque saisie dont l'essai dépend, et la clé, qui n'entre pas dans le magasin. */
+  /** Chaque saisie dont l'essai dépend. L'adresse retouchée reste celle des réglages pour le moteur : un nouvel essai peut partir. */
   const TRIAL_INPUTS: [string, () => void][] = [
-    ["l'adresse", () => editDigestDraft({ baseUrl: URL_B })],
+    ["l'adresse", () => editDigestDraft({ baseUrl: `${URL_A}/` })],
     ["le modèle", () => editDigestDraft({ model: "autre-modele" })],
     ["les canaux cochés", () => editDigestDraft({ rooms: ["a", "b"] })],
     ["« tous mes canaux »", () => editDigestDraft({ scope: "all" })],
@@ -669,16 +916,14 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     ["« Reconstruire »", () => rebuildDigestBrief()],
     ["le rythme", () => editDigestDraft({ schedule: { kind: "daily", at: "09:00" } })],
     ["une réponse, la consigne retouchée", () => editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } })],
-    ["la clé", () => digestKeyEdited(true)],
-    ["la clé vidée", () => digestKeyEdited(false)],
   ];
 
   for (const [what, change] of TRIAL_INPUTS) {
     it(`l'essai montré s'efface quand change ${what}`, async () => {
-      await open();
-      await fill();
+      await open(enabled());
+      openDigestSetup();
       editDigestDraft({ brief: "Ma consigne.", briefEdited: true });
-      const done = tryDigest(KEY);
+      const done = tryDigest();
       engine.previews[0].resolve(entry("essai"));
       await done;
       expect(setup().trial.kind).toBe("entry");
@@ -687,38 +932,38 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     });
 
     it(`l'essai en cours, puis change ${what} : sa réponse est laissée, sans rester « en cours », et un nouvel essai part`, async () => {
-      await open();
-      await fill();
+      await open(enabled());
+      openDigestSetup();
       editDigestDraft({ brief: "Ma consigne.", briefEdited: true });
-      const done = tryDigest(KEY);
+      const done = tryDigest();
       expect(setup().trial).toEqual({ kind: "running" });
       change();
       expect(setup().trial).toEqual({ kind: "idle" });
       engine.previews[0].resolve(entry("perimee"));
       await done;
       expect(setup().trial).toEqual({ kind: "idle" });
-      void tryDigest(KEY);
+      void tryDigest();
       expect(engine.previews).toHaveLength(2);
       expect(setup().trial).toEqual({ kind: "running" });
     });
   }
 
   it("le refus d'un essai dépassé ne s'affiche pas sous la nouvelle saisie", async () => {
-    await open();
-    await fill();
-    const done = tryDigest(KEY);
-    editDigestDraft({ baseUrl: URL_B });
+    await open(enabled());
+    openDigestSetup();
+    const done = tryDigest();
+    editDigestDraft({ baseUrl: `${URL_A}/` });
     engine.previews[0].reject("refus de l’ancienne adresse.");
     await done;
     expect(setup().trial).toEqual({ kind: "idle" });
   });
 
   it("un essai dépassé, arrivé après un essai plus récent, n'efface pas le résultat de celui-ci", async () => {
-    await open();
-    await fill();
-    const first = tryDigest(KEY);
-    editDigestDraft({ baseUrl: URL_B });
-    const second = tryDigest(KEY);
+    await open(enabled());
+    openDigestSetup();
+    const first = tryDigest();
+    editDigestDraft({ baseUrl: `${URL_A}/` });
+    const second = tryDigest();
     engine.previews[1].resolve(entry("pour-b"));
     await second;
     engine.previews[0].resolve(entry("pour-a"));
@@ -727,10 +972,10 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
 
   it("une saisie que la demande d'essai n'emporte pas le laisse : l'étape, le consentement", async () => {
-    await open();
-    await fill();
+    await open(enabled());
+    openDigestSetup();
     editDigestDraft({ brief: "Ma consigne.", briefEdited: true });
-    const done = tryDigest(KEY);
+    const done = tryDigest();
     engine.previews[0].resolve(entry("essai"));
     await done;
     editDigestDraft({ step: 3 });
@@ -741,8 +986,8 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("« Vérifier » pendant un essai ne l'annule pas : l'essai aboutit, et ne reste pas « en cours »", async () => {
     await open(enabled());
     openDigestSetup();
-    const trying = tryDigest("");
-    const checking = checkDigestService("");
+    const trying = tryDigest();
+    const checking = checkDigestService();
     engine.models[0].resolve(["modele"]);
     await checking;
     engine.previews[0].resolve(entry("essai"));
@@ -751,59 +996,18 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().models).toEqual(["modele"]);
   });
 
-  it("la clé corrigée pendant « Vérifier » : la réponse pour l'ancienne est laissée, et un second clic part avec la nouvelle", async () => {
-    await open();
-    await fill();
-    const first = checkDigestService("CLE-UN");
-    expect(setup().checking).toBe(true);
-    digestKeyEdited(true);
-    expect(setup().checking).toBe(false);
-    const second = checkDigestService("CLE-DEUX");
-    expect(engine.models.map((m) => m.args[1])).toEqual(["CLE-UN", "CLE-DEUX"]);
-    engine.models[0].resolve(["de-la-cle-un"]);
-    await first;
-    expect(setup().models).toBeNull();
-    engine.models[1].resolve(["de-la-cle-deux"]);
-    await second;
-    expect(setup().models).toEqual(["de-la-cle-deux"]);
-    // La clé changée après coup : ces modèles ne sont plus ceux de la saisie.
-    digestKeyEdited(true);
-    expect(setup().models).toBeNull();
-  });
-
-  it("la clé corrigée pendant « Vérifier », sans nouveau clic : les modèles de l'ancienne clé ne sont pas proposés", async () => {
-    await open();
-    await fill();
-    const done = checkDigestService("CLE-UN");
-    digestKeyEdited(true);
-    engine.models[0].resolve(["de-la-cle-un"]);
-    await done;
-    expect(setup()).toMatchObject({ models: null, checking: false, modelsError: null });
-  });
-
   it("« Vérifier » cliqué deux fois : une seule demande", async () => {
-    await open();
-    await fill();
-    void checkDigestService(KEY);
-    void checkDigestService(KEY);
+    await open(enabled());
+    openDigestSetup();
+    void checkDigestService();
+    void checkDigestService();
     expect(engine.models).toHaveLength(1);
   });
 
-  it("les modèles proposés se retrouvent à la réouverture de l'assistant, avec le reste de la saisie", async () => {
-    await open();
-    await fill();
-    const done = checkDigestService(KEY);
-    engine.models[0].resolve(["m1", "m2"]);
-    await done;
-    closeModal();
-    openDigestSetup();
-    expect(setup().models).toEqual(["m1", "m2"]);
-  });
-
   it("le refus tardif d'un essai, la fenêtre rouverte entre-temps, n'y entre pas", async () => {
-    await open();
-    await fill();
-    const done = tryDigest(KEY);
+    await open(enabled());
+    openDigestSetup();
+    const done = tryDigest();
     closeModal();
     openDigestSetup();
     engine.previews[0].reject("trop tard.");
@@ -816,7 +1020,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("fermée pendant « Activer » : l'activation est dite ; refusée, le refus aussi", async () => {
     await open();
     await fill();
-    const accepted = saveDigest(KEY);
+    const accepted = saveDigest();
     closeModal();
     engine.configures[0].resolve(enabled());
     await accepted;
@@ -825,7 +1029,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.events?.digest(offered());
     openDigestSetup();
     editDigestDraft({ consent: true, baseUrl: URL_A, model: "modele", rooms: ["a"] });
-    const refused = saveDigest(KEY);
+    const refused = saveDigest();
     closeModal();
     engine.configures[1].reject("base verrouillée.");
     await refused;
@@ -835,7 +1039,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("fermée pendant « Enregistrer » : l'enregistrement est dit", async () => {
     await open(enabled());
     openDigestSetup();
-    const done = saveDigest("");
+    const done = saveDigest();
     closeModal();
     engine.configures[0].resolve(enabled());
     await done;
@@ -880,7 +1084,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
 
   it("un autre compte : ni le refus d'« Activer » ni celui de « Désactiver » du compte quitté n'y sont dits", async () => {
     for (const [ask, pending] of [
-      [() => saveDigest(""), engine.configures],
+      [() => saveDigest(), engine.configures],
       [() => disableDigest(), engine.disables],
     ] as const) {
       await open(enabled());
@@ -900,7 +1104,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await open(enabled());
     openDigestSetup();
     setState({ toast: null });
-    const done = saveDigest("");
+    const done = saveDigest();
     editDigestDraft({ schedule: { kind: "daily", at: "07:00" } });
     engine.configures[0].resolve(enabled());
     await done;
@@ -909,19 +1113,19 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().notice).toMatch(/^Les réglages ont été enregistrés tels qu’ils étaient au clic\./);
     expect(getState().toast).toBeNull();
     // Enregistrer de nouveau prend la saisie, et ferme.
-    const again = saveDigest("");
+    const again = saveDigest();
     expect(setup().notice).toBeNull();
-    expect(engine.configures[1].args[0].schedule).toEqual({ kind: "daily", at: "07:00" });
+    expect((engine.configures[1].args[0] as DigestConfig).schedule).toEqual({ kind: "daily", at: "07:00" });
     engine.configures[1].resolve(enabled());
     await again;
     expect(getState().modal).toBeNull();
   });
 
-  it("la clé changée pendant « Activer » : l'assistant reste, la Synthèse activée avec la clé du clic", async () => {
+  it("une réponse changée pendant « Activer » : l'assistant reste, la Synthèse activée avec la saisie du clic", async () => {
     await open();
     await fill();
-    const done = saveDigest(KEY);
-    digestKeyEdited(true);
+    const done = saveDigest();
+    editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } });
     engine.configures[0].resolve(enabled());
     await done;
     expect(getState().modal).toBe("digest");
@@ -933,7 +1137,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("une saisie défaite avant la réponse n'en est pas une : la fenêtre se ferme", async () => {
     await open(enabled());
     openDigestSetup();
-    const done = saveDigest("");
+    const done = saveDigest();
     editDigestDraft({ model: "autre" });
     editDigestDraft({ model: "modele" });
     editDigestDraft({ step: 2 });
@@ -945,7 +1149,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("rouverte pendant « Activer » : acceptée, la fenêtre devient les réglages rangés, sur une ouverture neuve", async () => {
     await open();
     await fill();
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     closeModal();
     openDigestSetup();
     const reopened = setup().opening;
@@ -954,15 +1158,15 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await done;
     expect(getState().modal).toBe("digest");
     expect(setup()).toMatchObject({ kind: "settings", draft: { baseUrl: URL_A, rooms: ["a"] } });
-    // Une ouverture neuve : la fenêtre est remontée, la clé tapée dans la précédente n'y est plus.
+    // Une ouverture neuve : la fenêtre est remontée, rien de la précédente n'y reste.
     expect(setup().opening).toBeGreaterThan(reopened);
   });
 
   it("rouverte pendant « Enregistrer » : la fenêtre repart de ce qui vient d'être rangé, pas de l'état d'avant", async () => {
-    await open(enabled({ config: { ...CONFIG, scope: { kind: "all", includeDirect: true } } }));
+    await open(enabled({ config: { ...CONFIG, scope: { kind: "all", rooms: ["a"], dismissed: [] } } }));
     openDigestSetup();
     editDigestDraft({ scope: "selected", rooms: ["a"] });
-    const done = saveDigest("");
+    const done = saveDigest();
     closeDigestSetup();
     openDigestSetup();
     expect(setup().draft.scope).toBe("all");
@@ -987,7 +1191,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("un événement reçu pendant « Enregistrer » est plus récent que sa réponse : elle ne l'écrase pas", async () => {
     await open(enabled());
     openDigestSetup();
-    const done = saveDigest("");
+    const done = saveDigest();
     engine.events?.digest(enabled({ entries: [entry("ecrite-apres")] }));
     engine.configures[0].resolve(enabled());
     await done;
@@ -1009,7 +1213,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("« Activer » accepté : l'activation est annoncée aux lecteurs d'écran", async () => {
     await open();
     await fill();
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     engine.configures[0].resolve(enabled());
     await done;
     expect(getState().spoken).toBe("Synthèse activée.");
@@ -1072,49 +1276,29 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     setDigestQuestion(null);
   });
 
-  it("la fenêtre partie de l'écran, une clé tapée dans l'assistant : c'est dit, et « tapée » comme « à retaper » repartent de zéro", async () => {
+  it("l'assistant pas encore activé, parti de l'écran : rien n'est dit perdu, et rouvert il retrouve la saisie", async () => {
     await open();
     await fill();
-    digestKeyEdited(true);
-    setState({ toast: null });
-    openModal("switcher");
-    digestWindowGone();
-    expect(getState().toast).toBe("L’assistant de la Synthèse s’est fermé\u00a0: la clé tapée n’a pas été gardée, vos autres réponses le sont.");
-    expect(setup()).toMatchObject({ keyTyped: false, keyWiped: false, draft: { baseUrl: URL_A } });
-    // Ce que le message promet : rouvert, l'assistant retrouve la saisie.
-    openDigestSetup();
-    expect(setup().draft).toMatchObject({ baseUrl: URL_A, model: "modele", step: 5 });
-  });
-
-  it("la fenêtre partie de l'écran sans clé tapée, ou pendant « Activer » : rien à dire", async () => {
-    await open();
-    await fill();
+    editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } });
     setState({ toast: null });
     openModal("switcher");
     digestWindowGone();
     expect(getState().toast).toBeNull();
-
     openDigestSetup();
-    digestKeyEdited(true);
-    void saveDigest(KEY);
+    expect(setup().draft).toMatchObject({ baseUrl: URL_A, model: "modele", step: 5, answers: { role: "Juriste" } });
+  });
+
+  it("l'assistant parti de l'écran pendant « Activer », sans rien saisi depuis le clic : rien à dire", async () => {
+    await open();
+    await fill();
+    void saveDigest();
+    setState({ toast: null });
     openModal("switcher");
     digestWindowGone();
     expect(getState().toast).toBeNull();
-    expect(setup()).toMatchObject({ keyTyped: false, keyWiped: false });
   });
 
-  it("la fenêtre partie de l'écran, « à retaper » en cours : il repart de zéro aussi", async () => {
-    await open(enabled());
-    openDigestSetup();
-    digestKeyEdited(true);
-    editDigestDraft({ baseUrl: URL_B });
-    expect(setup().keyWiped).toBe(true);
-    openModal("switcher");
-    digestWindowGone();
-    expect(setup()).toMatchObject({ keyTyped: false, keyWiped: false });
-  });
-
-  it("les réglages partis de l'écran avec un changement ou une clé : c'est dit ; sans rien de changé, non", async () => {
+  it("les réglages partis de l'écran avec un changement : c'est dit ; sans rien de changé, non", async () => {
     await open(enabled());
     openDigestSetup();
     setState({ toast: null });
@@ -1122,7 +1306,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     digestWindowGone();
     expect(getState().toast).toBeNull();
 
-    for (const change of [() => editDigestDraft({ model: "autre" }), () => digestKeyEdited(true)]) {
+    for (const change of [() => editDigestDraft({ model: "autre" }), () => editDigestDraft({ scope: "all" })]) {
       openDigestSetup();
       change();
       setState({ toast: null });
@@ -1153,27 +1337,27 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
 
   it("ce qui a fermé la fenêtre venait de dire autre chose : les deux messages se lisent", async () => {
-    await open();
-    await fill();
-    digestKeyEdited(true);
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "autre" });
     setState({ toast: "releve.txt n’a pas pu être envoyé" });
     setState({ modal: "uncleaned-files", modalRoom: null });
     digestWindowGone();
     expect(getState().toast).toBe(
-      "releve.txt n’a pas pu être envoyé L’assistant de la Synthèse s’est fermé\u00a0: la clé tapée n’a pas été gardée, vos autres réponses le sont.",
+      "releve.txt n’a pas pu être envoyé Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.",
     );
   });
 
   it("« Fermer » tranché sans que la fenêtre ait été à l'écran ne fait pas taire la fermeture suivante", async () => {
-    await open();
-    await fill();
+    await open(enabled());
+    openDigestSetup();
     closeDigestSetup();
     openDigestSetup();
-    digestKeyEdited(true);
+    editDigestDraft({ model: "autre" });
     setState({ toast: null });
     openModal("switcher");
     digestWindowGone();
-    expect(getState().toast).toMatch(/^L’assistant de la Synthèse s’est fermé/);
+    expect(getState().toast).toMatch(/^Les réglages de la Synthèse se sont fermés/);
   });
 
   // ---- ce que la fenêtre dit perdre suit la règle de sa question de fermeture
@@ -1186,8 +1370,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   async function wizardKeptOpen() {
     await open();
     await fill();
-    digestKeyEdited(true);
-    const done = saveDigest(KEY);
+    const done = saveDigest();
     editDigestDraft({ schedule: { kind: "every", hours: 2 } });
     engine.configures[0].resolve(enabled());
     await done;
@@ -1206,38 +1389,31 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().draft.brief).not.toBe(buildBrief(NO_ANSWERS));
   });
 
-  it("l'assistant resté ouvert après « Activer », le changement défait et la clé vidée, puis remplacé : rien à dire ; une clé retapée seule : dit", async () => {
+  it("l'assistant resté ouvert après « Activer », le changement défait, puis remplacé : rien à dire", async () => {
     await wizardKeptOpen();
     editDigestDraft({ ...draftOf(CONFIG), step: 5 });
-    digestKeyEdited(false);
     setState({ toast: null });
     openModal("about");
     digestWindowGone();
     expect(getState().toast).toBeNull();
-
-    openDigestSetup();
-    digestKeyEdited(true);
-    openModal("about");
-    digestWindowGone();
-    expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.");
   });
 
   it("fermée pendant « Enregistrer » après une saisie faite depuis le clic : dit ; sans saisie depuis, non", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-1" });
-    void saveDigest("");
+    void saveDigest();
     setState({ toast: null });
     closeModal();
     digestWindowGone();
     expect(getState().toast).toBeNull();
 
     engine.events?.session({ kind: "loggedOut", error: null });
-    for (const since of [() => editDigestDraft({ model: "modele-2" }), () => digestKeyEdited(true)]) {
+    for (const since of [() => editDigestDraft({ model: "modele-2" }), () => editDigestDraft({ scope: "all" })]) {
       await open(enabled());
       openDigestSetup();
       editDigestDraft({ model: "modele-1" });
-      void saveDigest("");
+      void saveDigest();
       since();
       setState({ toast: null });
       openModal("about");
@@ -1254,7 +1430,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     ] as const) {
       await open(enabled());
       openDigestSetup();
-      const done = saveDigest("");
+      const done = saveDigest();
       editDigestDraft({ model: "modele-2" });
       setState({ toast: null });
       closeModal();
@@ -1271,14 +1447,14 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("la perte dite pendant un enregistrement ne se redit pas à l'enregistrement suivant, ni au compte suivant", async () => {
     await open(enabled());
     openDigestSetup();
-    const first = saveDigest("");
+    const first = saveDigest();
     editDigestDraft({ model: "modele-2" });
     closeModal();
     digestWindowGone();
     engine.configures[0].resolve(enabled());
     await first;
     openDigestSetup();
-    const second = saveDigest("");
+    const second = saveDigest();
     closeModal();
     digestWindowGone();
     engine.configures[1].resolve(enabled());
@@ -1287,14 +1463,14 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
 
     // Dite, puis la session quittée avant l'issue : le compte suivant ne l'entend pas.
     openDigestSetup();
-    void saveDigest("");
+    void saveDigest();
     editDigestDraft({ model: "modele-3" });
     closeModal();
     digestWindowGone();
     engine.events?.session({ kind: "loggedOut", error: null });
     await open(enabled());
     openDigestSetup();
-    const next = saveDigest("");
+    const next = saveDigest();
     closeModal();
     digestWindowGone();
     engine.configures[engine.configures.length - 1].resolve(enabled());
@@ -1307,32 +1483,30 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     openDigestSetup();
     void disableDigest();
     editDigestDraft({ model: "autre" });
-    digestKeyEdited(true);
     setState({ toast: null });
     closeModal();
     digestWindowGone();
     expect(getState().toast).toBeNull();
   });
 
-  it("rouverte pendant « Enregistrer », une clé et un réglage tapés entre-temps : acceptée, la fenêtre rebâtie dit l'issue PUIS ce qui s'y perd", async () => {
+  it("rouverte pendant « Enregistrer », un réglage tapé entre-temps : acceptée, la fenêtre rebâtie dit l'issue PUIS ce qui s'y perd", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-1" });
-    const done = saveDigest("");
+    const done = saveDigest();
     closeModal();
     openDigestSetup();
-    digestKeyEdited(true);
     editDigestDraft({ model: "modele-2" });
     engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
     await done;
     expect(getState().toast).toBe(`Réglages de la Synthèse enregistrés. ${REBUILT}`);
-    expect(setup()).toMatchObject({ keyTyped: false, draft: { model: "modele-1" } });
+    expect(setup()).toMatchObject({ draft: { model: "modele-1" } });
   });
 
   it("rouverte pendant « Enregistrer » sans rien y taper : acceptée, seule l'issue est dite", async () => {
     await open(enabled());
     openDigestSetup();
-    const done = saveDigest("");
+    const done = saveDigest();
     closeModal();
     openDigestSetup();
     engine.configures[0].resolve(enabled());
@@ -1340,56 +1514,47 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toBe("Réglages de la Synthèse enregistrés.");
   });
 
-  it("rouverte pendant « Désactiver et effacer », une clé tapée entre-temps : effacée, la fenêtre rebâtie dit l'issue PUIS ce qui s'y perd", async () => {
+  it("rouverte pendant « Désactiver et effacer », un réglage tapé entre-temps : effacée, seule l'issue est dite, tout étant effacé", async () => {
     await open(enabled());
     openDigestSetup();
     const done = disableDigest();
     closeModal();
     openDigestSetup();
-    digestKeyEdited(true);
+    editDigestDraft({ model: "autre" });
     engine.disables[0].resolve(offered());
     await done;
-    expect(getState().toast).toBe(`Synthèse désactivée\u00a0: réglages, clé et synthèses effacés. ${REBUILT}`);
+    expect(getState().toast).toBe("Synthèse désactivée\u00a0: réglages, clé et synthèses effacés.");
+    expect(setup().kind).toBe("setup");
   });
 
-  it("l'assistant pas encore activé, rebâti sur place avec une clé tapée : la clé est dite perdue, les réponses gardées", async () => {
+  it("l'assistant pas encore activé, rebâti sur place : rien n'est dit perdu, les réponses sont gardées", async () => {
     await open();
     await fill();
-    digestKeyEdited(true);
-    setState({ toast: null });
-    openDigestSetup();
-    expect(getState().toast).toBe(
-      "La fenêtre de la Synthèse a été remise à jour\u00a0: la clé tapée n’a pas été gardée, vos autres réponses le sont.",
-    );
-    expect(setup().draft).toMatchObject({ baseUrl: URL_A, step: 5 });
-    // Ouverte alors qu'elle n'était pas à l'écran : rien n'est rebâti, rien n'est dit.
-    closeModal();
-    digestKeyEdited(true);
+    editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } });
     setState({ toast: null });
     openDigestSetup();
     expect(getState().toast).toBeNull();
+    expect(setup().draft).toMatchObject({ baseUrl: URL_A, step: 5, answers: { role: "Juriste" } });
   });
 
   it("le message ne se répète pas : deux fermetures de suite, un autre message affiché avant", async () => {
-    await open();
-    await fill();
+    await open(enabled());
     setState({ toast: "releve.txt n’a pas pu être envoyé" });
     for (let i = 0; i < 2; i++) {
       openDigestSetup();
-      digestKeyEdited(true);
+      editDigestDraft({ model: "autre" });
       openModal("about");
       digestWindowGone();
     }
     await vi.advanceTimersByTimeAsync(200);
     expect(getState().toast).toBe(
-      "releve.txt n’a pas pu être envoyé L’assistant de la Synthèse s’est fermé\u00a0: la clé tapée n’a pas été gardée, vos autres réponses le sont.",
+      "releve.txt n’a pas pu être envoyé Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.",
     );
   });
 
   it("la déconnexion, la question posée par la fenêtre : tout est vidé, et le compte suivant n'hérite pas de la question", async () => {
     await open();
     await fill();
-    digestKeyEdited(true);
     setDigestQuestion(() => true);
     engine.events?.session({ kind: "loggedOut", error: null });
     expect(getState()).toMatchObject({ modal: null, digestSetup: null });
@@ -1403,17 +1568,13 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(digestAsksBeforeLeaving()).toBe(false);
     engine.events?.menu("about");
     expect(getState().modal).toBe("about");
-    expect(setup()).toMatchObject({ keyTyped: false, draft: { baseUrl: "" } });
+    expect(setup()).toMatchObject({ draft: { baseUrl: "" } });
   });
 
   // ------------------------------------------------ canaux quittés, état illisible, moteur
 
-  it("un canal quitté sort des canaux cochés à l'ouverture, réglages comme assistant ; sans liste de canaux, rien n'est retiré", async () => {
+  it("un canal quitté sort des canaux cochés à l'ouverture, réglages comme assistant", async () => {
     await open(enabled({ config: { ...CONFIG, scope: { kind: "selected", rooms: ["a", "parti"] } } }));
-    openDigestSetup();
-    expect(setup().draft.rooms).toEqual(["a", "parti"]);
-    closeModal();
-    setState({ channels: [{ id: "a", invited: false }] as never });
     openDigestSetup();
     expect(setup().draft.rooms).toEqual(["a"]);
 
@@ -1532,75 +1693,12 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ schedule: { kind: "daily", at: "" } });
-    const done = tryDigest("");
+    const done = tryDigest();
     engine.previews[0].reject("l’heure de la synthèse est illisible.");
     await done;
     expect(setup().trial.kind).toBe("error");
     editDigestDraft({ schedule: { kind: "daily", at: "09:00" } });
     expect(setup().trial).toEqual({ kind: "idle" });
-  });
-
-  // ------------------------------------------------ une clé tapée, effacée par un changement d'adresse
-
-  it("une clé tapée, puis l'adresse devenue une autre : la clé est à retaper, même l'adresse revenue à celle de la clé rangée", async () => {
-    await open(enabled());
-    openDigestSetup();
-    digestKeyEdited(true);
-    editDigestDraft({ baseUrl: `${URL_A}x` });
-    expect(setup()).toMatchObject({ keyTyped: false, keyWiped: true });
-    editDigestDraft({ baseUrl: URL_A });
-    expect(setup().keyWiped).toBe(true);
-    // Le champ vide ne vaut plus « garder la clé rangée » : rien ne part, par aucun des trois envois.
-    void saveDigest("");
-    void checkDigestService("");
-    void tryDigest("");
-    await settle();
-    expect([engine.configures.length, engine.models.length, engine.previews.length]).toEqual([0, 0, 0]);
-    expect(setup()).toMatchObject({ error: KEY_NEEDED, modelsError: KEY_NEEDED, trial: { kind: "error", text: KEY_NEEDED } });
-    // Le champ touché sans qu'une clé y reste ne lève rien.
-    digestKeyEdited(false);
-    expect(setup().keyWiped).toBe(true);
-    // Retapée, elle part.
-    digestKeyEdited(true);
-    expect(setup().keyWiped).toBe(false);
-    void saveDigest(KEY);
-    expect(engine.configures[0].args).toMatchObject([{ service: { baseUrl: URL_A } }, KEY]);
-  });
-
-  it("une clé tapée, puis l'adresse retouchée sous une forme que le moteur range à l'identique : la clé n'est pas à retaper", async () => {
-    for (const same of [`${URL_A}/`, "HTTPS://Modeles.Exemple.FR/v1", "https://modeles.exemple.fr:443/v1", ` ${URL_A} `]) {
-      await open(enabled());
-      openDigestSetup();
-      digestKeyEdited(true);
-      editDigestDraft({ baseUrl: same });
-      expect(setup(), same).toMatchObject({ keyTyped: true, keyWiped: false });
-    }
-  });
-
-  it("sans clé tapée, changer l'adresse puis y revenir ne demande rien de plus : la clé rangée sert", async () => {
-    await open(enabled());
-    openDigestSetup();
-    editDigestDraft({ baseUrl: URL_B });
-    editDigestDraft({ baseUrl: URL_A });
-    expect(setup().keyWiped).toBe(false);
-    // Une clé tapée puis vidée à la main n'en est plus une.
-    digestKeyEdited(true);
-    digestKeyEdited(false);
-    editDigestDraft({ baseUrl: URL_B });
-    editDigestDraft({ baseUrl: URL_A });
-    expect(setup().keyWiped).toBe(false);
-    void saveDigest("");
-    expect(engine.configures[0].args[1]).toBeNull();
-  });
-
-  it("une ouverture neuve ne garde pas « à retaper »", async () => {
-    await open(enabled());
-    openDigestSetup();
-    digestKeyEdited(true);
-    editDigestDraft({ baseUrl: URL_B });
-    closeDigestSetup();
-    openDigestSetup();
-    expect(setup()).toMatchObject({ keyTyped: false, keyWiped: false });
   });
 
   // ------------------------------------------------ ce que la fenêtre dit perdre, elle l'a reçu
@@ -1614,11 +1712,10 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     setState({ toast: SAVED });
     openDigestSetup();
     editDigestDraft({ model: "modele-1" });
-    const done = saveDigest("");
+    const done = saveDigest();
     closeModal();
     digestWindowGone();
     openDigestSetup();
-    digestKeyEdited(true);
     editDigestDraft({ model: "modele-2" });
     engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
     await done;
@@ -1629,7 +1726,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   it("la perte d'un compte, dite pendant son enregistrement, n'est pas redite au compte suivant même si son enregistrement à lui part avant", async () => {
     await open(enabled());
     openDigestSetup();
-    void saveDigest("");
+    void saveDigest();
     editDigestDraft({ model: "modele-A" });
     closeModal();
     digestWindowGone();
@@ -1638,7 +1735,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     setState({ toast: null });
     await open(enabled());
     openDigestSetup();
-    const next = saveDigest("");
+    const next = saveDigest();
     engine.configures[engine.configures.length - 1].resolve(enabled());
     await next;
     expect(getState().toast).toBe(SAVED);
@@ -1648,7 +1745,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-1" });
-    const done = saveDigest("");
+    const done = saveDigest();
     editDigestDraft({ model: "modele-2" });
     engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
     await done;
@@ -1664,7 +1761,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-A" });
-    void saveDigest("");
+    void saveDigest();
     engine.events?.session({ kind: "loggedOut", error: null });
     await open(enabled());
     openDigestSetup();
@@ -1675,26 +1772,26 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toBeNull();
   });
 
-  it("un enregistrement du compte A en vol, compte B : son assistant remplacé, une clé tapée, dit la clé perdue, pas « depuis le clic »", async () => {
+  it("un enregistrement du compte A en vol, compte B : son assistant remplacé, une réponse changée : rien n'est dit, pas « depuis le clic »", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-A" });
-    void saveDigest("");
+    void saveDigest();
     engine.events?.session({ kind: "loggedOut", error: null });
     await open();
     await fill();
-    digestKeyEdited(true);
+    editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } });
     setState({ toast: null });
     openModal("about");
     digestWindowGone();
-    expect(getState().toast).toBe("L’assistant de la Synthèse s’est fermé\u00a0: la clé tapée n’a pas été gardée, vos autres réponses le sont.");
+    expect(getState().toast).toBeNull();
   });
 
   it("enregistré fenêtre ouverte, puis le réglage remis à sa valeur d'ouverture pendant l'attente : remplacée, ce changement est dit perdu", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-1" });
-    const done = saveDigest("");
+    const done = saveDigest();
     editDigestDraft({ model: "modele" });
     engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
     await done;
@@ -1705,16 +1802,14 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.");
   });
 
-  it("l'assistant rouvert pendant « Activer » sans rien y changer, puis remplacé : rien n'est dit ; une réponse changée seule, ou la clé retapée seule : dit", async () => {
+  it("l'assistant rouvert pendant « Activer » sans rien y changer, puis remplacé : rien n'est dit ; une réponse changée seule : dit", async () => {
     for (const [change, said] of [
       [() => {}, null],
       [() => editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } }), "L’assistant de la Synthèse s’est fermé\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte."],
-      [() => digestKeyEdited(true), "L’assistant de la Synthèse s’est fermé\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte."],
     ] as const) {
       await open();
       await fill();
-      digestKeyEdited(true);
-      void saveDigest(KEY);
+      void saveDigest();
       closeModal();
       digestWindowGone();
       openDigestSetup();

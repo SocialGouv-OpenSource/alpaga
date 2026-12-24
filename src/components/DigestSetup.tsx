@@ -1,19 +1,11 @@
 // Synthèse (#1023) : l’assistant qui l’active, en six étapes, et la fenêtre qui la règle une fois
-// activée. La saisie vit dans le magasin (`digestSetup`), sauf la clé du service : elle reste
-// dans son champ, part au moteur avec la demande, et disparaît avec la fenêtre. Tout texte venu
-// du moteur ou du service (refus, modèles, synthèse d’essai) est montré en texte brut.
+// activée. La saisie vit dans le magasin (`digestSetup`). La clé du service ne passe jamais par
+// la page : elle se saisit dans la fenêtre de confirmation, que le moteur ouvre à l’enregistrement
+// d’une nouvelle adresse et à « Saisir la clé… ». Tout texte venu du moteur ou du service (refus,
+// modèles, synthèse d’essai) est montré en texte brut.
 
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type InputHTMLAttributes,
-  type ReactNode,
-} from "react";
-import { clip } from "../lib/digest";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { clip, exclusionText, NO_CONFIRMED_KEY } from "../lib/digest";
 import { BRIEF_MAX, buildBrief, GROUPINGS, IGNORED, LENGTHS, MATTERS, type BriefChoice } from "../lib/digest-brief";
 import {
   briefBlocker,
@@ -22,34 +14,38 @@ import {
   DEFAULT_DAILY,
   draftChanged,
   keyBlocker,
-  keyRequired,
   megabytes,
+  offeredChannels,
+  sameAddress,
   scheduleBlocker,
   scopeBlocker,
-  serviceUrl,
   SETUP_STEPS,
   stepBlocker,
+  unadmittedSummary,
   type DigestSetup,
   type DigestTrial,
 } from "../lib/digest-setup";
 import { plural } from "../lib/format";
 import {
+  channelTitle,
   checkDigestService,
   closeDigestSetup,
   closeModal,
-  digestKeyEdited,
+  DIGEST_KEY_WINDOW,
+  digestRoomChoice,
   disableDigest,
   editDigestDraft,
   digestWindowGone,
   installEngine,
   rebuildDigestBrief,
+  requestDigestKey,
   retryDigest,
   saveDigest,
   setDigestQuestion,
   tryDigest,
   useStore,
 } from "../lib/store";
-import type { DigestAnswers, DigestSchedule } from "../lib/types";
+import type { Channel, DigestAnswers, DigestSchedule } from "../lib/types";
 import { DialogHead, Overlay } from "./Dialogs";
 import { DigestCard } from "./Main";
 import { ChannelIcon, channelName } from "./ui";
@@ -135,8 +131,8 @@ function useGuardedClose(loss: string | null, escape?: () => boolean) {
       digestWindowGone();
     };
   }, [request]);
-  // Plus rien à perdre (la clé effacée, l’enregistrement parti) : la question tombe, et ne
-  // revient pas d’elle-même quand il y a de nouveau quelque chose à perdre.
+  // Plus rien à perdre (l’enregistrement parti) : la question tombe, et ne revient pas d’elle-même
+  // quand il y a de nouveau quelque chose à perdre.
   if (asking && loss === null) setAsking(false);
   return { asking, loss, request, stay: () => setAsking(false) };
 }
@@ -193,68 +189,91 @@ function Question({
   );
 }
 
-/**
- * La clé du service, dans son champ seulement. Elle ne vaut que pour l’adresse sous laquelle
- * elle a été tapée : dès que l’adresse change, elle est effacée, pour l’assistant comme pour
- * les réglages, avant tout envoi. Le magasin apprend qu’elle a changé, jamais ce qu’elle vaut.
- */
-function useServiceKey(baseUrl: string): [string, (secret: string) => void] {
-  // Comme le moteur la range : une barre finale ou une majuscule de plus ne font pas une autre adresse.
-  const address = serviceUrl(baseUrl);
-  const [held, setHeld] = useState({ secret: "", address });
-  // Pendant le rendu : aucun rendu, donc aucun bouton, ne voit la clé d’une autre adresse.
-  if (held.address !== address) setHeld({ secret: "", address });
-  const secret = held.address === address ? held.secret : "";
-  const setSecret = (next: string) => {
-    setHeld({ secret: next, address });
-    digestKeyEdited(next.trim() !== "");
-  };
-  return [secret, setSecret];
-}
-
-/**
- * Le champ de la clé. Non contrôlé : React recopierait la valeur d’un champ contrôlé dans
- * l’attribut `value`, donc dans le HTML de la page. Seule la propriété du champ la porte.
- */
-function SecretInput({
-  secret,
-  setSecret,
-  ...props
-}: { secret: string; setSecret: (secret: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "defaultValue">) {
-  const field = useRef<HTMLInputElement>(null);
-  // Le champ retrouvé (retour à l’étape du service) reprend la clé ; la clé effacée vide le champ.
-  useLayoutEffect(() => {
-    if (field.current && field.current.value !== secret) field.current.value = secret;
-  }, [secret]);
-  return (
-    <input
-      {...props}
-      ref={field}
-      type="password"
-      autoComplete="off"
-      spellCheck={false}
-      onChange={(e) => setSecret(e.target.value)}
-    />
-  );
-}
-
 interface FieldsProps {
   setup: DigestSetup;
 }
 
-interface SecretProps extends FieldsProps {
-  /** La clé du service : dans son champ seulement, jamais dans le magasin. */
-  secret: string;
-  setSecret: (secret: string) => void;
+/**
+ * Un refus du moteur ; celui qui tient à la clé (aucune n’est confirmée pour l’adresse) propose
+ * de la saisir, dans la fenêtre de confirmation.
+ */
+function EngineProblem({ id, lead, text }: { id?: string; lead: string; text: string | null }) {
+  return (
+    <>
+      <Problem id={id} text={text === null ? null : said(lead, text)} />
+      {text === NO_CONFIRMED_KEY && <KeyButton label="Saisir la clé…" />}
+    </>
+  );
 }
 
-/** Le service : son adresse, sa clé, « Vérifier », et le modèle. */
-function ServiceFields({ setup, secret, setSecret }: SecretProps) {
+/** « Saisir la clé… » ou « Changer la clé… » : le moteur ouvre la fenêtre de confirmation. */
+function KeyButton({ label, describedBy }: { label: string; describedBy?: string }) {
+  const requesting = useStore((s) => !!s.digestSetup?.requesting);
+  return (
+    <button
+      type="button"
+      className="btn btn-secondary"
+      style={LONG_LABEL}
+      aria-describedby={describedBy}
+      aria-disabled={requesting || undefined}
+      aria-busy={requesting || undefined}
+      onClick={() => void requestDigestKey()}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * Où en est la clé du service. Elle ne se saisit jamais ici : à la première activation et à
+ * chaque nouvelle adresse, le moteur ouvre une fenêtre à part, qui montre l’adresse à confirmer
+ * et reçoit la clé. Dans les réglages, la clé de l’adresse rangée se change par la même fenêtre.
+ */
+function KeyStatus({ setup }: FieldsProps) {
+  const digest = useStore((s) => s.digest);
+  const id = useId();
+  const { draft } = setup;
+  let text: string;
+  let action: string | null = null;
+  if (!digest.enabled) {
+    text =
+      "La clé du service ne se saisit pas ici\u00a0: après «\u00a0Activer\u00a0», une fenêtre à part s’ouvre pour confirmer l’adresse et recevoir la clé. Alpaga la range chiffrée sur cet appareil, pour cette adresse seulement.";
+  } else if (!sameAddress(digest, draft.baseUrl)) {
+    text =
+      "Une autre adresse\u00a0: à l’enregistrement, une fenêtre à part s’ouvrira pour la confirmer et recevoir sa clé. La clé rangée ne part jamais vers une autre adresse.";
+  } else if (digest.pendingAddress !== null) {
+    text = DIGEST_KEY_WINDOW;
+    action = "Rouvrir la fenêtre de confirmation";
+  } else if (digest.hasKey) {
+    text = "Une clé est confirmée pour cette adresse. Elle ne s’affiche pas.";
+    action = "Changer la clé…";
+  } else {
+    text = "Aucune clé n’est confirmée pour cette adresse\u00a0: la Synthèse ne peut rien écrire.";
+    action = "Saisir la clé…";
+  }
+  return (
+    <div>
+      <p className="label" style={{ margin: 0 }}>
+        Clé du service
+      </p>
+      <p className="field-hint" id={`${id}-key`} role="status" style={{ marginTop: 2 }}>
+        {text}
+      </p>
+      {action !== null && <KeyButton label={action} describedBy={`${id}-key`} />}
+      <Problem text={setup.requestError === null ? null : said("La fenêtre de confirmation ne s’est pas ouverte", setup.requestError)} />
+    </div>
+  );
+}
+
+/** Le service : son adresse, où en est sa clé, « Vérifier » une fois la clé confirmée, et le modèle. */
+function ServiceFields({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const id = useId();
   const { draft, models } = setup;
-  const needed = setup.keyWiped || keyRequired(digest, draft.baseUrl);
   const listed = models && draft.model && !models.includes(draft.model) ? [draft.model, ...models] : models;
+  // L’assistant n’a pas encore de clé : la liste des modèles viendra dans les réglages.
+  const checkable = digest.enabled;
+  const unchecked = keyBlocker(digest, draft.baseUrl);
   return (
     <>
       <div>
@@ -271,51 +290,36 @@ function ServiceFields({ setup, secret, setSecret }: SecretProps) {
           spellCheck={false}
           placeholder="https://modeles.exemple.fr"
           value={draft.baseUrl}
-          aria-describedby={`${id}-url-hint ${id}-check`}
+          aria-describedby={`${id}-url-hint${checkable ? ` ${id}-check` : ""}`}
           onChange={(e) => editDigestDraft({ baseUrl: e.target.value })}
         />
         <p className="field-hint" id={`${id}-url-hint`}>
           L’adresse en https du service qui donne accès au modèle. Les messages des canaux choisis y sont envoyés.
         </p>
       </div>
-      <div>
-        <label className="label" htmlFor={`${id}-key`}>
-          Clé du service
-        </label>
-        <SecretInput
-          id={`${id}-key`}
-          className="field"
-          required={needed}
-          secret={secret}
-          setSecret={setSecret}
-          aria-describedby={`${id}-key-hint ${id}-check`}
-        />
-        <p className="field-hint" id={`${id}-key-hint`}>
-          {setup.keyWiped
-            ? "La clé que vous aviez tapée a été effacée, l’adresse ayant changé\u00a0: retapez-la."
-            : needed
-              ? "Alpaga la range chiffrée sur cet appareil, pour cette adresse seulement. Elle ne s’affiche plus ensuite."
-            : "Laissez vide pour garder la clé rangée. Une autre adresse en demandera une nouvelle."}
-        </p>
-      </div>
-      <div>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          aria-disabled={setup.checking || undefined}
-          aria-busy={setup.checking || undefined}
-          onClick={() => void checkDigestService(secret)}
-        >
-          {setup.checking ? "Vérification…" : "Vérifier"}
-        </button>
-        <Problem
-          id={`${id}-check`}
-          text={setup.modelsError === null ? null : said("La vérification du service a échoué", setup.modelsError)}
-        />
-        {setup.modelsError !== null && (
-          <p className="field-hint">Vous pouvez saisir le nom du modèle à la main.</p>
-        )}
-      </div>
+      <KeyStatus setup={setup} />
+      {checkable && (
+        <div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={unchecked !== null}
+            aria-describedby={unchecked === null ? undefined : `${id}-check-why`}
+            aria-disabled={setup.checking || undefined}
+            aria-busy={setup.checking || undefined}
+            onClick={() => void checkDigestService()}
+          >
+            {setup.checking ? "Vérification…" : "Vérifier"}
+          </button>
+          {unchecked !== null && (
+            <p className="field-hint" id={`${id}-check-why`}>
+              {"«\u00a0Vérifier\u00a0» attend la clé confirmée de cette adresse."}
+            </p>
+          )}
+          <EngineProblem id={`${id}-check`} lead="La vérification du service a échoué" text={setup.modelsError} />
+          {setup.modelsError !== null && <p className="field-hint">Vous pouvez saisir le nom du modèle à la main.</p>}
+        </div>
+      )}
       <div>
         <label className="label" htmlFor={`${id}-model`}>
           Modèle
@@ -352,7 +356,9 @@ function ServiceFields({ setup, secret, setSecret }: SecretProps) {
         <p className="field-hint" id={`${id}-model-hint`}>
           {models
             ? `${plural(models.length, "modèle proposé", "modèles proposés")} par le service.`
-            : "«\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose."}
+            : checkable
+              ? "«\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose."
+              : "Le nom du modèle, tel que le service le connaît. Une fois la clé confirmée, «\u00a0Vérifier\u00a0», dans les réglages, liste les modèles du service."}
         </p>
       </div>
     </>
@@ -379,7 +385,8 @@ function EngineBlock() {
   const [held, setHeld] = useState<number | null>(null);
   const downloading = !!download;
   useLayoutEffect(() => {
-    if (downloading && box.current) setHeld(box.current.offsetHeight);
+    // La hauteur exacte, pas `offsetHeight` arrondi : un bloc de 163,5 px réservé à 163 remonterait d’un pixel.
+    if (downloading && box.current) setHeld(box.current.getBoundingClientRect().height);
   }, [downloading]);
   return (
     <div ref={box} style={held === null ? undefined : { minHeight: held }}>
@@ -414,8 +421,15 @@ function EngineBlock() {
           >
             {download ? "Téléchargement en cours…" : `Télécharger le moteur de synthèse (${megabytes(state.size)})`}
           </button>
-          {/* La barre et son pourcentage ont leur place dès avant le téléchargement, cachés : rien ne s’ajoute en cours de route. */}
-          <div style={{ marginTop: 8, visibility: download ? undefined : "hidden" }}>
+          {/* La barre et son pourcentage ont leur place dès avant le téléchargement, cachés : rien ne s’ajoute pendant
+              le téléchargement. Après un échec, la ligne laisse sa place au message d’erreur, qui sinon pousserait « Suivant ». */}
+          <div
+            style={{
+              marginTop: 8,
+              visibility: download ? undefined : "hidden",
+              display: !download && engine.error !== null ? "none" : undefined,
+            }}
+          >
             <progress
               className="index-progress"
               max={100}
@@ -439,16 +453,94 @@ function EngineBlock() {
   );
 }
 
-/** Les canaux que la synthèse a le droit de lire : ceux cochés, ou tous. */
+/** Le nom d’un canal pour la liste, d’après la barre latérale ; inconnu d’elle, son identifiant. */
+const roomLabel = (channels: Channel[], roomId: string): string => {
+  const c = channels.find((x) => x.id === roomId);
+  return c ? channelTitle(c) : roomId;
+};
+
+/**
+ * « Tous », réglages rangés : les canaux rejoints depuis, que la synthèse ne lit qu’une fois
+ * ajoutés. Le moteur range le choix tout de suite, sans attendre « Enregistrer ».
+ */
+function PendingRooms({ rooms }: { rooms: string[] }) {
+  const channels = useStore((s) => s.channels);
+  if (rooms.length === 0) return null;
+  return (
+    <fieldset className="choice-group" style={{ gap: 4 }}>
+      <legend className="label">Canaux rejoints depuis, à confirmer</legend>
+      <p className="field-hint" style={{ margin: 0 }}>
+        La synthèse ne les lit pas tant que vous ne les ajoutez pas. Ajouter ou écarter un canal est enregistré tout de suite.
+      </p>
+      {rooms.map((roomId) => {
+        const name = roomLabel(channels, roomId);
+        return (
+          <div key={roomId} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <bdi style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</bdi>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label={`Ajouter ${name}`}
+              onClick={() => void digestRoomChoice(roomId, true)}
+            >
+              Ajouter
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              aria-label={`Écarter ${name}`}
+              onClick={() => void digestRoomChoice(roomId, false)}
+            >
+              Écarter
+            </button>
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** Les canaux des réglages que la synthèse ne lit pas, à cet instant, et pourquoi (d’après le moteur). */
+function ExcludedRooms() {
+  const excluded = useStore((s) => s.digest.excludedRooms);
+  const channels = useStore((s) => s.channels);
+  if (excluded.length === 0) return null;
+  return (
+    <div>
+      <p className="label" style={{ margin: 0 }}>
+        Canaux des réglages que la synthèse ne lit pas
+      </p>
+      <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+        {excluded.map((room) => (
+          <li key={room.roomId} style={{ overflowWrap: "anywhere" }}>
+            <bdi>{roomLabel(channels, room.roomId)}</bdi>
+            {`\u00a0: ${exclusionText(room.reason)}`}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Les canaux que la synthèse a le droit de lire : ceux cochés, ou tous. La liste ne propose que
+ * ceux que le moteur dit lisibles (`joinedRooms`) : jamais un message direct, un salon ouvert aux
+ * externes, ni un salon à la règle d’accès inconnue.
+ */
 function ChannelsFields({ setup }: FieldsProps) {
   const teams = useStore((s) => s.teams);
   const channels = useStore((s) => s.channels);
-  const groups = useMemo(() => channelGroups(teams, channels), [teams, channels]);
+  const digest = useStore((s) => s.digest);
+  const offered = useMemo(() => offeredChannels(channels, digest), [channels, digest]);
+  const groups = useMemo(() => channelGroups(teams, offered), [teams, offered]);
+  const unadmitted = unadmittedSummary(digest);
   const name = useId();
   const { draft } = setup;
   const picked = new Set(draft.rooms);
   const listed = groups.flatMap((group) => group.channels);
   const count = listed.filter((c) => picked.has(c.id)).length;
+  // « Tous » rangé : le moteur en tient les listes ; au passage, il retiendra les canaux lisibles à l’instant.
+  const kept = digest.enabled && digest.config?.scope.kind === "all" ? digest.config.scope : null;
   const toggle = (roomId: string, on: boolean) =>
     editDigestDraft({ rooms: on ? [...draft.rooms, roomId] : draft.rooms.filter((id) => id !== roomId) });
   return (
@@ -495,6 +587,11 @@ function ChannelsFields({ setup }: FieldsProps) {
               gap: 12,
             }}
           >
+            {groups.length === 0 && (
+              <p className="field-hint" style={{ margin: "0 8px" }}>
+                Aucun canal ne peut être lu pour l’instant.
+              </p>
+            )}
             {groups.map((group) => (
               <fieldset key={group.id} className="choice-group" style={{ gap: 2 }}>
                 <legend className="menu-label">{group.label}</legend>
@@ -517,23 +614,24 @@ function ChannelsFields({ setup }: FieldsProps) {
       <label className={`choice${draft.scope === "all" ? " on" : ""}`}>
         <input type="radio" name={name} checked={draft.scope === "all"} onChange={() => editDigestDraft({ scope: "all" })} />
         <span>
-          <span className="choice-title">Tous mes canaux, y compris ceux que je rejoindrai</span>
-          <span className="choice-desc">Les messages de tout canal rejoint plus tard partiront aussi vers le service.</span>
+          <span className="choice-title">Tous les canaux que la synthèse peut lire</span>
+          <span className="choice-desc">
+            {kept
+              ? `${plural(kept.rooms.length, "canal lu", "canaux lus")}. Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.`
+              : `${plural(offered.length, "canal aujourd’hui", "canaux aujourd’hui")}. Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.`}
+          </span>
         </span>
       </label>
-      {draft.scope === "all" && (
-        <label className="choice plain">
-          <input
-            type="checkbox"
-            checked={draft.includeDirect}
-            onChange={(e) => editDigestDraft({ includeDirect: e.target.checked })}
-          />
-          <span>
-            <span className="choice-title">et mes conversations privées</span>
-            <span className="choice-desc">Messages directs et groupes, présents et à venir.</span>
-          </span>
-        </label>
+      {draft.scope === "all" && kept && <PendingRooms rooms={digest.pendingRooms} />}
+      {digest.enabled && <ExcludedRooms />}
+      {unadmitted !== null && (
+        <p className="field-hint" style={{ margin: 0 }}>
+          {unadmitted}
+        </p>
       )}
+      <p className="field-hint" style={{ margin: 0 }}>
+        Un canal que vous quittez sort des réglages. Si vous le rejoignez de nouveau, il attend d’être coché, ou ajouté.
+      </p>
     </fieldset>
   );
 }
@@ -675,7 +773,7 @@ function Trial({ trial }: { trial: DigestTrial }) {
         {trial.kind === "empty" && "Rien à signaler sur les dernières 24 heures."}
         {trial.kind === "entry" && "Synthèse d’essai, non enregistrée\u00a0:"}
       </div>
-      <Problem text={trial.kind === "error" ? said("L’essai a échoué", trial.text) : null} />
+      <EngineProblem lead="L’essai a échoué" text={trial.kind === "error" ? trial.text : null} />
       {trial.kind === "entry" && (
         <div style={{ border: "1px solid var(--line)", borderRadius: 10, overflow: "hidden" }}>
           <DigestCard entry={trial.entry} fresh={false} day={new Date().toDateString()} still />
@@ -689,7 +787,7 @@ function Trial({ trial }: { trial: DigestTrial }) {
  * La consigne, son compteur, et « Essayer ». `rebuild` : dans l’assistant, elle se reconstruit
  * des réponses ; modifiée à la main, elle n’est remplacée qu’après une question.
  */
-function BriefFields({ setup, secret, rebuild }: Omit<SecretProps, "setSecret"> & { rebuild: boolean }) {
+function BriefFields({ setup, rebuild }: FieldsProps & { rebuild: boolean }) {
   const installed = useStore((s) => !!s.digestEngine.state?.installed);
   const digest = useStore((s) => s.digest);
   const [replacing, setReplacing] = useState(false);
@@ -698,11 +796,10 @@ function BriefFields({ setup, secret, rebuild }: Omit<SecretProps, "setSecret"> 
   const length = chars(draft.brief);
   const over = length > BRIEF_MAX;
   const running = trial.kind === "running";
-  // Le champ de la clé n’est pas à l’écran dans l’assistant : la raison dit où il est.
-  const missing = keyBlocker(secret, digest, draft.baseUrl, rebuild ? ", à l’étape 2" : "", setup.keyWiped);
+  // Le moteur n’emploie que la clé confirmée pour l’adresse des réglages : sans elle, pas d’essai.
   const why = !installed
     ? "«\u00a0Essayer\u00a0» attend le moteur de synthèse, qui n’est pas encore téléchargé."
-    : missing;
+    : keyBlocker(digest, draft.baseUrl);
   useFocusBack(replacing);
   // Échap referme cette question, pas la fenêtre. Sur `window` : avant la garde de la fenêtre.
   useEffect(() => {
@@ -773,7 +870,7 @@ function BriefFields({ setup, secret, rebuild }: Omit<SecretProps, "setSecret"> 
           aria-describedby={why === null ? undefined : `${id}-try-why`}
           aria-disabled={running || undefined}
           aria-busy={running || undefined}
-          onClick={() => void tryDigest(secret)}
+          onClick={() => void tryDigest()}
         >
           Essayer
         </button>
@@ -900,28 +997,16 @@ function DigestWizard({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const engine = useStore((s) => s.digestEngine);
   const { draft } = setup;
-  const [secret, setSecret] = useServiceKey(draft.baseUrl);
   const id = useId();
   const step = Math.min(Math.max(draft.step, 0), SETUP_STEPS.length - 1);
   const last = step === SETUP_STEPS.length - 1;
-  const blocker = stepBlocker(step, draft, secret, digest, engine, setup.keyWiped);
-  const channels = useStore((s) => s.channels);
-  // « Activer » accepté, l’assistant resté ouvert sur une saisie faite pendant l’attente : la
-  // Synthèse est activée, la fenêtre rouvrira sur ses réglages, et cette saisie n’y sera pas.
-  const unsaved = digest.enabled && digest.config ? secret !== "" || draftChanged(draft, digest.config, channels) : null;
-  // Pendant « Activer », ce qui est parti au clic est parti, et son issue sera dite : pas de
-  // question. Ce qui est saisi depuis se perd à la fermeture, et un message le dit alors.
-  const close = useGuardedClose(
-    setup.saving
-      ? null
-      : unsaved !== null
-        ? unsaved
-          ? UNSAVED
-          : null
-        : secret === ""
-          ? null
-          : "La clé saisie sera oubliée à la fermeture. Vos autres réponses sont gardées jusqu’à ce que vous quittiez Alpaga ou vous déconnectiez.",
-  );
+  const blocker = stepBlocker(step, draft, engine);
+  // Avant l’activation, les réponses sont gardées dans la session : fermer ne perd rien. « Activer »
+  // accepté, l’assistant resté ouvert sur une saisie faite pendant l’attente : la Synthèse est
+  // activée, la fenêtre rouvrira sur ses réglages, et cette saisie n’y sera pas. Pendant
+  // « Activer », ce qui est parti au clic est parti, et son issue sera dite : pas de question.
+  const unsaved = !setup.saving && digest.enabled && !!digest.config && draftChanged(draft, digest.config, digest);
+  const close = useGuardedClose(unsaved ? UNSAVED : null);
   const heading = useRef<HTMLHeadingElement>(null);
   // Le focus va au titre de l’étape, dès l’ouverture : le lecteur d’écran lit où l’on est, et ce
   // qui sort de l’appareil avant la case qui l’accepte. Cet effet passe après celui de la fenêtre.
@@ -942,13 +1027,13 @@ function DigestWizard({ setup }: FieldsProps) {
           {step === 0 && <ConsentFields setup={setup} />}
           {step === 1 && (
             <>
-              <ServiceFields setup={setup} secret={secret} setSecret={setSecret} />
+              <ServiceFields setup={setup} />
               <EngineBlock />
             </>
           )}
           {step === 2 && <ChannelsFields setup={setup} />}
           {step === 3 && <QuestionsFields setup={setup} />}
-          {step === 4 && <BriefFields setup={setup} secret={secret} rebuild />}
+          {step === 4 && <BriefFields setup={setup} rebuild />}
           {step === 5 && <ScheduleFields setup={setup} />}
           {last && <Problem text={setup.error === null ? null : said("Le moteur a refusé d’activer la Synthèse", setup.error)} />}
           <Notice text={setup.notice} />
@@ -991,7 +1076,7 @@ function DigestWizard({ setup }: FieldsProps) {
               aria-describedby={blocker === null ? undefined : `${id}-why`}
               aria-disabled={setup.saving || undefined}
               aria-busy={setup.saving || undefined}
-              onClick={() => void saveDigest(secret)}
+              onClick={() => void saveDigest()}
             >
               Activer
             </button>
@@ -1023,12 +1108,10 @@ const ERASED =
 function DigestSettings({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const engine = useStore((s) => s.digestEngine);
-  const channels = useStore((s) => s.channels);
   const { draft } = setup;
-  const [secret, setSecret] = useServiceKey(draft.baseUrl);
   const [erasing, setErasing] = useState(false);
   const id = useId();
-  const changed = secret !== "" || (!!digest.config && draftChanged(draft, digest.config, channels));
+  const changed = !!digest.config && draftChanged(draft, digest.config, digest);
   const escape = useRef<() => boolean>(() => false);
   // Échap renonce à effacer, sans fermer les réglages ; l’effacement parti, il n’y a plus à renoncer.
   escape.current = () => {
@@ -1046,8 +1129,7 @@ function DigestSettings({ setup }: FieldsProps) {
   // Le bloc du moteur, montré tant qu’il manque, reste une fois le moteur là : sa ligne d’état reçoit le focus.
   const engineShown = useRef(false);
   if ((engine.state && !engine.state.installed) || engine.error !== null) engineShown.current = true;
-  const blocker =
-    stepBlocker(1, draft, secret, digest, engine, setup.keyWiped) ?? scopeBlocker(draft) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
+  const blocker = stepBlocker(1, draft, engine) ?? scopeBlocker(draft) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
   const question = erasing || close.asking;
   return (
     <Overlay label={WINDOW_LABEL} top={48} onClose={close.request}>
@@ -1059,12 +1141,12 @@ function DigestSettings({ setup }: FieldsProps) {
         />
         <div className="dialog-body">
           <h3 style={SECTION_TITLE}>Service</h3>
-          <ServiceFields setup={setup} secret={secret} setSecret={setSecret} />
+          <ServiceFields setup={setup} />
           {engineShown.current && <EngineBlock />}
           <h3 style={SECTION_TITLE}>Canaux</h3>
           <ChannelsFields setup={setup} />
           <h3 style={SECTION_TITLE}>Consigne</h3>
-          <BriefFields setup={setup} secret={secret} rebuild={false} />
+          <BriefFields setup={setup} rebuild={false} />
           <h3 style={SECTION_TITLE}>Rythme</h3>
           <ScheduleFields setup={setup} />
           <Problem text={setup.error === null ? null : said("Le moteur a refusé", setup.error)} />
@@ -1113,7 +1195,7 @@ function DigestSettings({ setup }: FieldsProps) {
               aria-describedby={blocker === null ? undefined : `${id}-why`}
               aria-disabled={setup.saving || undefined}
               aria-busy={setup.saving || undefined}
-              onClick={() => void saveDigest(secret)}
+              onClick={() => void saveDigest()}
             >
               Enregistrer
             </button>
@@ -1172,7 +1254,7 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
 
 /**
  * « Synthèse… » : l’assistant tant que la fonction n’est pas activée, ses réglages ensuite.
- * Chaque ouverture monte une fenêtre neuve : la clé tapée dans une autre ne s’y retrouve jamais.
+ * Chaque ouverture monte une fenêtre neuve : rien de l’état d’une autre ouverture n’y reste.
  */
 export function DigestSetupDialog() {
   const setup = useStore((s) => s.digestSetup);

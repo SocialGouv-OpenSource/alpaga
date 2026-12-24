@@ -637,8 +637,18 @@ export interface DigestService {
   effort: string | null;
 }
 
-/** Canaux que la synthèse a le droit de lire : ceux choisis, ou tous, ceux à venir compris. */
-export type DigestScope = { kind: "selected"; rooms: string[] } | { kind: "all"; includeDirect: boolean };
+/**
+ * Canaux que la synthèse a le droit de lire : ceux choisis, ou « Tous ». En « Tous », `rooms` sont
+ * les canaux admis au moment du choix, rangés par le moteur ; un canal rejoint ensuite attend
+ * d’être ajouté, ou écarté (`dismissed`).
+ */
+export type DigestScope = { kind: "selected"; rooms: string[] } | { kind: "all"; rooms: string[]; dismissed: string[] };
+
+/**
+ * Les canaux envoyés au moteur : au passage à « Tous », `{ kind: "all" }` seul, et le moteur retient
+ * les canaux admis à l’instant ; ensuite, les réglages reçus, tels quels.
+ */
+export type DigestScopeSent = DigestScope | { kind: "all" };
 
 /** Quand le moteur écrit une synthèse : à la demande, toutes les `hours` heures, ou chaque jour à l’heure `at`. */
 export type DigestSchedule = { kind: "manual" } | { kind: "every"; hours: number } | { kind: "daily"; at: string };
@@ -664,6 +674,9 @@ export interface DigestConfig {
   /** Une bannière à chaque synthèse. */
   banner: boolean;
 }
+
+/** Les réglages tels que la page les envoie au moteur (`digestConfigure`, `digestPreview`). */
+export type DigestConfigSent = Omit<DigestConfig, "scope"> & { scope: DigestScopeSent };
 
 /** Message d’où vient un point d’une synthèse : de quoi l’afficher et l’ouvrir. */
 export interface DigestSource {
@@ -698,7 +711,7 @@ export interface DigestEntry {
   /** Combien de canaux et de messages ont été lus. */
   rooms: number;
   messages: number;
-  /** Des messages ont été laissés de côté, faute de place. */
+  /** Des messages sont restés hors de la synthèse : faute de place, ou la lecture d’un canal arrêtée avant son repère. */
   truncated: boolean;
 }
 
@@ -709,12 +722,42 @@ export interface DigestRun {
   found: boolean;
 }
 
-/** La Synthèse (#1018), telle que le moteur la connaît. */
+/**
+ * Pourquoi la synthèse ne lit pas un salon : le compte ne l’a pas rejoint, c’est un espace, un
+ * message direct, un salon ouvert aux externes, ou sa règle d’accès n’est pas connue.
+ */
+export type DigestExclusion = "notJoined" | "space" | "direct" | "external" | "unknownRule";
+
+/** Un salon rejoint, et ce qui empêche la synthèse de le lire : `null` si elle le peut. */
+export interface DigestJoinedRoom {
+  roomId: string;
+  exclusion: DigestExclusion | null;
+}
+
+/** Un canal des réglages que la synthèse ne lit pas, et pourquoi. */
+export interface DigestExcludedRoom {
+  roomId: string;
+  reason: DigestExclusion;
+}
+
+/** La Synthèse (#1018), telle que le moteur la connaît. La clé du service n’y est jamais. */
 export interface DigestState {
   available: boolean;
   enabled: boolean;
+  /** Une clé sert l’adresse des réglages, et cette adresse est confirmée. */
   hasKey: boolean;
+  /**
+   * L’adresse qui attend la fenêtre de confirmation, où l’agent confirme l’adresse et saisit la
+   * clé : à confirmer, ou déjà confirmée et en attente d’une nouvelle clé.
+   */
+  pendingAddress: string | null;
   config: DigestConfig | null;
+  /** Les salons rejoints, hors espaces, et si la synthèse peut les lire : la page ne refait pas ce jugement. */
+  joinedRooms: DigestJoinedRoom[];
+  /** « Tous » : les canaux admis rejoints depuis, ni ajoutés ni écartés. */
+  pendingRooms: string[];
+  /** Les canaux des réglages que la synthèse ne lit pas, à cette lecture. */
+  excludedRooms: DigestExcludedRoom[];
   /** De la plus ancienne à la plus récente. */
   entries: DigestEntry[];
   running: boolean;
@@ -871,16 +914,22 @@ export interface Backend {
   digestRunNow(): Promise<DigestState>;
   /**
    * Enregistre les réglages et active la Synthèse (#1023) ; rend l’état. Le moteur valide tout
-   * et refuse par une phrase. `key` : la clé du service, `null` pour garder celle qui est rangée ;
-   * elle est exigée à la première activation et dès que l’adresse change.
+   * et refuse par une phrase. La clé n’y passe pas : une adresse qui n’est pas la confirmée
+   * attend la fenêtre de confirmation, que le moteur ouvre (`pendingAddress`).
    */
-  digestConfigure(config: DigestConfig, key: string | null): Promise<DigestState>;
+  digestConfigure(config: DigestConfigSent): Promise<DigestState>;
+  /** Ouvre la fenêtre de confirmation, pour saisir la clé de l’adresse des réglages ; rend l’état. */
+  digestRequestKey(): Promise<DigestState>;
   /** Désactive la Synthèse et efface réglages, clé et synthèses ; rend l’état. */
   digestDisable(): Promise<DigestState>;
-  /** Les modèles que propose le service à cette adresse. */
-  digestModels(baseUrl: string, key: string | null): Promise<string[]>;
-  /** Une synthèse d’essai des dernières 24 heures, non enregistrée ; `null` : rien à signaler. */
-  digestPreview(config: DigestConfig, key: string | null): Promise<DigestEntry | null>;
+  /** « Tous » : un canal rejoint depuis est ajouté à ceux que la synthèse lit ; rend l’état. */
+  digestRoomInclude(roomId: string): Promise<DigestState>;
+  /** « Tous » : un canal rejoint depuis est écarté, ou un canal lu est retiré ; rend l’état. */
+  digestRoomDismiss(roomId: string): Promise<DigestState>;
+  /** Les modèles que propose le service à cette adresse, avec la clé confirmée pour elle. */
+  digestModels(baseUrl: string): Promise<string[]>;
+  /** Une synthèse d’essai des dernières 24 heures, non enregistrée, avec la clé confirmée ; `null` : rien à signaler. */
+  digestPreview(config: DigestConfigSent): Promise<DigestEntry | null>;
   /** Le moteur de synthèse : pris en charge ici, déjà téléchargé ? */
   iterionState(): Promise<Engine>;
   /** Télécharge le moteur de synthèse (événement `iterionProgress`) ; rend son état. */
