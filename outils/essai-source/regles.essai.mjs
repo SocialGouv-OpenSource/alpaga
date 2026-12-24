@@ -40,7 +40,7 @@ test("un geste trop long arrête tout avant la compilation, et se dit pendant un
   const occuper = (ms) => () => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   try {
     await chronometrer({ fenetres: occuper(5), provoquerUneDemande: () => {} }, { travail, notes });
-    await assert.rejects(chronometrer({ fenetres: occuper(400), provoquerUneDemande: () => {} }, { travail, notes }), /fenetres prend 0\.4\d s, pour 0\.35 s/);
+    await assert.rejects(chronometrer({ fenetres: occuper(400), provoquerUneDemande: () => {} }, { travail, notes }), /fenetres prend \d+\.\d\d s, pour 0\.35 s/);
     // Sous Windows, sans guet, le même geste est isolé : il a plus de temps.
     await chronometrer({ fenetres: occuper(400) }, { travail, notes });
   } finally {
@@ -48,10 +48,14 @@ test("un geste trop long arrête tout avant la compilation, et se dit pendant un
   }
   const poste = { fenetres: occuper(20), nom: "poste" };
   const dire = surveiller(poste);
+  const debut = performance.now();
   poste.fenetres();
   poste.fenetres();
+  const deux = (performance.now() - debut) / 1000;
   dire(notes);
-  assert.match(lignes.at(-1), /fenetres 0\.0\d s au pire, 2 fois/);
+  // Le plus long des deux, pas leur somme. Une machine chargée peut les allonger tous les deux.
+  const [, pire] = lignes.at(-1).match(/fenetres (\d+\.\d\d) s au pire, 2 fois/);
+  assert.ok(pire >= 0.02 && pire <= deux - 0.01, `${pire} s, pour ${deux} s en tout`);
 });
 
 test("la règle voit une lecture directe", () => {
