@@ -88,12 +88,13 @@ const TIDES: Integration = {
 // ------------------------------------------------------------------- le banc
 
 /// Un trousseau en mémoire : les essais n'écrivent pas dans le vrai. Il compte
-/// ses lectures, et peut se taire.
+/// ses lectures, peut se taire, et peut refuser d'écrire.
 #[derive(Default)]
 struct Memory {
     content: Mutex<Option<String>>,
     read: AtomicUsize,
     mute: AtomicBool,
+    refuse: Mutex<Option<Unwritten>>,
 }
 
 impl Vault for Memory {
@@ -101,7 +102,16 @@ impl Vault for Memory {
         self.read.fetch_add(1, Ordering::SeqCst);
         if self.mute.load(Ordering::SeqCst) { Err(()) } else { Ok(self.content.lock().unwrap().clone()) }
     }
-    fn write(&self, _: &str, content: &str) -> Result<(), ()> {
+    fn write(&self, _: &str, content: &str) -> Result<(), Unwritten> {
+        if self.mute.load(Ordering::SeqCst) {
+            return Err(Unwritten::Intact);
+        }
+        if let Some(before) = *self.refuse.lock().unwrap() {
+            if before == Unwritten::Gone {
+                *self.content.lock().unwrap() = None;
+            }
+            return Err(before);
+        }
         *self.content.lock().unwrap() = Some(content.to_owned());
         Ok(())
     }
@@ -168,6 +178,11 @@ impl Bench {
     /// Ce compte ouvre sa session, ou il n'y en a plus.
     fn signed_in(&self, account: Option<&str>) {
         *self.account.lock().unwrap() = account.map(str::to_owned);
+    }
+
+    /// Le trousseau porte cette clé.
+    fn holds(&self, key: &str) -> bool {
+        self.vault.content.lock().unwrap().as_ref().is_some_and(|content| content.contains(key))
     }
 
     fn vault_is_empty(&self) -> bool {
@@ -671,7 +686,9 @@ fn le_trousseau_du_mac_s_efface_sans_lire() {
     let own = include_str!("../source.rs");
     let vault = own.split("impl Vault for Keychain {").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
     let write = vault.split("fn write(").nth(1).unwrap();
-    assert!(write.find("self.erase(key)?;").unwrap() < write.find("set_password(").unwrap());
+    assert!(
+        write.find("self.erase(key).map_err(|()| Unwritten::Intact)?;").unwrap() < write.find("set_password(").unwrap()
+    );
     let mac = vault.split("#[cfg(target_os = \"macos\")]\n    fn erase(").nth(1).unwrap();
     let mac = mac.split("#[cfg(not(target_os = \"macos\"))]").next().unwrap();
     // L'entrée d'abord : elle est refusée aux essais, avant tout appel au système.
@@ -817,6 +834,86 @@ fn une_trace_abimee_fait_effacer() {
     }
 }
 
+/// Le disque ne répond pas, le temps d'un antivirus ou d'une sauvegarde : rien ne sert, rien
+/// ne s'efface, et la personne n'est pas renvoyée à sa session. Puis tout revient.
+#[tokio::test]
+async fn une_erreur_de_disque_n_efface_rien() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("disque", &server.uri());
+    let page = bench.refresh().await;
+    let (data, aside) = (bench.reader.data.clone(), bench.dir.join("a-cote"));
+    // La trace, un dossier : elle ne se lit pas. Puis, hors de Windows, le dossier entier, un
+    // fichier : on ne sait même plus si la marque est là.
+    for whole in [false, true] {
+        if whole && cfg!(windows) {
+            continue;
+        }
+        let place = if whole { data.clone() } else { bench.reader.trace() };
+        std::fs::rename(&place, &aside).unwrap();
+        if whole {
+            std::fs::write(&place, b"").unwrap()
+        } else {
+            std::fs::create_dir(&place).unwrap()
+        }
+
+        assert_eq!((bench.reader.owner(), bench.reader.clean(false)), (Owner::Unreadable, None));
+        assert!(bench.opened()["marees"].is_null());
+        let said = bench.refresh().await;
+        assert!(said["erreur"].as_str().unwrap().starts_with("Alpaga n’a pas pu lire son dossier"), "{said}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Unreadable);
+        assert!(bench.typed("autre-cle").unwrap_err().starts_with("Alpaga n’a pas pu lire son dossier"));
+        assert!(bench.holds(KEY));
+
+        if whole {
+            std::fs::remove_file(&place).unwrap()
+        } else {
+            std::fs::remove_dir(&place).unwrap()
+        }
+        std::fs::rename(&aside, &place).unwrap();
+        assert_eq!((bench.reader.owner(), bench.opened()), (Owner::Us, page.clone()));
+    }
+    assert_eq!(asked(&server).await.len(), 1);
+}
+
+/// Le trousseau refuse d'écrire : l'état dit ce qui est vraiment là, et la personne apprend
+/// si sa clé d'avant est partie.
+#[test]
+fn un_trousseau_qui_refuse_n_annonce_aucune_cle() {
+    let bench = Bench::bare("refus");
+    bench.configure("https://marees.exemple.fr", "/releve");
+    let refuse = |before| *bench.vault.refuse.lock().unwrap() = before;
+    let state = |on| bench.reader.secret(on).map(|secret| secret.etat);
+    for before in [Unwritten::Intact, Unwritten::Gone] {
+        refuse(Some(before));
+        assert!(bench.typed(KEY).unwrap_err().ends_with("elle n’a pas été gardée. Déverrouillez-le, puis réessayez."));
+        assert_eq!((bench.files().len(), state(true), state(false)), (0, Some(SecretState::Absent), None));
+    }
+    refuse(None);
+    bench.keep(KEY);
+    std::fs::write(bench.reader.file(), b"{}").unwrap();
+    // Celle d'avant est restée.
+    refuse(Some(Unwritten::Intact));
+    assert!(bench.typed("autre-cle").unwrap_err().ends_with("Celle d’avant est toujours là."));
+    assert!(bench.holds(KEY) && bench.files().len() == 2);
+    assert_eq!(state(true), Some(SecretState::Kept));
+    // Sur Mac, elle a laissé la place : ses données partent avec elle.
+    refuse(Some(Unwritten::Gone));
+    assert!(bench.typed("autre-cle").unwrap_err().contains("celle d’avant est déjà effacée"));
+    assert_eq!((bench.files().len(), state(true), state(false)), (0, Some(SecretState::Absent), None));
+}
+
+/// Tout est parti, sauf le fichier qui le signale : le message ne parle pas des données.
+#[test]
+fn seule_la_marque_reste_et_le_dit() {
+    let bench = Bench::new("marque", "https://marees.exemple.fr");
+    let inside = bench.reader.doomed().join("dedans");
+    std::fs::create_dir_all(&inside).unwrap();
+    let said = bench.typed("").unwrap_err();
+    assert!(said.starts_with("La clé et les données lues sont effacées, mais pas le fichier"), "{said}");
+    assert!(bench.vault_is_empty() && bench.files() == ["trace-marees.effacer"]);
+    std::fs::remove_dir_all(bench.reader.doomed()).unwrap();
+}
+
 /// L'app quittée, ou le trousseau muet, juste après la déconnexion : la clé ne sert déjà
 /// plus, même au même compte, et l'effacement reprend au lancement suivant.
 #[tokio::test]
@@ -838,7 +935,7 @@ async fn un_effacement_interrompu_reprend() {
     assert_eq!(bench.files(), ["trace-marees.effacer"]);
     // Il ne laisse pas non plus enregistrer une clé par-dessus.
     bench.signed_in(Some(US));
-    assert!(bench.typed("autre-cle").unwrap_err().starts_with("La clé d’avant n’a pas pu être effacée"));
+    assert!(bench.typed("autre-cle").unwrap_err().starts_with("Ce qui était gardé avant n’a pas pu"));
     assert!(bench.vault.content.lock().unwrap().as_ref().unwrap().contains(KEY));
     // Puis il répond.
     bench.vault.mute.store(false, Ordering::SeqCst);
@@ -893,13 +990,30 @@ fn eteinte_la_cle_qui_reste_s_efface() {
 }
 
 /// La marque s'écrit dans l'événement même, avant la tâche de fond : l'app peut être
-/// quittée juste après. Lu dans le source : ce chemin demande l'app.
+/// quittée juste après. Une session qui s'ouvre ne marque rien.
 #[test]
 fn la_marque_n_attend_pas_la_tache_de_fond() {
-    let own = include_str!("../source.rs");
-    let body = own.split("fn clean_all(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
-    let marked = body.find("reader.doom()").unwrap();
-    assert!(marked < body.find(".collect();").unwrap() && marked < body.find("spawn_blocking(").unwrap());
+    let bench = Bench::new("fond", "https://marees.exemple.fr");
+    drop(clearing(vec![bench.reader.clone()], Turn::Opened));
+    assert_eq!(bench.files(), ["trace-marees.json"]);
+    let rest = clearing(vec![bench.reader.clone()], Turn::Left);
+    assert!(bench.files() == ["trace-marees.effacer"] && bench.holds(KEY));
+    rest();
+    assert!(bench.vault_is_empty() && bench.files().is_empty());
+}
+
+/// Le dossier de l'app vidé à la main : plus de trace, mais la clé est encore au trousseau.
+/// Se déconnecter l'efface quand même, et reprend si le trousseau se tait.
+#[test]
+fn sans_trace_la_deconnexion_efface_quand_meme() {
+    let bench = Bench::new("videe", "https://marees.exemple.fr");
+    std::fs::remove_dir_all(&bench.reader.data).unwrap();
+    bench.vault.mute.store(true, Ordering::SeqCst);
+    clearing(vec![bench.reader.clone()], Turn::Left)();
+    assert!(bench.holds(KEY) && bench.files() == ["trace-marees.effacer"]);
+    bench.vault.mute.store(false, Ordering::SeqCst);
+    clearing(vec![bench.reader.clone()], Turn::Opened)();
+    assert!(bench.vault_is_empty() && bench.files().is_empty());
 }
 
 // ------------------------------------------------------- la session du chat
@@ -909,6 +1023,93 @@ fn la_marque_n_attend_pas_la_tache_de_fond() {
 fn erasures(states: &[SessionState]) -> usize {
     let mut session = Session::default();
     states.iter().filter(|state| session.turn(&serde_json::to_string(state).unwrap()) == Some(Turn::Left)).count()
+}
+
+/// Un état du chat où cette session est ouverte.
+fn ready(account: &str) -> SessionState {
+    SessionState::Ready {
+        user_id: account.into(),
+        display_name: "Fictif".into(),
+        avatar: None,
+        verified: true,
+        keys_missing: false,
+        other_server: false,
+    }
+}
+
+fn logged_out(error: Option<&str>) -> SessionState {
+    SessionState::LoggedOut { error: error.map(str::to_owned), kept: false, notice: None }
+}
+
+/// Le compte est celui d'une session ouverte, et d'aucun autre état du chat.
+#[test]
+fn le_compte_se_lit_dans_une_session_ouverte() {
+    let user_id = || US.to_owned();
+    let locked = SessionState::NeedsRecovery { user_id: user_id(), error: Some("Clé refusée.".into()) };
+    for state in [SessionState::Syncing { user_id: user_id() }, locked, ready(US)] {
+        assert_eq!(opened_by(state).as_deref(), Some(US));
+    }
+    let entering = SessionState::LoggingIn { homeserver: "exemple.fr".into(), url: None };
+    for state in [SessionState::Loading, SessionState::Rescue, entering, logged_out(None), logged_out(Some("Perdue."))]
+    {
+        assert_eq!(opened_by(state), None);
+    }
+}
+
+/// Du lancement à la déconnexion, tel que l'app le suit : le chat ouvert, ses événements, et
+/// ce qui s'efface à chaque pas.
+#[test]
+fn chaque_etat_du_chat_agit_sur_ce_qui_est_garde() {
+    type Hear = Box<dyn Fn(&str) + Send + Sync>;
+    // Ce poste lancé dans cet état du chat ; rend de quoi lui en envoyer d'autres.
+    let launch = |bench: &Bench, state: SessionState| {
+        let (reader, account) = (bench.reader.clone(), bench.account.clone());
+        *account.lock().unwrap() = opened_by(state.clone());
+        let mut heard: Option<Hear> = None;
+        follow(|hear| heard = Some(hear), || Some(state), move |turn| clearing(vec![reader.clone()], turn)());
+        move |state: SessionState| {
+            *account.lock().unwrap() = opened_by(state.clone());
+            heard.as_ref().unwrap()(&serde_json::to_string(&state).unwrap());
+        }
+    };
+    let gone = |bench: &Bench| bench.vault_is_empty() && bench.files().is_empty();
+    let there = |bench: &Bench| bench.holds(KEY) && bench.files() == ["trace-marees.json"];
+    let bench = || Bench::new("suivi", "https://marees.exemple.fr");
+
+    // Un effacement interrompu reprend dès le lancement, avant toute session.
+    let one = bench();
+    one.reader.doom().unwrap();
+    let _ = launch(&one, SessionState::Loading);
+    assert!(gone(&one));
+    drop(one);
+
+    // Session déjà ouverte au lancement : rien ne bouge, puis la déconnexion efface.
+    let one = bench();
+    let say = launch(&one, ready(US));
+    assert!(there(&one));
+    say(ready(US));
+    assert!(there(&one));
+    say(logged_out(None));
+    assert!(gone(&one));
+    drop(one);
+
+    // Perdue, puis reprise par le même compte : tout reste. Par un autre : tout s'efface.
+    let one = bench();
+    let say = launch(&one, SessionState::Loading);
+    say(ready(US));
+    say(logged_out(Some("Votre session a expiré.")));
+    say(ready(US));
+    assert!(there(&one));
+    say(logged_out(Some("Votre session a expiré.")));
+    assert!(there(&one));
+    say(SessionState::Syncing { user_id: "@autre:exemple.fr".into() });
+    assert!(gone(&one));
+    drop(one);
+
+    // Le lancement qui suit une session perdue.
+    let one = bench();
+    launch(&one, logged_out(None))(logged_out(None));
+    assert!(there(&one));
 }
 
 /// Seule la déconnexion voulue d'une session vue ouverte efface. Le piège : au lancement qui
@@ -921,18 +1122,11 @@ fn seule_une_deconnexion_voulue_efface() {
         kept,
         notice: notice.map(str::to_owned),
     };
-    let left = || out(None, false, None);
-    let lost = || out(Some("Votre session a expiré."), false, None);
+    let left = || logged_out(None);
+    let lost = || logged_out(Some("Votre session a expiré."));
     let syncing = || SessionState::Syncing { user_id: user_id() };
     let locked = || SessionState::NeedsRecovery { user_id: user_id(), error: None };
-    let ready = || SessionState::Ready {
-        user_id: user_id(),
-        display_name: "Fictif".into(),
-        avatar: None,
-        verified: true,
-        keys_missing: false,
-        other_server: false,
-    };
+    let ready = || ready(US);
     let entering = || SessionState::LoggingIn { homeserver: "exemple.fr".into(), url: None };
     // Déconnexion voulue, d'où qu'elle parte.
     for open in [syncing(), locked(), ready()] {
@@ -1017,9 +1211,10 @@ async fn la_deconnexion_efface_sans_configuration() {
     assert_eq!(bench.reader.clean(false), Some(Ok(())));
     assert!(bench.silent().await);
     assert!(bench.vault_is_empty() && bench.files().is_empty());
-    // Rien à effacer n'est pas un échec, et ne touche pas au trousseau.
-    bench.reader.doom().unwrap();
+    // Rien à effacer n'est pas un échec.
     assert_eq!(bench.reader.clean(false), None);
+    bench.reader.doom().unwrap();
+    assert_eq!(bench.reader.clean(false), Some(Ok(())));
     bench.typed("").unwrap();
 }
 

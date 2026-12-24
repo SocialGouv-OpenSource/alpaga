@@ -102,7 +102,7 @@ it("clé d'un autre serveur, trousseau muet : chacun sa phrase", async () => {
   await rendre("autre");
   expect(boite.textContent).toContain("celle d’un autre serveur");
   await rendre("illisible");
-  expect(boite.textContent).toContain("Le trousseau de ce poste n’a pas répondu.");
+  expect(boite.textContent).toContain("Alpaga n’a pas pu lire la clé sur ce poste.");
 });
 
 it("le serveur a changé entre-temps : le nouveau s'affiche, et la clé ne part qu'une fois lui montré", async () => {
