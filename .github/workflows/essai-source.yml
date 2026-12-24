@@ -82,14 +82,14 @@ jobs:
       - name: Le micro redemandé après une coupure, dans une vue WebKit
         id: joue-micro-webkit
         if: ${{ !cancelled() && steps.plan.outputs.micro == 'oui' }}
-        timeout-minutes: 4
+        timeout-minutes: 8
         run: node outils/essai-source/micro-webkit.mjs
 
       # Avant de compiler : si rien ne peut se piloter, tout s'arrête ici, en deux minutes. Ce qui ne
-      # sert qu'à la source donne un avertissement.
+      # sert qu'à la source donne un avertissement. Sans objet si aucun sujet ne demande d'app.
       - name: Ce que la machine permet
         id: machine
-        if: ${{ !cancelled() && steps.apps.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.apps.outcome == 'success' && steps.plan.outputs.voulues != '' }}
         run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
 
       # Resté posé, il couperait les téléchargements de la suite.

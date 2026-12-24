@@ -80,10 +80,11 @@ const rendre = (valeurs) => {
 };
 
 export async function plan(systeme) {
-  const { joues, laisses } = lireLeChoix(systeme);
+  const choix = lireLeChoix(systeme);
+  const { joues } = choix;
   const voulues = APPS.filter((nom) => joues.some((sujet) => SUJETS[systeme][sujet].includes(nom)));
-  dire(`Sujets à jouer : ${joues.join(", ")}. Apps demandées : ${voulues.join(", ")}.`);
-  direLesAbsents(laisses);
+  dire(`Sujets à jouer : ${joues.join(", ")}. Apps demandées : ${voulues.join(", ") || "aucune"}.`);
+  direLesAbsents(choix);
   const { ImageOS, ImageVersion } = process.env;
   let [rust, siennes] = ["stable", {}];
   try {

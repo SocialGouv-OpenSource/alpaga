@@ -18,12 +18,16 @@ func finir(_ mot: String) -> Never {
 final class App: NSObject, WKUIDelegate {
   var ouverte = true
   var questions = 0
+  /// Joué aussitôt après l'accord, dans la même réponse : la capture n'a pas encore démarré.
+  var apresAccord: (() -> Void)?
   func webView(
     _ vue: WKWebView, requestMediaCapturePermissionFor origine: WKSecurityOrigin, initiatedByFrame cadre: WKFrameInfo, type: WKMediaCaptureType,
     decisionHandler repondre: @escaping (WKPermissionDecision) -> Void
   ) {
     questions += 1
-    repondre(ouverte ? .grant : .deny)
+    let accorde = ouverte
+    repondre(accorde ? .grant : .deny)
+    if accorde { apresAccord?() }
   }
 }
 
@@ -117,6 +121,58 @@ for (nom, avant) in [("la coque coupe", ""), ("la page ferme, puis la coque coup
   // Un refus ne doit pas fermer la porte à la personne qui rouvre le micro ensuite.
   cas.app.ouverte = true
   print("OBSERVÉ : \(nom), l'écoute rouverte ensuite : « \(cas.demander()) »")
+}
+
+// La coupure qui tombe pendant la demande : l'app accorde, puis coupe avant que la capture démarre,
+// ou juste après. WebKit peut enregistrer l'accord une fois la coupure passée.
+/// Coupe `delai` après l'accord. `veille` : relit l'état toutes les 100 ms, comme l'app, et recoupe.
+/// Rend les pistes vivantes à la fin, le plus long temps de vie vu par la page, et les coupures refaites.
+func course(_ delai: Double, veille: Bool) -> (vivante: Bool, vie: Int, reprises: Int, rendu: String, redemande: String) {
+  let cas = Cas()
+  var reprises = 0
+  var fin: Date?
+  let couper = {
+    cas.app.ouverte = false
+    cas.vue.setMicrophoneCaptureState(.none)
+    fin = Date(timeIntervalSinceNow: 3)
+  }
+  cas.app.apresAccord = { if delai == 0 { couper() } else { DispatchQueue.main.asyncAfter(deadline: .now() + delai, execute: couper) } }
+  let rendu = cas.jouer("""
+    try {
+      window.flux = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const [piste] = window.flux.getAudioTracks(), debut = performance.now();
+      window.vie = () => Math.round((window.fin ?? performance.now()) - debut);
+      piste.addEventListener("ended", () => { window.fin = performance.now(); });
+      if (piste.readyState === "ended") window.fin = debut;
+      return "accordé";
+    } catch (e) { return e.name; }
+    """)
+  while fin == nil || Date() < fin! {
+    if fin == nil, cas.app.questions == 0 { finir("la course : la page n'a rien demandé (« \(rendu) »)") }
+    attendre(0.1)
+    if veille, fin != nil, cas.vue.microphoneCaptureState != .none {
+      reprises += 1
+      cas.vue.setMicrophoneCaptureState(.none)
+    }
+  }
+  let piste = cas.jouer("return window.flux ? window.flux.getAudioTracks()[0].readyState : 'aucune'")
+  let vie = Int(cas.jouer("return String(window.vie ? window.vie() : 0)")) ?? -1
+  return (piste == "live" || cas.vue.microphoneCaptureState != .none, vie, reprises, rendu, cas.demander())
+}
+for veille in [false, true] {
+  for delai in [0.0, 0.01, 0.03, 0.06, 0.1, 0.2] {
+    let tours = (1...4).map { _ in course(delai, veille: veille) }
+    let vivantes = tours.filter { $0.vivante }.count
+    let lu = "\(vivantes) micro(s) ouvert(s) sur \(tours.count) après 3 s ; vie la plus longue \(tours.map { $0.vie }.max()!) ms ; coupures refaites \(tours.map { $0.reprises }) ; la page a reçu \(tours.map { $0.rendu })"
+    let nom = "coupée \(Int(delai * 1000)) ms après l'accord"
+    if veille {
+      verifier("\(nom), la coque relit et recoupe : le micro est fermé", vivantes == 0, lu)
+      verifier("\(nom), la coque relit et recoupe : la page qui redemande est refusée", tours.allSatisfy { $0.redemande == "NotAllowedError" }, "\(tours.map { $0.redemande })")
+    } else {
+      // Une seule coupure ne suffit peut-être pas : c'est la question, pas une exigence.
+      print("OBSERVÉ : \(nom), une seule fois : \(lu) ; la page redemande : \(tours.map { $0.redemande })")
+    }
+  }
 }
 print("=== Bilan : \(bons) bons, \(echecs) en échec")
 exit(echecs == 0 ? 0 : 1)

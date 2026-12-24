@@ -20,7 +20,7 @@ export const SUJETS = {
   },
 };
 
-/** Ce que demande `sujets.txt`. Un nom inconnu arrête tout : il ne doit pas passer pour un sujet joué. */
+/** Ce que demande `sujets.txt`. Un nom inconnu arrête tout : il ne doit pas passer pour un sujet joué. Un sujet de l'autre système se dit. */
 export function choisir(texte, systeme) {
   const voulus = texte.split("\n").map((ligne) => ligne.replace(/#.*/, "").trim()).filter(Boolean);
   const [siens, connus] = [Object.keys(SUJETS[systeme]), new Set(Object.values(SUJETS).flatMap(Object.keys))];
@@ -28,7 +28,7 @@ export function choisir(texte, systeme) {
   if (inconnus.length) throw new Error(`sujets.txt : « ${inconnus.join(" », « ")} » n'est pas un sujet`);
   const joues = siens.filter((nom) => !voulus.length || voulus.includes(nom));
   if (!joues.length) throw new Error(`sujets.txt : aucun de ces sujets ne se joue ici (${voulus.join(", ")})`);
-  return { joues, laisses: siens.filter((nom) => !joues.includes(nom)) };
+  return { joues, laisses: siens.filter((nom) => !joues.includes(nom)), ailleurs: voulus.filter((nom) => !siens.includes(nom)) };
 }
 
 export const lireLeChoix = (systeme = process.platform) => choisir(readFileSync(join(import.meta.dirname, "sujets.txt"), "utf8"), systeme);
@@ -39,8 +39,9 @@ export function dire(ligne) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${ligne.replace(/^::\w+::/, "")}\n\n`);
 }
 
-/** Lancement partiel : dit au début, et à la fin. */
-export const direLesAbsents = (laisses) => {
+/** Lancement partiel, ou sujet demandé que ce système ne connaît pas : dit au début, et à la fin. */
+export const direLesAbsents = ({ laisses, ailleurs }) => {
+  if (ailleurs.length) dire(`::warning::Demandés, mais ce système ne les connaît pas : ${ailleurs.join(", ")}. Rien ne s'est joué pour eux ici.`);
   if (laisses.length) dire(`::warning::LANCEMENT PARTIEL, ce n'est pas une preuve complète. Pas joués : ${laisses.join(", ")}.`);
 };
 
@@ -63,7 +64,7 @@ if (process.argv[1] === import.meta.filename) {
   const choix = lireLeChoix();
   const lignes = bilan(JSON.parse(process.env.ETAPES), choix);
   lignes.forEach(({ sujet, issue }) => dire(`${sujet} : ${issue}`));
-  direLesAbsents(choix.laisses);
+  direLesAbsents(choix);
   const manques = lignes.filter(({ issue }) => issue.startsWith("PAS JOUÉ"));
   if (manques.length) {
     console.log(`::error::Demandés et pas joués en entier : ${manques.map(({ sujet }) => sujet).join(", ")}`);
