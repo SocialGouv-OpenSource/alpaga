@@ -855,7 +855,8 @@ fn le_trousseau_ne_retient_aucun_fil_du_chat() {
     assert!(refused < body.find("source::keep(").unwrap());
     let own = include_str!("source.rs");
     let body = own.split("fn clean_all(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
-    assert!(body.find("spawn_blocking(move ||").unwrap() < body.find("reader.clean(").unwrap());
+    assert!(own.contains("move |turn| clean_all(&handle, turn)"));
+    assert!(body.contains("spawn_blocking(clearing(readers.collect(), turn));"));
     assert_eq!(own.matches(".clean(").count(), 1);
 }
 

@@ -77,7 +77,7 @@ const ETATS: Record<SecretAttendu["etat"], string> = {
   absent: "Aucune clé n’est enregistrée.",
   garde: "Une clé est enregistrée.",
   autre: "La clé enregistrée est celle d’un autre serveur. Elle ne sera pas envoyée à celui-ci\u00a0: saisissez-la de nouveau.",
-  illisible: "Le trousseau de ce poste n’a pas répondu. Déverrouillez-le, puis rouvrez les réglages.",
+  illisible: "Alpaga n’a pas pu lire la clé sur ce poste. Déverrouillez le trousseau s’il ne l’est pas, puis rouvrez les réglages.",
   reste: "Une clé est encore gardée sur ce poste.",
 };
 
