@@ -680,6 +680,20 @@ async fn notification_sound(alerts: Notifications<'_>) -> Result<tauri::ipc::Res
     alerts.custom_sound().map(tauri::ipc::Response::new).map_err(fail)
 }
 
+/// Linux (#1293) : la page n'a pas pu jouer le son d'une bannière ; le journal
+/// le dit, avec sa raison.
+#[tauri::command]
+fn notification_sound_failed(reason: String) {
+    tracing::warn!("son de la bannière non joué par la page : {}", page_reason(&reason));
+}
+
+/// La raison donnée par la page, pour le journal : sans caractère de contrôle
+/// ni du sens d'écriture, qui couperaient ou maquilleraient la ligne, et coupée
+/// à 200 caractères.
+fn page_reason(reason: &str) -> String {
+    notifications::without_direction_controls(reason).chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
 /// Retient le son choisi pour les bannières (#993). Ses octets arrivent tels
 /// quels dans le corps de la requête ; son nom et son type, en JSON, dans
 /// l'en-tête `alpaga-sound` (la page y échappe tout caractère non ASCII).
@@ -812,6 +826,21 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(desktop)]
 fn window_title(page_title: &str) -> String {
     notifications::without_direction_controls(page_title)
+}
+
+/// La raison d'un son non joué arrive de la page : le journal la garde sur
+/// une ligne, sans contrôle, et bornée (#1293).
+#[cfg(test)]
+mod page_reason_tests {
+    #[test]
+    fn la_raison_venue_de_la_page_tient_sur_une_ligne_bornee() {
+        assert_eq!(
+            super::page_reason("NotAllowedError:\nplay()\r\u{1b}[31m refusé\u{202E}"),
+            "NotAllowedError:play()[31m refusé"
+        );
+        let long = "é".repeat(250);
+        assert_eq!(super::page_reason(&long), "é".repeat(200));
+    }
 }
 
 #[cfg(all(test, desktop))]
@@ -1189,6 +1218,7 @@ pub fn run() {
             notification_prefs,
             set_notification_prefs,
             notification_sound,
+            notification_sound_failed,
             set_notification_sound,
             reset_notification_sound,
             do_not_disturb,

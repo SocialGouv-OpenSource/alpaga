@@ -984,8 +984,9 @@ impl Alerts {
                 #[cfg(target_os = "android")]
                 self.displayed(room_id, id);
                 #[cfg(target_os = "linux")]
-                if let Some(closed) = closed {
-                    self.play_sound_unless_dropped(closed);
+                match closed {
+                    Some(closed) => self.play_sound_unless_dropped(closed),
+                    None => tracing::info!("{}", SoundOutcome::Unwanted.log_line()),
                 }
             }
             Err(e) => {
@@ -1013,17 +1014,14 @@ impl Alerts {
         let cue = self.sound_cue();
         tauri::async_runtime::spawn_blocking(move || {
             std::thread::sleep(sound::DROPPED_WITHIN);
-            if closed.load(Ordering::Relaxed) {
-                tracing::debug!("bannière fermée aussitôt par le bureau : pas de son");
-                return;
-            }
-            if sound::desktop_silences_banners() {
-                tracing::debug!("bannières coupées par le bureau : pas de son");
-                return;
-            }
-            if let Err(e) = app.emit("notification-sound", cue) {
+            let outcome = SoundOutcome::decide(closed.load(Ordering::Relaxed), sound::desktop_silences_banners);
+            if outcome == SoundOutcome::Requested
+                && let Err(e) = app.emit("notification-sound", cue)
+            {
                 tracing::warn!("son de la bannière non demandé à la page : {e}");
+                return;
             }
+            tracing::info!("{}", outcome.log_line());
         });
     }
 
@@ -1392,6 +1390,46 @@ fn thread_root(event: &AnySyncTimelineEvent) -> Option<String> {
     }
 }
 
+/// Linux (#993, #1293) : ce que devient le son d'une bannière montrée. Chaque
+/// issue a sa ligne dans le journal, sans salon, personne ni texte de message :
+/// un son manquant dit où il s'est perdu.
+#[cfg(any(all(target_os = "linux", not(sans_tauri)), test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SoundOutcome {
+    /// « Jouer un son » est décoché.
+    Unwanted,
+    /// Le bureau a fermé la bannière dans les [`sound::DROPPED_WITHIN`] : il l'a supprimée.
+    DroppedByDesktop,
+    /// Un réglage du bureau coupe les bannières.
+    DesktopSilenced,
+    /// La page joue le son.
+    Requested,
+}
+
+#[cfg(any(all(target_os = "linux", not(sans_tauri)), test))]
+impl SoundOutcome {
+    /// L'issue d'une bannière qui demande le son. `desktop_silent` lit le réglage
+    /// du bureau ; il n'est appelé que pour une bannière restée ouverte.
+    fn decide(closed_early: bool, desktop_silent: impl FnOnce() -> bool) -> Self {
+        if closed_early {
+            Self::DroppedByDesktop
+        } else if desktop_silent() {
+            Self::DesktopSilenced
+        } else {
+            Self::Requested
+        }
+    }
+
+    fn log_line(self) -> &'static str {
+        match self {
+            Self::Unwanted => "bannière montrée sans son : « Jouer un son » est décoché",
+            Self::DroppedByDesktop => "son de la bannière retenu : le bureau l'a fermée en moins de 300 ms",
+            Self::DesktopSilenced => "son de la bannière retenu : un réglage du bureau coupe les bannières",
+            Self::Requested => "son de la bannière demandé à la page",
+        }
+    }
+}
+
 /// L'identifiant d'une bannière : unique, suivi du fil de son message s'il en
 /// a un. « Répondre » le relit, même après une relance d'Alpaga : la bannière
 /// reste dans le centre de notifications, pas la mémoire du processus.
@@ -1622,6 +1660,28 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 
 #[cfg(test)]
 mod tests {
+    /// Linux (#1293) : une bannière fermée tôt par le bureau retient le son,
+    /// sans lire le réglage du bureau ; restée ouverte, le réglage décide.
+    #[test]
+    fn le_son_d_une_banniere_suit_le_bureau() {
+        let unread = || panic!("réglage du bureau lu pour une bannière déjà fermée");
+        assert_eq!(SoundOutcome::decide(true, unread), SoundOutcome::DroppedByDesktop);
+        assert_eq!(SoundOutcome::decide(false, || true), SoundOutcome::DesktopSilenced);
+        assert_eq!(SoundOutcome::decide(false, || false), SoundOutcome::Requested);
+    }
+
+    /// Linux (#1293) : chaque issue du son a sa ligne du journal, distincte des
+    /// autres, et le délai qu'elle cite est celui qu'attend le moteur.
+    #[test]
+    fn chaque_issue_du_son_a_sa_ligne_du_journal() {
+        use SoundOutcome::*;
+        assert_eq!(Unwanted.log_line(), "bannière montrée sans son : « Jouer un son » est décoché");
+        assert_eq!(DroppedByDesktop.log_line(), "son de la bannière retenu : le bureau l'a fermée en moins de 300 ms");
+        assert_eq!(DesktopSilenced.log_line(), "son de la bannière retenu : un réglage du bureau coupe les bannières");
+        assert_eq!(Requested.log_line(), "son de la bannière demandé à la page");
+        assert_eq!(sound::DROPPED_WITHIN.as_millis(), 300, "la ligne du journal cite le délai");
+    }
+
     /// « Répondre » sur une bannière (#967) : la réponse part dans le fil du
     /// message signalé, s'il en a un, même quand il est resté chiffré.
     #[test]

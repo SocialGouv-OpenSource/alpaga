@@ -1972,6 +1972,8 @@ export function createDemoBackend(): Backend {
       soundGone = SOUND_GONE;
       return customSound.slice(0);
     },
+    // Pas de journal en démo.
+    notificationSoundFailed: async () => {},
     setNotificationSound: async (bytes, sound) => {
       customSound = bytes.slice(0);
       soundGone = false;

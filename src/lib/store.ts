@@ -3789,9 +3789,14 @@ function onNotificationSound(cue: SoundCue) {
   // Le moteur joue le son d’Alpaga : il a pu oublier un son choisi disparu, que la page
   // garde encore en mémoire.
   if (cue.custom === null) forgetChosenSound();
-  playCue(cue, () => backend.notificationSound()).catch((e) =>
-    console.warn("son de la bannière non joué\u00a0:", errorText(e)),
-  );
+  playCue(cue, () => backend.notificationSound()).catch((e) => {
+    const reason = errorText(e);
+    console.warn("son de la bannière non joué\u00a0:", reason);
+    // Le journal du moteur le garde (#1293) : la console de la page n’y va pas.
+    backend
+      .notificationSoundFailed(reason)
+      .catch((err) => console.warn("son non joué, absent du journal\u00a0:", errorText(err)));
+  });
 }
 
 /** Arrête le son en cours : « Jouer un son » vient d’être décoché (#993). */
