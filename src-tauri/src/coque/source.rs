@@ -35,7 +35,9 @@
 //! - la marque d'une déconnexion s'écrit une fois que le serveur du chat a répondu. Une app
 //!   quittée pendant cette attente n'a rien marqué ;
 //! - si ni la marque ne s'écrit ni le trousseau ne répond, rien n'est effacé, et le même
-//!   compte retrouve sa clé.
+//!   compte retrouve sa clé ;
+//! - depuis l'écran de connexion, « Ouvrir … », dans le menu, ouvre encore l'onglet, sans
+//!   données : le moteur ne distingue pas cet écran de la démo, où il doit s'ouvrir.
 //!
 //! La demande sort par le même chemin que celles du chat : le proxy réglé dans le
 //! système, et ses certificats.
@@ -963,11 +965,16 @@ fn follow(
     let now = Arc::new(now);
     let (heard, react, state) = (session.clone(), act.clone(), now.clone());
     listen(Box::new(move |payload| {
-        let turn = heard.lock().unwrap().turn(payload);
-        // Une déconnexion arrivée en retard, une session de nouveau ouverte : rien à effacer
-        // pour elle. Celle d'un autre compte efface d'elle-même.
-        let late = turn == Some(Turn::Left) && state().and_then(opened_by).is_some();
-        if let Some(turn) = turn.filter(|_| !late) {
+        let mut session = heard.lock().unwrap();
+        let mut turn = session.turn(payload);
+        // Une déconnexion arrivée en retard : une session est déjà rouverte. C'est elle qui
+        // compte : le même compte garde tout, un autre fait effacer.
+        if turn == Some(Turn::Left) && state().and_then(opened_by).is_some() {
+            *session = Session { open: true, opened: true };
+            turn = Some(Turn::Opened);
+        }
+        drop(session);
+        if let Some(turn) = turn {
             react(turn);
         }
     }));

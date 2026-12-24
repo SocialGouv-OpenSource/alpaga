@@ -143,7 +143,7 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
       {ouvert && (
         <>
           <label className="label" htmlFor={id}>
-            {present ? `${secret.libelle}, la nouvelle` : secret.libelle}
+            {present ? `${secret.libelle} (nouvelle)` : secret.libelle}
           </label>
           <input
             id={id}
@@ -169,7 +169,7 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
       )}
       {supprimer && (
         <p className="field-hint" id={`${id}-question`}>
-          La clé et les dernières données lues partiront de ce poste. Il faudra saisir la clé de nouveau pour s’en resservir.
+          La clé et les dernières données lues seront effacées de ce poste. Il faudra saisir la clé de nouveau pour s’en resservir.
         </p>
       )}
       {supprimer && (

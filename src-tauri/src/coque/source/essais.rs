@@ -1260,6 +1260,24 @@ fn chaque_etat_du_chat_agit_sur_ce_qui_est_garde() {
     assert!(there(&one));
     say(ready(US), Some(logged_out(Some("Votre session a expiré."))));
     assert!(there(&one));
+    drop(one);
+
+    // Rouverte par un autre compte, dont l'ouverture est arrivée la première : tout s'efface.
+    let one = bench();
+    let say = launch(&one, ready(US));
+    say(ready("@autre:exemple.fr"), None);
+    assert!(there(&one));
+    say(logged_out(None), Some(ready("@autre:exemple.fr")));
+    assert!(gone(&one));
+    drop(one);
+
+    // Après une déconnexion en retard, la suivante compte encore.
+    let one = bench();
+    let say = launch(&one, ready(US));
+    say(logged_out(None), Some(ready(US)));
+    assert!(there(&one));
+    say(logged_out(None), None);
+    assert!(gone(&one));
 }
 
 /// Seule la déconnexion voulue d'une session vue ouverte efface. Le piège : au lancement qui

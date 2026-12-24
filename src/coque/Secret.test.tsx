@@ -76,7 +76,7 @@ it("remplacée : le champ dit que celle d'avant sert encore, puis l'état dit qu
   garder.mockImplementation(async () => poser("garde"));
   await rendre("garde");
   await cliquer("Remplacer la clé");
-  expect(champ()?.labels?.[0].textContent).toBe("Clé d’accès, la nouvelle");
+  expect(champ()?.labels?.[0].textContent).toBe("Clé d’accès (nouvelle)");
   expect(document.getElementById(champ()?.getAttribute("aria-describedby") ?? "")?.textContent).toContain("Celle d’avant sert tant que");
   await ecrire("autre-cle");
   await act(async () => boite.querySelector("form")?.requestSubmit());
@@ -88,7 +88,7 @@ it("supprimer demande d'abord : la question est lue avec le bouton qui garde, et
   await cliquer("Supprimer la clé et les données lues");
   expect(boutons()).toEqual(["Garder la clé", "Confirmer la suppression"]);
   expect(document.activeElement?.textContent).toBe("Garder la clé");
-  expect(document.getElementById(document.activeElement?.getAttribute("aria-describedby") ?? "")?.textContent).toContain("partiront de ce poste");
+  expect(document.getElementById(document.activeElement?.getAttribute("aria-describedby") ?? "")?.textContent).toContain("seront effacées de ce poste");
   await cliquer("Garder la clé");
   expect(garder).not.toHaveBeenCalled();
   expect(boutons()).toEqual(["Remplacer la clé", "Supprimer la clé et les données lues"]);
