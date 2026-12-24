@@ -647,25 +647,26 @@ async function lireAgrandi(browser: Browser, [largeur, hauteur]: readonly [numbe
   return { vus, deborde };
 }
 
+const LONGS = ["Champignonnière", "HYDROMÉTÉOROLOGIE", "Constantinopolitaine", "Bourgmestre-greffier", "ANTHROPOPHAGIQUEMENT", "STRCHMPFTZWRGBKL", "Réf12345678901234567890"];
+const NOMS_LONGS = { ...GRAND_MUR, produits: DEMO.map((p, i) => (i < LONGS.length ? { ...p, nom: LONGS[i] } : p)) };
+
 for (const taille of [[1280, 760], [1920, 1080], [2560, 1440], [3840, 2160]] as const)
   for (const plein of [false, true])
-    test(`le texte agrandi à 200 %, ${plein ? "en plein écran" : "dans une fenêtre"} de ${taille.join(" × ")} : chaque texte double, rien ne se coupe`, async ({ browser }) => {
-      const noms = { ...GRAND_MUR, produits: DEMO.map((p, i) => (i < LONGS.length ? { ...p, nom: LONGS[i] } : p)) };
-      for (const [quoi, donnees] of [["le jeu inventé", undefined], ["des noms longs", noms], ["un grand mur", GRAND_MUR]] as const) {
+    for (const [quoi, donnees] of [["le jeu inventé", undefined], ["des noms longs", NOMS_LONGS], ["un grand mur", GRAND_MUR]] as const)
+      test(`le texte agrandi à 200 %, ${plein ? "en plein écran" : "dans une fenêtre"} de ${taille.join(" × ")}, ${quoi} : chaque texte double, rien ne se coupe`, async ({ browser }) => {
         const avant = await lireAgrandi(browser, taille, plein, 1, donnees);
         const apres = await lireAgrandi(browser, taille, plein, 2, donnees);
         for (const etat of Object.keys(avant.vus)) {
           const [a, b] = [avant.vus[etat], apres.vus[etat]];
-          expect(b.tailles.map(([nom]) => nom), `${quoi}, ${etat} : les mêmes textes`).toEqual(a.tailles.map(([nom]) => nom));
+          expect(b.tailles.map(([nom]) => nom), `${etat} : les mêmes textes`).toEqual(a.tailles.map(([nom]) => nom));
           expect(a.tailles.length).toBeGreaterThan(10);
           const petits = a.tailles.flatMap(([nom, t], i) => (b.tailles[i][1] < 2 * t - 0.1 ? [`${nom} : ${t} puis ${b.tailles[i][1]}`] : []));
-          expect(petits, `${quoi}, ${etat} : ce qui ne double pas`).toEqual([]);
-          expect([b.hors, b.deCote], `${quoi}, ${etat} : hors de la page`).toEqual([[], false]);
-          expect(b.coupes.filter((nom) => !a.coupes.includes(nom)), `${quoi}, ${etat} : noms coupés`).toEqual([]);
+          expect(petits, `${etat} : ce qui ne double pas`).toEqual([]);
+          expect([b.hors, b.deCote], `${etat} : hors de la page`).toEqual([[], false]);
+          expect(b.coupes.filter((nom) => !a.coupes.includes(nom)), `${etat} : noms coupés`).toEqual([]);
         }
-        expect(apres.deborde, `${quoi} : plus large que sa tuile`).toEqual([]);
-      }
-    });
+        expect(apres.deborde, "plus large que sa tuile").toEqual([]);
+      });
 
 /** Tout ce que la page dessine : la place et la taille de chaque élément. */
 const dessin = async (page: Page) => {
@@ -739,7 +740,6 @@ const coupes = (page: Page, ou: string) =>
       return [];
     }),
   );
-const LONGS = ["Champignonnière", "HYDROMÉTÉOROLOGIE", "Constantinopolitaine", "Bourgmestre-greffier", "ANTHROPOPHAGIQUEMENT", "STRCHMPFTZWRGBKL", "Réf12345678901234567890"];
 
 test("un mot long se coupe entre ses syllabes, un code de dix en dix", async ({ page }) => {
   const attendus = [
