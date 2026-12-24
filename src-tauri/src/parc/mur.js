@@ -830,4 +830,8 @@ async function demarrer() {
 }
 // La page tourne : la phrase qui dit le contraire s'en va avant d'avoir paru.
 $("panne").remove();
-demarrer().catch(() => dire("Les produits n’ont pas pu être lus. Fermez l’onglet, puis ouvrez-le de nouveau.", "erreur"));
+const prete = demarrer();
+prete.catch(() => dire("Les produits n’ont pas pu être lus. Fermez l’onglet, puis ouvrez-le de nouveau.", "erreur"));
+// Le poste ouvre cette page au lancement, sans personne pour cliquer : la coque propose l'écran.
+// Sans mur à montrer, la page reste dans la fenêtre.
+window.addEventListener("alpaga-au-lancement", () => void prete.then(() => demanderLePleinEcran(true), () => {}));
