@@ -748,8 +748,8 @@ impl MatrixService {
     /// (#702), et une réponse vide ne recalcule rien. La liste seule ne
     /// suffit pas : un salon quitté en sort sans la faire recalculer, et un
     /// salon rejoint peut y entrer avant que la session le dise rejoint.
-    /// Un changement de `m.direct` arrive par la ligne du salon, que le SDK
-    /// met à jour (`direct_targets` est dans son empreinte).
+    /// Un changement de `m.direct` arrive par la liste elle-même : le SDK met
+    /// à jour le salon, et la liste en reçoit la nouvelle version.
     pub(super) async fn digest_rooms_task(self: Arc<Self>, client: Client) {
         use tokio::sync::broadcast::error::RecvError;
         let mut updates = client.subscribe_to_all_room_updates();
@@ -757,6 +757,8 @@ impl MatrixService {
             match updates.recv().await {
                 Ok(updates) => {
                     for room_id in updates.joined.keys().chain(updates.left.keys()).chain(updates.invited.keys()) {
+                        #[cfg(test)]
+                        self.rooms_refresh.digest_marks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         self.rooms_refresh.room(room_id.as_str());
                     }
                     // Un salon quitté sort des réglages sans attendre la liste.

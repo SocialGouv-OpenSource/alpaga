@@ -62,6 +62,9 @@ pub(super) struct RoomsRefresh {
     /// Demandes de recalcul de tous les salons, pour les essais.
     #[cfg(test)]
     pub all_requests: std::sync::atomic::AtomicUsize,
+    /// Salons demandés par la tâche des canaux de la synthèse, pour les essais.
+    #[cfg(test)]
+    pub digest_marks: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for RoomsRefresh {
@@ -72,6 +75,8 @@ impl Default for RoomsRefresh {
             dirty: Mutex::new(Dirty::all()),
             #[cfg(test)]
             all_requests: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            digest_marks: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 }

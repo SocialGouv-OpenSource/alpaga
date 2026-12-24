@@ -18,7 +18,7 @@ use super::{
     super::{
         drafts_tests::files_in,
         messages_tests::{ROOM, session_with_room},
-        rooms_tests::sync,
+        rooms_tests::{channel, rooms_when, sync},
         session_tests::{Bench, PATIENCE, user_id},
     },
     *,
@@ -1808,6 +1808,12 @@ async fn un_salon_devenu_message_direct_par_m_direct_est_annonce_exclu() {
     let server = MatrixMockServer::new().await;
     let bench = digest_bench(&server).await;
     activate(&bench, all_scope(), KEY).await;
+    // La liste suit déjà la règle du banc : seul `m.direct` peut changer ce
+    // dont dépendent les canaux.
+    rooms_when(&bench, "règle du banc dans la liste", |rooms| {
+        channel(rooms, ROOM).is_some_and(|room| room["external"] == json!(false))
+    })
+    .await;
     sync(
         &bench,
         &server,
@@ -1823,9 +1829,10 @@ async fn un_salon_devenu_message_direct_par_m_direct_est_annonce_exclu() {
         .await;
 }
 
-/// Une règle d'accès que le moteur ne connaît pas, ou qui n'est pas un texte,
-/// ne dit pas si les externes sont admis : le canal est refusé, comme une
-/// règle pas encore lue. `restricted` reste admis, `unrestricted` refusé.
+/// Un événement de règle d'accès qui ne dit rien que le moteur connaisse
+/// (valeur inconnue, non-texte, règle expurgée, contenu qui n'est pas un
+/// objet) ne dit pas si les externes sont admis : le canal est refusé, comme
+/// une règle pas encore lue. `restricted` reste admis, `unrestricted` refusé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_regle_d_acces_inconnue_est_refusee() {
     let server = MatrixMockServer::new().await;
@@ -1839,6 +1846,11 @@ async fn une_regle_d_acces_inconnue_est_refusee() {
         (json!({ "rule": 1 }), Some("règle d'accès")),
         (json!({ "rule": ["unrestricted"] }), Some("règle d'accès")),
         (json!({ "rule": null }), Some("règle d'accès")),
+        // Règle expurgée : le serveur garde un contenu vide.
+        (json!({}), Some("règle d'accès")),
+        (json!({ "regle": "unrestricted" }), Some("règle d'accès")),
+        (json!("unrestricted"), Some("règle d'accès")),
+        (json!(5), Some("règle d'accès")),
     ];
     for (n, (content, refused)) in cases.into_iter().enumerate() {
         let event = json!({ "type": "im.vector.room.access_rules", "state_key": "", "sender": OTHER,
@@ -1853,5 +1865,65 @@ async fn une_regle_d_acces_inconnue_est_refusee() {
                 assert!(message.contains(why), "{content} : {message}");
             }
         }
+    }
+}
+
+/// Une règle relue sur le serveur qui change (restreint → ouvert aux
+/// externes) fait recalculer la ligne du salon : la liste et l'annonce de la
+/// synthèse le disent sans attendre une synchronisation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_regle_relue_sur_le_serveur_est_annoncee_sans_synchro() {
+    let server = MatrixMockServer::new().await;
+    let rule_at = |rule: &str| {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/[^/]*salon-essai[^/]*/state/im\.vector\.room\.access_rules"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": rule })))
+    };
+    let restricted = rule_at("restricted").mount_as_scoped(server.server()).await;
+    let bench = session_with_room(&server).await;
+    let opened = std::time::Instant::now();
+    let deadline = opened + Duration::from_secs(20);
+    while bench.service.access_rules.lock().unwrap().get(ROOM) != Some(&AccessRule::Restricted) {
+        assert!(std::time::Instant::now() < deadline, "règle jamais lue sur le serveur");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(activate(&bench, config(), KEY).await.excluded_rooms.is_empty());
+    // Les passages de la liste qui suivent l'ouverture (cache d'événements du
+    // salon, vers 5 s) sont finis : aucun envoi `rooms` pendant une seconde.
+    while opened.elapsed() < Duration::from_secs(8) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let mut sent = bench.emitted("rooms").len();
+    let mut quiet = std::time::Instant::now();
+    while quiet.elapsed() < Duration::from_secs(1) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if bench.emitted("rooms").len() != sent {
+            sent = bench.emitted("rooms").len();
+            quiet = std::time::Instant::now();
+        }
+    }
+
+    drop(restricted);
+    let _unrestricted = rule_at("unrestricted").mount_as_scoped(server.server()).await;
+    let client = bench.service.client().await.unwrap();
+    let room_id = RoomId::parse(ROOM).unwrap();
+    assert_eq!(bench.service.digest_read_exclusion(&client, &room_id).await, Some(DigestExclusion::External));
+    let external = json!([{ "roomId": ROOM, "reason": "external" }]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let last = bench.emitted("digest").last().cloned().unwrap_or(Value::Null);
+        let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
+        let listed = rooms["channels"]
+            .as_array()
+            .and_then(|c| c.iter().find(|c| c["id"] == ROOM))
+            .map(|c| c["external"].clone());
+        if last["excludedRooms"] == external && listed == Some(json!(true)) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "règle relue, jamais annoncée : dernière annonce {last} ; EXT dans la liste {listed:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }

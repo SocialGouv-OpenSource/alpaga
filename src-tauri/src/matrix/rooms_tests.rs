@@ -874,9 +874,8 @@ async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
 /// La tâche qui suit les canaux de la synthèse (#1033) ne demande que les
 /// lignes des salons d'une réponse de synchronisation, jamais toute la liste
 /// (#702) : ni pour une réponse vide, ni pour un message dans un salon. On
-/// compte les demandes de recalcul de tous les salons, pas les lignes
-/// refaites : la tâche des fils en demande aussi, salon par salon, au gré du
-/// cache d'événements.
+/// compte ses demandes, pas les lignes refaites : la tâche des fils en
+/// demande aussi, salon par salon, au gré du cache d'événements.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_synchro_ne_fait_pas_recalculer_toute_la_liste() {
     use std::sync::atomic::Ordering;
@@ -907,6 +906,7 @@ async fn une_synchro_ne_fait_pas_recalculer_toute_la_liste() {
     server_quiet(&server).await;
 
     let before = bench.service.rooms_refresh.all_requests.load(Ordering::Relaxed);
+    let marked_before = bench.service.rooms_refresh.digest_marks.load(Ordering::Relaxed);
     sync(&bench, &server, json!({ "next_batch": "vide" })).await;
     sync(
         &bench,
@@ -924,4 +924,6 @@ async fn une_synchro_ne_fait_pas_recalculer_toute_la_liste() {
     .await;
     let all = bench.service.rooms_refresh.all_requests.load(Ordering::Relaxed) - before;
     assert_eq!(all, 0, "recalculs de toute la liste pour une réponse vide puis un message dans 1 salon sur {SALONS}");
+    let marked = bench.service.rooms_refresh.digest_marks.load(Ordering::Relaxed) - marked_before;
+    assert_eq!(marked, 1, "salons demandés pour une réponse vide puis un message dans 1 salon sur {SALONS}");
 }
