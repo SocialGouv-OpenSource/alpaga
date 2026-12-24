@@ -1138,7 +1138,14 @@ export async function tardive(poste, { barrieres, notes = carnet() }) {
     if (!condition("la session se ferme avant que la page arrive", partie && dehors && !dit(/essai, la page s'ouvre/))) throw new Error("la suite ne prouverait rien");
     if (!condition("puis la page s'ouvre", await attendre(() => dit(/essai, la page s'ouvre/), 75))) throw new Error("la suite ne prouverait rien");
     await dormir(5000);
-    const la = await poste.voit("onglet", PAGE_SEULE).catch(() => false);
+    // Sur Mac, une page neuve peut ne rien répondre à la première demande : une seule lecture dirait
+    // « absente » à tort, avec le correctif comme sans. La même attente dans les deux cas.
+    const la = Boolean(await attendre(() => poste.voit("onglet", PAGE_SEULE), 15));
+    if (la === corrige) {
+      const lignes = poste.journal().split("\n").filter((ligne) => /coque|parc/i.test(ligne)).map(propre);
+      dire(`Au journal de l'app :\n${lignes.slice(-15).join("\n")}`);
+      await direOuOnEnEst(poste, notes);
+    }
     if (corrige) {
       voir("la page ne reste pas devant l'écran de connexion", !la);
       voir("le journal dit pourquoi elle se referme", dit(/session fermée pendant l'ouverture/));
