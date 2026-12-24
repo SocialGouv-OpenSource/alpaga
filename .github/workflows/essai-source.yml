@@ -9,18 +9,18 @@ name: Essai de la source
 
 on:
   push:
-    branches: [gary/coque-source-essai-mac, gary/coque-source-essai-windows]
+    branches: [gary/coque-essai-reunion-mac, gary/coque-essai-reunion-windows]
 
 permissions: {}
 
-# Un seul à la fois, Mac ou Windows.
+# Un seul à la fois par système.
 concurrency:
-  group: essai-source
+  group: essai-source-${{ github.ref_name }}
 
 jobs:
   mac:
     name: Parcours sur Mac
-    if: github.ref_name == 'gary/coque-source-essai-mac'
+    if: github.ref_name == 'gary/coque-essai-reunion-mac'
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt
@@ -206,7 +206,7 @@ jobs:
 
   windows:
     name: Parcours sous Windows
-    if: github.ref_name == 'gary/coque-source-essai-windows'
+    if: github.ref_name == 'gary/coque-essai-reunion-windows'
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
