@@ -50,6 +50,8 @@ const FERMER = "~^Fermer l’onglet Le PARC";
 /** L'onglet du PARC, dans la barre, quel que soit son état. */
 const ONGLET = "~^Le PARC($|,)";
 const PAGE = "~^(Actualiser|Lecture…)$";
+/** Le même, sans configuration : la page n'a rien à relire, et cache « Actualiser ». */
+const PAGE_SEULE = "~^(Plein écran|Quitter le plein écran)$";
 const FICHIER = "source-parc.json";
 /** Ce qui dit qu'une clé est gardée ; puis le nom qu'il prend quand tout est à effacer (#1248). */
 const TRACE = "trace-parc.json";
@@ -137,9 +139,9 @@ function pas(poste) {
       await poste.cliquer("chat", "Apparence");
       if (!(await montre("Regrouper les non-lus en tête"))) throw new Error("les réglages ne s'affichent pas");
     },
-    async ouvrir() {
+    async ouvrir(page = PAGE) {
       await poste.cliquer("chat", OUVRIR);
-      if (!(await attendre(() => poste.voit("onglet", PAGE), 30))) throw new Error("la page du PARC ne s'affiche pas");
+      if (!(await attendre(() => poste.voit("onglet", page), 30))) throw new Error("la page du PARC ne s'affiche pas");
     },
     /** Depuis l'écran de connexion. Le compte et le serveur sont inventés, la session est celle du moteur. */
     async entrer(qui, motDePasse) {
@@ -1049,7 +1051,7 @@ export async function dock(poste, { barrieres, notes = carnet() }) {
     await poste.lancer(`dock-${barrieres}`, corrige ? {} : { ALPAGA_ESSAI_SANS_BARRIERE: "1" });
     await demo();
     await reglages();
-    await ouvrir();
+    await ouvrir(PAGE_SEULE);
     if (!condition(`avant, le Dock est à l'écran (${poste.dock().place})`, await auRepos())) throw new Error("la suite ne prouverait rien");
     const croix = await poste.voit("chat", FERMER);
     await entrerEnGrand();
@@ -1072,8 +1074,9 @@ export async function dock(poste, { barrieres, notes = carnet() }) {
       await entrerEnGrand();
       // La barre est inerte et sous la page : sa croix n'est à personne. ⌃W reste, par le menu de l'app.
       observer(`la croix de l'onglet se trouve : ${croix ? "oui" : "non"} avant le plein écran, ${(await poste.voit("chat", FERMER)) ? "oui" : "non"} pendant`);
+      if (!condition("avant ⌃W, la page est là", await poste.voit("onglet", PAGE_SEULE))) throw new Error("la suite ne prouverait rien");
       poste.touche("ctrl-w");
-      voir("⌃W ferme l'onglet, page en plein écran", await attendre(async () => !(await poste.voit("onglet", PAGE).catch(() => false)), 15));
+      voir("⌃W ferme l'onglet, page en plein écran", await attendre(async () => !(await poste.voit("onglet", PAGE_SEULE).catch(() => false)), 15));
       voir("et le Dock revient aussi", await auRepos());
       image("apres-ctrl-w");
       voir("l'app tourne toujours", poste.vit());
@@ -1116,7 +1119,7 @@ export async function tardive(poste, { barrieres, notes = carnet() }) {
     if (!condition("la session se ferme avant que la page arrive", partie && dehors && !dit(/essai, la page s'ouvre/))) throw new Error("la suite ne prouverait rien");
     if (!condition("puis la page s'ouvre", await attendre(() => dit(/essai, la page s'ouvre/), 75))) throw new Error("la suite ne prouverait rien");
     await dormir(5000);
-    const la = await poste.voit("onglet", PAGE).catch(() => false);
+    const la = await poste.voit("onglet", PAGE_SEULE).catch(() => false);
     if (corrige) {
       voir("la page ne reste pas devant l'écran de connexion", !la);
       voir("le journal dit pourquoi elle se referme", dit(/session fermée pendant l'ouverture/));
