@@ -87,13 +87,15 @@ L'interface dispose de 65 commandes, dont les deux de « Mes fils » (#59), les 
 
 ### Écran, micro, caméra et dictée dans un onglet
 
-Une page posée dans un onglet à côté du chat ne reçoit que ce que sa déclaration nomme (`src-tauri/src/coque/declaration.rs`). Aucune ne peut déclarer l'écran ni la dictée. Aucune intégration n'est encore au registre.
+Une page posée dans un onglet à côté du chat ne reçoit que ce que sa déclaration nomme (`src-tauri/src/coque/declaration.rs`). Aucune ne peut déclarer l'écran ni la dictée. Le PARC est au registre, éteint : rien n'apparaît sans le fichier de configuration du poste.
 
-**Sur Mac, les deux preuves exigées avant d'allumer une intégration sont faites, sur macOS 26.7.3** : dans une vraie app, sur une machine de GitHub, le 24 décembre 2026.
+**Sur Mac, les deux preuves exigées pour l'écran avant d'allumer une intégration sont faites, sur macOS 26.7.3** : dans une vraie app, sur une machine de GitHub, le 24 décembre 2026.
 
 - **Le témoin de l'écran.** Avec les réglages décrits plus bas, ni la page ni ses cadres n'ont de quoi demander l'écran, même après un vrai clic. Sans eux, ils l'ont.
 - **La fermeture de l'app.** Sans ces réglages, la page qui demande l'écran ferme tout Alpaga. Le rapport d'arrêt de macOS montre où : dans WebKit, qui s'arrête en préparant cette demande (`GPUProcessProxy::updateSandboxAccess`, appelé par `promptForGetDisplayMedia`).
 - **Ce qu'on ne sait pas** : quelle vérification de WebKit échoue, et si d'autres versions de macOS se ferment aussi.
+
+**Le plein écran d'un onglet, sur Mac**, est prouvé dans une vraie app sur puce Apple, macOS 26.7.3, le 24 décembre 2026 : le Dock ne vient plus sur la page avec la souris, et revient à la sortie (#1250). Il n'est pas prouvé sur Intel.
 
 **Une page qui doit demander l'écran, comme une page d'appel, exige une réponse de l'app à cette demande, éprouvée dans une vraie app.** D'ici là, aucune ne peut le déclarer.
 

@@ -10,7 +10,7 @@
 //! Le Dock n'y vient pas avec la souris : la page a ses commandes jusqu'au bord de
 //! l'écran. macOS ne tient ce choix que pendant qu'Alpaga est l'app active : avec une
 //! autre devant, sur un second écran par exemple, le Dock peut revenir sur la page.
-//! À prouver dans une vraie app avant d'allumer une intégration (#1250).
+//! Prouvé dans une vraie app sur puce Apple, macOS 26.7.3 ; pas sur Intel (#1250).
 //!
 //! Sous Windows, la fenêtre perd ses bords et couvre l'écran où elle est ;
 //! Windows lui rend ensuite sa place exacte, normale ou agrandie.
@@ -48,7 +48,8 @@ mod native {
     /// Retire le Dock. En sortant, `tao` rend les options d'avant l'entrée.
     fn remove_dock() {
         // SAFETY : l'app existe, et on est sur son fil principal. macOS refuse par une exception,
-        // qui fermerait l'app, une combinaison qu'il n'admet pas : celle-ci reste à prouver (#1250).
+        // qui fermerait l'app, une combinaison qu'il n'admet pas : celle-ci est prouvée sur puce Apple,
+        // macOS 26.7.3 ; pas sur Intel (#1250).
         unsafe {
             let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
             let asked: usize = msg_send![&*app, presentationOptions];
