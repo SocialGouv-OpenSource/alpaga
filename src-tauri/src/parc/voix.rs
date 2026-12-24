@@ -861,4 +861,27 @@ mod tests {
             assert!(read(&format!(r#","entree":{other}"#)).is_err(), "{other}");
         }
     }
+
+    /// L'app d'essai avec la voix, pour Windows, vit à côté d'Alpaga et de l'autre version d'essai
+    /// sans rien leur prendre. Son programme a son nom : l'installateur ferme celui qui porte le même.
+    #[test]
+    fn l_app_d_essai_windows_ne_partage_rien() {
+        let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+        let voice = read(include_str!("../../tauri.essai-voix.conf.json"));
+        for other in [read(include_str!("../../tauri.conf.json")), read(include_str!("../../tauri.essai.conf.json"))] {
+            for name in ["productName", "identifier"] {
+                assert_ne!(voice[name], other[name], "{name}");
+            }
+            // `identite::TRIAL` compare les longueurs.
+            assert_ne!(voice["identifier"].as_str().unwrap().len(), other["identifier"].as_str().unwrap().len());
+        }
+        assert_eq!(voice["mainBinaryName"], "alpaga-essai-voix");
+        assert_eq!(voice["plugins"]["deep-link"]["desktop"]["schemes"], json!([voice["identifier"]]));
+        assert_eq!(
+            (&voice["bundle"]["targets"], &voice["bundle"]["createUpdaterArtifacts"]),
+            (&json!(["nsis"]), &json!(false))
+        );
+        // Le crochet de l'installateur ne connaît que les mises à jour, et `alpaga.exe`.
+        assert_eq!(voice["bundle"]["windows"]["nsis"], json!({ "installMode": "currentUser", "installerHooks": null }));
+    }
 }

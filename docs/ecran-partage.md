@@ -121,7 +121,7 @@ Il dit où sont les produits, et ce que veulent dire les valeurs de la table. Il
 
 ### `voix.json`
 
-**Aucune version publiée d'Alpaga ne porte la voix** (#1264) : ce fichier n'y a aucun effet. Il ne sert qu'à une app construite avec la fonction Cargo `voix`.
+**Aucune version publiée d'Alpaga ne porte la voix** (#1264) : ce fichier n'y a aucun effet. Il ne sert qu'à une app construite avec la fonction Cargo `voix`, comme « Alpaga Essai Voix ». Celle-ci a son propre dossier de réglages, `%APPDATA%\fr.gouv.social.alpaga.essai-voix\` : tous les fichiers de cette page y vont.
 
 La voix a besoin d'un modèle, posé à la main sur le PC. Le fichier dit où il est, et porte l'empreinte SHA-256 de chacun de ses fichiers. Un fichier changé, en plus ou en moins, et le modèle n'est pas chargé.
 
