@@ -81,6 +81,27 @@ test("le champ de commande garde le focus, et l'état dit le résultat", async (
   await expect(page.locator("#voile")).toBeHidden();
 });
 
+test("Entrée et « Valider » lancent la commande ; l'Entrée qui valide une composition, non", async ({ page }) => {
+  await ouvrirParc(page);
+  await champ(page).click();
+  await page.keyboard.type("dune");
+  // Un clavier qui compose (accents, japonais) : cette Entrée est pour lui. WebKit la dit autrement.
+  const entree = (plus: object) =>
+    champ(page).evaluate((el, plus) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...plus })), plus);
+  for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+    await entree(composition);
+    await expect(page.locator("#voile")).toBeHidden();
+  }
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toHaveAccessibleName("Dune");
+  await expect(champ(page)).toBeFocused();
+  // Le texte reste choisi : la commande suivante le remplace.
+  await page.keyboard.type("marée");
+  await page.getByRole("button", { name: "Valider" }).click();
+  await expect(panneau(page)).toHaveAccessibleName("Marée");
+  await expect(champ(page)).toBeFocused();
+});
+
 test("l'aide est une vraie boîte de dialogue", async ({ page }) => {
   await ouvrirParc(page);
   const aide = page.getByRole("button", { name: "Aide et exemples" });

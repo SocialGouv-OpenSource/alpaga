@@ -470,18 +470,21 @@ for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
 $("accueil").onclick = allerAuMur;
 $("aide").onclick = () => guide.showModal();
 guide.querySelector(".fermer").onclick = () => guide.close();
-$("formulaire").onsubmit = (e) => {
-  e.preventDefault();
+// Ni `submit`, ni bouton d'envoi : sous Windows, la page n'a pas le droit d'envoyer un formulaire
+// (`sandbox`, `coque/reseau.rs`), et le moteur ne prévient même pas la page.
+function valider() {
   lancer(champ.value);
   champ.focus();
   champ.select();
-};
+}
+$("valider").onclick = valider;
 voile.onclick = (e) => {
   if (e.target === voile) remonter();
 };
 
 window.addEventListener("keydown", (e) => {
-  if (guide.open || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return;
+  // 229 : WebKit dit ainsi la touche qui finit une composition.
+  if (guide.open || e.metaKey || e.altKey || e.ctrlKey || e.isComposing || e.keyCode === 229) return;
   if (e.key === "Escape") {
     e.preventDefault();
     if (choisi >= 0 || groupe) remonter();
@@ -489,7 +492,12 @@ window.addEventListener("keydown", (e) => {
     else if (plein) demanderLePleinEcran(false);
     return;
   }
-  if (e.target === champ) return;
+  if (e.target === champ) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!e.repeat) valider();
+    return;
+  }
   if (e.key.startsWith("Arrow") && e.target.classList?.contains("tuile")) {
     e.preventDefault();
     voisine(e.target, e.key).focus();

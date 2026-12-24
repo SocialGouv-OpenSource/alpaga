@@ -3,11 +3,15 @@
 import { expect, type Page } from "@playwright/test";
 
 import demonstration from "../../src-tauri/src/parc/demonstration.json" with { type: "json" };
+import politiques from "./politiques.json" with { type: "json" };
 
 export const DEMO = demonstration.produits;
 const DOSSIER = "src-tauri/src/parc";
-const CSP =
-  "default-src 'none'; script-src 'self' 'nonce-abc'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; worker-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+/**
+ * Les en-têtes de la coque, écrits par elle (`politiques.json`, tenu par un essai de `parc.rs`).
+ * Chaque moteur joue ceux de son système : Chromium est celui de Windows, WebKit celui du Mac.
+ */
+const enTetes = (page: Page) => politiques[page.context().browser()!.browserType().name() === "webkit" ? "mac" : "windows"];
 const TYPES: Record<string, string> = { html: "text/html", css: "text/css", js: "text/javascript" };
 
 /** Ouvre la page du PARC ; rend ce qu'elle a demandé hors d'elle, et ses erreurs. */
@@ -35,7 +39,7 @@ export async function ouvrirParc(page: Page, donnees?: unknown) {
     return route.fulfill({
       path: `${DOSSIER}/${nom}`,
       contentType: `${type}; charset=utf-8`,
-      headers: nom === "index.html" ? { "content-security-policy": CSP } : {},
+      headers: nom === "index.html" ? enTetes(page) : {},
     });
   });
   await page.goto("http://parc.localhost/index.html");

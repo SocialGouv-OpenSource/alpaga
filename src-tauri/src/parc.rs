@@ -248,9 +248,10 @@ mod tests {
     use super::*;
     use crate::coque::{
         commandes,
-        declaration::Network,
+        declaration::{Form, Network},
         fichiers,
         regles::{Asked, Rules},
+        reseau,
     };
 
     fn rules() -> Rules {
@@ -289,6 +290,27 @@ mod tests {
         assert!(!rules.navigation("https://exemple.org/") && !rules.navigation("alpaga-studio://localhost/"));
     }
 
+    /// Les essais de la page (`e2e/coque`) la servent avec les en-têtes que la coque lui
+    /// donne, sur Mac et sous Windows : ils les lisent dans ce fichier, et nulle part ailleurs.
+    #[test]
+    fn les_essais_de_la_page_jouent_les_politiques_de_la_coque() {
+        let read: Value = serde_json::from_str(include_str!("../../e2e/coque/politiques.json")).unwrap();
+        let headers = |form| {
+            json!({
+                "content-security-policy": reseau::csp(&PARC, &[], Some("essai"), form),
+                "permissions-policy": rules().features(),
+            })
+        };
+        let expected = json!({ "mac": headers(Form::Scheme), "windows": headers(Form::Host) });
+        assert_eq!(read, expected, "à recopier dans e2e/coque/politiques.json :\n{expected:#}\n");
+        // Ce que la coque sert vraiment sur ce système, au nonce près.
+        let served = fichiers::serve(&rules(), "/index.html", Ok("essai".into()));
+        let here = &read[if cfg!(windows) { "windows" } else { "mac" }];
+        for (name, value) in here.as_object().unwrap() {
+            assert_eq!(served.headers()[name.as_str()], value.as_str().unwrap(), "{name}");
+        }
+    }
+
     /// Ses fichiers viennent du binaire, avec leur type ; la page porte sa
     /// politique de contenu, et ne nomme aucun fichier qui n'existe pas.
     #[test]
@@ -303,6 +325,8 @@ mod tests {
             assert!(html.contains(&format!("\"{path}\"")), "{path}");
         }
         assert!(!html.contains("<script>") && !html.contains("style=") && !html.contains("onclick"));
+        // Un bouton sans type enverrait le formulaire : sous Windows, il ne ferait rien.
+        assert_eq!(html.matches("<button ").count(), html.matches("<button type=\"button\" ").count());
         for (path, kind) in [
             ("/parc.css", "text/css; charset=utf-8"),
             ("/mur.js", "text/javascript; charset=utf-8"),
