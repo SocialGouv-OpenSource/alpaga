@@ -155,11 +155,23 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       try {
         if (!(await attendre(lire, 30))) throw new Error("la fenêtre d'essai ne s'ouvre pas");
         if (!(await attendre(() => lire()?.devant === "oui", 15))) throw new Error(`la fenêtre d'essai ne vient pas devant, « ${lire()?.devant} » y est`);
-        const refus = await cliquer().then(() => "", (erreur) => erreur.message);
-        const tenue = ps("tenir", fenetre.pid).trim();
-        await cliquer();
-        ps("touche", `${fenetre.pid}|x`);
-        return { refus, tenue, ecrit: !!(await attendre(() => lire()?.texte === "x", 5)) };
+        // Ce qui est devant après chaque geste : dit si l'épreuve s'arrête.
+        const suite = [];
+        const noter = (quoi) => void suite.push(`${quoi} : ${ps("devant", fenetre.pid).trim()}`);
+        try {
+          noter("ouverte");
+          const refus = await cliquer().then(() => "", (erreur) => erreur.message);
+          noter(`clic dehors (${refus || "parti"})`);
+          const tenue = ps("tenir", fenetre.pid).trim();
+          noter(`ramenée à ${tenue}`);
+          await cliquer();
+          noter("clic dedans");
+          ps("touche", `${fenetre.pid}|x`);
+          return { refus, tenue, ecrit: !!(await attendre(() => lire()?.texte === "x", 5)) };
+        } catch (erreur) {
+          erreur.message += ` [${suite.join(" | ")}]`;
+          throw erreur;
+        }
       } finally {
         fenetre.kill();
       }

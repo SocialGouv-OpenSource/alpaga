@@ -2,7 +2,7 @@
 # Windows. « quitter » est repris d'essai-ouvertures-windows.ps1.
 #
 # Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png|.bmp> | droits <fichier> | approuve <certificat> | fenetres toutes
-#         | tenir <pid> | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reduire|reel|x>" | fenetre <fichier>
+#         | tenir <pid> | devant <pid> | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reduire|reel|x>" | fenetre <fichier>
 param([Parameter(Mandatory)] [string] $Geste, [Parameter(Mandatory)] [string] $Quoi)
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
@@ -92,10 +92,11 @@ if ($Geste -eq "approuve") {
   exit 0
 }
 
-if ($Geste -in "tenir", "clic", "touche") {
+if ($Geste -in "tenir", "clic", "touche", "devant") {
   Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 public static class Mains {
   [StructLayout(LayoutKind.Sequential)] struct Point { public int X; public int Y; }
@@ -113,6 +114,15 @@ public static class Mains {
   /// Le programme de cette fenêtre.
   static uint Programme(IntPtr fenetre) { uint pid = 0; GetWindowThreadProcessId(fenetre, out pid); return pid; }
   public static uint QuiEstDevant() { return Programme(GetForegroundWindow()); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr fenetre, StringBuilder nom, int taille);
+  /// Une fenêtre, en clair : son numéro, sa sorte, sa place.
+  static string Dire(IntPtr fenetre) {
+    if (fenetre == IntPtr.Zero) return "aucune";
+    var nom = new StringBuilder(256); GetClassNameW(fenetre, nom, 256);
+    Cadre c; GetWindowRect(fenetre, out c);
+    return fenetre.ToInt64() + " " + nom + " " + (c.Droite - c.Gauche) + "x" + (c.Bas - c.Haut) + " en " + c.Gauche + "," + c.Haut;
+  }
+  public static string Etat(IntPtr fenetre) { return "la sienne " + Dire(fenetre) + " ; devant " + Dire(GetForegroundWindow()); }
   public static void Points() { SetProcessDPIAware(); }
   /// Dans cette place, et pas plus grande qu'elle. Rend sa taille, ou rien si elle déborde encore.
   public static string Tenir(IntPtr fenetre, int x, int y, int large, int haut) {
@@ -156,6 +166,12 @@ public static class Mains {
   $fenetre = (Get-Process -Id ([int] $morceaux[0])).MainWindowHandle
   if ($fenetre -eq [IntPtr]::Zero) { Faute "l'app n'a pas de fenêtre" }
   function Nommer($numero) { (Get-Process -Id $numero -ErrorAction SilentlyContinue).ProcessName }
+  # Sans rien toucher : pour savoir quel geste a fait perdre le premier plan.
+  if ($Geste -eq "devant") {
+    [Mains]::Points()
+    Write-Output "$([Mains]::Etat($fenetre)), à « $(Nommer ([Mains]::QuiEstDevant())) »"
+    exit 0
+  }
   if ($Geste -eq "tenir") {
     [Mains]::Points()
     Add-Type -AssemblyName System.Windows.Forms
