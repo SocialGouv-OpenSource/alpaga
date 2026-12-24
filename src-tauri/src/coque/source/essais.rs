@@ -81,7 +81,8 @@ const TIDES: Integration = {
     integration.title = "Marées";
     integration.setting.title = "Marées";
     integration.empty.phrase = "Aucune marée.";
-    integration.source = Some(Source { secret: "Clé du port", query, shown });
+    integration.generated = &["marees.json"];
+    integration.source = Some(Source { secret: "Clé du port", query, shown, file: "marees.json" });
     integration
 };
 
@@ -303,6 +304,7 @@ fn une_source_se_declare_en_entier() {
         faulty(|i| i.network = Network::ReadBeforeOpening { max: 1 }),
         ["source lue pour une page qui a son réseau"]
     );
+    assert_eq!(faulty(|i| i.generated = &[]), ["source sans le fichier où la page la lit"]);
     assert_eq!(faulty(|i| i.messages = &[REFRESH_GENRE]), ["genre de message réservé à la source"]);
     let policy = Rules::new(&TIDES, Vec::new(), None, Vec::new()).unwrap().csp(Some("abc"));
     assert!(policy.contains("connect-src 'self';") && !policy.contains("http"), "{policy}");

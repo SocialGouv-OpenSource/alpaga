@@ -3,7 +3,8 @@
 //! La page (`parc/`) est du code de l'app, embarqué dans le binaire. Elle n'a
 //! ni permission, ni réseau, ni donnée gardée, ni message à elle : elle lit un
 //! seul fichier, `parc.json`, que le moteur écrit pour elle à l'ouverture. Elle
-//! peut seulement demander à relire sa source, si le poste en a une.
+//! peut seulement demander à relire sa source, si le poste en a une. Avec la voix
+//! (`voix.rs`, fonction Cargo éteinte par défaut), elle a le micro, sur demande.
 //!
 //! Les produits ne sont pas dans le dépôt, qui est public. Ils viennent d'un
 //! fichier du poste, `parc.json`, dans le dossier de configuration de l'app. Le
@@ -24,7 +25,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::coque::{
     self, Behaviour, EmptyState, Followup, OpenError, Opening, Pending,
-    declaration::{Action, Embedded, Empty, Icon, Integration, OPEN_ACTION, Setting, Source},
+    declaration::{Action, Embedded, Empty, Icon, Integration, OPEN_ACTION, Permission, Setting, Source},
     regles::{Generated, Message},
     source::{self, State},
 };
@@ -32,13 +33,27 @@ use crate::texte;
 
 mod grist;
 
+// Les essais la compilent toujours : un changement ailleurs ne peut pas la casser sans bruit.
+#[cfg(any(feature = "voix", test))]
+mod voix;
+
+/// Avec la voix : une phrase, une seconde lecture, et l'état de l'écoute.
+const PHRASE: &str = "phrase";
+const AGAIN: &str = "relire";
+const LISTEN: &str = "ecoute";
+
 /// Le fichier des produits, sur le poste comme pour la page.
 const DATA: &str = "parc.json";
 const DEMO: &str = include_str!("parc/demonstration.json");
 
 /// Ce que le PARC reçoit de la coque : ses fichiers, et les produits que le moteur
 /// lit pour lui. Rien d'autre.
-pub const PARC: Integration = {
+pub const PARC: Integration = declared(VOICE);
+
+/// Le même sans la voix, là où le micro ne pourrait pas se couper (macOS 11).
+const SILENT: Integration = declared(false);
+
+const fn declared(voice: bool) -> Integration {
     let mut parc = Integration::new("parc", "alpaga-parc");
     // La page est à nous, sans une ligne d'un tiers : elle peut s'ouvrir sans droit au micro.
     parc.own_code = true;
@@ -47,10 +62,14 @@ pub const PARC: Integration = {
         Embedded { path: "parc.css", body: include_bytes!("parc/parc.css") },
         Embedded { path: "mur.js", body: include_bytes!("parc/mur.js") },
         Embedded { path: "commandes.js", body: include_bytes!("parc/commandes.js") },
+        Embedded { path: "ecoute.js", body: include_bytes!("parc/ecoute.js") },
+        Embedded { path: "oreille.js", body: include_bytes!("parc/oreille.js") },
+        Embedded { path: "phrases.js", body: include_bytes!("parc/phrases.js") },
+        Embedded { path: "capture.js", body: include_bytes!("parc/capture.js") },
         Embedded { path: "relecture.js", body: include_bytes!("parc/relecture.js") },
     ];
     parc.generated = &[DATA];
-    parc.source = Some(Source { secret: "Clé d’accès à Grist", query: grist::query, shown });
+    parc.source = Some(Source { secret: "Clé d’accès à Grist", query: grist::query, shown, file: DATA });
     parc.title = "Le PARC";
     parc.icon = Icon::Grid;
     parc.setting = Setting {
@@ -61,12 +80,17 @@ pub const PARC: Integration = {
     parc.opens_alone = true;
     parc.pinnable = true;
     parc.fullscreen = true;
+    if voice {
+        parc.permissions = &[Permission::Microphone];
+        parc.listens = true;
+        parc.messages = &[PHRASE, AGAIN, LISTEN];
+    }
     parc.empty = Empty {
         phrase: "Le mur des produits n’est pas ouvert.",
         actions: &[Action { id: OPEN_ACTION, label: "Ouvrir le PARC" }],
     };
     parc
-};
+}
 
 // ------------------------------------------------------------ les données
 
@@ -91,6 +115,8 @@ struct Product {
     phase: u8,
     audience: u8,
     /// D'autres façons d'écrire son nom : un sigle développé, par exemple.
+    /// Une ou deux lettres ne retrouvent un produit que si elles sont son nom entier, ou un
+    /// alias entier : un sigle de deux lettres se déclare donc ici.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     alias: Vec<String>,
 }
@@ -116,6 +142,8 @@ struct Served {
     park: Park,
     /// Les produits sont inventés : la page l'affiche, avec la raison.
     demonstration: Option<String>,
+    /// La page montre le bouton du micro.
+    voix: bool,
     /// Les produits se relisent : la page montre « Actualiser ». Absent sans source.
     #[serde(skip_serializing_if = "Option::is_none")]
     lecture: Option<Reading>,
@@ -131,6 +159,13 @@ struct Reading {
     ignorees: usize,
     /// Pourquoi la dernière lecture n'a rien donné.
     erreur: Option<String>,
+}
+
+const VOICE: bool = cfg!(feature = "voix");
+
+/// La voix est-elle proposée ici ? Seulement si la coque sait refuser le micro, et le couper.
+fn voice() -> bool {
+    VOICE && coque::can_listen()
 }
 
 /// Ce que la source garde : les produits, et le nombre de lignes laissées de côté.
@@ -245,12 +280,12 @@ fn read(path: &Path) -> Result<Option<Park>, String> {
 /// Ce que la page affiche : tous les produits du poste, sinon tout le jeu inventé.
 fn served(read: Result<Option<Park>, String>) -> Served {
     let why = match read {
-        Ok(Some(park)) => return Served { park, demonstration: None, lecture: None },
+        Ok(Some(park)) => return Served { park, demonstration: None, voix: voice(), lecture: None },
         Ok(None) => format!("aucun fichier {DATA} sur ce poste"),
         Err(why) => format!("le fichier {DATA} de ce poste est refusé ({why})"),
     };
     let park = parse(DEMO.as_bytes()).expect("jeu de démonstration valide (essai)");
-    Served { park, demonstration: Some(why), lecture: None }
+    Served { park, demonstration: Some(why), voix: voice(), lecture: None }
 }
 
 /// Ce que la page affiche, source comprise : les derniers produits lus, avec leur date ;
@@ -270,7 +305,7 @@ fn current(dir: &Path, state: &State) -> Served {
     let mut shown = match kept {
         Some((park, ignorees, quand)) => {
             (reading.quand, reading.ignorees) = (Some(quand), ignorees);
-            Served { park, demonstration: None, lecture: None }
+            Served { park, demonstration: None, voix: voice(), lecture: None }
         }
         None => match read(&dir.join(DATA)) {
             Ok(None) => Served {
@@ -285,12 +320,25 @@ fn current(dir: &Path, state: &State) -> Served {
 }
 
 fn shown(dir: &Path, state: &State) -> Value {
-    serde_json::to_value(current(dir, state)).unwrap_or_default()
+    let served = current(dir, state);
+    #[cfg(any(feature = "voix", test))]
+    remember(&served);
+    serde_json::to_value(served).unwrap_or_default()
 }
 
 // ----------------------------------------------------- ce que fait l'onglet
 
 struct Parc;
+
+/// Les produits que la page montre, dans l'ordre du fichier : elle les désigne par leur rang.
+#[cfg(any(feature = "voix", test))]
+static SHOWN: std::sync::Mutex<Vec<Product>> = std::sync::Mutex::new(Vec::new());
+
+/// À l'ouverture, puis à chaque relecture : les rangs que la page envoie sont ceux de sa liste.
+#[cfg(any(feature = "voix", test))]
+fn remember(served: &Served) {
+    SHOWN.lock().unwrap().clone_from(&served.park.produits);
+}
 
 pub fn behaviour() -> Arc<dyn Behaviour> {
     Arc::new(Parc)
@@ -303,9 +351,11 @@ fn open(app: &AppHandle) -> Result<(), String> {
         None => tracing::info!("parc : {} produits lus", served.park.produits.len()),
         Some(why) => tracing::warn!("parc : données de démonstration, {why}"),
     }
+    #[cfg(any(feature = "voix", test))]
+    remember(&served);
     let body = serde_json::to_vec(&served).map_err(|error| error.to_string())?;
     let opening = Opening {
-        integration: &PARC,
+        integration: if voice() { &PARC } else { &SILENT },
         url: format!("{}/index.html", PARC.origin()),
         bridge: "",
         hosts: Vec::new(),
@@ -324,16 +374,35 @@ fn open(app: &AppHandle) -> Result<(), String> {
 }
 
 impl Behaviour for Parc {
-    /// Sa déclaration n'annonce aucun genre : la coque n'en laisse passer aucun. Relire
-    /// les produits, c'est elle qui s'en charge.
+    /// Sans la voix, sa déclaration n'annonce aucun genre : la coque n'en laisse passer aucun.
+    /// Relire les produits, c'est elle qui s'en charge.
+    #[cfg(not(any(feature = "voix", test)))]
     fn message(&self, _app: &AppHandle, _message: Message) {}
+
+    #[cfg(any(feature = "voix", test))]
+    fn message(&self, app: &AppHandle, message: Message) {
+        match message.genre {
+            PHRASE => voix::phrase(app, message.rang, &message.contenu),
+            AGAIN => voix::again(message.rang, &message.contenu, &SHOWN.lock().unwrap()),
+            LISTEN => voix::listen(app, message.rang, &message.contenu),
+            _ => {}
+        }
+    }
+
+    #[cfg(any(feature = "voix", test))]
+    fn silenced(&self, app: &AppHandle, turn: u64, why: &str) {
+        voix::silenced(app, turn, why);
+    }
 
     /// Rien à finir : la vue se ferme tout de suite.
     fn closing(&self, app: &AppHandle, _why: &str) {
         coque::close(app, PARC.key);
     }
 
-    fn closed(&self, _app: &AppHandle) {}
+    fn closed(&self, _app: &AppHandle) {
+        #[cfg(any(feature = "voix", test))]
+        voix::release();
+    }
 
     fn exit(&self, _app: &AppHandle) {}
 
@@ -394,14 +463,19 @@ mod tests {
     fn le_parc_n_a_droit_qu_a_ses_fichiers() {
         let parc = PARC;
         assert_eq!(parc.faults(), Vec::<String>::new());
-        assert!(parc.own_code && parc.permissions.is_empty() && parc.messages.is_empty());
+        // La voix, si elle est compilée, ouvre le micro et trois genres ; rien d'autre.
+        assert_eq!(parc.permissions, if VOICE { &[Permission::Microphone][..] } else { &[] });
+        assert_eq!(
+            (parc.messages.len(), parc.listens, parc.own_code),
+            if VOICE { (3, true, true) } else { (0, false, true) }
+        );
         assert_eq!((parc.network, parc.profile, parc.folder), (Network::None, None, None));
         assert!(parc.source.is_some());
         assert!(!parc.page.wasm && !parc.page.inline_styles && !parc.page.local_data);
         assert!(parc.reserved && parc.opens_alone && parc.pinnable && parc.single && parc.fullscreen);
         let rules = rules();
         for asked in [Asked::Microphone, Asked::Camera, Asked::Other] {
-            assert!(!rules.permission(asked), "{asked:?}");
+            assert_eq!(rules.permission(asked), VOICE && asked == Asked::Microphone, "{asked:?}");
         }
         let policy = rules.csp(Some("abc"));
         assert!(policy.contains("connect-src 'self';") && policy.contains("style-src 'self';"), "{policy}");
@@ -409,22 +483,54 @@ mod tests {
         assert!(!rules.navigation("https://exemple.org/") && !rules.navigation("alpaga-studio://localhost/"));
     }
 
+    /// La seconde lecture d'une phrase cherche ses noms dans la liste que la page montre : celle
+    /// de la dernière relecture, pas celle de l'ouverture.
+    #[cfg(any(feature = "voix", test))]
+    #[test]
+    fn la_seconde_lecture_suit_les_produits_relus() {
+        let dir = std::env::temp_dir().join("alpaga-parc-absent");
+        let names = || SHOWN.lock().unwrap().iter().map(|product| product.nom.clone()).collect::<Vec<_>>();
+        let state = |nom: &str| State {
+            configured: true,
+            kept: Some(
+                serde_json::from_value(json!({
+                    "adresse": "https://exemple.org/", "quand": 1,
+                    "donnees": { "parc": { "titre": "Mur", "produits": [
+                        { "nom": nom, "departement": "Littoral", "phase": 0, "audience": 0 },
+                    ] }, "ignorees": 0 },
+                }))
+                .unwrap(),
+            ),
+            failed: None,
+        };
+        // D'autres essais servent la page en même temps, et changent la liste : on s'y reprend.
+        for nom in ["Bigorneau", "Galet"] {
+            assert!((0..1000).any(|_| {
+                shown(&dir, &state(nom));
+                names() == [nom]
+            }));
+        }
+    }
+
     /// Les essais de la page (`e2e/coque`) la servent avec les en-têtes que la coque lui
     /// donne, sur Mac et sous Windows : ils les lisent dans ce fichier, et nulle part ailleurs.
+    /// Avec la voix, seul le micro s'ouvre.
     #[test]
     fn les_essais_de_la_page_jouent_les_politiques_de_la_coque() {
+        const HEARD: Integration = declared(true);
         let read: Value = serde_json::from_str(include_str!("../../e2e/coque/politiques.json")).unwrap();
-        let headers = |form| {
+        let headers = |parc: &'static Integration, form| {
             json!({
-                "content-security-policy": reseau::csp(&PARC, &[], Some("essai"), form),
-                "permissions-policy": rules().features(),
+                "content-security-policy": reseau::csp(parc, &[], Some("essai"), form),
+                "permissions-policy": Rules::new(parc, Vec::new(), None, Vec::new()).unwrap().features(),
             })
         };
-        let expected = json!({ "mac": headers(Form::Scheme), "windows": headers(Form::Host) });
+        let systems = |parc| json!({ "mac": headers(parc, Form::Scheme), "windows": headers(parc, Form::Host) });
+        let expected = json!({ "sans": systems(&SILENT), "voix": systems(&HEARD) });
         assert_eq!(read, expected, "à recopier dans e2e/coque/politiques.json :\n{expected:#}\n");
         // Ce que la coque sert vraiment sur ce système, au nonce près.
         let served = fichiers::serve(&rules(), "/index.html", Ok("essai".into()));
-        let here = &read[if cfg!(windows) { "windows" } else { "mac" }];
+        let here = &read[if VOICE { "voix" } else { "sans" }][if cfg!(windows) { "windows" } else { "mac" }];
         for (name, value) in here.as_object().unwrap() {
             assert_eq!(served.headers()[name.as_str()], value.as_str().unwrap(), "{name}");
         }
@@ -737,7 +843,8 @@ mod tests {
             }
             let expected = serde_json::to_value(served(read(&bench.config().join(DATA)))).unwrap();
             let fields: Vec<_> = expected.as_object().unwrap().keys().map(String::as_str).collect();
-            assert_eq!(fields.len(), 6, "{fields:?}");
+            // Avec le micro ou sans : la page le sait toujours.
+            assert_eq!(fields.len(), 7, "{fields:?}");
             assert!(!fields.contains(&"lecture"));
             assert_eq!(bench.opened(), expected);
             assert_eq!(bench.refresh().await, expected);
