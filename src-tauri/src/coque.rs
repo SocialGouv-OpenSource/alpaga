@@ -220,6 +220,8 @@ struct Open {
     received: usize,
     refused: usize,
     counting: bool,
+    /// Ce que sa page sait : est-elle devant ? Rien tant qu'elle n'a pas fini de se charger.
+    front: Option<bool>,
 }
 
 impl Open {
@@ -242,11 +244,17 @@ impl Open {
             received: 0,
             refused: 0,
             counting: false,
+            front: None,
         }
     }
 
     fn key(&self) -> &'static str {
         self.integration.key
+    }
+
+    /// Une page qui se ferme n'est plus devant, même si son onglet l'est encore.
+    fn is_front(&self, active: Option<&str>) -> bool {
+        active == Some(self.key()) && self.loaded && self.closing.is_none()
     }
 }
 
@@ -442,6 +450,7 @@ impl Shell {
             Some(tab) if tab.loaded => Err(OpenError::AlreadyOpen),
             Some(tab) => {
                 tab.loaded = true;
+                tab.front = None;
                 tab.page = Open::next_page();
                 tab.behaviour = behaviour;
                 tab.closing = None;
@@ -572,6 +581,28 @@ impl Shell {
         inner.active.filter(|key| inner.tabs.iter().any(|tab| tab.key() == *key && tab.loaded))
     }
 
+    /// Ce que cette page, qui vient de se charger, doit savoir : est-elle devant ?
+    fn front_anew(&self, key: &str) -> Option<bool> {
+        let mut inner = self.0.lock().unwrap();
+        let active = inner.active;
+        let tab = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded)?;
+        tab.front = Some(tab.is_front(active));
+        tab.front
+    }
+
+    /// Les pages pour qui cela vient de changer, une fois par changement. Une page qui n'a
+    /// pas fini de se charger n'y est pas : [`Self::front_anew`] le lui dira.
+    fn front_changes(&self) -> Vec<(&'static str, bool)> {
+        let mut inner = self.0.lock().unwrap();
+        let active = inner.active;
+        let changed = inner.tabs.iter_mut().filter(|tab| tab.loaded).filter_map(|tab| {
+            let now = tab.is_front(active);
+            let told = tab.front.as_mut()?;
+            (std::mem::replace(told, now) != now).then_some((tab.key(), now))
+        });
+        changed.collect()
+    }
+
     fn loaded(&self) -> Vec<&'static str> {
         self.0.lock().unwrap().tabs.iter().filter(|tab| tab.loaded).map(Open::key).collect()
     }
@@ -692,7 +723,7 @@ pub fn frame(window: (f64, f64), top: f64, shown: bool) -> (f64, f64, f64, f64) 
 /// hauteur réelle de la fenêtre.
 pub fn top_in_points(top: f64, page_height: f64, window_height: f64) -> Option<f64> {
     let valid = top.is_finite() && page_height.is_finite() && top >= 0.0 && page_height > 0.0 && top <= page_height;
-    valid.then(|| top * window_height / page_height)
+    valid.then_some(top * window_height / page_height)
 }
 
 /// « N messages reçus, A acceptés, M refusés ».
@@ -862,10 +893,13 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
 }
 
 /// La page vient de se charger, ou de se recharger : elle ne sait plus ni si elle a
-/// tout l'écran, ni la taille du texte. On les lui redit, sinon Échap ne la sortirait
-/// plus du plein écran. Sur le fil principal.
+/// tout l'écran, ni la taille du texte, ni si elle est devant. On les lui redit, sinon
+/// Échap ne la sortirait plus du plein écran. Sur le fil principal.
 pub fn page_ready(app: &AppHandle, key: &'static str) {
     tell_fullscreen(app, key, SHELL.full() == Some(key));
+    if let Some(front) = SHELL.front_anew(key) {
+        run(key, &front_told(front));
+    }
     // WebView2 peut aussi changer la taille d'une page en la chargeant.
     zoom_page(key, chat_zoom());
 }
@@ -901,6 +935,20 @@ fn zoom_page(key: &'static str, zoom: f64) -> bool {
 /// Ce qui dit à une page la taille de son texte, 1 pour 100 %.
 fn zoom_told(zoom: f64) -> String {
     format!("window.dispatchEvent(new CustomEvent('alpaga-taille-du-texte', {{ detail: {zoom} }}))")
+}
+
+/// Dit aux pages que cela concerne qu'elles passent devant, ou n'y sont plus. Sur le fil
+/// principal : dans l'ordre des changements.
+fn tell_front() {
+    for (key, front) in SHELL.front_changes() {
+        run(key, &front_told(front));
+    }
+}
+
+/// Ce qui dit à une page si son onglet est devant. Hors champ, elle reste visible pour
+/// WebKit ([`frame`]) : rien d'autre ne le lui dit.
+fn front_told(front: bool) -> String {
+    format!("window.dispatchEvent(new CustomEvent('alpaga-devant', {{ detail: {front} }}))")
 }
 
 /// Dit à la page si elle a tout l'écran (`page.js`).
@@ -971,6 +1019,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
     tracing::info!("coque : fermeture de l'onglet «\u{a0}{key}\u{a0}» demandée ({why})");
     source::abandon(key);
     leave_fullscreen(app, true, why);
+    let _ = app.run_on_main_thread(tell_front);
     emit(app);
     behaviour.closing(app, why);
     let app = app.clone();
@@ -1132,6 +1181,7 @@ fn apply(app: &AppHandle, why: &'static str) {
     let _ = app.run_on_main_thread(move || {
         layout(&handle, why);
         let front = SHELL.front_view();
+        tell_front();
         // Hors champ, la page d'un onglet sort aussi de l'arbre d'accessibilité.
         for key in SHELL.loaded() {
             match vue::set_accessible(key, front == Some(key)) {

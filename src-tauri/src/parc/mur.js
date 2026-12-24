@@ -3,6 +3,7 @@
 // demander au moteur de relire les produits, s'il a où les lire.
 
 import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
+import { creerRelecture } from "./relecture.js";
 
 const $ = (id) => document.getElementById(id);
 const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "panneau", "commande", "guide", "scene", "cible"].map($);
@@ -667,8 +668,11 @@ function direLaSource({ source, date, demonstration, lecture }) {
     .join(" · ");
   $("demonstration").hidden = !demonstration;
   $("raison").textContent = demonstration ? `\u00a0: ${demonstration}.` : "";
-  $("echec").hidden = !lecture?.erreur;
-  $("echec").querySelector("span").textContent = lecture?.erreur ? `\u00a0: ${lecture.erreur}.` : "";
+  direLEchec(lecture?.erreur);
+}
+function direLEchec(raison) {
+  $("echec").hidden = !raison;
+  $("echec").querySelector("span").textContent = raison ? `\u00a0: ${raison}.` : "";
 }
 
 /** Pose ces produits dans la page. */
@@ -695,18 +699,50 @@ let montres = "";
 
 /**
  * Demande au moteur de relire les produits : ce seul mot, lui seul sait où et avec quelle clé.
- * `demandee` : la personne l'a voulu, et entend le résultat. À l'ouverture, seul un échec se dit.
+ * `demandee` : la personne l'a voulu, et entend le résultat. Sinon, seul le premier échec se dit :
+ * les suivants restent écrits dans le bandeau.
  */
 let relecture = null;
+/** La lecture restée sans réponse : comptée comme un échec, mais sa réponse peut encore venir. */
+let perdue = null;
+/** Le moteur se tait dans quelques cas : une lecture abandonnée, un trousseau qui attend quelqu'un. */
+const SANS_REPONSE = 60_000;
 function actualiser(demandee) {
   if (relecture) return;
-  relecture = { demandee };
+  relecture = { demandee, delai: setTimeout(perdre, SANS_REPONSE) };
+  perdue = null;
+  rythme.partie(demandee);
   $("actualiser").setAttribute("aria-disabled", "true");
   $("actualiser").textContent = "Lecture…";
   if (demandee) dire("Lecture des produits…");
   window.ipc.postMessage(JSON.stringify({ genre: "actualiser", rang: 0, contenu: "" }));
 }
 $("actualiser").onclick = () => actualiser(true);
+
+/** La lecture est finie, ou perdue : on peut en demander une autre. */
+function rendreLaMain() {
+  clearTimeout(relecture?.delai);
+  relecture = null;
+  $("actualiser").removeAttribute("aria-disabled");
+  $("actualiser").textContent = "Actualiser";
+}
+function perdre() {
+  const raison = "la réponse n’est pas venue";
+  perdue = relecture;
+  rendreLaMain();
+  direLEchec(raison);
+  if (rythme.finie(false) || perdue.demandee) dire(`Produits non relus\u00a0: ${raison}.`, "erreur");
+}
+
+const rythme = creerRelecture(() => actualiser(false));
+/** Son onglet est-il devant ? Hors champ, la page reste « visible » pour WebKit : la coque le lui dit. */
+let devant = false;
+const regarder = () => rythme.regarder(devant && document.visibilityState === "visible");
+window.addEventListener("alpaga-devant", ({ detail }) => {
+  devant = detail === true;
+  regarder();
+});
+document.addEventListener("visibilitychange", regarder);
 
 /**
  * Remplace les produits. La personne garde sa place, si elle existe encore : fiche, liste, tuile, focus.
@@ -756,10 +792,11 @@ function remplacer(donnees) {
 
 /** Ce que le moteur a lu, ou pourquoi il n'a rien lu : les produits d'avant sont alors toujours là. */
 window.addEventListener("alpaga-source", ({ detail }) => {
-  const demandee = relecture?.demandee;
-  relecture = null;
-  $("actualiser").removeAttribute("aria-disabled");
-  $("actualiser").textContent = "Actualiser";
+  // En retard, une réussite compte ; un échec l'est déjà, et s'est déjà dit.
+  const tardive = perdue !== null;
+  const { demandee } = relecture ?? perdue ?? {};
+  perdue = null;
+  rendreLaMain();
   $("actualiser").hidden = !detail.lecture;
   direLaSource(detail);
   let partie = null;
@@ -767,7 +804,10 @@ window.addEventListener("alpaga-source", ({ detail }) => {
     montres = empreinte(detail);
     partie = remplacer(detail);
   }
-  if (detail.lecture?.erreur) dire(`Produits non relus\u00a0: ${detail.lecture.erreur}.`, "erreur");
+  const erreur = detail.lecture?.erreur;
+  const compte = detail.lecture && !(tardive && erreur);
+  const premier = compte && rythme.finie(!erreur);
+  if (erreur) compte && (premier || demandee) && dire(`Produits non relus\u00a0: ${erreur}.`, "erreur");
   else if (partie) dire(`Produits à jour\u00a0: ${partie} n’y figure plus, sa fiche est fermée.`);
   else if (demandee) dire(`Produits à jour\u00a0: ${pluriel(produits.length)}.`);
 });

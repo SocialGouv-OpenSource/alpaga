@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
+import { unreadDigests } from "../lib/digest";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
@@ -38,6 +39,7 @@ import {
   type SectionSort,
   setChannelUnread,
   setState,
+  showDigest,
   showThreads,
   toggleSection,
   unreadThreadCount,
@@ -66,6 +68,7 @@ import {
   IconInfo,
   IconKey,
   IconKeyboard,
+  IconList,
   IconLogout,
   IconMessage,
   IconMore,
@@ -1216,7 +1219,24 @@ export function Sidebar() {
     [timelines, channels, participated, threadsRead],
   );
   const s = { channels, channelId, view, rhs, collapsed };
+  // La Synthèse (#1022) n’a sa ligne qu’une fois activée.
+  const digestOn = useStore((st) => st.digest.enabled);
+  const freshDigests = useStore((st) => unreadDigests(st.digest));
   const quick = [
+    ...(digestOn
+      ? [
+          {
+            key: "digest",
+            label: "Synthèse",
+            icon: <IconList />,
+            count: freshDigests,
+            unread: plural(freshDigests, "synthèse non lue", "synthèses non lues"),
+            active: s.view === "digest",
+            page: true,
+            onClick: showDigest,
+          },
+        ]
+      : []),
     {
       key: "threads",
       label: "Fils de discussion",
@@ -1224,6 +1244,8 @@ export function Sidebar() {
       count: freshThreads,
       unread: plural(freshThreads, "fil non lu", "fils non lus"),
       active: s.view === "threads",
+      // Change la vue principale ; les autres ouvrent et ferment le panneau de droite.
+      page: true,
       onClick: showThreads,
     },
     {
@@ -1233,6 +1255,7 @@ export function Sidebar() {
       count: allMentions,
       unread: plural(allMentions, "non lue", "non lues"),
       active: mentionsOpen,
+      page: false,
       onClick: openMentions,
     },
     {
@@ -1242,6 +1265,7 @@ export function Sidebar() {
       count: 0,
       unread: "",
       active: s.rhs?.kind === "saved",
+      page: false,
       onClick: () => openPanel("saved"),
     },
     {
@@ -1251,6 +1275,7 @@ export function Sidebar() {
       count: 0,
       unread: "",
       active: s.rhs?.kind === "drafts",
+      page: false,
       onClick: () => openPanel("drafts"),
     },
     {
@@ -1260,6 +1285,7 @@ export function Sidebar() {
       count: 0,
       unread: "",
       active: s.rhs?.kind === "reminders",
+      page: false,
       onClick: () => openPanel("reminders"),
     },
   ];
@@ -1298,9 +1324,9 @@ export function Sidebar() {
                 type="button"
                 className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
                 aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
-                aria-current={q.key === "threads" && q.active ? "page" : undefined}
+                aria-current={q.page && q.active ? "page" : undefined}
                 // Les autres ouvrent et ferment le panneau de droite : un bouton bascule (RGAA 7.1).
-                aria-pressed={q.key === "threads" ? undefined : q.active}
+                aria-pressed={q.page ? undefined : q.active}
                 onClick={q.onClick}
               >
                 {q.icon}
