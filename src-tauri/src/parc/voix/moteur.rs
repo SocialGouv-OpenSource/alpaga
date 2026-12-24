@@ -19,14 +19,42 @@ pub const MAX_SECONDS: usize = 13;
 const FFT: usize = 400;
 const HOP: usize = 160;
 const MELS: usize = 80;
-/// Whisper lit toujours trente secondes ; ce qui manque est du silence.
-const FRAMES: usize = 3000;
+/// Images de dix millisecondes, en une seconde.
+const FRAMES: usize = RATE / HOP;
 /// En dessous de ce niveau, il n'y a rien à entendre.
 const SILENCE: f32 = 0.006;
 /// La liste des jetons d'un modèle pèse 2 à 3 Mio.
 const MAX_TOKENS: u64 = 16 * 1024 * 1024;
 /// Jetons d'indices au plus : chacun allonge le calcul.
 const MAX_HINTS: usize = 120;
+
+/// Combien de secondes le modèle reçoit ; ce qui manque au son est du silence. Whisper a appris
+/// sur trente.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(try_from = "usize")]
+pub enum Input {
+    #[default]
+    Full,
+    /// Tout juste une phrase : plus vite lu, mais des phrases s'y perdent.
+    Short,
+}
+
+impl Input {
+    pub fn seconds(self) -> usize {
+        match self {
+            Self::Full => 30,
+            Self::Short => MAX_SECONDS,
+        }
+    }
+}
+
+impl TryFrom<usize> for Input {
+    type Error = &'static str;
+
+    fn try_from(seconds: usize) -> Result<Self, Self::Error> {
+        [Self::Full, Self::Short].into_iter().find(|input| input.seconds() == seconds).ok_or("ni 30 ni 13 secondes")
+    }
+}
 
 /// Le modèle de ce dossier, prêt à lire. `threads` : fils de calcul.
 #[cfg(feature = "voix")]
@@ -66,10 +94,10 @@ impl Engine {
 
 #[cfg(feature = "voix")]
 impl super::Reader for Engine {
-    fn read(&self, sound: &[i16], hints: &str) -> Result<String> {
+    fn read(&self, sound: &[i16], hints: &str, input: Input) -> Result<String> {
         let Some(sound) = audible(sound)? else { return Ok(String::new()) };
-        let mut features = self.mel.of(&sound);
-        let view = StorageView::new(&[1, MELS, FRAMES], &mut features, Device::CPU)?;
+        let (shape, mut features) = self.mel.of(&sound, input);
+        let view = StorageView::new(&shape, &mut features, Device::CPU)?;
         let prompt = self.tokens.prompt(hints);
         let options = WhisperOptions {
             beam_size: 3,
@@ -187,24 +215,27 @@ impl Mel {
         Self { window, bands }
     }
 
-    fn of(&self, sound: &[f32]) -> Vec<f32> {
+    /// Les données d'un son pour le modèle, et leur forme.
+    fn of(&self, sound: &[f32], input: Input) -> ([usize; 3], Vec<f32>) {
+        let frames = input.seconds() * FRAMES;
         // L'image est centrée sur son instant : le début se prolonge en miroir.
         let half = FFT / 2;
         let at = |i: isize| sound.get(i.unsigned_abs()).copied().map_or(0.0, f64::from);
         // Au-delà du son, tout est silence : une seule valeur, inutile à calculer.
-        let used = (sound.len() / HOP + 3).min(FRAMES);
-        let mut out = vec![1e-10f64.log10(); MELS * FRAMES];
+        let used = (sound.len() / HOP + 3).min(frames);
+        let mut out = vec![1e-10f64.log10(); MELS * frames];
         for frame in 0..used {
             let start = (frame * HOP) as isize - half as isize;
             let samples: Vec<(f64, f64)> = (0..FFT).map(|i| (at(start + i as isize) * self.window[i], 0.0)).collect();
             let power: Vec<f64> = fft(&samples).iter().take(half + 1).map(|(re, im)| re * re + im * im).collect();
             for (band, (first, weights)) in self.bands.iter().enumerate() {
                 let energy: f64 = weights.iter().zip(&power[*first..]).map(|(w, p)| w * p).sum();
-                out[band * FRAMES + frame] = energy.max(1e-10).log10();
+                out[band * frames + frame] = energy.max(1e-10).log10();
             }
         }
         let loudest = out.iter().copied().fold(f64::MIN, f64::max);
-        out.iter().map(|value| ((value.max(loudest - 8.0) + 4.0) / 4.0) as f32).collect()
+        let features = out.iter().map(|value| ((value.max(loudest - 8.0) + 4.0) / 4.0) as f32).collect();
+        ([1, MELS, frames], features)
     }
 }
 
@@ -246,14 +277,32 @@ mod tests {
         let mel = Mel::new();
         assert_eq!(mel.bands.len(), MELS);
         let loudest = |sound: &[f32]| {
-            let out = mel.of(sound);
-            assert_eq!(out.len(), MELS * FRAMES);
+            let ([_, _, frames], out) = mel.of(sound, Input::Full);
             // Le silence ajouté après le son est au plancher.
-            assert!(out[FRAMES - 1] <= out[50]);
-            (0..MELS).max_by(|a, b| out[a * FRAMES + 50].total_cmp(&out[b * FRAMES + 50])).unwrap()
+            assert!(out[frames - 1] <= out[50]);
+            (0..MELS).max_by(|a, b| out[a * frames + 50].total_cmp(&out[b * frames + 50])).unwrap()
         };
         let bands = [200.0, 1000.0, 4000.0].map(|hz| loudest(&note(hz)));
         assert!(bands.is_sorted() && bands[0] < bands[1] && bands[1] < bands[2], "{bands:?}");
+    }
+
+    /// L'entrée courte ne retire que du silence : la plus longue des phrases y tient, et ses images
+    /// sont celles de l'entrée entière.
+    #[test]
+    fn l_entree_courte_ne_retire_que_du_silence() {
+        let mel = Mel::new();
+        let sound: Vec<f32> = (0..2 * RATE).map(|i| (0.5 * (i as f64 / 7.0).sin()) as f32).collect();
+        let (whole, full) = mel.of(&sound, Input::Full);
+        let (shape, short) = mel.of(&sound, Input::Short);
+        assert_eq!((whole, full.len()), ([1, 80, 3000], 80 * 3000));
+        assert_eq!((shape, short.len()), ([1, 80, 1300], 80 * 1300));
+        for band in 0..MELS {
+            let (of_full, of_short) = (&full[band * 3000..][..3000], &short[band * 1300..][..1300]);
+            assert_eq!(of_full[..1300], *of_short);
+            assert!(of_full[1300..].iter().all(|value| *value == of_full[1299]));
+        }
+        // La plus longue phrase remplit l'entrée courte, sans la dépasser.
+        assert_eq!(mel.of(&vec![0.5; MAX_SECONDS * RATE], Input::Short).0, shape);
     }
 
     /// Les jetons écrivent des octets : les accents font l'aller-retour.

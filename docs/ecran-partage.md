@@ -141,6 +141,7 @@ La voix a besoin d'un modèle, posé à la main sur le PC. Le fichier dit où il
 - **`modele`** : le dossier. Dans ce fichier, chaque `\` s'écrit deux fois.
 - **`empreintes`** : celles de l'exemple sont inventées. Sous PowerShell, `Get-FileHash -Algorithm SHA256 *` les donne pour tout le dossier.
 - **`indices`** : quelques noms de produits fréquents, pour aider le modèle à les écrire.
+- **`entree`** : facultatif. Les secondes de son données au modèle, complétées par du silence : `30`, ou `13` pour qu'un ordre soit lu à peu près deux fois plus vite. À 13, une phrase sort plus souvent mal lue. Quand la page en doute, elle la fait relire à 30. Un ordre mal lu mais plausible n'est pas relu, et s'exécute tel quel.
 
 Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre compris, et quand la session se verrouille.
 

@@ -32,6 +32,8 @@ use crate::coque::{self, NotListening, Status};
 
 mod moteur;
 
+use moteur::Input;
+
 const CONFIG: &str = "voix.json";
 /// Sans ordre compris pendant ce temps, l'écoute se coupe.
 const QUIET: Duration = Duration::from_secs(180);
@@ -58,13 +60,17 @@ struct Settings {
     /// Quelques noms fréquents, en plus des ordres.
     #[serde(default)]
     indices: Vec<String>,
+    /// Les secondes données au modèle pour la première lecture d'une phrase : 30, ou 13 pour
+    /// aller plus vite. La seconde lecture en a toujours 30.
+    #[serde(default)]
+    entree: Input,
 }
 
 /// Un modèle chargé.
 trait Reader {
     /// Le texte entendu, en français ; vide s'il n'y a rien. `hints` : des mots
     /// attendus, qui aident le modèle à les écrire.
-    fn read(&self, sound: &[i16], hints: &str) -> anyhow::Result<String>;
+    fn read(&self, sound: &[i16], hints: &str, input: Input) -> anyhow::Result<String>;
 }
 
 /// Le dossier du modèle est-il celui qu'attend `voix.json` ? Chaque fichier a son empreinte,
@@ -420,11 +426,14 @@ fn run(app: &impl Outside, load: Load, settings: &Settings, work: &Receiver<Job>
         let started = Instant::now();
         let second = again.is_some();
         let names = again.unwrap_or_else(|| settings.indices.clone());
-        let text = engine.read(&sound, &format!("{ORDERS}, {}", names.join(", "))).unwrap_or_default();
+        // L'entrée courte perd des phrases : la seconde lecture est là pour les rattraper.
+        let input = if second { Input::Full } else { settings.entree };
+        let text = engine.read(&sound, &format!("{ORDERS}, {}", names.join(", ")), input).unwrap_or_default();
         tracing::info!(
-            "voix : phrase de {:.1} s lue en {} ms, {} caractères{}",
+            "voix : phrase de {:.1} s lue en {} ms, entrée de {} s, {} caractères{}",
             sound.len() as f32 / moteur::RATE as f32,
             started.elapsed().as_millis(),
+            input.seconds(),
             text.chars().count(),
             if second { " (seconde lecture)" } else { "" },
         );
@@ -507,22 +516,26 @@ mod tests {
         }
     }
 
-    /// Un modèle factice : il rend la longueur du son, et ses indices.
+    /// Un modèle factice : il rend la longueur du son, les secondes de son entrée, et ses indices.
     struct Parrot;
 
     impl Reader for Parrot {
-        fn read(&self, sound: &[i16], hints: &str) -> anyhow::Result<String> {
-            Ok(format!("{} {hints}", sound.len()))
+        fn read(&self, sound: &[i16], hints: &str, input: Input) -> anyhow::Result<String> {
+            Ok(format!("{} {} {hints}", sound.len(), input.seconds()))
         }
     }
 
     /// Le fil du modèle, du premier travail au dernier, avec un modèle factice ou absent.
     fn worked(listener: &Listener, load: Load, jobs: Vec<Job>) {
+        worked_with(listener, load, jobs, Input::Full);
+    }
+
+    fn worked_with(listener: &Listener, load: Load, jobs: Vec<Job>, entree: Input) {
         let (send, work) = channel();
         jobs.into_iter().for_each(|job| send.send(job).unwrap());
         drop(send);
         let folder = Folder::new();
-        run(listener, load, &folder.settings(), &work);
+        run(listener, load, &Settings { entree, ..folder.settings() }, &work);
     }
 
     /// Un dossier de modèle, avec deux fichiers.
@@ -545,7 +558,7 @@ mod tests {
                 ("config.json", "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"),
             ];
             let empreintes = prints.map(|(name, print)| (name.to_owned(), print.to_owned())).into();
-            Settings { modele: self.0.clone(), empreintes, indices: vec!["Galet".into()] }
+            Settings { modele: self.0.clone(), empreintes, indices: vec!["Galet".into()], entree: Input::Full }
         }
     }
 
@@ -618,8 +631,8 @@ mod tests {
             *page.told.borrow(),
             [
                 json!({ "etat": "pret" }),
-                json!({ "etat": "texte", "rang": 7, "texte": format!("3 {ORDERS}, Galet"), "seconde": false }),
-                json!({ "etat": "texte", "rang": 7, "texte": format!("3 {ORDERS}, Gué, Meule"), "seconde": true }),
+                json!({ "etat": "texte", "rang": 7, "texte": format!("3 30 {ORDERS}, Galet"), "seconde": false }),
+                json!({ "etat": "texte", "rang": 7, "texte": format!("3 30 {ORDERS}, Gué, Meule"), "seconde": true }),
             ]
         );
         assert_eq!((page.done.borrow().as_slice(), page.stopped.borrow().len()), ([true; 2].as_slice(), 0));
@@ -628,6 +641,22 @@ mod tests {
             let closed = Listener { open: Cell::new(open), ..Listener::default() };
             worked(&closed, load, phrases());
             assert_eq!((closed.told.borrow().len(), closed.done.borrow().as_slice()), (1, [false; 2].as_slice()));
+        }
+    }
+
+    /// L'entrée courte ne vaut que pour la première lecture : la seconde garde trente secondes.
+    #[test]
+    fn la_seconde_lecture_a_toujours_l_entree_entiere() {
+        for (entree, first) in [(Input::Full, "3 30 "), (Input::Short, "3 13 ")] {
+            let page = Listener { open: Cell::new(Some(1)), ..Listener::default() };
+            let phrase = |again| Job::Phrase { turn: 1, number: 1, sound: vec![0; 3], again };
+            // Une troisième phrase, après : le réglage n'a pas bougé.
+            let jobs = vec![phrase(None), phrase(Some(vec!["Gué".into()])), phrase(None)];
+            worked_with(&page, |_, _| Ok(Box::new(Parrot)), jobs, entree);
+            let texts: Vec<String> =
+                page.told.borrow().iter().map(|told| told["texte"].as_str().unwrap().to_owned()).collect();
+            assert_eq!(texts.len(), 3);
+            assert!(texts[0].starts_with(first) && texts[1].starts_with("3 30 ") && texts[2] == texts[0], "{texts:?}");
         }
     }
 
@@ -815,5 +844,17 @@ mod tests {
         let read = |text: &str| serde_json::from_str::<Settings>(text);
         assert_eq!(read(r#"{"modele":"/x","indices":["Galet"]}"#).unwrap().indices, ["Galet"]);
         assert!(read("{}").is_err() && read(r#"{"modele":"/x","serveur":"y"}"#).is_err());
+    }
+
+    /// L'entrée du modèle : 30 secondes, ou 13. Toute autre valeur refuse le fichier entier.
+    #[test]
+    fn l_entree_se_regle_a_treize_ou_trente() {
+        let read = |value: &str| serde_json::from_str::<Settings>(&format!(r#"{{"modele":"/x"{value}}}"#));
+        assert_eq!(read("").unwrap().entree, Input::Full);
+        assert_eq!(read(r#","entree":30"#).unwrap().entree, Input::Full);
+        assert_eq!(read(r#","entree":13"#).unwrap().entree, Input::Short);
+        for other in ["0", "14", "20", "-13", "13.0", "\"13\"", "null", "[13]"] {
+            assert!(read(&format!(r#","entree":{other}"#)).is_err(), "{other}");
+        }
     }
 }
