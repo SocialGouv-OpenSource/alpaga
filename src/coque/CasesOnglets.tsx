@@ -96,7 +96,7 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
     setError(null);
     setOccupe(true);
     try {
-      await garder(cle, valeur);
+      await garder(cle, valeur, secret.pour);
       changer(null);
     } catch (e) {
       setError(errorText(e));
