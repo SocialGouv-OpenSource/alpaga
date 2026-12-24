@@ -83,8 +83,11 @@ impl Form {
 /// `Info.plist`) : sans celui de la caméra, WebKit la refuse sans poser de question. Le jour où
 /// l'app Mac déclare la caméra, ce détour est à relire.
 ///
-/// **Aucune intégration ne s'allume sur Mac** avant que le témoin de l'écran passe dans une vraie
-/// app, et que la cause de la fermeture vue sans ces réglages soit connue (`docs/securite.md`).
+/// Que la page n'a plus de quoi demander l'écran ni la dictée est prouvé dans une vraie app, sur
+/// macOS 26.7.3 (`docs/securite.md`). Sans ces réglages, la page qui demande l'écran y ferme tout
+/// Alpaga : WebKit s'arrête en préparant la demande.
+/// **Une page qui doit demander l'écran exige donc une réponse de l'app à cette demande**,
+/// éprouvée dans une vraie app.
 ///
 /// Une page d'un autre éditeur sans droit au micro n'ouvre toujours pas d'onglet
 /// ([`Integration::own_code`]) : la fermeture ci-dessus tient à des réglages privés de WebKit.
