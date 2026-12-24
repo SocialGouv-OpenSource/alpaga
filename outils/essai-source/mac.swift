@@ -15,7 +15,7 @@
 //   presentation                  ce que l'app devant demande au système : Dock et barre des menus
 //   dock                          le Dock est-il à l'écran, et où
 //   dock-fenetres                 les fenêtres du Dock, selon le serveur de fenêtres
-//   souris <bas|milieu>           mener la souris au bord bas de l'écran, ou l'en retirer
+//   souris <bas|milieu> <façon>   mener la souris au bord bas de l'écran, ou l'en retirer ; dit où elle est
 //   touche <pid> <nom>            une touche, l'app devant : echap, ctrl-w, agrandir, reduire, reel, x
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
 //
@@ -218,17 +218,31 @@ case "dock-fenetres":
     print("calque \(calque), \(Int(l))x\(Int(h)) en \(Int(x)),\(Int(y)), \(la ? "à l'écran" : "hors de l'écran"), opacité \(opacite)")
   }
 case "souris":
+  // Façons de pousser contre le bord : « pousser » suffit sur puce Apple. « insister » dure trois
+  // secondes et bouge un peu de côté. « materiel » fait de même, au nom d'une vraie souris.
   let ecran = CGDisplayBounds(CGMainDisplayID())
-  let bas = nom(2) == "bas"
+  let (bas, facon) = (nom(2) == "bas", nom(3))
   let but = CGPoint(x: ecran.midX, y: bas ? ecran.maxY - 1 : ecran.midY)
-  // Comme une main : elle descend, puis pousse contre le bord. Un saut d'un coup ne réveille pas le Dock.
-  for pas in 1...40 {
-    let y = bas ? min(but.y, ecran.midY + ecran.height / 2 * Double(pas) / 20) : but.y
-    guard let geste = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: but.x, y: y), mouseButton: .left) else { finir("geste impossible") }
-    geste.setIntegerValueField(.mouseEventDeltaY, value: bas ? 12 : 0)
+  let source = facon == "materiel" ? CGEventSource(stateID: .hidSystemState) : nil
+  func bouger(_ x: Double, _ y: Double, _ pousse: Int64) {
+    guard let geste = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left) else { finir("geste impossible") }
+    geste.setIntegerValueField(.mouseEventDeltaY, value: pousse)
     envoyer(geste)
     usleep(25_000)
   }
+  // Comme une main : elle descend, puis pousse contre le bord. Un saut d'un coup ne réveille pas le Dock.
+  for pas in 1...40 {
+    bouger(but.x, bas ? min(but.y, ecran.midY + ecran.height / 2 * Double(pas) / 20) : but.y, bas ? 12 : 0)
+  }
+  if bas, facon != "pousser" {
+    let fin = Date().addingTimeInterval(3)
+    var pas = 0
+    while Date() < fin {
+      pas += 1
+      bouger(but.x + Double(pas % 2), but.y, 40)
+    }
+  }
+  print("\(CGEvent(source: nil)?.location ?? .zero) dans \(ecran)")
 case "touche":
   // La place des lettres sur le clavier de cette machine, qui est américain.
   let touches: [String: (CGKeyCode, CGEventFlags)] = [

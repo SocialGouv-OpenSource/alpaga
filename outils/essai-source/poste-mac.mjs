@@ -254,7 +254,8 @@ export function posteMac({ app, sortie, travail }) {
         },
       };
     },
-    souris: (ou) => void mac("souris", ou),
+    /** `facon` : celle que `detecteurDuDock` a prouvée sur cette machine, sinon la première. Rend où elle est arrivée. */
+    souris: (ou, facon = process.env.SOURIS_FACON || "pousser") => mac("souris", ou, facon).trim(),
     touche: (laquelle) => void mac("touche", pid, laquelle),
     /** Toutes les fenêtres à l'écran : « numéro|programme|calque|taille ». */
     fenetres: () => mac("ecran").split("\n").filter(Boolean),

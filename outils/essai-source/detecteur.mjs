@@ -8,6 +8,7 @@
 // Sur Mac, la même question pour le Dock : l'image du bas de l'écran le voit-elle ? Sans l'app, par le
 // réglage de macOS qui le masque au repos.
 
+import { appendFileSync } from "node:fs";
 import http from "node:http";
 import { attendre, change, dormir, seulementSurGitHub } from "./commun.mjs";
 
@@ -99,13 +100,17 @@ export function partDeBande(avant, apres, seuil) {
   return { vu: lue >= seuil, dit: `${(lue * 100).toFixed(1)} %` };
 }
 
+/** Les façons de mener la souris en bas, la plus simple d'abord (`mac.swift`). */
+const FACONS = ["pousser", "insister", "materiel"];
 /**
  * Mac. Rend `vrai` si le bas de l'écran change quand le Dock part, puis quand la souris le fait venir,
  * et ne change pas au repos. Sinon « le Dock n'est pas dessiné » ne voudrait rien dire.
+ * Le même geste ne le fait pas venir sur toutes les machines : la première façon qui y arrive ici est
+ * gardée pour les sujets (`SOURIS_FACON`).
  */
 export async function detecteurDuDock(poste, { seuil, notes }) {
-  const attendreLeDock = async (vu) => {
-    const la = await attendre(() => poste.dock().vu === vu, 20);
+  const attendreLeDock = async (vu, delai = 20) => {
+    const la = await attendre(() => poste.dock().vu === vu, delai);
     // Il glisse : l'image attend qu'il ait fini.
     await dormir(2000);
     return la;
@@ -119,11 +124,23 @@ export async function detecteurDuDock(poste, { seuil, notes }) {
     const parti = poste.bande();
     await dormir(3000);
     const calme = poste.bande();
-    poste.souris("bas");
-    await attendreLeDock(true);
-    const [depart, repos, venue] = [[la, parti], [parti, calme], [calme, poste.bande()]].map(([a, b]) => partDeBande(a, b, seuil));
-    notes.dire(`Détecteur du Dock : ${depart.dit} du bas de l'écran change quand il part, ${repos.dit} au repos, ${venue.dit} quand la souris le fait venir ; seuil ${seuil * 100} %`);
-    return depart.vu && !repos.vu && venue.vu;
+    const [depart, repos] = [[la, parti], [parti, calme]].map(([a, b]) => partDeBande(a, b, seuil));
+    notes.dire(`Détecteur du Dock : ${depart.dit} du bas de l'écran change quand il part, ${repos.dit} au repos ; seuil ${seuil * 100} %`);
+    if (!depart.vu || repos.vu) return false;
+    for (const facon of FACONS) {
+      const arrivee = poste.souris("bas", facon);
+      await attendreLeDock(true, 8);
+      const venue = partDeBande(calme, poste.bande(), seuil);
+      notes.dire(`Détecteur du Dock : souris en bas, façon « ${facon} », arrivée en ${arrivee} : ${venue.dit} change, le Dock se dit en ${poste.dock().place}`);
+      if (venue.vu) {
+        if (process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `SOURIS_FACON=${facon}\n`);
+        process.env.SOURIS_FACON = facon;
+        return true;
+      }
+      poste.souris("milieu");
+      await attendreLeDock(false, 8);
+    }
+    return false;
   } finally {
     poste.souris("milieu");
     poste.cacherLeDock(false);
