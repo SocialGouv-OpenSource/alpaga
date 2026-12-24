@@ -25,6 +25,7 @@ use matrix_sdk::{
         events::{
             AnyStrippedStateEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
             room::{
+                encrypted::Relation as EncryptedRelation,
                 member::MembershipState,
                 message::{MessageType, Relation},
             },
@@ -47,8 +48,9 @@ use tauri_plugin_notification::NotificationExt;
 
 #[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
-use crate::matrix::room_mentions;
+use crate::matrix::{room_mentions, unmarked::unmarked};
 use crate::model::{NotifyMode, RoomsUpdate};
+use crate::sound;
 // Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
 use crate::texte::{invisible, is_direction_control};
 
@@ -73,10 +75,8 @@ const MAX_DISPLAYED: usize = 50;
 
 #[cfg(target_os = "macos")]
 const SOUND: &str = "NSUserNotificationDefaultSoundName";
-/// Linux : nom de la spécification freedesktop des sons, joué par le service
-/// de notifications du bureau.
-#[cfg(target_os = "linux")]
-const SOUND: &str = "message-new-instant";
+/// Linux : aucun son n'est demandé au bureau, qui ne le joue pas toujours ; la
+/// page joue celui qui est réglé (#993, `sound.rs`).
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 const SOUND: &str = "Default";
 
@@ -93,12 +93,62 @@ pub struct NotificationPrefs {
     /// réglages d'avant #358 : la pastille reste comme elle était.
     #[serde(default = "BadgeCount::before_358")]
     pub badge: BadgeCount,
+    /// Linux (#993) : volume du son des bannières, de 0 à 100.
+    #[serde(deserialize_with = "volume_up_to_100")]
+    pub volume: u8,
+}
+
+/// Le volume lu dans le fichier des réglages ou reçu de la page : au-delà de
+/// 100, 100. Un nombre trop grand ne fait pas perdre les autres réglages.
+fn volume_up_to_100<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    u64::deserialize(deserializer).map(|volume| volume.min(100) as u8)
 }
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { enabled: true, sound: true, preview: true, badge: BadgeCount::All }
+        Self { enabled: true, sound: true, preview: true, badge: BadgeCount::All, volume: sound::DEFAULT_VOLUME }
     }
+}
+
+impl NotificationPrefs {
+    /// Ce que la page reçoit pour jouer le son d'une bannière (#993).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn cue(self, custom: Option<&sound::Chosen>) -> sound::Cue {
+        sound::Cue { volume: self.volume, custom: custom.map(|chosen| chosen.mime.clone()) }
+    }
+}
+
+/// Les réglages tels que la page les montre : avec le son choisi, qui ne
+/// change que par ses propres commandes (#993). La page renvoie ces réglages
+/// en entier ; le son choisi qu'elle y laisse est ignoré.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefsView {
+    #[serde(flatten)]
+    pub prefs: NotificationPrefs,
+    pub custom_sound: Option<sound::Chosen>,
+    /// Alpaga joue lui-même le son des bannières (Linux) : la page montre son
+    /// volume et le son choisi. Ailleurs, c'est le son du système.
+    pub own_sound: bool,
+}
+
+/// Une erreur de fichier, montrée sans son chemin, qui contient le nom de la
+/// session : le détail va dans le journal.
+fn hidden_path(error: anyhow::Error, shown: &str) -> anyhow::Error {
+    tracing::warn!("{shown} {error:#}");
+    anyhow::anyhow!("{shown}")
+}
+
+/// Un son choisi dont le fichier manque (effacé à la main, réglages restaurés
+/// sans lui, écriture interrompue) est oublié, avec une trace : sinon, plus
+/// aucune bannière ne sonnerait. Vrai s'il a été oublié.
+fn forget_missing_sound(saved: &mut Saved, dir: Option<&std::path::Path>) -> bool {
+    if saved.custom_sound.is_none() || dir.is_some_and(sound::present) {
+        return false;
+    }
+    tracing::warn!("son choisi introuvable dans les réglages : retour au son d'Alpaga");
+    saved.custom_sound = None;
+    true
 }
 
 /// Ce que compte la pastille de l'app (#358).
@@ -136,6 +186,10 @@ struct Saved {
     /// « Ne pas déranger » (#645) : ni bannière ni son jusqu'à cette heure.
     #[serde(skip_serializing_if = "Option::is_none")]
     do_not_disturb: Option<DoNotDisturb>,
+    /// Ordinateur (#993) : le son choisi pour les bannières, rangé à côté de ces
+    /// réglages (`sound.rs`) ; rien : le son d'Alpaga.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    custom_sound: Option<sound::Chosen>,
 }
 
 /// « Ne pas déranger » (#645), propre à l'appareil : les bannières et leurs sons
@@ -224,9 +278,11 @@ impl Shown {
 /// invitation en attente. Leurs notifications peuvent partir (#491, #787).
 #[cfg(any(target_os = "android", all(target_os = "macos", not(sans_tauri)), test))]
 fn read_rooms(update: &RoomsUpdate) -> HashSet<&str> {
+    // Un canal remplacé (#1139) n'a plus de non-lu à montrer : ses bannières partent aussi.
     update
         .channels
         .iter()
+        .chain(&update.replaced)
         .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
         .map(|channel| channel.id.as_str())
         .collect()
@@ -350,9 +406,49 @@ enum What {
 #[cfg(sans_tauri)]
 pub use crate::sans_tauri::Alerts;
 
+/// Là où paraissent les bannières et la pastille : l'app. Les essais ont le
+/// leur, sans fenêtre ni système, qui note les bannières demandées (#575).
+#[cfg(not(sans_tauri))]
+enum Desk {
+    App(AppHandle),
+    #[cfg(test)]
+    Test(std::sync::Arc<TestDesk>),
+}
+
+#[cfg(not(sans_tauri))]
+impl Desk {
+    /// L'app ; toujours là hors des essais.
+    fn app(&self) -> Option<&AppHandle> {
+        match self {
+            Desk::App(app) => Some(app),
+            #[cfg(test)]
+            Desk::Test(_) => None,
+        }
+    }
+}
+
+/// Une bannière demandée au système, vue par un essai.
+#[cfg(all(test, not(sans_tauri)))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestBanner {
+    pub title: String,
+    pub body: String,
+    pub room_id: Option<String>,
+    pub sound: bool,
+}
+
+/// Le bureau des essais.
+#[cfg(all(test, not(sans_tauri)))]
+#[derive(Default)]
+pub(crate) struct TestDesk {
+    pub banners: Mutex<Vec<TestBanner>>,
+    /// La fenêtre d'Alpaga est au premier plan.
+    pub in_front: AtomicBool,
+}
+
 #[cfg(not(sans_tauri))]
 pub struct Alerts {
-    app: AppHandle,
+    desk: Desk,
     path: Option<PathBuf>,
     saved: Mutex<Saved>,
     session: Mutex<Option<Session>>,
@@ -382,13 +478,24 @@ pub struct Alerts {
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
-        let saved: Saved = path
+        Self::on(Desk::App(app), path)
+    }
+
+    /// Sur le bureau d'un essai, avec les réglages de départ, non enregistrés.
+    #[cfg(test)]
+    pub(crate) fn for_test(desk: std::sync::Arc<TestDesk>) -> Self {
+        Self::on(Desk::Test(desk), None)
+    }
+
+    fn on(desk: Desk, path: Option<PathBuf>) -> Self {
+        let mut saved: Saved = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        Self {
-            app,
+        let forgotten = forget_missing_sound(&mut saved, path.as_deref().and_then(std::path::Path::parent));
+        let alerts = Self {
+            desk,
             path,
             #[cfg(target_os = "android")]
             shown: Mutex::new(Shown::restore(&saved.displayed)),
@@ -403,7 +510,11 @@ impl Alerts {
             badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
             wake: Mutex::new(None),
+        };
+        if forgotten {
+            alerts.save();
         }
+        alerts
     }
 
     pub fn prefs(&self) -> NotificationPrefs {
@@ -440,6 +551,71 @@ impl Alerts {
         true
     }
 
+    /// Les réglages pour la page, avec le son choisi (#993).
+    pub fn prefs_view(&self) -> PrefsView {
+        let dir = self.settings_dir().ok();
+        let mut saved = self.saved.lock().unwrap();
+        let forgotten = forget_missing_sound(&mut saved, dir);
+        let view = PrefsView {
+            prefs: saved.notifications,
+            custom_sound: saved.custom_sound.clone(),
+            own_sound: cfg!(target_os = "linux"),
+        };
+        drop(saved);
+        if forgotten {
+            self.save();
+        }
+        view
+    }
+
+    /// Le dossier des réglages, où le son choisi est rangé (#993).
+    fn settings_dir(&self) -> anyhow::Result<&std::path::Path> {
+        use anyhow::Context;
+        self.path.as_deref().and_then(std::path::Path::parent).context("dossier des réglages de l'app inconnu")
+    }
+
+    /// Les octets du son choisi, que la page joue (#993). Le fichier et son
+    /// nom changent sous le verrou des réglages : un choix en cours ne laisse
+    /// pas lire le fichier de l'un sous le type de l'autre.
+    pub fn custom_sound(&self) -> anyhow::Result<Vec<u8>> {
+        let dir = self.settings_dir()?;
+        let mut saved = self.saved.lock().unwrap();
+        if saved.custom_sound.is_none() {
+            anyhow::bail!("Aucun son choisi\u{a0}: les notifications jouent le son d’Alpaga.");
+        }
+        if forget_missing_sound(&mut saved, Some(dir)) {
+            drop(saved);
+            self.save();
+            anyhow::bail!("Le son choisi n’est plus là\u{a0}: les notifications joueront le son d’Alpaga.");
+        }
+        sound::read(dir).map_err(|e| hidden_path(e, "Le son choisi ne se lit pas."))
+    }
+
+    /// Retient le son choisi par la personne, à la place du précédent (#993).
+    pub fn set_custom_sound(&self, name: &str, mime: &str, bytes: &[u8]) -> anyhow::Result<PrefsView> {
+        let chosen = sound::check(name, mime, bytes)?;
+        let dir = self.settings_dir()?;
+        {
+            let mut saved = self.saved.lock().unwrap();
+            sound::write(dir, bytes).map_err(|e| hidden_path(e, "Le son n’a pas pu être enregistré."))?;
+            saved.custom_sound = Some(chosen);
+        }
+        self.try_save().map_err(|e| hidden_path(e, "Les réglages n’ont pas pu être enregistrés."))?;
+        Ok(self.prefs_view())
+    }
+
+    /// Revient au son d'Alpaga (#993).
+    pub fn reset_custom_sound(&self) -> anyhow::Result<PrefsView> {
+        let dir = self.settings_dir()?;
+        {
+            let mut saved = self.saved.lock().unwrap();
+            sound::remove(dir).map_err(|e| hidden_path(e, "Le son choisi n’a pas pu être retiré."))?;
+            saved.custom_sound = None;
+        }
+        self.try_save().map_err(|e| hidden_path(e, "Les réglages n’ont pas pu être enregistrés."))?;
+        Ok(self.prefs_view())
+    }
+
     pub fn set_prefs(&self, prefs: NotificationPrefs) {
         self.saved.lock().unwrap().notifications = prefs;
         self.save();
@@ -451,18 +627,22 @@ impl Alerts {
     }
 
     fn save(&self) {
-        let Some(path) = &self.path else { return };
-        let json = serde_json::to_vec_pretty(&*self.saved.lock().unwrap());
-        let written = json.map_err(anyhow::Error::from).and_then(|json| {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            std::fs::write(path, json)?;
-            Ok(())
-        });
-        if let Err(e) = written {
+        if let Err(e) = self.try_save() {
             tracing::warn!("préférences non enregistrées : {e:#}");
         }
+    }
+
+    /// Écrit les réglages. Le verrou est tenu jusqu'à la fin de l'écriture :
+    /// de deux écritures rapprochées, la dernière reste sur le disque.
+    fn try_save(&self) -> anyhow::Result<()> {
+        let Some(path) = &self.path else { return Ok(()) };
+        let saved = self.saved.lock().unwrap();
+        let json = serde_json::to_vec_pretty(&*saved)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, json)?;
+        Ok(())
     }
 
     pub fn set_active_room(&self, room_id: Option<String>) {
@@ -477,8 +657,7 @@ impl Alerts {
         // L'appel attend sa réponse : posé à part, il ne retarde pas la
         // synchronisation, qui démarre juste après.
         #[cfg(mobile)]
-        {
-            let app = self.app.clone();
+        if let Some(app) = self.desk.app().cloned() {
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = app.notification().request_permission() {
                     tracing::warn!("autorisation des notifications non demandée : {e}");
@@ -601,10 +780,10 @@ impl Alerts {
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
     pub fn listen_clicks(&self) {
+        let Some(app) = self.desk.app().cloned() else { return };
         #[cfg(target_os = "macos")]
-        mac::listen_clicks(&self.app);
-        let app = self.app.clone();
-        let _ = self.app.notification().on_action(move |action| {
+        mac::listen_clicks(&app);
+        let _ = app.clone().notification().on_action(move |action| {
             if action.action_id() != "tap" {
                 return;
             }
@@ -627,6 +806,7 @@ impl Alerts {
         let room_id = room.room_id().to_string();
         let highlight = notification.actions.iter().any(Action::is_highlight);
         let targets = room.direct_targets().len();
+        let mut reply = None;
         let (title, body) = match &notification.event {
             RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
                 let Ok(event) = raw.deserialize() else { return false };
@@ -652,6 +832,8 @@ impl Alerts {
                 {
                     return false;
                 }
+                // Un message : sa bannière porte « Répondre » (#967).
+                reply = Some(BannerReply { thread_root: thread_root(&event) });
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
@@ -672,7 +854,7 @@ impl Alerts {
             }
         };
         tracing::debug!(%room_id, highlight, direct = targets > 0, "bannière");
-        self.show(&title, &body, Some(&room_id), self.prefs().sound);
+        self.banner(&title, &body, Some(&room_id), self.prefs().sound, reply.as_ref());
         true
     }
 
@@ -699,7 +881,16 @@ impl Alerts {
         if self.active_room.lock().unwrap().as_deref() != Some(room_id) {
             return false;
         }
-        self.app.get_webview_window("main").is_some_and(|window| {
+        #[cfg(test)]
+        if let Desk::Test(desk) = &self.desk {
+            return desk.in_front.load(Ordering::Relaxed);
+        }
+        // Sous un onglet de la coque, le chat n'est pas sous les yeux.
+        #[cfg(not(sans_tauri))]
+        if crate::coque::chat_covered() {
+            return false;
+        }
+        self.desk.app().and_then(|app| app.get_webview_window("main")).is_some_and(|window| {
             window.is_visible().unwrap_or(false)
                 && window.is_focused().unwrap_or(false)
                 && !window.is_minimized().unwrap_or(false)
@@ -718,7 +909,24 @@ impl Alerts {
         true
     }
 
+    /// Une bannière qui n'attend pas de réponse : essai, rappel, invitation, résumé.
     fn show(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+        self.banner(title, body, room_id, sound, None);
+    }
+
+    /// `reply` : la bannière d'un message, à laquelle on peut répondre sans
+    /// ouvrir Alpaga (#967). Sur Mac seulement pour l'instant : ailleurs, la
+    /// bannière ne fait qu'ouvrir le canal.
+    fn banner(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
+        #[cfg(not(target_os = "macos"))]
+        let _ = reply;
+        #[cfg(test)]
+        if let Desk::Test(desk) = &self.desk {
+            let room_id = room_id.map(str::to_owned);
+            desk.banners.lock().unwrap().push(TestBanner { title: title.into(), body: body.into(), room_id, sound });
+            return;
+        }
+        let Some(app) = self.desk.app() else { return };
         // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
         // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
         // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
@@ -726,7 +934,7 @@ impl Alerts {
         #[cfg(windows)]
         if !tauri::is_dev() {
             let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
-            match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
+            match crate::toast::show(&app.config().identifier, title, body, &link, sound) {
                 Ok(()) => {
                     self.flash();
                     return;
@@ -736,13 +944,13 @@ impl Alerts {
         }
         #[cfg(target_os = "macos")]
         if mac::available() {
-            mac::show(title, body, room_id, sound);
+            mac::show(title, body, room_id, sound, reply);
             if let Some(room_id) = room_id {
                 self.banners.lock().unwrap().add(room_id, Instant::now());
             }
             return;
         }
-        let mut builder = self.app.notification().builder().title(title).body(body);
+        let mut builder = app.notification().builder().title(title).body(body);
         // Android : la petite icône d'Alpaga (#389), dans res/drawable-*. Le greffon
         // ne se règle pas dans la configuration de Tauri ; sans elle, c'est le « i »
         // d'Android. Son numéro est choisi ici, pour la retirer quand son salon
@@ -756,13 +964,29 @@ impl Alerts {
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
         }
+        #[cfg(not(target_os = "linux"))]
         if sound {
             builder = builder.sound(SOUND);
+        }
+        // Linux (#993) : le bureau ne joue pas toujours le son qu'une bannière demande
+        // (Cinnamon l'ignore) ; la page joue celui qui est réglé. Une bannière que le
+        // bureau ferme aussitôt a été supprimée par lui (Cinnamon, notifications
+        // coupées) : elle reste muette, comme le serait son propre son.
+        #[cfg(target_os = "linux")]
+        let closed = sound.then(|| std::sync::Arc::new(AtomicBool::new(false)));
+        #[cfg(target_os = "linux")]
+        if let Some(closed) = &closed {
+            let closed = closed.clone();
+            builder = builder.on_close(move || closed.store(true, Ordering::Relaxed));
         }
         match builder.show() {
             Ok(()) => {
                 #[cfg(target_os = "android")]
                 self.displayed(room_id, id);
+                #[cfg(target_os = "linux")]
+                if let Some(closed) = closed {
+                    self.play_sound_unless_dropped(closed);
+                }
             }
             Err(e) => {
                 // Android : sans activité, après un retrait des apps récentes
@@ -779,10 +1003,49 @@ impl Alerts {
         self.flash();
     }
 
+    /// Linux (#993) : demande à la page de jouer le son réglé, sauf si le bureau
+    /// a supprimé la bannière : fermée dans les [`sound::DROPPED_WITHIN`] qui
+    /// suivent, ou bannières coupées par un réglage du bureau (GNOME, Cinnamon). La page le
+    /// joue même fenêtre fermée : elle reste chargée tant qu'Alpaga est ouvert.
+    #[cfg(target_os = "linux")]
+    fn play_sound_unless_dropped(&self, closed: std::sync::Arc<AtomicBool>) {
+        let Some(app) = self.desk.app().cloned() else { return };
+        let cue = self.sound_cue();
+        tauri::async_runtime::spawn_blocking(move || {
+            std::thread::sleep(sound::DROPPED_WITHIN);
+            if closed.load(Ordering::Relaxed) {
+                tracing::debug!("bannière fermée aussitôt par le bureau : pas de son");
+                return;
+            }
+            if sound::desktop_silences_banners() {
+                tracing::debug!("bannières coupées par le bureau : pas de son");
+                return;
+            }
+            if let Err(e) = app.emit("notification-sound", cue) {
+                tracing::warn!("son de la bannière non demandé à la page : {e}");
+            }
+        });
+    }
+
+    /// Le son à jouer. Un son choisi dont le fichier a disparu est oublié, avec
+    /// une trace : la page joue alors celui d'Alpaga, et les réglages le disent.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    fn sound_cue(&self) -> sound::Cue {
+        let dir = self.settings_dir().ok();
+        let mut saved = self.saved.lock().unwrap();
+        let forgotten = forget_missing_sound(&mut saved, dir);
+        let cue = saved.notifications.cue(saved.custom_sound.as_ref());
+        drop(saved);
+        if forgotten {
+            self.save();
+        }
+        cue
+    }
+
     /// Windows : le bouton de la barre des tâches clignote jusqu'au retour.
     #[cfg(windows)]
     fn flash(&self) {
-        if let Some(window) = self.app.get_webview_window("main")
+        if let Some(window) = self.desk.app().and_then(|app| app.get_webview_window("main"))
             && !window.is_focused().unwrap_or(true)
         {
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
@@ -841,9 +1104,8 @@ impl Alerts {
     fn send_badge(&self, change: Option<(Badge, Option<Badge>)>) {
         #[cfg(desktop)]
         {
-            if let Some((badge, previous)) = change {
-                let app = self.app.clone();
-                let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            if let (Some((badge, previous)), Some(app)) = (change, self.desk.app().cloned()) {
+                let _ = app.clone().run_on_main_thread(move || show_badge(&app, badge, previous));
             }
         }
         #[cfg(target_os = "ios")]
@@ -874,7 +1136,7 @@ fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
                 Badge::Count(count) => Some(count.to_string()),
                 Badge::Dot | Badge::Nothing => None,
             };
-            let _ = tray.set_title(title);
+            let _ = tray.set_title(crate::identite::menu_bar_title(crate::identite::TRIAL, title));
             if previous.is_none_or(|previous| (previous == Badge::Dot) != (badge == Badge::Dot)) {
                 let icon = if badge == Badge::Dot { icons::menu_bar_dot() } else { icons::menu_bar() };
                 let _ = tray.set_icon_templated(Some(icon));
@@ -949,7 +1211,13 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     });
     #[cfg(target_os = "macos")]
-    let builder = builder.icon_templated(icons::menu_bar());
+    let builder = {
+        let builder = builder.icon_templated(icons::menu_bar());
+        match crate::identite::menu_bar_title(crate::identite::TRIAL, None) {
+            Some(title) => builder.title(title),
+            None => builder,
+        }
+    };
     #[cfg(not(target_os = "macos"))]
     let builder = {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -1093,6 +1361,81 @@ async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool 
 /// Cet événement peut-il avoir sa bannière ? Jamais un événement du canal
 /// (arrivée, départ, nom, sujet, droits…), même si une règle du compte le
 /// fait notifier (#500). Pour `matrix/channel_events_tests.rs`.
+/// Ce à quoi répond le champ « Répondre » d'une bannière (#967).
+// Lu sur Mac seulement, tant que les autres plateformes n'ont pas ce champ.
+#[cfg_attr(not(all(target_os = "macos", not(sans_tauri))), allow(dead_code))]
+#[derive(Clone, Debug, Default, PartialEq)]
+struct BannerReply {
+    /// Le fil du message signalé : la réponse y part. Sans fil, elle part
+    /// dans le canal.
+    thread_root: Option<String>,
+}
+
+/// Le fil d'un message, d'après sa relation. Un message resté chiffré la
+/// porte en clair.
+fn thread_root(event: &AnySyncTimelineEvent) -> Option<String> {
+    let AnySyncTimelineEvent::MessageLike(event) = event else { return None };
+    match event {
+        AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
+            match &message.content.relates_to {
+                Some(Relation::Thread(thread)) => Some(thread.event_id.to_string()),
+                _ => None,
+            }
+        }
+        AnySyncMessageLikeEvent::RoomEncrypted(SyncMessageLikeEvent::Original(encrypted)) => {
+            match &encrypted.content.relates_to {
+                Some(EncryptedRelation::Thread(thread)) => Some(thread.event_id.to_string()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// L'identifiant d'une bannière : unique, suivi du fil de son message s'il en
+/// a un. « Répondre » le relit, même après une relance d'Alpaga : la bannière
+/// reste dans le centre de notifications, pas la mémoire du processus.
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+fn banner_id(process: u32, number: u64, reply: Option<&BannerReply>) -> String {
+    match reply.and_then(|reply| reply.thread_root.as_deref()) {
+        Some(root) => format!("alpaga-{process}-{number} {root}"),
+        None => format!("alpaga-{process}-{number}"),
+    }
+}
+
+/// Le fil gardé dans l'identifiant d'une bannière par `banner_id`.
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+fn banner_thread(id: &str) -> Option<&str> {
+    id.split_once(' ').map(|(_, root)| root).filter(|root| root.starts_with('$'))
+}
+
+/// Le texte tapé dans le champ « Répondre », sans blancs autour ; rien s'il
+/// est vide.
+#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+fn reply_text(typed: &str) -> Option<String> {
+    let text = typed.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// « Répondre » sur la bannière d'un message (#967) : le texte part dans le
+/// canal, ou dans le fil du message, comme s'il était tapé dans Alpaga. Une
+/// fois dans la file d'envoi, il suit son sort habituel (hors ligne, il part
+/// au retour du réseau). S'il n'y entre pas (session fermée, canal quitté),
+/// une bannière le dit et rend le texte : un clic ouvre le canal.
+#[cfg(all(target_os = "macos", not(sans_tauri)))]
+fn send_reply(app: &AppHandle, room_id: String, thread_root: Option<String>, typed: &str) {
+    let Some(text) = reply_text(typed) else { return };
+    let service = app.state::<std::sync::Arc<crate::matrix::MatrixService>>().inner().clone();
+    let alerts = app.state::<std::sync::Arc<Alerts>>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let sent = service.send_message(room_id.clone(), thread_root, text.clone(), None, Vec::new(), None).await;
+        if let Err(e) = sent {
+            tracing::warn!("réponse depuis la bannière non envoyée : {e:#}");
+            alerts.show("Réponse non envoyée", &text, Some(&room_id), false);
+        }
+    });
+}
+
 #[cfg(test)]
 pub(crate) fn can_announce(event: &AnySyncTimelineEvent) -> bool {
     describe(event).is_some()
@@ -1112,8 +1455,8 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
                 MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
                 MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
                 MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                MessageType::Emote(emote) => What::Does(clean(&emote.body)),
-                other => What::Says(clean(other.body())),
+                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote))),
+                other => What::Says(clean(&unmarked(other))),
             }
         }
         AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
@@ -1126,15 +1469,11 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
     })
 }
 
-/// Texte sur une ligne, sans la citation d'une réponse, coupé s'il est long.
-/// Un message fait seulement de caractères de contrôle du sens d'écriture
-/// devient vide : la bannière n'en montre alors rien.
-fn clean(body: &str) -> String {
-    let body = match body.split_once("\n\n") {
-        Some((quote, reply)) if quote.starts_with("> <") && quote.lines().all(|line| line.starts_with('>')) => reply,
-        _ => body,
-    };
-    let text = without_direction_controls(body).split_whitespace().collect::<Vec<_>>().join(" ");
+/// Texte sur une ligne, coupé s'il est long. Un message fait seulement de
+/// caractères de contrôle du sens d'écriture devient vide : la bannière n'en
+/// montre alors rien.
+fn clean(text: &str) -> String {
+    let text = without_direction_controls(text).split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
 }
 
@@ -1209,7 +1548,7 @@ pub(crate) fn room_label(name: String, space: bool, direct: &[String]) -> String
 
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
 /// de son identifiant ([`crate::matrix::person_name`]).
-async fn member_name(room: &Room, user_id: &UserId) -> String {
+pub(crate) async fn member_name(room: &Room, user_id: &UserId) -> String {
     let member = room.get_member_no_sync(user_id).await.ok().flatten();
     crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
 }
@@ -1282,6 +1621,66 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 
 #[cfg(test)]
 mod tests {
+    /// « Répondre » sur une bannière (#967) : la réponse part dans le fil du
+    /// message signalé, s'il en a un, même quand il est resté chiffré.
+    #[test]
+    fn la_reponse_a_une_banniere_part_dans_le_fil_du_message() {
+        let event = |kind: &str, content: serde_json::Value| -> AnySyncTimelineEvent {
+            serde_json::from_value(serde_json::json!({
+                "type": kind, "sender": "@autre:exemple.org", "event_id": "$message", "origin_server_ts": 1,
+                "content": content,
+            }))
+            .unwrap()
+        };
+        let in_thread = serde_json::json!({ "rel_type": "m.thread", "event_id": "$racine" });
+        let text = |relation: Option<&serde_json::Value>| {
+            let mut content = serde_json::json!({ "msgtype": "m.text", "body": "Bonjour" });
+            if let Some(relation) = relation {
+                content["m.relates_to"] = relation.clone();
+            }
+            event("m.room.message", content)
+        };
+        assert_eq!(thread_root(&text(None)), None);
+        assert_eq!(thread_root(&text(Some(&in_thread))).as_deref(), Some("$racine"));
+        // Une réponse citée dans le canal n'est pas un fil.
+        let quoted = serde_json::json!({ "m.in_reply_to": { "event_id": "$question" } });
+        assert_eq!(thread_root(&text(Some(&quoted))), None);
+        let encrypted = event(
+            "m.room.encrypted",
+            serde_json::json!({
+                "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+                "session_id": "session", "m.relates_to": in_thread,
+            }),
+        );
+        assert_eq!(thread_root(&encrypted).as_deref(), Some("$racine"));
+    }
+
+    /// Le fil voyage dans l'identifiant de la bannière : elle reste dans le
+    /// centre de notifications après une relance d'Alpaga.
+    #[test]
+    fn l_identifiant_d_une_banniere_garde_le_fil_de_son_message() {
+        let in_thread = BannerReply { thread_root: Some("$racine:exemple.org".to_owned()) };
+        let id = banner_id(42, 7, Some(&in_thread));
+        assert_eq!(id, "alpaga-42-7 $racine:exemple.org");
+        assert_eq!(banner_thread(&id), Some("$racine:exemple.org"));
+        // Dans le canal, ou sans réponse possible : l'identifiant d'avant.
+        for reply in [Some(&BannerReply::default()), None] {
+            let id = banner_id(42, 8, reply);
+            assert_eq!(id, "alpaga-42-8");
+            assert_eq!(banner_thread(&id), None);
+        }
+        // Un identifiant d'une autre forme ne désigne aucun fil.
+        assert_eq!(banner_thread("alpaga-42-9 pas un message"), None);
+    }
+
+    #[test]
+    fn une_reponse_vide_ne_part_pas() {
+        assert_eq!(reply_text("  D'accord, à demain \n").as_deref(), Some("D'accord, à demain"));
+        assert_eq!(reply_text(" \n\t"), None);
+        assert_eq!(reply_text(""), None);
+    }
+
     #[test]
     fn sortie_de_veille_quelques_bannieres_puis_une_seule() {
         let mut wake = WakeCatchUp::new(0);
@@ -1337,10 +1736,12 @@ mod tests {
             low_priority: false,
             notify,
             ignore_room_mention: false,
+            call_participants: 0,
             invited: false,
             order: 0,
             section: None,
             aliases: Vec::new(),
+            replaced_by: None,
         }
     }
 
@@ -1624,6 +2025,90 @@ mod tests {
         assert_eq!(serde_json::to_value(NotificationPrefs::default()).unwrap()["badge"], "all");
     }
 
+    /// Le son des bannières (#993) : un fichier de réglages d'avant lui prend le
+    /// volume par défaut et le son d'Alpaga ; un volume au-delà de 100, écrit à
+    /// la main ou reçu de la page, vaut 100, sans faire perdre les autres réglages.
+    #[test]
+    fn sound_settings_defaults_and_bounds() {
+        let old: Saved =
+            serde_json::from_str(r#"{"notifications":{"enabled":true,"sound":true,"preview":true,"badge":"all"}}"#)
+                .unwrap();
+        assert_eq!(old.notifications.volume, sound::DEFAULT_VOLUME);
+        assert_eq!(old.custom_sound, None);
+        let written = serde_json::to_value(&old).unwrap();
+        assert_eq!(written["notifications"]["volume"], sound::DEFAULT_VOLUME);
+        assert!(written.get("customSound").is_none(), "{written}");
+        for (asked, kept) in [(0, 0), (35, 35), (100, 100), (101, 100), (255, 100), (300, 100), (u64::MAX, 100)] {
+            let json =
+                format!(r#"{{"notifications":{{"sound":false,"volume":{asked}}},"doNotDisturb":{{"until":null}}}}"#);
+            let saved: Saved = serde_json::from_str(&json).unwrap_or_else(|e| panic!("volume {asked} : {e}"));
+            assert_eq!(saved.notifications.volume, kept, "volume {asked}");
+            assert!(!saved.notifications.sound, "les autres réglages restent (volume {asked})");
+            assert!(saved.do_not_disturb.is_some(), "« Ne pas déranger » reste (volume {asked})");
+            let prefs: NotificationPrefs = serde_json::from_str(&format!(r#"{{"volume":{asked}}}"#)).unwrap();
+            assert_eq!(prefs.cue(None).volume, kept, "son joué au volume {asked}");
+        }
+    }
+
+    /// Ce que la page reçoit et renvoie (#993) : le son choisi est montré avec
+    /// les réglages, joué avec son type, et ignoré quand la page renvoie les
+    /// réglages ; il ne change que par ses propres commandes. Le moteur dit à la
+    /// page s'il joue lui-même le son (Linux).
+    #[test]
+    fn custom_sound_is_shown_played_and_never_set_by_prefs() {
+        let chosen = sound::Chosen { name: "Cloche.ogg".to_owned(), mime: "audio/ogg".to_owned() };
+        let prefs = NotificationPrefs { volume: 40, ..NotificationPrefs::default() };
+        let view =
+            serde_json::to_value(PrefsView { prefs, custom_sound: Some(chosen.clone()), own_sound: true }).unwrap();
+        assert_eq!(view["volume"], 40);
+        assert_eq!(view["ownSound"], true);
+        assert_eq!(view["customSound"], serde_json::json!({ "name": "Cloche.ogg", "type": "audio/ogg" }));
+        assert_eq!(
+            serde_json::to_value(PrefsView { prefs, custom_sound: None, own_sound: false }).unwrap()["customSound"],
+            serde_json::Value::Null
+        );
+        assert_eq!(prefs.cue(Some(&chosen)), sound::Cue { volume: 40, custom: Some("audio/ogg".to_owned()) });
+        assert_eq!(prefs.cue(None), sound::Cue { volume: 40, custom: None });
+        // La page renvoie les réglages avec le son choisi : il n'y entre pas.
+        let back: NotificationPrefs = serde_json::from_value(view).unwrap();
+        assert_eq!(back, prefs);
+    }
+
+    /// Une erreur de fichier se montre sans son chemin, qui contient le nom de
+    /// la session ; le détail reste dans le journal (#993).
+    #[test]
+    fn file_errors_are_shown_without_their_path() {
+        let error = anyhow::anyhow!("No such file").context("écriture de /home/camille/.config/alpaga/son");
+        let shown = hidden_path(error, "Le son n’a pas pu être enregistré.");
+        assert_eq!(format!("{shown:#}"), "Le son n’a pas pu être enregistré.");
+    }
+
+    /// Un son choisi dont le fichier manque, ou n'est qu'un lien, est oublié :
+    /// la page joue alors le son d'Alpaga au lieu de rester muette (#993).
+    #[test]
+    fn missing_custom_sound_is_forgotten() {
+        let dir = std::env::temp_dir().join(format!("alpaga-oubli-{}", crate::storage::random_hex(8).unwrap()));
+        assert!(!dir.exists());
+        let chosen = || Some(sound::Chosen { name: "a.ogg".to_owned(), mime: "audio/ogg".to_owned() });
+        let mut saved = Saved { custom_sound: chosen(), ..Saved::default() };
+        assert!(forget_missing_sound(&mut saved, Some(&dir)), "fichier absent");
+        assert_eq!(saved.custom_sound, None);
+        assert!(!forget_missing_sound(&mut saved, Some(&dir)), "rien à oublier");
+        sound::write(&dir, b"son").unwrap();
+        let mut saved = Saved { custom_sound: chosen(), ..Saved::default() };
+        assert!(!forget_missing_sound(&mut saved, Some(&dir)), "fichier présent");
+        assert_eq!(saved.custom_sound, chosen());
+        assert!(forget_missing_sound(&mut saved, None), "pas de dossier des réglages");
+        #[cfg(unix)]
+        {
+            sound::remove(&dir).unwrap();
+            std::fs::write(dir.join("ailleurs"), b"x").unwrap();
+            std::os::unix::fs::symlink(dir.join("ailleurs"), sound::path(&dir)).unwrap();
+            let mut saved = Saved { custom_sound: chosen(), ..Saved::default() };
+            assert!(forget_missing_sound(&mut saved, Some(&dir)), "un lien n'est pas le son choisi");
+        }
+    }
+
     /// La pastille ne change que pendant une session : un compte parti avant
     /// la déconnexion, et arrivé après, ne réaffiche pas la pastille remise à
     /// zéro (#372).
@@ -1666,12 +2151,78 @@ mod tests {
         assert!(!is_fresh(now - 5_000, now, Some(started), now - 1_000, false));
     }
 
+    /// Un événement reçu, avec ce contenu.
+    fn received(kind: &str, content: serde_json::Value) -> AnySyncTimelineEvent {
+        serde_json::from_value(serde_json::json!({
+            "type": kind, "sender": "@autre:exemple.org", "event_id": "$message", "origin_server_ts": 1,
+            "content": content,
+        }))
+        .unwrap()
+    }
+
+    /// Texte de la bannière d'un message dans un canal, avec ou sans son
+    /// contenu selon le réglage.
+    fn banner(event: &AnySyncTimelineEvent, preview: bool) -> String {
+        compose(describe(event).unwrap(), "Julie", "DNU", false, false, preview).1
+    }
+
     #[test]
-    fn reply_quote_is_dropped() {
-        assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), "Oui, à 14 h");
-        assert_eq!(clean("> une vraie citation\n\nma réponse"), "> une vraie citation ma réponse");
+    fn banner_text_is_one_short_line() {
         assert_eq!(clean("  plusieurs\n lignes  "), "plusieurs lignes");
         assert_eq!(clean(&"a".repeat(300)).chars().count(), 200);
+    }
+
+    /// La bannière montre le texte sans les marques de mise en forme (#1145),
+    /// ni la citation que les anciens clients recopient en tête.
+    #[test]
+    fn banner_text_without_markdown() {
+        let text = |body: &str| received("m.room.message", serde_json::json!({ "msgtype": "m.text", "body": body }));
+        assert_eq!(
+            banner(&text("**Réunion** : [le plan](https://exemple.gouv.fr), `salle_b`"), true),
+            "Julie\u{a0}: Réunion : le plan, salle_b"
+        );
+        assert_eq!(
+            banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            "Julie\u{a0}: Oui, à 14 h"
+        );
+        let emote = serde_json::json!({ "msgtype": "m.emote", "body": "part en *réunion*" });
+        assert_eq!(banner(&received("m.room.message", emote), true), "Julie part en réunion");
+        // Un passage masqué par son auteur le reste.
+        let spoiler = serde_json::json!({
+            "msgtype": "m.text", "body": "Le code : 1234", "format": "org.matrix.custom.html",
+            "formatted_body": "Le code : <span data-mx-spoiler>1234</span>",
+        });
+        assert_eq!(banner(&received("m.room.message", spoiler), true), "Julie\u{a0}: Le code : Texte masqué");
+    }
+
+    /// Le réglage qui masque le contenu : rien du message, mis en forme ou non
+    /// (#1145).
+    #[test]
+    fn banner_with_hidden_content_shows_nothing_of_the_message() {
+        for kind in ["m.text", "m.emote", "m.notice"] {
+            let content = serde_json::json!({
+                "msgtype": kind, "body": "**secret**", "format": "org.matrix.custom.html",
+                "formatted_body": "<strong>secret</strong>",
+            });
+            assert_eq!(banner(&received("m.room.message", content), false), "Nouveau message de Julie", "{kind}");
+        }
+    }
+
+    /// Un message pas encore déchiffré : la bannière dit qu'il y en a un, sans
+    /// rien de plus, même quand le contenu est montré (#1145).
+    #[test]
+    fn banner_of_an_undecrypted_message_shows_nothing_of_it() {
+        let encrypted = received(
+            "m.room.encrypted",
+            serde_json::json!({
+                "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+                "session_id": "session", "body": "**secret**",
+            }),
+        );
+        for preview in [true, false] {
+            assert_eq!(banner(&encrypted, preview), "Nouveau message de Julie");
+        }
     }
 
     #[test]
@@ -1969,13 +2520,22 @@ mod mac {
         rc::Retained,
         runtime::{Bool, ProtocolObject},
     };
-    use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
+    use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString};
     use objc2_user_notifications::{
-        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationDefaultActionIdentifier,
-        UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse, UNNotificationSound,
+        UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
+        UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
+        UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions, UNNotificationRequest,
+        UNNotificationResponse, UNNotificationSound, UNTextInputNotificationAction, UNTextInputNotificationResponse,
         UNUserNotificationCenter, UNUserNotificationCenterDelegate,
     };
     use tauri::{AppHandle, Emitter};
+
+    use super::{BannerReply, banner_id, banner_thread, send_reply};
+
+    /// La catégorie des bannières de message : elles portent « Répondre » (#967).
+    const MESSAGE_CATEGORY: &str = "fr.gouv.social.alpaga.message";
+    /// L'action « Répondre », avec son champ de texte.
+    const REPLY_ACTION: &str = "fr.gouv.social.alpaga.repondre";
 
     /// Alpaga tourne depuis son paquet `.app`. Sans paquet,
     /// UNUserNotificationCenter arrête le processus.
@@ -2005,7 +2565,7 @@ mod mac {
             .requestAuthorizationWithOptions_completionHandler(options, &done);
     }
 
-    pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool) {
+    pub fn show(title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(title));
@@ -2017,7 +2577,12 @@ mod mac {
         if sound {
             content.setSound(Some(&UNNotificationSound::defaultSound()));
         }
-        let id = format!("alpaga-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        // « Répondre » : seulement pour un message, dans un canal connu.
+        let reply = reply.filter(|_| room_id.is_some());
+        if reply.is_some() {
+            content.setCategoryIdentifier(&NSString::from_str(MESSAGE_CATEGORY));
+        }
+        let id = banner_id(std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), reply);
         let request =
             UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None);
         let done = RcBlock::new(|error: *mut NSError| {
@@ -2063,6 +2628,26 @@ mod mac {
         if !available() {
             return;
         }
+        // « Répondre » (#967) : un champ de texte sous la bannière d'un message.
+        // Sans l'option « au premier plan », Alpaga reste où il est.
+        let reply =
+            UNTextInputNotificationAction::actionWithIdentifier_title_options_textInputButtonTitle_textInputPlaceholder(
+                &NSString::from_str(REPLY_ACTION),
+                &NSString::from_str("Répondre"),
+                UNNotificationActionOptions::empty(),
+                &NSString::from_str("Envoyer"),
+                &NSString::from_str("Votre réponse"),
+            );
+        let actions: Retained<NSArray<UNNotificationAction>> =
+            NSArray::from_retained_slice(&[Retained::into_super(reply)]);
+        let category = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(MESSAGE_CATEGORY),
+            &actions,
+            &NSArray::new(),
+            UNNotificationCategoryOptions::empty(),
+        );
+        UNUserNotificationCenter::currentNotificationCenter()
+            .setNotificationCategories(&NSSet::from_retained_slice(&[category]));
         let delegate = Delegate::alloc().set_ivars(Ivars { app: app.clone() });
         // SAFETY: init de NSObject, sur un objet tout juste alloué.
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
@@ -2110,13 +2695,21 @@ mod mac {
             ) {
                 // SAFETY: constante de UserNotifications, valide tout le long du processus.
                 let default_action = unsafe { UNNotificationDefaultActionIdentifier };
+                let app = &self.ivars().app;
+                let request = response.notification().request();
+                let room_id = request.content().threadIdentifier().to_string();
                 if response.actionIdentifier().isEqualToString(default_action) {
-                    let app = &self.ivars().app;
                     crate::show_main(app);
-                    let room_id = response.notification().request().content().threadIdentifier().to_string();
                     if !room_id.is_empty() {
                         let _ = app.emit("open-room", room_id);
                     }
+                } else if response.actionIdentifier().to_string() == REPLY_ACTION
+                    && !room_id.is_empty()
+                    && let Some(typed) = response.downcast_ref::<UNTextInputNotificationResponse>()
+                {
+                    // « Répondre » (#967) : le texte part sans ouvrir Alpaga.
+                    let id = request.identifier().to_string();
+                    send_reply(app, room_id, banner_thread(&id).map(str::to_owned), &typed.userText().to_string());
                 }
                 handler.call(());
             }

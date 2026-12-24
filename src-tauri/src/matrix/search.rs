@@ -38,6 +38,9 @@ use super::{Arc, MatrixService, Result, saved::SavedMessage};
 pub enum IndexState {
     None,
     Building,
+    /// L'historique a déjà été indexé en entier : le passage de ce lancement n'y
+    /// ajoute que les messages reçus pendant que l'app était fermée (#1078).
+    Updating,
     Ready,
     Unavailable,
 }
@@ -205,18 +208,19 @@ pub(super) fn accent_variants(word: &str) -> Vec<String> {
 #[cfg(desktop)]
 mod desktop {
     use std::{
-        path::Path,
-        sync::atomic::{AtomicBool, Ordering},
+        path::{Path, PathBuf},
+        sync::Mutex,
+        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
         time::Duration,
     };
 
     use anyhow::Context;
-    use futures_util::StreamExt;
+    use futures_util::{StreamExt, stream};
     use matrix_sdk::{
-        Client, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy,
+        Client, Room, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy, ruma::OwnedEventId,
         search_index::SearchIndexStoreKind,
     };
-    use matrix_sdk_ui::sync_service::SyncService;
+    use matrix_sdk_ui::sync_service::{State, SyncService};
     use serde_json::Value;
     use sha2::{Digest, Sha256};
 
@@ -233,6 +237,30 @@ mod desktop {
 
     pub fn index_on_disk() -> bool {
         ON_DISK.load(Ordering::Relaxed)
+    }
+
+    /// Le dossier de l'index de la session, quand il est sur le disque.
+    static INDEX_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    /// Marqueur, dans ce dossier : l'historique a été remonté une fois en
+    /// entier (#1078). Il part avec l'index, à la déconnexion.
+    pub const FIRST_PASS: &str = "alpaga-premier-passage";
+
+    /// Ce que dit la page pendant la remontée : le SDK repasse tout
+    /// l'historique à chaque lancement, une seconde par salon et par semaine,
+    /// même quand il est déjà indexé. « En cours » n'est vrai que la première fois.
+    pub(crate) fn state_during_pass(dir: Option<&Path>) -> IndexState {
+        if dir.is_some_and(|dir| dir.join(FIRST_PASS).exists()) { IndexState::Updating } else { IndexState::Building }
+    }
+
+    /// Un passage est fini. Hors ligne, il n'a rien pu demander au serveur, et
+    /// le SDK ne le dit pas : il ne compte pas, et le lancement suivant dira
+    /// encore « en cours ».
+    pub(crate) fn pass_done(dir: Option<&Path>, online: bool) {
+        let Some(dir) = dir.filter(|_| online) else { return };
+        if let Err(e) = std::fs::write(dir.join(FIRST_PASS), b"") {
+            tracing::warn!("recherche : premier passage non noté (#1078) : {e}");
+        }
     }
 
     /// Un dossier nommé comme celui que le SDK donne à l'index d'un salon.
@@ -254,6 +282,7 @@ mod desktop {
         let dir = store_dir.join("recherche");
         let on_disk = room_dirs_allowed(&dir);
         ON_DISK.store(on_disk, Ordering::Relaxed);
+        *INDEX_DIR.lock().unwrap() = on_disk.then(|| dir.clone());
         if !on_disk {
             if dir.exists()
                 && let Err(e) = std::fs::remove_dir_all(&dir)
@@ -262,8 +291,40 @@ mod desktop {
             }
             return SearchIndexStoreKind::InMemory;
         }
+        reindex_once(&dir);
         let key = hex(&Sha256::digest(format!("alpaga-recherche:{passphrase}").as_bytes()));
         SearchIndexStoreKind::EncryptedDirectory(dir, key)
+    }
+
+    /// Le marqueur du SDK : les messages gardés sur l'appareil sont dans l'index.
+    /// Sans lui, la prochaine remontée les y remet.
+    pub const REINDEXED: &str = "reindexed-v1";
+    /// Notre marqueur : l'index a été complété après la panne de #1068.
+    pub const REPAIRED: &str = "alpaga-complete-1068";
+
+    /// Fait réindexer, une fois, les messages gardés sur l'appareil (#1068).
+    ///
+    /// Jusqu'à la 0.4.14, l'app pouvait manquer de fichiers ouverts (#858). Le
+    /// SDK prenait alors l'index d'un salon pour un index abîmé et le recréait
+    /// vide, sans retirer son marqueur : les messages déjà reçus n'y revenaient
+    /// jamais, et la recherche ne les trouvait plus. La réindexation ne demande
+    /// rien au serveur, et laisse tels quels les messages déjà indexés.
+    pub(crate) fn reindex_once(dir: &Path) {
+        if dir.join(REPAIRED).exists() {
+            return;
+        }
+        let marker = dir.join(REINDEXED);
+        if marker.exists() {
+            if let Err(e) = std::fs::remove_file(&marker) {
+                tracing::warn!("recherche : index pas complété, marqueur impossible à retirer (#1068) : {e}");
+                return;
+            }
+            tracing::info!("recherche : les messages de l'appareil seront réindexés (#1068)");
+        }
+        // Écrit en dernier : sans lui, le prochain lancement recommence.
+        if let Err(e) = std::fs::write(dir.join(REPAIRED), b"") {
+            tracing::warn!("recherche : marqueur de réparation non écrit (#1068) : {e}");
+        }
     }
 
     /// Le dossier de l'index peut-il recevoir ceux des salons ? La sonde est
@@ -304,13 +365,15 @@ mod desktop {
             return;
         };
         // L'index se complète : la page le dit dès maintenant.
-        service.set_index_state(IndexState::Building);
+        let dir = INDEX_DIR.lock().unwrap().clone();
+        service.set_index_state(state_during_pass(dir.as_deref()));
         if !crate::matrix::first_sync(&sync).await {
             return;
         }
         tokio::time::sleep(BACKFILL_AFTER).await;
         tracing::info!("recherche : remontée de l'historique commencée");
         event_cache.run_search_backfill(SearchBackfillStrategy::Foreground).await;
+        pass_done(dir.as_deref(), matches!(sync.state().get(), State::Running));
         service.set_index_state(IndexState::Ready);
         crate::matrix::startup::step("index de recherche à jour", "");
     }
@@ -318,12 +381,15 @@ mod desktop {
     pub async fn search(service: &MatrixService, query: &str, room_id: Option<&str>) -> Result<Vec<SavedMessage>> {
         let client = service.client().await?;
         let mut found = Vec::new();
+        let lost = AtomicUsize::new(0);
         match room_id {
             Some(room_id) => {
                 let room = client.get_room(&matrix_sdk::ruma::RoomId::parse(room_id)?).context("salon introuvable")?;
-                let mut pages = Box::pin(room.search_messages_events(query.to_owned()));
+                let mut pages = Box::pin(room.search_messages(query.to_owned()));
                 while let Some(page) = pages.next().await {
-                    for event in page.context("recherche dans l'index")? {
+                    let page = page.context("recherche dans l'index")?.events;
+                    let ids = page.into_iter().map(|(_, event_id)| (room.clone(), event_id)).collect();
+                    for (room, event) in load_page(ids, &lost).await {
                         if let Some(hit) = hit(service, &room, &event).await {
                             found.push(hit);
                         }
@@ -334,10 +400,14 @@ mod desktop {
                 }
             }
             None => {
-                let mut pages = Box::pin(client.search_messages(query.to_owned()).build_events());
+                let mut pages = Box::pin(client.search_messages(query.to_owned()).build());
                 while let Some(page) = pages.next().await {
-                    for (room_id, event) in page.context("recherche dans l'index")? {
-                        let Some(room) = client.get_room(&room_id) else { continue };
+                    let page = page.context("recherche dans l'index")?;
+                    let ids = page
+                        .into_iter()
+                        .filter_map(|(room_id, _, event_id)| Some((client.get_room(&room_id)?, event_id)))
+                        .collect();
+                    for (room, event) in load_page(ids, &lost).await {
                         if let Some(hit) = hit(service, &room, &event).await {
                             found.push(hit);
                         }
@@ -350,6 +420,50 @@ mod desktop {
         }
         found.truncate(MAX_RESULTS);
         Ok(found)
+    }
+
+    /// Chargements simultanés des messages absents du cache d'événements.
+    const EVENT_LOADS: usize = 8;
+
+    /// Les messages d'une page de résultats, dans son ordre. L'index ne garde
+    /// que leurs identifiants : chacun est relu dans le cache d'événements,
+    /// sinon demandé au serveur. Celui que ni l'un ni l'autre ne rendent (pas
+    /// encore dans le cache, 404, pare-feu de Tchap, salon quitté) est écarté
+    /// et noté au journal. Avec le chargement du SDK, un seul faisait échouer
+    /// toute la recherche qui le contenait.
+    ///
+    /// Un index plein de messages que le serveur ne rend plus, ou une recherche
+    /// hors ligne, les redemanderait tous à chaque fois : après `MAX_LOST` échecs
+    /// (`lost`, compté sur toute la recherche), seul le cache répond (#1056).
+    pub async fn load_page(found: Vec<(Room, OwnedEventId)>, lost: &AtomicUsize) -> Vec<(Room, TimelineEvent)> {
+        let loads = found.into_iter().map(|(room, event_id)| async move {
+            if lost.load(Ordering::Relaxed) >= MAX_LOST {
+                return cached(&room, &event_id).await.map(|event| (room, event));
+            }
+            match room.load_or_fetch_event(&event_id, None).await {
+                Ok(event) => Some((room, event)),
+                Err(e) => {
+                    tracing::warn!(room_id = %room.room_id(), "recherche : un résultat illisible est écarté : {e}");
+                    if lost.fetch_add(1, Ordering::Relaxed) + 1 == MAX_LOST {
+                        tracing::warn!(
+                            "recherche : {MAX_LOST} résultats illisibles, la suite vient de l'appareil seul"
+                        );
+                    }
+                    None
+                }
+            }
+        });
+        stream::iter(loads).buffered(EVENT_LOADS).filter_map(|loaded| async move { loaded }).collect().await
+    }
+
+    /// Messages non rendus par le serveur admis par recherche.
+    pub const MAX_LOST: usize = 40;
+
+    /// Le message, s'il est dans le cache d'événements de l'appareil.
+    async fn cached(room: &Room, event_id: &OwnedEventId) -> Option<TimelineEvent> {
+        let client = room.client();
+        let (cache, _handles) = client.event_cache()?.room(room.room_id()).await.ok()?;
+        cache.find_event(event_id).await.ok()?
     }
 
     /// Un résultat tel que l'interface le montre ; rien pour un message illisible ou supprimé.
@@ -386,6 +500,10 @@ mod desktop {
 #[cfg(desktop)]
 #[cfg_attr(test, allow(unused_imports))]
 pub(super) use desktop::{backfill, index_on_disk, index_store};
+// Pour `search_tests` seulement ; les deux marqueurs, hors de Windows.
+#[cfg(all(test, desktop))]
+#[cfg_attr(windows, allow(unused_imports))]
+pub(super) use desktop::{MAX_LOST, REINDEXED, REPAIRED, load_page};
 
 #[cfg(test)]
 mod tests {
@@ -426,6 +544,55 @@ mod tests {
 
 #[cfg(all(test, desktop))]
 mod index_dir_tests {
+    /// « En cours » jusqu'au premier passage complet, puis la phrase discrète
+    /// aux lancements suivants (#1078). Un passage hors ligne ne compte pas.
+    #[test]
+    fn en_cours_ne_se_dit_que_jusqu_au_premier_passage_complet() {
+        use super::{
+            IndexState,
+            desktop::{pass_done, state_during_pass},
+        };
+        let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("alpaga-passage-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        let dir = Some(path.as_path());
+        let first = state_during_pass(dir);
+        pass_done(dir, false);
+        let after_offline = state_during_pass(dir);
+        pass_done(dir, true);
+        let after_pass = state_during_pass(dir);
+        let _ = std::fs::remove_dir_all(&path);
+        assert_eq!(first, IndexState::Building);
+        assert_eq!(after_offline, IndexState::Building);
+        assert_eq!(after_pass, IndexState::Updating);
+        // L'index effacé avec la session, ou gardé en mémoire : tout est à refaire.
+        assert_eq!(state_during_pass(dir), IndexState::Building);
+        assert_eq!(state_during_pass(None), IndexState::Building);
+        assert_eq!(serde_json::to_value(IndexState::Updating).unwrap(), serde_json::json!({ "kind": "updating" }));
+    }
+
+    /// La réparation (#1068) retire le marqueur du SDK une seule fois : la
+    /// réindexation ne se refait pas à chaque lancement.
+    #[test]
+    fn l_index_n_est_complete_qu_une_fois() {
+        use super::desktop::{REINDEXED, REPAIRED, reindex_once};
+        let nanos = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("alpaga-index-repare-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join(REINDEXED);
+        std::fs::write(&marker, b"").unwrap();
+
+        reindex_once(&dir);
+        let first = (marker.exists(), dir.join(REPAIRED).exists());
+        // Le SDK a réindexé et remis son marqueur : il reste, cette fois.
+        std::fs::write(&marker, b"").unwrap();
+        reindex_once(&dir);
+        let second = marker.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(first, (false, true));
+        assert!(second, "le marqueur du SDK est retiré à chaque lancement");
+    }
+
     /// La sonde (#736) : Windows refuse le « : » des identifiants de salon dans
     /// un nom de dossier, Linux et Mac l'acceptent. Essai lancé aussi dans le
     /// job Windows de la CI.

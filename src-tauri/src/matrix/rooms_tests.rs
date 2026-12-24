@@ -4,6 +4,7 @@
 //! étiquettes des salons. Sur le banc d'essai de `session_tests` : faux serveur
 //! Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -191,7 +192,7 @@ pub(super) fn channel<'a>(rooms: &'a Value, id: &str) -> Option<&'a Value> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn equipes_canaux_messages_directs_et_invitations() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, first_sync()).await;
     // Les équipes viennent du service des espaces, qui suit la liste des salons à
@@ -239,7 +240,7 @@ async fn equipes_canaux_messages_directs_et_invitations() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sections_puis_changements_venus_de_tchap_web() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, first_sync()).await;
 
@@ -288,7 +289,7 @@ fn direct_message() -> Value {
 /// reçoit le dernier compte dès qu'elle répond (#253).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_liste_n_attend_pas_la_pastille() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     bench.hold_badge(true);
 
@@ -320,7 +321,7 @@ async fn la_liste_n_attend_pas_la_pastille() {
 async fn noms_sans_caractere_visible() {
     const GROUP: &str = "!groupe-sans-nom:localhost";
     const THIRD: &str = "@tiers:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
@@ -385,6 +386,12 @@ fn report(line: &str) {
     let _ = out.flush();
 }
 
+/// Nombre de salons des deux mesures : 500, ou `ALPAGA_SALONS` pour comparer
+/// plusieurs tailles (`docs/mesures.md`).
+fn salons() -> usize {
+    std::env::var("ALPAGA_SALONS").ok().and_then(|n| n.parse().ok()).unwrap_or(500)
+}
+
 /// Mesure (#703, #702) : la liste d'un compte de 500 salons, calculée en
 /// entier comme avant #702 à chaque message reçu, puis comme maintenant :
 /// rien de changé, puis un seul salon changé. Le calcul partiel doit rendre
@@ -394,13 +401,13 @@ fn report(line: &str) {
 async fn liste_de_500_salons_mesuree() {
     use super::room_rows::{Dirty, RowCache};
 
-    const SALONS: usize = 500;
-    let server = MatrixMockServer::new().await;
+    let salons = salons();
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
     let mut join = serde_json::Map::new();
-    for i in 0..SALONS {
+    for i in 0..salons {
         let id = format!("!salon-{i}:localhost");
         let events = vec![
             state(
@@ -424,7 +431,7 @@ async fn liste_de_500_salons_mesuree() {
     // cours de journée, trouvent les salons déjà chargés.
     let mut rows = RowCache::default();
     let (full, first) = bench.service.time_rooms_build(&mut rows, &Dirty::all()).await;
-    assert_eq!(full.channels.len(), SALONS);
+    assert_eq!(full.channels.len(), salons);
     let mut entire = Vec::new();
     for _ in 0..3 {
         entire.push(bench.service.time_rooms_build(&mut RowCache::default(), &Dirty::all()).await.1);
@@ -450,14 +457,14 @@ async fn liste_de_500_salons_mesuree() {
     assert!(channel(&json(&partial), "!salon-7:localhost").is_some_and(|c| c["name"] == "salon sept"));
 
     report(&format!(
-        "#702 : liste de {SALONS} salons : premier calcul {} ms ; calcul entier (avant #702) {} ms ; \
+        "#702 : liste de {salons} salons : premier calcul {} ms ; calcul entier (avant #702) {} ms ; \
          rien de changé {} ms ; un salon changé {} ms",
         first.as_millis(),
         entire.as_millis(),
         unchanged.as_millis(),
         one.as_millis()
     ));
-    assert!(entire < Duration::from_secs(5), "liste de {SALONS} salons recalculée en {entire:?}");
+    assert!(entire < Duration::from_secs(5), "liste de {salons} salons recalculée en {entire:?}");
     assert!(one <= entire, "un salon changé ({one:?}) plus long qu'un calcul entier ({entire:?})");
 }
 
@@ -511,14 +518,14 @@ async fn server_quiet(server: &MatrixMockServer) {
 async fn relance_avec_500_salons_mesuree() {
     use std::collections::BTreeMap;
 
-    const SALONS: usize = 500;
+    let salons = salons();
     const FENETRE: Duration = Duration::from_secs(3);
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let mut bench = open_session(&server).await;
     let me = user_id();
     let me = me.as_str();
     let mut join = serde_json::Map::new();
-    for i in 0..SALONS {
+    for i in 0..salons {
         let events = vec![
             state(
                 "m.room.create",
@@ -553,7 +560,7 @@ async fn relance_avec_500_salons_mesuree() {
             let rooms = bench.emitted("rooms");
             let sizes: Vec<usize> =
                 rooms[listed_before..].iter().map(|update| update["channels"].as_array().map_or(0, Vec::len)).collect();
-            if sizes.contains(&SALONS) { Ok(()) } else { Err(format!("listes reçues : {sizes:?}")) }
+            if sizes.contains(&salons) { Ok(()) } else { Err(format!("listes reçues : {sizes:?}")) }
         })
         .await;
     let listed = start.elapsed();
@@ -571,14 +578,14 @@ async fn relance_avec_500_salons_mesuree() {
     let detail: Vec<String> = asked.iter().take(8).map(|(what, n)| format!("{n} × {what}")).collect();
 
     report(&format!(
-        "#703 : relance avec {SALONS} salons en base : session rouverte en {} ms, {tasks} tâches de fond ; \
+        "#703 : relance avec {salons} salons en base : session rouverte en {} ms, {tasks} tâches de fond ; \
          liste envoyée à l'interface à {} ms ; {total} requêtes au serveur dans les {} premières secondes : {}",
         reopened.as_millis(),
         listed.as_millis(),
         FENETRE.as_secs(),
         detail.join(", ")
     ));
-    assert!(listed < Duration::from_secs(30), "liste de {SALONS} salons envoyée en {listed:?} après la relance");
+    assert!(listed < Duration::from_secs(30), "liste de {salons} salons envoyée en {listed:?} après la relance");
 }
 
 #[test]
@@ -598,7 +605,7 @@ fn le_chemin_d_une_requete_sans_identifiants() {
 async fn la_regle_d_acces_d_un_salon_arrive_apres_la_premiere_liste() {
     const FIRST: &str = "!premier:localhost";
     const LATER: &str = "!arrive-ensuite:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
@@ -662,7 +669,7 @@ async fn la_regle_d_acces_d_un_salon_arrive_apres_la_premiere_liste() {
 async fn la_regle_d_acces_lue_est_gardee_pour_la_relance() {
     const ROOM: &str = "!garde:localhost";
     const RULES: &str = "im.vector.room.access_rules";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rule": "unrestricted" })))
@@ -733,7 +740,7 @@ async fn un_salon_sans_regle_d_acces_n_est_pas_redemande_a_la_relance() {
     const FIREWALL: &str = "!page-pare-feu:localhost";
     let rules_of =
         |room: &str| format!(r"^/_matrix/client/v3/rooms/[^/]*{room}[^/]*/state/im\.vector\.room\.access_rules/?$");
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     Mock::given(method("GET"))
         .and(path_regex(rules_of("sans-regle")))
         .respond_with(
@@ -827,7 +834,7 @@ async fn un_salon_sans_regle_d_acces_n_est_pas_redemande_a_la_relance() {
 async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
     const ROOM: &str = "!relu:localhost";
     const RULES: &str = r"^/_matrix/client/v3/rooms/[^/]+/state/im\.vector\.room\.access_rules/?$";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // La première lecture reçoit la page du pare-feu ; les suivantes, la règle. Un 404 :
     // le SDK ne le relance pas de lui-même, c'est bien la relecture du moteur qui est essayée.
     Mock::given(method("GET"))
@@ -866,4 +873,75 @@ async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
         assert!(Instant::now() < deadline, "règle relue mais jamais gardée");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// Une invitation à une équipe (#1080) : transmise à part des canaux, avec son
+/// nom et la personne qui invite, puis retirée une fois acceptée ou refusée.
+/// Avant, elle était écartée avec les espaces, et ne s'affichait nulle part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_invitation_a_une_equipe_est_transmise_puis_repondue() {
+    const TEAM: &str = "!equipe-invitee:localhost";
+    const UNNAMED: &str = "!equipe-sans-nom:localhost";
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let space = json!({ "creator": OTHER, "room_version": "10", "type": "m.space" });
+    let invite = |name: &str, topic: &str| {
+        json!({ "invite_state": { "events": [
+            { "type": "m.room.create", "state_key": "", "sender": OTHER, "content": space },
+            { "type": "m.room.name", "state_key": "", "sender": OTHER, "content": { "name": name } },
+            { "type": "m.room.topic", "state_key": "", "sender": OTHER, "content": { "topic": topic } },
+            { "type": "m.room.member", "state_key": OTHER, "sender": OTHER,
+              "content": { "membership": "join", "displayname": "Alice Martin" } },
+            { "type": "m.room.member", "state_key": me, "sender": OTHER, "content": { "membership": "invite" } },
+        ] } })
+    };
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s1", "rooms": { "invite": {
+            TEAM: invite("Équipe numérique", "Les projets"),
+            UNNAMED: invite("\u{200B}", ""),
+        } } }),
+    )
+    .await;
+    let invites = |rooms: &Value| rooms["teamInvites"].as_array().cloned().unwrap_or_default();
+    let rooms = rooms_when(&bench, "deux invitations à une équipe", |rooms| invites(rooms).len() == 2).await;
+    let of = |id: &str| invites(&rooms).into_iter().find(|invite| invite["id"] == id).unwrap();
+    assert_eq!(
+        of(TEAM),
+        json!({ "id": TEAM, "name": "Équipe numérique", "avatar": null, "topic": "Les projets", "inviter": "Alice Martin" })
+    );
+    assert_eq!(of(UNNAMED)["name"], "Équipe sans nom");
+    // Ni un canal, ni une équipe tant qu'elle n'est pas acceptée.
+    assert!(channel(&rooms, TEAM).is_none(), "{rooms:#}");
+    assert_eq!(rooms["teams"], json!([]));
+
+    // Tchap refuse : l'erreur parle d'une équipe.
+    let refused = bench.service.join(TEAM.into(), vec![]).await.unwrap_err();
+    assert_eq!(refused.to_string(), "impossible de rejoindre cette équipe");
+    let refused = bench.service.leave(TEAM.into()).await.unwrap_err();
+    assert_eq!(refused.to_string(), "impossible de refuser cette invitation");
+
+    // Acceptée, elle passe parmi les équipes ; refusée, elle disparaît.
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "s2", "rooms": {
+            "join": { TEAM: joined(vec![
+                state("m.room.create", "", OTHER, "$e1", 1, space.clone()),
+                state("m.room.name", "", OTHER, "$e2", 2, json!({ "name": "Équipe numérique" })),
+                state("m.room.member", me.as_str(), me.as_str(), "$e3", 3, json!({ "membership": "join" })),
+            ], vec![]) },
+            "leave": { UNNAMED: { "state": { "events": [] }, "timeline": { "events": [
+                state("m.room.member", me.as_str(), me.as_str(), "$e4", 4, json!({ "membership": "leave" })),
+            ], "limited": false } } },
+        } }),
+    )
+    .await;
+    let rooms = rooms_when(&bench, "équipe rejointe, plus d'invitation", |rooms| {
+        invites(rooms).is_empty() && rooms["teams"].as_array().is_some_and(|teams| !teams.is_empty())
+    })
+    .await;
+    assert_eq!(rooms["teams"][0]["id"], TEAM);
 }

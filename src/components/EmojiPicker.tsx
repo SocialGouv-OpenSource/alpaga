@@ -3,7 +3,7 @@
 // dans la recherche : les flèches parcourent la grille, Entrée insère, Échap ferme.
 // Chargé à la première ouverture seulement, comme sa liste d’emoji.
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, startTransition, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   COMMON_EMOJI,
   emojiTone,
@@ -42,6 +42,50 @@ interface Props {
   focusOnOpen?: boolean;
 }
 
+/** Nom d’un emoji, avec sa teinte de peau si elle est choisie. */
+const toneName = (e: Emoji, tone: number) => (tone > 0 && e.skins ? `${e.label}, ${TONES[tone].toLowerCase()}` : e.label);
+
+interface SectionProps {
+  id: string;
+  section: Section;
+  /** Rang de son premier emoji dans toute la grille. */
+  start: number;
+  /** Rang de l’emoji actif s’il est dans cette catégorie, sinon -1. */
+  active: number;
+  tone: number;
+  onHover: (index: number) => void;
+  onPick: (e: Emoji) => void;
+}
+
+/** Une catégorie, redessinée seulement quand l’emoji actif y entre, y bouge ou en sort (#1106). */
+const EmojiSection = memo(function EmojiSection({ id, section, start, active, tone, onHover, onPick }: SectionProps) {
+  return (
+    <div className="emoji-section" role="group" aria-labelledby={`${id}-${section.key}`} data-section={section.key}>
+      <div id={`${id}-${section.key}`} className="emoji-section-name">
+        {section.name}
+      </div>
+      <div className="emoji-cells">
+        {section.items.map((e, j) => (
+          <div
+            key={e.unicode}
+            id={`${id}-e${start + j}`}
+            role="option"
+            aria-selected={start + j === active}
+            aria-label={toneName(e, tone)}
+            data-index={start + j}
+            className="emoji-cell"
+            onMouseEnter={() => onHover(start + j)}
+            onMouseDown={(ev) => ev.preventDefault()}
+            onClick={() => onPick(e)}
+          >
+            {toned(e, tone)}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+});
+
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = true }: Props) {
@@ -50,6 +94,9 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  // Catégories posées (#1106) : la première tout de suite, puis une par image. Les 1 914 emojis
+  // d’un coup figeaient l’app plusieurs secondes sur une machine lente.
+  const [shown, setShown] = useState(1);
   const [recents] = useState(recentEmoji);
   // Couleur de peau (#792) : retenue sur l’appareil, choisie dans une rangée de six mains.
   const [tone, setTone] = useState(emojiTone);
@@ -131,6 +178,20 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     document.getElementById(optionId(index))?.scrollIntoView({ block: "nearest" });
   }, [index]);
 
+  // Une image affichée, puis la catégorie suivante. Une frappe passe avant.
+  const complete = shown >= sections.length;
+  useEffect(() => {
+    if (!all || complete) return;
+    let timer = 0;
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(() => startTransition(() => setShown((n) => n + 1)));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [all, complete, shown]);
+
   const pick = (e: Emoji, byKeyboard: boolean) => {
     rememberEmoji(e.unicode);
     onPick(toned(e, tone), byKeyboard);
@@ -156,7 +217,15 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     setTonesOpen(false);
     toneToggle.current?.focus();
   };
-  const toneName = (e: Emoji) => (tone > 0 && e.skins ? `${e.label}, ${TONES[tone].toLowerCase()}` : e.label);
+
+  // Les mêmes fonctions d’un rendu à l’autre : une catégorie inchangée n’est pas redessinée.
+  const latestPick = useRef(pick);
+  latestPick.current = pick;
+  const onCellPick = useCallback((e: Emoji) => latestPick.current(e, false), []);
+  const onCellHover = useCallback((i: number) => {
+    byKeys.current = false;
+    setActive(i);
+  }, []);
 
   /** Échap, où que soit le focus dans le sélecteur, au téléphone aussi (#320). */
   const onEscape = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -185,6 +254,8 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     else return;
     e.preventDefault();
     byKeys.current = true;
+    // La grille se remplit encore : l’emoji visé est peut-être dans une catégorie à venir.
+    setShown(Infinity);
     setActive(next);
   };
 
@@ -194,27 +265,27 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
   /** Catégorie choisie : la recherche s’efface, la grille va à son début. */
   const jump = (key: string) => {
     setQuery("");
+    setShown(Infinity);
     byKeys.current = false;
     requestAnimationFrame(() => {
-      if (!grid.current) {
+      const section = grid.current?.querySelector<HTMLElement>(`[data-section="${key}"]`);
+      if (!grid.current || !section) {
         pending.current = key;
         return;
       }
       pending.current = null;
-      const section = grid.current.querySelector<HTMLElement>(`[data-section="${key}"]`);
-      if (!section) return;
       grid.current.scrollTop = section.offsetTop;
       const first = Number(section.querySelector("[role=option]")?.getAttribute("data-index"));
       if (!Number.isNaN(first)) setActive(first);
       if (!IS_MOBILE) search.current?.focus();
     });
   };
-  // La liste est là : la catégorie touchée pendant le chargement est servie.
+  // La liste est là, et la catégorie touchée pendant le chargement est posée : on y va.
   useEffect(() => {
     if (all && pending.current) jump(pending.current);
-    // `jump` change à chaque rendu ; seule l'arrivée de la liste compte ici.
+    // `jump` change à chaque rendu ; seule l'arrivée de la liste et des catégories compte ici.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [all]);
+  }, [all, shown]);
 
   // Les catégories restent en place pendant la recherche : en choisir une l’efface.
   const nav = [
@@ -235,7 +306,9 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
           aria-autocomplete="list"
           aria-expanded="true"
           aria-controls={`${id}-grid`}
-          aria-activedescendant={current ? optionId(index) : undefined}
+          // Dit une fois toute la grille posée : un lecteur d’écran qui annonce un rang et un
+          // nombre compte alors tous les emojis.
+          aria-activedescendant={current && complete ? optionId(index) : undefined}
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -296,39 +369,20 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
         </p>
       ) : (
         <div ref={grid} id={`${id}-grid`} className="emoji-grid" role="listbox" aria-label="Emoji">
-          {sections.map((s) => {
+          {sections.slice(0, shown).map((s) => {
             const start = at;
             at += s.items.length;
             return (
-              <div key={s.key} className="emoji-section" role="group" aria-labelledby={`${id}-${s.key}`} data-section={s.key}>
-                <div id={`${id}-${s.key}`} className="emoji-section-name">
-                  {s.name}
-                </div>
-                <div className="emoji-cells">
-                  {s.items.map((e, j) => {
-                    const i = start + j;
-                    return (
-                      <div
-                        key={e.unicode}
-                        id={optionId(i)}
-                        role="option"
-                        aria-selected={i === index}
-                        aria-label={toneName(e)}
-                        data-index={i}
-                        className="emoji-cell"
-                        onMouseEnter={() => {
-                          byKeys.current = false;
-                          setActive(i);
-                        }}
-                        onMouseDown={(ev) => ev.preventDefault()}
-                        onClick={() => pick(e, false)}
-                      >
-                        {toned(e, tone)}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <EmojiSection
+                key={s.key}
+                id={id}
+                section={s}
+                start={start}
+                active={index >= start && index < at ? index : -1}
+                tone={tone}
+                onHover={onCellHover}
+                onPick={onCellPick}
+              />
             );
           })}
         </div>
@@ -338,7 +392,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
           <>
             <span className="emoji-preview-glyph">{toned(current, tone)}</span>
             <span className="emoji-preview-text">
-              <span className="emoji-preview-name">{capitalize(toneName(current))}</span>
+              <span className="emoji-preview-name">{capitalize(toneName(current, tone))}</span>
               {current.codes[0] && <span className="emoji-preview-code">:{current.codes[0]}:</span>}
             </span>
           </>
@@ -350,5 +404,3 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     </div>
   );
 }
-
-export default EmojiPicker;

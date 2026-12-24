@@ -3,14 +3,12 @@
 //! l'appareil ; un autre message n'y entre pas. Sur le banc d'essai de
 //! `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
-use matrix_sdk::test_utils::{
-    mocks::MatrixMockServer,
-    wiremock::{
-        Mock, ResponseTemplate,
-        matchers::{method, path},
-    },
+use matrix_sdk::test_utils::wiremock::{
+    Mock, ResponseTemplate,
+    matchers::{method, path},
 };
 use serde_json::{Value, json};
 
@@ -31,7 +29,7 @@ fn message(id: &str, ts: u64, body: &str, mentions: Value) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_mention_rejoint_le_journal() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let mut room = joined(
@@ -94,7 +92,7 @@ fn room_state() -> Value {
 /// les règles du compte, une fois par session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn l_historique_vient_des_notifications_du_serveur_une_fois() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: room_state() } } })).await;
     let me = user_id();

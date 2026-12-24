@@ -38,7 +38,8 @@ case "$APPIMAGE" in
     # Départ sans desktop-file-utils : le .deb doit l'amener (Depends), sinon xdg-mime ne voit pas
     # le lien de retour de la connexion.
     if dpkg -s desktop-file-utils >/dev/null 2>&1; then echo "ÉCHEC : desktop-file-utils est déjà là, l'essai ne prouverait rien"; exit 1; fi
-    sudo apt-get install -y --no-install-recommends "$APPIMAGE" || { echo "ÉCHEC : apt n'a pas installé le .deb"; exit 1; }
+    # Les listes sont à jour : l'étape d'avant les a lues.
+    APT_A_JOUR=1 "$(dirname "$0")/apt-installer.sh" "$APPIMAGE" || { echo "ÉCHEC : apt n'a pas installé le .deb"; exit 1; }
     dpkg -s desktop-file-utils >/dev/null 2>&1 || { echo "ÉCHEC : apt install du .deb n'a pas installé desktop-file-utils (Depends manquant)"; exit 1; }
     echo "desktop-file-utils installé par le .deb"
     paquet=$(dpkg-deb --field "$APPIMAGE" Package)
@@ -272,4 +273,18 @@ kill -0 "$APP" 2>/dev/null || echec "l'app s'est arrêtée pendant la saisie"
 [[ "$pixels" =~ ^[0-9]+$ ]] && [ "$pixels" -gt 200 ] ||
   echec "le texte saisi n'apparaît pas dans la zone de saisie (pixels changés : ${pixels:-inconnu})"
 echo "Saisie affichée : $pixels pixels changés"
+
+echo "7. L'écran de secours (#1186)"
+if [ "${CI:-}" = true ]; then
+  # L'app de l'étape 6 doit avoir disparu : encore ouverte, elle recevrait le premier lancement
+  # (single-instance).
+  kill "$APP" 2>/dev/null
+  [ -z "$APP_PID" ] || kill "$APP_PID" 2>/dev/null
+  wait "$APP" 2>/dev/null || true
+  for _ in $(seq 1 40); do [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null || break; sleep 0.5; done
+  if [ -n "$APP_PID" ] && kill -0 "$APP_PID" 2>/dev/null; then echec "l'app de l'étape 6 tourne encore après 20 s"; fi
+  "$(dirname "$0")/essai-ouvertures.sh" linux "$LANCEUR" "$SORTIE" || exit 1
+else
+  echo "Sautée hors de la CI : l'essai écrit dans les données de l'app."
+fi
 echo "OK"

@@ -121,6 +121,17 @@
 .day span:first-letter {
   text-transform: uppercase;
 }
+/* Aller à une date (#968) : un clic sur le jour ; son texte se surligne au survol. */
+.day-jump span {
+  margin: -2px -6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.day-jump:hover span {
+  background: var(--hover);
+  color: var(--text);
+}
 .msg {
   position: relative;
   display: flex;
@@ -179,6 +190,12 @@
   float: left;
   margin-right: 8px;
 }
+/* Un bloc qui a sa barre, son fond ou ses puces commence sous le nom, comme en affichage
+   standard (#1094) : à côté du nom flottant, le texte s’écarte, mais pas la barre d’une
+   citation, le fond d’un bloc de code ni les puces, qui passaient dessous. */
+.msg.compact :is(.msg-reply, .md > :is(blockquote, pre, .md-code, ul, ol, details)) {
+  clear: left;
+}
 .msg-body {
   position: relative;
   flex: 1;
@@ -198,6 +215,17 @@
 .msg-time {
   font-size: 12px;
   color: var(--muted);
+}
+/* « (modifié) » ouvre l’historique (#965) : un bouton qui garde l’allure de l’heure. */
+.msg-edited {
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+.msg-edited:hover {
+  text-decoration: underline;
 }
 .msg-flag {
   display: inline-flex;
@@ -500,6 +528,60 @@
   border: none;
   background: none;
 }
+/* Coloration du code (#969) : les classes de highlight.js, avec nos couleurs. Sur le fond
+   des blocs (--code), chacune fait au moins 4,5:1 : de 5,2 à 6,2 en clair, de 5,2 à 8,7 en
+   sombre. Le sens ne tient jamais à la couleur seule : c'est le code qui se lit. */
+.md-code {
+  --code-keyword: #8a2fb8;
+  --code-string: #1a6e36;
+  --code-number: #9a4a00;
+  --code-comment: #5f6672;
+  --code-title: #0b5cad;
+  --code-attr: #0a6c74;
+  --code-deletion: #b3261e;
+  --code-meta: #6a5a00;
+}
+:root[data-theme="dark"] .md-code {
+  --code-keyword: #d2a8ff;
+  --code-string: #8ddb8c;
+  --code-number: #f0a968;
+  --code-comment: #939cac;
+  --code-title: #79c0ff;
+  --code-attr: #6fd3dc;
+  --code-deletion: #ff9d94;
+  --code-meta: #d8c36a;
+}
+.md-code :is(.hljs-keyword, .hljs-built_in, .hljs-type, .hljs-literal, .hljs-selector-tag, .hljs-name) {
+  color: var(--code-keyword);
+}
+.md-code :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-char) {
+  color: var(--code-string);
+}
+.md-code :is(.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-link) {
+  color: var(--code-number);
+}
+.md-code :is(.hljs-comment, .hljs-quote) {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.md-code :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class) {
+  color: var(--code-title);
+}
+.md-code :is(.hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-property, .hljs-params) {
+  color: var(--code-attr);
+}
+.md-code .hljs-deletion {
+  color: var(--code-deletion);
+}
+.md-code :is(.hljs-meta, .hljs-doctag, .hljs-subst, .hljs-tag, .hljs-punctuation, .hljs-operator) {
+  color: var(--code-meta);
+}
+.md-code .hljs-emphasis {
+  font-style: italic;
+}
+.md-code .hljs-strong {
+  font-weight: 700;
+}
 /* Bloc de code (#788) : sa langue et « Copier », en haut à droite, au survol et au focus,
    sur un fond qui cache le code dessous. Au doigt, sans survol : au-dessus du bloc, toujours. */
 .md-code {
@@ -703,4 +785,13 @@
 }
 .msg.editing .readers {
   --ring: var(--selected);
+}
+
+/* Conversation centrée (#1007), comme « Affichage du canal » dans Mattermost : les messages
+   et la zone de saisie dans une colonne de 800 px au plus, au milieu. Sur un grand écran,
+   les lignes restent courtes, autour de 90 caractères (WCAG 1.4.8). */
+.main.centered :is(.scroller-inner, .composer-wrap) {
+  width: 100%;
+  max-width: 800px;
+  margin-inline: auto;
 }

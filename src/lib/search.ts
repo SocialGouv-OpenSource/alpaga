@@ -139,8 +139,9 @@ function criteria(s: State, f: SearchFilters, now: number): Criteria {
     if (!v) continue;
     if (prefix === "de") c.senders.push((m) => fold(m.senderName).includes(v) || fold(m.sender).includes(v));
     else if (prefix === "dans") {
+      // Avec les canaux remplacés (#1139) : leurs messages d’avant portent le même nom.
       const ids = new Set(
-        (s.channels ?? []).filter((ch) => fold(ch.name).includes(v) || ch.id === value).map((ch) => ch.id),
+        [...(s.channels ?? []), ...(s.replaced ?? [])].filter((ch) => fold(ch.name).includes(v) || ch.id === value).map((ch) => ch.id),
       );
       c.rooms.push((roomId) => ids.has(roomId) || roomId === value);
     } else {
@@ -260,8 +261,13 @@ export function countLabel(f: SearchFilters, n: number): string {
 
 /** Ce que la recherche couvre, selon l’état de l’index de l’appareil (#25, #672). */
 export function indexLabel(index: SearchIndex, demo: boolean): string {
-  if (index.kind === "ready")
-    return "Recherche dans l’index de cet appareil : environ trois mois d’historique, plus tout ce qu’il a reçu, salons chiffrés compris.";
+  if (index.kind === "ready" || index.kind === "updating") {
+    const covers =
+      "Recherche dans l’index de cet appareil : environ trois mois d’historique, plus tout ce qu’il a reçu, salons chiffrés compris.";
+    return index.kind === "ready"
+      ? covers
+      : `${covers} Les messages reçus pendant qu’Alpaga était fermé s’y ajoutent peu à peu.`;
+  }
   if (index.kind === "building") {
     const done = index.progress === undefined ? "en cours" : `${index.progress} %`;
     return `Indexation de l’historique ${done}. En attendant, la recherche porte sur les messages déjà indexés ou chargés.`;

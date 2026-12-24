@@ -1,0 +1,85 @@
+# Essais des scripts qui contrôlent une version avant sa publication (job « publication » de
+# build.yml), et de celui qui la retire (#818), sur les PR qui les changent. Ils ne servent sinon qu'au moment de publier : une
+# erreur y arrêterait la version. Deux temps : des cas fabriqués, bons et mauvais, puis la
+# dernière version publiée, avec la clé publique de celle d'avant.
+# Mêmes règles que checks.yml : aucun droit par défaut, aucun secret, actions épinglées par SHA.
+name: Essais de la publication
+
+on:
+  pull_request:
+    paths:
+      - outils/verifier-signatures*
+      - outils/assembler-latest-json*
+      - outils/verifier-latest-json.sh
+      - outils/retirer-version*
+      - outils/version-precedente.sh
+      - outils/veille-mac*
+      - outils/apt-installer.sh
+      - outils/construire-apk*
+      - outils/copies-ruma*
+      - outils/menage-caches*
+      - outils/dependances-changees.sh
+      - .github/workflows/essais-publication.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: essais-publication-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  essais:
+    name: Essais de la publication
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt, et ses versions publiées
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - name: Installer minisign
+        run: outils/apt-installer.sh minisign
+
+      # Rien à voir avec la publication, mais comme elle, il ne sert que hors des PR : dans la file.
+      - name: Veille du Mac de l'utilisateur, cas fabriqués
+        run: outils/veille-mac.essai.sh
+
+      # Avec un faux npm : rien n'est construit.
+      - name: APK, refus de téléchargement et vrais échecs, cas fabriqués
+        run: outils/construire-apk.essai.sh
+
+      # Dans un petit dépôt fabriqué, sans réseau.
+      - name: Copies de ruma, cas fabriqués
+        run: outils/copies-ruma.essai.sh
+
+      # Avec un faux gh et un petit dépôt fabriqué : aucun cache n'est lu ni effacé.
+      - name: Ménage des caches et dépendances changées, cas fabriqués
+        run: outils/menage-caches.essai.sh
+
+      - name: Signatures, cas fabriqués
+        run: outils/verifier-signatures.essai.sh
+
+      - name: latest.json, cas fabriqués
+        run: outils/assembler-latest-json.essai.sh
+
+      # Avec un faux gh : aucune version n'est touchée.
+      - name: Retrait d'une version, cas fabriqués
+        run: outils/retirer-version.essai.sh
+
+      - name: Signatures et latest.json, dernière version publiée
+        run: |
+          { read -r derniere; read -r precedente; } < <(gh release list -R "$DEPOT" --exclude-drafts --exclude-pre-releases --limit 2 --json tagName -q '.[].tagName')
+          echo "$derniere, avec la clé publique de $precedente"
+          gh release download "$derniere" -R "$DEPOT" -D version \
+            -p '*.app.tar.gz*' -p '*-setup.exe*' -p '*.msi*' -p '*.AppImage*' -p latest.json
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/$DEPOT/contents/src-tauri/tauri.conf.json?ref=$precedente" > precedente.json
+          outils/verifier-signatures.sh version precedente.json
+          outils/verifier-latest-json.sh "$derniere" "https://github.com/$DEPOT/releases/download/$derniere" version

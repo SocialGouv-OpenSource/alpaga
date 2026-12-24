@@ -28,9 +28,11 @@ import type {
   SearchIndex,
   SendOutcome,
   SessionState,
+  SoundCue,
   SyncResuming,
   TimelineUpdate,
   TypingUpdate,
+  UpdateMode,
   UpdateProgress,
   UploadProgress,
   VerificationUpdate,
@@ -47,6 +49,8 @@ export const startupProbeDone = (channels: number, messages: number) =>
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
+/** Cette installation se met-elle à jour seule (#918) ? Pas le paquet `.deb`, ni en développement. */
+export const updateMode = () => invoke<UpdateMode>("update_mode");
 // Ouvrir Alpaga à l’ouverture de session (#778) : ce que le système a enregistré. Dans le
 // contrat `Backend` (#895), et gardé ici pour la démo lancée dans l’app (voir `store.ts`).
 export const autostartEnabled = () => invoke<boolean>("autostart_enabled");
@@ -75,15 +79,20 @@ export function createTauriBackend(): Backend {
     mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
     uploadLimit: () => invoke<number>("media_upload_limit"),
     // Les octets tels quels dans le corps de la requête ; la description dans un en-tête.
+    allowMicrophone: () => invoke("allow_microphone_once"),
+    microphoneDone: () => invoke("microphone_done"),
     sendFile: (file, bytes) => invoke<SendOutcome>("media_send", bytes, { headers: { "alpaga-upload": asciiJson(file) } }),
     mediaExport: (eventId) => invoke<string>("media_export", { eventId }),
     mediaShare: (eventId) => invoke<void>("media_share", { eventId }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
+    otherServer: () => invoke<{ adresse: string } | null>("other_server"),
+    loginPassword: (address, user, password) => invoke("login_password", { address, user, password }),
     cancelLogin: () => invoke("cancel_login"),
     recover: (key) => invoke("recover", { key }),
     skipRecovery: () => invoke("skip_recovery"),
+    openAnyway: () => invoke("session_open_anyway"),
     verificationStart: () => invoke("verification_start"),
     verificationConfirm: () => invoke("verification_confirm"),
     verificationMismatch: () => invoke("verification_mismatch"),
@@ -94,6 +103,7 @@ export function createTauriBackend(): Backend {
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
     timelineFocus: (roomId, eventId) => invoke("timeline_focus", { roomId, eventId }),
+    eventAt: (roomId, ts) => invoke<string>("event_at", { roomId, ts }),
     timelinePaginateForward: (roomId) => invoke<boolean>("timeline_paginate_forward", { roomId }),
     sendEmote: (roomId, threadRoot, body) => invoke("send_emote", { roomId, threadRoot, body }),
     sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
@@ -112,6 +122,7 @@ export function createTauriBackend(): Backend {
       invoke("message_edit", { roomId, threadRoot, eventId, body, mentions: mentions ?? null }),
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
     reportMessage: (roomId, eventId, reason) => invoke("report_message", { roomId, eventId, reason }),
+    messageVersions: (roomId, eventId) => invoke("message_versions", { roomId, eventId }),
     forwardMessage: (roomId, threadRoot, eventId, toRoomId) =>
       invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
     pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
@@ -162,11 +173,17 @@ export function createTauriBackend(): Backend {
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
+    notificationSound: () => invoke<ArrayBuffer>("notification_sound"),
+    // Les octets tels quels dans le corps de la requête ; le nom et le type dans un en-tête.
+    setNotificationSound: (bytes, sound) =>
+      invoke<NotificationPrefs>("set_notification_sound", bytes, { headers: { "alpaga-sound": asciiJson(sound) } }),
+    resetNotificationSound: () => invoke<NotificationPrefs>("reset_notification_sound"),
     autostartEnabled,
     setAutostart,
     updateCheck,
     updateInstall,
     onUpdateProgress,
+    updateMode,
     notifyKeywords: () => invoke<string[]>("notify_keywords"),
     addNotifyKeyword: (keyword) => invoke<string[]>("add_notify_keyword", { keyword }),
     removeNotifyKeyword: (keyword) => invoke<string[]>("remove_notify_keyword", { keyword }),
@@ -198,6 +215,7 @@ export function createTauriBackend(): Backend {
         listen<SearchIndex>("search-index", (e) => handlers.searchIndex(e.payload)),
         listen<Reminder[]>("reminders", (e) => handlers.reminders(e.payload)),
         listen<Reminder>("reminder-due", (e) => handlers.reminderDue(e.payload)),
+        listen<SoundCue>("notification-sound", (e) => handlers.notificationSound(e.payload)),
         listen<string>("notice", (e) => handlers.notice(e.payload)),
         listen<UploadProgress>("upload-progress", (e) => handlers.uploadProgress(e.payload)),
         listen<boolean>("sync-status", (e) => handlers.syncStatus(e.payload)),

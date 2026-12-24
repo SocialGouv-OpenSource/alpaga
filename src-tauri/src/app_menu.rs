@@ -91,6 +91,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::bring_all_to_front(app, Some("Tout ramener au premier plan"))?,
         ],
     )?;
+    // La coque d'onglets pose ses entrées dans ce menu, quand elle est allumée.
+    crate::coque::menus::attach(app, &window)?;
     let help = Submenu::with_items(
         app,
         "Aide",
@@ -116,6 +118,7 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             crate::show_main(app);
             let _ = app.emit("menu", id);
         }
+        _ if id.starts_with("tab-") => crate::coque::menu(app, id),
         "zoom-in" => zoom(app, 1),
         "zoom-out" => zoom(app, -1),
         "zoom-reset" => zoom(app, 0),
@@ -141,6 +144,7 @@ fn zoom(app: &AppHandle, step: i32) {
     let next = next_zoom(*current, step);
     if window.set_zoom(next).is_ok() {
         *current = next;
+        crate::coque::zoomed(next);
     }
 }
 

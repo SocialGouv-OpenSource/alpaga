@@ -1,11 +1,16 @@
 // Zone principale : un canal (en-tête, messages, saisie) ou la vue « Fils de discussion ».
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { callCount, callText } from "../lib/a11y";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatRelative, plainPreview, plural } from "../lib/format";
+import { openExternal } from "../lib/links";
+import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
+  announce,
+  channelById,
   channelTitle,
   copyChannelLink,
   declineInvite,
@@ -40,9 +45,11 @@ import {
 } from "../lib/store";
 import type { Channel, Person } from "../lib/types";
 import { Composer } from "./Composer";
+import { ReplacedBanner } from "./ReplacedBanner";
 import {
   IconAlert,
   IconBell,
+  IconCall,
   IconCheck,
   IconFile,
   IconChevron,
@@ -191,6 +198,32 @@ function ChannelHeader({ c }: { c: Channel }) {
   );
 }
 
+/**
+ * Appel de groupe en cours dans le canal (#1160), sous l’en-tête. Tant qu’Alpaga n’a pas sa
+ * fenêtre d’appel (#1161), le bouton mène à Tchap web. L’appel est dit une fois, à l’ouverture
+ * du canal ou quand il y commence, pas à chaque arrivée.
+ */
+function CallBanner({ c }: { c: Channel }) {
+  const participants = c.callParticipants ?? 0;
+  const active = participants > 0;
+  // Le nombre ne relance pas l’annonce : il n’est pas parmi les dépendances.
+  useEffect(() => {
+    if (active) announce(callText(c, participants));
+  }, [c.id, active]);
+  if (!active) return null;
+  return (
+    <div className="banner banner-info" role="group" aria-label="Appel de groupe">
+      <IconCall />
+      <span className="grow">
+        <strong>Appel de groupe en cours</strong> · {callCount(participants)}
+      </span>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => openExternal(tchapWebRoom(c.id))}>
+        Ouvrir dans Tchap web
+      </button>
+    </div>
+  );
+}
+
 function InviteView({ c }: { c: Channel }) {
   return (
     <div className="invite">
@@ -232,8 +265,10 @@ function ChannelView({ c }: { c: Channel }) {
   return (
     <>
       <ChannelHeader c={c} />
+      {!c.invited && <CallBanner c={c} />}
       {!c.invited && <Bookmarks c={c} />}
       <SessionBanner />
+      <ReplacedBanner c={c} />
       {c.invited ? (
         <InviteView c={c} />
       ) : (
@@ -251,9 +286,14 @@ function ChannelView({ c }: { c: Channel }) {
                 </div>
                 <p>{channelIntro(c, teamName, external)}</p>
               </div>
+            ) : timeline?.error ? (
+              // Un élément à part (`key`) : une alerte n’est dite que si elle apparaît (#1031).
+              <div key="erreur" className="history-status" role="alert">
+                Impossible de charger ce canal : {timeline.error}
+              </div>
             ) : (
-              <div className="history-status">
-                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+              <div key="chargement" className="history-status">
+                Chargement de l’historique…
               </div>
             )}
             <MessageRows
@@ -409,7 +449,7 @@ function ThreadsView() {
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
           {threads.map(({ roomId, root, fresh }) => {
-            const c = channels.find((x) => x.id === roomId);
+            const c = channelById(getState(), roomId);
             if (!c || !root.thread || !root.eventId) return null;
             const rootId = root.eventId;
             return (
@@ -532,7 +572,7 @@ function ChannelMenu({ c }: { c: Channel }) {
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>
             <IconVideo />
-            Visio du canal…
+            Réunion Visio du canal…
           </button>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("bookmark", c.id))}>
             <IconPin />
@@ -688,13 +728,15 @@ function DrawerToggle() {
 export function Main() {
   const drawer = useDrawer();
   const view = useStore((s) => s.view);
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const channel = useStore((s) => channelById(s, s.channelId));
   const draft = useStore((s) => s.directDraft);
   const loaded = useStore((s) => s.channels.length > 0);
   // Nom du repère « contenu principal » : ce qui y est affiché, comme le titre de la fenêtre.
   const label = useStore(mainLabel);
+  // Conversation centrée (#1007) : messages et zone de saisie dans une colonne au milieu.
+  const centered = useStore((s) => s.centered);
   return (
-    <main className="main" aria-label={label} inert={drawer}>
+    <main className={centered ? "main centered" : "main"} aria-label={label} inert={drawer}>
       <DrawerToggle />
       {view === "threads" ? (
         <ThreadsView />

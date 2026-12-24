@@ -19,7 +19,8 @@ use keyring::Entry;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use serde::{Deserialize, Serialize};
 
-const SERVICE: &str = "fr.gouv.social.alpaga";
+/// Une version d'essai a son entrée à elle (`identite.rs`).
+const SERVICE: &str = crate::identite::IDENTIFIER;
 const ACCOUNT: &str = "session";
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -31,6 +32,10 @@ pub struct StoredSession {
     pub passphrase: String,
     /// Dossier de la base locale, sous `stores/`.
     pub store_id: String,
+    /// Session sur un serveur Matrix hors Tchap (#1179). Écrit pour elle seule :
+    /// une session sur Tchap se range comme avant ce champ.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub other_server: bool,
 }
 
 /// Linux sans trousseau (#540) : pas de service Secret Service sur le bus de
@@ -195,6 +200,11 @@ mod mac {
         Ok(())
     }
 }
+
+/// La coque efface ainsi les clés de ses sources (`coque/source.rs`, #1248) : sans fenêtre, et
+/// en disant l'échec, que `keyring` tait.
+#[cfg(all(target_os = "macos", not(sans_tauri)))]
+pub(crate) use mac::delete as delete_from_keychain;
 
 /// iPhone : l'extension de notification lit la session pendant que le
 /// téléphone est verrouillé. `keyring` crée l'élément lisible seulement

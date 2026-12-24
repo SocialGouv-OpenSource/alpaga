@@ -3,7 +3,7 @@
 // de la première et « Réessayer », puis le bloc de « À propos d'Alpaga ». La recherche et
 // l'installation réelles sont essayées dans `updates.rs`.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 const avecMiseAJour = (depart: string) => `${depart}${depart.includes("?") ? "&" : "?"}mise-a-jour`;
 const bandeau = (page: Page) => page.locator(".banner").filter({ hasText: "Alpaga 9.9.0" });
@@ -33,11 +33,12 @@ test("bandeau d'une nouvelle version : « Plus tard » le ferme, « À propos »
 
 test("installation : l'avancement, l'échec puis « Réessayer », jusqu'au redémarrage", async ({ page, depart }) => {
   await ouvrirDemo(page, avecMiseAJour(depart));
+  const etapes = await guetter(page.locator("body"), ".banner");
+  const pourcentages = await guetter(page.locator("body"), '.banner [aria-hidden="true"]');
   await bandeau(page).getByRole("button", { name: "Installer et redémarrer" }).click();
-  await expect(bandeau(page)).toContainText("Installation d’Alpaga 9.9.0");
-  // Le pourcentage se voit, sans être annoncé à chaque pas.
-  const pourcentage = bandeau(page).locator('[aria-hidden="true"]').filter({ hasText: /50\s%/ });
-  await expect(pourcentage).toBeVisible();
+  await expect.poll(etapes).toContainEqual(expect.stringContaining("Installation d’Alpaga 9.9.0"));
+  // Le pourcentage est dans le bandeau, sans être annoncé à chaque pas.
+  await expect.poll(pourcentages).toContainEqual(expect.stringMatching(/50\s%/));
 
   // La démo fait échouer la première installation.
   await expect(bandeau(page)).toContainText(/La mise à jour vers Alpaga 9\.9\.0 a échoué\s: le téléchargement a été interrompu\./);
@@ -58,4 +59,26 @@ test("sans nouvelle version : pas de bandeau, et « À propos » dit qu'Alpaga e
   await fenetre.getByRole("button", { name: "Rechercher une mise à jour" }).click();
   await expect(fenetre.getByRole("status")).toHaveText("Alpaga est à jour.");
   await expect(page.locator(".banner").filter({ hasText: "est disponible" })).toHaveCount(0);
+});
+
+test("paquet .deb : « À propos » dit que l'app ne se met pas à jour seule, et ouvre le site (#918)", async ({ page, depart }) => {
+  // La démo ouvre les liens par window.open : on les retient, sans ouvrir d'onglet.
+  await page.addInitScript(() => {
+    const ouverts: string[] = [];
+    (window as unknown as { liensOuverts: string[] }).liensOuverts = ouverts;
+    window.open = (url) => {
+      ouverts.push(String(url));
+      return null;
+    };
+  });
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}paquet-deb`);
+  const fenetre = await aPropos(page);
+  await expect(fenetre).toContainText("Cette installation ne se met pas à jour toute seule.");
+  // Une recherche répondrait toujours « Alpaga est à jour » : elle n'est pas proposée.
+  await expect(fenetre.getByRole("button", { name: "Rechercher une mise à jour" })).toHaveCount(0);
+  await expect(fenetre).not.toContainText("Alpaga est à jour.");
+
+  await fenetre.getByRole("button", { name: "Télécharger la dernière version" }).click();
+  const ouverts = await page.evaluate(() => (window as unknown as { liensOuverts: string[] }).liensOuverts);
+  expect(ouverts).toEqual(["https://socialgouv-opensource.github.io/alpaga-website/"]);
 });

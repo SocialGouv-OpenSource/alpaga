@@ -64,6 +64,40 @@ if (-not $app.WaitForExit(10000)) { Stop-Process -Id $app.Id -Force }
 # WebView2 garde parfois des processus quelques secondes.
 Start-Sleep -Seconds 3
 
+# Le mode d'essai de l'app (#836) : lancée avec ALPAGA_ESSAI_DEMARRAGE, elle ouvre la démo, attend
+# que canaux et messages soient affichés, écrit une ligne JSON et sort (0 si prête, 1 sinon, 2 si
+# le fichier ne s'écrit pas). Exigé dès que l'exe connaît la variable.
+if (Select-String -Path $exe -Pattern "ALPAGA_ESSAI_DEMARRAGE" -SimpleMatch -Quiet) {
+  Write-Host "=== Mode d'essai"
+  $resultat = Join-Path $Sortie "essai.json"
+  $env:ALPAGA_ESSAI_DEMARRAGE = $resultat
+  # Le stockage de la WebView dans un dossier jetable, pas dans celui de l'app.
+  $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path ([IO.Path]::GetTempPath()) "alpaga-essai-webview"
+  $essai = Start-Process -FilePath $exe -PassThru `
+    -RedirectStandardOutput (Join-Path $Sortie "essai.log") -RedirectStandardError (Join-Path $Sortie "essai-erreurs.log")
+  Remove-Item Env:ALPAGA_ESSAI_DEMARRAGE, Env:WEBVIEW2_USER_DATA_FOLDER
+  # 60 s dans l'app, plus une marge.
+  if (-not $essai.WaitForExit(90000)) { Stop-Process -Id $essai.Id -Force; Echec "le mode d'essai n'a pas fini en 90 s" }
+  $ligne = if (Test-Path $resultat) { Get-Content $resultat -Raw } else { "" }
+  Write-Host "Mode d'essai : code $($essai.ExitCode), $(if ($ligne) { $ligne.Trim() } else { 'aucun fichier' })"
+  if ($essai.ExitCode -ne 0 -or -not $ligne) { Echec "la démo ne s'est pas affichée" }
+  $json = $ligne | ConvertFrom-Json
+  if (-not $json.pret -or $json.version -ne $cle.DisplayVersion -or $json.canaux -le 0 -or $json.messages -le 0) {
+    Echec "résultat inattendu (version attendue : $($cle.DisplayVersion))"
+  }
+  Start-Sleep -Seconds 3
+} else {
+  Write-Host "Cet exe n'a pas le mode d'essai (#836) : fenêtre seulement."
+}
+
+# L'écran de secours (#1186), sur l'app installée.
+if ($env:CI -eq "true") {
+  & (Join-Path $PSScriptRoot "essai-ouvertures-windows.ps1") -Exe $exe -Sortie $Sortie
+  if ($LASTEXITCODE -ne 0) { Echec "les ouvertures de l'app (voir plus haut)" }
+} else {
+  Write-Host "Écran de secours : sauté hors de la CI, l'essai écrit dans les données de l'app."
+}
+
 Write-Host "=== Désinstallation silencieuse"
 $desinstalleur = Join-Path $dossier "uninstall.exe"
 if (-not (Test-Path $desinstalleur)) { Echec "uninstall.exe absent : $desinstalleur" }

@@ -5,6 +5,7 @@
 //! règle. Sur le banc d'essai de `session_tests` : faux serveur Matrix, faux
 //! hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use matrix_sdk::test_utils::{
@@ -124,7 +125,7 @@ async fn counts_when(bench: &Bench, room: &str, what: &str, mentions: u64, unrea
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mention_d_une_reponse_modifiee_lue_avec_son_fil() {
     const ROOM: &str = "!fil-lu:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let mut answer = reply("$reponse", 3, "$racine");
     answer["content"]["m.mentions"] = json!({ "user_ids": [user_id()] });
@@ -173,7 +174,7 @@ async fn mention_d_une_reponse_modifiee_lue_avec_son_fil() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mention_du_salon_et_modification_d_une_reponse_de_fil() {
     const ROOM: &str = "!salon-et-fil:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(
         &bench,
@@ -229,7 +230,7 @@ async fn mention_du_salon_et_modification_d_une_reponse_de_fil() {
 /// thread main »). La mention du dernier message restait donc non lue.
 async fn mention_suivie_d_une_modification_inconnue(server_knows_the_reply: bool) {
     const ROOM: &str = "!reponse-ancienne:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(
         &bench,
@@ -308,7 +309,7 @@ async fn refuse_thread_receipt_on(server: &MatrixMockServer, event: &str, root: 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn accuse_du_fil_repose_sur_la_reponse_d_avant() {
     const ROOM: &str = "!fil-supprime:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(
         &bench,
