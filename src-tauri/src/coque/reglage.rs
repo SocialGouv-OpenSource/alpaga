@@ -19,6 +19,12 @@ use super::{declaration::Integration, registre::Registered, source::Secret};
 
 const FILE: &str = "integrations.json";
 
+/// Après la clé d'une intégration, dans le même fichier : l'ouvrir en plein écran au
+/// lancement (`{"cle": true, "cle_au_lancement": true}`, voir `lancement.rs`). Aucune clé
+/// d'intégration ne porte de « _ » : on ne peut pas les confondre. Un booléen, comme le
+/// reste : une version de l'app qui ne le connaît pas lit quand même le fichier.
+const AT_LAUNCH: &str = "_au_lancement";
+
 /// Ce qui se dit à la personne quand une commande arrive réglage éteint.
 pub const OFF: &str = "Cette fonction est éteinte dans les réglages.";
 
@@ -40,6 +46,19 @@ impl Settings {
 
     pub fn enabled(&self, key: &str) -> bool {
         self.0.get(key).copied().unwrap_or(false)
+    }
+
+    /// Ce poste demande-t-il cette page au lancement ? Rien : non. Une erreur : oui, mais elle
+    /// n'est pas allumée, ou sa déclaration ne la laisse pas s'ouvrir seule en plein écran.
+    pub fn at_launch(&self, integration: &Integration) -> Option<Result<(), &'static str>> {
+        if !self.enabled(&format!("{}{AT_LAUNCH}", integration.key)) {
+            return None;
+        }
+        Some(match integration.opens_alone && integration.fullscreen {
+            _ if !self.enabled(integration.key) => Err("cette intégration est éteinte"),
+            false => Err("cette intégration ne s'ouvre pas seule en plein écran"),
+            true => Ok(()),
+        })
     }
 
     /// Éteinte, la clé reste écrite : c'est elle qui montre une intégration réservée.
@@ -214,6 +233,50 @@ mod tests {
         // Décochée, elle reste visible, au lancement suivant aussi.
         settings.set("reservee", false);
         assert_eq!(boxes(&Settings::read(&settings.write())), [("ouverte", false), ("reservee", false)]);
+    }
+
+    /// Au lancement : seulement si le fichier le demande, pour une intégration allumée qui s'ouvre
+    /// seule et a droit au plein écran. La demande n'est pas une case, et une case réglée la garde.
+    #[test]
+    fn une_page_au_lancement_se_demande_dans_le_fichier() {
+        const WALL: Integration = {
+            let mut integration = RESERVED;
+            integration.opens_alone = true;
+            integration.fullscreen = true;
+            integration
+        };
+        let asks = |file: &[u8], integration: &Integration| Settings::read(file).at_launch(integration);
+        let asked = br#"{"reservee":true,"reservee_au_lancement":true}"#;
+        assert_eq!(asks(asked, &WALL), Some(Ok(())));
+        for file in [
+            &b""[..],
+            br#"{"reservee":true}"#,
+            br#"{"reservee":true,"reservee_au_lancement":false}"#,
+            br#"{"reservee":true,"reservee-au-lancement":true}"#,
+            br#"{"reservee":true,"reservee_au_lancement":"oui"}"#,
+        ] {
+            assert_eq!(asks(file, &WALL), None, "{}", String::from_utf8_lossy(file));
+        }
+        // Demandée, mais éteinte, ou sans ce droit : le journal dira pourquoi.
+        for file in [&br#"{"reservee":false,"reservee_au_lancement":true}"#[..], br#"{"reservee_au_lancement":true}"#] {
+            assert!(matches!(asks(file, &WALL), Some(Err(_))));
+        }
+        let less: [fn(&mut Integration); 2] = [|one| one.opens_alone = false, |one| one.fullscreen = false];
+        for change in less {
+            let mut less = WALL;
+            change(&mut less);
+            assert!(matches!(asks(asked, &less), Some(Err(_))));
+        }
+        // Ni case de plus, ni intégration allumée, ni clé possible pour une intégration.
+        let mut settings = Settings::read(asked);
+        assert_eq!(boxes(&settings), [("ouverte", false), ("reservee", true)]);
+        assert!(Settings::read(br#"{"parc_au_lancement":true}"#).require_any(&registre::all()).is_err());
+        assert!(!Integration::new("reservee_au_lancement", "alpaga-x").faults().is_empty());
+        settings.set("reservee", false);
+        settings.set("reservee", true);
+        assert_eq!(asks(&settings.write(), &WALL), Some(Ok(())));
+        // Dans l'app, sans fichier, aucune.
+        assert!(registre::all().iter().all(|(one, _)| Settings::default().at_launch(one).is_none()));
     }
 
     /// Les cases de l'app : aucune sans fichier, ni avec une clé inconnue. Nommée, la case paraît.
