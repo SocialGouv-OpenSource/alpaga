@@ -1362,7 +1362,7 @@ fn sans_integration_rien_ne_change() {
         registry.iter().map(|(integration, _)| (integration.key.into(), true.into())).collect();
     let lit = Settings::read(Value::Object(all).to_string().as_bytes());
     assert_eq!(lit.boxes(registry.iter().map(|(integration, _)| *integration)).len(), registry.len());
-    assert!(!may_keep(&lit, &registry));
+    assert!(!may_keep(&lit, &registry, |_| true));
     for file in ["", "{}", r#"{"marees":true,"notes":true}"#] {
         let settings = Settings::read(file.as_bytes());
         assert!(!may_keep(&settings, &registry, |_| true), "{file}");

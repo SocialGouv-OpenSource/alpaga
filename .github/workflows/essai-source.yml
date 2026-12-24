@@ -1,0 +1,400 @@
+# La source des intégrations, éprouvée dans la vraie app sur une machine jetable de GitHub (branche
+# jetable) : clé saisie, https, proxy du système, relance, déconnexion. Le nom de la branche
+# poussée choisit le système, et `outils/essai-source/sujets.txt` les sujets. Ce fichier n'ira pas sur
+# main. Aucun secret, rien n'est publié.
+#
+# Les deux apps se gardent dans le cache de GitHub, sous une clé faite de tout ce qui y entre : quand
+# seul l'essai change, rien ne se compile. Le cache est propre à la branche : main ne le voit pas.
+name: Essai de la source
+
+on:
+  push:
+    branches: [gary/coque-source-essai-mac, gary/coque-source-essai-windows]
+
+permissions: {}
+
+# Un seul à la fois, Mac ou Windows.
+concurrency:
+  group: essai-source
+
+jobs:
+  mac:
+    name: Parcours sur Mac
+    if: github.ref_name == 'gary/coque-source-essai-mac'
+    runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Aucune lecture de la page sans attente, aucun guet trop pressé : vu avant de compiler.
+      - name: Les règles de l'essai
+        run: node --test outils/essai-source/regles.essai.mjs
+
+      # Les sujets de `sujets.txt`, et les clés des apps : tout ce qui y entre (`apps.mjs`).
+      - name: Ce qui se joue, et avec quelles apps
+        id: plan
+        run: node outils/essai-source/apps.mjs plan
+
+      # Sans « restore-keys » : une app d'un autre code ne doit pas servir.
+      - name: Reprendre l'app « telle-quelle »
+        if: steps.plan.outputs.cle-telle-quelle != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/telle-quelle
+          key: ${{ steps.plan.outputs.cle-telle-quelle }}
+
+      # Sans « restore-keys » : une app d'un autre code ne doit pas servir.
+      - name: Reprendre l'app « ouverte »
+        if: steps.plan.outputs.cle-ouverte != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/ouverte
+          key: ${{ steps.plan.outputs.cle-ouverte }}
+
+      - name: Les apps, gardées ou neuves
+        id: apps
+        env:
+          VOULUES: ${{ steps.plan.outputs.voulues }}
+          CLE_TELLE_QUELLE: ${{ steps.plan.outputs.cle-telle-quelle }}
+          CLE_OUVERTE: ${{ steps.plan.outputs.cle-ouverte }}
+        run: node outils/essai-source/apps.mjs recues
+
+      # La vraie page dans une vraie vue WebKit, sans l'app : quelques secondes, avant de compiler. Un
+      # échec se voit ici, et n'empêche pas les autres sujets.
+      - name: La taille du texte, dans une vue WebKit
+        id: joue-zoom-webkit
+        if: steps.plan.outputs.zoom == 'oui'
+        timeout-minutes: 4
+        run: node outils/essai-source/taille-webkit.mjs
+
+      # Avant de compiler : si rien ne peut se piloter, tout s'arrête ici, en deux minutes. Ce qui ne
+      # sert qu'à la source donne un avertissement.
+      - name: Ce que la machine permet
+        id: machine
+        if: ${{ !cancelled() && steps.apps.outcome == 'success' }}
+        run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
+
+      # Resté posé, il couperait les téléchargements de la suite.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        if: ${{ !cancelled() && steps.apps.outputs.compiler == 'oui' }}
+        with:
+          toolchain: ${{ steps.plan.outputs.rust }}
+          targets: aarch64-apple-darwin
+
+      - name: Construire l'app
+        id: compile-telle-quelle
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' && steps.apps.outputs.telle-quelle == 'neuve' }}
+        env:
+          CLE: ${{ steps.plan.outputs.cle-telle-quelle }}
+        run: node outils/essai-source/apps.mjs compiler telle-quelle
+
+      # Aussitôt : un sujet en échec ne doit pas faire perdre l'app.
+      - name: Garder l'app « telle-quelle »
+        if: ${{ !cancelled() && steps.compile-telle-quelle.outcome == 'success' && steps.plan.outputs.cle-telle-quelle != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/telle-quelle
+          key: ${{ steps.plan.outputs.cle-telle-quelle }}
+
+      - name: Reconstruire, avec la sonde de l'écran dans la page
+        id: compile-ouverte
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' && steps.apps.outputs.ouverte == 'neuve' }}
+        env:
+          CLE: ${{ steps.plan.outputs.cle-ouverte }}
+        run: node outils/essai-source/apps.mjs compiler ouverte
+
+      # Aussitôt : un sujet en échec ne doit pas faire perdre l'app.
+      - name: Garder l'app « ouverte »
+        if: ${{ !cancelled() && steps.compile-ouverte.outcome == 'success' && steps.plan.outputs.cle-ouverte != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/ouverte
+          key: ${{ steps.plan.outputs.cle-ouverte }}
+
+      - name: L'écran après un vrai clic, avec le correctif
+        id: joue-ecran-correctif
+        if: ${{ !cancelled() && steps.plan.outputs.ecran == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs ecran apps-essai/ouverte/Alpaga.app resultat "$RUNNER_TEMP/ecran-app" app
+
+      - name: L'onglet épinglé, son moteur arrêté puis rouvert
+        id: joue-onglet
+        if: ${{ !cancelled() && steps.plan.outputs.onglet == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs onglet apps-essai/ouverte/Alpaga.app resultat "$RUNNER_TEMP/onglet"
+
+      # Le témoin d'abord : il laisse l'image du bas de la page, sans Dock.
+      - name: Le Dock, le témoin sans le correctif
+        id: joue-dock-temoin
+        if: ${{ !cancelled() && steps.plan.outputs.dock == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs dock apps-essai/ouverte/Alpaga.app resultat "$RUNNER_TEMP/dock-aucune" aucune
+
+      - name: Le Dock, la page en plein écran et la souris en bas
+        id: joue-dock-correctif
+        if: ${{ !cancelled() && steps.plan.outputs.dock == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs dock apps-essai/ouverte/Alpaga.app resultat "$RUNNER_TEMP/dock-app" app
+
+      - name: La session fermée pendant qu'une page s'ouvre
+        id: joue-tardive-correctif
+        if: ${{ !cancelled() && steps.plan.outputs.tardive == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive apps-essai/ouverte/Alpaga.app resultat "$RUNNER_TEMP/tardive-app" app
+
+      - name: La page tardive, le témoin sans le correctif
+        id: joue-tardive-temoin
+        if: ${{ !cancelled() && steps.plan.outputs.tardive == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive apps-essai/ouverte/Alpaga.app resultat "$RUNNER_TEMP/tardive-aucune" aucune
+
+      - name: Le témoin, sans le correctif
+        id: joue-ecran-temoin
+        if: ${{ !cancelled() && steps.plan.outputs.ecran == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs ecran apps-essai/ouverte/Alpaga.app resultat "$RUNNER_TEMP/ecran-aucune" aucune
+
+      # Après ce qui attend sa preuve depuis plus longtemps. Avec l'app telle quelle.
+      - name: La taille du texte, d'un onglet et du chat
+        id: joue-zoom-app
+        if: ${{ !cancelled() && steps.plan.outputs.zoom == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/telle-quelle/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs zoom apps-essai/telle-quelle/Alpaga.app resultat "$RUNNER_TEMP/zoom"
+
+      # En dernier : il finit par la question du trousseau, dont la fenêtre couvre l'écran et ne se
+      # ferme pas. Même si un sujet d'avant a un échec : c'est une autre question.
+      - name: Le parcours
+        id: joue-source
+        if: ${{ !cancelled() && steps.plan.outputs.source == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/telle-quelle/origine.json') != '' }}
+        timeout-minutes: 20
+        run: node outils/essai-source/parcours.mjs jouer apps-essai/telle-quelle/Alpaga.app resultat "$RUNNER_TEMP/parcours"
+
+      # Resté posé, il couperait l'envoi des images.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
+
+      # Un lancement partiel ne doit pas passer pour une preuve complète.
+      - name: Ce qui s'est joué
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' }}
+        env:
+          ETAPES: ${{ toJSON(steps) }}
+        run: node outils/essai-source/sujets.mjs bilan
+
+      - name: Images et journal
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: essai-source-mac
+          path: resultat/
+          retention-days: 7
+
+  windows:
+    name: Parcours sous Windows
+    if: github.ref_name == 'gary/coque-source-essai-windows'
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Aucune lecture de la page sans attente, aucun guet trop pressé : vu avant de compiler.
+      - name: Les règles de l'essai
+        run: node --test outils/essai-source/regles.essai.mjs
+
+      # Les sujets de `sujets.txt`, et les clés des apps : tout ce qui y entre (`apps.mjs`).
+      - name: Ce qui se joue, et avec quelles apps
+        id: plan
+        run: node outils/essai-source/apps.mjs plan
+
+      # Sans « restore-keys » : une app d'un autre code ne doit pas servir.
+      - name: Reprendre l'app « telle-quelle »
+        if: steps.plan.outputs.cle-telle-quelle != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/telle-quelle
+          key: ${{ steps.plan.outputs.cle-telle-quelle }}
+
+      # Sans « restore-keys » : une app d'un autre code ne doit pas servir.
+      - name: Reprendre l'app « ouverte »
+        if: steps.plan.outputs.cle-ouverte != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/ouverte
+          key: ${{ steps.plan.outputs.cle-ouverte }}
+
+      - name: Les apps, gardées ou neuves
+        id: apps
+        env:
+          VOULUES: ${{ steps.plan.outputs.voulues }}
+          CLE_TELLE_QUELLE: ${{ steps.plan.outputs.cle-telle-quelle }}
+          CLE_OUVERTE: ${{ steps.plan.outputs.cle-ouverte }}
+        run: node outils/essai-source/apps.mjs recues
+
+      # Avant de compiler. Le détecteur de fenêtres s'y éprouve avec Edge : aveugle, tout s'arrête ici.
+      - name: Ce que la machine permet
+        id: machine
+        timeout-minutes: 5
+        run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
+
+      # Resté posé, il couperait les téléchargements de la suite.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        if: ${{ !cancelled() && steps.apps.outputs.compiler == 'oui' }}
+        with:
+          toolchain: ${{ steps.plan.outputs.rust }}
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !cancelled() && steps.apps.outputs.compiler == 'oui' }}
+        with:
+          workspaces: src-tauri -> target
+          save-if: false
+
+      - name: Construire l'app
+        id: compile-telle-quelle
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' && steps.apps.outputs.telle-quelle == 'neuve' }}
+        env:
+          CLE: ${{ steps.plan.outputs.cle-telle-quelle }}
+        run: node outils/essai-source/apps.mjs compiler telle-quelle
+
+      # Aussitôt : un sujet en échec ne doit pas faire perdre l'app.
+      - name: Garder l'app « telle-quelle »
+        if: ${{ !cancelled() && steps.compile-telle-quelle.outcome == 'success' && steps.plan.outputs.cle-telle-quelle != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/telle-quelle
+          key: ${{ steps.plan.outputs.cle-telle-quelle }}
+
+      - name: Le parcours
+        id: joue-source
+        if: ${{ !cancelled() && steps.plan.outputs.source == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/telle-quelle/origine.json') != '' }}
+        timeout-minutes: 20
+        run: node outils/essai-source/parcours.mjs jouer apps-essai/telle-quelle/alpaga.exe resultat "$RUNNER_TEMP/parcours"
+
+      # Resté posé, il couperait les téléchargements de la suite.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
+
+      # Même si le parcours a un échec : ce sont des questions différentes.
+      - name: Le micro, app telle quelle
+        id: joue-micro-fermee
+        if: ${{ !cancelled() && steps.plan.outputs.micro == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/telle-quelle/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs micro apps-essai/telle-quelle/alpaga.exe resultat "$RUNNER_TEMP/micro-ferme" fermee
+
+      - name: L'écran après un vrai clic, app telle quelle
+        id: joue-ecran-correctif
+        if: ${{ !cancelled() && steps.plan.outputs.ecran == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/telle-quelle/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs ecran apps-essai/telle-quelle/alpaga.exe resultat "$RUNNER_TEMP/ecran-app" app
+
+      # Dans l'app telle quelle : la seconde compilation retire l'option qui coupe la dictée.
+      - name: L'onglet épinglé, son moteur arrêté puis rouvert
+        id: joue-onglet
+        if: ${{ !cancelled() && steps.plan.outputs.onglet == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/telle-quelle/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs onglet apps-essai/telle-quelle/alpaga.exe resultat "$RUNNER_TEMP/onglet"
+
+      - name: Reconstruire, politique de la page ouverte et voix, pour l'essai
+        id: compile-ouverte
+        if: ${{ !cancelled() && steps.machine.outcome == 'success' && steps.apps.outputs.ouverte == 'neuve' }}
+        env:
+          CLE: ${{ steps.plan.outputs.cle-ouverte }}
+        run: node outils/essai-source/apps.mjs compiler ouverte
+
+      # Aussitôt : un sujet en échec ne doit pas faire perdre l'app.
+      - name: Garder l'app « ouverte »
+        if: ${{ !cancelled() && steps.compile-ouverte.outcome == 'success' && steps.plan.outputs.cle-ouverte != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps-essai/ouverte
+          key: ${{ steps.plan.outputs.cle-ouverte }}
+
+      - name: Le micro, politique ouverte
+        id: joue-micro-ouverte
+        if: ${{ !cancelled() && steps.plan.outputs.micro == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs micro apps-essai/ouverte/alpaga.exe resultat "$RUNNER_TEMP/micro-ouvert" ouverte
+
+      - name: L'écran, politique ouverte, avec le filtre
+        id: joue-ecran-filtre
+        if: ${{ !cancelled() && steps.plan.outputs.ecran == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs ecran apps-essai/ouverte/alpaga.exe resultat "$RUNNER_TEMP/ecran-filtre" filtre
+
+      - name: Le témoin, sans politique ni filtre
+        id: joue-ecran-temoin
+        if: ${{ !cancelled() && steps.plan.outputs.ecran == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs ecran apps-essai/ouverte/alpaga.exe resultat "$RUNNER_TEMP/ecran-aucune" aucune
+
+      - name: La session fermée pendant qu'une page s'ouvre
+        id: joue-tardive-correctif
+        if: ${{ !cancelled() && steps.plan.outputs.tardive == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive apps-essai/ouverte/alpaga.exe resultat "$RUNNER_TEMP/tardive-app" app
+
+      - name: La page tardive, le témoin sans le correctif
+        id: joue-tardive-temoin
+        if: ${{ !cancelled() && steps.plan.outputs.tardive == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive apps-essai/ouverte/alpaga.exe resultat "$RUNNER_TEMP/tardive-aucune" aucune
+
+      - name: Le micro coupé par la coque dit pourquoi
+        id: joue-voix
+        if: ${{ !cancelled() && steps.plan.outputs.voix == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/ouverte/origine.json') != '' }}
+        timeout-minutes: 10
+        run: node outils/essai-source/parcours.mjs voix apps-essai/ouverte/alpaga.exe resultat "$RUNNER_TEMP/voix"
+
+      - name: La taille du texte, d'un onglet et du chat
+        id: joue-zoom
+        if: ${{ !cancelled() && steps.plan.outputs.zoom == 'oui' && steps.machine.outcome == 'success' && hashFiles('apps-essai/telle-quelle/origine.json') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs zoom apps-essai/telle-quelle/alpaga.exe resultat "$RUNNER_TEMP/zoom"
+
+      # Un lancement partiel ne doit pas passer pour une preuve complète.
+      - name: Ce qui s'est joué
+        if: ${{ !cancelled() && steps.plan.outcome == 'success' }}
+        env:
+          ETAPES: ${{ toJSON(steps) }}
+        run: node outils/essai-source/sujets.mjs bilan
+
+      - name: Images et journal
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: essai-source-windows
+          path: resultat/
+          retention-days: 7
