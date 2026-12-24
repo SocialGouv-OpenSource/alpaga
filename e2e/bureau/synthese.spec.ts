@@ -123,9 +123,10 @@ test("« Actualiser » : occupé pendant l'exécution, puis une synthèse de plu
   await expect(actualiser).toBeEnabled();
 
   await arreterLHorloge(page);
-  // Le focus est posé d'abord : WebKit sur Mac ne le donne pas au bouton cliqué.
+  // Au clavier : sur Mac, WebKit ne donne pas le focus au bouton cliqué, et le clic retire
+  // celui que le bouton avait. Seul le clavier montre que le bouton occupé le garde.
   await actualiser.focus();
-  await actualiser.click();
+  await page.keyboard.press("Enter");
   await expect(actualiser).toBeDisabled();
   await expect(actualiser).toHaveAttribute("aria-busy", "true");
   // Occupé, le bouton garde le focus : le clavier ne repart pas du début de la page.
