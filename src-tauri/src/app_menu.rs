@@ -6,10 +6,8 @@
 //! (événement `menu`) : « À propos », « Réglages… », « Aller à… »,
 //! « Rechercher ». La taille du texte se règle ici : sur Mac, ses raccourcis
 //! (⌘=, ⌘-, ⌘0) passent par ce menu, et la fenêtre n'a pas les siens.
-//! Windows et Linux n'ont pas de barre de menus : ils gardent leurs raccourcis
-//! Ctrl.
-
-use std::sync::Mutex;
+//! Windows et Linux n'ont pas de barre de menus : leurs raccourcis Ctrl
+//! passent par `zoom.rs`.
 
 use tauri::{
     AppHandle, Emitter, Manager, Wry,
@@ -19,10 +17,6 @@ use tauri::{
 /// Le guide de l'utilisateur, et la page des tickets du dépôt public.
 const GUIDE: &str = "https://github.com/SocialGouv-OpenSource/alpaga/blob/main/docs/guide.md";
 const ISSUES: &str = "https://github.com/SocialGouv-OpenSource/alpaga/issues";
-
-/// Tailles du texte, comme celles d'un navigateur.
-const ZOOMS: &[f64] = &[0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
-static ZOOM: Mutex<f64> = Mutex::new(1.0);
 
 /// Actions que l'interface fait elle-même, comme à leur raccourci.
 const PAGE_ACTIONS: &[&str] = &["about", "settings", "switcher", "find", "welcome", "shortcuts"];
@@ -128,41 +122,20 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
     }
 }
 
-/// Taille suivante (`step` 1), précédente (-1), ou réelle (0).
-fn next_zoom(current: f64, step: i32) -> f64 {
-    let at = ZOOMS.iter().position(|z| (z - current).abs() < 0.001).unwrap_or(5);
-    match step {
-        0 => 1.0,
-        1 => ZOOMS[(at + 1).min(ZOOMS.len() - 1)],
-        _ => ZOOMS[at.saturating_sub(1)],
-    }
-}
-
 fn zoom(app: &AppHandle, step: i32) {
     let Some(window) = app.get_webview_window("main") else { return };
-    let mut current = ZOOM.lock().unwrap();
-    let next = next_zoom(*current, step);
-    if window.set_zoom(next).is_ok() {
-        *current = next;
+    let set = |next| {
+        window.set_zoom(next)?;
+        crate::coque::zoomed(next);
+        Ok(())
+    };
+    if let Err(e) = crate::zoom::apply(step, set) {
+        tracing::debug!("taille du texte inchangée : {e}");
     }
 }
 
 fn open(app: &AppHandle, url: &str) {
     if let Err(e) = crate::browser::open(app, url) {
         tracing::warn!("{url} ne s'ouvre pas : {e:#}");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::next_zoom;
-
-    #[test]
-    fn tailles_du_texte_comme_un_navigateur() {
-        assert_eq!(next_zoom(1.0, 1), 1.1);
-        assert_eq!(next_zoom(1.0, -1), 0.9);
-        assert_eq!(next_zoom(1.5, 0), 1.0);
-        assert_eq!(next_zoom(3.0, 1), 3.0, "pas au-delà de 300 %");
-        assert_eq!(next_zoom(0.5, -1), 0.5, "pas en deçà de 50 %");
     }
 }

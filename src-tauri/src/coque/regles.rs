@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use super::{
-    declaration::{Form, Integration, Permission, SHELL_GENRE},
+    declaration::{Form, Integration, Permission, REFRESH_GENRE, SHELL_GENRE},
     reseau::{self, Host},
 };
 
@@ -121,12 +121,26 @@ impl Rules {
         }
     }
 
-    /// Le script qui ne laisse à la page que le type de capture déclaré, micro ou caméra.
-    /// Rien si elle a droit aux deux. La barrière reste `permission`.
+    /// La page a-t-elle droit au micro ou à la caméra ? Sinon, sur Mac, rien de ce qui les
+    /// demande n'existe pour elle (`vue/webkit.rs`). L'écran, lui, n'est jamais accordé.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn media_devices(&self) -> bool {
+        self.permission(Asked::Microphone) || self.permission(Asked::Camera)
+    }
+
+    /// La page peut-elle joindre un serveur ? Sinon, elle n'a pas non plus WebRTC, que sa politique
+    /// ne ferme pas : un réglage de WebKit sur Mac, `webrtc.js` sous Windows.
+    #[cfg(any(target_os = "macos", windows, test))]
+    pub fn has_network(&self) -> bool {
+        !self.hosts.is_empty()
+    }
+
+    /// Le script qui ne laisse à la page que le type de capture déclaré, si elle n'en a qu'un.
+    /// La barrière reste `permission`.
     #[cfg(any(target_os = "macos", test))]
     pub fn capture_script(&self) -> Option<String> {
         let (microphone, camera) = (self.permission(Asked::Microphone), self.permission(Asked::Camera));
-        (!microphone || !camera).then(|| {
+        (microphone != camera).then(|| {
             include_str!("micro.js")
                 .replace("__MICRO__", &microphone.to_string())
                 .replace("__CAMERA__", &camera.to_string())
@@ -139,6 +153,10 @@ impl Rules {
     ///
     /// Un message n'est jamais une commande : il n'a que ces trois champs, et
     /// son contenu est un texte que seule l'intégration lit.
+    ///
+    /// Sa longueur est vérifiée en premier : trop long, il est refusé sans être lu. Il a pourtant
+    /// déjà coûté : la vue web l'a passé au moteur, et `wry` l'a copié en entier avant d'appeler
+    /// ceci, sur le fil principal. Le plafond épargne l'analyse, pas ces copies.
     pub fn message(&self, source: &str, body: &str) -> Option<Message> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -148,7 +166,8 @@ impl Rules {
             rang: u64,
             contenu: String,
         }
-        if !self.navigation(source) {
+        // En octets, comme `len` : une lettre accentuée en compte deux.
+        if body.len() > self.integration.longest_message || !self.navigation(source) {
             return None;
         }
         let raw: Raw = serde_json::from_str(body).ok()?;
@@ -162,6 +181,11 @@ impl Rules {
             };
             let contenu = *words.iter().find(|word| **word == raw.contenu)?;
             return Some(Message { genre: SHELL_GENRE, rang: 0, contenu: contenu.to_owned() });
+        }
+        // Relire sa source : le mot seul. Ce qu'il porterait est laissé ici.
+        if raw.genre == REFRESH_GENRE {
+            let asked = Message { genre: REFRESH_GENRE, rang: 0, contenu: String::new() };
+            return self.integration.source.is_some().then_some(asked);
         }
         let genre = self.integration.messages.iter().copied().find(|declared| *declared == raw.genre)?;
         Some(Message { genre, rang: raw.rang, contenu: raw.contenu })
@@ -215,6 +239,7 @@ impl Rules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coque::declaration::{Network, ORDINARY_MESSAGE};
 
     const FICHE: Integration = {
         let mut integration = Integration::new("essai", "alpaga-essai");
@@ -308,24 +333,43 @@ mod tests {
         assert!(features.starts_with("microphone=(), camera=(), ") && !features.contains("self"));
     }
 
-    /// La page ne peut demander que ce que sa déclaration accorde : le script le sait par
-    /// ses deux derniers mots. Ce qu'il en fait : `src/coque/micro.test.ts`.
+    /// La page ne peut demander que ce que sa déclaration accorde. Rien : WebKit lui retire tout.
+    /// Un seul des deux : le script le sait par ses deux derniers mots, et ce qu'il en fait est
+    /// dans `src/coque/micro.test.ts`.
     #[test]
-    fn le_script_des_captures_suit_la_declaration() {
-        for (permissions, end) in [
-            (&[] as &[Permission], Some("})(false, false);")),
-            (&[Permission::Microphone], Some("})(true, false);")),
-            (&[Permission::Camera], Some("})(false, true);")),
-            (&[Permission::Microphone, Permission::Camera], None),
+    fn les_captures_suivent_la_declaration() {
+        for (permissions, devices, end) in [
+            (&[] as &[Permission], false, None),
+            (&[Permission::Microphone], true, Some("})(true, false);")),
+            (&[Permission::Camera], true, Some("})(false, true);")),
+            (&[Permission::Microphone, Permission::Camera], true, None),
         ] {
             let mut integration = FICHE;
             integration.permissions = permissions;
             integration.own_code = true;
             let integration: &'static Integration = Box::leak(Box::new(integration));
-            let script = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap().capture_script();
+            let rules = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap();
+            assert_eq!(rules.media_devices(), devices, "{permissions:?}");
+            let script = rules.capture_script();
             assert_eq!(script.is_some(), end.is_some(), "{permissions:?}");
             assert!(end.is_none_or(|end| script.unwrap().trim_end().ends_with(end)), "{permissions:?}");
         }
+    }
+
+    /// WebRTC suit le réseau : la politique de la page ne le ferme pas. Une page qui n'a aucun
+    /// serveur à joindre ne l'a pas, même si sa déclaration permettait d'en nommer.
+    #[test]
+    fn sans_serveur_la_page_n_a_pas_webrtc() {
+        let mut integration = FICHE;
+        integration.network = Network::ReadBeforeOpening { max: 1 };
+        let integration: &'static Integration = Box::leak(Box::new(integration));
+        let rules = |hosts| Rules::new(integration, hosts, None, Vec::new()).unwrap();
+        assert!(!rules(Vec::new()).has_network());
+        assert!(rules(vec![Host::parse("https://exemple.fr").unwrap()]).has_network());
+        // Chaque système suit cette seule réponse.
+        assert!(include_str!("vue.rs").contains("(rules.media_devices(), rules.has_network());"));
+        let windows = include_str!("vue/webview2.rs");
+        assert!(windows.contains("false => builder.with_initialization_script_for_main_only(NO_WEBRTC, false),"));
     }
 
     /// Le canal vers le moteur : les genres déclarés, depuis l'origine de l'onglet.
@@ -356,6 +400,66 @@ mod tests {
         ] {
             assert_eq!(rules.message(page, body), None, "{body}");
         }
+    }
+
+    /// Un message bien formé, long de `bytes` octets, dont le contenu répète `letter`.
+    fn long(letter: &str, bytes: usize) -> String {
+        let around = r#"{"genre":"fiche","rang":0,"contenu":""}"#.len();
+        let (times, rest) = ((bytes - around) / letter.len(), (bytes - around) % letter.len());
+        let contenu = format!("{}{}", letter.repeat(times), "a".repeat(rest));
+        let body = format!(r#"{{"genre":"fiche","rang":0,"contenu":"{contenu}"}}"#);
+        assert_eq!(body.len(), bytes);
+        body
+    }
+
+    /// Le plafond, en octets : juste dessus, le message passe ; un octet de plus, il est refusé.
+    /// Une déclaration qui demande plus a le sien, et lui seul.
+    #[test]
+    fn un_message_trop_long_est_refuse() {
+        const LONG: Integration = Integration { longest_message: 5000, ..FICHE };
+        for (integration, most) in [(&FICHE, ORDINARY_MESSAGE), (&LONG, 5000)] {
+            let rules = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap();
+            let page = &format!("{}/index.html", integration.origin());
+            for letter in ["a", "é", "🦙"] {
+                assert!(rules.message(page, &long(letter, most)).is_some(), "{letter} {most}");
+                assert_eq!(rules.message(page, &long(letter, most + 1)), None, "{letter} {most}");
+            }
+            // Moins de caractères que le plafond, mais plus d'octets.
+            let accented = long("é", most + 1);
+            assert!(accented.chars().count() < most);
+            assert_eq!(rules.message(page, &accented), None);
+        }
+    }
+
+    /// Refusé sur sa seule longueur, avant toute analyse : énorme et mal formé, ou bien formé
+    /// et complété d'espaces, que l'analyse aurait accepté.
+    #[test]
+    fn un_message_enorme_est_refuse_sans_etre_lu() {
+        let rules = rules();
+        let page = &format!("{}/index.html", FICHE.origin());
+        let known = r#"{"genre":"fiche","rang":0,"contenu":"{}"}"#;
+        assert!(rules.message(page, &format!("{known}   ")).is_some());
+        let spaces = " ".repeat(ORDINARY_MESSAGE);
+        for body in ["[".repeat(8 * 1024 * 1024), format!("{known}{spaces}"), format!("{spaces}{known}")] {
+            assert_eq!(rules.message(page, &body), None, "{} octets", body.len());
+        }
+        let source = include_str!("regles.rs");
+        let message = &source[source.find("pub fn message(").unwrap()..];
+        assert!(message.find("body.len() >").unwrap() < message.find("self.navigation(source)").unwrap());
+        assert!(message.find("body.len() >").unwrap() < message.find("serde_json::from_str").unwrap());
+    }
+
+    /// Ce que les pages envoient aujourd'hui passe largement : les mots de la coque, avec le
+    /// plus grand rang qu'une page sache écrire, et la demande de relire.
+    #[test]
+    fn le_plafond_ordinaire_suffit_aux_messages_d_aujourd_hui() {
+        let sent = |genre, rang: u64, contenu| {
+            serde_json::json!({ "genre": genre, "rang": rang, "contenu": contenu }).to_string().len()
+        };
+        let words = [FOCUS_START, FOCUS_END, FULLSCREEN_ON, FULLSCREEN_OFF];
+        let longest = words.map(|word| sent(SHELL_GENRE, 0, word)).into_iter().max().unwrap();
+        assert_eq!(longest.max(sent(REFRESH_GENRE, 0, "")), 54);
+        assert!(sent(SHELL_GENRE, u64::MAX, FULLSCREEN_OFF) * 10 < ORDINARY_MESSAGE);
     }
 
     /// Le genre de la coque : rendre le focus à la barre, par l'un de ses deux

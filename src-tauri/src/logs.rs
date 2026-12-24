@@ -139,7 +139,7 @@ impl Inner {
 
 /// Le dossier du journal, réservé à la session de l'agent sur Mac et Linux
 /// (0700), même s'il existait déjà. Sous Windows, le profil de l'agent le protège.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};

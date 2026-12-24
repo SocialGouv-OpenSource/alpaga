@@ -64,6 +64,7 @@ fn la_declaration_n_ouvre_que_le_necessaire() {
     assert_eq!(tab.origin_in(Form::Scheme), "alpaga-appel://localhost");
     assert_eq!(tab.messages, ["widget", "refus"]);
     assert_eq!(tab.profile, None);
+    assert_eq!(tab.longest_message, 256 * 1024);
     assert!(!tab.own_code && !tab.pinnable && !tab.opens_alone && !tab.fullscreen && tab.empty.actions.is_empty());
     assert!(tab.closing <= std::time::Duration::from_secs(2));
 
@@ -71,6 +72,8 @@ fn la_declaration_n_ouvre_que_le_necessaire() {
     assert!(rules.permission(Asked::Microphone) && rules.permission(Asked::Camera));
     assert!(!rules.permission(Asked::Other));
     assert!(rules.features().contains("display-capture=()"));
+    // Avec ses serveurs, elle garde WebRTC ; et le micro, la caméra.
+    assert!(rules.has_network() && rules.media_devices());
     for elsewhere in ["https://exemple.org/", "tauri://localhost/", "ipc://localhost/session_state"] {
         assert!(!rules.navigation(elsewhere) && !rules.new_window(elsewhere) && !rules.download(elsewhere));
     }

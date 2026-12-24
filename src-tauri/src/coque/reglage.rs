@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use super::{declaration::Integration, registre::Registered};
+use super::{declaration::Integration, registre::Registered, source::Secret};
 
 const FILE: &str = "integrations.json";
 
@@ -29,6 +29,8 @@ pub struct Settings(BTreeMap<String, bool>);
 impl Settings {
     /// Un fichier absent, illisible ou d'une autre forme : tout est éteint.
     pub fn read(bytes: &[u8]) -> Self {
+        // La marque que PowerShell 5 et le Bloc-notes mettent au début d'un fichier UTF-8.
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         Self(serde_json::from_slice(bytes).unwrap_or_default())
     }
 
@@ -46,7 +48,7 @@ impl Settings {
     }
 
     /// Le fichier nomme cette clé, allumée ou éteinte.
-    fn names(&self, key: &str) -> bool {
+    pub fn names(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }
 
@@ -65,6 +67,7 @@ impl Settings {
                 description: integration.setting.description,
                 actif: self.enabled(integration.key),
                 onglet: (integration.opens_alone && self.enabled(integration.key)).then_some(integration.title),
+                secret: None,
             })
             .collect()
     }
@@ -91,6 +94,9 @@ pub struct SettingBox {
     /// Le titre de son onglet, si elle est allumée et s'ouvre seule : la page
     /// propose alors de l'ouvrir.
     pub onglet: Option<&'static str>,
+    /// Le secret que sa source attend sur ce poste, et s'il est là. Jamais sa
+    /// valeur. Rempli seulement pour la page des réglages, qui le demande.
+    pub secret: Option<Secret>,
 }
 
 static LOADED: Mutex<Option<Settings>> = Mutex::new(None);
@@ -149,6 +155,16 @@ mod tests {
         }
     }
 
+    /// Écrit sous Windows, le fichier peut commencer par une marque UTF-8 : ignorée. Une seule,
+    /// et au début seulement.
+    #[test]
+    fn la_marque_au_debut_du_fichier_est_ignoree() {
+        let marked = |times: usize| [&b"\xEF\xBB\xBF".repeat(times)[..], br#"{"studio":true}"#].concat();
+        assert!(Settings::read(&marked(0)).enabled("studio"));
+        assert_eq!(Settings::read(&marked(1)), Settings::read(&marked(0)));
+        assert_eq!(Settings::read(&marked(2)), Settings::default());
+    }
+
     /// Allumé : pour cette intégration seulement, et gardé tel quel.
     #[test]
     fn allume_pour_une_integration_et_garde() {
@@ -156,7 +172,7 @@ mod tests {
         settings.set("studio", true);
         assert_eq!(settings.require("studio"), Ok(()));
         assert_eq!(settings.require_any(&essais::registry()), Ok(()));
-        // L'app n'en connaît aucune : le même fichier n'ouvre rien.
+        // L'app ne connaît pas celle-là : le même fichier n'ouvre rien.
         assert_eq!(settings.require_any(&registre::all()), Err(OFF.into()));
         assert_eq!(settings.require("autre"), Err(OFF.into()));
         let saved = Settings::read(&settings.write());
@@ -200,7 +216,7 @@ mod tests {
         assert_eq!(boxes(&Settings::read(&settings.write())), [("ouverte", false), ("reservee", false)]);
     }
 
-    /// Les cases de l'app. Aucune intégration n'est réservée : un fichier n'en ajoute pas.
+    /// Les cases de l'app : aucune sans fichier, ni avec une clé inconnue. Nommée, la case paraît.
     #[test]
     fn les_cases_de_l_app() {
         let registry = registre::all();
@@ -209,5 +225,6 @@ mod tests {
         };
         assert_eq!(keys(&Settings::default()), Vec::<&str>::new());
         assert_eq!(keys(&Settings::read(b"{\"inconnue\":true}")), Vec::<&str>::new());
+        assert_eq!(keys(&Settings::read(b"{\"parc\":false}")), ["parc"]);
     }
 }

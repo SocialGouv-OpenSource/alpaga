@@ -21,15 +21,16 @@ const UNMARKED_CHARS: usize = 2_000;
 const LESS_THAN: char = '\u{FDD0}';
 
 /// Texte d'un message sans ses marques : celui de son HTML ou, sans HTML, de
-/// son Markdown, que la page lit aussi.
-pub(crate) fn unmarked(msgtype: &MessageType) -> String {
+/// son Markdown, que la page lit aussi. `reply` : le message est une réponse,
+/// et la citation de repli en tête de son texte brut est ôtée.
+pub(crate) fn unmarked(msgtype: &MessageType, reply: bool) -> String {
     let formatted = match msgtype {
         MessageType::Text(text) => text.formatted.as_ref(),
         MessageType::Notice(notice) => notice.formatted.as_ref(),
         MessageType::Emote(emote) => emote.formatted.as_ref(),
         _ => None,
     };
-    let body: String = strip_reply_fallback(msgtype.body()).chars().take(UNMARKED_CHARS).collect();
+    let body: String = strip_reply_fallback(msgtype.body(), reply).chars().take(UNMARKED_CHARS).collect();
     let Some(html) = formatted.and_then(html_body) else {
         let text = FormattedBody::markdown(body.replace('<', &LESS_THAN.to_string()))
             .map(|html| text_of(&html.body).replace(LESS_THAN, "<"))
@@ -107,9 +108,10 @@ mod tests {
 
     use super::*;
 
-    /// Le texte montré, sur une ligne.
+    /// Le texte montré d'une réponse, sur une ligne : les exemples communs
+    /// avec la page en comptent une.
     fn shown(text: TextMessageEventContent) -> String {
-        unmarked(&MessageType::Text(text)).split_whitespace().collect::<Vec<_>>().join(" ")
+        unmarked(&MessageType::Text(text), true).split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     fn html(body: &str, html: &str) -> String {

@@ -7,6 +7,11 @@
 //! vert, il ne change rien, et n'y touche pas en sortant : seule la barre se
 //! retire, puis revient.
 //!
+//! Le Dock n'y vient pas avec la souris : la page a ses commandes jusqu'au bord de
+//! l'écran. macOS ne tient ce choix que pendant qu'Alpaga est l'app active : avec une
+//! autre devant, sur un second écran par exemple, le Dock peut revenir sur la page.
+//! Prouvé dans une vraie app sur puce Apple, macOS 26.7.3 ; pas sur Intel (#1250).
+//!
 //! Sous Windows, la fenêtre perd ses bords et couvre l'écran où elle est ;
 //! Windows lui rend ensuite sa place exacte, normale ou agrandie.
 
@@ -14,7 +19,11 @@
 mod native {
     use std::cell::RefCell;
 
-    use objc2::{rc::Retained, runtime::ProtocolObject};
+    use objc2::{
+        class, msg_send,
+        rc::Retained,
+        runtime::{AnyObject, ProtocolObject},
+    };
     use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, NSString};
     use tauri::{AppHandle, Manager};
 
@@ -24,9 +33,36 @@ mod native {
         static AWAKE: RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(None) };
     }
 
+    // `NSApplicationPresentationOptions`. Au repos : le Dock, ou la barre des menus, paraît quand
+    // la souris va à lui.
+    const DOCK_AT_REST: usize = 1 << 0;
+    const NO_DOCK: usize = 1 << 1;
+    const MENU_BAR_AT_REST: usize = 1 << 2;
+
+    /// Les options du plein écran simple (`tao`), sans aucun Dock. Rien pour toute autre
+    /// combinaison : le plein écran du bouton vert, ou une fenêtre ordinaire, n'est pas à nous.
+    fn without_dock(asked: usize) -> Option<usize> {
+        (asked == DOCK_AT_REST | MENU_BAR_AT_REST).then_some(NO_DOCK | MENU_BAR_AT_REST)
+    }
+
+    /// Retire le Dock. En sortant, `tao` rend les options d'avant l'entrée.
+    fn remove_dock() {
+        // SAFETY : l'app existe, et on est sur son fil principal. macOS refuse par une exception,
+        // qui fermerait l'app, une combinaison qu'il n'admet pas : celle-ci est prouvée sur puce Apple,
+        // macOS 26.7.3 ; pas sur Intel (#1250).
+        unsafe {
+            let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+            let asked: usize = msg_send![&*app, presentationOptions];
+            if let Some(options) = without_dock(asked) {
+                let () = msg_send![&*app, setPresentationOptions: options];
+            }
+        }
+    }
+
     /// Sur le fil principal.
     pub fn enter(app: &AppHandle) {
         set(app, true);
+        remove_dock();
         AWAKE.with(|awake| {
             awake.borrow_mut().get_or_insert_with(|| {
                 let options = NSActivityOptions::IdleDisplaySleepDisabled | NSActivityOptions::UserInitiated;
@@ -49,6 +85,34 @@ mod native {
         let Some(window) = app.get_webview_window("main") else { return };
         if let Err(error) = window.set_simple_fullscreen(on) {
             tracing::warn!("coque : plein écran inchangé : {error}");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Seules les options du plein écran simple changent. Toutes les autres restent telles
+        /// quelles : aucune, celles du bouton vert, et chaque combinaison possible.
+        #[test]
+        fn seul_le_plein_ecran_simple_perd_le_dock() {
+            assert_eq!((DOCK_AT_REST, NO_DOCK, MENU_BAR_AT_REST), (0x1, 0x2, 0x4));
+            assert_eq!(without_dock(0x5), Some(0x6));
+            // 0x400 : le plein écran du bouton vert, qui masque aussi le Dock et la barre au repos.
+            assert_eq!([0, 0x400, 0x405].map(without_dock), [None; 3]);
+            assert!((0..1 << 16).filter(|asked| *asked != 0x5).all(|asked| without_dock(asked).is_none()));
+            // Déjà sans Dock : une seconde entrée ne change rien.
+            assert_eq!(without_dock(0x6), None);
+        }
+
+        /// Le Dock se retire une fois la fenêtre en plein écran : avant, les options de `tao`
+        /// n'y sont pas encore, et il garderait les nôtres pour la sortie.
+        #[test]
+        fn le_dock_se_retire_apres_l_entree() {
+            let source = include_str!("ecran.rs");
+            let enter = source.split("pub fn enter(app: &AppHandle) {").nth(1).unwrap();
+            let entered = enter.find("set(app, true);").unwrap();
+            assert!(entered < enter.find("remove_dock();").unwrap());
         }
     }
 }

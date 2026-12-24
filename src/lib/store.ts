@@ -7,6 +7,7 @@ import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
+import { checkedDigest, latestDigest, NO_DIGEST } from "./digest";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
@@ -50,6 +51,7 @@ import type {
   Backend,
   BrowseItem,
   Channel,
+  DigestState,
   DoNotDisturb,
   Member,
   MemberRole,
@@ -335,8 +337,8 @@ export interface State {
   teamChosen: boolean;
   channelId: string | null;
   lastChannel: Record<string, string>;
-  /** `direct` : conversation directe pas encore créée (`directDraft`). */
-  view: "channel" | "threads" | "direct";
+  /** `direct` : conversation directe pas encore créée (`directDraft`) ; `digest` : la Synthèse (#1022). */
+  view: "channel" | "threads" | "direct" | "digest";
   /** Personne à qui écrire : la conversation sera créée au premier message, comme dans Element. */
   directDraft: Person | null;
   /** Premier message en cours d’envoi : un second attendrait la conversation. */
@@ -381,6 +383,10 @@ export interface State {
   reminders: Reminder[];
   /** Message dont on choisit l’heure du rappel (#661). */
   remindTarget: { roomId: string; threadRoot: string | null; m: Message } | null;
+  /** La Synthèse (#1022), telle que le moteur la connaît. */
+  digest: DigestState;
+  /** Échec du dernier « Actualiser » de la Synthèse, gardé à l’écran jusqu’à l’exécution suivante. */
+  digestError: string | null;
   /** Mentions récentes (#629) : le journal de l’appareil, avec ce qui n’est pas chargé. */
   mentionLog: SavedMessage[];
   showRecovery: boolean;
@@ -668,6 +674,8 @@ let state: State = {
   mentionLog: [],
   reminders: [],
   remindTarget: null,
+  digest: NO_DIGEST,
+  digestError: null,
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -786,6 +794,7 @@ export const channelTitle = (c: Channel) => (isDirect(c) ? c.name : `#${c.name}`
 /** Ce qu’affiche la zone principale du bureau : le nom de son repère et du titre de la page. */
 export function mainLabel(s: State): string | undefined {
   if (s.view === "threads") return "Fils de discussion";
+  if (s.view === "digest") return "Synthèse";
   if (s.view === "direct" && s.directDraft) return s.directDraft.name;
   const c = channelById(s, s.channelId);
   return c ? channelTitle(c) : undefined;
@@ -1174,6 +1183,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadMentionLog();
   if (session.kind === "ready") loadReminders();
+  if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
   if (session.kind === "loggedOut") {
@@ -1255,6 +1265,8 @@ function emptyAccount(): Partial<State> {
     mentionLog: [],
     reminders: [],
     remindTarget: null,
+    digest: NO_DIGEST,
+    digestError: null,
     showRecovery: false,
     verification: null,
     seenThreads: {},
@@ -1275,6 +1287,8 @@ function forgetAccount() {
   resetSaved();
   resetDrafts();
   resetThreads();
+  digestSession++;
+  digestSeenAsked = 0;
   pendingOpen = null;
   pendingTeam = null;
   pendingPlaces.clear();
@@ -1460,6 +1474,7 @@ export function markCurrentRead() {
     markReadSoon(current.id);
   }
   markOpenThreadRead();
+  markDigestSeen();
 }
 
 /**
@@ -1562,6 +1577,7 @@ async function bind() {
     reminders: (reminders) => setState({ reminders }),
     reminderDue: onReminderDue,
     notificationSound: onNotificationSound,
+    digest: onDigestEvent,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -1771,6 +1787,126 @@ export async function openReminder(reminder: Reminder) {
   window.setTimeout(look, 50);
 }
 
+// ---------------------------------------------------------------- synthèse (#1022)
+
+/**
+ * Change à chaque déconnexion et à chaque changement de moteur : la réponse à une demande
+ * partie avant ne remet pas en mémoire les synthèses du compte quitté.
+ */
+let digestSession = 0;
+/** Le repère de lecture le plus récent déjà confié au moteur pendant cette session. */
+let digestSeenAsked = 0;
+/** Événements « digest » entrés en mémoire : une réponse demandée avant le dernier peut dater d’avant lui. */
+let digestEvents = 0;
+
+/**
+ * L’événement du moteur. Hors d’une session prête, il est laissé : après une déconnexion, il
+ * remettrait en mémoire les synthèses du compte quitté. Illisible, il est laissé aussi. Laissé,
+ * il n’est pas compté : la réponse qu’il croise reste la plus récente.
+ */
+function onDigestEvent(update: DigestState) {
+  if (state.session.kind !== "ready") return;
+  let digest: DigestState;
+  try {
+    digest = checkedDigest(update);
+  } catch (e) {
+    console.warn("synthèse\u00a0: événement laissé\u00a0:", errorText(e));
+    return;
+  }
+  digestEvents++;
+  onDigest(digest);
+}
+
+/** L’état de la Synthèse reçu du moteur, par son événement ou par une réponse. */
+function onDigest(digest: DigestState) {
+  setState((s) => ({
+    // Le repère de lecture ne recule pas : un état pris par le moteur avant de l’écrire peut arriver après.
+    digest: digest.seen >= s.digest.seen ? digest : { ...digest, seen: s.digest.seen },
+    // Une exécution plus récente que l’échec affiché le remplace.
+    digestError: digest.running || digest.lastRun?.ts !== s.digest.lastRun?.ts ? null : s.digestError,
+    // Synthèse désactivée pendant qu’on la lit : la vue n’a plus lieu d’être.
+    view: s.view === "digest" && !digest.enabled ? "channel" : s.view,
+  }));
+  markDigestSeen();
+}
+
+/** Bureau seulement : le téléphone n’a pas d’écran pour la Synthèse. */
+function loadDigest() {
+  if (IS_MOBILE) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  Promise.resolve()
+    .then(() => target.digestState())
+    .then(checkedDigest)
+    .then(
+      (digest) => {
+        // Un événement reçu pendant la demande est plus récent que sa réponse.
+        if (target === backend && session === digestSession && events === digestEvents) onDigest(digest);
+      },
+      (e) => console.warn("synthèse indisponible\u00a0:", errorText(e)),
+    );
+}
+
+/** La vue « Synthèse », à la place du canal. */
+export function showDigest() {
+  setState({ view: "digest" });
+  markDigestSeen();
+}
+
+/**
+ * Repère de lecture : la vue ouverte et la fenêtre au premier plan, le moteur apprend que
+ * l’agent a vu les synthèses jusqu’à la plus récente. Vue fermée ou fenêtre en arrière-plan,
+ * rien ne part : une synthèse qui arrive reste non lue, jusqu’au retour du focus
+ * (`markCurrentRead`), comme pour un canal.
+ */
+function markDigestSeen() {
+  if (state.view !== "digest" || !document.hasFocus()) return;
+  const latest = latestDigest(state.digest);
+  // Un événement reçu avant la réponse du moteur porte encore l’ancien repère : il ne repart pas.
+  if (latest <= Math.max(state.digest.seen, digestSeenAsked)) return;
+  digestSeenAsked = latest;
+  const target = backend;
+  const session = digestSession;
+  target
+    .digestSeen(latest)
+    .then(checkedDigest)
+    .then(
+      ({ seen }) => {
+        if (target !== backend || session !== digestSession) return;
+        if (digestSeenAsked === latest) digestSeenAsked = 0;
+        // Seul le repère est repris : une synthèse arrivée entre-temps par l’événement reste en place.
+        setState((s) => ({ digest: { ...s.digest, seen: Math.max(s.digest.seen, seen) } }));
+      },
+      (e) => {
+        if (target !== backend || session !== digestSession) return;
+        // Un repère plus récent est parti depuis, ou le moteur a déjà celui-ci : ce refus ne dit plus rien.
+        if (latest !== digestSeenAsked || latest <= state.digest.seen) return;
+        // Refusé : la prochaine ouverture de la vue le redemande.
+        digestSeenAsked = 0;
+        notify(`Synthèse\u00a0: lecture non enregistrée (${errorText(e)})`);
+      },
+    );
+}
+
+/** « Actualiser » : le moteur écrit une synthèse maintenant. Son échec reste à l’écran, les synthèses aussi. */
+export async function runDigest() {
+  if (state.digest.running) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  setState((s) => ({ digest: { ...s.digest, running: true }, digestError: null }));
+  try {
+    const digest = checkedDigest(await target.digestRunNow());
+    if (target === backend && session === digestSession) onDigest(digest);
+  } catch (e) {
+    if (target !== backend || session !== digestSession) return;
+    // Sans événement depuis le clic, rien d’autre ne rendrait le bouton ; sinon le moteur a dit où il en est.
+    const running = events === digestEvents ? false : state.digest.running;
+    setState((s) => ({ digest: { ...s.digest, running }, digestError: errorText(e) }));
+  }
+}
+
 // ------------------------------------------------------------------ actions
 
 let toastTimer: number | undefined;
@@ -1872,6 +2008,16 @@ export async function login(homeserver: string) {
     // L'erreur s'affiche via l'état de session.
   }
 }
+
+/** Hors Tchap (#1179) : ce que le poste permet. Au moindre doute, rien. */
+export const otherServer = () => backend.otherServer().catch(() => null);
+
+/** Connexion hors Tchap : rend l’erreur à montrer, ou `null`. Le mot de passe ne reste nulle part. */
+export const loginPassword = (address: string, user: string, password: string): Promise<string | null> =>
+  backend.loginPassword(address, user, password).then(() => null, errorText);
+
+/** La session est sur un serveur hors Tchap (#1179). */
+export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.session.otherServer;
 
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
@@ -2435,7 +2581,7 @@ function personArg(arg: string, refs: MentionRef[]): { person: Person; rest: str
     name,
     avatar: null,
     email: null,
-    external: isExternalUser(userId),
+    external: !onOtherServer(state) && isExternalUser(userId),
   });
   const ref = refs.find((r) => arg.startsWith(r.label));
   if (ref) return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
@@ -4322,7 +4468,7 @@ export function openPermalink(target: Permalink, href: string) {
       name: personName(state, target.id),
       avatar: null,
       email: null,
-      external: isExternalUser(target.id),
+      external: !onOtherServer(state) && isExternalUser(target.id),
     });
     return;
   }

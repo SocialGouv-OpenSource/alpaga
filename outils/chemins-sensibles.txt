@@ -1,9 +1,10 @@
 # Chemins sensibles d'Alpaga (#820).
 #
 # Une version qui touche l'un d'eux change la connexion, la session, le chiffrement, les
-# données gardées sur l'appareil ou la mise à jour automatique. `outils/chemins-sensibles.sh`
-# lit cette liste et dit ce qui a changé depuis le dernier tag ; le workflow « Chemins
-# sensibles » l'écrit dans la PR de version.
+# données gardées sur l'appareil, la mise à jour automatique, le programme qu'Alpaga
+# télécharge et lance, ou ce que la synthèse envoie à un service de modèles.
+# `outils/chemins-sensibles.sh` lit cette liste et dit ce qui a changé depuis le dernier
+# tag ; le workflow « Chemins sensibles » l'écrit dans la PR de version.
 #
 # Une ligne par règle, sous le titre de sa famille, entre crochets. Cinq formes :
 #
@@ -27,6 +28,8 @@
 [Connexion et SSO]
 src-tauri/src/matrix/sso.rs
 src-tauri/src/matrix/host.rs
+src-tauri/src/matrix/other_server.rs
+src-tauri/src/autre_serveur.rs
 src-tauri/src/matrix/http.rs
 src-tauri/src/navigation.rs
 src/lib/servers.ts
@@ -36,6 +39,12 @@ src-tauri/src/lib.rs fn login|logout|sso
 
 [Session et trousseau]
 src-tauri/src/storage.rs
+# Les clés des services lus pour une page d'onglet, et ce qui les efface.
+src-tauri/src/coque/source.rs
+# L'identifiant de l'app : le nom de son entrée dans le trousseau.
+src-tauri/src/identite.rs
+src-tauri/build.rs
+src-tauri/tauri.essai.conf.json
 src-tauri/src/app_group.rs
 src-tauri/gen/android/app/src/main/java/fr/gouv/social/alpaga/SessionCipher.kt
 src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements
@@ -66,6 +75,8 @@ src-tauri/src/matrix.rs ~ passphrase|sqlite_store
 src-tauri/src/matrix/search.rs ~ passphrase|store_key|keyring|sqlite
 src-tauri/src/matrix/saved.rs ~ passphrase|store_key|keyring
 src-tauri/src/matrix/drafts.rs ~ passphrase|store_key|keyring
+src-tauri/src/matrix/digest.rs
+src-tauri/src/matrix/access_rules.rs
 src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
 
 [Appels de groupe : réseau, micro, caméra et droits de la page]
@@ -84,6 +95,13 @@ src-tauri/src/capture.rs
 src-tauri/Entitlements.plist
 src-tauri/Info.plist
 src-tauri/capabilities/*
+src-tauri/src/digest_confirm.rs
+src-tauri/src/zoom.rs
+src-tauri/src/zoom-clavier.js
+confirmer-adresse.html
+src/confirmer-adresse.ts
+src/confirmer-adresse.css
+src-tauri/src/lib.rs fn ^(set_window_theme|main_window|run)$
 src-tauri/tauri.conf.json ~ csp|pubkey|requireSigned|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
 src-tauri/tauri.ios.conf.json ! "(version|bundleVersion)":
 src-tauri/tauri.android.conf.json ! "version":
@@ -105,3 +123,17 @@ outils/construire-apk.sh
 outils/essai-mise-a-jour-*
 .github/workflows/tui-version.yml ~ gh release|contents: write
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
+
+[Moteur d'IA téléchargé]
+src-tauri/src/iterion.rs
+src-tauri/src/iterion/pin.rs
+src-tauri/src/iterion/desktop/workflow.rs
+src-tauri/src/logs.rs fn create_private_dir
+outils/epingler-iterion.sh
+
+[Synthèse envoyée à un service de modèles]
+src-tauri/src/matrix/digest/secret.rs
+src-tauri/src/matrix/digest/run.rs
+src-tauri/src/matrix/digest/collect.rs
+src-tauri/src/matrix/digest/recipe.rs
+src-tauri/src/matrix/digest/digest.bot

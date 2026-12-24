@@ -46,6 +46,8 @@ export type SessionState =
       avatar: string | null;
       verified: boolean;
       keysMissing?: boolean;
+      /** Un serveur Matrix hors Tchap (#1179) : ce qui est propre à Tchap se cache. */
+      otherServer?: boolean;
     };
 
 export interface Team {
@@ -566,6 +568,8 @@ export interface BackendEvents {
   reminderDue(reminder: Reminder): void;
   /** Linux (#993) : une bannière vient d’être montrée, sans son ; la page joue son son. */
   notificationSound(cue: SoundCue): void;
+  /** Synthèse (#1018) : son état a changé (exécution lancée ou finie, synthèse écrite, réglage). */
+  digest(state: DigestState): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -668,6 +672,99 @@ export interface Reminder {
   at: number;
 }
 
+/** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
+export interface DigestService {
+  baseUrl: string;
+  model: string;
+  effort: string | null;
+}
+
+/** Canaux que la synthèse a le droit de lire : ceux choisis, ou tous, ceux à venir compris. */
+export type DigestScope = { kind: "selected"; rooms: string[] } | { kind: "all"; includeDirect: boolean };
+
+/** Quand le moteur écrit une synthèse : à la demande, toutes les `hours` heures, ou chaque jour à l’heure `at`. */
+export type DigestSchedule = { kind: "manual" } | { kind: "every"; hours: number } | { kind: "daily"; at: string };
+
+/** Réponses de l’assistant, d’où vient la consigne (`brief`). */
+export interface DigestAnswers {
+  role: string;
+  matters: string[];
+  mattersMore: string;
+  ignore: string[];
+  ignoreMore: string;
+  length: string;
+  grouping: string;
+}
+
+export interface DigestConfig {
+  service: DigestService;
+  scope: DigestScope;
+  /** Consigne de filtre et de synthèse, que l’agent peut modifier. */
+  brief: string;
+  answers: DigestAnswers;
+  schedule: DigestSchedule;
+  /** Une bannière à chaque synthèse. */
+  banner: boolean;
+}
+
+/** Message d’où vient un point d’une synthèse : de quoi l’afficher et l’ouvrir. */
+export interface DigestSource {
+  roomId: string;
+  roomName: string;
+  eventId: string;
+  threadRoot: string | null;
+  sender: string;
+  senderName: string;
+  ts: number;
+  excerpt: string;
+}
+
+/** Un point d’une synthèse. Titre, résumé et extraits sont du texte brut, écrit par un modèle. */
+export interface DigestItem {
+  title: string;
+  summary: string;
+  /** `act` : demande une action de l’agent ; `info` : à savoir. */
+  importance: "act" | "important" | "info";
+  sources: DigestSource[];
+}
+
+/** Une synthèse datée (`ts`, ms). */
+export interface DigestEntry {
+  id: string;
+  ts: number;
+  title: string;
+  items: DigestItem[];
+  /** Période couverte (ms). */
+  from: number;
+  to: number;
+  /** Combien de canaux et de messages ont été lus. */
+  rooms: number;
+  messages: number;
+  /** Des messages ont été laissés de côté, faute de place. */
+  truncated: boolean;
+}
+
+/** Dernière exécution : son erreur, ou si elle a trouvé de quoi écrire une synthèse. */
+export interface DigestRun {
+  ts: number;
+  error: string | null;
+  found: boolean;
+}
+
+/** La Synthèse (#1018), telle que le moteur la connaît. */
+export interface DigestState {
+  available: boolean;
+  enabled: boolean;
+  hasKey: boolean;
+  config: DigestConfig | null;
+  /** De la plus ancienne à la plus récente. */
+  entries: DigestEntry[];
+  running: boolean;
+  lastRun: DigestRun | null;
+  /** Date (ms) jusqu’à laquelle l’agent a vu les synthèses : non lue si `entry.ts > seen`. */
+  seen: number;
+}
+
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {
   id: string;
@@ -714,6 +811,10 @@ export interface Backend {
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
+  /** Hors Tchap (#1179) : l’adresse à proposer, ou `null` si le poste ne le permet pas (le cas de tous les agents). */
+  otherServer(): Promise<{ adresse: string } | null>;
+  /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
+  loginPassword(address: string, user: string, password: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
@@ -802,6 +903,12 @@ export interface Backend {
   /** Ajoute un rappel (un par message, le dernier choisi) ; rend la liste. */
   reminderAdd(reminder: Reminder): Promise<Reminder[]>;
   reminderRemove(key: string): Promise<Reminder[]>;
+  /** Synthèse (#1018) : réglages, synthèses gardées et dernière exécution. */
+  digestState(): Promise<DigestState>;
+  /** L’agent a vu les synthèses jusqu’à `ts` (ms) ; rend l’état. */
+  digestSeen(ts: number): Promise<DigestState>;
+  /** Écrit une synthèse maintenant ; rend l’état une fois l’exécution finie. */
+  digestRunNow(): Promise<DigestState>;
   /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
   savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
   /** Retire un message de la liste, sur tous les appareils ; rend la liste. */

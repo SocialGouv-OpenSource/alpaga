@@ -5,6 +5,7 @@
 pub mod alertes;
 pub mod canaux;
 pub mod citations;
+pub mod citer;
 pub mod depart;
 pub mod etat;
 pub mod fichiers;
@@ -14,6 +15,7 @@ pub mod liens;
 pub mod membres;
 pub mod mentionner;
 pub mod messages;
+pub mod page;
 pub mod remplacement;
 pub mod saisie;
 pub mod sas;

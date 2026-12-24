@@ -46,6 +46,7 @@ impl Vue {
         if let Some(message) = self.timeline.items.iter().find(|m| m.event_id.as_ref() == Some(&vise.event_id)) {
             self.choisi = Some(message.id.clone());
             self.vise = None;
+            self.quitter_la_page();
             return None;
         }
         if vise.demande || self.thread_root.is_some() || self.timeline.items.is_empty() {
@@ -56,7 +57,7 @@ impl Vue {
     }
 
     /// Il reste des messages à charger sous ceux du canal ouvert autour d'un message.
-    fn a_une_suite(&self) -> bool {
+    pub(crate) fn a_une_suite(&self) -> bool {
         self.timeline.focus.as_ref().is_some_and(|f| !f.at_end)
     }
 
@@ -78,10 +79,10 @@ impl Appli {
         Some(Line::from(format!("Vous lisez d’anciens messages. {}", groupes(touches)).yellow()))
     }
 
-    /// PgSuiv, ou ↓ sur le dernier message chargé : les messages suivants.
-    pub(crate) fn avancer(&self, depuis_le_dernier: bool) -> Option<Action> {
-        let vue = self.vue_active().filter(|vue| vue.a_une_suite())?;
-        (!depuis_le_dernier || vue.sur_le_dernier()).then(|| Action::Avancer { room_id: vue.room_id.clone() })
+    /// ↓ sur le dernier message chargé : les messages suivants.
+    pub(crate) fn avancer(&self) -> Option<Action> {
+        let vue = self.vue_active().filter(|vue| vue.a_une_suite() && vue.sur_le_dernier())?;
+        Some(Action::Avancer { room_id: vue.room_id.clone() })
     }
 
     /// Ctrl+D : les derniers messages du canal.
@@ -90,20 +91,28 @@ impl Appli {
         vue.timeline.focus = None;
         vue.choisi = None;
         vue.vise = None;
+        vue.quitter_la_page();
         Some(Action::AuDirect { room_id: vue.room_id.clone(), puis: Vec::new() })
     }
 
     /// Ce qu'on envoie depuis d'anciens messages se verrait mal : le canal
-    /// revient d'abord aux derniers.
+    /// revient d'abord aux derniers. Lu par pages, il revient en bas (#1236).
     pub(crate) fn envoyer_au_direct(&mut self, action: Action) -> Action {
-        let vers = match &action {
-            Action::Envoyer { room_id, thread_root: None, .. }
-            | Action::EnvoyerUneAction { room_id, thread_root: None, .. } => room_id,
-            Action::Joindre(envoi) if envoi.thread_root.is_none() => &envoi.room_id,
-            Action::CreerUnSondage(creation) => &creation.room_id,
+        let (vers, fil) = match &action {
+            Action::Envoyer { room_id, thread_root, .. } | Action::EnvoyerUneAction { room_id, thread_root, .. } => {
+                (room_id, thread_root)
+            }
+            Action::Repondre(reponse) => (&reponse.room_id, &reponse.thread_root),
+            Action::Joindre(envoi) => (&envoi.room_id, &envoi.thread_root),
+            Action::CreerUnSondage(creation) => (&creation.room_id, &None),
             _ => return action,
         };
-        if self.canal_ouvert.as_ref().is_none_or(|vue| &vue.room_id != vers) {
+        let vues = [self.canal_ouvert.as_mut(), self.fil_ouvert.as_mut()];
+        let Some(vue) = vues.into_iter().flatten().find(|vue| &vue.room_id == vers && &vue.thread_root == fil) else {
+            return action;
+        };
+        vue.quitter_la_page();
+        if fil.is_some() {
             return action;
         }
         match self.au_direct() {

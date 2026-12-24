@@ -42,13 +42,13 @@ mod commun {
 
     use tauri::AppHandle;
     use wry::{
-        NewWindowResponse, Rect, WebViewBuilder,
+        NewWindowResponse, PageLoadEvent, Rect, WebViewBuilder,
         dpi::{LogicalPosition, LogicalSize},
     };
 
     use super::Spec;
     use crate::coque::{
-        fichiers,
+        fichiers, page_ready,
         regles::{Asked, Rules},
     };
 
@@ -87,7 +87,7 @@ mod commun {
         let Spec { script, rules, accepted, refused, .. } = spec;
         let (files, channel, navigation, windows, downloads): (Arc<Rules>, _, _, _, _) =
             (rules.clone(), rules.clone(), rules.clone(), rules.clone(), rules.clone());
-        let ipc = app.clone();
+        let (ipc, loaded, key) = (app.clone(), app.clone(), rules.integration.key);
         builder
             .with_bounds(rect(place))
             .with_initialization_script(script)
@@ -125,9 +125,16 @@ mod commun {
                 }
                 allowed
             })
+            // Une page neuve ne sait rien de ce que la coque a dit à la précédente.
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    later(&loaded, move |app| page_ready(app, key));
+                }
+            })
             .with_devtools(false)
             .with_clipboard(false)
             .with_back_forward_navigation_gestures(false)
+            // La taille du texte est celle du chat (`coque::zoomed`), jamais une autre.
             .with_hotkeys_zoom(false)
     }
 
@@ -136,6 +143,9 @@ mod commun {
         url.split(':').next().filter(|scheme| scheme.len() <= 24).unwrap_or("?")
     }
 }
+
+#[cfg(target_os = "macos")]
+mod webkit;
 
 #[cfg(target_os = "macos")]
 mod native {
@@ -149,8 +159,9 @@ mod native {
     use super::{
         Spec,
         commun::{guard, later, permission, rect},
+        webkit,
     };
-    use crate::coque::{frame, regles::Asked};
+    use crate::coque::{chat_zoom, frame, regles::Asked};
 
     thread_local! {
         /// Les vues des onglets, par la clé de leur intégration : elles n'existent
@@ -182,13 +193,15 @@ mod native {
         let (x, y, width, height) = frame((size.width, size.height), spec.top, true);
 
         let (url, rules) = (spec.url.clone(), spec.rules.clone());
-        // Le système poserait sa question avant que notre filtre soit consulté (`micro.js`).
+        // Une page qui n'a que le micro ne doit pas faire poser la question de la caméra, ni
+        // l'inverse (`micro.js`) : le système la pose avant que notre filtre soit consulté.
         let builder = match rules.capture_script() {
             Some(script) => WebViewBuilder::new().with_initialization_script_for_main_only(script, false),
             None => WebViewBuilder::new(),
         };
+        let (devices, network) = (rules.media_devices(), rules.has_network());
+        // Sans adresse : la page ne se charge qu'une fois ces portes fermées.
         let builder = guard(builder, app, (x, y, width, height), spec)
-            .with_url(url)
             .with_permission_handler(move |kind| {
                 let asked = match kind {
                     PermissionKind::Microphone => Asked::Microphone,
@@ -216,6 +229,16 @@ mod native {
         // chaque demande) : celle où wry a posé le chat. La vue de l'onglet s'y
         // ajoute, par-dessus.
         let view = builder.build_as_child(&window).context("vue de l'onglet impossible à poser")?;
+        if let Err(error) = webkit::close_doors(&view, devices, network) {
+            tracing::error!("coque : un refus n'a pas pu être posé dans WebKit (macOS {}) : {error:#}", macos_major());
+            anyhow::bail!(
+                "sur cette version de macOS, Alpaga ne peut pas lui fermer l'écran, le micro, la caméra ou le réseau"
+            );
+        }
+        if view.zoom(chat_zoom()).is_err() {
+            tracing::warn!("coque : taille du texte non réglée dans l'onglet «\u{a0}{key}\u{a0}»");
+        }
+        view.load_url(&url).context("page de l'onglet non chargée")?;
         VIEWS.with(|views| views.borrow_mut().insert(key, view));
         tracing::info!(
             "coque : vue de l'onglet «\u{a0}{key}\u{a0}» créée à x={x:.0} y={y:.0}, {width:.0}×{height:.0} points (macOS {})",
@@ -232,6 +255,10 @@ mod native {
 
     pub fn place(key: &str, x: f64, y: f64, width: f64, height: f64) -> bool {
         with(key, |view| view.set_bounds(rect((x, y, width, height))).is_ok()).unwrap_or(false)
+    }
+
+    pub fn zoom(key: &str, zoom: f64) -> bool {
+        with(key, |view| view.zoom(zoom).is_ok()).unwrap_or(false)
     }
 
     pub fn focus(key: &str) -> bool {
@@ -285,6 +312,9 @@ mod native {
     pub fn place(_key: &str, _x: f64, _y: f64, _width: f64, _height: f64) -> bool {
         false
     }
+    pub fn zoom(_key: &str, _zoom: f64) -> bool {
+        false
+    }
     pub fn focus(_key: &str) -> bool {
         false
     }
@@ -301,7 +331,9 @@ mod native {
     pub fn destroy_all() {}
 }
 
-pub use native::{asks_before_capture, build, destroy, destroy_all, eval, focus, had_focus, place, set_accessible};
+pub use native::{
+    asks_before_capture, build, destroy, destroy_all, eval, focus, had_focus, place, set_accessible, zoom,
+};
 
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));

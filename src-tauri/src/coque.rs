@@ -15,6 +15,8 @@
 //! - **permissions** : celles déclarées, rien d'autre ;
 //! - **son réseau** : les serveurs lus par le moteur avant l'ouverture
 //!   (`reseau.rs`) ;
+//! - **sa source** : les données d'un service, lues pour elle par le moteur, sans
+//!   l'adresse ni le secret (`source.rs`) ;
 //! - **un seul canal vers le moteur** : les genres de messages déclarés, venus
 //!   de sa propre origine (`regles.rs`) ; aucune commande de l'app ;
 //! - **ses données** : son profil à elle, ou rien de gardé ;
@@ -32,6 +34,10 @@
 //! (`reglage.rs`). Ce que la coque gère seule se lit dans le journal (lignes
 //! « coque : … »).
 
+// Hors du Mac et de Windows, il n'y a pas de vue à poser : la coque compile, n'ouvre rien, et une
+// part de son code n'y sert pas.
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+
 #[cfg(test)]
 pub(crate) mod commandes;
 pub mod declaration;
@@ -45,6 +51,7 @@ pub mod registre;
 pub mod reglage;
 pub mod regles;
 pub mod reseau;
+pub mod source;
 mod touches;
 mod vue;
 
@@ -62,7 +69,7 @@ use std::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 
-use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, SHELL_GENRE};
+use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, REFRESH_GENRE, SHELL_GENRE};
 use epingles::Pins;
 use registre::Registered;
 use reglage::{SettingBox, Settings};
@@ -77,6 +84,8 @@ const FOCUS_EVENT: &str = "coque-focus";
 /// l'app), et l'état de la session.
 const OPEN_ROOM: &str = "open-room";
 const SESSION: &str = "session";
+/// Combien de fois la session du chat s'est fermée depuis le lancement.
+static ENDED: AtomicU64 = AtomicU64::new(0);
 
 /// L'onglet du chat : le premier, jamais déplacé, sans fermeture ni épingle.
 pub const CHAT: &str = "chat";
@@ -211,6 +220,8 @@ struct Open {
     received: usize,
     refused: usize,
     counting: bool,
+    /// Ce que sa page sait : est-elle devant ? Rien tant qu'elle n'a pas fini de se charger.
+    front: Option<bool>,
 }
 
 impl Open {
@@ -233,11 +244,17 @@ impl Open {
             received: 0,
             refused: 0,
             counting: false,
+            front: None,
         }
     }
 
     fn key(&self) -> &'static str {
         self.integration.key
+    }
+
+    /// Une page qui se ferme n'est plus devant, même si son onglet l'est encore.
+    fn is_front(&self, active: Option<&str>) -> bool {
+        active == Some(self.key()) && self.loaded && self.closing.is_none()
     }
 }
 
@@ -248,10 +265,19 @@ struct Inner {
     active: Option<&'static str>,
     /// Bas de la barre d'onglets, en points depuis le haut de la fenêtre.
     top: f64,
+    /// Taille du texte du chat, que les pages des onglets prennent : 1 pour 100 %.
+    zoom: f64,
     /// L'onglet qui a tout l'écran. Toujours celui qui est devant.
     full: Option<&'static str>,
     /// Les onglets épinglés ont été refaits, une fois par lancement.
     restored: bool,
+}
+
+impl Inner {
+    /// L'onglet devant, si sa page est une vue.
+    fn front_view(&self) -> Option<&'static str> {
+        self.active.filter(|key| self.tabs.iter().any(|tab| tab.key() == *key && tab.loaded))
+    }
 }
 
 pub struct Shell(Mutex<Inner>);
@@ -381,7 +407,14 @@ struct Finished {
 
 impl Shell {
     const fn new() -> Self {
-        Self(Mutex::new(Inner { tabs: Vec::new(), active: None, top: DEFAULT_TOP, full: None, restored: false }))
+        Self(Mutex::new(Inner {
+            tabs: Vec::new(),
+            active: None,
+            top: DEFAULT_TOP,
+            zoom: 1.0,
+            full: None,
+            restored: false,
+        }))
     }
 
     fn state(&self) -> ShellState {
@@ -424,6 +457,7 @@ impl Shell {
             Some(tab) if tab.loaded => Err(OpenError::AlreadyOpen),
             Some(tab) => {
                 tab.loaded = true;
+                tab.front = None;
                 tab.page = Open::next_page();
                 tab.behaviour = behaviour;
                 tab.closing = None;
@@ -550,8 +584,29 @@ impl Shell {
 
     /// L'onglet devant, si sa page est une vue.
     fn front_view(&self) -> Option<&'static str> {
-        let inner = self.0.lock().unwrap();
-        inner.active.filter(|key| inner.tabs.iter().any(|tab| tab.key() == *key && tab.loaded))
+        self.0.lock().unwrap().front_view()
+    }
+
+    /// Ce que cette page, qui vient de se charger, doit savoir : est-elle devant ?
+    fn front_anew(&self, key: &str) -> Option<bool> {
+        let mut inner = self.0.lock().unwrap();
+        let active = inner.active;
+        let tab = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded)?;
+        tab.front = Some(tab.is_front(active));
+        tab.front
+    }
+
+    /// Les pages pour qui cela vient de changer, une fois par changement. Une page qui n'a
+    /// pas fini de se charger n'y est pas : [`Self::front_anew`] le lui dira.
+    fn front_changes(&self) -> Vec<(&'static str, bool)> {
+        let mut inner = self.0.lock().unwrap();
+        let active = inner.active;
+        let changed = inner.tabs.iter_mut().filter(|tab| tab.loaded).filter_map(|tab| {
+            let now = tab.is_front(active);
+            let told = tab.front.as_mut()?;
+            (std::mem::replace(told, now) != now).then_some((tab.key(), now))
+        });
+        changed.collect()
     }
 
     fn loaded(&self) -> Vec<&'static str> {
@@ -560,6 +615,11 @@ impl Shell {
 
     fn is_loaded(&self, key: &str) -> bool {
         self.0.lock().unwrap().tabs.iter().any(|tab| tab.key() == key && tab.loaded)
+    }
+
+    /// Sa page est là, et le reste : ni onglet vide, ni page qui se ferme.
+    fn has_page(&self, key: &str) -> bool {
+        self.0.lock().unwrap().tabs.iter().any(|tab| tab.key() == key && tab.loaded && tab.closing.is_none())
     }
 
     /// L'onglet de ce rang dans la barre : 1 pour le chat.
@@ -590,6 +650,16 @@ impl Shell {
         self.front_view() == Some(key) && self.full().is_none()
     }
 
+    /// Retient la taille du texte du chat, et rend les pages à mettre à la même.
+    /// Une valeur absurde ne change rien.
+    fn zoomed(&self, zoom: f64) -> Vec<&'static str> {
+        if !(zoom.is_finite() && zoom > 0.0) {
+            return Vec::new();
+        }
+        self.0.lock().unwrap().zoom = zoom;
+        self.loaded()
+    }
+
     fn full(&self) -> Option<&'static str> {
         self.0.lock().unwrap().full
     }
@@ -597,8 +667,9 @@ impl Shell {
     /// Donne tout l'écran à cet onglet. Seulement si sa déclaration y a droit,
     /// et s'il est devant avec sa page chargée. Vrai si cela change quelque chose.
     fn enter_full(&self, key: &str) -> bool {
-        let front = self.front_view() == Some(key);
+        // Lu sous le verrou qui donne l'écran : l'onglet devant ne change pas entre les deux.
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view() == Some(key);
         let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else { return false };
         if !front || !tab.integration.fullscreen || tab.closing.is_some() || inner.full.is_some() {
             return false;
@@ -610,8 +681,8 @@ impl Shell {
     /// Sort du plein écran : `only_if_gone`, seulement si son onglet n'est plus
     /// devant avec sa page, ou se ferme. Rend l'onglet qui l'avait.
     fn leave_full(&self, only_if_gone: bool) -> Option<&'static str> {
-        let front = self.front_view();
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view();
         let key = inner.full?;
         let closing = inner.tabs.iter().any(|tab| tab.key() == key && tab.closing.is_some());
         if only_if_gone && front == Some(key) && !closing {
@@ -659,7 +730,7 @@ pub fn frame(window: (f64, f64), top: f64, shown: bool) -> (f64, f64, f64, f64) 
 /// hauteur réelle de la fenêtre.
 pub fn top_in_points(top: f64, page_height: f64, window_height: f64) -> Option<f64> {
     let valid = top.is_finite() && page_height.is_finite() && top >= 0.0 && page_height > 0.0 && top <= page_height;
-    valid.then(|| top * window_height / page_height)
+    valid.then_some(top * window_height / page_height)
 }
 
 /// « N messages reçus, A acceptés, M refusés ».
@@ -710,6 +781,8 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
                     FULLSCREEN_OFF => {}
                     end => give_back(app, key, end),
                 }
+            } else if message.genre == REFRESH_GENRE {
+                source::refresh(app, key);
             } else {
                 behaviour.message(app, message);
             }
@@ -765,6 +838,7 @@ fn listen(app: &AppHandle) {
         let handle = app.clone();
         app.listen_any(SESSION, move |event| {
             if session_ended(event.payload()) {
+                ENDED.fetch_add(1, Ordering::SeqCst);
                 for key in SHELL.loaded() {
                     request_close(&handle, key, Close::Page, "session fermée");
                 }
@@ -790,7 +864,8 @@ fn give_back(app: &AppHandle, key: &'static str, end: &str) {
     let _ = app.emit(FOCUS_EVENT, end);
 }
 
-/// La page de l'onglet devant demande tout l'écran, sur un geste de la personne.
+/// La page de l'onglet devant demande tout l'écran. La coque ne vérifie pas que la personne
+/// l'a voulu : voir `Integration::fullscreen`.
 fn enter_fullscreen(app: &AppHandle, key: &'static str) {
     if !SHELL.enter_full(key) {
         return;
@@ -824,10 +899,63 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
     emit(app);
 }
 
-/// La page vient de se charger, ou de se recharger : elle ne sait plus si elle a
-/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus.
+/// La page vient de se charger, ou de se recharger : elle ne sait plus ni si elle a
+/// tout l'écran, ni la taille du texte, ni si elle est devant. On les lui redit, sinon
+/// Échap ne la sortirait plus du plein écran. Sur le fil principal.
 pub fn page_ready(app: &AppHandle, key: &'static str) {
     tell_fullscreen(app, key, SHELL.full() == Some(key));
+    if let Some(front) = SHELL.front_anew(key) {
+        run(key, &front_told(front));
+    }
+    // WebView2 peut aussi changer la taille d'une page en la chargeant.
+    zoom_page(key, chat_zoom());
+}
+
+/// Taille du texte du chat : celle qu'une page d'onglet prend en s'ouvrant.
+pub fn chat_zoom() -> f64 {
+    SHELL.0.lock().unwrap().zoom
+}
+
+/// Le chat a changé de taille du texte (`zoom`, 1 pour 100 %) : la page de chaque
+/// onglet prend la même. Il n'y a qu'une valeur, celle du chat. Sur le fil principal.
+///
+/// La barre grandit avec le chat, et sa page redit alors où elle finit
+/// ([`coque_placer`]) : les vues se replacent sous elle.
+pub fn zoomed(zoom: f64) {
+    for key in SHELL.zoomed(zoom) {
+        if zoom_page(key, zoom) {
+            tracing::info!("coque : page de l'onglet «\u{a0}{key}\u{a0}» à {:.0} %, comme le chat", zoom * 100.0);
+        }
+    }
+}
+
+/// Règle la taille du texte d'une page, puis la lui dit : WebKit ne lui donne aucun autre
+/// moyen de la connaître. Faux si la vue ne l'a pas prise : la page n'en sait alors rien.
+fn zoom_page(key: &'static str, zoom: f64) -> bool {
+    let set = vue::zoom(key, zoom);
+    if set {
+        run(key, &zoom_told(zoom));
+    }
+    set
+}
+
+/// Ce qui dit à une page la taille de son texte, 1 pour 100 %.
+fn zoom_told(zoom: f64) -> String {
+    format!("window.dispatchEvent(new CustomEvent('alpaga-taille-du-texte', {{ detail: {zoom} }}))")
+}
+
+/// Dit aux pages que cela concerne qu'elles passent devant, ou n'y sont plus. Sur le fil
+/// principal : dans l'ordre des changements.
+fn tell_front() {
+    for (key, front) in SHELL.front_changes() {
+        run(key, &front_told(front));
+    }
+}
+
+/// Ce qui dit à une page si son onglet est devant. Hors champ, elle reste visible pour
+/// WebKit ([`frame`]) : rien d'autre ne le lui dit.
+fn front_told(front: bool) -> String {
+    format!("window.dispatchEvent(new CustomEvent('alpaga-devant', {{ detail: {front} }}))")
 }
 
 /// Dit à la page si elle a tout l'écran (`page.js`).
@@ -835,7 +963,8 @@ fn tell_fullscreen(app: &AppHandle, key: &'static str, on: bool) {
     eval(app, key, format!("window.dispatchEvent(new CustomEvent('alpaga-plein-ecran', {{ detail: {on} }}))"));
 }
 
-/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte.
+/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte. Aucune n'annonce encore rien.
+#[allow(dead_code)]
 pub fn status(app: &AppHandle, key: &str, status: Status) {
     let before = SHELL.state();
     SHELL.note(key, status);
@@ -850,7 +979,24 @@ pub fn eval(app: &AppHandle, key: &'static str, script: String) -> bool {
     if !SHELL.is_loaded(key) {
         return false;
     }
-    app.run_on_main_thread(move || vue::eval(key, &script)).is_ok()
+    app.run_on_main_thread(move || run(key, &script)).is_ok()
+}
+
+/// Le seul passage vers la page d'un onglet. Sur le fil principal.
+fn run(key: &str, script: &str) {
+    vue::eval(key, &once_loaded(script));
+}
+
+/// Ce script, joué quand la page a fini de charger : tout de suite, ou à son `load`.
+/// WebKit annonce une page finie avant que son module écoute, et ce qu'on lui dirait
+/// alors se perdrait. Tous les scripts attendent de même, donc dans l'ordre. Une page
+/// remplacée avant son `load` emporte les siens : aucun n'est joué deux fois.
+fn once_loaded(script: &str) -> String {
+    format!(
+        "(() => {{ const run = () => {{ {script} }}; \
+         if (document.readyState === 'complete') run(); \
+         else window.addEventListener('load', run, {{ once: true }}); }})()"
+    )
 }
 
 /// Ferme un onglet. Sa page, si elle est chargée, a le délai de sa déclaration
@@ -878,7 +1024,9 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
         (tab.behaviour.clone(), tab.key(), tab.page, tab.integration.closing.min(MAX_CLOSING))
     };
     tracing::info!("coque : fermeture de l'onglet «\u{a0}{key}\u{a0}» demandée ({why})");
+    source::abandon(key);
     leave_fullscreen(app, true, why);
+    let _ = app.run_on_main_thread(tell_front);
     emit(app);
     behaviour.closing(app, why);
     let app = app.clone();
@@ -903,6 +1051,7 @@ fn close_page(app: &AppHandle, key: &str, page: u64) {
 
 fn finished(app: &AppHandle, finished: Option<Finished>) {
     let Some(Finished { behaviour, key, told }) = finished else { return };
+    source::abandon(key);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let _ = handle.run_on_main_thread(move || {
@@ -977,12 +1126,30 @@ fn open_alone(app: &AppHandle, key: &str, dark: bool) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = behaviour.act(&app, OPEN_ACTION.to_owned(), dark).await {
+        if let Err(error) = act(&app, integration.key, behaviour, OPEN_ACTION.to_owned(), dark).await {
             tracing::warn!("coque : onglet «\u{a0}{}\u{a0}» non ouvert : {error}", integration.key);
             // L'onglet vide reste, avec de quoi réessayer.
             activate(&app, integration.key);
         }
     });
+}
+
+/// L'action d'une intégration, qui peut ouvrir sa page. Si la session du chat se ferme
+/// entre-temps, la page n'arrive pas derrière l'écran de connexion : elle se referme.
+async fn act(
+    app: &AppHandle,
+    key: &'static str,
+    behaviour: Arc<dyn Behaviour>,
+    action: String,
+    dark: bool,
+) -> Result<Followup, String> {
+    listen(app);
+    let before = ENDED.load(Ordering::SeqCst);
+    let done = behaviour.act(app, action, dark).await;
+    if ENDED.load(Ordering::SeqCst) != before {
+        request_close(app, key, Close::Page, "session fermée pendant l'ouverture");
+    }
+    done
 }
 
 /// Un choix du menu de l'app, ou sous Windows la touche qui le vaut
@@ -1021,6 +1188,7 @@ fn apply(app: &AppHandle, why: &'static str) {
     let _ = app.run_on_main_thread(move || {
         layout(&handle, why);
         let front = SHELL.front_view();
+        tell_front();
         // Hors champ, la page d'un onglet sort aussi de l'arbre d'accessibilité.
         for key in SHELL.loaded() {
             match vue::set_accessible(key, front == Some(key)) {
@@ -1132,6 +1300,7 @@ pub fn on_exit(app: &AppHandle) {
     };
     for (key, behaviour) in leaving {
         tracing::info!("coque : on quitte avec la page de l'onglet «\u{a0}{key}\u{a0}» ouverte");
+        source::abandon(key);
         behaviour.exit(app);
     }
 }
@@ -1185,10 +1354,27 @@ fn gate(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Les cases des réglages, une par intégration que ce poste peut voir. Aucune
-/// là où un onglet ne peut pas exister.
+/// là où un onglet ne peut pas exister. `secrets` : dire aussi quel secret chacune
+/// attend. Au lancement, la page ne le demande pas : le trousseau n'est pas dérangé.
 #[tauri::command]
-pub fn coque_reglages(app: AppHandle) -> Vec<SettingBox> {
-    boxes(&app)
+pub async fn coque_reglages(app: AppHandle, secrets: Option<bool>) -> Vec<SettingBox> {
+    // La page appelle au lancement, puis après chaque réglage : la session du chat est
+    // suivie dès qu'une intégration de ce poste a pu garder un secret.
+    source::watch(&app);
+    let without = boxes(&app);
+    if secrets != Some(true) {
+        return without;
+    }
+    let mut boxes = without.clone();
+    // Le trousseau peut attendre une réponse de la personne : pas sur un fil du chat.
+    let read = tauri::async_runtime::spawn_blocking(move || {
+        // Éteinte, elle n'a rien à lui demander : on dit seulement s'il en reste quelque chose.
+        for one in &mut boxes {
+            one.secret = source::secret(&app, one.cle, one.actif);
+        }
+        boxes
+    });
+    read.await.unwrap_or(without)
 }
 
 fn boxes(app: &AppHandle) -> Vec<SettingBox> {
@@ -1198,13 +1384,31 @@ fn boxes(app: &AppHandle) -> Vec<SettingBox> {
     reglage::current(app).boxes(registre::all().iter().map(|(integration, _)| *integration))
 }
 
-/// Allume ou éteint une intégration.
+/// Règle une intégration : l'allume ou l'éteint, ou garde le secret saisi (vide :
+/// l'efface). `pour` : le serveur affiché à la saisie. Le secret ne fait que passer :
+/// rien ne le rend, rien ne le note.
 #[tauri::command]
-pub async fn coque_regler(app: AppHandle, cle: String, actif: bool) -> Result<(), String> {
+pub async fn coque_regler(
+    app: AppHandle,
+    cle: String,
+    actif: Option<bool>,
+    secret: Option<String>,
+    pour: Option<String>,
+) -> Result<(), String> {
     if !boxes(&app).iter().any(|one| one.cle == cle) {
         return Err("Cette fonction n’existe pas sur ce poste.".into());
     }
     let lost = "Alpaga n’a pas pu enregistrer ce réglage.";
+    if let Some(secret) = secret {
+        // Éteinte, elle ne reçoit pas de secret, mais le sien s'efface.
+        if !secret.trim().is_empty() {
+            reglage::current(&app).require(&cle)?;
+        }
+        let (app, cle) = (app.clone(), cle.clone());
+        let kept = tauri::async_runtime::spawn_blocking(move || source::keep(&app, &cle, &secret, pour.as_deref()));
+        kept.await.map_err(|_| lost)??;
+    }
+    let Some(actif) = actif else { return Ok(()) };
     // Allumer ou éteindre touche aux vues : sur le fil principal.
     let (done, wait) = tokio::sync::oneshot::channel();
     app.clone().run_on_main_thread(move || drop(done.send(switch(&app, &cle, actif)))).map_err(|_| lost)?;
@@ -1315,12 +1519,12 @@ pub fn coque_epingler(app: AppHandle, onglet: String, epingle: bool) -> Result<(
 #[tauri::command]
 pub async fn coque_agir(app: AppHandle, onglet: String, action: String, sombre: bool) -> Result<Followup, String> {
     gate(&app)?;
-    let behaviour = {
+    let empty = {
         let inner = SHELL.0.lock().unwrap();
-        inner.tabs.iter().find(|tab| tab.key() == onglet && !tab.loaded).map(|tab| tab.behaviour.clone())
+        inner.tabs.iter().find(|tab| tab.key() == onglet && !tab.loaded).map(|tab| (tab.key(), tab.behaviour.clone()))
     };
-    let Some(behaviour) = behaviour else { return Err("Cet onglet n’attend pas d’action.".into()) };
-    behaviour.act(&app, action, sombre).await
+    let Some((key, behaviour)) = empty else { return Err("Cet onglet n’attend pas d’action.".into()) };
+    act(&app, key, behaviour, action, sombre).await
 }
 
 #[cfg(test)]

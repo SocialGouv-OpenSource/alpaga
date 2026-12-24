@@ -64,6 +64,9 @@ pub const CALL_TAB: Integration = {
     // Lues avant l'ouverture, trois au plus ([`hosts`]).
     tab.network = Network::ReadBeforeOpening { max: 3 };
     tab.messages = &[WIDGET, REFUSAL];
+    // Le plus long est l'envoi des clés de l'appel : quelques centaines d'octets par appareil. Les
+    // réponses de la page ne recopient pas la demande (`pont.js`) : elle porterait tout l'état du salon.
+    tab.longest_message = 256 * 1024;
     // Sans profil : la page ne garde rien d'un appel à l'autre.
     tab.title = "Appel";
     tab.icon = Icon::Video;
@@ -83,9 +86,9 @@ pub const CALL_TAB: Integration = {
 const WIDGET: &str = "widget";
 const REFUSAL: &str = "refus";
 
-/// Les scripts posés dans la page avant les siens : pas de partage d'écran, puis
-/// le pont vers le pilote.
-const SCRIPTS: &str = concat!(include_str!("appel/captures.js"), "\n", include_str!("appel/pont.js"));
+/// Le script posé dans la page avant les siens : le pont vers le pilote. Le partage d'écran, lui,
+/// est coupé par la coque.
+const BRIDGE: &str = include_str!("appel/pont.js");
 
 /// Notre seule demande à la page.
 const HANGUP_REQUEST: &str = "alpaga-raccrocher";
@@ -515,7 +518,7 @@ pub async fn join(
     let opening = Opening {
         integration: &CALL_TAB,
         url: prepared.url.to_string(),
-        bridge: SCRIPTS,
+        bridge: BRIDGE,
         hosts,
         root: Some(root),
         generated: ecran::files(&service_url),

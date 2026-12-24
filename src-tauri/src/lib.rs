@@ -13,17 +13,21 @@ mod appearance;
 mod appel;
 mod autofill;
 mod autostart;
+mod autre_serveur;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
 mod browser;
 mod capture;
-// Aucune intégration ne s'en sert encore : à retirer avec la première.
-#[allow(dead_code)]
 mod coque;
+mod digest_confirm;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
+mod identite;
+mod iterion;
+#[cfg(test)]
+mod journal_tests;
 mod launches;
 #[cfg(desktop)]
 mod logs;
@@ -34,6 +38,7 @@ mod navigation;
 mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod open_files;
+mod parc;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
@@ -48,6 +53,7 @@ mod typographie_tests;
 mod updates;
 #[cfg(desktop)]
 mod window_state;
+mod zoom;
 
 use std::{sync::Arc, time::Duration};
 
@@ -78,6 +84,26 @@ fn rooms_snapshot(service: Service<'_>) -> RoomsUpdate {
 #[tauri::command]
 async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
     service.inner().clone().login(homeserver).await.map_err(fail)
+}
+
+/// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
+/// fichier du poste le demande.
+#[tauri::command]
+fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
+    autre_serveur::current(&app)
+}
+
+/// Connexion par mot de passe à un serveur hors Tchap (#1179).
+#[tauri::command]
+async fn login_password(
+    app: AppHandle,
+    service: Service<'_>,
+    address: String,
+    user: String,
+    password: String,
+) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_password(address, user, password).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -721,15 +747,29 @@ fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
     alerts.set_active_room(room_id);
 }
 
-/// iPhone : la fenêtre suit le thème choisi dans Alpaga (`None` : celui du
-/// téléphone). Android règle sa barre d'état par son pont avec `MainActivity`.
+/// La fenêtre qui appelle suit le thème choisi dans Alpaga (`None` : celui
+/// du système) : barre de titre de Windows, menus et boîtes du système ; sur
+/// Mac, toute l'application ; sur iPhone, barre d'état et clavier. Android
+/// règle sa barre d'état par son pont avec `MainActivity`. Une commande de
+/// l'app, qui ne vise que l'appelant : la capacité de la fenêtre principale
+/// n'a pas `set_theme`, qui viserait aussi une autre fenêtre (#1033).
 #[tauri::command]
-fn set_window_theme(app: AppHandle, theme: Option<tauri::Theme>) {
+fn set_window_theme(window: tauri::Window, theme: Option<tauri::Theme>) -> Result<(), String> {
     #[cfg(target_os = "ios")]
-    appearance::apply(&app, theme);
-    #[cfg(not(target_os = "ios"))]
-    let _ = (app, theme);
+    appearance::apply(window.app_handle(), theme);
+    #[cfg(desktop)]
+    window.set_theme(theme).map_err(|e| format!("thème de la fenêtre inchangé\u{a0}: {e}"))?;
+    #[cfg(target_os = "android")]
+    let _ = (window, theme);
+    Ok(())
 }
+
+/// Windows et Linux : la taille du texte au clavier (Ctrl + = − 0) et à la
+/// molette, comme le script de Tauri (`zoomHotkeysEnabled`), mais par une
+/// commande de l'app qui ne règle que la fenêtre qui l'appelle
+/// ([`zoom::window_zoom`]) (#1033).
+#[cfg(all(desktop, not(target_os = "macos")))]
+const ZOOM_KEYS: &str = include_str!("zoom-clavier.js");
 
 /// Fenêtre principale, décrite dans tauri.conf.json avec `create: false` :
 /// créée ici comme Tauri l'aurait fait, pour lui ajouter un gestionnaire. Sur
@@ -747,9 +787,9 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Jamais hors de l'app (#364).
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     // Mac : la taille du texte passe par le menu Présentation (#636), qui a les
-    // mêmes raccourcis ; les deux ensemble l'agrandiraient deux fois.
-    #[cfg(target_os = "macos")]
-    let builder = builder.zoom_hotkeys_enabled(false);
+    // mêmes raccourcis. Windows et Linux : par `ZOOM_KEYS`.
+    #[cfg(all(desktop, not(target_os = "macos")))]
+    let builder = builder.initialization_script(ZOOM_KEYS);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
         if let Err(e) = window.set_title(&window_title(&title)) {
@@ -934,6 +974,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        // La confirmation de l'adresse de la synthèse, réservée à sa fenêtre (#1033).
+        .plugin(digest_confirm::plugin())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .setup(move |app| {
             // Bureau : la sortie standard, et un fichier dans le dossier des
@@ -1073,6 +1115,8 @@ pub fn run() {
             session_open_anyway,
             rooms_snapshot,
             login,
+            other_server,
+            login_password,
             cancel_login,
             recover,
             skip_recovery,
@@ -1157,16 +1201,29 @@ pub fn run() {
             test_notification,
             set_active_room,
             set_window_theme,
+            zoom::window_zoom,
             navigation::open_link,
             updates::update_check,
             updates::update_install,
             updates::update_mode,
+            iterion::iterion_state,
+            iterion::iterion_install,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
             matrix::drafts::draft_save,
+            matrix::digest::digest_state,
+            matrix::digest::digest_configure,
+            matrix::digest::digest_request_key,
+            matrix::digest::digest_disable,
+            matrix::digest::digest_seen,
+            matrix::digest::digest_run_now,
+            matrix::digest::digest_preview,
+            matrix::digest::digest_models,
+            matrix::digest::digest_room_include,
+            matrix::digest::digest_room_dismiss,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
@@ -1196,6 +1253,10 @@ pub fn run() {
                 coque::on_exit(_app);
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
+                    // Bureau : iterion, s'il écrit une synthèse, est arrêté d'abord
+                    // (#1021). Il tient la clé du service dans son environnement.
+                    #[cfg(desktop)]
+                    service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
                 });
             }

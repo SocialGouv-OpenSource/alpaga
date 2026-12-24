@@ -113,6 +113,7 @@ use crate::{
 };
 
 mod access_rules;
+pub(crate) use access_rules::AccessRule;
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
@@ -126,6 +127,7 @@ mod calls_tests;
 mod channel_events_tests;
 pub(crate) mod compose;
 mod dates;
+pub(crate) mod digest;
 pub(crate) mod drafts;
 #[cfg(test)]
 mod drafts_tests;
@@ -151,6 +153,9 @@ mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
 pub(crate) mod opengraph;
+mod other_server;
+#[cfg(test)]
+mod other_server_tests;
 mod photos;
 #[cfg(test)]
 mod polls_tests;
@@ -214,8 +219,9 @@ pub(crate) use sso::room_link;
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
 /// bureau le fait avec son propre schéma. Le pare-feu de Tchap refuse les
-/// retours vers une adresse locale (`http://127.0.0.1`).
-pub const URL_SCHEME: &str = "fr.gouv.social.alpaga";
+/// retours vers une adresse locale (`http://127.0.0.1`). Une version d'essai a
+/// le sien (`identite.rs`).
+pub const URL_SCHEME: &str = crate::identite::IDENTIFIER;
 
 /// Nombre maximal de salons suivis dans la liste (largement au-dessus d'un
 /// usage normal).
@@ -313,6 +319,9 @@ struct Active {
     store_dir: PathBuf,
     /// Phrase de passe de la base, pour la clé des messages enregistrés (voir `saved`).
     passphrase: String,
+    /// Synthèse (#1021) : l'exécution en cours et la tâche du rythme.
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest: digest::Slot,
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -377,7 +386,14 @@ pub struct MatrixService {
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
-    access_rules: StdMutex<HashMap<String, Option<bool>>>,
+    /// Synthèse (#1021) : la poignée de la dernière exécution lancée, hors de
+    /// la session, pour que la sortie de l'app arrête iterion sans l'attendre.
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest_handle: StdMutex<Option<crate::iterion::workflow::Handle>>,
+    access_rules: StdMutex<HashMap<String, AccessRule>>,
+    /// Ce que la synthèse a annoncé de ses canaux, pour l'annoncer de nouveau
+    /// quand la liste des salons le change (`digest.rs`).
+    digest_rooms: StdMutex<digest::RoomsSeen>,
     /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
     /// `None` tant que les règles gardées ne sont pas chargées.
     access_asked: StdMutex<Option<HashSet<String>>>,
@@ -394,6 +410,9 @@ pub struct MatrixService {
     /// Une session est rangée dans le trousseau, qui n'a pas pu être lu au
     /// lancement : elle n'est ni ouverte ni effacée (voir `logged_out`).
     session_kept: AtomicBool,
+    /// La session ouverte est sur un serveur hors Tchap (#1179) : ni serveur
+    /// d'identité, ni règles pour les externes, ni antivirus.
+    other_server: AtomicBool,
     /// Session vérifiée ici (clé ou emojis) : elle reste affichée comme
     /// vérifiée le temps que le serveur diffuse les signatures.
     verified_here: AtomicBool,
@@ -470,13 +489,17 @@ impl MatrixService {
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest_handle: StdMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
+            digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
             access_asked: StdMutex::new(None),
             ignored_cache: StdMutex::new(None),
             ignored_changes: AsyncMutex::new(()),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
+            other_server: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
             verification_busy: AtomicBool::new(false),
@@ -554,6 +577,16 @@ impl MatrixService {
     }
 
     async fn build_client(homeserver: &str, dir: &Path, passphrase: &str) -> Result<Client> {
+        // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
+        Self::build_client_with(http::client()?, homeserver, dir, passphrase).await
+    }
+
+    async fn build_client_with(
+        http: matrix_sdk::reqwest::Client,
+        homeserver: &str,
+        dir: &Path,
+        passphrase: &str,
+    ) -> Result<Client> {
         std::fs::create_dir_all(dir).context("création de la base locale")?;
         // iPhone : le dossier de toutes les bases reste hors des sauvegardes. Une
         // base d'avant cette version l'est à la reprise suivante de la session.
@@ -576,8 +609,7 @@ impl MatrixService {
             .with_enable_automatic_back_pagination(backfills(dir) && search::index_on_disk());
         builder
             .homeserver_url(homeserver)
-            // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
-            .http_client(http::client()?)
+            .http_client(http)
             .media_fetcher(Arc::new(http::MediaDownloads))
             .sqlite_store(dir, Some(passphrase))
             .with_encryption_settings(EncryptionSettings {
@@ -665,10 +697,12 @@ impl MatrixService {
 
     async fn resume(self: Arc<Self>, stored: StoredSession) -> Result<()> {
         let dir = self.stores_root()?.join(&stored.store_id);
-        let client = Self::build_client(&stored.homeserver, &dir, &stored.passphrase).await?;
+        let http = if stored.other_server { http::other_client()? } else { http::client()? };
+        let client = Self::build_client_with(http, &stored.homeserver, &dir, &stored.passphrase).await?;
         startup::step("base locale ouverte", &startup::stores_label(&dir));
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
         startup::step("session rouverte", "");
+        self.other_server.store(stored.other_server, Ordering::Relaxed);
         self.start(client, dir, stored.passphrase).await
     }
 
@@ -703,8 +737,21 @@ impl MatrixService {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }
+        self.keep_and_start(client, homeserver, store_id, passphrase, false).await
+    }
+
+    /// Une fois connecté : range la session dans le trousseau, et l'ouvre.
+    async fn keep_and_start(
+        self: Arc<Self>,
+        client: Client,
+        homeserver: String,
+        store_id: String,
+        passphrase: String,
+        other_server: bool,
+    ) -> Result<()> {
+        let dir = self.stores_root()?.join(&store_id);
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        let stored = StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id };
+        let stored = StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id, other_server };
         match self.app.save_session(&stored) {
             Ok(()) => {}
             // Sans trousseau (#540), la session ne dure que le temps du lancement.
@@ -718,7 +765,29 @@ impl MatrixService {
             Err(e) => return Err(e.context("enregistrement de la session dans le trousseau")),
         }
         self.session_kept.store(false, Ordering::Relaxed);
+        self.other_server.store(other_server, Ordering::Relaxed);
         self.start(client, dir, passphrase).await
+    }
+
+    /// La session ouverte est sur un serveur Matrix hors Tchap (#1179).
+    fn on_other_server(&self) -> bool {
+        self.other_server.load(Ordering::Relaxed)
+    }
+
+    /// Refuse ce qui passe par le serveur d'identité ou les règles de Tchap.
+    fn require_tchap(&self) -> Result<()> {
+        if self.on_other_server() {
+            return Err(anyhow!(
+                "Ce serveur n'est pas Tchap\u{a0}: cherchez une personne par son nom ou son identifiant, pas par son adresse e-mail."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Un compte du serveur des externes de Tchap. Ailleurs, le nom du serveur
+    /// ne dit rien de tel.
+    fn is_external(&self, user_id: &UserId) -> bool {
+        !self.on_other_server() && is_external_server(user_id.server_name().as_str())
     }
 
     async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
@@ -901,6 +970,7 @@ impl MatrixService {
             }),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
+            tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
             tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
@@ -909,6 +979,11 @@ impl MatrixService {
         // essais, où l'horloge et le réseau sont ceux de la machine.
         #[cfg(all(desktop, not(test)))]
         tasks.push(tauri::async_runtime::spawn(self.clone().wake_task(sync.clone())));
+        // Synthèse (#1021) : les restes d'un lancement interrompu sont effacés,
+        // et le rythme part si elle est activée. Sa tâche est à part : elle
+        // n'existe que le temps où la synthèse est activée.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        let digest = self.digest_opened(&client, &store_dir).await;
         // La surveillance du jeton part une fois la session rangée, verrou tenu :
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
@@ -923,6 +998,8 @@ impl MatrixService {
             files: HashMap::new(),
             store_dir,
             passphrase,
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest,
         });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
@@ -1036,6 +1113,7 @@ impl MatrixService {
                 display_name: me.display_name,
                 avatar: me.avatar,
                 keys_missing: self.keys_missing.load(Ordering::Relaxed),
+                other_server: self.on_other_server(),
                 verified: verification == VerificationState::Verified || self.verified_here.load(Ordering::Relaxed),
             });
         }
@@ -1089,6 +1167,7 @@ impl MatrixService {
                     display_name: me.display_name,
                     avatar: me.avatar,
                     keys_missing: self.keys_missing.load(Ordering::Relaxed),
+                    other_server: self.on_other_server(),
                     verified: signed,
                 });
                 Ok(())
@@ -1115,6 +1194,7 @@ impl MatrixService {
             display_name: me.display_name,
             avatar: me.avatar,
             keys_missing: self.keys_missing.load(Ordering::Relaxed),
+            other_server: self.on_other_server(),
             verified: false,
         });
     }
@@ -1400,6 +1480,7 @@ impl MatrixService {
                 display_name: me.display_name,
                 avatar: me.avatar,
                 keys_missing: self.keys_missing.load(Ordering::Relaxed),
+                other_server: self.on_other_server(),
                 verified: true,
             });
         }
@@ -1486,6 +1567,12 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            // Synthèse (#1021) : iterion s'arrête et son dossier de travail
+            // s'efface avant la base du compte, qui le contient.
+            #[cfg(all(desktop, not(sans_tauri)))]
+            let mut active = active;
+            #[cfg(all(desktop, not(sans_tauri)))]
+            active.digest.halt(digest::HALT_PATIENCE).await;
             active.sync.stop().await;
             if server_logout {
                 let _ = active.client.logout().await;
@@ -1503,6 +1590,7 @@ impl MatrixService {
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
+        *self.digest_rooms.lock().unwrap() = digest::RoomsSeen::default();
         *self.access_asked.lock().unwrap() = None;
         *self.ignored_cache.lock().unwrap() = None;
         self.names.lock().unwrap().clear();
@@ -1561,6 +1649,17 @@ impl MatrixService {
         let capabilities = client.homeserver_capabilities();
         let can_set_name = capabilities.can_change_displayname().await.unwrap_or(false);
         let can_set_avatar = capabilities.can_change_avatar().await.unwrap_or(false);
+        // Ni liste rouge ni page de compte hors Tchap (#1179).
+        if self.on_other_server() {
+            return Ok(Account {
+                permalink: permalink_for(&user_id),
+                can_set_name,
+                can_set_avatar,
+                red_list: None,
+                account_url: None,
+                account_actions: Vec::new(),
+            });
+        }
         let red_list = match client.account().fetch_account_data(HIDE_PROFILE_EVENT.into()).await {
             Ok(raw) => Some(raw.is_some_and(|raw| hides_profile(raw.json().get()))),
             Err(e) => {
@@ -1653,6 +1752,7 @@ impl MatrixService {
             display_name: me.display_name,
             avatar: me.avatar,
             keys_missing: self.keys_missing.load(Ordering::Relaxed),
+            other_server: self.on_other_server(),
             verified,
         });
     }
@@ -1693,7 +1793,7 @@ impl MatrixService {
                         for diff in diffs {
                             diff.apply(&mut rooms);
                         }
-                        if !listed {
+                        if !listed && !self.on_other_server() {
                             tauri::async_runtime::spawn(self.clone().fetch_access_rules(client.clone()));
                         }
                         listed = true;
@@ -1741,6 +1841,10 @@ impl MatrixService {
             }
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
+            // Les canaux de la synthèse suivent la liste (#1033).
+            if self.digest_room_facts(&client, &rows).is_some() {
+                tauri::async_runtime::spawn(self.clone().digest_rooms_listed(client.clone()));
+            }
         }
         drop(controller);
     }
@@ -1775,6 +1879,10 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            #[cfg(all(desktop, not(sans_tauri)))]
+            let mut active = active;
+            #[cfg(all(desktop, not(sans_tauri)))]
+            active.digest.halt(digest::HALT_PATIENCE).await;
             active.sync.stop().await;
         }
     }
@@ -2007,7 +2115,7 @@ impl MatrixService {
                 let mut channel = row.channel.clone();
                 channel.order = order as u32;
                 channel.team_ids = membership.get(&id).cloned().unwrap_or_default();
-                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).flatten();
+                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external);
                 channel.ignore_room_mention = room_mentions::is_ignored(&ruleset, room.room_id());
                 // L'avatar d'une personne connu depuis, sans changement du salon.
                 if channel.avatar.is_none()
@@ -2106,7 +2214,7 @@ impl MatrixService {
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: local_rule.or_else(|| access.get(&id).copied()).flatten(),
+                external: local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
@@ -2419,11 +2527,6 @@ impl MatrixService {
         // « unrestricted » le leur ouvre (le serveur interdit ensuite de revenir en arrière).
         let rule = if input.external { "unrestricted" } else { "restricted" };
         let mut initial_state = vec![
-            Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
-                "type": ACCESS_RULES_EVENT,
-                "state_key": "",
-                "content": { "rule": rule },
-            }))?),
             InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::new(
                 EventEncryptionAlgorithm::MegolmV1AesSha2,
             ))
@@ -2431,6 +2534,13 @@ impl MatrixService {
             InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(HistoryVisibility::Invited))
                 .to_raw_any(),
         ];
+        if !self.on_other_server() {
+            initial_state.push(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
+                "type": ACCESS_RULES_EVENT,
+                "state_key": "",
+                "content": { "rule": rule },
+            }))?));
+        }
         let mut room_version = None;
         if let Some(space) = &space {
             let mut parent = SpaceParentEventContent::new(vec![server.clone()]);
@@ -2537,7 +2647,7 @@ impl MatrixService {
                 let target = m.user_id();
                 // Pas d'action sur soi-même : se rétrograder serait sans retour.
                 let other = target != &*me;
-                let external = is_external_server(target.server_name().as_str());
+                let external = self.is_external(target);
                 Member {
                     user_id: target.to_string(),
                     name: person_name(m.display_name(), target.as_str()),
@@ -2554,7 +2664,8 @@ impl MatrixService {
             })
             .collect();
         members.sort_by_cached_key(|m| (m.invited, role_rank(m.role), m.name.to_lowercase()));
-        let rules = access_rules_content(&client, room.room_id()).await;
+        let tchap = !self.on_other_server();
+        let rules = if tchap { access_rules_content(&client, room.room_id()).await } else { None };
         let rule = rules.as_ref().and_then(|c| c.get("rule")).and_then(|r| r.as_str());
         let external_allowed = rule == Some("unrestricted");
         // Tchap refuse toute invitation de plus dans une conversation privée.
@@ -2567,7 +2678,7 @@ impl MatrixService {
             can_invite: !direct && levels.as_ref().is_none_or(|l| l.user_can_invite(&me)),
             external_allowed,
             direct,
-            can_open_to_externals: !external_allowed && !direct && !forum && may_change_rule,
+            can_open_to_externals: tchap && !external_allowed && !direct && !forum && may_change_rule,
             my_role: levels.as_ref().map_or("member", |l| role_of(l.for_user(&me))),
             can_mention_room: levels.as_ref().is_some_and(|l| l.user_can_trigger_room_notification(&me)),
         })
@@ -2642,7 +2753,7 @@ impl MatrixService {
             && let Ok(user_id) = UserId::parse(&term)
         {
             return Ok(vec![Person {
-                external: is_external_server(user_id.server_name().as_str()),
+                external: self.is_external(&user_id),
                 name: user_id.localpart().to_owned(),
                 avatar: None,
                 user_id: Some(user_id.to_string()),
@@ -2650,6 +2761,7 @@ impl MatrixService {
             }]);
         }
         if looks_like_email(&term) {
+            self.require_tchap()?;
             return Ok(vec![self.find_by_email(&client, term).await?]);
         }
         let found = client.search_users(&term, 20).await.context("recherche dans l'annuaire Tchap")?;
@@ -2658,7 +2770,7 @@ impl MatrixService {
             .into_iter()
             .filter(|u| u.user_id != me)
             .map(|u| Person {
-                external: is_external_server(u.user_id.server_name().as_str()),
+                external: self.is_external(&u.user_id),
                 name: person_name(u.display_name.as_deref(), u.user_id.as_str()),
                 avatar: u.avatar_url.as_ref().map(|url| url.to_string()),
                 user_id: Some(u.user_id.to_string()),
@@ -2701,7 +2813,7 @@ impl MatrixService {
         let field = |name: &str| profile.as_ref().and_then(|p| p.get(name)).and_then(|v| v.as_str()).map(str::to_owned);
         let name = field("displayname").unwrap_or_else(|| email.clone());
         Ok(Person {
-            external: is_external_server(user_id.server_name().as_str()),
+            external: self.is_external(&user_id),
             name,
             avatar: field("avatar_url"),
             user_id: Some(user_id.to_string()),
@@ -2717,6 +2829,7 @@ impl MatrixService {
         if let Some(user_id) = user_id {
             room.invite_user_by_id(&UserId::parse(&user_id)?).await.context("Tchap a refusé l'invitation")?;
         } else if let Some(address) = email {
+            self.require_tchap()?;
             let token = self.identity_token(&client).await?;
             let invite = Invite3pidInit {
                 id_server: IDENTITY_SERVER.to_owned(),
@@ -2734,6 +2847,7 @@ impl MatrixService {
     /// Ouvre un canal aux externes (règle Tchap `unrestricted`). Définitif : le
     /// serveur interdit ensuite de revenir en arrière.
     pub async fn open_to_externals(self: Arc<Self>, room_id: String) -> Result<()> {
+        self.require_tchap()?;
         let client = self.client().await?;
         let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
         let mut content = access_rules_content(&client, room.room_id())
@@ -2844,7 +2958,7 @@ impl MatrixService {
     pub async fn person_email(&self, user_id: String) -> Result<Option<String>> {
         let user_id = UserId::parse(&user_id)?;
         let candidates = email_candidates(user_id.localpart());
-        if candidates.is_empty() {
+        if candidates.is_empty() || self.on_other_server() {
             return Ok(None);
         }
         let client = self.client().await?;
@@ -2909,7 +3023,10 @@ impl MatrixService {
             active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
             tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
-            if !self.access_rules.lock().unwrap().contains_key(&room_id) && local_access_rule(&room).await.is_none() {
+            if !self.on_other_server()
+                && !self.access_rules.lock().unwrap().contains_key(&room_id)
+                && local_access_rule(&room).await.is_none()
+            {
                 tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
             }
         }
@@ -4018,16 +4135,15 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
 }
 
 /// Règle d'accès Tchap d'un salon d'après sa copie locale, que la
-/// synchronisation tient à jour : `Some(true)` si les externes sont admis,
-/// `None` si le SDK ne l'a pas encore reçue.
-async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
+/// synchronisation tient à jour ; `None` si le SDK ne l'a pas encore reçue.
+async fn local_access_rule(room: &Room) -> Option<AccessRule> {
     use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
     let content = match room.get_state_event(StateEventType::from(ACCESS_RULES_EVENT), "").await.ok()?? {
         RawAnySyncOrStrippedState::Sync(raw) => raw.get_field::<serde_json::Value>("content"),
         RawAnySyncOrStrippedState::Stripped(raw) => raw.get_field::<serde_json::Value>("content"),
     }
     .ok()??;
-    Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
+    Some(AccessRule::of(Some(&content)))
 }
 
 /// Attend la première réponse du serveur à la synchronisation de la liste des
@@ -4628,7 +4744,7 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
             MessageType::Video(_) => "Vidéo",
             MessageType::Audio(_) => "Message audio",
             MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked::unmarked(other)),
+            other => return excerpt(&unmarked::unmarked(other, msg.in_reply_to.is_some())),
         },
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
@@ -4679,10 +4795,12 @@ fn excerpt(text: &str) -> Option<String> {
     })
 }
 
-/// Corps d'une réponse sans la citation de repli des anciens clients
-/// (« > <@auteur> texte », puis une ligne vide), comme `stripReplyFallback`.
-fn strip_reply_fallback(body: &str) -> &str {
-    if !body.starts_with("> <") {
+/// Corps d'une réponse sans la citation de repli que les anciens clients
+/// recopient en tête, sur une ou plusieurs lignes, puis une ligne vide.
+/// `reply` : l'événement est une réponse (`m.in_reply_to`). Un texte qui
+/// n'en est pas une est rendu tel quel : ses lignes citées ont été tapées.
+fn strip_reply_fallback(body: &str, reply: bool) -> &str {
+    if !reply || !starts_with_reply_fallback(body) {
         return body;
     }
     let mut rest = body;
@@ -4690,6 +4808,13 @@ fn strip_reply_fallback(body: &str) -> &str {
         rest = rest.split_once('\n').map_or("", |(_, after)| after);
     }
     rest.trim_start_matches('\n')
+}
+
+/// Le corps commence par la citation de repli d'une réponse : « > <@auteur>
+/// texte », ou « > * <@auteur> texte » quand le message cité est une action
+/// (`m.emote`).
+pub(crate) fn starts_with_reply_fallback(body: &str) -> bool {
+    body.starts_with("> <") || body.starts_with("> * <")
 }
 
 #[cfg(test)]
@@ -4700,8 +4825,15 @@ mod tests {
     /// citation de repli que les anciens clients recopiaient en tête.
     #[test]
     fn extrait_du_message_cite() {
-        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse"), "Réponse");
-        assert_eq!(strip_reply_fallback("> une citation écrite à la main"), "> une citation écrite à la main");
+        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", true), "Réponse");
+        assert_eq!(strip_reply_fallback("> une citation écrite à la main", true), "> une citation écrite à la main");
+        // La citation de repli d'une réponse à une action (`m.emote`) porte « * » devant l'auteur cité.
+        assert_eq!(strip_reply_fallback("> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse", true), "Réponse");
+        assert_eq!(strip_reply_fallback("> * une liste citée à la main", true), "> * une liste citée à la main");
+        // Hors d'une réponse, rien n'est ôté : ces lignes ont été tapées.
+        let typed = "> * <https://exemple.fr/demarche> : la procédure\n\nÀ appliquer dès lundi.";
+        assert_eq!(strip_reply_fallback(typed, false), typed);
+        assert_eq!(strip_reply_fallback("> <3 merci\n\nÀ tous", false), "> <3 merci\n\nÀ tous");
         assert_eq!(
             excerpt("Bonjour,\n\n  la réunion   est à 10 h."),
             Some("Bonjour, la réunion est à 10 h.".to_owned())

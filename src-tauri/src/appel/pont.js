@@ -55,9 +55,12 @@
     if (!data || typeof data !== "object" || !data.action || !data.requestId) return;
     var emis = (data.api === "fromWidget" && !data.response) || (data.api === "toWidget" && !!data.response);
     if (!emis) return;
+    // Une réponse recopie la demande du moteur, qui peut porter tout l'état du salon. Le pilote
+    // ne la relit pas, mais exige le champ.
+    var envoi = data.api === "toWidget" ? Object.assign({}, data, { data: {} }) : data;
     var contenu;
     try {
-      contenu = JSON.stringify(data);
+      contenu = JSON.stringify(envoi);
     } catch (e) {
       return;
     }

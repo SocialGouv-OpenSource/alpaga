@@ -4,7 +4,10 @@
 //! profil ; une autre demande tout cela. Elles passent par les mêmes règles, les
 //! mêmes fichiers et le même état, sans une ligne de plus dans la coque.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use serde_json::json;
 use tauri::AppHandle;
@@ -12,14 +15,16 @@ use tauri::AppHandle;
 use super::{
     Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
     declaration::{
-        Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
+        Action, Closing, Empty, Icon, Integration, MAX_CLOSING, MAX_MESSAGE, Network, OPEN_ACTION, ORDINARY_MESSAGE,
+        Permission, SHELL_GENRE,
     },
     epingles::Pins,
+    front_told, once_loaded,
     registre::{self, Registered},
     reglage::Settings,
     regles::{Asked, FOCUS_END, FOCUS_START, FULLSCREEN_OFF, FULLSCREEN_ON, Generated, Message, Rules},
     reseau::Host,
-    suits,
+    suits, zoom_told,
 };
 
 /// Une intégration de test : un bloc-notes, sans micro ni réseau.
@@ -129,6 +134,7 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     let empty = EMPTY;
     assert_eq!(empty.folder, None);
     assert!(empty.generated.is_empty() && empty.permissions.is_empty() && empty.messages.is_empty());
+    assert_eq!(empty.longest_message, ORDINARY_MESSAGE);
     assert_eq!(empty.network, Network::None);
     assert_eq!(empty.profile, None);
     assert!(!empty.page.wasm && !empty.page.inline_styles && !empty.page.local_data);
@@ -193,6 +199,10 @@ fn ce_qu_une_declaration_doit() {
     assert_eq!(faulty(|i| i.folder = Some("/etc")), ["dossier servi mal formé"]);
     assert_eq!(faulty(|i| i.generated = &["../config.json"]), ["fichier écrit par le moteur mal nommé"]);
     assert_eq!(faulty(|i| i.messages = &["send message"]), ["genre de message mal formé"]);
+    let beyond = ["plafond des messages hors des bornes de la coque"];
+    assert_eq!(faulty(|i| i.longest_message = MAX_MESSAGE), Vec::<String>::new());
+    assert_eq!(faulty(|i| i.longest_message = MAX_MESSAGE + 1), beyond);
+    assert_eq!(faulty(|i| i.longest_message = ORDINARY_MESSAGE - 1), beyond);
     assert_eq!(faulty(|i| i.network = Network::ReadBeforeOpening { max: 0 }), ["réseau demandé sans serveur"]);
     assert_eq!(
         faulty(|i| i.empty.actions = &[Action { id: "", label: "Sans identifiant" }]),
@@ -480,6 +490,156 @@ fn un_seul_exemplaire_par_integration() {
     assert_eq!(ids(&shell), [CHAT, "studio", "notes"]);
 }
 
+/// Une seule taille du texte, celle du chat : chaque page chargée la prend, celle
+/// qui s'ouvre après aussi. Sans page, rien n'est à régler.
+#[test]
+fn les_pages_prennent_la_taille_du_texte_du_chat() {
+    let shell = Shell::new();
+    assert_eq!(shell.0.lock().unwrap().zoom, 1.0);
+    // Aucun onglet, puis un onglet épinglé et vide : la valeur attend.
+    assert_eq!(shell.zoomed(1.25), Vec::<&str>::new());
+    assert!(shell.add_empty(&NOTES, notes(), true));
+    assert_eq!(shell.zoomed(1.5), Vec::<&str>::new());
+    assert_eq!(shell.0.lock().unwrap().zoom, 1.5);
+    // Deux pages, dont une derrière : les deux suivent.
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.bring(CHAT);
+    assert_eq!(shell.zoomed(2.0), ["notes", "studio"]);
+    // Une valeur absurde ne touche à rien.
+    for absurd in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(shell.zoomed(absurd), Vec::<&str>::new());
+    }
+    assert_eq!(shell.0.lock().unwrap().zoom, 2.0);
+}
+
+/// La page apprend la taille du texte par un événement qui ne porte qu'un nombre : une fois
+/// chargée, sur Mac comme sous Windows, puis à chaque changement, et après le réglage de sa vue.
+#[test]
+fn la_page_apprend_la_taille_du_texte() {
+    for (zoom, number) in [(1.0, "1"), (1.1, "1.1"), (2.0, "2")] {
+        assert_eq!(
+            zoom_told(zoom),
+            format!("window.dispatchEvent(new CustomEvent('alpaga-taille-du-texte', {{ detail: {number} }}))")
+        );
+    }
+    let shell = include_str!("../coque.rs");
+    let body = |name: &str| {
+        let from = shell.find(name).unwrap();
+        &shell[from..from + shell[from..].find("\n}\n").unwrap()]
+    };
+    assert!(body("pub fn page_ready(").contains("zoom_page(key, chat_zoom())"));
+    assert!(body("pub fn zoomed(").contains("zoom_page(key, zoom)"));
+    let page = body("fn zoom_page(");
+    assert!(page.find("vue::zoom(").unwrap() < page.find("run(key, ").unwrap());
+    // Une fois, dans ce que les deux vues partagent.
+    assert_eq!(include_str!("vue.rs").matches("page_ready(app, key)").count(), 1);
+    assert_eq!(include_str!("vue/webview2.rs").matches("page_ready").count(), 0);
+}
+
+/// Une page apprend qu'elle est devant quand elle finit de se charger, puis à chaque changement :
+/// une valeur chacun, et rien quand rien ne change.
+#[test]
+fn la_page_apprend_si_son_onglet_est_devant() {
+    assert_eq!(front_told(true), "window.dispatchEvent(new CustomEvent('alpaga-devant', { detail: true }))");
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.bring("notes");
+    // Elle se charge encore : rien à lui dire, elle se croit hors champ.
+    assert_eq!(shell.front_changes(), []);
+    assert_eq!(shell.front_anew("notes"), Some(true));
+    assert_eq!(shell.front_changes(), []);
+    // Un autre onglet passe devant ; il se charge encore, lui.
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.bring("studio");
+    assert_eq!(shell.front_changes(), [("notes", false)]);
+    assert_eq!(shell.front_changes(), []);
+    assert_eq!(shell.front_anew("studio"), Some(true));
+    // De l'un à l'autre, chacun entend le sien ; le chat devant, aucun ne l'est.
+    shell.bring("notes");
+    assert_eq!(shell.front_changes(), [("notes", true), ("studio", false)]);
+    shell.bring(CHAT);
+    assert_eq!(shell.front_changes(), [("notes", false)]);
+    // Parti et revenu entre deux passages : rien n'a changé pour elle.
+    shell.bring("studio");
+    shell.bring(CHAT);
+    assert_eq!(shell.front_changes(), []);
+    // Rechargée, elle ne sait plus rien : on le lui redit, même inchangé.
+    assert_eq!(shell.front_anew("notes"), Some(false));
+    shell.bring("notes");
+    assert_eq!(shell.front_changes(), [("notes", true)]);
+    assert_eq!(shell.front_anew("notes"), Some(true));
+    // Sa fermeture est demandée : elle n'est plus devant, même si son onglet l'est encore.
+    shell.0.lock().unwrap().tabs[0].closing = Some(true);
+    assert_eq!(shell.front_changes(), [("notes", false)]);
+    assert_eq!(shell.front_anew("absent"), None);
+}
+
+/// Rouverte dans le même onglet, une page neuve ne doit rien à la précédente. Et chacun des trois
+/// moments le dit : la page chargée, l'onglet qui change de place, la fermeture demandée.
+#[test]
+fn une_page_rouverte_apprend_de_nouveau_si_elle_est_devant() {
+    let shell = Shell::new();
+    shell.add_empty(&NOTES, notes(), true);
+    shell.bring("notes");
+    // Un onglet vide n'a pas de page.
+    assert_eq!((shell.front_anew("notes"), shell.front_changes()), (None, vec![]));
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert_eq!(shell.front_anew("notes"), Some(true));
+    shell.finish("notes");
+    assert_eq!(shell.front_changes(), []);
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.bring(CHAT);
+    // Pas encore chargée : `front_anew` le lui dira.
+    assert_eq!(shell.front_changes(), []);
+    assert_eq!(shell.front_anew("notes"), Some(false));
+
+    let source = include_str!("../coque.rs");
+    let body = |name: &str| {
+        let from = source.find(name).unwrap();
+        &source[from..from + source[from..].find("\n}\n").unwrap()]
+    };
+    assert!(body("pub fn page_ready(").contains("SHELL.front_anew(key)"));
+    assert!(body("fn apply(").contains("tell_front();"));
+    assert!(body("pub fn request_close(").contains("run_on_main_thread(tell_front)"));
+}
+
+/// Rien n'est dit à une page qui n'a pas fini de charger : elle n'écoute peut-être pas encore.
+/// Aucun script n'y va par un autre chemin, sinon il passerait devant ceux qui attendent.
+#[test]
+fn une_page_n_entend_la_coque_qu_une_fois_chargee() {
+    assert_eq!(
+        once_loaded("window.dire(1)"),
+        "(() => { const run = () => { window.dire(1) }; \
+         if (document.readyState === 'complete') run(); \
+         else window.addEventListener('load', run, { once: true }); })()"
+    );
+    let shell = include_str!("../coque.rs");
+    assert_eq!(shell.matches("vue::eval(").count(), 1);
+    assert!(shell.contains("    vue::eval(key, &once_loaded(script));\n"));
+    for (name, source) in [
+        ("commandes.rs", include_str!("commandes.rs")),
+        ("source.rs", include_str!("source.rs")),
+        ("vue.rs", include_str!("vue.rs")),
+        ("webview2.rs", include_str!("vue/webview2.rs")),
+    ] {
+        assert!(!source.contains("vue::eval("), "{name}");
+    }
+}
+
+/// Sous Windows, le chat n'est écouté que par la vue d'un onglet qui s'ouvre : ni au
+/// lancement, ni dans un réglage.
+#[test]
+fn sans_onglet_le_zoom_du_chat_n_est_pas_ecoute() {
+    let windows = include_str!("vue/webview2.rs");
+    let build = &windows[windows.find("pub fn build(").unwrap()..windows.find("unsafe fn close_doors(").unwrap()];
+    assert_eq!(windows.matches("follow_chat_zoom(").count(), 2, "sa définition et un appel");
+    assert_eq!(build.matches("follow_chat_zoom(").count(), 1);
+    for (name, source) in [("coque.rs", include_str!("../coque.rs")), ("lib.rs", include_str!("../lib.rs"))] {
+        assert!(!source.contains("ZoomFactor") && !source.contains("follow_chat_zoom"), "{name}");
+    }
+}
+
 /// Une page rouverte n'est plus celle qu'on fermait. Le délai de fermeture de la
 /// première, ou un rappel de sa vue arrivé en retard, ne ferme pas la seconde,
 /// onglet épinglé ou non.
@@ -745,6 +905,69 @@ fn le_plein_ecran_ne_tient_que_devant() {
     }
 }
 
+/// Joue `round` 100 000 fois, ou pendant deux secondes sur une machine lente, et `beside` sans arrêt
+/// dans un autre fil.
+fn while_repeating(beside: impl Fn() + Sync, round: impl Fn(u32)) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let over = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                beside();
+            }
+        });
+        let start = std::time::Instant::now();
+        let rounds =
+            || (0..100_000).take_while(|_| start.elapsed() < std::time::Duration::from_secs(2)).for_each(&round);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(rounds));
+        over.store(true, Ordering::Relaxed);
+        result
+    });
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// L'onglet change pendant que sa page demande tout l'écran. Quel que soit celui qui passe le
+/// premier, elle ne le garde pas derrière : il lui est refusé, ou la sortie qui suit le changement
+/// le lui reprend.
+#[test]
+fn le_plein_ecran_ne_se_donne_pas_derriere_un_onglet_qui_change() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    let ask = || {
+        let _ = shell.enter_full("tableau");
+    };
+    while_repeating(ask, |round| {
+        shell.bring("tableau");
+        shell.bring(CHAT);
+        shell.leave_full(true);
+        for _ in 0..5 {
+            assert_eq!(shell.full(), None, "tour {round}");
+        }
+    });
+}
+
+/// Une sortie partie quand l'onglet était derrière ne lui reprend pas l'écran reçu une fois
+/// revenu devant.
+#[test]
+fn une_sortie_ne_se_fie_pas_a_l_onglet_d_avant() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    let leave = || {
+        let _ = shell.leave_full(true);
+    };
+    while_repeating(leave, |round| {
+        shell.bring(CHAT);
+        shell.leave_full(false);
+        shell.bring("tableau");
+        assert!(shell.enter_full("tableau"), "tour {round}");
+        for _ in 0..5 {
+            assert_eq!(shell.full(), Some("tableau"), "tour {round}");
+        }
+    });
+}
+
 /// Le menu de l'app : aller à l'onglet n, le chat en premier ; suivant et
 /// précédent tournent. Sans onglet, rien.
 #[test]
@@ -796,22 +1019,32 @@ fn sans_moyen_de_refuser_le_micro_pas_d_onglet_qui_le_demande() {
     assert!(suits(&NOTES, false).is_ok() && suits(&TABLEAU, false).is_ok());
 }
 
-/// L'app n'a aucune intégration : ses commandes refusent, aucune case ne se
-/// montre, rien ne se règle ni ne s'épingle, et le chat n'est jamais couvert.
-/// Même un fichier de réglages qui en nomme n'y change rien.
+/// Les intégrations de l'app sont toutes réservées : tant que le fichier du poste n'en allume
+/// aucune, les commandes refusent, aucun onglet ne revient, même épinglé, et le chat n'est
+/// jamais couvert. Une case ne se montre que nommée.
 #[test]
-fn registre_vide_la_coque_n_ouvre_rien() {
+fn sur_un_poste_qui_ne_nomme_rien_la_coque_n_ouvre_rien() {
     let registry = registre::all();
-    assert!(registry.is_empty());
-    let named = Settings::read(br#"{"notes":true,"studio":true}"#);
-    for settings in [Settings::default(), named] {
-        assert!(settings.require_any(&registry).is_err());
-        assert!(settings.boxes(registry.iter().map(|(integration, _)| *integration)).is_empty());
+    assert!(registry.iter().all(|(integration, _)| integration.reserved && integration.faults().is_empty()));
+    let mut pins = Pins::default();
+    for (integration, _) in &registry {
+        pins.set(integration.key, true);
+    }
+    pins.set("notes", true);
+    let off =
+        serde_json::to_vec(&registry.iter().map(|(one, _)| (one.key, false)).collect::<BTreeMap<_, _>>()).unwrap();
+    let cases: [(&[u8], usize); 4] =
+        [(b"", 0), (b"pas du json", 0), (br#"{"notes":true,"studio":true}"#, 0), (&off, registry.len())];
+    for (file, boxes) in cases {
+        let settings = Settings::read(file);
+        let name = String::from_utf8_lossy(file);
+        assert!(settings.require_any(&registry).is_err(), "{name}");
+        let shown = settings.boxes(registry.iter().map(|(integration, _)| *integration));
+        assert_eq!(shown.len(), boxes, "{name}");
+        assert!(shown.iter().all(|one| !one.actif && one.onglet.is_none()), "{name}");
         let shell = Shell::new();
-        let mut pins = Pins::default();
-        pins.set("notes", true);
         shell.restore(&pins, &settings, registre::all());
-        assert!(shell.state().onglets.is_empty() && shell.loaded().is_empty() && !shell.covered());
+        assert!(shell.state().onglets.is_empty() && shell.loaded().is_empty() && !shell.covered(), "{name}");
     }
     assert!(!super::chat_covered() && SHELL.loaded().is_empty());
 }
@@ -831,4 +1064,63 @@ fn chaque_commande_de_la_coque_passe_par_le_reglage() {
         assert!(checks.iter().any(|check| body.contains(check)), "{body}");
         assert!(named.iter().any(|name| body.contains(&format!("fn {name}("))), "{body}");
     }
+}
+
+/// Le trousseau peut faire attendre la personne : la coque ne l'ouvre que sur un fil fait
+/// pour attendre. Et une page des réglages qui ne demande pas les secrets ne l'ouvre pas.
+#[test]
+fn le_trousseau_ne_retient_aucun_fil_du_chat() {
+    let source = include_str!("../coque.rs");
+    for call in ["source::secret(", "source::keep("] {
+        let (before, _) = source.split_once(call).unwrap();
+        assert_eq!(source.matches(call).count(), 1, "{call}");
+        let body = before.rsplit("#[tauri::command]").next().unwrap();
+        assert!(body.contains("spawn_blocking(move ||"), "{call}");
+    }
+    let body = source.split("pub async fn coque_reglages(").nth(1).unwrap();
+    assert!(body.find("Some(true)").unwrap() < body.find("source::secret(").unwrap());
+    // C'est cet appel, au lancement, qui fait suivre la session du chat.
+    assert!(body.find("source::watch(&app);").unwrap() < body.find("return").unwrap());
+    // Éteinte, une intégration ne reçoit pas de secret : elle ne peut qu'effacer le sien.
+    let body = source.split("pub async fn coque_regler(").nth(1).unwrap();
+    let refused =
+        body.find("if !secret.trim().is_empty() {\n            reglage::current(&app).require(&cle)?;").unwrap();
+    assert!(refused < body.find("source::keep(").unwrap());
+    let own = include_str!("source.rs");
+    let body = own.split("fn clean_all(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(own.contains("move |turn| clean_all(&handle, turn)"));
+    assert!(body.contains("let clear = clearing(readers.collect(), turn);"));
+    let after = body.split("spawn_blocking(move || {\n        clear();").nth(1).unwrap();
+    // Une page ouverte avant la session se relit, une fois ce qui est à un autre effacé.
+    assert!(after.contains("if turn == Turn::Opened {") && after.contains("refresh(&app, integration.key);"));
+    assert_eq!(own.matches(".clean(").count(), 1);
+}
+
+/// Une source ne se lit que sur le mot de sa page, ou après une clé changée ; tout ce
+/// qui ferme la page abandonne la lecture. Lu dans le source : ces chemins demandent l'app.
+#[test]
+fn fermer_une_page_abandonne_sa_lecture() {
+    let source = include_str!("../coque.rs");
+    for name in ["pub fn request_close(", "fn finished(", "pub fn on_exit("] {
+        let body = source.split(name).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+        assert!(body.contains("source::abandon(key);"), "{name}");
+    }
+    assert_eq!(source.matches("source::refresh(").count(), 1);
+    assert!(source.contains("if message.genre == REFRESH_GENRE {\n                source::refresh(app, key);"));
+    let own = include_str!("source.rs");
+    assert_eq!(own.matches("    refresh(app, key);").count(), 1);
+}
+
+/// Toute action qui peut ouvrir une page passe par `act`, qui la referme si la session du
+/// chat s'est fermée entre-temps. Lu dans le source : ce chemin demande l'app.
+#[test]
+fn aucune_page_n_arrive_apres_la_session() {
+    let source = include_str!("../coque.rs");
+    assert_eq!(source.matches("behaviour.act(").count(), 1);
+    let body = source.split("async fn act(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    let order = ["listen(app);", "ENDED.load(", "behaviour.act(", "!= before {", "Close::Page"];
+    let places: Vec<_> = order.iter().map(|step| body.find(step).unwrap()).collect();
+    assert!(places.is_sorted(), "{places:?}");
+    let hears = source.split("app.listen_any(SESSION").nth(1).unwrap();
+    assert!(hears.find("ENDED.fetch_add(").unwrap() < hears.find("SHELL.loaded()").unwrap());
 }

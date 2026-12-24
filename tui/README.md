@@ -83,8 +83,8 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
 | ↑ ↓ | choisir un message |
-| PgPréc | messages plus anciens |
-| PgSuiv | la suite, quand le canal est ouvert sur un ancien message |
+| PgPréc | la page précédente ; les messages plus anciens se chargent s'il le faut |
+| PgSuiv | la page suivante, jusqu'aux derniers messages |
 | Ctrl+D | revenir de là aux derniers messages |
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
 | Ctrl+P | créer un sondage, dans un canal |
@@ -99,6 +99,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 |---|---|
 | Entrée | ouvrir son fil |
 | `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
+| `a` | répondre en citant le message ; Échap retire la citation |
 | `e` | modifier son propre message |
 | Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
 | `v` | voter à un sondage |

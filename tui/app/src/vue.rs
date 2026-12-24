@@ -90,6 +90,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                     "Entrée ou Tab : insérer   ↑ ↓ : choisir   Échap : fermer la liste"
                 }
                 _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
+                _ if appli.cite().is_some() => "Entrée : envoyer la réponse   Échap : ne plus citer ce message",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
                     "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
@@ -729,43 +730,17 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     }
 
     let largeur = usize::from(haut.width.saturating_sub(1));
-    let maintenant = chrono::Local::now();
-    let mut lignes: Vec<Line<'static>> = vec![if vue.timeline.at_start {
-        Line::from("Début de la conversation".dim())
-    } else {
-        Line::from("PgPréc : messages plus anciens".dim())
-    }];
-    let marque = vue.timeline.read_marker.as_deref();
-    let mut debut_du_choisi = None;
-    for message in &vue.timeline.items {
-        if vue.thread_root.is_none()
-            && marque.is_some()
-            && (marque == Some(message.id.as_str()) || marque == message.event_id.as_deref())
-        {
-            lignes.push(Line::from("── Nouveaux messages ──".red()));
-        }
-        let mut les_siennes = messages::lignes(message, largeur, maintenant, vue.thread_root.is_some());
-        if vue.choisi.as_deref() == Some(message.id.as_str()) {
-            debut_du_choisi = Some(lignes.len());
-            if let Some(premiere) = les_siennes.first_mut() {
-                *premiere = premiere.clone().reversed();
-            }
-        }
-        lignes.extend(les_siennes);
-    }
-    // Le bas de la conversation, sauf si le message choisi est plus haut.
-    let hauteur = usize::from(haut.height);
-    let en_bas = lignes.len().saturating_sub(hauteur);
-    let depart = debut_du_choisi.map_or(en_bas, |debut| debut.min(en_bas));
-    let visibles: Vec<Line<'static>> = lignes.into_iter().skip(depart).take(hauteur).collect();
+    let visibles = crate::page::lignes_visibles(vue, largeur, usize::from(haut.height));
     frame.render_widget(Paragraph::new(Text::from(visibles)), haut);
 
     let consigne = if actif && appli.edition.is_some() {
-        "Modifier le message"
+        "Modifier le message".to_owned()
+    } else if let Some(cite) = appli.cite().filter(|_| actif) {
+        format!("Répondre à {} : {}", cite.nom, cite.extrait)
     } else if vue.thread_root.is_some() {
-        "Répondre dans le fil"
+        "Répondre dans le fil".to_owned()
     } else {
-        "Message"
+        "Message".to_owned()
     };
     let mut saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
     if let Some(qui) = appli.qui_ecrit(&vue.room_id).filter(|_| vue.thread_root.is_none()) {
@@ -811,6 +786,9 @@ fn aide_du_message(appli: &Appli) -> String {
     let mut touches = Vec::new();
     if appli.zone == Zone::Canal {
         touches.push("Entrée : son fil");
+    }
+    if message.gardable() {
+        touches.push("a : répondre");
     }
     if message.votable() {
         touches.push("v : voter");

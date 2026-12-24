@@ -21,6 +21,7 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, FocusChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler, PermissionRequestedEventHandler,
     ProcessFailedEventHandler, ScreenCaptureStartingEventHandler, WindowCloseRequestedEventHandler,
+    ZoomFactorChangedEventHandler,
 };
 use windows::{
     Win32::UI::{
@@ -29,22 +30,33 @@ use windows::{
     },
     core::{BOOL, Interface},
 };
-use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
     Gone, Spec,
     commun::{guard, later, permission, rect},
 };
 use crate::coque::{
-    frame, menu, page_ready,
+    chat_zoom, frame, menu,
     regles::{Asked, Rules},
-    touches,
+    touches::{self, Zoom},
+    zoomed,
 };
 
-/// Les options que `wry` passe à WebView2, plus une : sans elle, la page
-/// proposerait d'ouvrir et d'enregistrer des fichiers du poste.
+/// Les options que `wry` passe à WebView2, plus ce qu'aucune page d'onglet n'a : ouvrir et
+/// enregistrer des fichiers du poste ; la dictée du navigateur, sous ses deux noms
+/// (`webkitSpeechRecognition`, puis `SpeechRecognition`), qui peut envoyer le son à un
+/// serveur sans passer par la politique de la page. Elles ne valent que pour cet onglet : le
+/// chat a son propre dossier, donc ses propres options. Leur effet se voit dans Chromium
+/// (`e2e/coque/dictee.spec.ts`) ; dans WebView2, il a été mesuré dans l'app le 24 décembre 2026.
+/// Une version à venir pourrait les ignorer : [`NO_DICTATION`] retire aussi la dictée.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-     --disable-blink-features=FileSystemAccessLocal";
+     --disable-blink-features=FileSystemAccessLocal,ScriptedSpeechRecognition,UnprefixedSpeechRecognition";
+
+/// Posé avant la page, dans tous ses cadres.
+const NO_DICTATION: &str = include_str!("../dictee.js");
+/// De même, pour une page sans réseau.
+const NO_WEBRTC: &str = include_str!("../webrtc.js");
 
 thread_local! {
     /// Les vues des onglets, par la clé de leur intégration : elles n'existent
@@ -52,6 +64,10 @@ thread_local! {
     static VIEWS: RefCell<HashMap<&'static str, WebView>> = RefCell::new(HashMap::new());
     /// L'onglet qui avait le focus quand la fenêtre l'a perdu.
     static HAD_FOCUS: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// La taille du texte du chat est écoutée ([`follow_chat_zoom`]).
+    static CHAT_FOLLOWED: Cell<bool> = const { Cell::new(false) };
+    /// Un onglet a réglé la taille du texte du chat, voir [`set_chat_zoom`].
+    static CHAT_ZOOM_SET: Cell<bool> = const { Cell::new(false) };
 }
 
 fn with<T>(key: &str, then: impl FnOnce(&WebView) -> T) -> Option<T> {
@@ -69,6 +85,121 @@ pub fn asks_before_capture() -> bool {
     true
 }
 
+/// Un appel au contrôleur du chat, qui n'est pas à la coque : rien n'en est retenu.
+/// Sur le fil principal, où Tauri passe la fonction tout de suite.
+fn with_chat<T: Send + 'static>(
+    app: &AppHandle,
+    then: impl FnOnce(&ICoreWebView2Controller) -> windows::core::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    let window = app.get_webview_window("main").context("fenêtre du chat introuvable")?;
+    let (done, result) = std::sync::mpsc::channel();
+    window.with_webview(move |webview| {
+        let _ = done.send(then(&webview.controller()));
+    })?;
+    Ok(result.try_recv().context("vue du chat occupée")??)
+}
+
+/// Suit la taille du texte du chat, que WebView2 règle lui-même (Ctrl++, Ctrl+molette).
+/// Écoutée une fois, à la première page d'onglet : tant qu'aucune ne s'ouvre, rien ne l'est.
+fn follow_chat_zoom(app: &AppHandle) {
+    if !CHAT_FOLLOWED.replace(true) {
+        let handle = app.clone();
+        // SAFETY : sur le fil principal, à un contrôleur vivant.
+        if let Err(error) = with_chat(app, move |chat| unsafe { listen_chat_zoom(&handle, chat) }) {
+            tracing::warn!("coque : les onglets ne suivront pas la taille du texte du chat : {error:#}");
+        }
+    }
+    read_chat_zoom(app);
+}
+
+unsafe fn listen_chat_zoom(app: &AppHandle, chat: &ICoreWebView2Controller) -> windows::core::Result<()> {
+    let mut token = 0i64;
+    unsafe {
+        let handle = app.clone();
+        chat.add_ZoomFactorChanged(
+            &ZoomFactorChangedEventHandler::create(Box::new(move |_, _| {
+                later(&handle, read_chat_zoom);
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        // Tant qu'aucun onglet n'a réglé le chat, Ctrl+0 reste à lui : voir [`set_chat_zoom`].
+        let handle = app.clone();
+        chat.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args.filter(|_| CHAT_ZOOM_SET.get()) else { return Ok(()) };
+                let Some(key) = pressed(&args)? else { return Ok(()) };
+                if touches::zoom(key.code, key.ctrl, key.shift, key.other) == Some(Zoom::Reset) {
+                    args.SetHandled(true)?;
+                    later(&handle, |app| set_chat_zoom(app, Zoom::Reset));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )
+    }
+}
+
+/// La taille du texte du chat a pu changer : les onglets la prennent.
+fn read_chat_zoom(app: &AppHandle) {
+    let read = with_chat(app, |chat| {
+        let mut current = 0.0;
+        // SAFETY : une lecture, sur le fil principal.
+        unsafe { chat.ZoomFactor(&mut current) }.map(|()| current)
+    });
+    match read {
+        Ok(current) => {
+            // Le raccourci suivant du chat (`zoom.rs`) part de cette taille.
+            crate::zoom::note(current);
+            zoomed(current)
+        }
+        Err(error) => tracing::warn!("coque : taille du texte du chat inconnue : {error:#}"),
+    }
+}
+
+/// Règle la taille du texte du chat depuis un onglet. WebView2 fait alors de cette taille
+/// celle où Ctrl+0 ramène le chat : jusqu'au prochain retour à 100 %, Ctrl+0 passe par ici.
+/// Il n'annonce que ses propres changements, donc on relit après le nôtre.
+fn set_chat_zoom(app: &AppHandle, zoom: Zoom) {
+    let set = with_chat(app, move |chat| {
+        let mut current = 1.0;
+        // SAFETY : une lecture puis un réglage, sur le fil principal.
+        unsafe { chat.ZoomFactor(&mut current).and_then(|()| chat.SetZoomFactor(zoom.after(current))) }
+    });
+    match set {
+        Ok(()) => {
+            CHAT_ZOOM_SET.set(zoom != Zoom::Reset);
+            read_chat_zoom(app);
+        }
+        Err(error) => tracing::warn!("coque : taille du texte du chat non réglée : {error:#}"),
+    }
+}
+
+/// Une touche qu'on vient d'enfoncer, ou qu'on tient.
+struct Pressed {
+    code: u32,
+    ctrl: bool,
+    shift: bool,
+    /// Alt ou la touche Windows, donc AltGr aussi.
+    other: bool,
+}
+
+/// La touche de cet événement ; rien si on la relâche, ou si elle va avec Alt.
+unsafe fn pressed(args: &ICoreWebView2AcceleratorKeyPressedEventArgs) -> windows::core::Result<Option<Pressed>> {
+    unsafe {
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+        args.KeyEventKind(&mut kind)?;
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+            return Ok(None);
+        }
+        let mut code = 0;
+        args.VirtualKey(&mut code)?;
+        let down = |key: VIRTUAL_KEY| GetKeyState(i32::from(key.0)) < 0;
+        let other = down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN);
+        Ok(Some(Pressed { code, ctrl: down(VK_CONTROL), shift: down(VK_SHIFT), other }))
+    }
+}
+
 pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
     let integration = spec.rules.integration;
     let key = integration.key;
@@ -82,9 +213,14 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
     let mut spec = spec;
     let gone = std::mem::replace(&mut spec.gone, Box::new(|_, _| {}));
     let mut context = WebContext::new(Some(folder(app, key)?));
-    let handle = app.clone();
     // Sans adresse : la page ne se charge qu'une fois toutes les portes fermées.
-    let view = guard(WebViewBuilder::new_with_web_context(&mut context), app, place, spec)
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_initialization_script_for_main_only(NO_DICTATION, false);
+    let builder = match rules.has_network() {
+        true => builder,
+        false => builder.with_initialization_script_for_main_only(NO_WEBRTC, false),
+    };
+    let view = guard(builder, app, place, spec)
         .with_https_scheme(true)
         .with_incognito(integration.profile.is_none())
         .with_additional_browser_args(BROWSER_ARGS)
@@ -93,11 +229,6 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
         .with_browser_extensions_enabled(false)
         .with_general_autofill_enabled(false)
         .with_focused(false)
-        .with_on_page_load_handler(move |event, _| {
-            if matches!(event, PageLoadEvent::Finished) {
-                later(&handle, move |app| page_ready(app, key));
-            }
-        })
         .build_as_child(&window)
         .context("vue de l'onglet impossible à poser")?;
     // SAFETY : sur le fil principal, celui qui vient de créer la vue.
@@ -109,6 +240,10 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
              (ce poste a la version {version}). Il se met à jour avec Microsoft Edge\u{a0}: voyez avec votre support \
              informatique."
         );
+    }
+    follow_chat_zoom(app);
+    if view.zoom(chat_zoom()).is_err() {
+        tracing::warn!("coque : taille du texte non réglée dans l'onglet «\u{a0}{key}\u{a0}»");
     }
     view.load_url(&url).context("page de l'onglet non chargée")?;
     VIEWS.with(|views| views.borrow_mut().insert(key, view));
@@ -194,6 +329,10 @@ unsafe fn close_doors(app: &AppHandle, view: &WebView, rules: std::sync::Arc<Rul
                 })),
                 &mut token,
             )?;
+        } else {
+            tracing::warn!(
+                "coque : ce WebView2 ne dit pas les captures d'écran à l'app ; seule la politique de la page les ferme"
+            );
         }
 
         // `window.close()` : `wry` détruit la fenêtre de la vue sans rien dire. L'onglet
@@ -235,16 +374,14 @@ unsafe fn close_doors(app: &AppHandle, view: &WebView, rules: std::sync::Arc<Rul
         controller.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
-                let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
-                args.KeyEventKind(&mut kind)?;
-                if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                let Some(key) = pressed(&args)? else { return Ok(()) };
+                // La taille du texte : celle du chat. Tenue, la touche continue, comme chez lui.
+                if let Some(zoom) = touches::zoom(key.code, key.ctrl, key.shift, key.other) {
+                    args.SetHandled(true)?;
+                    later(&handle, move |app| set_chat_zoom(app, zoom));
                     return Ok(());
                 }
-                let mut code = 0;
-                args.VirtualKey(&mut code)?;
-                let down = |key: VIRTUAL_KEY| GetKeyState(i32::from(key.0)) < 0;
-                let other = down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN);
-                let Some(id) = touches::gesture(code, down(VK_CONTROL), down(VK_SHIFT), other) else { return Ok(()) };
+                let Some(id) = touches::gesture(key.code, key.ctrl, key.shift, key.other) else { return Ok(()) };
                 args.SetHandled(true)?;
                 let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
                 args.PhysicalKeyStatus(&mut status)?;
@@ -279,6 +416,10 @@ pub fn eval(key: &str, script: &str) {
 
 pub fn place(key: &str, x: f64, y: f64, width: f64, height: f64) -> bool {
     with(key, |view| view.set_bounds(rect((x, y, width, height))).is_ok()).unwrap_or(false)
+}
+
+pub fn zoom(key: &str, zoom: f64) -> bool {
+    with(key, |view| view.zoom(zoom).is_ok()).unwrap_or(false)
 }
 
 pub fn focus(key: &str) -> bool {

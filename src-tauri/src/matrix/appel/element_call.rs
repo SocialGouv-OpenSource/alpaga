@@ -39,7 +39,7 @@ impl MatrixService {
             intent: Some(if direct { Intent::JoinExistingDm } else { Intent::JoinExisting }),
             confine_to_room: Some(true),
             app_prompt: Some(false),
-            // Le bouton masqué ; le refus, lui, est dans `appel/captures.js`.
+            // Le bouton masqué ; le refus, lui, est dans la coque.
             hide_screensharing: Some(true),
             ..Default::default()
         };

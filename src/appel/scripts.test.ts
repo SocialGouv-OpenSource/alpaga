@@ -1,36 +1,8 @@
-// Les deux scripts posés dans l'onglet d'appel avant ceux de sa page (#1161), devant une
-// fausse fenêtre : `src-tauri/src/appel/captures.js` et `pont.js`. Aucun appel, aucun micro.
+// Le script posé dans l'onglet d'appel avant ceux de sa page (#1161), devant une fausse
+// fenêtre : `src-tauri/src/appel/pont.js`. Aucun appel, aucun micro.
 
 import { describe, expect, it } from "vitest";
-import captures from "../../src-tauri/src/appel/captures.js?raw";
 import pont from "../../src-tauri/src/appel/pont.js?raw";
-
-describe("le partage d'écran", () => {
-  const poser = (MediaDevices: unknown) => new Function("window", captures)({ MediaDevices });
-
-  it("n'est plus demandable, le micro et la caméra si", () => {
-    class MediaDevices {
-      getUserMedia() {}
-      getDisplayMedia() {}
-    }
-    poser(MediaDevices);
-    expect("getDisplayMedia" in new MediaDevices()).toBe(false);
-    expect("getUserMedia" in new MediaDevices()).toBe(true);
-  });
-
-  it("ne revient pas par une fonction héritée", () => {
-    class Parent {
-      getDisplayMedia() {}
-    }
-    class MediaDevices extends Parent {}
-    poser(MediaDevices);
-    expect((new MediaDevices() as { getDisplayMedia?: unknown }).getDisplayMedia).toBeUndefined();
-  });
-
-  it("une page sans capture se charge quand même", () => {
-    expect(() => poser(undefined)).not.toThrow();
-  });
-});
 
 type Ecoute = (evenement: unknown) => void;
 
@@ -67,8 +39,16 @@ describe("le pont vers le moteur", () => {
     }
     expect(partis.map(({ genre, rang, contenu }) => [genre, rang, JSON.parse(contenu)])).toEqual([
       ["widget", 0, demande],
-      ["widget", 1, reponse],
+      ["widget", 1, { ...reponse, data: {} }],
     ]);
+  });
+
+  it("ne recopie pas la demande du moteur dans la réponse : elle peut porter tout l'état du salon", () => {
+    const { partis, ecoutes } = page();
+    const etat = { state: Array.from({ length: 5000 }, (_, i) => ({ state_key: `cle-${i}` })) };
+    const demande = { api: "toWidget", widgetId: "w", action: "update_state", requestId: "1", data: etat };
+    ecoutes.message({ data: { ...demande, response: {} } });
+    expect(JSON.parse(partis[0].contenu)).toEqual({ ...demande, data: {}, response: {} });
   });
 
   it("dit un serveur refusé une seule fois, sans son adresse entière", () => {

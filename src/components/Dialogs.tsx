@@ -74,6 +74,7 @@ import {
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
+  onOtherServer,
   searchPeople,
   stopNotificationSound,
   selectTeam,
@@ -318,13 +319,14 @@ export function QuickSwitcher() {
       .slice(0, 5)
       .map((x) => x.t);
   }, [allTeams, query, permalink, scoped]);
+  const other = useStore(onOtherServer);
 
   // Puis les personnes de l’annuaire, comme dans Element ; une conversation
   // déjà listée ne revient pas en double.
   const persons = useMemo((): Person[] => {
     if (permalink?.kind === "user") {
       const { id } = permalink;
-      return rooms.length ? [] : [{ userId: id, name: nameFromId(id), avatar: null, email: null, external: isExternalUser(id) }];
+      return rooms.length ? [] : [{ userId: id, name: nameFromId(id), avatar: null, email: null, external: !other && isExternalUser(id) }];
     }
     const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
     return (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 8);
@@ -766,6 +768,7 @@ export function CreateChannelDialog() {
   const [choice, setChoice] = useState<"team" | "invite">("team");
   const access = inTeam ? choice : "invite";
   const [external, setExternal] = useState(false);
+  const other = useStore(onOtherServer);
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
   const ready = hasVisibleText(name) && available && allowed && !busy;
@@ -864,16 +867,18 @@ export function CreateChannelDialog() {
               Hors équipe, un canal est toujours sur invitation.
             </p>
           )}
-          <label className="choice" style={{ border: "none", padding: 0 }}>
-            <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
-            <span>
-              <span className="choice-title">Autoriser les invités externes</span>
-              <span className="choice-desc">
-                Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
-                Tchap ne permet pas de refermer ensuite le canal aux externes.
+          {!other && (
+            <label className="choice" style={{ border: "none", padding: 0 }}>
+              <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
+              <span>
+                <span className="choice-title">Autoriser les invités externes</span>
+                <span className="choice-desc">
+                  Prestataires et partenaires, invités nommément. Les messages restent chiffrés. Ce choix est définitif :
+                  Tchap ne permet pas de refermer ensuite le canal aux externes.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
           <div className="note">
             <IconLock size={14} />
             <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
@@ -894,6 +899,13 @@ export function CreateChannelDialog() {
 
 // ---------------------------------------------------------------- inviter
 
+/** Hors Tchap (#1179), pas de recherche par adresse e-mail. */
+const peopleField = (other: boolean) => (other ? "Nom ou identifiant" : "Nom ou adresse e-mail");
+const nobodyFound = (other: boolean) =>
+  other
+    ? "Personne ne correspond. Essayez avec son identifiant (@nom:serveur)."
+    : "Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.";
+
 const personKey = (p: Person) => p.userId ?? `email:${p.email}`;
 
 export function InviteDialog() {
@@ -903,6 +915,7 @@ export function InviteDialog() {
   const channel = useStore((s) => channelById(s, s.modalRoom ?? s.channelId));
   const sub = team ? sentence`Dans l’équipe ${team.name}` : channel ? sentence`Dans ${channelName(channel)}` : "";
   const place = isTeam ? "cette équipe" : "ce canal";
+  const other = useStore(onOtherServer);
   const [info, setInfo] = useState<Members | null>(null);
   const [query, setQuery] = useState("");
   const { results, searching, error } = usePeopleSearch(query);
@@ -951,7 +964,7 @@ export function InviteDialog() {
         <DialogHead title="Inviter des personnes" sub={sub} />
         <div style={{ padding: "0 20px 12px" }}>
           <label htmlFor="invite-q" className="sr-only">
-            Nom ou adresse e-mail
+            {peopleField(other)}
           </label>
           <input
             id="invite-q"
@@ -960,12 +973,13 @@ export function InviteDialog() {
             value={query}
             autoFocus
             autoComplete="off"
-            placeholder="Nom ou adresse e-mail"
+            placeholder={peopleField(other)}
             onChange={(e) => setQuery(e.target.value)}
           />
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
-            Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez une adresse e-mail. Une personne sans
-            compte Tchap reçoit l’invitation par e-mail.
+            {other
+              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur)."
+              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez une adresse e-mail. Une personne sans compte Tchap reçoit l’invitation par e-mail."}
           </p>
         </div>
         {info && !info.canInvite && (
@@ -1012,7 +1026,7 @@ export function InviteDialog() {
             </p>
           )}
           {results && results.length === 0 && !searching && (
-            <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
+            <p className="empty">{nobodyFound(other)}</p>
           )}
           {!searching &&
             results?.map((p) => {
@@ -1060,7 +1074,9 @@ export function InviteDialog() {
           <span className="grow">
             {info?.externalAllowed
               ? `${isTeam ? "Équipe ouverte" : "Canal ouvert"} aux externes.`
-              : "Les règles d’accès de Tchap s’appliquent."}
+              : other
+                ? ""
+                : "Les règles d’accès de Tchap s’appliquent."}
           </span>
           <button type="button" className="btn btn-secondary" onClick={closeModal}>
             Terminé
@@ -2068,6 +2084,7 @@ export function AccountDialog() {
   const mode = useStore((s) => s.mode);
   const [account, setAccount] = useState<Account | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const other = useStore(onOtherServer);
   const [error, setError] = useState<string | null>(null);
   const [photo, setPhoto] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2242,7 +2259,7 @@ export function AccountDialog() {
           {loadError && <p className="row-error" role="alert">{loadError}</p>}
           {!account && !loadError && <p className="field-hint">Chargement…</p>}
 
-          {account && (
+          {account && !other && (
             <section className="account-section">
               <h3>Annuaire</h3>
               <label className={`choice${account.redList ? " on" : ""}${account.redList === null ? " off" : ""}`}>
@@ -2979,6 +2996,7 @@ function AboutUpdates() {
  * premier message.
  */
 export function NewMessageDialog() {
+  const other = useStore(onOtherServer);
   const channels = useStore((s) => s.channels);
   const [query, setQuery] = useState("");
   const { results, searching, error } = usePeopleSearch(query);
@@ -2997,7 +3015,7 @@ export function NewMessageDialog() {
   return (
     <Overlay label="Nouveau message" top={72}>
       <div className="dialog dialog-wide">
-        <DialogHead title="Nouveau message" sub="Conversation privée avec une personne de l’annuaire Tchap" />
+        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne de l’annuaire Tchap"} />
         <form
           style={{ padding: "0 20px 12px" }}
           onSubmit={(e) => {
@@ -3006,7 +3024,7 @@ export function NewMessageDialog() {
           }}
         >
           <label htmlFor="message-q" className="sr-only">
-            Nom ou adresse e-mail
+            {peopleField(other)}
           </label>
           <input
             id="message-q"
@@ -3015,12 +3033,13 @@ export function NewMessageDialog() {
             value={query}
             autoFocus
             autoComplete="off"
-            placeholder="Nom ou adresse e-mail"
+            placeholder={peopleField(other)}
             onChange={(e) => setQuery(e.target.value)}
           />
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
-            Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez son adresse e-mail. La conversation est
-            créée à l’envoi du premier message.
+            {other
+              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur). La conversation est créée à l’envoi du premier message."
+              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
           </p>
         </form>
         <div className="browse-list">
@@ -3036,7 +3055,7 @@ export function NewMessageDialog() {
             </p>
           )}
           {typing && results && results.length === 0 && !searching && (
-            <p className="empty">Personne ne correspond dans l’annuaire Tchap. Essayez avec son adresse e-mail.</p>
+            <p className="empty">{nobodyFound(other)}</p>
           )}
           {!searching &&
             people.map((p) => {

@@ -19,7 +19,10 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, PATIENCE, open_for, user_id};
+use super::{
+    AccessRule,
+    session_tests::{Bench, PATIENCE, open_for, user_id},
+};
 
 /// L'équipe : un espace, et le canal qu'il contient.
 const TEAM: &str = "!equipe:localhost";
@@ -796,7 +799,7 @@ async fn un_salon_sans_regle_d_acces_n_est_pas_redemande_a_la_relance() {
         assert!(Instant::now() < deadline, "absence de règle jamais gardée : {kept:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    assert_eq!(kept.get(ABSENT), Some(&None), "{kept:?}");
+    assert_eq!(kept.get(ABSENT), Some(&AccessRule::Absent), "{kept:?}");
     assert!(!kept.contains_key(REFUSED), "une lecture refusée ne se garde pas : {kept:?}");
     assert!(!kept.contains_key(FIREWALL), "la page d'un pare-feu n'est pas une absence de règle : {kept:?}");
 
@@ -869,10 +872,67 @@ async fn un_salon_sans_reponse_du_serveur_est_relu_plus_tard() {
         .await;
     // Relue, elle est gardée comme les autres.
     let deadline = Instant::now() + PATIENCE;
-    while bench.service.kept_access_rules().await.get(ROOM) != Some(&Some(true)) {
+    while bench.service.kept_access_rules().await.get(ROOM) != Some(&AccessRule::External) {
         assert!(Instant::now() < deadline, "règle relue mais jamais gardée");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// La tâche qui suit les canaux de la synthèse (#1033) ne demande que les
+/// lignes des salons d'une réponse de synchronisation, jamais toute la liste
+/// (#702) : ni pour une réponse vide, ni pour un message dans un salon. On
+/// compte ses demandes, pas les lignes refaites : la tâche des fils en
+/// demande aussi, salon par salon, au gré du cache d'événements.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_synchro_ne_fait_pas_recalculer_toute_la_liste() {
+    use std::sync::atomic::Ordering;
+    const SALONS: usize = 60;
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let me = me.as_str();
+    let mut join = serde_json::Map::new();
+    for i in 0..SALONS {
+        let events = vec![
+            state(
+                "m.room.create",
+                "",
+                OTHER,
+                &format!("$creation-{i}"),
+                1,
+                json!({ "creator": OTHER, "room_version": "10" }),
+            ),
+            state("m.room.member", me, me, &format!("$arrivee-{i}"), 2, json!({ "membership": "join" })),
+            state("m.room.name", "", OTHER, &format!("$nom-{i}"), 3, json!({ "name": format!("salon {i}") })),
+            state("im.vector.room.access_rules", "", OTHER, &format!("$acces-{i}"), 4, json!({ "rule": "restricted" })),
+        ];
+        join.insert(format!("!salon-{i}:localhost"), joined(events, vec![]));
+    }
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": join } })).await;
+    rooms_when(&bench, "liste complète", |rooms| rooms["channels"].as_array().is_some_and(|c| c.len() == SALONS)).await;
+    server_quiet(&server).await;
+
+    let before = bench.service.rooms_refresh.all_requests.load(Ordering::Relaxed);
+    let marked_before = bench.service.rooms_refresh.digest_marks.load(Ordering::Relaxed);
+    sync(&bench, &server, json!({ "next_batch": "vide" })).await;
+    sync(
+        &bench,
+        &server,
+        json!({ "next_batch": "m1", "rooms": { "join": { "!salon-9:localhost": {
+            "timeline": { "events": [{ "type": "m.room.message", "sender": OTHER, "event_id": "$message",
+                "origin_server_ts": 100, "content": { "msgtype": "m.text", "body": "Bonjour" } }], "limited": false },
+            "unread_notifications": { "notification_count": 1, "highlight_count": 0 },
+        } } } }),
+    )
+    .await;
+    rooms_when(&bench, "message lu dans la liste", |rooms| {
+        channel(rooms, "!salon-9:localhost").is_some_and(|c| c["unread"] == json!(true))
+    })
+    .await;
+    let all = bench.service.rooms_refresh.all_requests.load(Ordering::Relaxed) - before;
+    assert_eq!(all, 0, "recalculs de toute la liste pour une réponse vide puis un message dans 1 salon sur {SALONS}");
+    let marked = bench.service.rooms_refresh.digest_marks.load(Ordering::Relaxed) - marked_before;
+    assert_eq!(marked, 1, "salons demandés pour une réponse vide puis un message dans 1 salon sur {SALONS}");
 }
 
 /// Une invitation à une équipe (#1080) : transmise à part des canaux, avec son
