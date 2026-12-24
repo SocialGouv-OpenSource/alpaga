@@ -59,6 +59,9 @@ export const commander = async (page: Page, texte: string) => {
 /** Ce que la coque fait quand elle accorde, ou retire, tout l'écran. */
 export const accorder = (page: Page, oui: boolean) =>
   page.evaluate((detail) => window.dispatchEvent(new CustomEvent("alpaga-plein-ecran", { detail })), oui);
+/** Ce que la coque dit une fois la vue réglée : la taille du texte, 1 pour 100 %. */
+export const direLaTaille = (page: Page, zoom: unknown) =>
+  page.evaluate((detail) => window.dispatchEvent(new CustomEvent("alpaga-taille-du-texte", { detail })), zoom);
 export const recus = (page: Page) => page.evaluate(() => (window as unknown as { recu: string[] }).recu.map((m) => JSON.parse(m).contenu));
 
 /** Un grand mur : 240 produits inventés, noms longs et capitales compris. */
