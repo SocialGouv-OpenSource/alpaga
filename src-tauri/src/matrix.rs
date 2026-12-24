@@ -4813,6 +4813,26 @@ pub(crate) fn starts_with_reply_fallback(body: &str) -> bool {
     body.starts_with("> <") || body.starts_with("> * <")
 }
 
+/// La relation brute d'un événement (`m.relates_to`) en fait une réponse :
+/// elle cite un message (`m.in_reply_to`), et ce n'est pas le repli que tout
+/// message de fil porte sans répondre à personne (`is_falling_back`). Le seul
+/// juge de « réponse » sur un événement brut ; [`is_reply`] est le même sur
+/// une relation lue.
+pub(crate) fn is_raw_reply(relation: &serde_json::Value) -> bool {
+    relation["m.in_reply_to"].is_object() && relation["is_falling_back"] != true
+}
+
+/// La relation lue d'un message en fait une réponse : une réponse, ou une
+/// vraie réponse dans un fil, qui cite un message sans être un repli.
+pub(crate) fn is_reply<C>(relation: Option<&matrix_sdk::ruma::events::room::message::Relation<C>>) -> bool {
+    use matrix_sdk::ruma::events::room::message::Relation;
+    match relation {
+        Some(Relation::Reply { .. }) => true,
+        Some(Relation::Thread(thread)) => thread.in_reply_to.is_some() && !thread.is_falling_back,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

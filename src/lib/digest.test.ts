@@ -117,7 +117,7 @@ describe("titres et textes venus d’ailleurs", () => {
   it("un extrait démesuré est borné avant son aperçu, qui coûte le carré de sa longueur", () => {
     const bounded = clip("[".repeat(60_000), EXCERPT_MAX);
     expect(bounded.length).toBe(EXCERPT_MAX + 1);
-    expect(quotePreview(bounded).length).toBeLessThanOrEqual(EXCERPT_MAX + 1);
+    expect(quotePreview(bounded, false).length).toBeLessThanOrEqual(EXCERPT_MAX + 1);
   });
 
   it("l’erreur du service du modèle est bornée dans la ligne d’état", () => {

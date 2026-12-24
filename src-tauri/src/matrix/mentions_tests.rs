@@ -117,3 +117,40 @@ async fn l_historique_vient_des_notifications_du_serveur_une_fois() {
     let count = asked.iter().filter(|request| request.url.path() == "/_matrix/client/v3/notifications").count();
     assert_eq!(count, 1, "l'historique n'est repris qu'une fois");
 }
+
+/// Une mention dans un fil : un message de fil, qui porte un `m.in_reply_to`
+/// de repli (`is_falling_back`), garde ses lignes citées tapées ; une vraie
+/// réponse dans un fil perd sa citation de repli.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_mention_dans_un_fil_ne_perd_que_la_citation_d_une_reponse() {
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let in_thread = |id: &str, ts: u64, body: &str, falling_back: bool| {
+        let mut event = message(id, ts, body, json!({ "user_ids": [me] }));
+        event["content"]["m.relates_to"] = json!({
+            "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": falling_back,
+            "m.in_reply_to": { "event_id": "$question" },
+        });
+        event
+    };
+    let mut room = room_state();
+    room["timeline"]["events"] = json!([
+        in_thread("$fil", 10, "> <3 merci\n\nTu peux relire ?", true),
+        in_thread("$reponse", 11, "> <@julie:localhost> On relit ?\n\nOui, à 14 h", false),
+    ]);
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: room } } })).await;
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let list = bench.service.clone().mentions_list().await.unwrap();
+        let mut bodies: Vec<(&str, &str)> = list.iter().map(|m| (m.key.as_str(), m.body.as_str())).collect();
+        bodies.sort_unstable();
+        if bodies.len() == 2 {
+            assert_eq!(bodies, [("$fil", "> <3 merci\n\nTu peux relire ?"), ("$reponse", "Oui, à 14 h")]);
+            return;
+        }
+        assert!(Instant::now() < deadline, "journal : {bodies:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

@@ -25,7 +25,7 @@ use serde::Serialize;
 
 #[cfg(not(sans_tauri))]
 use super::Arc;
-use super::{MatrixService, strip_reply_fallback};
+use super::{MatrixService, is_reply, strip_reply_fallback};
 
 /// Modifications demandées au serveur par requête.
 const PAGE: u32 = 50;
@@ -66,8 +66,7 @@ fn version_of(event: &TimelineEvent, original: bool) -> Option<(OwnedUserId, Mes
             let body = match (&message.content.relates_to, original) {
                 (Some(Relation::Replacement(edit)), false) => edit.new_content.msgtype.body().to_owned(),
                 (relation, true) => {
-                    let reply = matches!(relation, Some(Relation::Reply { .. }));
-                    strip_reply_fallback(message.content.body(), reply).to_owned()
+                    strip_reply_fallback(message.content.body(), is_reply(relation.as_ref())).to_owned()
                 }
                 // Une réponse ou un message de fil rendus parmi les modifications.
                 (_, false) => return None,
@@ -237,6 +236,29 @@ mod tests {
         let versions = bench.service.message_versions(ROOM.into(), MESSAGE.into()).await.unwrap();
         // La citation de repli d'une réponse n'est pas le texte du message.
         assert_eq!(bodies(&versions), [None, Some("Demain")]);
+    }
+
+    /// Le message d'origine, vraie réponse dans un fil, se lit sans sa
+    /// citation de repli ; un message de fil, qui porte un `m.in_reply_to` de
+    /// repli, garde ses lignes citées tapées.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn la_version_d_origine_d_une_reponse_de_fil_n_a_pas_sa_citation_de_repli() {
+        for (body, falling_back, expected) in [
+            ("> <@julie:exemple.org> On se voit ?\n\nOui, à 14 h", false, "Oui, à 14 h"),
+            ("> <3 merci\n\nÀ tous", true, "> <3 merci\n\nÀ tous"),
+        ] {
+            let server = mock_server().await;
+            let mut original = message(OTHER, MESSAGE, 100, body);
+            original["content"]["m.relates_to"] = json!({
+                "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": falling_back,
+                "m.in_reply_to": { "event_id": "$question" },
+            });
+            let bench = bench_with(&server, original).await;
+            server.mock_room_relations().ok(relations(Vec::new())).mount().await;
+
+            let versions = bench.service.message_versions(ROOM.into(), MESSAGE.into()).await.unwrap();
+            assert_eq!(bodies(&versions), [Some(expected)], "is_falling_back : {falling_back}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

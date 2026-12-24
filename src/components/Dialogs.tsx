@@ -3,7 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { errorText, fold, formatFullDate, hasVisibleText, isReply, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   channelById,
@@ -518,7 +518,7 @@ export function QuickSwitcher() {
                     {item.h.threadRoot ? " · dans un fil" : ""}
                   </span>
                   <span className="switch-msg-body ellipsis">
-                    <Marked text={snippet(quotePreview(item.h.m.body), text)} query={text} />
+                    <Marked text={snippet(quotePreview(item.h.m.body, isReply(item.h.m)), text)} query={text} />
                   </span>
                 </span>
                 <span className="switch-team">
@@ -3250,7 +3250,7 @@ export function DeleteMessageDialog() {
                 <strong>{target.senderName}</strong>
                 <MessageTime ts={target.ts} />
               </div>
-              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+              <div className="confirm-quote-text">{quotePreview(target.body, false)}</div>
             </div>
           </blockquote>
           {error && (
@@ -3383,7 +3383,7 @@ export function ReportMessageDialog() {
                 <strong>{target.senderName}</strong>
                 <MessageTime ts={target.ts} />
               </div>
-              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+              <div className="confirm-quote-text">{quotePreview(target.body, false)}</div>
             </div>
           </blockquote>
           <div>
@@ -3934,7 +3934,7 @@ function ForwardDialog() {
                 <strong>{target.senderName}</strong>
                 <MessageTime ts={target.ts} />
               </div>
-              <div className="confirm-quote-text">{quotePreview(target.body)}</div>
+              <div className="confirm-quote-text">{quotePreview(target.body, false)}</div>
             </div>
           </blockquote>
           {target.encryptedFile && (

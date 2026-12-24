@@ -34,7 +34,7 @@ use matrix_sdk::{
 use serde_json::Value;
 
 use super::{
-    super::{strip_reply_fallback, threads::root_content},
+    super::{is_raw_reply, strip_reply_fallback, threads::root_content},
     DigestScope,
     model::{Batch, Cursor, Cursors, Kind, Message},
     recipe,
@@ -389,9 +389,9 @@ enum Sorted {
 
 /// Range un événement d'après son genre (`threads::root_content`) et sa
 /// relation (`m.relates_to`). La citation de repli d'une réponse
-/// (`m.in_reply_to`), qui porte l'identifiant de l'auteur cité, est ôtée du
-/// texte ; celle d'une modification aussi. Un autre message garde ses lignes
-/// citées.
+/// (`is_raw_reply`), qui porte l'identifiant de l'auteur cité, est ôtée du
+/// texte ; celle d'une modification aussi. Un autre message, message de fil
+/// compris, garde ses lignes citées.
 fn sorted(event: &TimelineEvent) -> Sorted {
     let raw = event.raw();
     let (genre, body) = root_content(raw);
@@ -423,8 +423,7 @@ fn sorted(event: &TimelineEvent) -> Sorted {
         .then(|| relation["event_id"].as_str().filter(|id| id.len() <= EVENT_ID_BYTES && EventId::parse(id).is_ok()))
         .flatten()
         .map(str::to_owned);
-    let reply = relation["m.in_reply_to"].is_object();
-    Sorted::Message { kind, text: strip_reply_fallback(&body, reply).to_owned(), thread_root }
+    Sorted::Message { kind, text: strip_reply_fallback(&body, is_raw_reply(relation)).to_owned(), thread_root }
 }
 
 /// Le nom d'auteur envoyé au modèle : le nom affiché de sa fiche de membre

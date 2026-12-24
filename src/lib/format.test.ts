@@ -12,6 +12,7 @@ import {
   hasVisibleText,
   mapLink,
   needsIsolation,
+  isReply,
   quotePreview,
   stripBidiControls,
   tomorrowAtNine,
@@ -128,20 +129,37 @@ describe("position partagée (#782)", () => {
 describe("quotePreview", () => {
   it("rend les mêmes textes que le moteur (#1145)", () => {
     for (const [body, expected] of communs.exemples) {
-      expect(quotePreview(body).replace(/\s+/g, " ").trim(), body).toBe(expected);
+      // Le moteur les lit comme le texte d’une réponse (`unmarked(…, true)`).
+      expect(quotePreview(body, true).replace(/\s+/g, " ").trim(), body).toBe(expected);
     }
   });
 
   it("retire les marques de mise en forme (#1130)", () => {
-    expect(quotePreview("**Réunion** à _10 h_, *salle* `b_2`, ~~annulée~~")).toBe("Réunion à 10 h, salle b_2, annulée");
-    expect(quotePreview("# Ordre du jour\n> rappel\n- voir [le plan](https://example.org/plan)")).toBe(
+    expect(quotePreview("**Réunion** à _10 h_, *salle* `b_2`, ~~annulée~~", false)).toBe("Réunion à 10 h, salle b_2, annulée");
+    expect(quotePreview("# Ordre du jour\n> rappel\n- voir [le plan](https://example.org/plan)", false)).toBe(
       "Ordre du jour\nrappel\n• voir le plan",
     );
   });
 
   it("garde ce qui n’est pas une marque", () => {
     for (const text of ["2 * 3 * 4", "mon_nom_de_fichier.txt", "#équipe-produit", "5 > 3", "a*b*c", "https://example.org/_a_b"]) {
-      expect(quotePreview(text)).toBe(text);
+      expect(quotePreview(text, false)).toBe(text);
     }
+  });
+
+  it("n’ôte la citation de repli que d’une réponse, comme le moteur", () => {
+    // Une réponse : la citation de repli part, celle d’une action citée aussi.
+    expect(quotePreview("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", true)).toBe("Réponse");
+    expect(quotePreview("> * <@a:exemple.fr> applaudit\n\nRéponse", true)).toBe("Réponse");
+    // Un message qui n’est pas une réponse, repli de fil compris : ses lignes citées ont été tapées.
+    expect(quotePreview("> <3 merci\n\nÀ tous", false)).toBe("<3 merci\nÀ tous");
+    expect(quotePreview("> * <https://exemple.gouv.fr/demarche> : la procédure\n\nDès lundi", false)).toBe(
+      "• <https://exemple.gouv.fr/demarche> : la procédure\nDès lundi",
+    );
+  });
+
+  it("une réponse est un message qui cite (`replyTo`)", () => {
+    expect(isReply({})).toBe(false);
+    expect(isReply({ replyTo: { eventId: "$q", sender: null, senderName: null, excerpt: null, state: "loading" } })).toBe(true);
   });
 });

@@ -796,7 +796,7 @@ export function Composer({
           <div className="composer-context" id={`${id}-context`}>
             <IconPen size={16} />
             <strong>Modifier le message</strong>
-            <span className="ellipsis">{quotePreview(editing.original)}</span>
+            <span className="ellipsis">{quotePreview(editing.original, false)}</span>
             <button
               type="button"
               className="icon-btn"

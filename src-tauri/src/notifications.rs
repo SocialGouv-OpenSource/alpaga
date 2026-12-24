@@ -1449,7 +1449,7 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
             if matches!(message.content.relates_to, Some(Relation::Replacement(_))) {
                 return None;
             }
-            let reply = matches!(message.content.relates_to, Some(Relation::Reply { .. }));
+            let reply = crate::matrix::is_reply(message.content.relates_to.as_ref());
             match &message.content.msgtype {
                 MessageType::Image(_) => What::Does("a envoyé une image".to_owned()),
                 MessageType::Video(_) => What::Does("a envoyé une vidéo".to_owned()),
@@ -1655,6 +1655,33 @@ mod tests {
             }),
         );
         assert_eq!(thread_root(&encrypted).as_deref(), Some("$racine"));
+    }
+
+    /// Une vraie réponse dans un fil (`is_falling_back` faux) perd sa citation
+    /// de repli dans la bannière, identifiant de l'auteur cité compris ; un
+    /// message de fil, qui porte un `m.in_reply_to` de repli, garde ses lignes
+    /// citées tapées.
+    #[test]
+    fn la_banniere_d_une_reponse_de_fil_n_a_pas_sa_citation_de_repli() {
+        let said = |body: &str, falling_back: bool| {
+            let event: AnySyncTimelineEvent = serde_json::from_value(serde_json::json!({
+                "type": "m.room.message", "sender": "@paul:exemple.org", "event_id": "$r", "origin_server_ts": 1,
+                "content": {
+                    "msgtype": "m.text", "body": body,
+                    "m.relates_to": {
+                        "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": falling_back,
+                        "m.in_reply_to": { "event_id": "$q" },
+                    },
+                },
+            }))
+            .unwrap();
+            match describe(&event) {
+                Some(What::Says(text)) => text,
+                other => panic!("bannière inattendue : {}", other.is_some()),
+            }
+        };
+        assert_eq!(said("> <@julie:exemple.org> On se voit ?\n\nOui, à 14 h", false), "Oui, à 14 h");
+        assert_eq!(said("> <3 merci\n\nÀ tous", true), "<3 merci À tous");
     }
 
     /// Le fil voyage dans l'identifiant de la bannière : elle reste dans le

@@ -8,7 +8,7 @@ import { copyText } from "./clipboard";
 import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
 import { checkedDigest, latestDigest, NO_DIGEST } from "./digest";
-import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
+import { errorText, fold, formatTime, frenchList, isReply, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
 import {
@@ -1737,7 +1737,7 @@ export async function addReminder(at: number) {
     sender: m.sender,
     senderName: m.senderName,
     senderAvatar: m.senderAvatar,
-    body: quotePreview(m.body),
+    body: quotePreview(m.body, isReply(m)),
     ts: m.ts,
     at,
   };
@@ -2713,7 +2713,7 @@ function replyExcerpt(m: Message): string {
   if (m.kind === "video") return "Vidéo";
   if (m.kind === "audio") return "Message audio";
   if (m.kind === "file") return m.attachment?.name ?? m.body;
-  return quotePreview(m.body).replace(/\s+/g, " ");
+  return quotePreview(m.body, isReply(m)).replace(/\s+/g, " ");
 }
 
 /** « Répondre en citant » : la zone de saisie du canal ou du fil répond à `m`, et prend le focus. */
@@ -3088,7 +3088,7 @@ export function startEdit(roomId: string, threadRoot: string | null, m: Message)
   if (!canEdit(m) || !m.eventId) return;
   const key = tlKey(roomId, threadRoot);
   // Les personnes citées par un lien redeviennent « @Nom » : leur lien reste à l’enregistrement.
-  const { text, refs } = editableMentions(stripReplyFallback(m.body), m.html);
+  const { text, refs } = editableMentions(stripReplyFallback(m.body, isReply(m)), m.html);
   const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original: text, text, mentions: refs };
   setState((s) => ({ editing: { ...s.editing, [key]: editing } }));
 }
@@ -3148,7 +3148,7 @@ export function askForward(roomId: string, threadRoot: string | null, m: Message
     senderName: m.senderName,
     senderAvatar: m.senderAvatar,
     ts: m.ts,
-    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    body: stripReplyFallback(m.body, isReply(m)) || m.attachment?.name || "",
     encryptedFile: !!m.attachment && encrypted,
   };
   setState({ forwarding, modal: "forward-message", modalRoom: roomId });
@@ -3187,7 +3187,7 @@ export function askReport(roomId: string, m: Message) {
     senderName: m.senderName,
     senderAvatar: m.senderAvatar,
     ts: m.ts,
-    body: stripReplyFallback(m.body) || m.attachment?.name || "",
+    body: stripReplyFallback(m.body, isReply(m)) || m.attachment?.name || "",
     encrypted: channelById(state, roomId)?.encrypted ?? true,
   };
   setState({ reporting, modal: "report-message", modalRoom: roomId });
@@ -3241,7 +3241,7 @@ export function askDelete(roomId: string, threadRoot: string | null, m: Message)
     senderName: m.senderName,
     senderAvatar: m.senderAvatar,
     ts: m.ts,
-    body: stripReplyFallback(m.body),
+    body: stripReplyFallback(m.body, isReply(m)),
   };
   setState({ deleting, modal: "delete-message", modalRoom: roomId });
 }
@@ -4417,7 +4417,7 @@ export async function copyChannelLink(roomId: string) {
 
 export async function copyMessageText(m: Message) {
   try {
-    await copyText(stripReplyFallback(m.body));
+    await copyText(stripReplyFallback(m.body, isReply(m)));
     notify("Texte copié.");
   } catch (e) {
     notify(errorText(e));

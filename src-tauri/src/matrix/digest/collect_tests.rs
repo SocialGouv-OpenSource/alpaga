@@ -1564,6 +1564,38 @@ async fn un_texte_qui_n_est_pas_une_reponse_garde_ses_lignes_citees() {
     assert_eq!(texts(&batch), [TYPED, HEART, ARROW, "Réponse"]);
 }
 
+/// Un message de fil porte un `m.in_reply_to` de repli (`is_falling_back`)
+/// sans être une réponse : ses lignes citées tapées partent entières. Une
+/// vraie réponse dans un fil (`is_falling_back` faux, ou absent) perd sa
+/// citation de repli, qui porte l'identifiant de l'auteur cité.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_de_fil_garde_ses_lignes_citees_une_reponse_de_fil_les_perd() {
+    const TYPED: &str =
+        "> * <https://www.service-public.fr/demarche> : la nouvelle procédure\n\nÀ appliquer dès lundi.";
+    let server = mock_server().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let in_thread = |id: &str, minutes: u64, body: &str, falling_back: Option<bool>, quoted: &str| {
+        let mut event = text(OTHER, id, NOW - minutes * MINUTE, body);
+        let mut relation =
+            json!({ "rel_type": "m.thread", "event_id": "$racine", "m.in_reply_to": { "event_id": quoted } });
+        if let Some(falling_back) = falling_back {
+            relation["is_falling_back"] = json!(falling_back);
+        }
+        event["content"]["m.relates_to"] = relation;
+        event
+    };
+    let events = vec![
+        in_thread("$sans-drapeau", 1, &format!("> <{OTHER}> Et vendredi ?\n\nAussi"), None, "$question"),
+        in_thread("$reponse", 2, &format!("> <{OTHER}> On se voit ?\n\nOui, à 14 h"), Some(false), "$question"),
+        in_thread("$fil", 3, TYPED, Some(true), "$racine"),
+        text(OTHER, "$racine", NOW - 4 * MINUTE, "Racine du fil"),
+    ];
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    assert_eq!(texts(&batch), ["Racine du fil", TYPED, "Oui, à 14 h", "Aussi"]);
+}
+
 /// La synthèse écarte les messages directs marqués comme tels (`m.direct`,
 /// ou règle d'accès `direct` : `exclusion`). Une conversation à deux sans
 /// cette marque est lue comme un canal, et nommée comme lui.

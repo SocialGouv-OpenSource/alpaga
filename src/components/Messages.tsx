@@ -10,6 +10,7 @@ import {
   formatDay,
   formatRelative,
   frenchList,
+  isReply,
   mapLink,
   nameColor,
   needsIsolation,
@@ -182,7 +183,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
         </div>
       );
     default: {
-      const body = stripReplyFallback(m.body);
+      const body = stripReplyFallback(m.body, isReply(m));
       const rich = <RichBody body={body} html={m.html} after={after} />;
       // Un à trois emojis seuls (#791) : en grand, comme dans Mattermost et Element.
       return jumboEmoji(body) ? <div className="msg-jumbo">{rich}</div> : rich;

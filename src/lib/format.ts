@@ -143,9 +143,19 @@ export function frenchList(items: string[]): string {
 
 export const sameDay = (a: number, b: number) => startOfDay(new Date(a)) === startOfDay(new Date(b));
 
-/** Retire l'ancienne citation de réponse (« > <@x> … ») en tête de message. */
-export function stripReplyFallback(body: string): string {
-  if (!body.startsWith("> <")) return body;
+/**
+ * Le message est une réponse : le moteur lui a trouvé un message cité (`replyTo`). Un message de
+ * fil n’en a pas : le repli de fil (`is_falling_back`) ne cite personne, comme pour le moteur.
+ */
+export const isReply = (m: { replyTo?: unknown }) => m.replyTo !== undefined;
+
+/**
+ * Retire l’ancienne citation de réponse (« > <@x> … », ou « > * <@x> … » pour une action citée)
+ * en tête d’une réponse (`reply`), comme le moteur (`strip_reply_fallback`). Un message qui n’est
+ * pas une réponse garde ses lignes citées : elles ont été tapées.
+ */
+export function stripReplyFallback(body: string, reply: boolean): string {
+  if (!reply || !(body.startsWith("> <") || body.startsWith("> * <"))) return body;
   const lines = body.split("\n");
   let i = 0;
   while (i < lines.length && lines[i].startsWith(">")) i++;
@@ -166,9 +176,9 @@ export const fold = (text: string) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 
-/** Texte brut pour les aperçus (cartes, résultats) : sans balises Markdown. */
-export function plainPreview(body: string): string {
-  return stripReplyFallback(body)
+/** Texte brut pour les aperçus (cartes, résultats) : sans balises Markdown. `reply` : voir `stripReplyFallback`. */
+export function plainPreview(body: string, reply: boolean): string {
+  return stripReplyFallback(body, reply)
     .replace(/```[a-z]*\n?/gi, "")
     .replace(/^ {0,3}(?:#{1,6}|>)\s+/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -181,9 +191,13 @@ export function plainPreview(body: string): string {
     .trim();
 }
 
-/** Rappel d’un message (modification, suppression) : aperçu où « [texte](adresse) » devient « texte ». */
-export function quotePreview(body: string): string {
-  return plainPreview(body).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
+/**
+ * Rappel d’un message (modification, suppression) : aperçu où « [texte](adresse) » devient
+ * « texte ». `reply` : le message est une réponse, et sa citation de repli est ôtée ; un texte
+ * déjà ôté par le moteur (versions, mentions, sources d’une synthèse) en passe `false`.
+ */
+export function quotePreview(body: string, reply: boolean): string {
+  return plainPreview(body, reply).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
 }
 
 /**
