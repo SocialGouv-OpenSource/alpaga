@@ -138,6 +138,9 @@ mod commun {
 }
 
 #[cfg(target_os = "macos")]
+mod webkit;
+
+#[cfg(target_os = "macos")]
 mod native {
     use std::{cell::RefCell, collections::HashMap};
 
@@ -149,6 +152,7 @@ mod native {
     use super::{
         Spec,
         commun::{guard, later, permission, rect},
+        webkit,
     };
     use crate::coque::{frame, regles::Asked};
 
@@ -182,13 +186,15 @@ mod native {
         let (x, y, width, height) = frame((size.width, size.height), spec.top, true);
 
         let (url, rules) = (spec.url.clone(), spec.rules.clone());
-        // Le système poserait sa question avant que notre filtre soit consulté (`micro.js`).
+        // Une page qui n'a que le micro ne doit pas faire poser la question de la caméra, ni
+        // l'inverse (`micro.js`) : le système la pose avant que notre filtre soit consulté.
         let builder = match rules.capture_script() {
             Some(script) => WebViewBuilder::new().with_initialization_script_for_main_only(script, false),
             None => WebViewBuilder::new(),
         };
+        let devices = rules.media_devices();
+        // Sans adresse : la page ne se charge qu'une fois les captures fermées.
         let builder = guard(builder, app, (x, y, width, height), spec)
-            .with_url(url)
             .with_permission_handler(move |kind| {
                 let asked = match kind {
                     PermissionKind::Microphone => Asked::Microphone,
@@ -216,6 +222,13 @@ mod native {
         // chaque demande) : celle où wry a posé le chat. La vue de l'onglet s'y
         // ajoute, par-dessus.
         let view = builder.build_as_child(&window).context("vue de l'onglet impossible à poser")?;
+        if let Err(error) = webkit::close_captures(&view, devices) {
+            tracing::error!("coque : captures non fermées dans WebKit (macOS {}) : {error:#}", macos_major());
+            anyhow::bail!(
+                "sur cette version de macOS, Alpaga ne peut pas l'empêcher de demander l'écran, le micro ou la caméra"
+            );
+        }
+        view.load_url(&url).context("page de l'onglet non chargée")?;
         VIEWS.with(|views| views.borrow_mut().insert(key, view));
         tracing::info!(
             "coque : vue de l'onglet «\u{a0}{key}\u{a0}» créée à x={x:.0} y={y:.0}, {width:.0}×{height:.0} points (macOS {})",

@@ -7,8 +7,7 @@
 //! déclaration vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
 //! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
 //!
-//! Une page d'un autre éditeur sans droit au micro n'ouvre pas d'onglet : sur Mac, il
-//! lui reste un détour pour faire poser la question du système ([`Permission`]).
+//! Une page d'un autre éditeur sans droit au micro n'ouvre pas d'onglet : voir [`Permission`].
 
 use std::time::Duration;
 
@@ -48,27 +47,47 @@ impl Form {
     pub const HERE: Form = if cfg!(windows) { Form::Host } else { Form::Scheme };
 }
 
-/// Ce que la page peut demander au système. Rien d'autre n'existe encore.
+/// Ce que la page peut demander au système. Rien d'autre n'existe encore. L'écran et la dictée,
+/// en particulier, ne se déclarent pas : aucune page ne peut demander l'écran, ni, sur Mac, la
+/// dictée. Sous Windows, une option de WebView2 la coupe ; voir la règle qui suit.
 ///
-/// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, le
-/// système pose sa question (« Alpaga souhaite accéder au micro ») avant que ce filtre soit
-/// consulté. Répondre « Refuser » priverait aussi le chat de ses messages vocaux.
+/// **Une page qui a le micro ne doit pas pouvoir le faire sortir par un service du système.** La
+/// dictée du navigateur en est un : elle peut envoyer le son à un serveur, sans passer par la
+/// politique de la page. Où en est cette règle :
 ///
-/// Sur Mac, une page sans droit au micro n'a donc pas de quoi le demander : `micro.js` le lui
-/// retire, dans la page et dans ses cadres, dès qu'elle les regarde par `contentWindow` ou
-/// `contentDocument`.
+/// - Mac : la dictée est coupée dans WebKit (`vue/webkit.rs`) ;
+/// - Windows : elle est coupée par une option de WebView2 (`vue/webview2.rs`), dont l'effet a été
+///   mesuré dans l'app. Une version à venir pourrait l'ignorer : avant d'y accorder le micro à une
+///   page, il faut un second verrou, un script posé avant elle, qui retire les deux noms de la
+///   dictée à la page et à ses cadres.
 ///
-/// **Il reste un détour** : un cadre neuf, atteint par son rang (`window[0]`) avant d'avoir
-/// rien chargé. Il dure si la politique de contenu bloque l'adresse du cadre. La question du
-/// système peut alors paraître ; le filtre refuse ensuite, et la page n'a jamais le son. Ce
-/// détour est accepté pour du code à nous, pas pour celui d'un autre éditeur : voir
-/// [`Integration::own_code`]. Un essai le tient : `e2e/coque/micro.spec.ts`.
+/// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, ce
+/// filtre ne suffit pas. Pour le micro, le système pose sa question (« Alpaga souhaite accéder
+/// au micro ») avant qu'il soit consulté, et répondre « Refuser » priverait aussi le chat de
+/// ses messages vocaux. Pour l'écran, il n'est pas consulté du tout, et WebKit ouvrirait son
+/// propre sélecteur.
 ///
-/// Cette règle ne regarde que le micro. Elle suffit tant que l'app Mac n'a de texte
-/// d'explication que pour lui (`NSMicrophoneUsageDescription`, dans `Info.plist`) : sans celui
-/// de la caméra, WebKit la refuse sans poser de question. Le jour où l'app Mac déclare la
-/// caméra, la même règle doit valoir pour elle. Sinon, un autre éditeur qui n'a que le micro
-/// pourrait, par ce détour, faire poser la question de la caméra.
+/// Sur Mac, la page n'a donc pas de quoi demander ce qui lui est interdit :
+///
+/// - **l'écran et la dictée**, jamais ; **le micro et la caméra**, si elle n'a droit à aucun des
+///   deux. Des réglages de WebKit les retirent, à la page et à tous ses cadres
+///   (`vue/webkit.rs`). Ils sont privés : s'il en manque un, ou s'il ne prend pas, l'onglet ne
+///   s'ouvre pas. Seul celui de la dictée peut manquer, sur un vieux macOS : WebKit la refuse
+///   de toute façon, tant que l'app Mac n'a pas de texte d'explication pour elle ;
+/// - **l'un des deux, si elle n'a droit qu'à l'autre** : `micro.js` le refuse dans la page.
+///
+/// **Il reste un détour dans ce dernier cas** : un cadre neuf, atteint par son rang
+/// (`window[0]`) avant d'avoir rien chargé. Il dure si la politique de contenu bloque l'adresse
+/// du cadre. Un essai le tient : `e2e/coque/micro.spec.ts`. Il ne mène à rien tant que l'app Mac
+/// n'a de texte d'explication que pour le micro (`NSMicrophoneUsageDescription`, dans
+/// `Info.plist`) : sans celui de la caméra, WebKit la refuse sans poser de question. Le jour où
+/// l'app Mac déclare la caméra, ce détour est à relire.
+///
+/// **Aucune intégration ne s'allume sur Mac** avant que le témoin de l'écran passe dans une vraie
+/// app, et que la cause de la fermeture vue sans ces réglages soit connue (`docs/securite.md`).
+///
+/// Une page d'un autre éditeur sans droit au micro n'ouvre toujours pas d'onglet
+/// ([`Integration::own_code`]) : la fermeture ci-dessus tient à des réglages privés de WebKit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
     Microphone,
