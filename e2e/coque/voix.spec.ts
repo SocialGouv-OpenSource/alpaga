@@ -3,7 +3,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, dicter, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, simulerLeMicro } from "./parc-page";
+import { DEMO, champ, dicter, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, simulerLeMicro } from "./parc-page";
 
 const ENTENDU = "Zoom sur, Bel vais d’air";
 const VERIFIE = `J’ai entendu «\u00a0${ENTENDU}\u00a0». Je vérifie le nom, un instant…`;
@@ -61,9 +61,9 @@ for (const [width, height] of [[1280, 760], [3840, 2160]] as const)
       await expect(etat(page)).toHaveText(VERIFIE);
       await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère.", seconde: true });
       await expect(panneau(page)).toHaveAccessibleName("Belvédère");
-      // Chaque message une fois, dans l'ordre.
+      // Chaque annonce une fois, dans l'ordre. « Lecture de la phrase… » se lit, sans s'annoncer.
       const suite = await dits(page);
-      expect(suite).toEqual(["Lecture de la phrase…", VERIFIE, expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/)]);
+      expect(suite).toEqual([VERIFIE, expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/)]);
     });
 
     test("le bouton du micro montre l'attente par une forme, et garde son libellé", async ({ page }) => {
@@ -169,9 +169,9 @@ test("plus rien n'attend : la page ne dit plus qu'elle lit", async ({ page }) =>
   await ecouter(page);
   const moteur = moteurDe(page);
   await dicter(page);
-  await expect(etat(page)).toHaveText("Lecture de la phrase…");
+  await expect(phrase(page)).toHaveText("Lecture de la phrase…");
   await moteur({ etat: "texte", rang: 1, texte: "Je te rappelle dans cinq minutes, promis.", seconde: false });
-  await expect(etat(page)).toHaveText("À l’écoute.");
+  await expect(phrase(page)).toHaveText("À l’écoute.");
   // La seconde lecture qui ne donne qu'une conversation, ou rien.
   for (const [rang, texte] of [[2, "Je te rappelle dans cinq minutes, promis."], [3, ""]] as const) {
     await relire(page, rang);
@@ -180,3 +180,154 @@ test("plus rien n'attend : la page ne dit plus qu'elle lit", async ({ page }) =>
   }
   await expect(page.locator("#voile")).toBeHidden();
 });
+
+test("un bruit ou une conversation n'annoncent rien ; un ordre, un refus et une coupure, si", async ({ page }) => {
+  await ecouter(page);
+  const moteur = moteurDe(page);
+  for (let rang = 1; rang <= 3; rang++) {
+    await commencer(page);
+    await expect(phrase(page)).toHaveText("Je vous écoute…");
+    await dicter(page);
+    await expect(phrase(page)).toHaveText("Lecture de la phrase…");
+    await expect(phrase(page)).toHaveAttribute("data-genre", "attente");
+    await moteur({ etat: "texte", rang, texte: "Je te rappelle dans cinq minutes, promis.", seconde: false });
+    await expect(phrase(page)).toHaveText("À l’écoute.");
+  }
+  expect(await dits(page)).toEqual([]);
+  await expect(etat(page)).toBeEmpty();
+  // Le même ordre, dit deux fois de suite : chaque résultat s'annonce.
+  for (const rang of [4, 5]) {
+    await dicter(page);
+    await moteur({ etat: "texte", rang, texte: "Zoome sur Belvédère.", seconde: false });
+  }
+  await dicter(page);
+  await moteur({ etat: "texte", rang: 6, texte: "", seconde: false });
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: (await messages(page)).find((m) => m.contenu === "ouvrir").rang });
+  const ouverte = expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/);
+  expect(await dits(page)).toEqual([ouverte, ouverte, "Je n’ai pas entendu d’ordre.", "Micro coupé\u00a0: trois minutes sans ordre."]);
+});
+
+const VAIN = "Je n’ai pas entendu d’ordre.";
+const BIENTOT = "Le micro se coupe dans moins de trente secondes, sans ordre compris. «\u00a0Continuer l’écoute\u00a0» le garde ouvert.";
+const continuer = (page: Page) => page.getByRole("button", { name: "Continuer l’écoute" });
+/** Le numéro que la page a donné à son écoute : le moteur le lui rend. */
+const numero = async (page: Page) => (await messages(page)).filter((m) => m.contenu === "ouvrir").at(-1).rang as number;
+
+test("« Je n'ai pas entendu d'ordre. » : annoncé une fois pour un bruit, puis seulement écrit", async ({ page }) => {
+  await ecouter(page);
+  const moteur = moteurDe(page);
+  let rang = 0;
+  const bruit = async () => {
+    await dicter(page);
+    await moteur({ etat: "texte", rang: ++rang, texte: " ", seconde: false });
+    await expect(phrase(page)).toHaveText(VAIN);
+    await expect(phrase(page)).toHaveAttribute("data-genre", "erreur");
+  };
+  for (let i = 0; i < 3; i++) await bruit();
+  expect(await dits(page)).toEqual([VAIN]);
+  // Après la seconde lecture d'un nom, quelqu'un essayait vraiment : toujours annoncé.
+  await relire(page, ++rang);
+  await moteur({ etat: "texte", rang, texte: "", seconde: true });
+  expect((await dits(page)).slice(1)).toEqual([VERIFIE, VAIN]);
+  await bruit();
+  expect((await dits(page)).length).toBe(3);
+  // Un ordre compris, ou le micro rouvert : le bruit suivant s'annonce de nouveau.
+  await dicter(page);
+  await moteur({ etat: "texte", rang: ++rang, texte: "Zoome sur Belvédère.", seconde: false });
+  await bruit();
+  await bruit();
+  expect((await dits(page)).slice(4)).toEqual([VAIN]);
+  await micro(page).click();
+  await micro(page).click();
+  await moteur({ etat: "pret" });
+  await expect(etat(page)).toContainText("À l’écoute");
+  const avant = (await dits(page)).length;
+  await bruit();
+  await bruit();
+  expect((await dits(page)).slice(avant)).toEqual([VAIN]);
+});
+
+test("avant la coupure : une annonce, un bouton à part, et le focus ne bouge pas", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await ecouter(page);
+  const moteur = moteurDe(page);
+  const ecoute = await numero(page);
+  await expect(continuer(page)).toBeHidden();
+  await champ(page).focus();
+  // Celui d'une écoute d'avant ne compte pas.
+  await moteur({ etat: "bientot", ecoute: ecoute - 1 });
+  await expect(continuer(page)).toBeHidden();
+  await moteur({ etat: "bientot", ecoute });
+  await expect(etat(page)).toHaveText(BIENTOT);
+  await expect(continuer(page)).toBeVisible();
+  await expect(champ(page)).toBeFocused();
+  expect((await continuer(page).boundingBox())!.height).toBeGreaterThanOrEqual(43.9);
+  // Un bruit ou une conversation : la phrase reste à lire, sans se redire.
+  await dicter(page);
+  await expect(phrase(page)).toHaveText(BIENTOT);
+  await moteur({ etat: "texte", rang: 1, texte: "Je te rappelle dans cinq minutes, promis.", seconde: false });
+  await expect(phrase(page)).toHaveText(BIENTOT);
+  expect(await dits(page)).toEqual([BIENTOT]);
+  // La page demande, et attend la réponse du moteur pour le croire.
+  await continuer(page).focus();
+  await page.keyboard.press("Enter");
+  expect((await messages(page)).at(-1)).toMatchObject({ genre: "ecoute", rang: ecoute, contenu: "continuer" });
+  await expect(continuer(page)).toBeFocused();
+  await moteur({ etat: "prolonge", ecoute });
+  await expect(continuer(page)).toBeHidden();
+  await expect(micro(page)).toBeFocused();
+  await expect(micro(page)).toHaveAccessibleName("Micro ouvert, couper");
+  expect(await dits(page)).toEqual([BIENTOT, "L’écoute continue."]);
+  // Prévenue de nouveau : le bouton du micro coupe toujours.
+  await moteur({ etat: "bientot", ecoute });
+  await micro(page).click();
+  await expect(etat(page)).toHaveText("Micro coupé.");
+  await expect(continuer(page)).toBeHidden();
+  expect((await messages(page)).at(-1)).toMatchObject({ contenu: "fermer" });
+});
+
+test("un ordre compris retire l'avertissement sans un mot de plus ; la coupure le retire aussi", async ({ page }) => {
+  await ecouter(page);
+  const moteur = moteurDe(page);
+  const ecoute = await numero(page);
+  await moteur({ etat: "bientot", ecoute });
+  await dicter(page);
+  await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère.", seconde: false });
+  await moteur({ etat: "prolonge", ecoute });
+  await expect(continuer(page)).toBeHidden();
+  expect(await dits(page)).toEqual([BIENTOT, expect.stringMatching(/Fiche ouverte/)]);
+  await moteur({ etat: "bientot", ecoute });
+  await continuer(page).focus();
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute });
+  await expect(continuer(page)).toBeHidden();
+  await expect(micro(page)).toBeFocused();
+  await expect(etat(page)).toHaveText("Micro coupé\u00a0: trois minutes sans ordre.");
+});
+
+test("sous Windows, la coupure recharge la page : le focus du bouton revient au micro", async ({ page }) => {
+  await ecouter(page);
+  await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
+  await continuer(page).focus();
+  await recharger(page);
+  await expect(continuer(page)).toBeHidden();
+  await expect(micro(page)).toBeFocused();
+});
+
+for (const [width, height] of [[1280, 720], [640, 480], [320, 560]] as const)
+  test(`à ${width} × ${height}, « Continuer l'écoute » laisse sa place au champ, sans défilement de côté`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await ecouter(page);
+    await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
+    await expect(continuer(page)).toBeVisible();
+    expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await contraste(phrase(page))).toBeGreaterThanOrEqual(7);
+  });
+
+for (const voix of [true, false])
+  test(`l'aide ${voix ? "dit la règle de la coupure" : "n'en dit rien sans la voix"}`, async ({ page }) => {
+    await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix });
+    await page.getByRole("button", { name: "Aide et exemples" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByText("se coupe après trois minutes sans ordre compris")).toBeVisible({ visible: voix });
+  });

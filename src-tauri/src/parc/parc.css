@@ -100,7 +100,7 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
 
 footer{display:grid;gap:.5em}
 .commandes{display:flex;gap:.8em;align-items:stretch}
-#micro{display:flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;padding:0 1.1em;border-radius:1em;border:1px solid var(--bord);font-weight:650;white-space:nowrap}
+#micro,#continuer{display:flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;padding:0 1.1em;border-radius:1em;border:1px solid var(--bord);font-weight:650;white-space:nowrap}
 #micro[data-etat=ouverture]{border-style:dashed}
 /* Ouvert : un fond plein, un mot et un voyant. Jamais la couleur seule. */
 #micro[data-etat=ouvert]{background:#ffd479;border-color:#ffd479;color:#2b1c00}
@@ -117,9 +117,9 @@ form:focus-within{outline:3px solid #fff;outline-offset:1px}
 form:has(button:focus-visible){outline:none}
 form input:focus-visible{outline:none}
 .bas{gap:1em;color:var(--doux);justify-content:space-between;min-height:1.35em}
-#etat{overflow-wrap:anywhere}
-#etat[data-genre="erreur"]{color:#ffc48f}
-#etat[data-genre="attente"]{color:var(--texte)}
+#phrase{overflow-wrap:anywhere}
+#phrase[data-genre="erreur"]{color:#ffc48f}
+#phrase[data-genre="attente"]{color:var(--texte)}
 #source{text-align:right}
 .lecture{display:flex;align-items:center;justify-content:flex-end;gap:.8em}
 #actualiser{flex:none;min-height:32px;padding:0 .9em;border-radius:.7em;border:1px solid var(--bord);color:var(--texte);font-weight:600}
@@ -136,19 +136,22 @@ kbd{font:inherit;font-weight:650;color:var(--texte);border:1px solid var(--bord)
 html[data-plein] button,[data-plein] #accueil,[data-plein] #plein,[data-plein] #actualiser{min-height:44px;min-width:44px}
 [data-plein] #mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}
 [data-plein] nav{gap:8px}
-/* La même chose dans une fenêtre, sur un écran sans souris. */
-@media(pointer:coarse){button,.carre,#accueil,#plein,#actualiser,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
+/* La même chose dans une fenêtre, dès qu'un écran se touche, même si une souris est là aussi. */
+@media(any-pointer:coarse){button,.carre,#accueil,#plein,#actualiser,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
 
 /* Fenêtre étroite, ou texte agrandi à 200 % : tout s'écrit, la page défile. */
 @container(max-width:54.67em){
   body{height:auto;min-height:100dvh}
   header{flex-wrap:wrap}
-  nav{order:5;flex-basis:100%;justify-content:flex-start}
-  #aide{margin-left:auto}
+  /* Une ligne à eux, sans changer de rang : l'ordre lu et celui de la tabulation restent le même. */
+  nav{flex-basis:100%;justify-content:flex-start}
+  #plein{margin-left:auto}
   #scene{flex:none;height:max(62dvh,280px)}
   #panneau,#panneau.fiche{width:100%}
   .resultats,.resultats.paire{grid-template-columns:repeat(auto-fill,minmax(min(100%,10em),1fr))}
   .bas,.commandes{flex-wrap:wrap}
+  /* Le bouton de plus ne serre pas le champ : il lui laisse une ligne. */
+  #continuer:not([hidden])~form{flex-basis:100%}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tuile:hover,.tuile:focus-visible,.tuile.choisie{transform:none}}
 @media(forced-colors:active){.tuile,.option{border:1px solid ButtonText}}
