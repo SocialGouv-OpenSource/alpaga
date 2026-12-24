@@ -47,6 +47,12 @@ pub trait Host: Send + Sync {
     /// attendre le fil principal : le moteur l'appelle hors de ses tâches
     /// (`badge_task`).
     fn set_badge(&self, unread: Unread);
+    /// Ouvre, ou ramène devant en la relisant, la fenêtre où l'agent confirme
+    /// l'adresse du service de synthèse en attente (`digest_confirm.rs`).
+    /// Elle n'existe que dans l'app.
+    fn confirm_address(&self) -> Result<()> {
+        Err(anyhow::anyhow!("La confirmation de l'adresse du service de synthèse n'existe que dans l'app de bureau."))
+    }
 }
 
 impl dyn Host {
@@ -94,5 +100,9 @@ impl Host for AppHandle {
         if let Some(alerts) = self.try_state::<Arc<Alerts>>() {
             alerts.set_badge(unread);
         }
+    }
+
+    fn confirm_address(&self) -> Result<()> {
+        crate::digest_confirm::open(self)
     }
 }

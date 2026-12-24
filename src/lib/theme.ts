@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { isTauri } from "./links";
 
@@ -79,12 +78,10 @@ function apply() {
 function applyToWindow() {
   if (!isTauri()) return;
   const theme = choice === "system" ? null : choice;
-  // iPhone : tao ne règle pas le thème, Alpaga s’en charge (appearance.rs). Sur le noir de
-  // la visionneuse, la fenêtre passe en sombre : l’heure et les icônes s’écrivent en clair.
-  const applied =
-    IS_MOBILE && !IS_ANDROID
-      ? invoke("set_window_theme", { theme: darkScreen ? "dark" : theme })
-      : getCurrentWindow().setTheme(theme);
+  // Une commande de l'app, qui ne règle que cette fenêtre (#1033). iPhone : tao ne règle pas
+  // le thème, Alpaga s’en charge (appearance.rs). Sur le noir de la visionneuse, la fenêtre
+  // passe en sombre : l’heure et les icônes s’écrivent en clair.
+  const applied = invoke("set_window_theme", { theme: IS_MOBILE && !IS_ANDROID && darkScreen ? "dark" : theme });
   applied.catch(() => {
     // Le contenu suit déjà le thème choisi : seuls les éléments du système gardent le leur.
   });

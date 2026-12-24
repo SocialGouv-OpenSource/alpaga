@@ -113,6 +113,7 @@ use crate::{
 };
 
 mod access_rules;
+pub(crate) use access_rules::AccessRule;
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
@@ -122,6 +123,7 @@ mod calls_tests;
 mod channel_events_tests;
 pub(crate) mod compose;
 mod dates;
+pub(crate) mod digest;
 pub(crate) mod drafts;
 #[cfg(test)]
 mod drafts_tests;
@@ -377,7 +379,10 @@ pub struct MatrixService {
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
-    access_rules: StdMutex<HashMap<String, Option<bool>>>,
+    access_rules: StdMutex<HashMap<String, AccessRule>>,
+    /// Ce que la synthèse a annoncé de ses canaux, pour l'annoncer de nouveau
+    /// quand la liste des salons le change (`digest.rs`).
+    digest_rooms: StdMutex<digest::RoomsSeen>,
     /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
     /// `None` tant que les règles gardées ne sont pas chargées.
     access_asked: StdMutex<Option<HashSet<String>>>,
@@ -474,6 +479,7 @@ impl MatrixService {
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
+            digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
             access_asked: StdMutex::new(None),
             ignored_cache: StdMutex::new(None),
             ignored_changes: AsyncMutex::new(()),
@@ -951,6 +957,7 @@ impl MatrixService {
             }),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
+            tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
             tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
@@ -1557,6 +1564,7 @@ impl MatrixService {
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
+        *self.digest_rooms.lock().unwrap() = digest::RoomsSeen::default();
         *self.access_asked.lock().unwrap() = None;
         *self.ignored_cache.lock().unwrap() = None;
         self.names.lock().unwrap().clear();
@@ -1807,6 +1815,10 @@ impl MatrixService {
             }
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
+            // Les canaux de la synthèse suivent la liste (#1033).
+            if self.digest_room_facts(&client, &rows).is_some() {
+                tauri::async_runtime::spawn(self.clone().digest_rooms_listed(client.clone()));
+            }
         }
         drop(controller);
     }
@@ -2073,7 +2085,7 @@ impl MatrixService {
                 let mut channel = row.channel.clone();
                 channel.order = order as u32;
                 channel.team_ids = membership.get(&id).cloned().unwrap_or_default();
-                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).flatten();
+                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external);
                 channel.ignore_room_mention = room_mentions::is_ignored(&ruleset, room.room_id());
                 // L'avatar d'une personne connu depuis, sans changement du salon.
                 if channel.avatar.is_none()
@@ -2172,7 +2184,7 @@ impl MatrixService {
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: local_rule.or_else(|| access.get(&id).copied()).flatten(),
+                external: local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
@@ -4093,16 +4105,15 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
 }
 
 /// Règle d'accès Tchap d'un salon d'après sa copie locale, que la
-/// synchronisation tient à jour : `Some(true)` si les externes sont admis,
-/// `None` si le SDK ne l'a pas encore reçue.
-async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
+/// synchronisation tient à jour ; `None` si le SDK ne l'a pas encore reçue.
+async fn local_access_rule(room: &Room) -> Option<AccessRule> {
     use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
     let content = match room.get_state_event(StateEventType::from(ACCESS_RULES_EVENT), "").await.ok()?? {
         RawAnySyncOrStrippedState::Sync(raw) => raw.get_field::<serde_json::Value>("content"),
         RawAnySyncOrStrippedState::Stripped(raw) => raw.get_field::<serde_json::Value>("content"),
     }
     .ok()??;
-    Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
+    Some(AccessRule::of(Some(&content)))
 }
 
 /// Attend la première réponse du serveur à la synchronisation de la liste des

@@ -37,6 +37,8 @@ Pour un bug, partez de ce que la personne voit :
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
 | `open_files.rs` | Mac et Linux : la limite des fichiers ouverts, relevée au lancement |
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
+| `digest_confirm.rs` | Synthèse : la fenêtre à part où l’agent confirme l’adresse du service et saisit sa clé (page `confirmer-adresse.html`, script `src/confirmer-adresse.ts`), son garde de navigation (sa seule page), et son greffon intégré, que seule sa capacité (`capabilities/digest-confirm.json`) permet |
+| `zoom.rs` | Taille du texte de la fenêtre principale : menu Présentation du Mac, raccourcis Ctrl de Windows et Linux (`window_zoom`, qui ne règle que la fenêtre qui l’appelle) |
 | `autofill.rs` | Windows : efface une fois les mots que la saisie automatique de WebView2 avait gardés (#1129) |
 | `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé sur Mac pour un message vocal, et repris à sa fin (#964) |
 | `coque.rs`, `coque/` | Les onglets à côté du chat : ce qu’une page intégrée déclare et ce qui lui est refusé (`declaration.rs`, `regles.rs`), la liste des onglets (`coque.rs`), les données d’un service que le moteur lit pour une page, sans lui en donner l’adresse ni la clé (`source.rs`), la vue native sur Mac et sous Windows (`vue.rs`). La barre est dans `src/coque/`. Les intégrations sont dans `registre.rs` ; toutes sont réservées : sans leur clé dans le fichier du poste, ni case ni onglet (#1163, #1164, #1165, #1246) |
@@ -67,6 +69,7 @@ Dans `matrix/`, un module par domaine :
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |
+| `digest.rs` | Synthèse : réglages, clé du service et synthèses, chiffrés dans la base du compte ; adresse en attente de confirmation et jeton de l’enregistrement montré ; canaux jamais lus (`exclusion`, `digest_read_exclusion` à chaque lecture), admissibilité de chaque salon, canaux à confirmer du mode « Tous » ; annonce quand la liste des salons les change |
 | `room_mentions.rs`, `pushers.rs` | Ignorer @room dans un canal ; diagnostic du push |
 | `startup.rs`, `memory.rs` | Mesures du démarrage et de la mémoire (moteur et page), dans le journal |
 
@@ -106,10 +109,10 @@ Une erreur à ces endroits déconnecte les agents, perd des données ou expose d
 | Connexion et SSO | `matrix/sso.rs`, `matrix/other_server.rs`, `autre_serveur.rs`, `matrix/host.rs`, `matrix/http.rs`, `navigation.rs`, `login` et `logout` dans `matrix.rs`, `Welcome.tsx`, `lib/servers.ts` | Un lien de retour mal vérifié donnerait une session à un tiers ; une erreur empêche tout le monde de se connecter |
 | Session et trousseau | `storage.rs`, `identite.rs`, `build.rs`, `tauri.essai.conf.json`, `restore` et `session_watch_task` dans `matrix.rs`, `SessionCipher.kt` (Android) | Le jeton d’accès ne doit jamais sortir du trousseau, ni aller dans un journal ou vers la page ; un autre identifiant dans l’app publiée déconnecterait tout le monde |
 | Chiffrement et clés | `recover`, `verification_*` dans `matrix.rs`, `lib/sas.ts`, les versions de `matrix-sdk`, `vodozemac`, `ruma` dans `Cargo.lock` | Une régression rend les messages illisibles, parfois sans retour possible |
-| Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
+| Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `matrix/digest.rs` (clé d’un service tiers), `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement |
 | Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
 | Moteur d’IA téléchargé | `iterion.rs`, `iterion/pin.rs`, `outils/epingler-iterion.sh` | Alpaga lance ce programme sur le poste de l’agent : seul le binaire épinglé, à l’octet près, doit pouvoir tourner |
-| Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
+| Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/`, `digest_confirm.rs` et `build.rs` (greffon de la fenêtre de confirmation), `zoom.rs` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir. Donner à `main` les permissions `digest-confirm:*` laisserait un script injecté confirmer sa propre adresse de synthèse ; lui rendre `core:default`, `set_webview_zoom` ou `set_theme` lui laisserait déformer la fenêtre de confirmation |
 | Contenu reçu | `src-tauri/ruma-html` (copie de la bibliothèque qui lit la mise en forme, avec des limites : voir son `COPIE.md`), `src-tauri/ruma-events` (copie de celle qui décrit les événements, pour la durée des appels : voir son `COPIE.md`), `src-tauri/ruma-common` (copie de celle qui applique les règles de notification : voir son `COPIE.md`), `outils/copies-ruma.sh` (ces trois copies sont prises par git, à un commit fixe), `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `matrix/unmarked.rs`, `media.rs` | Ce contenu vient d’autres comptes, peut-être malveillants |
 | Partage reçu d’une autre app | `IncomingShares.kt` (Android), `mobile/incoming.ts` | N’importe quelle app peut y envoyer une adresse, un nom, une taille ou un type mensongers ; seul le système de contenus lit l’adresse, et jamais chez Alpaga |
 
@@ -148,6 +151,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
+| Synthèse (réglages, clé, synthèses gardées, canaux admis, adresse à confirmer) | `digest_tests.rs`, et les essais de `digest_confirm.rs`, dans `src-tauri/src/` | `src/confirmer-adresse.test.ts` | `e2e/bureau/confirmer-adresse.spec.ts` |
 | Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/invitation-equipe.spec.ts`, `telephone/invitation-equipe.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |

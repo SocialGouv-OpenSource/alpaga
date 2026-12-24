@@ -148,7 +148,11 @@ fn read_chat_zoom(app: &AppHandle) {
         unsafe { chat.ZoomFactor(&mut current) }.map(|()| current)
     });
     match read {
-        Ok(current) => zoomed(current),
+        Ok(current) => {
+            // Le raccourci suivant du chat (`zoom.rs`) part de cette taille.
+            crate::zoom::note(current);
+            zoomed(current)
+        }
         Err(error) => tracing::warn!("coque : taille du texte du chat inconnue : {error:#}"),
     }
 }

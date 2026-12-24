@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -89,6 +89,8 @@ struct Seen {
     badges: Mutex<Vec<Unread>>,
     /// Pastille bloquée, comme un fil principal occupé : elle attend qu'on la libère.
     badge_held: (Mutex<bool>, Condvar),
+    /// Ouvertures de la fenêtre de confirmation de l'adresse de la synthèse.
+    confirm_windows: AtomicUsize,
 }
 
 /// L'app autour du service, tout en mémoire.
@@ -146,6 +148,11 @@ impl Host for FakeHost {
         let (held, released) = &self.seen.badge_held;
         let _held = released.wait_while(held.lock().unwrap(), |held| *held).unwrap();
         self.seen.badges.lock().unwrap().push(unread);
+    }
+
+    fn confirm_address(&self) -> Result<()> {
+        self.seen.confirm_windows.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 }
 
@@ -317,6 +324,16 @@ impl Bench {
     pub(super) fn emitted(&self, event: &str) -> Vec<Value> {
         let events = self.seen.events.lock().unwrap();
         events.iter().filter(|(name, _)| name == event).map(|(_, payload)| payload.clone()).collect()
+    }
+
+    /// Combien de fois la fenêtre de confirmation de l'adresse s'est ouverte.
+    pub(super) fn confirm_windows(&self) -> usize {
+        self.seen.confirm_windows.load(Ordering::Relaxed)
+    }
+
+    /// Tout ce que le moteur a envoyé à l'interface, quel que soit le nom.
+    pub(super) fn all_emitted(&self) -> Vec<(String, Value)> {
+        self.seen.events.lock().unwrap().clone()
     }
 
     /// États de session envoyés à l'interface, dans l'ordre.

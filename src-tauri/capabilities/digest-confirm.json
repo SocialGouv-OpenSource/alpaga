@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "digest-confirm",
+  "description": "Fenêtre de confirmation de l'adresse du service de synthèse (#1033) : elle seule lit l'adresse en attente et la confirme ou la refuse, puis se ferme. La fenêtre principale n'a pas ces permissions.",
+  "platforms": ["linux", "macOS", "windows"],
+  "windows": ["digest-confirm"],
+  "permissions": [
+    "digest-confirm:allow-pending",
+    "digest-confirm:allow-decide",
+    "core:window:allow-close"
+  ]
+}
