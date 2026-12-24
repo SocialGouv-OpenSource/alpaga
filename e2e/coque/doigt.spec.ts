@@ -5,7 +5,7 @@
 
 import { type Page } from "@playwright/test";
 import { expect, test } from "./outils";
-import { DEMO, GRAND_MUR, accorder, champ, etat, QUATRE_PAGES, ouvrirParc, panneau, recus, viser } from "./parc-page";
+import { DEMO, GRAND_MUR, accorder, champ, etat, lus, messages, QUATRE_PAGES, ouvrirParc, panneau, recus, rendre, viser } from "./parc-page";
 
 test.use({ hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
 test.skip(({ browserName }) => browserName !== "chromium", "le moteur de Windows");
@@ -247,3 +247,15 @@ for (const [largeur, hauteur] of [[1920, 1080], [3840, 2160]] as const)
     await expect(panneau(page).getByRole("button", { name: /Remonter/ })).toBeInViewport({ ratio: 1 });
     await expect(panneau(page).locator("h2")).toBeInViewport({ ratio: 1 });
   });
+
+test("« Actualiser » au doigt : une cible de 44 px, un appui, une demande", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await ouvrirParc(page, lus(DEMO));
+  await rendre(page, lus(DEMO));
+  expect(await defauts(page)).toEqual(RIEN);
+  await page.touchscreen.tap(...(await milieu(page, "#actualiser")));
+  await expect(etat(page)).toHaveText("Lecture des produits…");
+  expect(await messages(page)).toHaveLength(2);
+  await rendre(page, lus(DEMO.slice(0, 5)));
+  await expect(etat(page)).toHaveText("Produits à jour\u00a0: 5 produits.");
+});

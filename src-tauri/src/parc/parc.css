@@ -15,7 +15,7 @@ button,input{appearance:none;min-width:0;font:inherit;color:inherit;background:n
 button{cursor:pointer;touch-action:manipulation;transition:background .15s,transform .15s}
 button:focus-visible,input:focus-visible,#panneau:focus-visible{outline:3px solid #fff;outline-offset:2px;z-index:3}
 svg{width:1.45em;height:1.45em;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
-#demonstration{background:#ffd479;color:#2b1c00;border-radius:.6em;padding:.4em .9em}
+#demonstration,#echec{background:#ffd479;color:#2b1c00;border-radius:.6em;padding:.4em .9em}
 header,.marque,nav,.rang,form,.bas,.etiquette,.pages{display:flex;align-items:center}
 header{gap:1.4vw}
 .marque{gap:.7em}
@@ -109,6 +109,9 @@ form input:focus-visible{outline:none}
 #etat{overflow-wrap:anywhere}
 #etat[data-genre="erreur"]{color:#ffc48f}
 #source{text-align:right}
+.lecture{display:flex;align-items:center;justify-content:flex-end;gap:.8em}
+#actualiser{flex:none;min-height:32px;padding:0 .9em;border-radius:.7em;border:1px solid var(--bord);color:var(--texte);font-weight:600}
+#actualiser[aria-disabled=true]{color:var(--doux);cursor:default}
 
 dialog{background:#131e30;color:var(--texte);width:min(700px,92vw);max-height:92dvh;overflow:auto;border:1px solid var(--bord);border-radius:1.2em;padding:1.6em;font-size:max(15px,1em)}
 dialog::backdrop{background:#040911be}
@@ -118,11 +121,11 @@ kbd{font:inherit;font-weight:650;color:var(--texte);border:1px solid var(--bord)
 #exemples{display:flex;gap:.55em;flex-wrap:wrap;margin-top:1em}
 
 /* Tout l'écran, souvent touché : chaque cible fait 44 px au moins. */
-html[data-plein] button,[data-plein] #accueil,[data-plein] #plein{min-height:44px;min-width:44px}
+html[data-plein] button,[data-plein] #accueil,[data-plein] #plein,[data-plein] #actualiser{min-height:44px;min-width:44px}
 [data-plein] #mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}
 [data-plein] nav{gap:8px}
 /* La même chose dans une fenêtre, sur un écran sans souris. */
-@media(pointer:coarse){button,.carre,#accueil,#plein,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
+@media(pointer:coarse){button,.carre,#accueil,#plein,#actualiser,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
 
 /* Fenêtre étroite, ou texte agrandi à 200 % : tout s'écrit, la page défile. */
 @container(max-width:54.67em){
