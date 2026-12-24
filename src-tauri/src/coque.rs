@@ -265,6 +265,8 @@ struct Inner {
     active: Option<&'static str>,
     /// Bas de la barre d'onglets, en points depuis le haut de la fenêtre.
     top: f64,
+    /// Taille du texte du chat, que les pages des onglets prennent : 1 pour 100 %.
+    zoom: f64,
     /// L'onglet qui a tout l'écran. Toujours celui qui est devant.
     full: Option<&'static str>,
     /// L'onglet qui écoute des ordres au micro. Toujours celui qui est devant.
@@ -404,6 +406,7 @@ impl Shell {
             tabs: Vec::new(),
             active: None,
             top: DEFAULT_TOP,
+            zoom: 1.0,
             full: None,
             listening: None,
             restored: false,
@@ -651,6 +654,16 @@ impl Shell {
         let mut inner = self.0.lock().unwrap();
         let tab = inner.tabs.iter_mut().find(|tab| tab.key() == key);
         tab.and_then(|tab| tab.reloading.take()).unwrap_or_default()
+    }
+
+    /// Retient la taille du texte du chat, et rend les pages à mettre à la même.
+    /// Une valeur absurde ne change rien.
+    fn zoomed(&self, zoom: f64) -> Vec<&'static str> {
+        if !(zoom.is_finite() && zoom > 0.0) {
+            return Vec::new();
+        }
+        self.0.lock().unwrap().zoom = zoom;
+        self.loaded()
     }
 
     fn full(&self) -> Option<&'static str> {
@@ -949,6 +962,24 @@ pub fn page_ready(app: &AppHandle, key: &'static str) {
     tell_fullscreen(app, key, SHELL.full() == Some(key));
     for script in waiting {
         eval(app, key, script);
+    }
+}
+
+/// Taille du texte du chat : celle qu'une page d'onglet prend en s'ouvrant.
+pub fn chat_zoom() -> f64 {
+    SHELL.0.lock().unwrap().zoom
+}
+
+/// Le chat a changé de taille du texte (`zoom`, 1 pour 100 %) : la page de chaque
+/// onglet prend la même. Il n'y a qu'une valeur, celle du chat. Sur le fil principal.
+///
+/// La barre grandit avec le chat, et sa page redit alors où elle finit
+/// ([`coque_placer`]) : les vues se replacent sous elle.
+pub fn zoomed(zoom: f64) {
+    for key in SHELL.zoomed(zoom) {
+        if vue::zoom(key, zoom) {
+            tracing::info!("coque : page de l'onglet «\u{a0}{key}\u{a0}» à {:.0} %, comme le chat", zoom * 100.0);
+        }
     }
 }
 

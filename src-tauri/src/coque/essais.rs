@@ -574,6 +574,42 @@ fn un_seul_exemplaire_par_integration() {
     assert_eq!(ids(&shell), [CHAT, "studio", "notes"]);
 }
 
+/// Une seule taille du texte, celle du chat : chaque page chargée la prend, celle
+/// qui s'ouvre après aussi. Sans page, rien n'est à régler.
+#[test]
+fn les_pages_prennent_la_taille_du_texte_du_chat() {
+    let shell = Shell::new();
+    assert_eq!(shell.0.lock().unwrap().zoom, 1.0);
+    // Aucun onglet, puis un onglet épinglé et vide : la valeur attend.
+    assert_eq!(shell.zoomed(1.25), Vec::<&str>::new());
+    assert!(shell.add_empty(&NOTES, notes(), true));
+    assert_eq!(shell.zoomed(1.5), Vec::<&str>::new());
+    assert_eq!(shell.0.lock().unwrap().zoom, 1.5);
+    // Deux pages, dont une derrière : les deux suivent.
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.bring(CHAT);
+    assert_eq!(shell.zoomed(2.0), ["notes", "studio"]);
+    // Une valeur absurde ne touche à rien.
+    for absurd in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(shell.zoomed(absurd), Vec::<&str>::new());
+    }
+    assert_eq!(shell.0.lock().unwrap().zoom, 2.0);
+}
+
+/// Sous Windows, le chat n'est écouté que par la vue d'un onglet qui s'ouvre : ni au
+/// lancement, ni dans un réglage.
+#[test]
+fn sans_onglet_le_zoom_du_chat_n_est_pas_ecoute() {
+    let windows = include_str!("vue/webview2.rs");
+    let build = &windows[windows.find("pub fn build(").unwrap()..windows.find("unsafe fn close_doors(").unwrap()];
+    assert_eq!(windows.matches("follow_chat_zoom(").count(), 2, "sa définition et un appel");
+    assert_eq!(build.matches("follow_chat_zoom(").count(), 1);
+    for (name, source) in [("coque.rs", include_str!("../coque.rs")), ("lib.rs", include_str!("../lib.rs"))] {
+        assert!(!source.contains("ZoomFactor") && !source.contains("follow_chat_zoom"), "{name}");
+    }
+}
+
 /// Une page rouverte n'est plus celle qu'on fermait. Le délai de fermeture de la
 /// première, ou un rappel de sa vue arrivé en retard, ne ferme pas la seconde,
 /// onglet épinglé ou non.
