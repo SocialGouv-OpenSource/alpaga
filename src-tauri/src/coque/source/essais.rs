@@ -762,6 +762,32 @@ fn sans_integration_rien_ne_change() {
     }
 }
 
+/// Ce qui manque encore à une source, tant que ces deux tickets sont ouverts. Celui qui les
+/// ferme retire cet essai.
+#[test]
+fn aucune_source_au_registre_avant_ses_corrections() {
+    for (integration, _) in registre::all() {
+        assert!(
+            integration.source.is_none(),
+            "«\u{a0}{}\u{a0}» déclare une source\u{a0}: corriger d'abord #1248 (la clé, son effacement, son serveur) et #1249 \
+             (la lecture, sans gêner le chat ni les réglages)",
+            integration.key
+        );
+    }
+}
+
+/// L'app publiée garde le nom de toujours ; une version d'essai ne lit pas ses clés.
+#[test]
+fn chaque_version_a_ses_cles_au_trousseau() {
+    assert_eq!(vault_name(IDENTIFIER), "fr.gouv.social.alpaga.source");
+    let trial: Value = serde_json::from_str(include_str!("../../../tauri.essai.conf.json")).unwrap();
+    assert_ne!(vault_name(trial["identifier"].as_str().unwrap()), vault_name(IDENTIFIER));
+    // Un seul endroit ouvre le trousseau, et le nom n'y est pas écrit en dur.
+    let own = include_str!("../source.rs");
+    assert_eq!(own.matches("keyring::Entry::new(").count(), 1);
+    assert!(own.contains("keyring::Entry::new(&vault_name(IDENTIFIER), key)"));
+}
+
 /// La configuration retirée, une lecture en cours : la déconnexion efface quand même tout,
 /// et la lecture n'écrit rien après.
 #[tokio::test]

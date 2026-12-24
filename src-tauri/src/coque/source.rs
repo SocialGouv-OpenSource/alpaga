@@ -22,6 +22,9 @@
 //! - une lecture à la fois, un `GET`, en https, sans suivre de renvoi, et un délai
 //!   entre deux.
 //!
+//! **Pas encore dans tous les cas** : l'effacement peut échouer sans le dire, ou être manqué à la
+//! déconnexion, et la clé être liée à un autre serveur que celui affiché (#1248). Voir aussi #1249.
+//!
 //! La demande sort par le même chemin que celles du chat : le proxy réglé dans le
 //! système, et ses certificats.
 //!
@@ -55,7 +58,7 @@ use super::{
     registre::{self, Registered},
     reglage::{self, Settings},
 };
-use crate::matrix::MatrixService;
+use crate::{identite::IDENTIFIER, matrix::MatrixService};
 
 /// Temps laissé à une demande, réponse comprise.
 const DELAY: Duration = Duration::from_secs(10);
@@ -264,10 +267,15 @@ trait Vault: Send + Sync {
 /// Le trousseau du système, sous un nom à part de celui de la session.
 struct Keychain;
 
+/// Le nom de ses entrées. Une version d'essai a les siennes (`identite.rs`).
+fn vault_name(identifier: &str) -> String {
+    format!("{identifier}.source")
+}
+
 impl Keychain {
     fn entry(key: &str) -> Result<keyring::Entry, ()> {
         // Un essai qui arriverait ici écrirait dans le vrai trousseau.
-        if cfg!(test) { Err(()) } else { keyring::Entry::new("fr.gouv.social.alpaga.source", key).map_err(drop) }
+        if cfg!(test) { Err(()) } else { keyring::Entry::new(&vault_name(IDENTIFIER), key).map_err(drop) }
     }
 }
 
