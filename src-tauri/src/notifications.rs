@@ -1162,12 +1162,13 @@ fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
                 Badge::Nothing => "Alpaga".to_owned(),
             };
             let _ = tray.set_tooltip(Some(tooltip));
-            show_tray_dot(app, &tray, badge, previous);
+            show_tray_badge(app, &tray, badge, previous);
         }
     }
     // Linux : le nombre sur l'icône du lanceur, là où le bureau le permet
-    // (API Unity : Ubuntu, KDE), qui ne sait pas montrer un point ; et un point
-    // sur l'icône de la barre, dont l'info-bulle ne s'affiche pas.
+    // (API Unity : Ubuntu, KDE), qui ne sait pas montrer un point ; et la
+    // pastille sur l'icône de la zone de notification, dont l'info-bulle ne
+    // s'affiche pas.
     #[cfg(target_os = "linux")]
     {
         if let Some(window) = app.get_webview_window("main") {
@@ -1178,19 +1179,20 @@ fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
             let _ = window.set_badge_count(count);
         }
         if let Some(tray) = app.tray_by_id(TRAY) {
-            show_tray_dot(app, &tray, badge, previous);
+            show_tray_badge(app, &tray, badge, previous);
         }
     }
 }
 
-/// Windows et Linux : un point sur l'icône près de l'horloge, pour tout non-lu.
-/// Changée seulement quand il apparaît ou disparaît.
+/// Windows et Linux : la pastille sur l'icône près de l'horloge ou dans la
+/// zone de notification (#1292). Le nombre des mentions et des messages
+/// privés en rouge, un point bleu pour les autres non-lus : un simple message
+/// ne se confond plus avec une mention. Changée seulement quand la pastille
+/// change.
 #[cfg(all(desktop, not(target_os = "macos"), not(sans_tauri)))]
-fn show_tray_dot(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, previous: Option<Badge>) {
-    if previous.is_none_or(|previous| (previous == Badge::Nothing) != (badge == Badge::Nothing)) {
-        let base = tray_icon(app);
-        let icon = if badge == Badge::Nothing { base } else { icons::with_dot(&base) };
-        let _ = tray.set_icon(Some(icon));
+fn show_tray_badge(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, previous: Option<Badge>) {
+    if previous != Some(badge) {
+        let _ = tray.set_icon(Some(icons::tray_badge(&tray_icon(app), badge)));
     }
 }
 
@@ -1236,9 +1238,14 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Icône près de l'horloge : 16 px sur un écran à 100 %, 32 px sur un écran
-/// agrandi, que Windows réduit au besoin.
+/// agrandi, que Windows réduit au besoin. Linux : toujours 32 px. Le tableau
+/// de bord la met à sa taille, souvent plus de 16 px : agrandie, celle de
+/// 16 px rendrait flou le nombre de la pastille (#1292).
 #[cfg(all(desktop, not(target_os = "macos"), not(sans_tauri)))]
 fn tray_icon(app: &AppHandle) -> tauri::image::Image<'static> {
+    if cfg!(target_os = "linux") {
+        return icons::tray(true);
+    }
     let scale = app.get_webview_window("main").and_then(|window| window.scale_factor().ok());
     icons::tray(scale.is_some_and(|scale| scale > 1.0))
 }

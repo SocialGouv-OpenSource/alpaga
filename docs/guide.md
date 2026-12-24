@@ -246,7 +246,8 @@ Dans cette fenêtre, « Ignorer les mentions de tout le canal (@room) » fait d�
 - une pastille s’affiche sur son icône ;
 - son icône reste dans la barre des menus (Mac), près de l’horloge (Windows) ou dans la zone de notification (Linux) ;
 - sous Windows et Linux, un clic sur cette icône rouvre la fenêtre, ou la range si elle est déjà à l’écran ; le clic droit ouvre son menu, « Ouvrir Alpaga » ou « Quitter Alpaga » ;
-- s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point sur le bouton de la barre des tâches, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
+- sous Windows et Linux, l’icône près de l’horloge ou dans la zone de notification montre en rouge le nombre des mentions et des messages privés, « 9+ » au-delà de 9, comme dans Element ;
+- s’il n’y a que des messages ordinaires non lus, sans mention, la pastille montre un point (« • » dans le Dock, point bleu sur le bouton de la barre des tâches et sur l’icône près de l’horloge ou dans la zone de notification, alpaga à point dans la barre des menus). Pour ne compter que les mentions et les messages privés, choisissez « Mentions et messages privés seulement » dans « Notifications ».
 
 Pour quitter Alpaga pour de bon : « Quitter Alpaga » dans le menu de votre compte, Ctrl+Q sous Windows et Linux, ⌘Q sur Mac, ou le clic droit sur son icône près de l’horloge ou dans la zone de notification.
 
