@@ -2,6 +2,9 @@
 // rien ne part vers un service. Module pur, sans page : il s'essaie seul
 // (`src/parc/commandes.test.ts`).
 
+/** Un nom a 80 lettres au plus (`parc.rs`), et trois fautes au plus : au-delà, rien à rapprocher. */
+const PLUS_LONG = 83;
+
 /** Les listes que le fichier des produits désigne par leur rang (`parc.rs`). */
 export const PHASES = [
   "Amélioration continue",
@@ -69,7 +72,8 @@ const ORDRE = [
   "douzieme",
 ];
 const VERBE =
-  /^(?:faire?sunzoom|zoom(?:er|ez|e)?|focus|ouvr(?:ir|ez|e)(?:moi)?|affich(?:er|ez|e)(?:moi)?|montr(?:er|ez|e)(?:moi)?|cherch(?:er|ez|e)(?:moi)?|trouv(?:er|ez|e)(?:moi)?|voir)(?:sur)?/;
+  /^(?:fai(?:s|tes|re)unzoom|zoom(?:er|ez|e)?|focus|ouvr(?:ir|ez|e)(?:moi)?|affich(?:er|ez|e)(?:moi)?|montr(?:er|ez|e)(?:moi)?|cherch(?:er|ez|e)(?:moi)?|trouv(?:er|ez|e)(?:moi)?|voir)(?:sur)?/;
+const DEPARTEMENT = /^(?:le)?(?:departement|domaine)/;
 const OBJET =
   /^(?:lafiche(?:duproduit|de|du)?|leproduit|l?application|lesapplications|lesproduits|ledepartement|departement|ledomaine|domaine)/;
 const PAR_PHASE = [
@@ -120,16 +124,22 @@ export function creerCommandes(produits) {
 
   return function interpreter(texte) {
     const commande = normaliser(texte);
-    if (!commande || MUR.test(commande)) return { action: "mur" };
-    if (RETOUR.test(commande)) return { action: "retour" };
-    if (SUIVANT.test(commande)) return { action: "bouger", sens: 1 };
-    if (PRECEDENT.test(commande)) return { action: "bouger", sens: -1 };
+    if (!commande) return { action: "mur" };
+    // Le nom exact d'un produit passe avant tout mot réservé : « Accueil », « Veille »…
+    if (!noms.includes(commande)) {
+      if (MUR.test(commande)) return { action: "mur" };
+      if (RETOUR.test(commande)) return { action: "retour" };
+      if (SUIVANT.test(commande)) return { action: "bouger", sens: 1 };
+      if (PRECEDENT.test(commande)) return { action: "bouger", sens: -1 };
+    }
     // Un produit peut avoir un nombre pour nom : le nom exact passe avant le rang.
     const n = connu(commande) ? null : rang(commande);
     if (n !== null) return { action: "choisir", n };
 
     let cle = commande;
     if (!connu(cle)) cle = cle.replace(/(silvousplait|svp)$/, "").replace(VERBE, "");
+    // « Le département Rivière » : même si un produit porte ce nom.
+    const demande = !connu(cle) && DEPARTEMENT.test(cle);
     if (!connu(cle)) cle = cle.replace(OBJET, "");
     // Un article ne se retire que s'il est écrit à part : jamais le début d'un nom.
     if (!connu(cle)) {
@@ -137,26 +147,28 @@ export function creerCommandes(produits) {
       if (article && new RegExp(`(^|\\s)${article}\\s`, "i").test(texte)) cle = cle.slice(article.length);
     }
     if (!cle) return { action: "vide" };
-    if (MUR.test(cle)) return { action: "mur" };
-
-    const departement = departements.find((d) => normaliser(d) === cle);
+    const nomme = noms.includes(cle);
+    const departement = (!nomme || demande) && departements.find((d) => normaliser(d) === cle);
     if (departement) return groupe(garder((p) => p.departement === departement), departement, { departement });
-    if (/plusd(un|e1|1)(million|000000)/.test(cle))
-      return groupe(garder((p) => p.audience === PLUS_D_UN_MILLION), "Plus d’un million d’utilisateurs par an");
-    if (cle.includes("plusde100000") || cle.includes("plusdecentmille"))
-      return groupe(garder((p) => AU_DELA_DE_CENT_MILLE.includes(p.audience)), "Plus de 100 000 utilisateurs par an");
-    const phase = PAR_PHASE.findIndex((forme) => forme.test(cle));
-    if (phase !== -1) return groupe(garder((p) => p.phase === phase), PHASES[phase]);
+    if (!nomme) {
+      if (MUR.test(cle)) return { action: "mur" };
+      if (/plusd(un|e1|1)(million|000000)/.test(cle))
+        return groupe(garder((p) => p.audience === PLUS_D_UN_MILLION), "Plus d’un million d’utilisateurs par an");
+      if (cle.includes("plusde100000") || cle.includes("plusdecentmille"))
+        return groupe(garder((p) => AU_DELA_DE_CENT_MILLE.includes(p.audience)), "Plus de 100 000 utilisateurs par an");
+      const phase = PAR_PHASE.findIndex((forme) => forme.test(cle));
+      if (phase !== -1) return groupe(garder((p) => p.phase === phase), PHASES[phase]);
+    }
 
     // Un alias écrit en entier désigne ses produits, et eux seuls. Sinon le nom exact
     // d'abord, puis ceux qui le contiennent.
     const ids =
-      !noms.includes(cle) && alias.has(cle)
+      !nomme && alias.has(cle)
         ? alias.get(cle)
         : garder((_, i) => noms[i].includes(cle)).sort((a, b) => Number(noms[b] === cle) - Number(noms[a] === cle));
     if (ids.length) return groupe(ids, ids.length > 1 ? "Quel produit ouvrir\u00a0?" : "Fiche produit");
     // Une faute de frappe : le nom le plus proche, à confirmer.
-    if (cle.length >= 4 && noms.length) {
+    if (cle.length >= 4 && cle.length <= PLUS_LONG && noms.length) {
       const ecarts = noms.map((nom, i) =>
         Math.min(distance(cle, nom), ...(produits[i].alias ?? []).map((autre) => distance(cle, normaliser(autre)))),
       );

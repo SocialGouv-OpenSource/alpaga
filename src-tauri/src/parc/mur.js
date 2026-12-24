@@ -22,7 +22,7 @@ let tuiles = [];
 let groupe = null;
 let choisi = -1;
 let page = 0;
-/** D'où l'on est parti du mur : là où le focus revient. */
+/** D'où l'on est parti, dans le mur ou autour : là où le focus revient. */
 let depart = null;
 
 function el(balise, classe = "", texte) {
@@ -282,7 +282,9 @@ function montrer(source = -1) {
   });
   for (const filtre of $("departements").children)
     filtre.setAttribute("aria-pressed", String(groupe?.departement === filtre.dataset.departement));
-  if (ouvert && !etaitOuvert && mur.contains(document.activeElement)) depart = document.activeElement;
+  // Sur un écran que l'on touche, revenir au champ rouvrirait le clavier par-dessus le mur.
+  const ici = document.activeElement;
+  if (ouvert && ici !== document.body && !panneau.contains(ici) && !(dansLeChamp && tactile.matches)) depart = ici;
   mur.inert = ouvert;
   voile.inert = !ouvert;
   if (ouvert) {
@@ -497,7 +499,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
     if (choisi >= 0 || groupe) remonter();
-    else if (document.activeElement === champ) champ.blur();
+    else if (document.activeElement === champ) tuiles[0]?.focus();
     else if (plein) demanderLePleinEcran(false);
     return;
   }
@@ -615,7 +617,11 @@ function installer(donnees) {
   document.title = donnees.titre;
   $("titre").textContent = donnees.titre;
   $("entete").textContent = donnees.entete;
-  $("total").textContent = produits.length;
+  const [nombre, mot] = pluriel(produits.length).split(" ");
+  $("total").textContent = nombre;
+  $("accueil").querySelector("span").textContent = mot;
+  $("accueil").setAttribute("aria-label", `${nombre} ${mot}, revenir au mur`);
+  $("accueil").title = "Revenir au mur";
   batirLeMur();
   exemples();
 }

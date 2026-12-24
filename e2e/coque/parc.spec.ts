@@ -10,7 +10,7 @@ test("le mur : chaque tuile dit produit, département et phase ; rien n'est dema
   const { ailleurs, erreurs } = await ouvrirParc(page);
   expect(await page.locator("#mur .tuile").count()).toBe(32);
   await expect(page.locator("#accueil")).toHaveText("32 produits");
-  await expect(tuile(page, "Phare")).toHaveAccessibleName(/^Phare, département Littoral, \S/);
+  await expect(tuile(page, "Bigorneau")).toHaveAccessibleName(/^Bigorneau, département Littoral, \S/);
   await expect(page.locator("#mur").getByRole("group", { name: "Rivière, 7 produits" })).toBeAttached();
   // La couleur ne dit pas seule le département : son nom est écrit en tête de ses tuiles.
   await expect(page.locator(".repere")).toHaveText(["Forêt8", "Rivière7", "Montagne6", "Littoral6", "Prairie5"]);
@@ -98,11 +98,62 @@ test("une touche seule n'agit que dans la liste ; les chiffres y marchent aussi 
   }
 });
 
+test("le focus revient d'où l'on vient : un département, l'aide, le champ", async ({ page, suivant }) => {
+  await ouvrirParc(page);
+  const [riviere, montagne] = ["Rivière", "Montagne"].map((nom) => page.locator("#departements button", { hasText: nom }));
+  await riviere.focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toBeFocused();
+  // Une fiche de la liste, puis la liste, puis le mur : le départ reste le département.
+  await page.keyboard.press("2");
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Escape");
+  await expect(page.locator("#voile")).toBeHidden();
+  await expect(riviere).toBeFocused();
+  // D'un département à l'autre, liste ouverte : le dernier.
+  await page.keyboard.press("Enter");
+  await montagne.focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toHaveAccessibleName("Montagne");
+  await page.keyboard.press("Escape");
+  await expect(montagne).toBeFocused();
+  // Un exemple de l'aide : le bouton de l'aide.
+  const aide = page.getByRole("button", { name: "Aide et exemples" });
+  await aide.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Zoome sur Clairière" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toHaveAccessibleName("Clairière");
+  await page.keyboard.press("Escape");
+  await expect(aide).toBeFocused();
+  // Le champ, quitté pour la fiche.
+  await commander(page, "dune");
+  await panneau(page).getByRole("button", { name: /Remonter/ }).focus();
+  await page.keyboard.press("Escape");
+  await expect(champ(page)).toBeFocused();
+  // Depuis le champ, Échap va au mur, jamais nulle part ; Tab repart de là.
+  await page.keyboard.press("Escape");
+  await expect(tuile(page, "Clairière")).toBeFocused();
+  await page.keyboard.press(suivant);
+  await expect(tuile(page, "Sous-bois")).toBeFocused();
+});
+
+test("le bouton du nombre de produits dit ce qu'il fait, au singulier aussi ; la saisie est bornée", async ({ page }) => {
+  await ouvrirParc(page);
+  await expect(page.locator("#accueil")).toHaveAccessibleName("32 produits, revenir au mur");
+  await champ(page).click();
+  await page.keyboard.insertText("a".repeat(500));
+  await expect(champ(page)).toHaveValue("a".repeat(120));
+  await page.unrouteAll();
+  await ouvrirParc(page, { ...GRAND_MUR, produits: GRAND_MUR.produits.slice(0, 1) });
+  await expect(page.locator("#accueil")).toHaveText("1 produit");
+  await expect(page.locator("#accueil")).toHaveAccessibleName("1 produit, revenir au mur");
+});
+
 test("le champ de commande garde le focus, et l'état dit le résultat", async ({ page }) => {
   await ouvrirParc(page);
-  await commander(page, "zoome sur le phare");
-  await expect(panneau(page)).toHaveAccessibleName("Phare");
-  await expect(etat(page)).toHaveText(/^Fiche ouverte\s?: Phare, département Littoral/);
+  await commander(page, "zoome sur le bigorneau");
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await expect(etat(page)).toHaveText(/^Fiche ouverte\s?: Bigorneau, département Littoral/);
   await expect(champ(page)).toBeFocused();
   // La commande suivante s'écrit sans rien chercher.
   await page.keyboard.type("dézoome");
@@ -402,7 +453,7 @@ test("les produits du poste : aucun bandeau, plein écran compris", async ({ pag
 
 test("la page ne demande rien au moteur, hors le focus et le plein écran", async ({ page }) => {
   await ouvrirParc(page);
-  await tuile(page, "Phare").click();
+  await tuile(page, "Bigorneau").click();
   await page.keyboard.press("Escape");
   await commander(page, "en cadrage");
   await commander(page, "retour au mur");
@@ -421,11 +472,11 @@ test("contrastes : 4,5:1 pour les textes, 3:1 pour les contours", async ({ page 
   for (const quoi of ["#etat", "#source", "#entete", "#departements .etiquette", "#accueil"])
     expect(await contraste(page.locator(quoi)), quoi).toBeGreaterThanOrEqual(4.5);
   for (const quoi of ["#formulaire", "#aide"]) expect(await contraste(page.locator(quoi), "borderTopColor"), quoi).toBeGreaterThanOrEqual(3);
-  await tuile(page, "Phare").focus();
+  await tuile(page, "Bigorneau").focus();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowLeft");
-  expect(await contraste(tuile(page, "Phare"))).toBeGreaterThanOrEqual(4.5);
-  expect(await contraste(tuile(page, "Phare"), "outlineColor")).toBeGreaterThanOrEqual(3);
+  expect(await contraste(tuile(page, "Bigorneau"))).toBeGreaterThanOrEqual(4.5);
+  expect(await contraste(tuile(page, "Bigorneau"), "outlineColor")).toBeGreaterThanOrEqual(3);
   await page.locator("#departements button").nth(1).click();
   for (const quoi of [".option strong", ".option small", ".option .etiquette", "#panneau .discret"])
     expect(await contraste(page.locator(quoi)), quoi).toBeGreaterThanOrEqual(4.5);

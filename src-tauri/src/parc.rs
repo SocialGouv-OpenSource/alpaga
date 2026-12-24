@@ -263,7 +263,7 @@ mod tests {
         let mut value = json!({
             "titre": "Mur d'essai", "entete": "Service fictif", "source": "Inventé", "date": "hier",
             "produits": [
-                { "nom": "Phare", "departement": "Littoral", "phase": 0, "audience": 3 },
+                { "nom": "Bigorneau", "departement": "Littoral", "phase": 0, "audience": 3 },
                 { "nom": "Gué", "departement": "Rivière", "phase": 6, "audience": 6 },
             ],
         });
@@ -465,7 +465,7 @@ mod tests {
                 value["produits"] = (0..=MAX_PRODUCTS).map(|_| value["produits"][0].clone()).collect();
             }),
             file(|value| {
-                let one = |i| json!({ "nom": "Phare", "departement": format!("D{i}"), "phase": 0, "audience": 0 });
+                let one = |i| json!({ "nom": "Bigorneau", "departement": format!("D{i}"), "phase": 0, "audience": 0 });
                 value["produits"] = (0..=MAX_DEPARTMENTS).map(one).collect();
             }),
         ];

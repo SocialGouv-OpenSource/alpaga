@@ -26,8 +26,8 @@ describe("commandes du PARC", () => {
   });
 
   it("la casse, les accents, la ponctuation et l'article ne comptent pas", () => {
-    for (const phrase of ["Zoome sur le PHARE", "phare", "Zoome sur, Phare.", "montrez-moi le phare", "le phare s’il vous plaît", "Zoomez sur l’application Phare"])
-      expect(noms(phrase.replace("s’il vous plaît", "s'il vous plaît")), phrase).toEqual(["Phare"]);
+    for (const phrase of ["Zoome sur le BIGORNEAU", "bigorneau", "Zoome sur, Bigorneau.", "montrez-moi le bigorneau", "le bigorneau s’il vous plaît", "Zoomez sur l’application Bigorneau"])
+      expect(noms(phrase.replace("s’il vous plaît", "s'il vous plaît")), phrase).toEqual(["Bigorneau"]);
     expect(normaliser("Œuf à la « coque »")).toBe("oeufalacoque");
     // Un article collé fait partie du nom.
     expect(noms("Lisière")).toEqual(["Lisière"]);
@@ -39,8 +39,8 @@ describe("commandes du PARC", () => {
   });
 
   it("un sigle développé ouvre son produit ; partagé, il donne un choix", () => {
-    const long = "Portail d’harmonisation des avis et relevés";
-    for (const phrase of [long, `Zoome sur le ${long}`, "ouvre portail d'harmonisation des avis et releves"]) expect(noms(phrase), phrase).toEqual(["Phare"]);
+    const long = "Base d’inventaire des grèves et des oiseaux";
+    for (const phrase of [long, `Zoome sur le ${long}`, "ouvre base d'inventaire des greves et des oiseaux"]) expect(noms(phrase), phrase).toEqual(["Bigorneau"]);
     expect(noms("affiche l’espace de correspondance")).toEqual(["Écorce v2", "Écorce v3"]);
     expect(lire("Guichet unique d’échanje")).toMatchObject({ confirmer: true });
     // Le nom exact d'un autre produit passe avant un alias.
@@ -78,6 +78,32 @@ describe("commandes du PARC", () => {
     expect(avecNombre("18")).toMatchObject({ action: "groupe", ids: [0] });
   });
 
+  it("le nom exact d'un produit passe avant un mot réservé", () => {
+    const reserves = ["Veille", "Transfert", "Maintenance", "Accueil", "Suivant", "Retour", "Mur", "Plus d’un million", "Rivière"];
+    const lire = creerCommandes([
+      { nom: "Moulin", departement: "Rivière", phase: 5, audience: 4 },
+      ...reserves.map((nom) => ({ nom, departement: "Prairie", phase: 0, audience: 0 })),
+    ]);
+    reserves.forEach((nom, i) => {
+      for (const phrase of [nom, `Zoome sur ${nom}`, nom.toUpperCase()]) expect(lire(phrase), phrase).toMatchObject({ action: "groupe", ids: [i + 1] });
+    });
+    // Le mot réservé reste : sous une autre forme, ou si l'on dit que c'est un département.
+    expect(lire("en veille")).toMatchObject({ titre: "En sommeil", ids: [0] });
+    expect(lire("retour au mur")).toEqual({ action: "mur" });
+    for (const phrase of ["ouvre le département Rivière", "département rivière"]) expect(lire(phrase), phrase).toMatchObject({ departement: "Rivière", ids: [0] });
+  });
+
+  it("« fais un zoom sur », à toutes les personnes", () => {
+    for (const verbe of ["Fais", "Faites", "Faire"]) expect(noms(`${verbe} un zoom sur le bigorneau`), verbe).toEqual(["Bigorneau"]);
+  });
+
+  it("un texte plus long qu'un nom ne cherche pas de nom proche : une page de texte collée figerait la page", () => {
+    const proche = (lettres: number) => creerCommandes([{ nom: "n".repeat(lettres), departement: "Forêt", phase: 0, audience: 0 }])(`${"n".repeat(lettres - 1)}x`);
+    // Le moteur refuse un nom de plus de 80 lettres (`parc.rs`).
+    expect(proche(80)).toMatchObject({ confirmer: true });
+    expect(proche(84)).toEqual({ action: "inconnu" });
+  });
+
   it("une faute de frappe propose le nom le plus proche, à confirmer", () => {
     expect(lire("Belvedaire")).toMatchObject({ confirmer: true, titre: "Vouliez-vous dire…" });
     expect(noms("Belvedaire")).toEqual(["Belvédère"]);
@@ -86,6 +112,6 @@ describe("commandes du PARC", () => {
   it("dit quand il manque le nom, ou qu'il n'existe pas", () => {
     expect(lire("Zoome sur")).toEqual({ action: "vide" });
     expect(lire("quelque chose d’autre")).toEqual({ action: "inconnu" });
-    expect(creerCommandes([])("phare")).toEqual({ action: "inconnu" });
+    expect(creerCommandes([])("bigorneau")).toEqual({ action: "inconnu" });
   });
 });

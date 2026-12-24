@@ -219,6 +219,17 @@ test("deux appuis rapides ou un pincement n'agrandissent pas la page", async ({ 
   }
 });
 
+test("une fiche fermée au doigt ne rend pas le focus au champ : le clavier à l'écran reviendrait", async ({ page }) => {
+  await ouvrirParc(page);
+  await champ(page).tap();
+  await page.keyboard.type("dune");
+  await page.keyboard.press("Enter");
+  await viser(page, /Remonter/);
+  await panneau(page).getByRole("button", { name: /Remonter/ }).tap();
+  await expect(page.locator("#voile")).toBeHidden();
+  await expect(page.locator(".tuile", { hasText: "Dune" })).toBeFocused();
+});
+
 for (const [largeur, hauteur] of [[1920, 1080], [3840, 2160]] as const)
   test(`le clavier à l'écran prend la moitié de ${largeur} × ${hauteur} : le champ et le résultat restent visibles`, async ({ page }) => {
     await page.setViewportSize({ width: largeur, height: hauteur });

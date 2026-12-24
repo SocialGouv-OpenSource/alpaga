@@ -65,7 +65,7 @@ export const recus = (page: Page) => page.evaluate(() => (window as unknown as {
 export const GRAND_MUR = {
   titre: "Le PARC", entete: "Organisation fictive", source: "Inventé", date: "hier",
   produits: Array.from({ length: 240 }, (_, i) => ({
-    nom: ["PHARE", "Champignonnière", "OBSERVATOIRE-DES-MARÉES-ET-COURANTS", "Gué 2", "Meule de foin", "TÉLÉPHÉRIQUE", "Sentier des écureuils roux"][i % 7] + (i % 4 ? "" : ` ${i}`),
+    nom: ["MARÉE", "Champignonnière", "OBSERVATOIRE-DES-MARÉES-ET-COURANTS", "Gué 2", "Meule de foin", "TÉLÉPHÉRIQUE", "Sentier des écureuils roux"][i % 7] + (i % 4 ? "" : ` ${i}`),
     departement: `D${Math.floor(i / 48) + 1}`, phase: i % 7, audience: i % 7,
   })),
 };
