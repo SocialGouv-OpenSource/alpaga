@@ -14,6 +14,15 @@ function Faute([string] $Mot) { [Console]::Error.WriteLine($Mot); exit 1 }
 # l'écran, comme celui d'une app plus haute que lui. Elle écrit où il est, et ce qu'il contient.
 if ($Geste -eq "fenetre") {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Devanture {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr fenetre);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte touche, byte place, uint geste, UIntPtr plus);
+}
+"@
   $libre = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $essai = New-Object System.Windows.Forms.Form
   $essai.Text = "Essai des mains"
@@ -27,7 +36,19 @@ if ($Geste -eq "fenetre") {
   $champ.Dock = "Bottom"; $champ.TabIndex = 1
   $essai.Controls.Add($autre); $essai.Controls.Add($champ)
   $dire = { [IO.File]::WriteAllText($Quoi, "$($champ.Left + 40)|$($champ.Top + 10)|$($champ.Text)") }
-  $essai.add_Shown({ $essai.Activate() }); $essai.add_Shown($dire); $essai.add_Resize($dire); $champ.add_TextChanged($dire)
+  # Windows refuse le premier plan à un programme lancé en fond. Une touche Alt le débloque : c'est ce
+  # que fait l'app en s'ouvrant (tao, `force_window_active`). Elle seule en a besoin ici : les gestes
+  # sur l'app, plus bas, ne la forcent jamais devant.
+  $essai.add_Shown({
+    for ($i = 0; $i -lt 20 -and [Devanture]::GetForegroundWindow() -ne $essai.Handle; $i++) {
+      [Devanture]::keybd_event(0x12, 0x38, 1, [UIntPtr]::Zero)
+      [Devanture]::keybd_event(0x12, 0x38, 3, [UIntPtr]::Zero)
+      [void] [Devanture]::SetForegroundWindow($essai.Handle)
+      Start-Sleep -Milliseconds 100
+    }
+    [void] $autre.Focus()
+  })
+  $essai.add_Shown($dire); $essai.add_Resize($dire); $champ.add_TextChanged($dire)
   [System.Windows.Forms.Application]::Run($essai)
   exit 0
 }
