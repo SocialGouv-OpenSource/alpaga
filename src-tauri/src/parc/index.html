@@ -9,6 +9,7 @@
 </head>
 <body>
 <p id="demonstration" hidden><strong>Données de démonstration</strong><span id="raison"></span></p>
+<p id="echec" hidden><strong>Produits non relus</strong><span></span></p>
 <header>
   <div class="marque">
     <svg viewBox="0 0 34 34" aria-hidden="true"><rect width="15" height="15" rx="4"/><rect class="b" x="19" width="15" height="15" rx="4"/><rect class="c" y="19" width="15" height="15" rx="4"/><rect class="d" x="19" y="19" width="15" height="15" rx="4"/></svg>
@@ -26,12 +27,15 @@
   <div id="voile" hidden><section id="panneau" tabindex="-1"></section></div>
 </main>
 <footer>
+  <div class="commandes">
+  <button type="button" id="micro" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3"/></svg><span>Parler</span><i aria-hidden="true"></i></button>
   <form id="formulaire">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
     <input id="commande" aria-label="Commande ou nom de produit" placeholder="Nom du produit ou commande…" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120">
     <button type="button" id="valider" class="carre" aria-label="Valider" title="Valider"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v10H5m5-5-5 5 5 5"/></svg></button>
   </form>
-  <div class="bas"><p id="etat" role="status"></p><p id="source"></p></div>
+  </div>
+  <div class="bas"><p id="etat" role="status"></p><div class="lecture"><p id="source"></p><button type="button" id="actualiser" hidden>Actualiser</button></div></div>
 </footer>
 <dialog id="guide" aria-labelledby="guide-titre">
   <div class="rang"><h2 id="guide-titre">Parcourir le mur</h2><button type="button" class="carre fermer" aria-label="Fermer l’aide">×</button></div>

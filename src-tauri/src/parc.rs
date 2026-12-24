@@ -2,7 +2,9 @@
 //!
 //! La page (`parc/`) est du code de l'app, embarqué dans le binaire. Elle n'a
 //! ni permission, ni réseau, ni donnée gardée, ni message à elle : elle lit un
-//! seul fichier, `parc.json`, que le moteur écrit pour elle à l'ouverture.
+//! seul fichier, `parc.json`, que le moteur écrit pour elle à l'ouverture. Elle
+//! peut seulement demander à relire sa source, si le poste en a une. Avec la voix
+//! (`voix.rs`, fonction Cargo éteinte par défaut), elle a le micro, sur demande.
 //!
 //! Les produits ne sont pas dans le dépôt, qui est public. Ils viennent d'un
 //! fichier du poste, `parc.json`, dans le dossier de configuration de l'app. Le
@@ -10,25 +12,48 @@
 //! connus et bornés. Sans fichier, ou s'il est refusé, elle montre un jeu
 //! inventé (`parc/demonstration.json`), en entier, et le dit. Les deux ne se
 //! mélangent jamais.
+//!
+//! Si le poste a une configuration Grist (`parc/grist.rs`), les produits viennent
+//! de là : les derniers lus dès l'ouverture, puis ceux du moment. Le fichier ne sert
+//! alors que tant que rien n'a été lu.
 
 use std::{collections::BTreeSet, io::Read, path::Path, sync::Arc};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::coque::{
     self, Behaviour, EmptyState, Followup, OpenError, Opening, Pending,
-    declaration::{Action, Embedded, Empty, Icon, Integration, OPEN_ACTION, Setting},
+    declaration::{Action, Embedded, Empty, Icon, Integration, OPEN_ACTION, Permission, Setting, Source},
     regles::{Generated, Message},
+    source::{self, State},
 };
 use crate::texte;
+
+mod grist;
+
+// Les essais la compilent toujours : un changement ailleurs ne peut pas la casser sans bruit.
+#[cfg(any(feature = "voix", test))]
+mod voix;
+
+/// Avec la voix : une phrase, une seconde lecture, et l'état de l'écoute.
+const PHRASE: &str = "phrase";
+const AGAIN: &str = "relire";
+const LISTEN: &str = "ecoute";
 
 /// Le fichier des produits, sur le poste comme pour la page.
 const DATA: &str = "parc.json";
 const DEMO: &str = include_str!("parc/demonstration.json");
 
-/// Ce que le PARC reçoit de la coque : ses fichiers, et rien d'autre.
-pub const PARC: Integration = {
+/// Ce que le PARC reçoit de la coque : ses fichiers, et les produits que le moteur
+/// lit pour lui. Rien d'autre.
+pub const PARC: Integration = declared(VOICE);
+
+/// Le même sans la voix, là où le micro ne pourrait pas se couper (macOS 11).
+const SILENT: Integration = declared(false);
+
+const fn declared(voice: bool) -> Integration {
     let mut parc = Integration::new("parc", "alpaga-parc");
     // La page est à nous, sans une ligne d'un tiers : elle peut s'ouvrir sans droit au micro.
     parc.own_code = true;
@@ -37,8 +62,14 @@ pub const PARC: Integration = {
         Embedded { path: "parc.css", body: include_bytes!("parc/parc.css") },
         Embedded { path: "mur.js", body: include_bytes!("parc/mur.js") },
         Embedded { path: "commandes.js", body: include_bytes!("parc/commandes.js") },
+        Embedded { path: "ecoute.js", body: include_bytes!("parc/ecoute.js") },
+        Embedded { path: "oreille.js", body: include_bytes!("parc/oreille.js") },
+        Embedded { path: "phrases.js", body: include_bytes!("parc/phrases.js") },
+        Embedded { path: "capture.js", body: include_bytes!("parc/capture.js") },
+        Embedded { path: "relecture.js", body: include_bytes!("parc/relecture.js") },
     ];
     parc.generated = &[DATA];
+    parc.source = Some(Source { secret: "Clé d’accès à Grist", query: grist::query, shown, file: DATA });
     parc.title = "Le PARC";
     parc.icon = Icon::Grid;
     parc.setting = Setting {
@@ -49,12 +80,17 @@ pub const PARC: Integration = {
     parc.opens_alone = true;
     parc.pinnable = true;
     parc.fullscreen = true;
+    if voice {
+        parc.permissions = &[Permission::Microphone];
+        parc.listens = true;
+        parc.messages = &[PHRASE, AGAIN, LISTEN];
+    }
     parc.empty = Empty {
         phrase: "Le mur des produits n’est pas ouvert.",
         actions: &[Action { id: OPEN_ACTION, label: "Ouvrir le PARC" }],
     };
     parc
-};
+}
 
 // ------------------------------------------------------------ les données
 
@@ -79,6 +115,8 @@ struct Product {
     phase: u8,
     audience: u8,
     /// D'autres façons d'écrire son nom : un sigle développé, par exemple.
+    /// Une ou deux lettres ne retrouvent un produit que si elles sont son nom entier, ou un
+    /// alias entier : un sigle de deux lettres se déclare donc ici.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     alias: Vec<String>,
 }
@@ -104,6 +142,38 @@ struct Served {
     park: Park,
     /// Les produits sont inventés : la page l'affiche, avec la raison.
     demonstration: Option<String>,
+    /// La page montre le bouton du micro.
+    voix: bool,
+    /// Les produits se relisent : la page montre « Actualiser ». Absent sans source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lecture: Option<Reading>,
+}
+
+/// Où en est la lecture des produits.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+struct Reading {
+    /// Quand les produits affichés ont été lus, en millisecondes depuis 1970. Rien si
+    /// ceux-là n'ont pas été lus à la source.
+    quand: Option<u64>,
+    /// Lignes de la table non reprises.
+    ignorees: usize,
+    /// Pourquoi la dernière lecture n'a rien donné.
+    erreur: Option<String>,
+}
+
+const VOICE: bool = cfg!(feature = "voix");
+
+/// La voix est-elle proposée ici ? Seulement si la coque sait refuser le micro, et le couper.
+fn voice() -> bool {
+    VOICE && coque::can_listen()
+}
+
+/// Ce que la source garde : les produits, et le nombre de lignes laissées de côté.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    parc: Park,
+    ignorees: usize,
 }
 
 /// Un texte tel qu'il se voit : sans caractère de mise en forme, ni blanc aux
@@ -126,14 +196,18 @@ fn plain(text: &str, max: usize, required: bool) -> bool {
         && !text.chars().any(|c| c.is_control() || texte::is_line_separator(c) || matches!(c, '<' | '>'))
 }
 
-/// Vérifie le contenu du fichier. L'erreur dit où, jamais quoi : elle va au
+/// Un fichier JSON écrit sur ce poste. L'erreur dit où, jamais quoi : elle va au
 /// journal et à l'écran.
-fn parse(bytes: &[u8]) -> Result<Park, String> {
+fn json_of<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     // La marque que PowerShell 5 et le Bloc-notes mettent au début d'un fichier UTF-8.
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    let park: Park = serde_json::from_slice(bytes)
-        .map_err(|error| format!("contenu inattendu, ligne {}, colonne {}", error.line(), error.column()))?;
-    checked(park)
+    serde_json::from_slice(bytes)
+        .map_err(|error| format!("contenu inattendu, ligne {}, colonne {}", error.line(), error.column()))
+}
+
+/// Vérifie le contenu du fichier des produits.
+fn parse(bytes: &[u8]) -> Result<Park, String> {
+    checked(json_of(bytes)?)
 }
 
 /// Des produits, d'où qu'ils viennent : leurs textes tels qu'ils se voient, puis ce
@@ -154,16 +228,8 @@ fn checked(mut park: Park) -> Result<Park, String> {
     if park.produits.is_empty() || park.produits.len() > MAX_PRODUCTS {
         return Err(format!("entre 1 et {MAX_PRODUCTS} produits attendus"));
     }
-    for (index, product) in park.produits.iter().enumerate() {
-        let valid = plain(&product.nom, MAX_NAME, true)
-            && plain(&product.departement, MAX_DEPARTMENT, true)
-            && product.phase < PHASES
-            && product.audience < AUDIENCES
-            && product.alias.len() <= MAX_ALIASES
-            && product.alias.iter().all(|alias| plain(alias, MAX_NAME, true));
-        if !valid {
-            return Err(format!("produit n° {} non valide", index + 1));
-        }
+    if let Some(index) = park.produits.iter().position(|product| !valid(product)) {
+        return Err(format!("produit n° {} non valide", index + 1));
     }
     let departments: BTreeSet<&str> = park.produits.iter().map(|product| product.departement.as_str()).collect();
     if departments.len() > MAX_DEPARTMENTS {
@@ -172,9 +238,28 @@ fn checked(mut park: Park) -> Result<Park, String> {
     Ok(park)
 }
 
-/// Les produits du poste ; `None` s'il n'y a pas de fichier. Lu borné.
-fn read(path: &Path) -> Result<Option<Park>, String> {
-    let file = match std::fs::File::open(path) {
+/// Un produit que la page sait montrer.
+fn valid(product: &Product) -> bool {
+    plain(&product.nom, MAX_NAME, true)
+        && plain(&product.departement, MAX_DEPARTMENT, true)
+        && product.phase < PHASES
+        && product.audience < AUDIENCES
+        && product.alias.len() <= MAX_ALIASES
+        && product.alias.iter().all(|alias| plain(alias, MAX_NAME, true))
+}
+
+/// Ouvre un fichier ordinaire du poste, ou un lien vers un tel fichier. Un tube nommé ferait
+/// attendre sans fin.
+fn open_plain(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    std::fs::File::open(path)
+}
+
+/// Un fichier de configuration du poste, lu borné ; `None` s'il n'y en a pas.
+fn load(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let file = match open_plain(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("fichier illisible".into()),
@@ -184,23 +269,76 @@ fn read(path: &Path) -> Result<Option<Park>, String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(format!("fichier de plus de {} Ko", MAX_BYTES / 1024));
     }
-    parse(&bytes).map(Some)
+    Ok(Some(bytes))
+}
+
+/// Les produits du poste ; `None` s'il n'y a pas de fichier.
+fn read(path: &Path) -> Result<Option<Park>, String> {
+    load(path)?.map(|bytes| parse(&bytes)).transpose()
 }
 
 /// Ce que la page affiche : tous les produits du poste, sinon tout le jeu inventé.
 fn served(read: Result<Option<Park>, String>) -> Served {
     let why = match read {
-        Ok(Some(park)) => return Served { park, demonstration: None },
+        Ok(Some(park)) => return Served { park, demonstration: None, voix: voice(), lecture: None },
         Ok(None) => format!("aucun fichier {DATA} sur ce poste"),
         Err(why) => format!("le fichier {DATA} de ce poste est refusé ({why})"),
     };
     let park = parse(DEMO.as_bytes()).expect("jeu de démonstration valide (essai)");
-    Served { park, demonstration: Some(why) }
+    Served { park, demonstration: Some(why), voix: voice(), lecture: None }
+}
+
+/// Ce que la page affiche, source comprise : les derniers produits lus, avec leur date ;
+/// à défaut, ceux du fichier, ou le jeu inventé. Jamais un mélange. Sans source sur ce
+/// poste, seul le fichier compte.
+fn current(dir: &Path, state: &State) -> Served {
+    let file = || served(read(&dir.join(DATA)));
+    if !state.configured {
+        return file();
+    }
+    // Gardés par une autre version de l'app, ils passent les mêmes règles.
+    let kept = state.kept.as_ref().and_then(|kept| {
+        let Kept { parc, ignorees } = serde_json::from_value(kept.donnees.clone()).ok()?;
+        Some((checked(parc).ok()?, ignorees, kept.quand))
+    });
+    let mut reading = Reading { erreur: state.failed.clone(), ..Reading::default() };
+    let mut shown = match kept {
+        Some((park, ignorees, quand)) => {
+            (reading.quand, reading.ignorees) = (Some(quand), ignorees);
+            Served { park, demonstration: None, voix: voice(), lecture: None }
+        }
+        None => match read(&dir.join(DATA)) {
+            Ok(None) => Served {
+                demonstration: Some("les produits de ce poste n’ont pas encore été lus".into()),
+                ..served(Ok(None))
+            },
+            read => served(read),
+        },
+    };
+    shown.lecture = Some(reading);
+    shown
+}
+
+fn shown(dir: &Path, state: &State) -> Value {
+    let served = current(dir, state);
+    #[cfg(any(feature = "voix", test))]
+    remember(&served);
+    serde_json::to_value(served).unwrap_or_default()
 }
 
 // ----------------------------------------------------- ce que fait l'onglet
 
 struct Parc;
+
+/// Les produits que la page montre, dans l'ordre du fichier : elle les désigne par leur rang.
+#[cfg(any(feature = "voix", test))]
+static SHOWN: std::sync::Mutex<Vec<Product>> = std::sync::Mutex::new(Vec::new());
+
+/// À l'ouverture, puis à chaque relecture : les rangs que la page envoie sont ceux de sa liste.
+#[cfg(any(feature = "voix", test))]
+fn remember(served: &Served) {
+    SHOWN.lock().unwrap().clone_from(&served.park.produits);
+}
 
 pub fn behaviour() -> Arc<dyn Behaviour> {
     Arc::new(Parc)
@@ -208,14 +346,16 @@ pub fn behaviour() -> Arc<dyn Behaviour> {
 
 fn open(app: &AppHandle) -> Result<(), String> {
     let dir = app.path().app_config_dir().map_err(|_| "dossier de configuration introuvable")?;
-    let served = served(read(&dir.join(DATA)));
+    let served = current(&dir, &source::opening(app, &PARC));
     match &served.demonstration {
         None => tracing::info!("parc : {} produits lus", served.park.produits.len()),
         Some(why) => tracing::warn!("parc : données de démonstration, {why}"),
     }
+    #[cfg(any(feature = "voix", test))]
+    remember(&served);
     let body = serde_json::to_vec(&served).map_err(|error| error.to_string())?;
     let opening = Opening {
-        integration: &PARC,
+        integration: if voice() { &PARC } else { &SILENT },
         url: format!("{}/index.html", PARC.origin()),
         bridge: "",
         hosts: Vec::new(),
@@ -234,15 +374,35 @@ fn open(app: &AppHandle) -> Result<(), String> {
 }
 
 impl Behaviour for Parc {
-    /// Sa déclaration n'annonce aucun genre : la coque n'en laisse passer aucun.
+    /// Sans la voix, sa déclaration n'annonce aucun genre : la coque n'en laisse passer aucun.
+    /// Relire les produits, c'est elle qui s'en charge.
+    #[cfg(not(any(feature = "voix", test)))]
     fn message(&self, _app: &AppHandle, _message: Message) {}
+
+    #[cfg(any(feature = "voix", test))]
+    fn message(&self, app: &AppHandle, message: Message) {
+        match message.genre {
+            PHRASE => voix::phrase(app, message.rang, &message.contenu),
+            AGAIN => voix::again(message.rang, &message.contenu, &SHOWN.lock().unwrap()),
+            LISTEN => voix::listen(app, message.rang, &message.contenu),
+            _ => {}
+        }
+    }
+
+    #[cfg(any(feature = "voix", test))]
+    fn silenced(&self, app: &AppHandle, turn: u64, why: &str) {
+        voix::silenced(app, turn, why);
+    }
 
     /// Rien à finir : la vue se ferme tout de suite.
     fn closing(&self, app: &AppHandle, _why: &str) {
         coque::close(app, PARC.key);
     }
 
-    fn closed(&self, _app: &AppHandle) {}
+    fn closed(&self, _app: &AppHandle) {
+        #[cfg(any(feature = "voix", test))]
+        voix::release();
+    }
 
     fn exit(&self, _app: &AppHandle) {}
 
@@ -274,6 +434,11 @@ mod tests {
         fichiers,
         regles::{Asked, Rules},
         reseau,
+        source::essais::Bench,
+    };
+    use matrix_sdk::test_utils::wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
     };
 
     fn rules() -> Rules {
@@ -298,13 +463,19 @@ mod tests {
     fn le_parc_n_a_droit_qu_a_ses_fichiers() {
         let parc = PARC;
         assert_eq!(parc.faults(), Vec::<String>::new());
-        assert!(parc.own_code && parc.permissions.is_empty() && parc.messages.is_empty());
+        // La voix, si elle est compilée, ouvre le micro et trois genres ; rien d'autre.
+        assert_eq!(parc.permissions, if VOICE { &[Permission::Microphone][..] } else { &[] });
+        assert_eq!(
+            (parc.messages.len(), parc.listens, parc.own_code),
+            if VOICE { (3, true, true) } else { (0, false, true) }
+        );
         assert_eq!((parc.network, parc.profile, parc.folder), (Network::None, None, None));
+        assert!(parc.source.is_some());
         assert!(!parc.page.wasm && !parc.page.inline_styles && !parc.page.local_data);
         assert!(parc.reserved && parc.opens_alone && parc.pinnable && parc.single && parc.fullscreen);
         let rules = rules();
         for asked in [Asked::Microphone, Asked::Camera, Asked::Other] {
-            assert!(!rules.permission(asked), "{asked:?}");
+            assert_eq!(rules.permission(asked), VOICE && asked == Asked::Microphone, "{asked:?}");
         }
         let policy = rules.csp(Some("abc"));
         assert!(policy.contains("connect-src 'self';") && policy.contains("style-src 'self';"), "{policy}");
@@ -312,22 +483,54 @@ mod tests {
         assert!(!rules.navigation("https://exemple.org/") && !rules.navigation("alpaga-studio://localhost/"));
     }
 
+    /// La seconde lecture d'une phrase cherche ses noms dans la liste que la page montre : celle
+    /// de la dernière relecture, pas celle de l'ouverture.
+    #[cfg(any(feature = "voix", test))]
+    #[test]
+    fn la_seconde_lecture_suit_les_produits_relus() {
+        let dir = std::env::temp_dir().join("alpaga-parc-absent");
+        let names = || SHOWN.lock().unwrap().iter().map(|product| product.nom.clone()).collect::<Vec<_>>();
+        let state = |nom: &str| State {
+            configured: true,
+            kept: Some(
+                serde_json::from_value(json!({
+                    "adresse": "https://exemple.org/", "quand": 1,
+                    "donnees": { "parc": { "titre": "Mur", "produits": [
+                        { "nom": nom, "departement": "Littoral", "phase": 0, "audience": 0 },
+                    ] }, "ignorees": 0 },
+                }))
+                .unwrap(),
+            ),
+            failed: None,
+        };
+        // D'autres essais servent la page en même temps, et changent la liste : on s'y reprend.
+        for nom in ["Bigorneau", "Galet"] {
+            assert!((0..1000).any(|_| {
+                shown(&dir, &state(nom));
+                names() == [nom]
+            }));
+        }
+    }
+
     /// Les essais de la page (`e2e/coque`) la servent avec les en-têtes que la coque lui
     /// donne, sur Mac et sous Windows : ils les lisent dans ce fichier, et nulle part ailleurs.
+    /// Avec la voix, seul le micro s'ouvre.
     #[test]
     fn les_essais_de_la_page_jouent_les_politiques_de_la_coque() {
+        const HEARD: Integration = declared(true);
         let read: Value = serde_json::from_str(include_str!("../../e2e/coque/politiques.json")).unwrap();
-        let headers = |form| {
+        let headers = |parc: &'static Integration, form| {
             json!({
-                "content-security-policy": reseau::csp(&PARC, &[], Some("essai"), form),
-                "permissions-policy": rules().features(),
+                "content-security-policy": reseau::csp(parc, &[], Some("essai"), form),
+                "permissions-policy": Rules::new(parc, Vec::new(), None, Vec::new()).unwrap().features(),
             })
         };
-        let expected = json!({ "mac": headers(Form::Scheme), "windows": headers(Form::Host) });
+        let systems = |parc| json!({ "mac": headers(parc, Form::Scheme), "windows": headers(parc, Form::Host) });
+        let expected = json!({ "sans": systems(&SILENT), "voix": systems(&HEARD) });
         assert_eq!(read, expected, "à recopier dans e2e/coque/politiques.json :\n{expected:#}\n");
         // Ce que la coque sert vraiment sur ce système, au nonce près.
         let served = fichiers::serve(&rules(), "/index.html", Ok("essai".into()));
-        let here = &read[if cfg!(windows) { "windows" } else { "mac" }];
+        let here = &read[if VOICE { "voix" } else { "sans" }][if cfg!(windows) { "windows" } else { "mac" }];
         for (name, value) in here.as_object().unwrap() {
             assert_eq!(served.headers()[name.as_str()], value.as_str().unwrap(), "{name}");
         }
@@ -353,6 +556,7 @@ mod tests {
             ("/parc.css", "text/css; charset=utf-8"),
             ("/mur.js", "text/javascript; charset=utf-8"),
             ("/commandes.js", "text/javascript; charset=utf-8"),
+            ("/relecture.js", "text/javascript; charset=utf-8"),
             ("/parc.json", "application/json"),
         ] {
             let response = get(path);
@@ -411,6 +615,34 @@ mod tests {
         std::fs::write(&path, vec![b' '; MAX_BYTES as usize + 1]).unwrap();
         assert_eq!(read(&path), Err("fichier de plus de 512 Ko".into()));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Seul un fichier ordinaire se lit, directement ou par un lien. Un tube nommé est refusé
+    /// aussitôt, sans attendre que quelqu'un y écrive.
+    #[cfg(unix)]
+    #[test]
+    fn seul_un_fichier_ordinaire_se_lit() {
+        let dir = std::env::temp_dir().join(format!("alpaga-parc-tube-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, link, pipe) = (dir.join("fichier"), dir.join("lien"), dir.join("tube"));
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let (send, read) = std::sync::mpsc::channel();
+        let refused = Err("fichier illisible".to_owned());
+        for (path, expected) in [
+            (file, Ok(Some(b"x".to_vec()))),
+            (link, Ok(Some(b"x".to_vec()))),
+            (pipe, refused.clone()),
+            (dir.clone(), refused),
+            (dir.join("absent"), Ok(None)),
+        ] {
+            let send = send.clone();
+            std::thread::spawn(move || send.send(load(&path)).unwrap());
+            let found = read.recv_timeout(std::time::Duration::from_secs(20)).expect("une lecture attend sans fin");
+            assert_eq!(found, expected);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// PowerShell 5 met une marque au début du fichier (`-Encoding UTF8`) : ignorée. Une
@@ -552,5 +784,94 @@ mod tests {
             let error = parse(bytes).expect_err(&format!("cas {index}"));
             assert!(!error.contains("SECRET") && error.len() < 120, "cas {index} : {error}");
         }
+    }
+
+    /// Un faux Grist : la table d'essai, puis une panne.
+    async fn grist() -> MockServer {
+        let server = MockServer::start().await;
+        let records = || Mock::given(method("GET")).and(path("/api/docs/docFictif/tables/Produits/records"));
+        let table = ResponseTemplate::new(200).set_body_json(grist::tests::rows());
+        records().respond_with(table).up_to_n_times(1).mount(&server).await;
+        records().respond_with(ResponseTemplate::new(500).set_body_string("SECRET")).mount(&server).await;
+        server
+    }
+
+    /// Avec `grist.json` : le jeu inventé et son bandeau tant que rien n'a été lu, puis les
+    /// produits de la table, gardés pour l'ouverture suivante, et laissés là par un échec.
+    #[tokio::test]
+    async fn les_produits_viennent_de_grist_s_il_est_configure() {
+        let server = grist().await;
+        let mut bench = Bench::of(&PARC, "parc");
+        std::fs::write(bench.config().join("grist.json"), grist::tests::written(&server.uri()).to_string()).unwrap();
+        bench.keep("cle-fictive");
+        let first = bench.opened();
+        assert_eq!(first["demonstration"], "les produits de ce poste n’ont pas encore été lus");
+        assert_eq!(first["lecture"], json!({ "quand": null, "ignorees": 0, "erreur": null }));
+
+        let read = bench.refresh().await;
+        assert_eq!((&read["demonstration"], &read["titre"]), (&Value::Null, &json!("Mur d'essai")));
+        let names: Vec<_> =
+            read["produits"].as_array().unwrap().iter().map(|one| one["nom"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Bigorneau", "Gué"]);
+        assert_eq!((&read["lecture"]["ignorees"], &read["lecture"]["erreur"]), (&json!(3), &Value::Null));
+        assert!(read["lecture"]["quand"].is_u64());
+        assert_eq!(bench.opened(), read);
+
+        let failed = bench.refresh().await;
+        assert!(failed["lecture"]["erreur"].as_str().unwrap().starts_with("le serveur a répondu par une erreur (500)"));
+        assert_eq!((&failed["produits"], &failed["lecture"]["quand"]), (&read["produits"], &read["lecture"]["quand"]));
+        for hidden in ["SECRET", "127.0.0.1", "docFictif", "cle-fictive"] {
+            assert!(!failed.to_string().contains(hidden) && !read.to_string().contains(hidden), "{hidden}");
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+
+        // La clé effacée : plus un produit de la table, et le bandeau revient avec les inventés.
+        bench.keep("");
+        let demo = parse(DEMO.as_bytes()).unwrap();
+        assert_eq!(bench.opened()["produits"], serde_json::to_value(&demo.produits).unwrap());
+        assert!(bench.opened()["demonstration"].is_string());
+    }
+
+    /// Sans `grist.json` : la page reçoit ce qu'elle recevait avant, au champ près, et aucune
+    /// demande ne part, même si elle le demandait.
+    #[tokio::test]
+    async fn sans_grist_rien_ne_change() {
+        let mut bench = Bench::of(&PARC, "sans-grist");
+        for content in [None, Some(file(|_| {})), Some(b"pas du json".to_vec())] {
+            if let Some(content) = content {
+                std::fs::write(bench.config().join(DATA), content).unwrap();
+            }
+            let expected = serde_json::to_value(served(read(&bench.config().join(DATA)))).unwrap();
+            let fields: Vec<_> = expected.as_object().unwrap().keys().map(String::as_str).collect();
+            // Avec le micro ou sans : la page le sait toujours.
+            assert_eq!(fields.len(), 7, "{fields:?}");
+            assert!(!fields.contains(&"lecture"));
+            assert_eq!(bench.opened(), expected);
+            assert_eq!(bench.refresh().await, expected);
+        }
+    }
+
+    /// Tant que rien n'a été lu, le fichier du poste sert encore, sans bandeau. Une
+    /// configuration refusée se dit et n'en prive pas ; des données gardées que la page ne
+    /// saurait montrer ne comptent pas.
+    #[test]
+    fn a_defaut_de_grist_le_fichier_du_poste() {
+        let dir = std::env::temp_dir().join(format!("alpaga-parc-defaut-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(DATA), file(|_| {})).unwrap();
+        std::fs::write(dir.join("grist.json"), b"{}").unwrap();
+        let why = grist::query(&dir).err().unwrap();
+        assert!(why.starts_with("grist.json\u{a0}: contenu inattendu, ligne 1"), "{why}");
+        let state = State { configured: true, failed: Some(why.clone()), ..State::default() };
+        let page = current(&dir, &state);
+        assert_eq!((page.park.titre.as_str(), page.demonstration), ("Mur d'essai", None));
+        assert_eq!(page.lecture, Some(Reading { erreur: Some(why), ..Reading::default() }));
+        let bad: source::Kept = serde_json::from_value(json!({
+            "adresse": "x", "quand": 5, "donnees": { "ignorees": 0, "parc": { "titre": "Autre", "produits": [] } },
+        }))
+        .unwrap();
+        let page = current(&dir, &State { configured: true, kept: Some(bad), failed: None });
+        assert_eq!((page.park.titre.as_str(), page.lecture.unwrap().quand), ("Mur d'essai", None));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

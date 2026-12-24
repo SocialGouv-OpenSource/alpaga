@@ -13,9 +13,10 @@ h1,h2,p,dl,dd,ol{margin:0;padding:0}
 ol{list-style:none}
 button,input{appearance:none;min-width:0;font:inherit;color:inherit;background:none;border:0;text-align:inherit;padding:0}
 button{cursor:pointer;touch-action:manipulation;transition:background .15s,transform .15s}
+[data-sans-bouger] *{transition:none!important}
 button:focus-visible,input:focus-visible,#panneau:focus-visible{outline:3px solid #fff;outline-offset:2px;z-index:3}
 svg{width:1.45em;height:1.45em;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
-#demonstration{background:#ffd479;color:#2b1c00;border-radius:.6em;padding:.4em .9em}
+#demonstration,#echec{background:#ffd479;color:#2b1c00;border-radius:.6em;padding:.4em .9em}
 header,.marque,nav,.rang,form,.bas,.etiquette,.pages{display:flex;align-items:center}
 header{gap:1.4vw}
 .marque{gap:.7em}
@@ -98,7 +99,17 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
 .pages button,#exemples button{border:1px solid var(--bord);min-height:32px;padding:.5em 1em;border-radius:.76em;color:var(--texte)}
 
 footer{display:grid;gap:.5em}
-form{min-width:0;background:#151f2f;border:1px solid var(--bord);border-radius:1em;padding:0 .4em 0 1em;gap:.7em;min-height:44px;color:var(--doux)}
+.commandes{display:flex;gap:.8em;align-items:stretch}
+#micro{display:flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;padding:0 1.1em;border-radius:1em;border:1px solid var(--bord);font-weight:650;white-space:nowrap}
+#micro[data-etat=ouverture]{border-style:dashed}
+/* Ouvert : un fond plein, un mot et un voyant. Jamais la couleur seule. */
+#micro[data-etat=ouvert]{background:#ffd479;border-color:#ffd479;color:#2b1c00}
+#micro i{display:none;width:.75em;height:.75em;border-radius:50%;background:#a3150c;transform:scale(calc(.8 + var(--niveau,0)*1.2))}
+#micro[data-etat=ouvert] i{display:block}
+/* Une phrase attend son texte : le voyant plein devient un anneau ouvert, qui tourne si rien ne l'interdit. */
+#micro[data-attente] i{width:1.05em;height:1.05em;margin:-.15em;background:none;border:.2em solid #a3150c;border-right-color:transparent;transform:none;animation:attente 1.4s linear infinite}
+@keyframes attente{to{transform:rotate(1turn)}}
+form{flex:1;min-width:0;background:#151f2f;border:1px solid var(--bord);border-radius:1em;padding:0 .4em 0 1em;gap:.7em;min-height:44px;color:var(--doux)}
 form input{flex:1;align-self:stretch;color:var(--texte);font-size:1.08em;user-select:text;-webkit-user-select:text}
 form .carre{border-color:transparent}
 input::placeholder{color:var(--doux);opacity:1}
@@ -108,7 +119,11 @@ form input:focus-visible{outline:none}
 .bas{gap:1em;color:var(--doux);justify-content:space-between;min-height:1.35em}
 #etat{overflow-wrap:anywhere}
 #etat[data-genre="erreur"]{color:#ffc48f}
+#etat[data-genre="attente"]{color:var(--texte)}
 #source{text-align:right}
+.lecture{display:flex;align-items:center;justify-content:flex-end;gap:.8em}
+#actualiser{flex:none;min-height:32px;padding:0 .9em;border-radius:.7em;border:1px solid var(--bord);color:var(--texte);font-weight:600}
+#actualiser[aria-disabled=true]{color:var(--doux);cursor:default}
 
 dialog{background:#131e30;color:var(--texte);width:min(700px,92vw);max-height:92dvh;overflow:auto;border:1px solid var(--bord);border-radius:1.2em;padding:1.6em;font-size:max(15px,1em)}
 dialog::backdrop{background:#040911be}
@@ -118,11 +133,11 @@ kbd{font:inherit;font-weight:650;color:var(--texte);border:1px solid var(--bord)
 #exemples{display:flex;gap:.55em;flex-wrap:wrap;margin-top:1em}
 
 /* Tout l'écran, souvent touché : chaque cible fait 44 px au moins. */
-html[data-plein] button,[data-plein] #accueil,[data-plein] #plein{min-height:44px;min-width:44px}
+html[data-plein] button,[data-plein] #accueil,[data-plein] #plein,[data-plein] #actualiser{min-height:44px;min-width:44px}
 [data-plein] #mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}
 [data-plein] nav{gap:8px}
 /* La même chose dans une fenêtre, sur un écran sans souris. */
-@media(pointer:coarse){button,.carre,#accueil,#plein,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
+@media(pointer:coarse){button,.carre,#accueil,#plein,#actualiser,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
 
 /* Fenêtre étroite, ou texte agrandi à 200 % : tout s'écrit, la page défile. */
 @container(max-width:54.67em){
@@ -133,7 +148,7 @@ html[data-plein] button,[data-plein] #accueil,[data-plein] #plein{min-height:44p
   #scene{flex:none;height:max(62dvh,280px)}
   #panneau,#panneau.fiche{width:100%}
   .resultats,.resultats.paire{grid-template-columns:repeat(auto-fill,minmax(min(100%,10em),1fr))}
-  .bas{flex-wrap:wrap}
+  .bas,.commandes{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tuile:hover,.tuile:focus-visible,.tuile.choisie{transform:none}}
 @media(forced-colors:active){.tuile,.option{border:1px solid ButtonText}}

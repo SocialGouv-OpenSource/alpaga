@@ -1,0 +1,63 @@
+# La voix du PARC avec sa vraie bibliothèque, `ct2rs-sys` (CTranslate2, en C++), derrière la
+# fonction Cargo `voix`. Aucun build publié ne la porte. Le reste du code de la voix se compile et
+# s'essaie déjà dans « Moteur (Linux) » (checks.yml), sans elle : ici, il n'y a que ce qui la
+# touche (`moteur.rs`).
+# - Sur une PR, seulement si ce dossier ou ce fichier change. Pas exigé pour fusionner.
+# - Chaque mardi sur main : une montée de dépendances ne le lance pas, et peut casser le C++.
+# Le cache de Rust est celui de « Moteur (Linux) », relu et jamais réécrit : le job porte donc le
+# même nom (`moteur`) et la même variable, qui entrent tous deux dans la clé. Le C++ se recompile à
+# chaque fois.
+# Dépôt public : aucun droit par défaut, lecture du dépôt seulement, jeton non gardé. Actions
+# épinglées par SHA, comme dans checks.yml.
+name: Voix
+
+on:
+  pull_request:
+    paths:
+      - "src-tauri/src/parc/voix/**"
+      - ".github/workflows/voix.yml"
+  schedule:
+    # Le mardi à 4 h 47 UTC, hors de l'affluence des heures rondes.
+    - cron: "47 4 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: voix-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  moteur:
+    name: Voix (Linux, C++)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 45
+    env:
+      # La même que « Moteur (Linux) ».
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      - name: Bibliothèques système de Tauri
+        run: outils/bibliotheques-tauri.sh
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: false
+
+      - name: clippy, avec la voix
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets --features voix -- -D warnings
+
+      - name: Essais de la voix
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --features voix parc::voix::
