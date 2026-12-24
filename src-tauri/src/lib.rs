@@ -19,6 +19,7 @@ mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
 mod identite;
+mod iterion;
 mod launches;
 #[cfg(desktop)]
 mod logs;
@@ -1179,6 +1180,8 @@ pub fn run() {
             updates::update_check,
             updates::update_install,
             updates::update_mode,
+            iterion::iterion_state,
+            iterion::iterion_install,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,

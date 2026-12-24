@@ -54,6 +54,7 @@ flowchart LR
 | `share.rs` | iPhone : la feuille de partage d’iOS (`UIActivityViewController`) pour la copie d’une pièce jointe, effacée à sa fermeture (#336). L’interface ne la propose pas encore : elle attend le cycle de vie UIScene (#469). Sous Android, `MainActivity.kt` partage cette copie par le FileProvider, limité au dossier `partage` du cache, ou l’enregistre dans Téléchargements par MediaStore. |
 | `icons.rs` | Petites icônes dessinées à la volée (pastille de la barre des tâches de Windows, icône de la barre des menus du Mac). Bureau seulement. |
 | `logs.rs` | Journal du bureau dans un fichier : dossier des journaux de l’app, deux fichiers de 5 Mo au plus, effacés à la déconnexion (#345). Bureau seulement. |
+| `iterion.rs` | Ordinateur : iterion, le programme qui exécute les workflows d’IA. Il n’est pas livré avec l’app : le moteur le télécharge depuis les versions publiées d’iterion sur GitHub, dans les données locales de l’app (`moteurs/`), et ne le garde que s’il a la taille et l’empreinte SHA-384 épinglées dans `iterion/pin.rs` (écrit par `outils/epingler-iterion.sh`, après vérification de la signature). Il le lance dans son dossier, où il pose d’abord un `.env` vide (iterion chargerait sinon ceux du poste), avec un environnement réduit à quelques variables du système, et l’arrête passé un délai. Rien ne confine iterion : il tourne avec les droits de l’agent. L’avancée du téléchargement part vers la page (`iterion-progress`). |
 | `open_files.rs` | Mac et Linux : relève au lancement la limite douce des fichiers ouverts (256 pour une app lancée depuis le Finder) vers la limite dure, 10 240 au plus (#858). Sans cela, la première connexion d’un compte chargé échoue en « Too many open files ». |
 
 ### Synchronisation
@@ -90,6 +91,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Compte | `account`, `set_avatar`, `remove_avatar`, `set_red_list` |
 | Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification`, `set_notify_mode` (réglage d’un canal), `set_room_mention_ignored` (ignorer @room dans un canal, par deux règles du compte : `matrix/room_mentions.rs`) |
 | Apparence | `set_window_theme` (iPhone seulement) |
+| Moteur d’IA | `iterion_state`, `iterion_install` (ordinateur seulement) |
 
 Le moteur prévient l’interface par 10 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).
 
