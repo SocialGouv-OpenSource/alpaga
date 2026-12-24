@@ -185,6 +185,8 @@ enum Failure {
     Nothing,
     Config(String),
     NoKey,
+    /// Le trousseau garde une clé qui n'est pas à nous, ou qui ne dit pas à qui elle est.
+    NotOurs,
     OtherServer,
     NoSession,
     /// La clé est au poste, et on ne sait pas si un compte est ouvert.
@@ -210,7 +212,7 @@ impl std::fmt::Display for Failure {
         f.write_str(match self {
             Self::Nothing => "rien n’a été demandé",
             Self::Config(why) => return write!(f, "la configuration de ce poste est refusée ({why})"),
-            Self::NoKey => "aucune clé n’est enregistrée. Ajoutez-la dans les réglages d’Alpaga",
+            Self::NoKey | Self::NotOurs => "aucune clé n’est enregistrée. Ajoutez-la dans les réglages d’Alpaga",
             Self::OtherServer => {
                 "la clé enregistrée est celle d’un autre serveur, elle n’a pas été envoyée. Saisissez-la de nouveau dans les réglages d’Alpaga"
             }
@@ -639,6 +641,11 @@ impl Reader {
     }
 
     fn owner(&self) -> Owner {
+        self.owner_in(&(self.account)())
+    }
+
+    /// À qui est la trace, pour cette session.
+    fn owner_in(&self, chat: &Chat) -> Owner {
         match self.doomed().try_exists() {
             Ok(false) => {}
             Ok(true) => return Owner::Stale,
@@ -649,14 +656,14 @@ impl Reader {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Owner::Nobody,
             Err(_) => return Owner::Unreadable,
         };
-        serde_json::from_slice(&bytes).map_or(Owner::Stale, |signed| self.whose(&signed))
+        serde_json::from_slice(&bytes).map_or(Owner::Stale, |signed| self.whose(chat, &signed))
     }
 
-    /// À qui est ce qui porte cette signature, pour la session du moment. La même règle pour la
-    /// trace et pour l'entrée du trousseau.
-    fn whose(&self, signed: &Signed) -> Owner {
-        match ((self.account)(), signed) {
-            (Chat::Open(account), Signed::Account(trace)) if trace.is(&account) => Owner::Us,
+    /// À qui est ce qui porte cette signature, pour cette session. La même règle pour la trace et
+    /// pour l'entrée du trousseau.
+    fn whose(&self, chat: &Chat, signed: &Signed) -> Owner {
+        match (chat, signed) {
+            (Chat::Open(account), Signed::Account(trace)) if trace.is(account) => Owner::Us,
             (Chat::Open(_), _) => Owner::Stale,
             (Chat::Nobody, Signed::Machine { .. }) if self.without_account() => Owner::Us,
             (_, Signed::Account(_)) => Owner::Unknown,
@@ -688,11 +695,10 @@ impl Reader {
     /// Bloquant.
     fn secret_for(&self, origin: &str) -> Result<String, Failure> {
         let content = self.vault.read(self.key).map_err(|()| Failure::NoVault)?.ok_or(Failure::NoKey)?;
-        let stored: Stored = serde_json::from_str(&content).map_err(|_| Failure::NoKey)?;
-        if self.whose(&stored.signe) != Owner::Us {
+        let stored: Stored = serde_json::from_str(&content).map_err(|_| Failure::NotOurs)?;
+        if self.whose(&(self.account)(), &stored.signe) != Owner::Us {
             // La session a pu changer pendant que le trousseau répondait : c'est alors la raison.
-            self.ours()?;
-            return Err(Failure::NoKey);
+            return Err(self.ours().err().filter(|why| *why != Failure::NoKey).unwrap_or(Failure::NotOurs));
         }
         if stored.origine == origin { Ok(stored.cle) } else { Err(Failure::OtherServer) }
     }
@@ -753,30 +759,34 @@ impl Reader {
         marking
     }
 
-    /// Trace le secret qui va être gardé, au nom du compte ouvert ou du poste. La session est
-    /// relue sous le verrou : un changement vient avant, et on en tient compte, ou après, et il
-    /// voit la trace. Rend la signature à garder avec le secret : celle de cette session, même
-    /// quand la trace est déjà là.
-    fn sign(&self) -> Result<Signed, String> {
+    /// Trace le secret qui va être gardé, au nom du compte ouvert ou du poste. `typed` : la session
+    /// où il a été saisi. Elle est relue sous le verrou, une fois : un changement vient avant, et
+    /// rien n'est gardé, ou après, et il voit la trace. Rend la signature à garder avec le secret :
+    /// celle de cette session, même quand la trace est déjà là.
+    fn sign(&self, typed: &Chat) -> Result<Signed, String> {
         let _short = self.locks.trace.lock().unwrap();
-        let traced = match self.owner() {
+        let chat = (self.account)();
+        if chat != *typed {
+            return Err(Self::CHANGED.into());
+        }
+        let traced = match self.owner_in(&chat) {
             Owner::Us => true,
             Owner::Nobody => false,
             Owner::Unknown | Owner::Stale => return Err(Self::NOT_OPEN.into()),
             Owner::Asleep => return Err(self.not_alone()),
             Owner::Unreadable => return Err(Self::NOT_READ.into()),
         };
-        let signed = self.signature()?;
+        let signed = self.signature(&chat)?;
         if !traced {
             put(&self.trace(), &signed).map_err(|_| Self::NOT_KEPT)?;
         }
         Ok(signed)
     }
 
-    /// Au nom de qui un secret se garderait maintenant, ou pourquoi il ne se garde pas.
-    fn signature(&self) -> Result<Signed, String> {
-        match (self.account)() {
-            Chat::Open(account) => Ok(Signed::Account(Trace::of(&account).ok_or(Self::NOT_KEPT)?)),
+    /// Au nom de qui un secret saisi dans cette session se garde, ou pourquoi il ne se garde pas.
+    fn signature(&self, chat: &Chat) -> Result<Signed, String> {
+        match chat {
+            Chat::Open(account) => Ok(Signed::Account(Trace::of(account).ok_or(Self::NOT_KEPT)?)),
             Chat::Nobody if self.without_account() => Ok(Signed::Machine { poste: Always }),
             Chat::Unsure if self.without_account() => Err(self.not_alone()),
             _ => Err(Self::NOT_OPEN.into()),
@@ -788,6 +798,7 @@ impl Reader {
     }
 
     const NOT_ERASED: &str = "Ce qui était gardé avant n’a pas pu être effacé en entier\u{a0}: la nouvelle clé n’a pas été gardée. Réessayez dans un moment.";
+    const CHANGED: &str = "Votre session a changé pendant l’enregistrement\u{a0}: la clé n’a pas été gardée.";
     const NOT_OPEN: &str = "Votre session n’est pas ouverte\u{a0}: la clé n’a pas été gardée.";
     const NOT_READ: &str =
         "Alpaga n’a pas pu lire son dossier sur ce poste\u{a0}: la clé n’a pas été gardée. Réessayez dans un moment.";
@@ -956,8 +967,10 @@ impl Reader {
             (Owner::Us, Some((origin, pour))) => match self.secret_for(&origin) {
                 Ok(_) => (pour, SecretState::Kept),
                 Err(Failure::OtherServer) => (pour, SecretState::Other),
-                Err(Failure::NoVault) => (pour, SecretState::Unreadable),
-                Err(_) => (pour, SecretState::Absent),
+                Err(Failure::NoVault | Failure::NoDisk) => (pour, SecretState::Unreadable),
+                Err(Failure::NoKey) => (pour, SecretState::Absent),
+                // Une clé est là, et n'est pas à nous.
+                Err(_) => (String::new(), SecretState::Left),
             },
             _ => (String::new(), SecretState::Left),
         };
@@ -968,6 +981,8 @@ impl Reader {
     /// personne avait sous les yeux ; si ce n'est plus le même, rien n'est gardé. Vide, il
     /// est effacé, et les données gardées avec lui. Bloquant.
     fn keep(&self, typed: &str, shown: Option<&str>) -> Result<(), String> {
+        // Avant d'attendre un verrou ou le trousseau : la clé est à qui l'a saisie.
+        let session = (self.account)();
         let typed = typed.trim();
         let _one_at_a_time = self.locks.vault.lock().unwrap();
         if typed.is_empty() {
@@ -991,12 +1006,12 @@ impl Reader {
         // Sans trace, le trousseau peut garder la clé d'un autre : le dossier de l'app a pu être
         // vidé, et lui non. Signer d'abord la donnerait à qui signe, si l'app s'arrêtait là.
         if owner == Owner::Nobody {
-            self.signature()?;
+            self.signature(&session)?;
             if self.vault.erase(self.key).is_err() || self.forget(true).is_err() {
                 return Err(self.unwritten(false, Unwritten::Intact));
             }
         }
-        let stored = Stored { origine, cle: typed.to_owned(), signe: self.sign()? };
+        let stored = Stored { origine, cle: typed.to_owned(), signe: self.sign(&session)? };
         let content = serde_json::to_string(&stored).map_err(|_| Self::NOT_KEPT)?;
         match self.vault.write(self.key, &content) {
             Ok(()) => {
