@@ -276,6 +276,9 @@ export async function jouer(celui, { travail, notes = carnet() }) {
   const guets = new Map();
   let guetEnPanne = false;
   const guetter = async (quand, corps) => {
+    // Sous Windows, il n'y a pas de question à guetter, et lister les fenêtres y arrête le parcours plus
+    // d'une seconde à chaque fois : la page paraîtrait ne plus répondre.
+    if (!poste.provoquerUneDemande) return corps();
     const deja = new Set(poste.fenetres().map(rang));
     const vues = [];
     guets.set(quand, vues);
@@ -469,11 +472,17 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     temoin("sans proxy réglé, la demande ne passe plus par lui", (await attendre(async () => !/Produits non relus/.test(await lit()), 25)) && relais.vu.tunnels.length === passes);
   });
 
+  let eteint = false;
+  const rallumer = async () => {
+    if (eteint) await g.allumer();
+    eteint = false;
+  };
   await point("Point 4. L'app quittée, puis rouverte, serveur éteint", ["https", "produits"], async () => {
     await poste.quitter();
     const trouve = porteurs(poste.dossiers, cle);
     voir(`app fermée, la clé n'est dans aucun de ses fichiers (${trouve.lus} lus, ${trouve.muets} fermés)`, trouve.trouves.length === 0);
     await g.eteindre();
+    eteint = true;
     const avant = g.vu.demandes.length;
     await guetter("la relance", async () => {
       await lancerConnecte("4-relance");
@@ -484,7 +493,7 @@ export async function jouer(celui, { travail, notes = carnet() }) {
       voir("la page dit que le serveur est injoignable", await montre(/Produits non relus.*injoignable/));
       image("4-serveur-eteint");
       voir("ce sont bien les produits gardés : le serveur n'a rien reçu", g.vu.demandes.length === avant);
-      await g.allumer();
+      await rallumer();
       await actualiser();
       voir("serveur rallumé, la demande part avec la même clé", (await attendre(() => g.vu.demandes.length === avant + 1, 25)) && g.vu.demandes.at(-1).cle === "bonne");
       voir("la page le montre", await attendre(async () => !/Produits non relus/.test(await lit()), 25));
@@ -493,6 +502,8 @@ export async function jouer(celui, { travail, notes = carnet() }) {
   });
 
   await point("Point 5. La clé est au compte qui l'a saisie", ["https", "produits"], async () => {
+    // Le point 4 a pu casser serveur éteint : la relecture manquée serait mise sur le compte de la coque.
+    await rallumer();
     if (!poste.vit()) await lancerConnecte("5-reprise");
     if (!voir("au départ, la clé, les produits et la trace sont là", tout())) throw new Error("rien à effacer : le point ne prouverait rien");
     voir("une vraie session du moteur est ouverte", tchap.vu.connexions > 0);
