@@ -49,8 +49,12 @@ use crate::coque::{
 /// serveur sans passer par la politique de la page. Elles ne valent que pour cet onglet : le
 /// chat a son propre dossier, donc ses propres options. Leur effet se voit dans Chromium
 /// (`e2e/coque/dictee.spec.ts`) ; dans WebView2, il a été mesuré dans l'app le 24 décembre 2026.
+/// Une version à venir pourrait les ignorer : [`NO_DICTATION`] retire aussi la dictée.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
      --disable-blink-features=FileSystemAccessLocal,ScriptedSpeechRecognition,UnprefixedSpeechRecognition";
+
+/// Posé avant la page, dans tous ses cadres.
+const NO_DICTATION: &str = include_str!("../dictee.js");
 
 thread_local! {
     /// Les vues des onglets, par la clé de leur intégration : elles n'existent
@@ -204,7 +208,9 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
     let gone = std::mem::replace(&mut spec.gone, Box::new(|_, _| {}));
     let mut context = WebContext::new(Some(folder(app, key)?));
     // Sans adresse : la page ne se charge qu'une fois toutes les portes fermées.
-    let view = guard(WebViewBuilder::new_with_web_context(&mut context), app, place, spec)
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_initialization_script_for_main_only(NO_DICTATION, false);
+    let view = guard(builder, app, place, spec)
         .with_https_scheme(true)
         .with_incognito(integration.profile.is_none())
         .with_additional_browser_args(BROWSER_ARGS)
