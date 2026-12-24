@@ -18,6 +18,8 @@ let departements = [];
 let plein = false;
 let interpreter = () => ({ action: "inconnu" });
 let tuiles = [];
+/** La dernière tuile atteinte : le seul arrêt de tabulation du mur, d'où les flèches repartent. */
+let arret = null;
 /** La liste ouverte, le produit ouvert, la page de la liste. */
 let groupe = null;
 let choisi = -1;
@@ -105,6 +107,14 @@ function animer(noeud, images, duree, delai = 0) {
 
 // ------------------------------------------------------------------ le mur
 
+function arreterSur(tuile) {
+  if (arret) arret.tabIndex = -1;
+  arret = tuile ?? null;
+  if (arret) arret.tabIndex = 0;
+}
+// Au clavier, au doigt ou par un lecteur d'écran : c'est le focus qui dit où l'on en est.
+mur.addEventListener("focusin", (e) => tuiles.includes(e.target) && arreterSur(e.target));
+
 function batirLeMur() {
   mur.replaceChildren();
   $("departements").replaceChildren();
@@ -122,6 +132,7 @@ function batirLeMur() {
     rang.append(repere);
     for (const i of siens) {
       const tuile = bouton("tuile", undefined, () => ouvrir(i), decrire(produits[i]));
+      tuile.tabIndex = -1;
       tuile.append(el("span", "", cesures(produits[i].nom)));
       tuiles[i] = tuile;
       rang.append(tuile);
@@ -135,6 +146,7 @@ function batirLeMur() {
     filtre.append(el("b", "", siens.length));
     $("departements").append(filtre);
   });
+  arreterSur(tuiles[0]);
   morceau = mesurer();
   disposer();
 }
@@ -145,10 +157,31 @@ const [PETIT, GRAND] = [14, 48];
 /** Le plus long morceau de nom, en tailles de texte (`mesurer`), et le bord de sa tuile en pixels. */
 let morceau = 0;
 const BORD = 9;
+/** La taille du texte de la page, 1 pour 100 % : la coque la dit (`alpaga-taille-du-texte`). */
+let zoom = 1;
+
+/**
+ * La place qu'aurait le mur à 100 % : la page y serait plus grande, l'en-tête et le pied
+ * tiendraient chacun sur une ligne. Plutôt trop grande : le texte ne doit pas rétrécir.
+ */
+function placeSansZoom() {
+  const [largeur, hauteur] = [innerWidth * zoom, innerHeight * zoom];
+  // La mise en page étroite (`parc.css`).
+  if (largeur <= 820) return [0.96 * largeur, Math.max(0.62 * hauteur, 280)];
+  const corps = getComputedStyle(document.body);
+  const lire = (nom) => parseFloat(corps[nom]);
+  const bandeau = $("demonstration").hidden ? 0 : 2.1 * lire("fontSize") + lire("rowGap");
+  const tete = Math.max(...[...document.querySelectorAll(".marque,#accueil,#plein,#aide")].map((quoi) => quoi.offsetHeight));
+  const pied = $("formulaire").offsetHeight + 1.85 * lire("fontSize");
+  const autour = lire("paddingTop") + lire("paddingBottom") + 2 * lire("rowGap");
+  return [0.96 * largeur, hauteur - bandeau - tete - pied - autour];
+}
+
 /**
  * Le texte du mur suit la fenêtre : le plus grand où tout tient, et jamais moins de 14 px.
- * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus. Les colonnes sont assez
- * larges pour que rien ne se coupe sans trait d'union.
+ * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus. Agrandi, il garde la taille
+ * qu'il aurait à 100 % : il grandit donc d'autant, et défile. Les colonnes sont assez larges pour
+ * que rien ne se coupe sans trait d'union.
  */
 function disposer(encore = true) {
   const cases = produits.length + departements.length;
@@ -157,12 +190,15 @@ function disposer(encore = true) {
   const dedans = mur.clientWidth;
   const [largeur, hauteur] = [dedans - marge, scene.clientHeight - marge];
   if (!cases || largeur <= 0) return;
-  const colonnes = (taille) => Math.max(1, Math.floor((largeur + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
+  const colonnes = (taille, large = largeur) => Math.max(1, Math.floor((large + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
   // En plein écran, ou sans souris, on touche les tuiles : 44 px de haut au moins (`parc.css`).
   const haute = (taille) => Math.max(HAUTE * taille, plein || tactile.matches ? 44 : 0);
-  const tient = (taille) => Math.ceil(cases / colonnes(taille)) * (haute(taille) + ecart) - ecart <= hauteur;
+  const [large, place] = zoom === 1 ? [largeur, hauteur] : placeSansZoom();
+  const tient = (taille) => Math.ceil(cases / colonnes(taille, large)) * (haute(taille) + ecart) - ecart <= place;
   let taille = GRAND;
   while (taille > PETIT && !tient(taille)) taille -= 0.5;
+  // Agrandi, une seule colonne, et un mot plus long qu'elle : là seulement, le texte cède.
+  while (zoom !== 1 && taille > PETIT && morceau * taille + BORD > largeur) taille -= 0.5;
   mur.style.fontSize = `${taille}px`;
   mur.style.setProperty("--colonnes", Math.min(colonnes(taille), cases));
   // Sous Windows, une barre de défilement qui paraît prend sa place sur les tuiles.
@@ -296,7 +332,7 @@ function montrer(source = -1) {
     // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
     if (!dansLeChamp && !guide.open) panneau.focus({ preventScroll: true });
   } else {
-    if (etaitOuvert && !dansLeChamp && !guide.open) (depart?.isConnected ? depart : (tuiles[source] ?? tuiles[0]))?.focus();
+    if (etaitOuvert && !dansLeChamp && !guide.open) (depart?.isConnected ? depart : (tuiles[source] ?? arret))?.focus();
     depart = null;
     if (!etaitOuvert) {
       voile.hidden = true;
@@ -468,6 +504,20 @@ window.addEventListener("alpaga-plein-ecran", (e) => {
   disposer();
   if (choisi < 0 && !groupe) repos();
 });
+/** Le centième de la largeur que la page aurait à 100 %, pour ses tailles de texte (`parc.css`). */
+function suivreLaLargeur() {
+  const { style } = document.documentElement;
+  if (zoom === 1) style.removeProperty("--centieme");
+  else style.setProperty("--centieme", `${(innerWidth * zoom) / 100}px`);
+  disposer();
+}
+// La page change de largeur avant ou après ce message : elle se remesure les deux fois.
+window.addEventListener("alpaga-taille-du-texte", ({ detail }) => {
+  if (!(Number.isFinite(detail) && detail > 0)) return;
+  zoom = Math.abs(detail - 1) < 0.001 ? 1 : detail;
+  suivreLaLargeur();
+});
+addEventListener("resize", () => zoom !== 1 && suivreLaLargeur());
 $("plein").onclick = () => demanderLePleinEcran(!plein);
 // Un écran touché de tous côtés : ni menu, ni agrandissement de la page par pincement.
 for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
@@ -499,7 +549,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
     if (choisi >= 0 || groupe) remonter();
-    else if (document.activeElement === champ) tuiles[0]?.focus();
+    else if (document.activeElement === champ) arret?.focus();
     else if (plein) demanderLePleinEcran(false);
     return;
   }

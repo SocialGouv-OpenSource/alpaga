@@ -2,9 +2,9 @@
 // comme la coque la sert : ses fichiers, `parc.json` écrit pour elle, et la même politique de
 // contenu. Le script de la coque qui rend le focus à la barre est posé avant elle.
 
-import { type Page } from "@playwright/test";
+import { type Browser, type Page } from "@playwright/test";
 import { contraste, expect, focus, test } from "./outils";
-import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, etat, ouvrirParc, panneau, recus, tuile, viser } from "./parc-page";
+import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, direLaTaille, etat, ouvrirParc, panneau, recus, tuile, viser } from "./parc-page";
 
 test("le mur : chaque tuile dit produit, département et phase ; rien n'est demandé ailleurs", async ({ page }) => {
   const { ailleurs, erreurs } = await ouvrirParc(page);
@@ -18,10 +18,10 @@ test("le mur : chaque tuile dit produit, département et phase ; rien n'est dema
   expect([ailleurs, erreurs]).toEqual([[], []]);
 });
 
-test("au clavier : du mur à la fiche et retour, le focus revient à sa tuile", async ({ page, suivant }) => {
+test("au clavier : du mur à la fiche et retour, le focus revient à sa tuile", async ({ page }) => {
   await ouvrirParc(page);
   await tuile(page, "Clairière").focus();
-  await page.keyboard.press(suivant);
+  await page.keyboard.press("ArrowRight");
   await expect(tuile(page, "Sous-bois")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(tuile(page, "Lisière")).toBeFocused();
@@ -98,7 +98,7 @@ test("une touche seule n'agit que dans la liste ; les chiffres y marchent aussi 
   }
 });
 
-test("le focus revient d'où l'on vient : un département, l'aide, le champ", async ({ page, suivant }) => {
+test("le focus revient d'où l'on vient : un département, l'aide, le champ", async ({ page }) => {
   await ouvrirParc(page);
   const [riviere, montagne] = ["Rivière", "Montagne"].map((nom) => page.locator("#departements button", { hasText: nom }));
   await riviere.focus();
@@ -130,12 +130,50 @@ test("le focus revient d'où l'on vient : un département, l'aide, le champ", as
   await panneau(page).getByRole("button", { name: /Remonter/ }).focus();
   await page.keyboard.press("Escape");
   await expect(champ(page)).toBeFocused();
-  // Depuis le champ, Échap va au mur, jamais nulle part ; Tab repart de là.
+  // Depuis le champ, Échap va au mur, jamais nulle part ; les flèches repartent de là.
   await page.keyboard.press("Escape");
   await expect(tuile(page, "Clairière")).toBeFocused();
-  await page.keyboard.press(suivant);
+  await page.keyboard.press("ArrowRight");
   await expect(tuile(page, "Sous-bois")).toBeFocused();
 });
+
+for (const [nom, donnees] of [["de démonstration", undefined], ["plein", GRAND_MUR]] as const)
+  test(`mur ${nom} : un seul arrêt de tabulation entre l'en-tête et le champ, sur la dernière tuile atteinte`, async ({ page, suivant, precedent }) => {
+    await ouvrirParc(page, donnees);
+    const tuiles = page.locator(".tuile");
+    /** Les tabulations pour aller d'un endroit au champ, ou du champ à l'en-tête. */
+    const tabulations = async (touche: string, arrivee: ReturnType<typeof champ>) => {
+      const vues: string[] = [];
+      do {
+        await page.keyboard.press(touche);
+        vues.push(await focus(page));
+      } while (vues.length < 5 && !(await arrivee.evaluate((el) => el === document.activeElement)));
+      return vues.slice(0, -1);
+    };
+    const nommee = (n: number) => tuiles.nth(n).getAttribute("aria-label");
+    const aide = page.getByRole("button", { name: "Aide et exemples" });
+    await aide.focus();
+    expect(await tabulations(suivant, champ(page))).toEqual([await nommee(0)]);
+    // Les flèches vont plus loin ; on y revient, dans les deux sens.
+    await page.keyboard.press(precedent);
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+    await expect(tuiles.nth(3)).toBeFocused();
+    await champ(page).focus();
+    expect(await tabulations(precedent, aide)).toEqual([await nommee(3)]);
+    expect(await tabulations(suivant, champ(page))).toEqual([await nommee(3)]);
+    // Échap y revient aussi. À la souris, la tuile dont on a fermé la fiche devient l'arrêt.
+    await page.keyboard.press("Escape");
+    await expect(tuiles.nth(3)).toBeFocused();
+    await tuiles.nth(6).click();
+    await expect(panneau(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tuiles.nth(6)).toBeFocused();
+    await aide.focus();
+    expect(await tabulations(suivant, champ(page))).toEqual([await nommee(6)]);
+    // Hors de la tabulation, une tuile reste un bouton nommé pour un lecteur d'écran.
+    await expect(page.locator("#mur").getByRole("button")).toHaveCount(await tuiles.count());
+    await expect(page.locator("#mur")).toHaveAccessibleDescription("Sur le mur, les quatre flèches vont de tuile en tuile.");
+  });
 
 test("le bouton du nombre de produits dit ce qu'il fait, au singulier aussi ; la saisie est bornée", async ({ page }) => {
   await ouvrirParc(page);
@@ -556,6 +594,120 @@ for (const [nom, width, height] of [
     await expect(panneau(page)).toBeFocused();
     await expect(panneau(page).getByRole("button", { name: /Remonter d’un niveau/ })).toBeInViewport();
   });
+
+/**
+ * Ce qui se lit à l'écran, par état de la page : la taille de chaque texte, en points de l'écran, et ce
+ * qui dépasse de la page ou se coupe. `agrandi` : la page se croit d'autant plus petite, et la coque
+ * le lui dit.
+ */
+async function lireAgrandi(browser: Browser, [largeur, hauteur]: readonly [number, number], plein: boolean, agrandi: number, donnees?: unknown) {
+  const contexte = await browser.newContext({
+    viewport: { width: largeur / agrandi, height: hauteur / agrandi },
+    reducedMotion: "reduce",
+  });
+  const page = await contexte.newPage();
+  await ouvrirParc(page, donnees);
+  await accorder(page, plein);
+  if (agrandi !== 1) await direLaTaille(page, agrandi);
+  const lire = async () => {
+    // Le mur se remet en place à l'image qui suit.
+    await page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
+    return page.evaluate((agrandi) => {
+      const textes = [...document.querySelectorAll("body *")].filter(
+        (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()) && el.getClientRects().length && !el.closest("#voile[hidden]"),
+      );
+      const zone = document.createRange();
+      const hors = (el: Element) => {
+        zone.selectNodeContents(el);
+        return [...zone.getClientRects()].some((r) => r.left < -1 || r.right > document.documentElement.clientWidth + 1);
+      };
+      return {
+        tailles: textes.map((el) => [`${el.tagName} ${el.id || el.className} « ${el.textContent!.trim().slice(0, 30)} »`, parseFloat(getComputedStyle(el).fontSize) * agrandi] as const),
+        hors: textes.filter(hors).map((el) => el.textContent),
+        // Un nom sur plus de deux lignes perd sa fin.
+        coupes: textes.filter((el) => el.matches(".tuile span, .repere span") && el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent),
+        deCote: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    }, agrandi);
+  };
+  const vus: Record<string, Awaited<ReturnType<typeof lire>>> = { mur: await lire() };
+  const { deborde } = await lireLeMur(page);
+  // Ce qui dépasse s'atteint, en défilant.
+  await page.locator(".tuile").last().focus();
+  await expect(page.locator(".tuile").last()).toBeInViewport({ ratio: 0.9 });
+  await page.locator("#departements button").first().click();
+  vus.liste = await lire();
+  await page.locator(".option").first().click();
+  vus.fiche = await lire();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.locator("#aide").click();
+  vus.aide = await lire();
+  await contexte.close();
+  return { vus, deborde };
+}
+
+for (const taille of [[1280, 760], [1920, 1080], [2560, 1440], [3840, 2160]] as const)
+  for (const plein of [false, true])
+    test(`le texte agrandi à 200 %, ${plein ? "en plein écran" : "dans une fenêtre"} de ${taille.join(" × ")} : chaque texte double, rien ne se coupe`, async ({ browser }) => {
+      const noms = { ...GRAND_MUR, produits: DEMO.map((p, i) => (i < LONGS.length ? { ...p, nom: LONGS[i] } : p)) };
+      for (const [quoi, donnees] of [["le jeu inventé", undefined], ["des noms longs", noms], ["un grand mur", GRAND_MUR]] as const) {
+        const avant = await lireAgrandi(browser, taille, plein, 1, donnees);
+        const apres = await lireAgrandi(browser, taille, plein, 2, donnees);
+        for (const etat of Object.keys(avant.vus)) {
+          const [a, b] = [avant.vus[etat], apres.vus[etat]];
+          expect(b.tailles.map(([nom]) => nom), `${quoi}, ${etat} : les mêmes textes`).toEqual(a.tailles.map(([nom]) => nom));
+          expect(a.tailles.length).toBeGreaterThan(10);
+          const petits = a.tailles.flatMap(([nom, t], i) => (b.tailles[i][1] < 2 * t - 0.1 ? [`${nom} : ${t} puis ${b.tailles[i][1]}`] : []));
+          expect(petits, `${quoi}, ${etat} : ce qui ne double pas`).toEqual([]);
+          expect([b.hors, b.deCote], `${quoi}, ${etat} : hors de la page`).toEqual([[], false]);
+          expect(b.coupes.filter((nom) => !a.coupes.includes(nom)), `${quoi}, ${etat} : noms coupés`).toEqual([]);
+        }
+        expect(apres.deborde, `${quoi} : plus large que sa tuile`).toEqual([]);
+      }
+    });
+
+/** Tout ce que la page dessine : la place et la taille de chaque élément. */
+const dessin = async (page: Page) => {
+  await page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
+  return page.evaluate(() =>
+    [...document.querySelectorAll("body *")].map((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return `${el.tagName} ${el.id} ${[x, y, width, height].map((n) => n.toFixed(1)).join(" ")} ${getComputedStyle(el).fontSize}`;
+    }),
+  );
+};
+
+test("la page change de largeur avant ou après le message de la coque : le résultat est le même", async ({ page }) => {
+  const [large, serre] = [{ width: 1920, height: 1080 }, { width: 960, height: 540 }];
+  await page.setViewportSize(large);
+  await ouvrirParc(page, GRAND_MUR);
+  const depart = await dessin(page);
+  const passer = async (taille: typeof large, zoom: number, messageAvant: boolean) => {
+    if (messageAvant) await direLaTaille(page, zoom);
+    await page.setViewportSize(taille);
+    await dessin(page);
+    if (!messageAvant) await direLaTaille(page, zoom);
+    return dessin(page);
+  };
+  const agrandi = await passer(serre, 2, true);
+  expect(agrandi).not.toEqual(depart);
+  expect(await passer(large, 1, true)).toEqual(depart);
+  expect(await passer(serre, 2, false)).toEqual(agrandi);
+  expect(await passer(large, 1, false)).toEqual(depart);
+  // Agrandie, la fenêtre change de taille : la coque ne redit rien, et la page se remesure.
+  await passer(serre, 2, true);
+  await page.setViewportSize({ width: 640, height: 400 });
+  expect(await dessin(page)).not.toEqual(agrandi);
+  await page.setViewportSize(serre);
+  expect(await dessin(page)).toEqual(agrandi);
+  expect(await passer(large, 1, true)).toEqual(depart);
+  // Ni un message à 100 %, ni une valeur absurde ne changent rien.
+  for (const rien of [1, 0, -2, null, "2", Number.NaN]) {
+    await direLaTaille(page, rien);
+    expect(await dessin(page), String(rien)).toEqual(depart);
+  }
+});
 
 test("mouvement réduit : la fiche s'ouvre et se ferme sans animation", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
