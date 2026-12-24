@@ -723,7 +723,7 @@ pub fn frame(window: (f64, f64), top: f64, shown: bool) -> (f64, f64, f64, f64) 
 /// hauteur réelle de la fenêtre.
 pub fn top_in_points(top: f64, page_height: f64, window_height: f64) -> Option<f64> {
     let valid = top.is_finite() && page_height.is_finite() && top >= 0.0 && page_height > 0.0 && top <= page_height;
-    valid.then(|| top * window_height / page_height)
+    valid.then_some(top * window_height / page_height)
 }
 
 /// « N messages reçus, A acceptés, M refusés ».
