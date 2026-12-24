@@ -35,7 +35,7 @@ Il faut un compte connecté : sans lui, l'app ne lit pas Grist.
 
 **Après un redémarrage**, Alpaga revient seul, mais pas le mur. Il faut trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ».
 
-**Les produits se relisent** à l'ouverture de l'onglet, et par « Actualiser ».
+**Les produits se relisent** à l'ouverture de l'onglet, toutes les cinq minutes tant qu'il est devant, et par « Actualiser ». Si une lecture échoue, l'attente s'allonge, jusqu'à trente minutes.
 
 ## Les fichiers
 
