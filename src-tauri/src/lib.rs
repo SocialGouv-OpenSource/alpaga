@@ -14,8 +14,6 @@ mod autre_serveur;
 mod backup;
 mod browser;
 mod capture;
-// Aucune intégration ne s'en sert encore : à retirer avec la première.
-#[allow(dead_code)]
 mod coque;
 mod essai_demarrage;
 #[cfg(desktop)]
@@ -31,6 +29,7 @@ mod navigation;
 mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod open_files;
+mod parc;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;

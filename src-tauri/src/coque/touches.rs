@@ -10,6 +10,8 @@
 //! (`src/coque/onglets.ts`), avec la même règle ; la taille du texte, elle, est
 //! réglée par WebView2.
 
+#![cfg_attr(not(windows), allow(dead_code))]
+
 const TAB: u32 = 0x09;
 const ONE: u32 = 0x31;
 const NINE: u32 = 0x39;

@@ -1351,13 +1351,18 @@ fn seul_un_poste_qui_nomme_une_source_est_suivi() {
     }
 }
 
-/// L'app n'a aucune intégration, donc aucune source, quoi que dise le fichier du poste : la
-/// session du chat n'est pas écoutée, aucune case ne demande de clé, et rien n'atteint le
-/// trousseau ni un fichier. Ces derniers chemins sont lus dans le source : ils demandent l'app.
+/// Aucune intégration de l'app n'a de source : quoi que dise le fichier du poste, même s'il les
+/// allume toutes, la session du chat n'est pas écoutée et rien n'atteint le trousseau ni un
+/// fichier. Sans leur clé, aucune case. Les derniers chemins sont lus dans le source : ils
+/// demandent l'app.
 #[test]
 fn sans_integration_rien_ne_change() {
     let registry = registre::all();
-    assert!(registry.is_empty());
+    let all: serde_json::Map<String, Value> =
+        registry.iter().map(|(integration, _)| (integration.key.into(), true.into())).collect();
+    let lit = Settings::read(Value::Object(all).to_string().as_bytes());
+    assert_eq!(lit.boxes(registry.iter().map(|(integration, _)| *integration)).len(), registry.len());
+    assert!(!may_keep(&lit, &registry, |_| true));
     for file in ["", "{}", r#"{"marees":true,"notes":true}"#] {
         let settings = Settings::read(file.as_bytes());
         assert!(!may_keep(&settings, &registry, |_| true), "{file}");

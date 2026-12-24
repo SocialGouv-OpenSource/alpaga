@@ -4,7 +4,10 @@
 //! profil ; une autre demande tout cela. Elles passent par les mêmes règles, les
 //! mêmes fichiers et le même état, sans une ligne de plus dans la coque.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use serde_json::json;
 use tauri::AppHandle;
@@ -880,22 +883,32 @@ fn sans_moyen_de_refuser_le_micro_pas_d_onglet_qui_le_demande() {
     assert!(suits(&NOTES, false).is_ok() && suits(&TABLEAU, false).is_ok());
 }
 
-/// L'app n'a aucune intégration : ses commandes refusent, aucune case ne se
-/// montre, rien ne se règle ni ne s'épingle, et le chat n'est jamais couvert.
-/// Même un fichier de réglages qui en nomme n'y change rien.
+/// Les intégrations de l'app sont toutes réservées : tant que le fichier du poste n'en allume
+/// aucune, les commandes refusent, aucun onglet ne revient, même épinglé, et le chat n'est
+/// jamais couvert. Une case ne se montre que nommée.
 #[test]
-fn registre_vide_la_coque_n_ouvre_rien() {
+fn sur_un_poste_qui_ne_nomme_rien_la_coque_n_ouvre_rien() {
     let registry = registre::all();
-    assert!(registry.is_empty());
-    let named = Settings::read(br#"{"notes":true,"studio":true}"#);
-    for settings in [Settings::default(), named] {
-        assert!(settings.require_any(&registry).is_err());
-        assert!(settings.boxes(registry.iter().map(|(integration, _)| *integration)).is_empty());
+    assert!(registry.iter().all(|(integration, _)| integration.reserved && integration.faults().is_empty()));
+    let mut pins = Pins::default();
+    for (integration, _) in &registry {
+        pins.set(integration.key, true);
+    }
+    pins.set("notes", true);
+    let off =
+        serde_json::to_vec(&registry.iter().map(|(one, _)| (one.key, false)).collect::<BTreeMap<_, _>>()).unwrap();
+    let cases: [(&[u8], usize); 4] =
+        [(b"", 0), (b"pas du json", 0), (br#"{"notes":true,"studio":true}"#, 0), (&off, registry.len())];
+    for (file, boxes) in cases {
+        let settings = Settings::read(file);
+        let name = String::from_utf8_lossy(file);
+        assert!(settings.require_any(&registry).is_err(), "{name}");
+        let shown = settings.boxes(registry.iter().map(|(integration, _)| *integration));
+        assert_eq!(shown.len(), boxes, "{name}");
+        assert!(shown.iter().all(|one| !one.actif && one.onglet.is_none()), "{name}");
         let shell = Shell::new();
-        let mut pins = Pins::default();
-        pins.set("notes", true);
         shell.restore(&pins, &settings, registre::all());
-        assert!(shell.state().onglets.is_empty() && shell.loaded().is_empty() && !shell.covered());
+        assert!(shell.state().onglets.is_empty() && shell.loaded().is_empty() && !shell.covered(), "{name}");
     }
     assert!(!super::chat_covered() && SHELL.loaded().is_empty());
 }
