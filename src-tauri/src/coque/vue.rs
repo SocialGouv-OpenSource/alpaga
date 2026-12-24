@@ -128,6 +128,7 @@ mod commun {
             .with_devtools(false)
             .with_clipboard(false)
             .with_back_forward_navigation_gestures(false)
+            // La taille du texte est celle du chat (`coque::zoomed`), jamais une autre.
             .with_hotkeys_zoom(false)
     }
 
@@ -154,7 +155,7 @@ mod native {
         commun::{guard, later, permission, rect},
         webkit,
     };
-    use crate::coque::{frame, regles::Asked};
+    use crate::coque::{chat_zoom, frame, regles::Asked};
 
     thread_local! {
         /// Les vues des onglets, par la clé de leur intégration : elles n'existent
@@ -228,6 +229,9 @@ mod native {
                 "sur cette version de macOS, Alpaga ne peut pas l'empêcher de demander l'écran, le micro ou la caméra"
             );
         }
+        if view.zoom(chat_zoom()).is_err() {
+            tracing::warn!("coque : taille du texte non réglée dans l'onglet «\u{a0}{key}\u{a0}»");
+        }
         view.load_url(&url).context("page de l'onglet non chargée")?;
         VIEWS.with(|views| views.borrow_mut().insert(key, view));
         tracing::info!(
@@ -245,6 +249,10 @@ mod native {
 
     pub fn place(key: &str, x: f64, y: f64, width: f64, height: f64) -> bool {
         with(key, |view| view.set_bounds(rect((x, y, width, height))).is_ok()).unwrap_or(false)
+    }
+
+    pub fn zoom(key: &str, zoom: f64) -> bool {
+        with(key, |view| view.zoom(zoom).is_ok()).unwrap_or(false)
     }
 
     pub fn focus(key: &str) -> bool {
@@ -298,6 +306,9 @@ mod native {
     pub fn place(_key: &str, _x: f64, _y: f64, _width: f64, _height: f64) -> bool {
         false
     }
+    pub fn zoom(_key: &str, _zoom: f64) -> bool {
+        false
+    }
     pub fn focus(_key: &str) -> bool {
         false
     }
@@ -314,7 +325,9 @@ mod native {
     pub fn destroy_all() {}
 }
 
-pub use native::{asks_before_capture, build, destroy, destroy_all, eval, focus, had_focus, place, set_accessible};
+pub use native::{
+    asks_before_capture, build, destroy, destroy_all, eval, focus, had_focus, place, set_accessible, zoom,
+};
 
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));

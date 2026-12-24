@@ -253,6 +253,8 @@ struct Inner {
     active: Option<&'static str>,
     /// Bas de la barre d'onglets, en points depuis le haut de la fenêtre.
     top: f64,
+    /// Taille du texte du chat, que les pages des onglets prennent : 1 pour 100 %.
+    zoom: f64,
     /// L'onglet qui a tout l'écran. Toujours celui qui est devant.
     full: Option<&'static str>,
     /// Les onglets épinglés ont été refaits, une fois par lancement.
@@ -386,7 +388,14 @@ struct Finished {
 
 impl Shell {
     const fn new() -> Self {
-        Self(Mutex::new(Inner { tabs: Vec::new(), active: None, top: DEFAULT_TOP, full: None, restored: false }))
+        Self(Mutex::new(Inner {
+            tabs: Vec::new(),
+            active: None,
+            top: DEFAULT_TOP,
+            zoom: 1.0,
+            full: None,
+            restored: false,
+        }))
     }
 
     fn state(&self) -> ShellState {
@@ -598,6 +607,16 @@ impl Shell {
     /// focus par ce chemin, et ne choisit pas où il va.
     fn gives_back(&self, key: &str) -> bool {
         self.front_view() == Some(key) && self.full().is_none()
+    }
+
+    /// Retient la taille du texte du chat, et rend les pages à mettre à la même.
+    /// Une valeur absurde ne change rien.
+    fn zoomed(&self, zoom: f64) -> Vec<&'static str> {
+        if !(zoom.is_finite() && zoom > 0.0) {
+            return Vec::new();
+        }
+        self.0.lock().unwrap().zoom = zoom;
+        self.loaded()
     }
 
     fn full(&self) -> Option<&'static str> {
@@ -841,6 +860,24 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
 /// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus.
 pub fn page_ready(app: &AppHandle, key: &'static str) {
     tell_fullscreen(app, key, SHELL.full() == Some(key));
+}
+
+/// Taille du texte du chat : celle qu'une page d'onglet prend en s'ouvrant.
+pub fn chat_zoom() -> f64 {
+    SHELL.0.lock().unwrap().zoom
+}
+
+/// Le chat a changé de taille du texte (`zoom`, 1 pour 100 %) : la page de chaque
+/// onglet prend la même. Il n'y a qu'une valeur, celle du chat. Sur le fil principal.
+///
+/// La barre grandit avec le chat, et sa page redit alors où elle finit
+/// ([`coque_placer`]) : les vues se replacent sous elle.
+pub fn zoomed(zoom: f64) {
+    for key in SHELL.zoomed(zoom) {
+        if vue::zoom(key, zoom) {
+            tracing::info!("coque : page de l'onglet «\u{a0}{key}\u{a0}» à {:.0} %, comme le chat", zoom * 100.0);
+        }
+    }
 }
 
 /// Dit à la page si elle a tout l'écran (`page.js`).
