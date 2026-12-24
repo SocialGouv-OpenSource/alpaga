@@ -37,8 +37,6 @@
 //! - si ni la marque ne s'écrit ni le trousseau ne répond, rien n'est effacé, et le même
 //!   compte retrouve sa clé.
 //!
-//! **Pas encore tenu** : voir #1249.
-//!
 //! La demande sort par le même chemin que celles du chat : le proxy réglé dans le
 //! système, et ses certificats.
 //!
@@ -96,7 +94,10 @@ pub trait Query: Send + Sync {
     fn server(&self) -> &str;
     /// L'adresse à demander, sur ce serveur.
     fn address(&self) -> String;
-    /// Lit la réponse : vérifiée et bornée, il n'en reste que ce qui sert.
+    /// Lit la réponse : vérifiée et bornée, il n'en reste que ce qui sert. Le serveur peut
+    /// tout répondre : une réponse inattendue rend un refus, jamais une panique, qui
+    /// fermerait tout Alpaga. Donc ni `unwrap`, ni accès par rang, ni calcul qui déborde.
+    /// Cela vaut aussi pour [`Self::refused`].
     fn read(&self, body: &[u8]) -> Result<Rows, Refusal>;
     /// Ce que veut dire ce refus du serveur, si l'intégration le sait mieux que la coque.
     fn refused(&self, _status: u16, _body: &[u8]) -> Option<Refusal> {
@@ -408,13 +409,25 @@ struct Locks {
     /// Enregistrer et effacer un secret, l'un après l'autre. Le trousseau peut le retenir.
     vault: Mutex<()>,
     trace: Mutex<()>,
+    /// Écrire et effacer les données lues. Elles peuvent être longues à écrire : le fil du
+    /// chat ne prend jamais ce verrou. Se prend avant celui des lectures.
+    data: Mutex<()>,
 }
 
-static LOCKS: Locks = Locks { vault: Mutex::new(()), trace: Mutex::new(()) };
+static LOCKS: Locks = Locks { vault: Mutex::new(()), trace: Mutex::new(()), data: Mutex::new(()) };
 
-/// Écrit un fichier par son voisin : une coupure n'abîme pas celui d'avant. Sur Mac,
-/// seule la personne du poste le lit ; sous Windows, son dossier est à elle.
+/// Écrit un fichier par son voisin : une coupure n'abîme pas celui d'avant.
 fn put(path: &Path, content: &impl Serialize) -> std::io::Result<()> {
+    std::fs::rename(beside(path, content)?, path)
+}
+
+/// Écrit le voisin de ce fichier, qui prendra sa place. Sur Mac, seule la personne du poste
+/// le lit ; sous Windows, son dossier est à elle. Ce qui ne se relirait pas ne s'écrit pas.
+fn beside(path: &Path, content: &impl Serialize) -> std::io::Result<PathBuf> {
+    let bytes = serde_json::to_vec(content)?;
+    if bytes.len() as u64 > MAX_KEPT {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
     let next = path.with_extension("nouveau");
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -424,8 +437,8 @@ fn put(path: &Path, content: &impl Serialize) -> std::io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(&next)?.write_all(&serde_json::to_vec(content)?)?;
-    std::fs::rename(next, path)
+    options.open(&next)?.write_all(&bytes)?;
+    Ok(next)
 }
 
 // ---------------------------------------------------------------- la demande
@@ -626,14 +639,18 @@ impl Reader {
             return;
         }
         let wait = progress.asked.map(|asked| self.gap.saturating_sub(asked.elapsed())).filter(|wait| !wait.is_zero());
-        if let (Some(_), Some(given)) = (wait, &progress.given) {
-            let failed = given.clone().err();
-            drop(reads);
-            return deliver(self.shown(&self.state(failed)));
-        }
+        let again = wait.and(progress.given.clone());
         progress.last += 1;
         let (id, reader) = (progress.last, self.clone());
+        // Même pour redonner : relire les données gardées ne se fait pas sur le fil du chat.
         let task = tauri::async_runtime::spawn(async move {
+            if let Some(given) = again {
+                let shown = reader.shown(&reader.state(given.err()));
+                if reader.reads.finish(reader.key, id) {
+                    deliver(shown);
+                }
+                return;
+            }
             // La précédente a été abandonnée sans rien donner : on attend son délai.
             if let Some(wait) = wait {
                 tokio::time::sleep(wait).await;
@@ -684,8 +701,18 @@ impl Reader {
     /// Garde ce qui a été lu, ou retient l'échec. Rien si la lecture a été
     /// abandonnée entre-temps : ses données ne reviennent pas après un effacement.
     fn settle(&self, id: u64, result: Result<(Kept, usize), Failure>, took: Duration) -> Option<State> {
+        // Écrites à côté, avant de prendre le verrou que le fil du chat peut attendre.
+        let _data = self.locks.data.lock().unwrap();
+        let next = match &result {
+            Ok((kept, _)) => beside(&self.file(), kept),
+            Err(_) => Err(std::io::ErrorKind::NotFound.into()),
+        };
         let mut reads = self.reads.0.lock().unwrap();
-        let progress = reads.get_mut(self.key).filter(|progress| progress.is(id))?;
+        let Some(progress) = reads.get_mut(self.key).filter(|progress| progress.is(id)) else {
+            drop(reads);
+            let _ = remove(&self.file().with_extension("nouveau"));
+            return None;
+        };
         progress.running = None;
         // Déconnecté entre-temps : rien ne s'écrit ni ne se montre.
         let result = result.and_then(|read| self.ours().map(|()| read));
@@ -697,7 +724,7 @@ impl Reader {
         match result {
             Ok((kept, _)) => {
                 // Non gardées, elles seront redemandées au lieu d'être redonnées.
-                let saved = put(&self.file(), &kept);
+                let saved = next.and_then(|next| std::fs::rename(next, self.file()));
                 if saved.is_err() {
                     tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: données lues, non gardées", self.key);
                 }
@@ -707,6 +734,8 @@ impl Reader {
             Err(why) => {
                 let why = (why != Failure::Nothing).then(|| why.to_string());
                 progress.given = why.clone().map(Err);
+                drop(reads);
+                let _ = remove(&self.file().with_extension("nouveau"));
                 Some(self.state(why))
             }
         }
@@ -819,12 +848,13 @@ impl Reader {
 
     /// Oublie la lecture en cours et la précédente : la suivante part tout de suite.
     fn forget(&self, data: bool) -> std::io::Result<()> {
-        let mut reads = self.reads.0.lock().unwrap();
-        if let Some(progress) = reads.get_mut(self.key) {
+        if let Some(progress) = self.reads.0.lock().unwrap().get_mut(self.key) {
             progress.stop();
             (progress.asked, progress.given) = (None, None);
         }
         if data {
+            // Une lecture en train d'écrire finit d'abord : arrêtée, elle ne laisse rien.
+            let _data = self.locks.data.lock().unwrap();
             remove(&self.file().with_extension("nouveau"))?;
             remove(&self.file())?;
         }
@@ -837,6 +867,12 @@ impl Reads {
         if let Some(progress) = self.0.lock().unwrap().get_mut(key) {
             progress.stop();
         }
+    }
+
+    /// Cette lecture a fini. Faux si elle a été abandonnée : elle n'a plus rien à donner.
+    fn finish(&self, key: &str, id: u64) -> bool {
+        let mut reads = self.0.lock().unwrap();
+        reads.get_mut(key).filter(|progress| progress.is(id)).and_then(|progress| progress.running.take()).is_some()
     }
 }
 
@@ -854,20 +890,27 @@ fn remove(path: &Path) -> std::io::Result<()> {
 /// données gardées ; perdre sa session, non : la personne va se reconnecter.
 #[derive(Default)]
 struct Session {
-    /// Ouverte depuis ce lancement.
+    /// Ouverte en ce moment.
     open: bool,
+    /// Ouverte depuis ce lancement, et pas quittée exprès depuis. Le serveur peut la refuser
+    /// juste avant que la personne se déconnecte : ce geste compte encore.
+    opened: bool,
 }
 
 impl Session {
     /// Ce que cet événement change. Le moteur dit la même chose d'une déconnexion voulue et
-    /// du lancement d'un poste sans session : elle ne compte que si elle était ouverte.
+    /// du lancement d'un poste sans session : elle ne compte que s'il y en a eu une.
     fn turn(&mut self, payload: &str) -> Option<Turn> {
         let state = serde_json::from_str::<Value>(payload).ok()?;
         match state["kind"].as_str()? {
-            "syncing" | "needsRecovery" | "ready" => (!std::mem::replace(&mut self.open, true)).then_some(Turn::Opened),
+            "syncing" | "needsRecovery" | "ready" => {
+                self.opened = true;
+                (!std::mem::replace(&mut self.open, true)).then_some(Turn::Opened)
+            }
             "loggedOut" => {
                 let wanted = state["error"].is_null() && state["kept"] == false && state["notice"].is_null();
-                (std::mem::take(&mut self.open) && wanted).then_some(Turn::Left)
+                self.open = false;
+                (wanted && std::mem::take(&mut self.opened)).then_some(Turn::Left)
             }
             _ => None,
         }
@@ -899,12 +942,12 @@ pub fn watch(app: &AppHandle) {
         return;
     }
     ONCE.call_once(|| {
-        let handle = app.clone();
+        let (handle, chat) = (app.clone(), app.clone());
         follow(
             |hear| {
                 app.listen_any(super::SESSION, move |event| hear(event.payload()));
             },
-            || app.try_state::<Arc<MatrixService>>().map(|service| service.session_state()),
+            move || chat.try_state::<Arc<MatrixService>>().map(|service| service.session_state()),
             move |turn| clean_all(&handle, turn),
         );
     });
@@ -913,14 +956,18 @@ pub fn watch(app: &AppHandle) {
 /// Suit la session du chat : `listen` l'écoute, `now` dit où elle en est, `act` agit.
 fn follow(
     listen: impl FnOnce(Box<dyn Fn(&str) + Send + Sync>),
-    now: impl FnOnce() -> Option<SessionState>,
+    now: impl Fn() -> Option<SessionState> + Send + Sync + 'static,
     act: impl Fn(Turn) + Clone + Send + Sync + 'static,
 ) {
     let session = Arc::new(Mutex::new(Session::default()));
-    let (heard, react) = (session.clone(), act.clone());
+    let now = Arc::new(now);
+    let (heard, react, state) = (session.clone(), act.clone(), now.clone());
     listen(Box::new(move |payload| {
         let turn = heard.lock().unwrap().turn(payload);
-        if let Some(turn) = turn {
+        // Une déconnexion arrivée en retard, une session de nouveau ouverte : rien à effacer
+        // pour elle. Celle d'un autre compte efface d'elle-même.
+        let late = turn == Some(Turn::Left) && state().and_then(opened_by).is_some();
+        if let Some(turn) = turn.filter(|_| !late) {
             react(turn);
         }
     }));
@@ -936,7 +983,17 @@ fn follow(
 /// configuration.
 fn clean_all(app: &AppHandle, turn: Turn) {
     let readers = registre::all().into_iter().filter_map(|(integration, _)| reader(app, integration));
-    tauri::async_runtime::spawn_blocking(clearing(readers.collect(), turn));
+    let clear = clearing(readers.collect(), turn);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        clear();
+        // Une page ouverte avant la session n'a rien pu lire : elle se relit maintenant.
+        if turn == Turn::Opened {
+            for (integration, _) in registre::all() {
+                refresh(&app, integration.key);
+            }
+        }
+    });
 }
 
 /// À la déconnexion, tout est à effacer, et la marque s'écrit ici même : l'app peut être
