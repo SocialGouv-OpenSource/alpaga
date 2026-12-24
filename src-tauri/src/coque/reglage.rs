@@ -29,6 +29,8 @@ pub struct Settings(BTreeMap<String, bool>);
 impl Settings {
     /// Un fichier absent, illisible ou d'une autre forme : tout est éteint.
     pub fn read(bytes: &[u8]) -> Self {
+        // La marque que PowerShell 5 et le Bloc-notes mettent au début d'un fichier UTF-8.
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         Self(serde_json::from_slice(bytes).unwrap_or_default())
     }
 
@@ -151,6 +153,16 @@ mod tests {
             assert_eq!(settings.require("studio"), Err(OFF.into()));
             assert_eq!(settings.require_any(&essais::registry()), Err(OFF.into()));
         }
+    }
+
+    /// Écrit sous Windows, le fichier peut commencer par une marque UTF-8 : ignorée. Une seule,
+    /// et au début seulement.
+    #[test]
+    fn la_marque_au_debut_du_fichier_est_ignoree() {
+        let marked = |times: usize| [&b"\xEF\xBB\xBF".repeat(times)[..], br#"{"studio":true}"#].concat();
+        assert!(Settings::read(&marked(0)).enabled("studio"));
+        assert_eq!(Settings::read(&marked(1)), Settings::read(&marked(0)));
+        assert_eq!(Settings::read(&marked(2)), Settings::default());
     }
 
     /// Allumé : pour cette intégration seulement, et gardé tel quel.
