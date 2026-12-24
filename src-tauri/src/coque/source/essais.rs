@@ -163,7 +163,13 @@ impl Bench {
     }
 
     pub(crate) fn keep(&self, key: &str) {
-        self.reader.keep(key).unwrap();
+        self.typed(key).unwrap();
+    }
+
+    /// Saisie dans les réglages, avec le serveur de la configuration sous les yeux.
+    fn typed(&self, key: &str) -> Result<(), String> {
+        let shown = self.reader.query().ok().flatten().and_then(|query| server(query.as_ref()).ok());
+        self.reader.keep(key, shown.as_ref().map(|(_, name)| name.as_str()))
     }
 
     /// Ce que la page reçoit à l'ouverture, sans rien demander.
@@ -353,7 +359,7 @@ async fn sans_configuration_rien_ne_part() {
     assert_eq!(bench.opened(), nothing);
     assert_eq!(bench.refresh().await, nothing);
     assert_eq!(bench.reader.secret(), None);
-    assert!(bench.reader.keep(KEY).is_err());
+    assert!(bench.typed(KEY).is_err());
     assert_eq!(bench.vault.read.load(Ordering::SeqCst), 0);
     assert!(bench.vault.content.lock().unwrap().is_none() && !bench.reader.data.exists());
     // Une configuration refusée se dit, sans rien envoyer non plus.
@@ -590,13 +596,13 @@ async fn la_cle_est_liee_a_son_serveur() {
     assert!(asked(&moved).await.is_empty());
 
     // Saisie de nouveau, pour celui-là.
-    bench.reader.keep(&format!("  {KEY}\n")).unwrap();
+    bench.typed(&format!("  {KEY}\n")).unwrap();
     assert_eq!(bench.reader.secret().unwrap().etat, SecretState::Kept);
     assert!(bench.refresh().await["marees"].is_array());
 
     // Mal formée : refusée sans être répétée, et celle d'avant reste.
     for refused in ["deux mots", "secrète-é", &"a".repeat(257)] {
-        let said = bench.reader.keep(refused).unwrap_err();
+        let said = bench.typed(refused).unwrap_err();
         assert!(!said.contains(refused), "{said}");
     }
     assert_eq!(bench.reader.secret().unwrap().etat, SecretState::Kept);
@@ -606,6 +612,44 @@ async fn la_cle_est_liee_a_son_serveur() {
     assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("le trousseau de ce poste n’a pas répondu"));
     // Le vrai est hors d'atteinte des essais.
     assert!(Keychain.read("x").is_err() && Keychain.write("x", "x").is_err() && Keychain.erase("x").is_err());
+}
+
+/// La configuration change pendant que les réglages sont ouverts : la clé saisie n'est pas
+/// gardée pour un serveur que la personne n'a pas vu. L'effacer, si.
+#[test]
+fn la_cle_ne_se_lie_qu_au_serveur_affiche() {
+    let bench = Bench::bare("affiche");
+    bench.configure("https://marees.exemple.fr", "/releve");
+    let shown = bench.reader.secret().unwrap().pour;
+    bench.configure("https://autre.exemple.fr:8443", "/releve");
+    for seen in [Some(shown.as_str()), Some(""), None] {
+        let said = bench.reader.keep(KEY, seen).unwrap_err();
+        assert!(said.contains("maintenant autre.exemple.fr:8443. La clé n’a pas été gardée"), "{said}");
+        assert!(!said.contains(KEY) && bench.vault.content.lock().unwrap().is_none());
+    }
+    // Relu, le serveur affiché est le bon.
+    bench.reader.keep(KEY, Some(&bench.reader.secret().unwrap().pour)).unwrap();
+    assert_eq!(bench.reader.secret().unwrap().etat, SecretState::Kept);
+    // Un refus laisse la clé d'avant ; un effacement ne regarde pas le serveur.
+    assert!(bench.reader.keep("autre-cle", Some(&shown)).is_err());
+    assert!(bench.vault.content.lock().unwrap().as_ref().unwrap().contains(KEY));
+    bench.reader.keep("", Some(&shown)).unwrap();
+    assert!(bench.vault.content.lock().unwrap().is_none());
+}
+
+/// Sur Mac, le trousseau s'efface sans lecture, et l'élément est recréé à chaque écriture. Lu
+/// dans le source : le vrai trousseau est hors d'atteinte des essais.
+#[test]
+fn le_trousseau_du_mac_s_efface_sans_lire() {
+    let own = include_str!("../source.rs");
+    let vault = own.split("impl Vault for Keychain {").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    let write = vault.split("fn write(").nth(1).unwrap();
+    assert!(write.find("self.erase(key)?;").unwrap() < write.find("set_password(").unwrap());
+    let mac = vault.split("#[cfg(target_os = \"macos\")]\n    fn erase(").nth(1).unwrap();
+    let mac = mac.split("#[cfg(not(target_os = \"macos\"))]").next().unwrap();
+    // L'entrée d'abord : elle est refusée aux essais, avant tout appel au système.
+    assert!(mac.find("Self::entry(key)?;").unwrap() < mac.find("delete_from_keychain(").unwrap());
+    assert!(!mac.contains("get_password") && !mac.contains("delete_credential"));
 }
 
 /// La clé effacée emporte les données gardées, même si une lecture était en cours.
@@ -619,7 +663,7 @@ async fn la_cle_effacee_emporte_les_donnees() {
     while asked(&server).await.len() < 2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    bench.reader.keep("").unwrap();
+    bench.typed("").unwrap();
     assert!(bench.silent().await && !bench.reader.file().exists());
     assert_eq!(std::fs::read_dir(&bench.reader.data).unwrap().count(), 0);
     assert_eq!(bench.reader.secret().unwrap().etat, SecretState::Absent);
@@ -628,9 +672,9 @@ async fn la_cle_effacee_emporte_les_donnees() {
     assert!(page["erreur"].as_str().unwrap().starts_with("aucune clé n’est enregistrée"));
     assert_eq!(asked(&server).await.len(), 2);
     // Une clé changée, elle, laisse les données : ce sont toujours celles de cette adresse.
-    bench.reader.keep(KEY).unwrap();
+    bench.typed(KEY).unwrap();
     bench.refresh().await;
-    bench.reader.keep("autre-cle").unwrap();
+    bench.typed("autre-cle").unwrap();
     assert!(bench.reader.state(None).kept.is_some());
 }
 
@@ -640,14 +684,14 @@ async fn un_effacement_a_moitie_fait_se_dit() {
     let bench = Bench::new("moitie", "https://marees.exemple.fr");
     // Un dossier à la place du fichier : il ne s'efface pas.
     std::fs::create_dir_all(bench.reader.file()).unwrap();
-    assert_eq!(bench.reader.keep("").unwrap_err(), "La clé est effacée, mais pas les dernières données lues.");
+    assert_eq!(bench.typed("").unwrap_err(), "La clé est effacée, mais pas les dernières données lues.");
     assert_eq!(bench.reader.secret().unwrap().etat, SecretState::Absent);
 
     std::fs::remove_dir(bench.reader.file()).unwrap();
     bench.keep(KEY);
     std::fs::write(bench.reader.file(), b"{}").unwrap();
     bench.vault.mute.store(true, Ordering::SeqCst);
-    assert!(bench.reader.keep("").unwrap_err().starts_with("Les données lues sont effacées, mais pas la clé"));
+    assert!(bench.typed("").unwrap_err().starts_with("Les données lues sont effacées, mais pas la clé"));
     assert!(!bench.reader.file().exists());
     bench.vault.mute.store(false, Ordering::SeqCst);
     assert_eq!(bench.reader.secret().unwrap().etat, SecretState::Kept);
@@ -816,7 +860,7 @@ async fn une_cle_changee_se_verifie_aussitot() {
     let mut bench = Bench::new("changee", &server.uri());
     bench.reader.gap = Duration::from_secs(60);
     bench.refresh().await;
-    bench.reader.keep("autre-cle").unwrap();
+    bench.typed("autre-cle").unwrap();
     bench.refresh().await;
     let sent: Vec<_> = asked(&server).await.iter().map(|one| one.headers["authorization"].clone()).collect();
     assert_eq!(sent, [format!("Bearer {KEY}").as_str(), "Bearer autre-cle"]);

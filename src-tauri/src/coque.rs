@@ -1229,13 +1229,15 @@ fn boxes(app: &AppHandle) -> Vec<SettingBox> {
 }
 
 /// Règle une intégration : l'allume ou l'éteint, ou garde le secret saisi (vide :
-/// l'efface). Le secret ne fait que passer : rien ne le rend, rien ne le note.
+/// l'efface). `pour` : le serveur affiché à la saisie. Le secret ne fait que passer :
+/// rien ne le rend, rien ne le note.
 #[tauri::command]
 pub async fn coque_regler(
     app: AppHandle,
     cle: String,
     actif: Option<bool>,
     secret: Option<String>,
+    pour: Option<String>,
 ) -> Result<(), String> {
     if !boxes(&app).iter().any(|one| one.cle == cle) {
         return Err("Cette fonction n’existe pas sur ce poste.".into());
@@ -1244,7 +1246,7 @@ pub async fn coque_regler(
     if let Some(secret) = secret {
         reglage::current(&app).require(&cle)?;
         let (app, cle) = (app.clone(), cle.clone());
-        let kept = tauri::async_runtime::spawn_blocking(move || source::keep(&app, &cle, &secret));
+        let kept = tauri::async_runtime::spawn_blocking(move || source::keep(&app, &cle, &secret, pour.as_deref()));
         kept.await.map_err(|_| lost)??;
     }
     let Some(actif) = actif else { return Ok(()) };

@@ -22,8 +22,8 @@
 //! - une lecture à la fois, un `GET`, en https, sans suivre de renvoi, et un délai
 //!   entre deux.
 //!
-//! **Pas encore dans tous les cas** : l'effacement peut échouer sans le dire, ou être manqué à la
-//! déconnexion, et la clé être liée à un autre serveur que celui affiché (#1248). Voir aussi #1249.
+//! **Pas encore dans tous les cas** : l'effacement peut être manqué à la déconnexion, et la clé
+//! servir au compte suivant après une session perdue (#1248). Voir aussi #1249.
 //!
 //! La demande sort par le même chemin que celles du chat : le proxy réglé dans le
 //! système, et ses certificats.
@@ -288,8 +288,21 @@ impl Vault for Keychain {
         }
     }
     fn write(&self, key: &str, content: &str) -> Result<(), ()> {
-        Self::entry(key)?.set_password(content).map_err(drop)
+        let entry = Self::entry(key)?;
+        // Mac : un élément existant garderait l'autorisation de l'app qui l'a créé (`storage.rs`).
+        #[cfg(target_os = "macos")]
+        self.erase(key)?;
+        entry.set_password(content).map_err(drop)
     }
+    /// Sur Mac, `keyring` lirait la clé avant de l'effacer, ce qui peut ouvrir une fenêtre du
+    /// trousseau, et ne dirait pas l'échec du système.
+    #[cfg(target_os = "macos")]
+    fn erase(&self, key: &str) -> Result<(), ()> {
+        // D'abord l'entrée : un essai s'arrête là.
+        Self::entry(key)?;
+        crate::storage::delete_from_keychain(&vault_name(IDENTIFIER), key).map_err(drop)
+    }
+    #[cfg(not(target_os = "macos"))]
     fn erase(&self, key: &str) -> Result<(), ()> {
         match Self::entry(key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
@@ -545,9 +558,10 @@ impl Reader {
         Some(Secret { libelle: self.source.secret, pour, etat })
     }
 
-    /// Garde le secret saisi, pour le serveur de la configuration. Vide, il est
-    /// effacé, et les données gardées avec lui. Bloquant.
-    fn keep(&self, typed: &str) -> Result<(), String> {
+    /// Garde le secret saisi, pour le serveur de la configuration. `shown` : celui que la
+    /// personne avait sous les yeux ; si ce n'est plus le même, rien n'est gardé. Vide, il
+    /// est effacé, et les données gardées avec lui. Bloquant.
+    fn keep(&self, typed: &str, shown: Option<&str>) -> Result<(), String> {
         let unanswered = |()| "Le trousseau de ce poste n’a pas répondu.".to_owned();
         let typed = typed.trim();
         if typed.is_empty() {
@@ -557,7 +571,12 @@ impl Reader {
             return Err("Cette clé n’a pas la forme attendue\u{a0}: des lettres et des chiffres, sans espace.".into());
         }
         let query = self.query().ok().flatten().ok_or("Ce poste n’attend pas de clé.")?;
-        let (origine, _) = server(query.as_ref()).map_err(|why| why.to_string())?;
+        let (origine, pour) = server(query.as_ref()).map_err(|why| why.to_string())?;
+        if shown != Some(pour.as_str()) {
+            return Err(format!(
+                "Le serveur a changé dans la configuration de ce poste\u{a0}: c’est maintenant {pour}. La clé n’a pas été gardée. Vérifiez ce serveur, puis enregistrez-la de nouveau."
+            ));
+        }
         let stored = Stored { origine, cle: typed.to_owned() };
         let content = serde_json::to_string(&stored).map_err(|_| unanswered(()))?;
         self.vault.write(self.key, &content).map_err(unanswered)?;
@@ -725,10 +744,10 @@ pub fn secret(app: &AppHandle, key: &str) -> Option<Secret> {
     known(app, key)?.secret()
 }
 
-/// Garde le secret saisi, ou l'efface s'il est vide. Une page ouverte est relue
-/// aussitôt. Bloquant.
-pub fn keep(app: &AppHandle, key: &str, typed: &str) -> Result<(), String> {
-    let kept = known(app, key).ok_or("Cette fonction n’attend aucune clé.")?.keep(typed);
+/// Garde le secret saisi, ou l'efface s'il est vide. `shown` : le serveur affiché à la
+/// saisie. Une page ouverte est relue aussitôt. Bloquant.
+pub fn keep(app: &AppHandle, key: &str, typed: &str, shown: Option<&str>) -> Result<(), String> {
+    let kept = known(app, key).ok_or("Cette fonction n’attend aucune clé.")?.keep(typed, shown);
     tracing::info!("coque : clé de «\u{a0}{key}\u{a0}» {}", if kept.is_ok() { "changée" } else { "non changée" });
     refresh(app, key);
     kept
