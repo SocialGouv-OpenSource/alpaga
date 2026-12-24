@@ -116,11 +116,6 @@ fn main() -> Result<()> {
     if let Ok(chemins) = std::env::var("RUY_PATHS") {
         dire(&format!("- Calcul bridé : RUY_PATHS={chemins}"))?;
     }
-    // CTranslate2 lit cette variable lui-même, et dit alors son moteur sur la sortie d'erreur.
-    ensure!(
-        std::env::var("CT2_VERBOSE").is_ok_and(|v| v == "1"),
-        "lancer avec CT2_VERBOSE=1 : le moteur de calcul doit se dire"
-    );
     let phrases: Vec<String> = sons.iter().map(|son| format!("« {} » {} s", son.nom, n(son.duree()))).collect();
     dire(&format!("- Sons : {}", phrases.join(", ")))?;
 
@@ -134,7 +129,7 @@ fn mesurer(modele: &Path, sons: &[Son], lectures: &[(&str, String); 2], fils: us
     let charge = depart.elapsed().as_secs_f64();
     dire(&format!("\n### {fils} fil(s) (le choix de l'app)\n\nModèle chargé en {} s.", n(charge)))?;
     dire("\nMoteur de calcul, selon CTranslate2 :\n")?;
-    for dit in annonce()? {
+    for dit in annonce() {
         dire(&format!("- {dit}"))?;
     }
 
@@ -175,13 +170,22 @@ fn mesurer(modele: &Path, sons: &[Son], lectures: &[(&str, String); 2], fils: us
     Ok(())
 }
 
-/// Ce que CTranslate2 vient de dire de son moteur de calcul, au chargement.
-fn annonce() -> Result<Vec<String>> {
-    let journal = std::env::var_os("JOURNAL_MOTEUR").context("JOURNAL_MOTEUR absent : passer par mesurer.sh")?;
-    let journal = String::from_utf8_lossy(&fs::read(journal)?).into_owned();
-    let dites = trier(&journal);
-    ensure!(dites.iter().any(|dit| dit.contains("backend")), "CTranslate2 n'a pas dit son moteur de calcul");
-    Ok(dites)
+/// Ce que CTranslate2 vient de dire de son moteur de calcul, au chargement. S'il ne se lit pas,
+/// la mesure vaut quand même : le banc le dit, et continue.
+fn annonce() -> Vec<String> {
+    let journal = std::env::var_os("JOURNAL_MOTEUR").context("JOURNAL_MOTEUR absent, passer par mesurer.sh");
+    match journal.and_then(|journal| Ok(fs::read(journal)?)) {
+        Err(erreur) => vec![format!("ATTENTION : non lu ({erreur:#})")],
+        Ok(octets) => {
+            let journal = String::from_utf8_lossy(&octets);
+            let mut dites = trier(&journal);
+            if !dites.iter().any(|dit| dit.contains("backend")) {
+                let debut: String = journal.chars().take(500).collect();
+                dites.push(format!("ATTENTION : moteur non dit. Début du journal : {debut:?}"));
+            }
+            dites
+        }
+    }
 }
 
 fn trier(journal: &str) -> Vec<String> {

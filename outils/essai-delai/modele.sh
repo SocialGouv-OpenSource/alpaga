@@ -8,7 +8,7 @@ mkdir -p "$dossier"
 
 prendre() { # fichier, empreinte
   local partiel="$dossier/$1.partiel"
-  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 --max-time 600 \
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 5 --retry-all-errors --max-time 300 \
     --output "$partiel" "https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/$1"
   if [ "$(sha256sum < "$partiel" | cut -d ' ' -f 1)" != "$2" ]; then
     rm -f "$partiel"

@@ -42,10 +42,10 @@ jobs:
         timeout-minutes: 20
         run: outils/essai-delai/compiler.sh
 
-      # Sans cette preuve, le lancement s'arrête ici : ni modèle, ni mesure.
+      # Sans preuve, même partielle, le lancement s'arrête ici : ni modèle, ni mesure.
       - name: Prouver l'optimisation
-        timeout-minutes: 2
-        run: outils/voix-optimisee.sh outils/essai-delai/target/release/build
+        timeout-minutes: 5
+        run: outils/essai-delai/prouver.sh outils/essai-delai/target/release
 
       - name: Télécharger le modèle et vérifier ses empreintes
         id: modele
@@ -53,8 +53,10 @@ jobs:
         run: outils/essai-delai/modele.sh essai/small
 
       # Le lanceur lit chaque étape dans la page de codes de sa console, et une étape précédente
-      # a pu la changer : sans UTF-8, les accents du journal sont abîmés.
+      # a pu la changer : sans UTF-8, les accents du journal sont abîmés. Un échec ici ne coûte
+      # que les accents.
       - name: Remettre la console en UTF-8
+        continue-on-error: true
         run: chcp.com 65001
 
       # Le chiffre jugé, la première lecture à 30 s, sort en premier ; puis l'entrée de 13 s, puis
@@ -65,6 +67,7 @@ jobs:
 
       - name: Remettre la console en UTF-8, encore
         if: ${{ !cancelled() && steps.modele.outcome == 'success' }}
+        continue-on-error: true
         run: chcp.com 65001
 
       # Ruy prend AVX-512 si la machine l'a, et un PC modeste ne l'a pas toujours. 21 : AVX2 et

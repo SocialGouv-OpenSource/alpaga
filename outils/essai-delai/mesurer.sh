@@ -4,8 +4,6 @@
 # Usage : mesurer.sh [--bref] <dossier du modèle> <dossier des sons>
 set -euo pipefail
 ici=$(cd "$(dirname "$0")" && pwd)
-JOURNAL_MOTEUR=$(mktemp)
-# Le banc est un programme de Windows : il lui faut un chemin de Windows.
-if command -v cygpath > /dev/null; then JOURNAL_MOTEUR=$(cygpath -m "$JOURNAL_MOTEUR"); fi
-export JOURNAL_MOTEUR CT2_VERBOSE=1
+# À côté des sons, par le même chemin : bash et le banc, programme de Windows, le lisent pareil.
+export JOURNAL_MOTEUR="${!#}/moteur.txt" CT2_VERBOSE=1
 "$ici/target/release/essai-delai" "$@" 2> "$JOURNAL_MOTEUR" || { echec=$?; cat "$JOURNAL_MOTEUR" >&2; exit "$echec"; }
