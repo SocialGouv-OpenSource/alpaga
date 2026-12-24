@@ -30,14 +30,14 @@ use windows::{
     },
     core::{BOOL, Interface},
 };
-use wry::{PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 use super::{
     Gone, Spec,
     commun::{guard, later, permission, rect},
 };
 use crate::coque::{
-    chat_zoom, frame, menu, page_ready,
+    chat_zoom, frame, menu,
     regles::{Asked, Rules},
     touches::{self, Zoom},
     zoomed,
@@ -203,7 +203,6 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
     let mut spec = spec;
     let gone = std::mem::replace(&mut spec.gone, Box::new(|_, _| {}));
     let mut context = WebContext::new(Some(folder(app, key)?));
-    let handle = app.clone();
     // Sans adresse : la page ne se charge qu'une fois toutes les portes fermées.
     let view = guard(WebViewBuilder::new_with_web_context(&mut context), app, place, spec)
         .with_https_scheme(true)
@@ -214,15 +213,6 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
         .with_browser_extensions_enabled(false)
         .with_general_autofill_enabled(false)
         .with_focused(false)
-        .with_on_page_load_handler(move |event, _| {
-            if matches!(event, PageLoadEvent::Finished) {
-                later(&handle, move |app| {
-                    page_ready(app, key);
-                    // WebView2 peut changer la taille d'une page en la chargeant.
-                    zoom(key, chat_zoom());
-                });
-            }
-        })
         .build_as_child(&window)
         .context("vue de l'onglet impossible à poser")?;
     // SAFETY : sur le fil principal, celui qui vient de créer la vue.

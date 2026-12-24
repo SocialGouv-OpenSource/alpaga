@@ -953,13 +953,15 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
     emit(app);
 }
 
-/// La page vient de se charger, ou de se recharger : elle ne sait plus si elle a
-/// tout l'écran. On le lui redit, sinon Échap ne l'en sortirait plus. Puis ce que
-/// le moteur lui a dit pendant qu'elle se rechargeait. Seule la vue de Windows le signale.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// La page vient de se charger, ou de se recharger : elle ne sait plus ni si elle a
+/// tout l'écran, ni la taille du texte. On les lui redit, sinon Échap ne la sortirait
+/// plus du plein écran. Puis ce que le moteur lui a dit pendant qu'elle se rechargeait.
+/// Sur le fil principal.
 pub fn page_ready(app: &AppHandle, key: &'static str) {
     let waiting = SHELL.reloaded(key);
     tell_fullscreen(app, key, SHELL.full() == Some(key));
+    // WebView2 peut aussi changer la taille d'une page en la chargeant.
+    zoom_page(key, chat_zoom());
     for script in waiting {
         eval(app, key, script);
     }
@@ -977,10 +979,25 @@ pub fn chat_zoom() -> f64 {
 /// ([`coque_placer`]) : les vues se replacent sous elle.
 pub fn zoomed(zoom: f64) {
     for key in SHELL.zoomed(zoom) {
-        if vue::zoom(key, zoom) {
+        if zoom_page(key, zoom) {
             tracing::info!("coque : page de l'onglet «\u{a0}{key}\u{a0}» à {:.0} %, comme le chat", zoom * 100.0);
         }
     }
+}
+
+/// Règle la taille du texte d'une page, puis la lui dit : WebKit ne lui donne aucun autre
+/// moyen de la connaître. Faux si la vue ne l'a pas prise : la page n'en sait alors rien.
+fn zoom_page(key: &'static str, zoom: f64) -> bool {
+    let set = vue::zoom(key, zoom);
+    if set {
+        vue::eval(key, &zoom_told(zoom));
+    }
+    set
+}
+
+/// Ce qui dit à une page la taille de son texte, 1 pour 100 %.
+fn zoom_told(zoom: f64) -> String {
+    format!("window.dispatchEvent(new CustomEvent('alpaga-taille-du-texte', {{ detail: {zoom} }}))")
 }
 
 /// Dit à la page si elle a tout l'écran (`page.js`).
