@@ -3,13 +3,14 @@
 // Usage : node jouer.mjs machine | node jouer.mjs app <alpaga.exe>
 //
 // L'app est lancée comme Windows la lance à l'ouverture de session, fenêtre cachée. Le pilote ne
-// clique jamais, et ne ramène jamais la fenêtre devant : il regarde l'écran, et tape Échap une fois.
+// ramène jamais la fenêtre devant : il regarde l'écran, et tape Échap une fois. Il ne clique qu'une
+// fois, sur l'onglet du chat, et seulement après la preuve d'Échap.
 // Aucun compte, aucune clé, aucun produit réel : le mur montre le jeu inventé de l'app.
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SORTIR, VENIR, guetter, machine, manques, premierPlanSeul, rien, sorti, tenus, venu } from "./seuils.mjs";
+import { SORTIR, VENIR, auChat, ditEteinte, fermee, guetter, machine, manques, posee, premierPlanSeul, rien, sorti, sousLaBarre, tenus, venu } from "./seuils.mjs";
 
 const ID = "fr.gouv.social.alpaga";
 const COMME_A_L_OUVERTURE = "--ouverture-de-session";
@@ -24,7 +25,7 @@ if (process.platform !== "win32" || GITHUB_ACTIONS !== "true" || RUNNER_ENVIRONM
   process.exit(2);
 }
 
-const fenetre = (geste, pid) => execFileSync("pwsh", ["-NoProfile", "-File", join(import.meta.dirname, "fenetre.ps1"), geste, String(pid)], { encoding: "utf8", timeout: 60_000 });
+const fenetre = (geste, pid, ...ou) => execFileSync("pwsh", ["-NoProfile", "-File", join(import.meta.dirname, "fenetre.ps1"), geste, String(pid), ...ou.map(String)], { encoding: "utf8", timeout: 60_000 });
 const etat = (pid) => JSON.parse(fenetre("etat", pid));
 const dire = (quoi) => console.log(quoi);
 
@@ -80,17 +81,35 @@ async function jouer(app) {
   const encore = etat(un.processus.pid);
   voir("il y reste", venu(encore), encore);
   if (premierPlanSeul(venu(encore))) {
-    dire("\n== Échap : NON PROUVÉ. L'app n'est pas devant, la touche n'est pas envoyée.");
+    dire("\n== Échap et le retour au chat : NON PROUVÉS. L'app n'est pas devant, rien n'est envoyé.");
     sansReponse++;
   } else {
     let parti = true;
+    let avant = journal().length;
+    const depuis = () => journal().slice(avant);
     try {
       fenetre("echap", un.processus.pid);
     } catch {
       parti = false;
     }
-    const apres = await attendre(un.processus.pid, SORTIR, sorti);
-    voir(`Échap, sans un clic, l'en sort en ${SORTIR} s au plus`, { "la touche est partie dans l'app": parti, ...sorti(apres.lu) }, apres.lu);
+    const libre = (lu) => ({ ...sorti(lu), ...sousLaBarre(depuis()) });
+    const apres = await attendre(un.processus.pid, SORTIR, libre);
+    const prouve = { "la touche est partie dans l'app": parti, ...libre(apres.lu) };
+    voir(`Échap, sans un clic, l'en sort en ${SORTIR} s au plus`, prouve, apres.lu);
+    if (tenus(prouve)) {
+      // La barre finit là où la page commence ; l'onglet du chat est le premier.
+      const { y } = posee(depuis());
+      avant = journal().length;
+      let clique = true;
+      try {
+        fenetre("clic", un.processus.pid, 48, Math.max(4, y - 20));
+      } catch {
+        clique = false;
+      }
+      const retour = (lu) => auChat(lu, depuis());
+      const fini = await attendre(un.processus.pid, SORTIR, retour);
+      voir(`un clic sur l'onglet du chat le remet devant en ${SORTIR} s au plus`, { "le clic est parti dans l'app": clique, ...retour(fini.lu) }, fini.lu);
+    } else dire("\nLe clic sur l'onglet du chat n'est pas joué : Échap n'est pas prouvé.");
   }
   dire(`journal :\n${lignes(un.debut).join("\n")}`);
   await quitter(un.processus);
@@ -108,6 +127,22 @@ async function jouer(app) {
   voir(`rien ne s'ouvre en ${guetter(duree)} s`, { ...rien(vu, dits()), "l'app tourne toujours": deux.processus.exitCode === null, "elle a écrit dans son journal": dits().length > 0 }, vu);
   dire(`journal :\n${lignes(deux.debut).join("\n") || "aucune ligne de la coque"}`);
   await quitter(deux.processus);
+
+  dire("\nTroisième lancement : la clé est là, pour une intégration éteinte et pour une que l'app ne connaît pas.");
+  const trois = await lancer(app, { parc: false, parc_au_lancement: true, inconnue: true, inconnue_au_lancement: true });
+  const terme = Date.now() + guetter(duree) * 1000;
+  const lus = () => journal().slice(trois.debut);
+  let ici = etat(trois.processus.pid);
+  while (Date.now() < terme && tenus(fermee(ici, lus()))) {
+    await dormir(500);
+    ici = etat(trois.processus.pid);
+  }
+  voir(`rien ne s'ouvre en ${guetter(duree)} s, et le journal dit pourquoi`, { ...fermee(ici, lus()), ...ditEteinte(lus()), "l'app tourne toujours": trois.processus.exitCode === null }, ici);
+  dire(`journal :\n${lignes(trois.debut).join("\n") || "aucune ligne de la coque"}`);
+  // Constaté, pas un seuil : l'app ne parcourt que les intégrations qu'elle connaît.
+  const inconnue = lus().split("\n").filter((une) => une.includes("inconnue"));
+  dire(`Pour la clé inconnue, le journal dit : ${inconnue.join(" / ") || "rien"}`);
+  await quitter(trois.processus);
 }
 
 const [quoi, app] = process.argv.slice(2);

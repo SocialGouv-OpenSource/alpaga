@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: npm run tauri build -- --no-bundle
 
-      - name: Le mur, avec puis sans la clé du lancement
-        timeout-minutes: 8
+      - name: Le mur, avec la clé du lancement, sans elle, puis éteint
+        timeout-minutes: 15
         shell: bash
         run: node outils/essai-mur/jouer.mjs app "$PWD/src-tauri/target/release/alpaga.exe"

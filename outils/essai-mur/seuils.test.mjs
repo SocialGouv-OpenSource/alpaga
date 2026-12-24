@@ -1,7 +1,7 @@
 // `node --test outils/essai-mur/seuils.test.mjs` : chaque seuil refuse ce qu'il doit refuser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { guetter, machine, manques, premierPlanSeul, rien, sorti, tenus, venu } from "./seuils.mjs";
+import { auChat, ditEteinte, fermee, guetter, machine, manques, premierPlanSeul, rien, sorti, sousLaBarre, tenus, venu } from "./seuils.mjs";
 
 const ecran = [0, 0, 1024, 768];
 const barre = ["barre", "barre", "barre"];
@@ -26,6 +26,31 @@ test("après Échap : la fenêtre ordinaire", () => {
   assert.ok(tenus(sorti(fenetre)));
   assert.ok(!tenus(sorti(mur)));
   assert.ok(!tenus(sorti(cachee)));
+});
+
+const ligne = (x, y) => `INFO coque : vue de l'onglet «\u00a0parc\u00a0» posée à x=${x} y=${y}, 1280×760 points, fenêtre 1280×800 (fin du plein écran)`;
+test("après Échap : la barre d'onglets est revenue au-dessus de la page", () => {
+  assert.ok(tenus(sousLaBarre(`${ligne(0, 0)}\n${ligne(0, 40)}`)));
+  assert.ok(!tenus(sousLaBarre(`${ligne(0, 40)}\n${ligne(0, 0)}`)));
+  assert.ok(!tenus(sousLaBarre(ligne(1344, 40))));
+  assert.ok(!tenus(sousLaBarre("")));
+});
+
+test("le chat revient devant : la page sort de l'écran, et il a le focus", () => {
+  const rendu = "\ncoque : focus rendu au chat";
+  assert.ok(tenus(auChat(fenetre, ligne(1344, 40) + rendu)));
+  assert.ok(!tenus(auChat(fenetre, ligne(0, 40) + rendu)));
+  assert.ok(!tenus(auChat(fenetre, ligne(1344, 40) + "\ncoque : focus non rendu au chat")));
+  assert.ok(!tenus(auChat(cachee, ligne(1344, 40) + rendu)));
+});
+
+test("une intégration éteinte : rien ne s'ouvre, et le journal le dit", () => {
+  const refus = "WARN coque : onglet «\u00a0parc\u00a0» demandé au lancement, pas ouvert\u00a0: cette intégration est éteinte";
+  assert.ok(tenus({ ...fermee(cachee, refus), ...ditEteinte(refus) }));
+  assert.ok(!tenus(fermee(fenetre, refus)));
+  assert.ok(!tenus(fermee(cachee, "coque : onglet «\u00a0parc\u00a0» ouvert au lancement, à la demande du poste")));
+  assert.ok(!tenus(ditEteinte("")));
+  assert.ok(!tenus(ditEteinte(refus.replace("éteinte", "autre"))));
 });
 
 test("sans la clé : ni fenêtre, ni ligne au journal", () => {

@@ -1,8 +1,9 @@
-# Essai du mur au lancement (branche jetable) : ce que Windows montre, et les deux seuls gestes.
+# Essai du mur au lancement (branche jetable) : ce que Windows montre, et les trois seuls gestes.
 #
-# Usage : pwsh fenetre.ps1 etat <pid> | echap <pid> | quitter <pid>
+# Usage : pwsh fenetre.ps1 etat <pid> | echap <pid> | clic <pid> <x> <y> | quitter <pid>
+# « clic » : en points, depuis le coin de l'intérieur de la fenêtre.
 # « etat » ne touche à rien. « 0 » pour le pid : l'écran avant l'app.
-param([Parameter(Mandatory)] [ValidateSet("etat", "echap", "quitter")] [string] $Geste, [Parameter(Mandatory)] [int] $Numero)
+param([Parameter(Mandatory)] [ValidateSet("etat", "echap", "clic", "quitter")] [string] $Geste, [Parameter(Mandatory)] [int] $Numero, [int] $X = 0, [int] $Y = 0)
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
 function Faute([string] $Mot) { [Console]::Error.WriteLine($Mot); exit 1 }
@@ -31,6 +32,10 @@ public static class Ecran {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr moniteur, ref Moniteur lu);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string sorte, string titre);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr fenetre, StringBuilder nom, int taille);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr fenetre, ref Point point);
+  [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr fenetre);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint geste, uint x, uint y, uint plus, UIntPtr rien);
   [DllImport("user32.dll")] static extern void keybd_event(byte touche, byte place, uint geste, UIntPtr plus);
   [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SendMessageTimeoutW(IntPtr fenetre, uint message, IntPtr w, IntPtr l, uint options, uint delai, out IntPtr resultat);
 
@@ -91,6 +96,19 @@ public static class Ecran {
     return true;
   }
 
+  /// Un clic dans l'app, là où elle est vraiment sous la souris.
+  public static bool Clic(uint pid, int x, int y) {
+    IntPtr sienne = Sienne(pid);
+    if (sienne == IntPtr.Zero) return false;
+    double echelle = GetDpiForWindow(sienne) / 96.0;
+    var point = new Point { X = (int) (x * echelle), Y = (int) (y * echelle) };
+    if (!ClientToScreen(sienne, ref point) || GetAncestor(WindowFromPoint(point), 2) != sienne) return false;
+    SetCursorPos(point.X, point.Y); Thread.Sleep(200);
+    mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(50);
+    mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    return true;
+  }
+
   /// Comme à la fermeture de Windows : l'app se ferme proprement, sans compter une ouverture mal finie.
   public static bool Quitter(uint pid) {
     bool envoye = false;
@@ -108,4 +126,5 @@ public static class Ecran {
 [Ecran]::Points()
 if ($Geste -eq "etat") { Write-Output (ConvertTo-Json -Compress -InputObject ([Ecran]::Etat($Numero))); exit 0 }
 if ($Geste -eq "echap" -and -not [Ecran]::Echap($Numero)) { Faute "l'app n'est pas devant : la touche n'est pas partie" }
+if ($Geste -eq "clic" -and -not [Ecran]::Clic($Numero, $X, $Y)) { Faute "l'app n'est pas sous la souris : rien n'est cliqué" }
 if ($Geste -eq "quitter" -and -not [Ecran]::Quitter($Numero)) { Faute "la fenêtre d'événements de l'app est introuvable" }
