@@ -80,7 +80,7 @@ const ETATS: Record<SecretAttendu["etat"], string> = {
   illisible: "Alpaga n’a pas pu lire la clé sur ce poste. Déverrouillez le trousseau s’il ne l’est pas, puis rouvrez les réglages.",
   reste: "Une clé est encore gardée sur ce poste.",
   "a-effacer":
-    "Une clé n’a pas encore pu être effacée de ce poste. Elle ne sert plus, et Alpaga réessaie. Déverrouillez le trousseau s’il ne l’est pas, ou supprimez-la ici.",
+    "Ce que ce poste gardait n’a pas encore pu être effacé en entier. Rien n’en sert plus, et Alpaga réessaie. Déverrouillez le trousseau s’il ne l’est pas, ou supprimez-le ici.",
 };
 
 /** Le secret d'une intégration : on le saisit, on le remplace, on le supprime. On ne le relit pas. */

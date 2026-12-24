@@ -119,6 +119,8 @@ struct Memory {
     read: AtomicUsize,
     mute: AtomicBool,
     refuse: Mutex<Option<Unwritten>>,
+    /// Combien de fois on lui a demandé d'effacer.
+    erased: AtomicUsize,
     /// Ce qu'il portait quand la dernière écriture est arrivée.
     replaced: Mutex<Option<String>>,
 }
@@ -145,6 +147,7 @@ impl Vault for Memory {
         Ok(())
     }
     fn erase(&self, _: &str) -> Result<(), ()> {
+        self.erased.fetch_add(1, Ordering::SeqCst);
         if self.mute.load(Ordering::SeqCst) {
             return Err(());
         }
@@ -1228,6 +1231,74 @@ async fn un_effacement_rate_se_reessaie_sans_relancer() {
         bench.keep(KEY);
         assert!(bench.refresh().await["marees"].is_array(), "{turn:?}");
     }
+}
+
+/// Le trousseau a pu demander à la personne, qui a refusé : il n'est rappelé qu'après le long délai.
+/// Les essais rapprochés sont pour le disque, et s'arrêtent si le trousseau refuse à son tour.
+#[tokio::test(flavor = "multi_thread")]
+async fn le_trousseau_qui_refuse_n_est_pas_rappele_aussitot() {
+    const CLOSE: &[Duration] = &[Duration::from_millis(5); 5];
+    const SLOWER: &[Duration] = &[Duration::from_secs(1); 5];
+    let hour = Duration::from_secs(3600);
+    // Ce que le trousseau a reçu, une fois passé le temps de tous les essais rapprochés.
+    let settled = async |bench: &Bench| {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        bench.vault.erased.load(Ordering::SeqCst)
+    };
+    let start = |bench: &mut Bench, retries| {
+        (bench.reader.retries, bench.reader.later) = (retries, hour);
+        bench.vault.erased.store(0, Ordering::SeqCst);
+        clearing(vec![bench.reader.clone()], Turn::Left)();
+        assert_eq!(bench.vault.erased.load(Ordering::SeqCst), 1);
+        tokio::spawn(bench.reader.clone().clean_later())
+    };
+
+    // Le trousseau refuse : une fois, et plus rien avant le long délai.
+    let mut bench = Bench::new("refus-trousseau", "https://marees.exemple.fr");
+    bench.vault.mute.store(true, Ordering::SeqCst);
+    let retry = start(&mut bench, CLOSE);
+    assert_eq!((settled(&bench).await, retry.is_finished()), (1, false));
+    // Le bouton, lui, réessaie sans attendre.
+    bench.vault.mute.store(false, Ordering::SeqCst);
+    bench.typed("").unwrap();
+    assert!(bench.vault_is_empty() && bench.files().is_empty());
+    retry.abort();
+
+    // Le disque refuse : un dossier est à la place des données. Les cinq essais ont lieu.
+    let mut bench = Bench::new("refus-disque", "https://marees.exemple.fr");
+    std::fs::create_dir_all(bench.reader.file()).unwrap();
+    let retry = start(&mut bench, CLOSE);
+    while bench.vault.erased.load(Ordering::SeqCst) < 6 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!((settled(&bench).await, retry.is_finished()), (6, false));
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Doomed);
+    retry.abort();
+
+    // Le disque refuse, puis le trousseau, au bouton, pendant une courte attente.
+    let mut bench = Bench::new("refus-deux", "https://marees.exemple.fr");
+    std::fs::create_dir_all(bench.reader.file()).unwrap();
+    let retry = start(&mut bench, SLOWER);
+    // Il attend déjà.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    bench.vault.mute.store(true, Ordering::SeqCst);
+    assert!(bench.typed("").is_err());
+    assert_eq!((settled(&bench).await, retry.is_finished()), (2, false));
+    retry.abort();
+
+    // De même, mais la courte attente est finie : l'essai attendait que la personne réponde.
+    let mut bench = Bench::new("refus-verrou", "https://marees.exemple.fr");
+    std::fs::create_dir_all(bench.reader.file()).unwrap();
+    let retry = start(&mut bench, CLOSE);
+    {
+        let _asking = bench.reader.locks.vault.lock().unwrap();
+        bench.vault.erased.store(0, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+        bench.vault.mute.store(true, Ordering::SeqCst);
+        assert!(bench.reader.erase().is_err());
+    }
+    assert_eq!((settled(&bench).await, retry.is_finished()), (1, false));
+    retry.abort();
 }
 
 /// Une clé saisie pendant qu'un effacement est réessayé : celle d'avant est partie d'abord, et les

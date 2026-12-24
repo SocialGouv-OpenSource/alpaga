@@ -154,7 +154,7 @@ Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre c
 | Pas de champ pour la clé, seulement « Supprimer la clé et les données lues » | Ne pas supprimer la clé tout de suite : elle est peut-être bonne. Suivre la liste sous ce tableau |
 | La clé ne sert plus après une connexion annulée ou refusée | Quitter Alpaga, puis le rouvrir. Si un compte s'est ouvert, la clé est effacée : la saisir de nouveau |
 | « Une clé est encore gardée sur ce poste, mais elle ne peut pas servir » | Dans les réglages, choisir « Supprimer la clé et les données lues », puis saisir la clé de nouveau |
-| Les réglages disent qu'une clé « n'a pas encore pu être effacée » | Déverrouiller le trousseau, ou choisir « Supprimer la clé et les données lues ». Ne pas quitter Alpaga avant : il réessaie tant qu'il tourne |
+| Les réglages disent que ce que ce poste gardait « n'a pas encore pu être effacé en entier » | Déverrouiller le trousseau, ou choisir « Supprimer la clé et les données lues ». Ne pas quitter Alpaga avant : il réessaie tant qu'il tourne |
 | « Produits non relus » | La raison est écrite à côté. Les produits d'avant restent affichés, avec leur date |
 | « Le serveur est injoignable », alors qu'internet marche | Le proxy : réglé par protocole ou par un script de configuration, il fait échouer la lecture. Un proxy unique (« hôte:port ») marche |
 | Des produits manquent | Le nombre de lignes non reprises, en bas de la page, puis `phases` et `audiences` dans `grist.json` |

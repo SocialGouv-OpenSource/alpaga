@@ -105,8 +105,8 @@ const RETRIES: &[Duration] = &[
     Duration::from_secs(15),
     Duration::from_secs(30),
 ];
-/// Ensuite, temps entre deux essais d'un effacement qui rate. Long : sur un trousseau verrouillé,
-/// chaque essai peut faire revenir la demande du système.
+/// Ensuite, ou dès que le trousseau a refusé, temps entre deux essais d'un effacement. Long : sur
+/// un trousseau verrouillé, chaque essai peut faire revenir la demande du système.
 const LATER: Duration = Duration::from_secs(600);
 /// Taille la plus grande d'une réponse, une fois décompressée.
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
@@ -329,7 +329,8 @@ pub enum SecretState {
     /// Il ne sert pas ou plus, mais il est encore là : on ne peut que l'effacer.
     #[serde(rename = "reste")]
     Left,
-    /// À effacer, et pas encore parti : le trousseau ou le disque a pu refuser. On réessaie.
+    /// À effacer, et pas encore parti en entier, la clé, les données ou la trace : le trousseau ou
+    /// le disque a pu refuser. On réessaie.
     #[serde(rename = "a-effacer")]
     Doomed,
 }
@@ -531,6 +532,8 @@ struct Locks {
     unwritten: Mutex<BTreeSet<&'static str>>,
     /// Celles dont l'effacement est réessayé en ce moment. Se prend avant le précédent.
     retried: Mutex<BTreeSet<&'static str>>,
+    /// Celles dont le trousseau a refusé le dernier effacement, et quand.
+    refused: Mutex<BTreeMap<&'static str, Instant>>,
 }
 
 static LOCKS: Locks = Locks {
@@ -539,6 +542,7 @@ static LOCKS: Locks = Locks {
     data: Mutex::new(()),
     unwritten: Mutex::new(BTreeSet::new()),
     retried: Mutex::new(BTreeSet::new()),
+    refused: Mutex::new(BTreeMap::new()),
 };
 
 /// Écrit un fichier par son voisin : une coupure n'abîme pas celui d'avant.
@@ -1078,7 +1082,11 @@ impl Reader {
     /// Efface ce qui n'est plus à garder, et dit ce qu'il en a été. Bloquant.
     fn clean(&self) -> Option<Result<(), String>> {
         let _one_at_a_time = self.locks.vault.lock().unwrap();
-        // Regardé sous le verrou : un secret saisi entre-temps n'est pas à effacer.
+        self.clean_now()
+    }
+
+    /// Sous le verrou du trousseau : un secret saisi entre-temps n'est pas à effacer.
+    fn clean_now(&self) -> Option<Result<(), String>> {
         let done = (self.owner() == Owner::Stale).then(|| self.erase());
         match &done {
             None => {}
@@ -1091,24 +1099,42 @@ impl Reader {
     /// Réessaie un effacement qui a raté, jusqu'à ce qu'il n'y ait plus rien à effacer. Une trace
     /// qui ne se lit pas se relit de même. Vrai une fois fini ; faux, tout de suite, s'il n'y a rien
     /// à faire ou si c'est déjà en cours. Entre deux essais, aucun fil n'attend.
+    ///
+    /// Les essais rapprochés sont pour le disque. Le trousseau, lui, a pu demander à la personne,
+    /// qui a refusé : il ne redemande qu'après le long délai.
     async fn clean_later(self) -> bool {
         if !self.owner().hides() || !self.locks.retried.lock().unwrap().insert(self.key) {
             return false;
         }
-        for wait in self.retries.iter().copied().chain(std::iter::repeat(self.later)) {
-            tokio::time::sleep(wait).await;
+        let mut soon = self.retries.iter().copied();
+        loop {
+            let since = Instant::now();
+            let short = if self.refused().is_some() { None } else { soon.next() };
+            tokio::time::sleep(short.unwrap_or(self.later)).await;
             let reader = self.clone();
             // Le trousseau peut attendre une réponse de la personne : pas sur ce fil.
-            if tauri::async_runtime::spawn_blocking(move || reader.cleaned()).await.unwrap_or(true) {
+            if tauri::async_runtime::spawn_blocking(move || reader.cleaned(since)).await.unwrap_or(true) {
                 break;
             }
         }
         true
     }
 
-    /// Un essai de plus. Vrai s'il ne reste rien à effacer : les essais s'arrêtent. Bloquant.
-    fn cleaned(&self) -> bool {
-        self.clean();
+    /// Quand le trousseau a refusé le dernier effacement, s'il l'a refusé.
+    fn refused(&self) -> Option<Instant> {
+        self.locks.refused.lock().unwrap().get(self.key).copied()
+    }
+
+    /// Un essai de plus, sauf si le trousseau a refusé depuis `since` : par le bouton des réglages,
+    /// même pendant qu'on attendait son verrou. Vrai s'il ne reste rien à effacer : les essais
+    /// s'arrêtent. Bloquant.
+    fn cleaned(&self, since: Instant) -> bool {
+        {
+            let _one_at_a_time = self.locks.vault.lock().unwrap();
+            if self.refused().is_none_or(|refused| refused < since) {
+                self.clean_now();
+            }
+        }
         // Regardé sous le verrou : un effacement raté depuis relance les essais, ou les trouve ici.
         let mut retried = self.locks.retried.lock().unwrap();
         let done = !self.owner().hides();
@@ -1127,6 +1153,14 @@ impl Reader {
         }
         // D'abord la clé : plus rien ne peut être lu, donc gardé, après l'effacement.
         let erased = self.vault.erase(self.key);
+        {
+            let mut refused = self.locks.refused.lock().unwrap();
+            if erased.is_err() {
+                refused.insert(self.key, Instant::now())
+            } else {
+                refused.remove(self.key)
+            };
+        }
         match (erased, self.forget(true)) {
             (Ok(()), Ok(())) => {
                 remove(&self.trace()).and_then(|()| remove(&self.doomed())).map_err(|_| {

@@ -176,12 +176,12 @@ it("une clé qui reste : rien à saisir, on ne peut que l'effacer", async () => 
   expect(boutons()).toEqual(["Supprimer la clé et les données lues"]);
 });
 
-it("une clé que le moteur n'a pas pu effacer : l'état le dit, et ce qu'on peut faire", async () => {
+it("ce que le moteur n'a pas pu effacer : l'état le dit, et ce qu'on peut faire", async () => {
   garder.mockImplementation(async () => poser("absent"));
   await rendre("a-effacer");
   const etat = boite.querySelector('[role="status"]')?.textContent;
-  expect(etat).toContain("n’a pas encore pu être effacée");
-  expect(etat).toContain("Déverrouillez le trousseau s’il ne l’est pas, ou supprimez-la ici.");
+  expect(etat).toContain("n’a pas encore pu être effacé en entier");
+  expect(etat).toContain("Déverrouillez le trousseau s’il ne l’est pas, ou supprimez-le ici.");
   expect(champ()).toBeNull();
   expect(boutons()).toEqual(["Supprimer la clé et les données lues"]);
   await supprimer();
