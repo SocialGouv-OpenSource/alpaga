@@ -899,6 +899,69 @@ fn le_plein_ecran_ne_tient_que_devant() {
     }
 }
 
+/// Joue `round` 100 000 fois, ou pendant deux secondes sur une machine lente, et `beside` sans arrêt
+/// dans un autre fil.
+fn while_repeating(beside: impl Fn() + Sync, round: impl Fn(u32)) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let over = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                beside();
+            }
+        });
+        let start = std::time::Instant::now();
+        let rounds =
+            || (0..100_000).take_while(|_| start.elapsed() < std::time::Duration::from_secs(2)).for_each(&round);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(rounds));
+        over.store(true, Ordering::Relaxed);
+        result
+    });
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// L'onglet change pendant que sa page demande tout l'écran. Quel que soit celui qui passe le
+/// premier, elle ne le garde pas derrière : il lui est refusé, ou la sortie qui suit le changement
+/// le lui reprend.
+#[test]
+fn le_plein_ecran_ne_se_donne_pas_derriere_un_onglet_qui_change() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    let ask = || {
+        let _ = shell.enter_full("tableau");
+    };
+    while_repeating(ask, |round| {
+        shell.bring("tableau");
+        shell.bring(CHAT);
+        shell.leave_full(true);
+        for _ in 0..5 {
+            assert_eq!(shell.full(), None, "tour {round}");
+        }
+    });
+}
+
+/// Une sortie partie quand l'onglet était derrière ne lui reprend pas l'écran reçu une fois
+/// revenu devant.
+#[test]
+fn une_sortie_ne_se_fie_pas_a_l_onglet_d_avant() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    let leave = || {
+        let _ = shell.leave_full(true);
+    };
+    while_repeating(leave, |round| {
+        shell.bring(CHAT);
+        shell.leave_full(false);
+        shell.bring("tableau");
+        assert!(shell.enter_full("tableau"), "tour {round}");
+        for _ in 0..5 {
+            assert_eq!(shell.full(), Some("tableau"), "tour {round}");
+        }
+    });
+}
+
 /// Le menu de l'app : aller à l'onglet n, le chat en premier ; suivant et
 /// précédent tournent. Sans onglet, rien.
 #[test]
