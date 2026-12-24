@@ -5,7 +5,8 @@
 //   node outils/essai-source/parcours.mjs verifier <travail>
 //       ce que la machine permet, avant de compiler (une minute). Sans l'accessibilité ou l'outil du
 //       Mac, rien ne se pilote : tout s'arrête. Trousseau, certificat et proxy ne servent qu'à la
-//       source : un avertissement, et la suite se joue ;
+//       source : un avertissement, et la suite se joue. Sous Windows, le détecteur de
+//       fenêtres s'éprouve aussi, avec Edge (`detecteur.mjs`) : aveugle, tout s'arrête ;
 //   node outils/essai-source/parcours.mjs nettoyer
 //       retire le proxy d'essai s'il est resté : il couperait les téléchargements de la suite ;
 //   node outils/essai-source/parcours.mjs jouer <app> <sortie> <travail>
@@ -36,6 +37,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { certificat } from "./certificat.mjs";
 import { aLaMachine, attendre, change, dormir, porteurs, propre, rang, seulementSurGitHub } from "./commun.mjs";
+import { detecteur } from "./detecteur.mjs";
 import { CHEMIN, grist, matrix, proxy } from "./serveurs.mjs";
 
 const CASE = "~^Le PARC \\(essai\\)";
@@ -646,7 +648,7 @@ const enClair = (port, adresse, cle) =>
  * Avant de compiler : la machine permet-elle ce que le parcours demande ? Arrivé ici, le pilotage est
  * acquis (`preparer`). Le reste ne regarde que la source : rien de ce qui manque n'arrête le job.
  */
-export async function verifier(poste, { travail, notes = carnet() }) {
+export async function verifier(poste, { travail, notes = carnet(), ouvrir }) {
   let papiers;
   let serveur;
   const manques = [];
@@ -685,6 +687,8 @@ export async function verifier(poste, { travail, notes = carnet() }) {
     }
     return pose && retire;
   });
+  // Windows : sans image de l'écran qui se compare, rien ne dirait qu'une fenêtre s'est ouverte.
+  if (poste.ecran && !(await detecteur(poste, { seuil: FENETRE_DESSINEE, notes, ouvrir }))) throw new Error("le détecteur de fenêtres est aveugle : rien n'est compilé");
   notes.dire(manques.length ? `=== Pilotage possible ; ${manques.length} chose(s) manqueront à la source` : "=== La machine permet tout");
   return notes;
 }
@@ -1249,7 +1253,7 @@ if (process.argv[1] === import.meta.filename) {
     process.exit(2);
   }
   const sansApp = geste === "verifier" || geste === "nettoyer";
-  const [app, sortie, travail] = (sansApp ? [process.execPath, tmpdir(), reste[0] ?? tmpdir()] : reste).map((chemin) => resolve(chemin));
+  const [app, sortie, travail] = (sansApp ? [process.execPath, geste === "verifier" ? "resultat" : tmpdir(), reste[0] ?? tmpdir()] : reste).map((chemin) => resolve(chemin));
   mkdirSync(sortie, { recursive: true });
   mkdirSync(travail, { recursive: true });
   if (process.platform === "darwin") console.log(execFileSync("sw_vers", { encoding: "utf8" }).trim(), process.arch);
@@ -1275,7 +1279,7 @@ if (process.argv[1] === import.meta.filename) {
   };
   // Même après une erreur que personne n'attendait, le journal de l'app sort : c'est lui qui l'explique.
   await Promise.resolve().then(gestes[geste]).catch((erreur) => notes.casse(geste, erreur));
-  if (geste === "verifier") process.exit(0);
+  if (geste === "verifier") process.exit(notes.compte.echecs.length ? 1 : 0);
   publier(travail, sortie, notes);
   process.exit(notes.bilan());
 }

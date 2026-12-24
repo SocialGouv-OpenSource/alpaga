@@ -153,7 +153,9 @@ jobs:
 
       - run: npm ci
 
+      # Avant de compiler. Le détecteur de fenêtres s'y éprouve avec Edge : aveugle, tout s'arrête ici.
       - name: Ce que la machine permet
+        timeout-minutes: 5
         run: node outils/essai-source/parcours.mjs verifier "$RUNNER_TEMP/verifier"
 
       # Resté posé, il couperait les téléchargements de la suite.
