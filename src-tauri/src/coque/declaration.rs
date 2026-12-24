@@ -56,9 +56,10 @@ impl Form {
 /// politique de la page. Où en est cette règle :
 ///
 /// - Mac : la dictée est coupée dans WebKit (`vue/webkit.rs`) ;
-/// - Windows : elle est coupée par une option de WebView2 (`vue/webview2.rs`), dont l'effet reste
-///   à mesurer. Avant d'y accorder le micro à une page, il faut un second verrou : un script posé
-///   avant elle, qui retire les deux noms de la dictée à la page et à ses cadres.
+/// - Windows : elle est coupée par une option de WebView2 (`vue/webview2.rs`), dont l'effet a été
+///   mesuré dans l'app. Une version à venir pourrait l'ignorer : avant d'y accorder le micro à une
+///   page, il faut un second verrou, un script posé avant elle, qui retire les deux noms de la
+///   dictée à la page et à ses cadres.
 ///
 /// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, ce
 /// filtre ne suffit pas. Pour le micro, le système pose sa question (« Alpaga souhaite accéder
@@ -81,6 +82,9 @@ impl Form {
 /// n'a de texte d'explication que pour le micro (`NSMicrophoneUsageDescription`, dans
 /// `Info.plist`) : sans celui de la caméra, WebKit la refuse sans poser de question. Le jour où
 /// l'app Mac déclare la caméra, ce détour est à relire.
+///
+/// **Aucune intégration ne s'allume sur Mac** avant que le témoin de l'écran passe dans une vraie
+/// app, et que la cause de la fermeture vue sans ces réglages soit connue (`docs/securite.md`).
 ///
 /// Une page d'un autre éditeur sans droit au micro n'ouvre toujours pas d'onglet
 /// ([`Integration::own_code`]) : la fermeture ci-dessus tient à des réglages privés de WebKit.
