@@ -89,6 +89,9 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
   const [error, setError] = useState<string | null>(null);
   // Le bouton ou le champ qui avait le focus peut partir avec ce qu'on vient de faire.
   const formulaire = useRef<HTMLFormElement>(null);
+  const [supprimer, setSupprimer] = useState(false);
+  // Une clé remplacée laisse le même état qu'avant : sans ceci, rien ne dirait que c'est fait.
+  const [remplacee, setRemplacee] = useState(false);
   const [geste, setGeste] = useState(0);
   useEffect(() => {
     // Après un échec, il ne bouge que s'il est perdu.
@@ -100,8 +103,14 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
   const ouvert = !reste && (saisie !== null || !present);
   const changer = (valeur: string | null) => {
     setError(null);
+    setRemplacee(false);
+    setSupprimer(false);
     setSaisie(valeur);
     setGeste((n) => n + 1);
+  };
+  const demander = () => {
+    changer(null);
+    setSupprimer(true);
   };
   const confier = async (valeur: string) => {
     setError(null);
@@ -109,8 +118,10 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
     try {
       await garder(cle, valeur, secret.pour);
       changer(null);
+      setRemplacee(present && valeur !== "");
     } catch (e) {
       setError(errorText(e));
+      setSupprimer(false);
       setGeste((n) => n + 1);
     } finally {
       setOccupe(false);
@@ -127,12 +138,12 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
       }}
     >
       <p className="field-hint" role="status">
-        {ETATS[secret.etat]}
+        {remplacee && secret.etat === "garde" ? "La nouvelle clé est enregistrée." : ETATS[secret.etat]}
       </p>
       {ouvert && (
         <>
           <label className="label" htmlFor={id}>
-            {secret.libelle}
+            {present ? `${secret.libelle}, la nouvelle` : secret.libelle}
           </label>
           <input
             id={id}
@@ -141,42 +152,61 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
             autoComplete="off"
             spellCheck={false}
             value={saisie ?? ""}
-            aria-describedby={`${id}-aide`}
+            aria-invalid={!!error}
+            aria-describedby={error ? `${id}-erreur ${id}-aide` : `${id}-aide`}
             onChange={(e) => setSaisie(e.target.value)}
           />
           <p className="field-hint" id={`${id}-aide`}>
             Rangée dans le trousseau de ce poste, et envoyée à {secret.pour} seulement.
+            {secret.etat === "garde" && " Celle d’avant sert tant que vous n’enregistrez pas."}
           </p>
         </>
       )}
       {error && (
-        <p className="row-error" role="alert" style={{ margin: 0 }}>
+        <p className="row-error" role="alert" id={`${id}-erreur`} style={{ margin: 0 }}>
           {error}
         </p>
       )}
-      <div className="coque-gestes">
-        {ouvert ? (
-          <button type="submit" className="btn btn-primary" disabled={occupe || !saisie?.trim()}>
-            Enregistrer la clé
+      {supprimer && (
+        <p className="field-hint" id={`${id}-question`}>
+          La clé et les dernières données lues partiront de ce poste. Il faudra saisir la clé de nouveau pour s’en resservir.
+        </p>
+      )}
+      {supprimer && (
+        <div className="coque-gestes">
+          <button type="button" className="btn btn-secondary" disabled={occupe} aria-describedby={`${id}-question`} onClick={() => changer(null)}>
+            Garder la clé
           </button>
-        ) : (
-          !reste && (
-            <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer("")}>
-              Remplacer la clé
+          <button type="button" className="btn btn-danger" disabled={occupe} onClick={() => void confier("")}>
+            Confirmer la suppression
+          </button>
+        </div>
+      )}
+      {!supprimer && (
+        <div className="coque-gestes">
+          {ouvert ? (
+            <button type="submit" className="btn btn-primary" disabled={occupe || !saisie?.trim()}>
+              Enregistrer la clé
             </button>
-          )
-        )}
-        {ouvert && present && (
-          <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer(null)}>
-            Annuler
-          </button>
-        )}
-        {present && !ouvert && (
-          <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => void confier("")}>
-            Supprimer la clé et les données lues
-          </button>
-        )}
-      </div>
+          ) : (
+            !reste && (
+              <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer("")}>
+                Remplacer la clé
+              </button>
+            )
+          )}
+          {ouvert && present && (
+            <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer(null)}>
+              Annuler
+            </button>
+          )}
+          {present && !ouvert && (
+            <button type="button" className="btn btn-secondary" disabled={occupe} onClick={demander}>
+              Supprimer la clé et les données lues
+            </button>
+          )}
+        </div>
+      )}
     </form>
   );
 }
