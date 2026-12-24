@@ -28,7 +28,7 @@ use url::Url;
 
 /// Garde-fou : au-delà, l'essai échoue au lieu de rester bloqué. La création
 /// de la base chiffrée peut prendre plus de 10 s sur une machine chargée.
-const PATIENCE: Duration = Duration::from_secs(120);
+const PATIENCE: Duration = Duration::from_secs(20);
 
 struct Banc {
     service: Arc<MatrixService>,
@@ -40,12 +40,10 @@ struct Banc {
 
 impl Banc {
     fn new() -> Self {
-        let nom = format!(
-            "alpaga-tui-essai-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        );
-        let dossier = std::env::temp_dir().join(nom);
+        let heure = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let fin = if std::env::var_os("ESSAI_MEME_NOM").is_some() { "pareil".to_owned() } else { heure.to_string() };
+        let dossier = std::env::temp_dir().join(format!("alpaga-tui-essai-{}-{fin}", std::process::id()));
+        eprintln!("MESURE dossier {heure} existait {}", dossier.exists());
         std::fs::create_dir_all(&dossier).unwrap();
         let (hote, recus) = Hote::essai(dossier.clone());
         let retour = hote.emetteur();
@@ -62,6 +60,7 @@ impl Banc {
             }
         };
         if tokio::time::timeout(PATIENCE, attente).await.is_err() {
+            eprintln!("MESURE à l'échec : dossier présent {}, {}", self.dossier.exists(), ouverts());
             panic!("attente trop longue : {quoi} ; état : {:?}", self.appli.session);
         }
     }
@@ -81,8 +80,17 @@ impl Banc {
     }
 }
 
+/// Les fichiers ouverts par ce programme, et sa limite.
+fn ouverts() -> String {
+    let nombre = std::fs::read_dir("/proc/self/fd").map(|d| d.count()).unwrap_or_default();
+    let limites = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
+    let limite = limites.lines().find(|l| l.starts_with("Max open files")).unwrap_or_default().to_owned();
+    format!("{nombre} fichiers ouverts, {limite}")
+}
+
 impl Drop for Banc {
     fn drop(&mut self) {
+        eprintln!("MESURE fin d'un essai : dossier présent {}, {}", self.dossier.exists(), ouverts());
         let _ = std::fs::remove_dir_all(&self.dossier);
     }
 }

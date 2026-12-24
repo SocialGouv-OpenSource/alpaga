@@ -4738,7 +4738,8 @@ async fn team_invite(room: &Room) -> TeamInvite {
 /// dossier de la base le demande (`search_tests`).
 #[cfg(desktop)]
 fn backfills(dir: &Path) -> bool {
-    cfg!(not(test)) || dir.join("essai-remontee").exists()
+    let coupee = std::env::var_os("ESSAI_SANS_REMONTEE").is_some();
+    !coupee && (cfg!(not(test)) || dir.join("essai-remontee").exists())
 }
 
 /// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.

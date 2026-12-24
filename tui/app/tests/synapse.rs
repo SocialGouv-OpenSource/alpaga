@@ -76,6 +76,11 @@ impl Tui {
     /// Une session reprise au lancement, avec une base locale neuve : la page
     /// de connexion de Tchap n'existe pas ici.
     async fn ouvrir(compte: &str) -> Self {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_ansi(false)
+            .with_writer(std::io::stderr)
+            .try_init();
         let session = connecter(compte).await.matrix_auth().session().expect("session");
         let dossier = std::env::temp_dir().join(format!("alpaga-tui-synapse-{}", random_hex(8).unwrap()));
         std::fs::create_dir_all(&dossier).unwrap();
@@ -109,6 +114,18 @@ impl Tui {
                 );
             };
             let Evenement { nom, json } = evenement.expect("moteur arrêté");
+            if let Some(action) = self.appli.recevoir(&nom, &json) {
+                executer(&self.service, &self.retour, action);
+            }
+        }
+    }
+
+    /// Laisse le moteur travailler, en suivant ce qu'il envoie.
+    async fn laisser(&mut self, secondes: u64) {
+        let fin = Instant::now() + Duration::from_secs(secondes);
+        while let Ok(Some(Evenement { nom, json })) =
+            tokio::time::timeout(fin.saturating_duration_since(Instant::now()), self.recus.recv()).await
+        {
             if let Some(action) = self.appli.recevoir(&nom, &json) {
                 executer(&self.service, &self.retour, action);
             }
@@ -708,13 +725,29 @@ async fn reel_message_trouve() {
     }
 
     let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let depart = Instant::now();
     let id = salon.room_id().to_string();
+    eprintln!("MESURE canal {id}");
     tui.attendre("canal de bob", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
     let place = |a: &Appli| a.mentions.as_ref()?.mentions.iter().position(|m| m.body == mention);
     let autour = |a: &Appli| a.canal_ouvert.as_ref().and_then(|v| v.timeline.focus.clone());
     let dernier = |a: &Appli| Some(a.canal_ouvert.as_ref()?.timeline.items.last()?.body.clone());
     let fin = format!("suite {APRES}");
     for tour in 0..2 {
+        let secondes = std::env::var(format!("ESSAI_ATTENTE_{tour}")).ok().and_then(|s| s.parse().ok());
+        if let Some(secondes) = secondes {
+            tui.laisser(secondes).await;
+        }
+        let charges = |a: &Appli| {
+            a.canal_ouvert
+                .as_ref()
+                .map(|v| (v.timeline.items.len(), v.timeline.items.iter().any(|m| m.body == mention)))
+        };
+        eprintln!(
+            "MESURE tour {tour} avant, à {:.1} s, chargés {:?}",
+            depart.elapsed().as_secs_f32(),
+            charges(&tui.appli)
+        );
         tui.touche(KeyCode::Char('m'));
         tui.attendre("mention dans la liste", |a| place(a).is_some()).await;
         for _ in 0..place(&tui.appli).unwrap() {
@@ -722,6 +755,12 @@ async fn reel_message_trouve() {
         }
         tui.touche(KeyCode::Enter);
         tui.attendre("mention choisie", |a| a.message_choisi().is_some_and(|m| m.body == mention)).await;
+        eprintln!(
+            "MESURE tour {tour} choisie, à {:.1} s, chargés {:?}, autour {}",
+            depart.elapsed().as_secs_f32(),
+            charges(&tui.appli),
+            autour(&tui.appli).is_some()
+        );
         assert!(autour(&tui.appli).is_some(), "la mention était déjà chargée");
         assert!(ecran(&tui.appli).contains("Vous lisez d’anciens messages."), "{}", ecran(&tui.appli));
         if tour == 1 {
