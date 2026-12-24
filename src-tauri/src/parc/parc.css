@@ -1,0 +1,142 @@
+/* Le PARC : un mur sombre, dans l'onglet comme sur un grand écran.
+
+   Son texte suit la largeur de la page, telle qu'elle serait à 100 %. Agrandie à 200 %, la page se
+   croit deux fois moins large : `mur.js` lui donne alors `--centieme`, le centième de sa largeur à
+   100 %. En pixels : dans une taille de texte, WebKit ne réduit pas `1vw`, et Chromium si. */
+:root{color-scheme:dark;--fond:#0b111c;--texte:#f4f7ff;--doux:#a3b4ce;--trait:#283649;--bord:#6b7f9e;--u:clamp(15px,var(--centieme,1vw),38px);--grand:clamp(24px,calc(3.4*var(--centieme,1vw)),90px)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+/* Le conteneur mesure la page en tailles de texte : voir la fin de cette feuille. */
+html{height:100%;font-size:var(--u);container-type:inline-size}
+body{margin:0;height:100dvh;background:var(--fond);color:var(--texte);font:500 var(--u)/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;gap:clamp(8px,1.6vh,28px);padding:clamp(10px,2vh,36px) 2vw clamp(8px,1.4vh,24px);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:pan-x pan-y}
+h1,h2,p,dl,dd,ol{margin:0;padding:0}
+ol{list-style:none}
+button,input{appearance:none;min-width:0;font:inherit;color:inherit;background:none;border:0;text-align:inherit;padding:0}
+button{cursor:pointer;touch-action:manipulation;transition:background .15s,transform .15s}
+button:focus-visible,input:focus-visible,#panneau:focus-visible{outline:3px solid #fff;outline-offset:2px;z-index:3}
+svg{width:1.45em;height:1.45em;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#demonstration,#echec{background:#ffd479;color:#2b1c00;border-radius:.6em;padding:.4em .9em}
+header,.marque,nav,.rang,form,.bas,.etiquette,.pages{display:flex;align-items:center}
+header{gap:1.4vw}
+.marque{gap:.7em}
+.marque svg{height:2.4em;width:2.4em;fill:#638eff;stroke:none}
+.marque .b{fill:#92dfff}.marque .c{fill:#79e3ce}.marque .d{fill:#a69df8}
+h1{font-size:1.45em;letter-spacing:-.03em;line-height:1.1;font-weight:720}
+#entete{font-weight:600;font-size:.94em;color:var(--doux)}
+#entete:empty{display:none}
+#accueil{min-height:32px;padding:0 .7em;border-radius:.6em;white-space:nowrap;color:#c1cde0}
+#plein{display:flex;align-items:center;gap:.5em;min-height:32px;padding:0 .8em;border-radius:.7em;border:1px solid var(--bord);white-space:nowrap}
+#accueil b{font-size:1.5em;font-weight:620;color:var(--texte)}
+nav{gap:4px;flex:1;justify-content:center;flex-wrap:wrap}
+
+/* Un ton par département : clair pour l'écrire, foncé pour le fond de ses tuiles. */
+[data-ton="0"]{--ton:#8cb5ff;--plein:#203b6a}
+[data-ton="1"]{--ton:#6ee0ca;--plein:#123f43}
+[data-ton="2"]{--ton:#fac477;--plein:#51391f}
+[data-ton="3"]{--ton:#c1a8ff;--plein:#392d5b}
+[data-ton="4"]{--ton:#f7a7c7;--plein:#582d47}
+[data-ton="5"]{--ton:#d2e7fb;--plein:#344860}
+[data-ton="6"]{--ton:#c3e58a;--plein:#33451c}
+[data-ton="7"]{--ton:#ffb1a0;--plein:#5a2f28}
+.etiquette{color:var(--ton);gap:.4em;font-size:.95em;font-weight:620;white-space:nowrap}
+.etiquette:before{content:"";width:.75em;height:.75em;border-radius:.2em;background:currentColor;flex:none}
+nav .etiquette{padding:0 .55em;min-height:32px;border-radius:.55em;border:1px solid transparent}
+nav .etiquette b{color:var(--texte);font-weight:560}
+@media(hover:hover){nav .etiquette:hover{background:var(--plein)}}
+nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton)}
+.carre{display:grid;place-items:center;min-height:32px;min-width:32px;height:2.3em;width:2.3em;border-radius:.7em;color:var(--texte);border:1px solid var(--bord);font-weight:650;flex:none}
+@media(hover:hover){.carre:hover,.pages button:hover,#exemples button:hover,#accueil:hover,#plein:hover{background:#1b273b}}
+
+#scene{flex:1;min-height:0;position:relative;isolation:isolate}
+/* Chaque zone qui défile le redit : elle n'hérite pas de la scène, et le moteur prendrait le balayage. */
+#scene,#mur,#panneau{touch-action:pan-y}
+/* Enlevée par `mur.js` dès qu'il tourne. Cachée d'abord, à la vue comme à la voix : elle ne paraît
+   que s'il ne vient pas. L'attente reste quand les animations sont réduites. */
+#panne{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-size:1.45em;visibility:hidden;animation:panne 1ms 4s forwards!important}
+@keyframes panne{to{visibility:visible}}
+#mur{height:100%;overflow:hidden auto;padding:4px;margin:0 -4px;display:grid;grid-template-columns:repeat(var(--colonnes,15),minmax(0,1fr));grid-auto-rows:minmax(2.75em,1fr);gap:clamp(3px,.3vw,8px);font-size:14px}
+.groupe{display:contents}
+.tuile,.repere{min-width:0;display:grid;place-items:center;position:relative;border-radius:clamp(4px,.35vw,10px);line-height:1.08;min-height:0;padding:0 3px;text-align:center}
+.tuile{background:var(--plein);color:#fff;font-weight:585}
+/* Le nom du département, en tête de ses tuiles : lisible sans la couleur. */
+.repere{border:1px solid var(--ton);color:var(--ton);font-weight:700;grid-auto-flow:column;justify-content:center;gap:.4em;overflow:hidden}
+.repere b{color:var(--texte);font-weight:560}
+/* La marge intérieure garde le bas des lettres (g, p, q), que Segoe UI descend sous la ligne ;
+   la marge négative la rend à la mise en page. */
+.tuile span,.repere span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-width:100%;overflow:hidden;padding-block:.14em;margin-block:-.14em;hyphens:manual;-webkit-hyphens:manual;overflow-wrap:break-word}
+/* Le temps de mesurer les noms (`mesurer`), dans la police et les graisses des tuiles. */
+.mesure{position:absolute;visibility:hidden;white-space:pre;font-size:14px}
+.mesure span{position:absolute}.mesure .nom{font-weight:585}.mesure .departement{font-weight:700}
+.tuile:focus-visible,.tuile.choisie{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}
+@media(hover:hover){.tuile:hover{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}}
+.tuile.estompee{opacity:.25}
+#cible{position:absolute;z-index:3;pointer-events:none;border-radius:.55em;outline:3px solid #fff}
+
+.bouge>*{pointer-events:none}
+#voile{position:absolute;inset:0;display:grid;place-items:center;z-index:5;background:#0a111c8c}
+#panneau{border:1px solid #3b4a61;border-radius:1.3em;background:#111c2c;display:flex;flex-direction:column;gap:1em;padding:1.3em 1.5em;max-height:100%;width:min(94%,70em);overflow:auto;overscroll-behavior:contain;box-shadow:0 1.5em 6em #0007}
+#panneau.fiche{width:min(94%,54em);border-color:var(--ton)}
+#panneau>*{flex:none}
+#panneau:focus-visible{outline-offset:-4px}
+.rang{gap:.85em}
+.rang h2{flex:1;font-size:1.45em;letter-spacing:-.02em;overflow-wrap:anywhere}
+.fermer{margin-left:auto;font-size:1.2em}
+.discret{color:var(--doux)}
+.fiche>h2{font-size:var(--grand);font-weight:660;letter-spacing:-.035em;line-height:1.1;overflow-wrap:anywhere}
+.faits{display:flex;gap:1.4em 2em;border-top:1px solid var(--trait);padding-top:1.2em;flex-wrap:wrap}
+.faits div{flex:1 1 11em;display:grid;gap:.35em}
+.faits dt{color:var(--doux)}
+.faits dd{font-size:1.3em;line-height:1.2;font-weight:590}
+.resultats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.62em}
+.resultats.paire{grid-template-columns:repeat(2,minmax(0,1fr))}
+.option{background:var(--plein);width:100%;height:100%;min-height:5.4em;padding:.7em .9em;border-radius:.76em;display:grid;align-content:center;gap:.35em}
+@media(hover:hover){.option:hover{box-shadow:inset 0 0 0 2px var(--ton)}}
+.option strong{font-size:1.09em;overflow-wrap:anywhere;line-height:1.15}
+.option small{font-size:.94em;color:#eef2f9}
+.numero:before{content:attr(data-numero);width:1.6em;height:1.6em;display:grid;place-items:center;background:var(--ton);color:#081628}
+.pages{justify-content:space-between;border-top:1px solid var(--trait);padding-top:.9em;gap:.5em;color:var(--doux)}
+.pages button,#exemples button{border:1px solid var(--bord);min-height:32px;padding:.5em 1em;border-radius:.76em;color:var(--texte)}
+
+footer{display:grid;gap:.5em}
+form{min-width:0;background:#151f2f;border:1px solid var(--bord);border-radius:1em;padding:0 .4em 0 1em;gap:.7em;min-height:44px;color:var(--doux)}
+form input{flex:1;align-self:stretch;color:var(--texte);font-size:1.08em;user-select:text;-webkit-user-select:text}
+form .carre{border-color:transparent}
+input::placeholder{color:var(--doux);opacity:1}
+form:focus-within{outline:3px solid #fff;outline-offset:1px}
+form:has(button:focus-visible){outline:none}
+form input:focus-visible{outline:none}
+.bas{gap:1em;color:var(--doux);justify-content:space-between;min-height:1.35em}
+#etat{overflow-wrap:anywhere}
+#etat[data-genre="erreur"]{color:#ffc48f}
+#source{text-align:right}
+.lecture{display:flex;align-items:center;justify-content:flex-end;gap:.8em}
+#actualiser{flex:none;min-height:32px;padding:0 .9em;border-radius:.7em;border:1px solid var(--bord);color:var(--texte);font-weight:600}
+#actualiser[aria-disabled=true]{color:var(--doux);cursor:default}
+
+dialog{background:#131e30;color:var(--texte);width:min(700px,92vw);max-height:92dvh;overflow:auto;border:1px solid var(--bord);border-radius:1.2em;padding:1.6em;font-size:max(15px,1em)}
+dialog::backdrop{background:#040911be}
+dialog p,dialog ul{margin:1em 0 0;color:#ccdbed;line-height:1.5}
+dialog ul{padding-left:1.2em}
+kbd{font:inherit;font-weight:650;color:var(--texte);border:1px solid var(--bord);border-radius:.35em;padding:0 .4em}
+#exemples{display:flex;gap:.55em;flex-wrap:wrap;margin-top:1em}
+
+/* Tout l'écran, souvent touché : chaque cible fait 44 px au moins. */
+html[data-plein] button,[data-plein] #accueil,[data-plein] #plein,[data-plein] #actualiser{min-height:44px;min-width:44px}
+[data-plein] #mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}
+[data-plein] nav{gap:8px}
+/* La même chose dans une fenêtre, sur un écran sans souris. */
+@media(pointer:coarse){button,.carre,#accueil,#plein,#actualiser,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
+
+/* Fenêtre étroite, ou texte agrandi à 200 % : tout s'écrit, la page défile. */
+@container(max-width:54.67em){
+  body{height:auto;min-height:100dvh}
+  header{flex-wrap:wrap}
+  nav{order:5;flex-basis:100%;justify-content:flex-start}
+  #aide{margin-left:auto}
+  #scene{flex:none;height:max(62dvh,280px)}
+  #panneau,#panneau.fiche{width:100%}
+  .resultats,.resultats.paire{grid-template-columns:repeat(auto-fill,minmax(min(100%,10em),1fr))}
+  .bas{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tuile:hover,.tuile:focus-visible,.tuile.choisie{transform:none}}
+@media(forced-colors:active){.tuile,.option{border:1px solid ButtonText}}

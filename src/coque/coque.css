@@ -1,0 +1,402 @@
+/* La barre d'onglets de la fenêtre.
+   Sans onglet de plus que le chat, rien de ce fichier ne s'applique. */
+.coque-ouverte {
+  --onglets: 40px;
+}
+.coque {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--onglets);
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  /* Au-dessus du chat, qui est descendu sous elle. */
+  z-index: 30;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  -webkit-user-select: none;
+  user-select: none;
+  container-type: inline-size;
+}
+/* Mac : la place des boutons de la fenêtre, comme la barre du haut du chat. Ailleurs, la
+   fenêtre garde sa barre de titre, et les onglets partent du bord. */
+.has-topbar .coque {
+  padding-left: 84px;
+}
+/* Beaucoup d'onglets, fenêtre étroite, texte agrandi : la rangée défile, sans barre de
+   défilement. La molette, les deux boutons au bout de la barre, les flèches du clavier et
+   le focus y mènent partout.
+   Une grille, une colonne par onglet : la liste des onglets et la rangée de leurs boutons
+   s'y posent l'une sur l'autre, colonne pour colonne. */
+.coque-rangee {
+  display: grid;
+  grid-template-columns: repeat(var(--colonnes, 1), max-content);
+  grid-template-rows: 30px;
+  column-gap: 6px;
+  /* Sa largeur est dite : laissée au conteneur, WebKit ne la recalcule pas toujours quand
+     un onglet change de largeur, et coupe la fin du dernier, avec sa croix. */
+  width: max-content;
+  min-width: 0;
+  /* La place du contour de focus, que le défilement couperait. */
+  padding: 4px;
+  margin: 0 -4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  /* L'onglet amené à l'écran s'arrête après le chat, et avant le bord qui s'estompe. */
+  scroll-padding: 0 32px 0 calc(var(--chat, 0px) + 12px);
+}
+.coque-rangee::-webkit-scrollbar {
+  display: none;
+}
+/* Des onglets restent hors de vue à droite : ce bord s'estompe. À gauche, ils passent
+   sous le chat, qui porte alors une ombre. */
+.coque-rangee[data-apres] {
+  mask-image: linear-gradient(to left, transparent, #000 28px);
+}
+.coque-liste,
+.coque-outils {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: subgrid;
+}
+/* La rangée des boutons laisse passer la souris vers les onglets, sauf sur ses boutons. */
+.coque-outils {
+  pointer-events: none;
+}
+.coque-onglet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 420px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+/* La place de la croix, puis celle de l'épingle quand elle a la sienne. */
+.coque-onglet[data-fermable] {
+  padding-right: 31px;
+}
+.coque-onglet[data-fermable][data-epingle] {
+  padding-right: 57px;
+}
+.coque-onglet:hover {
+  background: var(--msg-hover);
+}
+.coque-onglet[aria-selected="true"] {
+  background: var(--msg-hover);
+  border-color: var(--field-edge);
+  color: var(--text);
+}
+/* Le chat porte les non-lus et la marque d'attention : il reste collé à gauche, toujours
+   visible, et les autres onglets défilent à sa droite, sous lui. */
+.coque-onglet[data-chat] {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg);
+  box-shadow: -10px 0 0 var(--bg);
+}
+.coque-onglet[data-chat]:hover,
+.coque-onglet[data-chat][aria-selected="true"] {
+  background: var(--msg-hover);
+}
+.coque-rangee[data-avant] .coque-onglet[data-chat] {
+  box-shadow:
+    -10px 0 0 var(--bg),
+    1px 0 0 var(--line),
+    6px 0 8px -4px rgba(20, 22, 26, 0.35);
+}
+.coque-onglet > svg {
+  flex: none;
+}
+/* Le titre se tronque ; son nom entier reste dans l'infobulle et pour les lecteurs d'écran. */
+.coque-titre {
+  flex: 0 1 auto;
+  min-width: 3ch;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Le détail cède la place avant le titre. */
+.coque-detail {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+.coque-pastille {
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* La marque d'attention : un signe, pas un compte. Sa forme la distingue de la pastille. */
+.coque-marque {
+  flex: none;
+  display: inline-flex;
+  color: var(--warn-text);
+}
+/* Ce qui ne va pas dans un onglet : un signe et son texte, qui ne se tronque pas. */
+.coque-alerte {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Les deux boutons d'un onglet, posés sur sa fin. */
+.coque-outils-de {
+  justify-self: end;
+  align-self: center;
+  display: flex;
+  gap: 2px;
+  padding-right: 4px;
+}
+.coque-outil {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.coque-outil:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.coque-outil:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* L'épingle d'un onglet qui n'est ni devant, ni épinglé ne se montre qu'au survol et au
+   focus. Elle vient alors par-dessus la fin du titre : la largeur de l'onglet ne change pas.
+   Devant ou épinglé, elle a sa place à elle, et le titre s'arrête avant. */
+.coque-epingle {
+  opacity: 0;
+  pointer-events: none;
+  background: var(--msg-hover);
+}
+.coque-epingle[data-fixe],
+.coque-epingle:focus-visible,
+.coque-outils-de[data-survol] > .coque-epingle,
+.coque:focus-within .coque-outils-de[data-ici] > .coque-epingle {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Épinglé : le bouton reste enfoncé, et l'épingle se remplit. */
+.coque-outil[aria-pressed="true"] {
+  background: var(--primary-soft);
+  /* La couleur du texte : le violet sur son fond clair ne fait pas 3:1 en thème sombre. */
+  color: var(--text);
+}
+.coque-outil[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+/* « Onglets précédents » et « Onglets suivants », au bout de la barre quand elle déborde. */
+.coque-defilement {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  margin-left: 8px;
+}
+.coque-defilement .coque-outil {
+  border: 1px solid var(--line);
+}
+.coque-retourne {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+.coque-onglet:focus-visible,
+.coque-outil:focus-visible,
+.coque-panneau:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .coque-epingle {
+    transition: opacity 0.12s;
+  }
+}
+
+/* Fenêtre étroite ou texte très agrandi : l'onglet ne garde que son titre, plus court. Son
+   état reste dit dans son nom et dans son infobulle, et l'alerte reste visible. */
+@container (max-width: 620px) {
+  .coque-detail {
+    display: none;
+  }
+  .coque-titre {
+    max-width: 96px;
+  }
+}
+
+/* Le chat descend sous la barre. Le `transform` fait de #root le repère de ses
+   éléments fixes (barre du haut, fenêtres modales) : ils descendent avec lui. */
+.coque-ouverte #root {
+  position: fixed;
+  top: var(--onglets);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: auto;
+  transform: translateZ(0);
+}
+/* Les boutons de la fenêtre sont dans la barre d'onglets : le chat reprend leur place. */
+.coque-ouverte .topbar-lights {
+  width: 8px;
+  padding-left: 0;
+}
+
+/* L'état vide d'un onglet, dessiné sous la barre, par-dessus le chat. */
+.coque-panneau {
+  position: fixed;
+  top: var(--onglets);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 29;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--text);
+}
+.coque-panneau:focus-visible {
+  outline-offset: -4px;
+}
+.coque-vide {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 460px;
+  text-align: center;
+}
+.coque-vide-icone {
+  display: inline-flex;
+  padding: 14px;
+  border-radius: 50%;
+  background: var(--chip);
+  color: var(--muted);
+}
+.coque-vide-phrase,
+.coque-vide-suite {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.coque-vide-suite {
+  color: var(--warn-text);
+}
+/* La question posée avant d'aller plus loin. */
+.coque-vide-question {
+  padding: 14px;
+  border: 1px solid var(--warn-line);
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.coque-vide-question p {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.coque-vide-question:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.coque-vide-suite:empty {
+  display: none;
+}
+.coque-vide-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Ce que la barre annonce elle-même : lu, jamais vu. */
+.coque-annonce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Simulation dans le navigateur (`?onglets`) : la place de la page d'un onglet. */
+.coque-simulation {
+  position: fixed;
+  top: var(--onglets);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 29;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #15191e;
+  color: #fff;
+  font-size: 15px;
+}
+.coque-simulation .btn {
+  background: #fff;
+  color: #15191e;
+}
+
+/* Le bouton qui rouvre un onglet, sous sa case dans les réglages. */
+.coque-gestes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Le secret qu'attend une intégration, sous sa case dans les réglages. */
+.coque-secret {
+  display: grid;
+  gap: 6px;
+}
+.coque-secret .field-hint {
+  margin: 0;
+}

@@ -7,11 +7,14 @@ import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
 import { panelTitle, RightPanel } from "../components/RightPanel";
+import { RescueScreen } from "../components/Rescue";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
 import { plural } from "../lib/format";
 import { parsePermalink } from "../lib/permalinks";
+import type { SessionState } from "../lib/types";
 import {
+  channelById,
   boot,
   channelTitle,
   closeChannel,
@@ -29,8 +32,10 @@ import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { ChannelScreen } from "./ChannelScreen";
 import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
-import { closeSheet, closeTeams, getNav, openSheet, setTab, useNav, type Tab } from "./nav";
-import { ActionSheet } from "./Sheets";
+import { useIncomingShare } from "./incoming";
+import { IncomingShareDialog, IncomingShareWaiting } from "./IncomingShare";
+import { closeSheet, closeTeams, getNav, openSheet, resetNav, setTab, useNav, type Tab } from "./nav";
+import { ActionSheet, findMessage } from "./Sheets";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
 
@@ -170,6 +175,13 @@ function useBackButton(depth: number) {
 let pushed = 0;
 let skip = 0;
 
+/** Session fermée : les entrées de ses couches quittent l’historique, avec elles (#999). */
+function resetBackStack() {
+  if (pushed > 0) history.go(-pushed);
+  pushed = 0;
+  skip = 0;
+}
+
 /**
  * Appui long : sur un message, ses actions (réagir, répondre, copier,
  * enregistrer) ; sur une de ses réactions, qui a réagi (#300) ; sur un canal de
@@ -219,15 +231,18 @@ function useLongPress() {
       }
       // Le nom et l’avatar de l’auteur sont des boutons (fiche, #531) : l’appui long y garde les actions du message.
       if (!msg || target.closest("button:not([data-person-card]), a, input, textarea, .spoiler")) return null;
-      if (!layer?.dataset.room) return null;
+      if (!layer?.dataset.room || !msg.dataset.id) return null;
+      const sheet = {
+        kind: "message" as const,
+        roomId: layer.dataset.room,
+        threadRoot: layer.dataset.thread || null,
+        messageId: msg.dataset.id,
+      };
+      // Un message supprimé n’a plus d’actions, comme au bureau (#995).
+      if (findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId)?.m.kind === "redacted") return null;
       return () => {
         msg.classList.add("pressed");
-        openSheet({
-          kind: "message",
-          roomId: layer.dataset.room ?? "",
-          threadRoot: layer.dataset.thread || null,
-          messageId: msg.dataset.id ?? "",
-        });
+        openSheet(sheet);
       };
     };
     const down = (e: PointerEvent) => {
@@ -285,10 +300,13 @@ function isLayer(rhs: ReturnType<typeof getState>["rhs"]) {
 
 function Toast() {
   const toast = useStore((s) => s.toast);
+  const spoken = useStore((s) => s.spoken);
   // La région reste en place : un lecteur d’écran ne lit que ce qui s’y ajoute.
   return (
     <div className="live-region" role="status">
       {toast && <div className="toast">{toast}</div>}
+      {/* Dit sans être montré, comme au bureau (#997) : canaux marqués lus, rappel programmé… */}
+      {spoken && <div className="sr-only">{spoken}</div>}
     </div>
   );
 }
@@ -301,7 +319,9 @@ function TabBar({ covered }: { covered: boolean }) {
   const threadsRead = useStore((s) => s.threadsRead);
   const threadsFilter = useStore((s) => s.threadsFilter);
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
-  const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length;
+  // Une invitation à une équipe (#1080) attend dans cet onglet, comme celle à un canal.
+  const teamInvites = useStore((s) => s.teamInvites.length);
+  const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length + teamInvites;
   const mentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useMemo(
     () => knownThreads(getState()).filter((t) => t.fresh).length,
@@ -402,7 +422,7 @@ const TAB_TITLES: Record<Tab, string> = {
 function topScreen(s: State, tab: Tab): string | undefined {
   if (s.session.kind !== "ready") return sessionScreen(s.session.kind);
   if (s.rhs && isLayer(s.rhs)) return panelTitle(s.rhs);
-  const channel = s.channels.find((c) => c.id === s.channelId);
+  const channel = channelById(s, s.channelId);
   return channel ? channelTitle(channel) : TAB_TITLES[tab];
 }
 
@@ -435,7 +455,7 @@ function useScrolledMark() {
 }
 
 function Shell() {
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const channel = useStore((s) => channelById(s, s.channelId));
   const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
   const page = useScrolledMark();
@@ -457,6 +477,7 @@ function Shell() {
       </main>
       <TabBar covered={covered} />
       <Modals />
+      <IncomingShareDialog />
       <RecoveryDialog />
       <TeamDrawer />
       <ActionSheet />
@@ -487,11 +508,32 @@ export default function MobileApp() {
   usePageTitle();
   useViewportHeight();
   useResumeRead();
+  useIncomingShare();
   useEffect(() => {
     setAutoOpen(false);
     void boot();
   }, []);
+  // Déconnexion, ou session fermée ailleurs : la navigation repart de zéro.
+  const loggedOut = session.kind === "loggedOut";
+  useEffect(() => {
+    if (!loggedOut) return;
+    resetNav();
+    resetBackStack();
+  }, [loggedOut]);
 
+  if (session.kind === "ready") return <Shell />;
+  return (
+    <div className="m-session">
+      <SessionScreen session={session} />
+      {/* Partage reçu avant la connexion (#962) : il attend, sous chacun de ses écrans. */}
+      <IncomingShareWaiting />
+      <Toast />
+    </div>
+  );
+}
+
+/** L’écran d’une session pas encore ouverte. */
+function SessionScreen({ session }: { session: Exclude<SessionState, { kind: "ready" }> }) {
   switch (session.kind) {
     case "loading":
       return <SplashScreen text="Ouverture de votre session…" />;
@@ -501,10 +543,10 @@ export default function MobileApp() {
       return <WaitingBrowser homeserver={session.homeserver} />;
     case "syncing":
       return <SplashScreen text="Synchronisation de vos salons…" />;
+    case "rescue":
+      return <RescueScreen />;
     case "needsRecovery":
       return <RecoveryScreen error={session.error} />;
-    case "ready":
-      return <Shell />;
   }
 }
 

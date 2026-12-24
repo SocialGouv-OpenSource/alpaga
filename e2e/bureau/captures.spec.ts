@@ -1,6 +1,7 @@
 // Captures de référence du bureau (#119) : les vues principales, le canal en densité
-// compacte (#793) et la fenêtre « Notifications de #canal » (#500), en clair et en sombre,
-// dans Chromium (Windows) et WebKit (Mac). Elles repèrent un changement de leur aspect.
+// compacte (#793), le canal centré (#1007) et la fenêtre « Notifications de #canal »
+// (#500), en clair et en sombre, dans Chromium (Windows) et WebKit (Mac). Elles repèrent
+// un changement de leur aspect.
 // Réglages et mise à jour des références : `e2e/captures.ts`.
 import { expect, test } from "../outils";
 import { THEMES, attendreLaDemo, ouvrirPourCapture, reglerCaptures } from "../captures";
@@ -21,6 +22,15 @@ for (const { theme, nom } of THEMES) {
     await expect(page.getByRole("heading", { level: 1, name: "#général" })).toBeVisible();
     await expect(page.locator("main .msg.compact").first()).toBeVisible();
     await expect(page).toHaveScreenshot(`canal-compact-${nom}.png`);
+  });
+
+  test(`canal centré, en ${nom}`, async ({ page, depart }) => {
+    // Conversation centrée (#1007), réglée avant le chargement.
+    await page.addInitScript(() => localStorage.setItem("alpaga.conversationCentree", "true"));
+    await ouvrirPourCapture(page, depart, theme);
+    await expect(page.getByRole("heading", { level: 1, name: "#général" })).toBeVisible();
+    await expect(page.getByRole("main")).toHaveClass(/\bcentered\b/);
+    await expect(page).toHaveScreenshot(`canal-centre-${nom}.png`);
   });
 
   test(`fils de discussion, en ${nom}`, async ({ page, depart }) => {

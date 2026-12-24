@@ -3,6 +3,7 @@
 //! qu'on change son vote. Sur le banc d'essai de `session_tests` : faux
 //! serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     config::SyncSettings,
     ruma::event_id,
@@ -139,7 +140,7 @@ fn answers(jeudi: (usize, bool), vendredi: (usize, bool)) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sondage_montre_puis_vote_et_change_de_vote() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // Chaque vote reçoit son propre identifiant, comme sur un vrai serveur.
     server.mock_room_send().ok(event_id!("$mon-vote")).mock_once().mount().await;
     server.mock_room_send().ok(event_id!("$nouveau-vote")).mount().await;
@@ -173,7 +174,7 @@ async fn sondage_montre_puis_vote_et_change_de_vote() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sondage_clos() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_poll(&server).await;
     let end = json!({
         "type": "org.matrix.msc3381.poll.end", "sender": OTHER, "event_id": "$cloture", "origin_server_ts": 8,
@@ -195,7 +196,7 @@ async fn sondage_clos() {
 /// liste les réponses ; les réponses vides sont écartées.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sondage_cree_au_format_de_tchap() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$nouveau-sondage")).mount().await;
     let bench = session_with_poll(&server).await;
 
@@ -225,7 +226,7 @@ async fn sondage_cree_au_format_de_tchap() {
 /// Clore son sondage (#637) : un événement de fin, en référence au sondage.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sondage_clos_par_son_auteur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$fin")).mount().await;
     let bench = session_with_poll(&server).await;
 

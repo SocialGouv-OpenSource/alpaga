@@ -623,6 +623,10 @@
   color: var(--text-2);
   line-height: 1.5;
 }
+/* Avertissement qui arrive après l’ouverture : sous les boutons, pour ne pas les déplacer (#1115). */
+.dialog-late-note {
+  margin: 0 20px 20px;
+}
 /* Fichiers non nettoyés (#450) : leurs noms en liste, coupés n'importe où s'ils sont longs. */
 .uncleaned-files {
   margin: 8px 0 0;

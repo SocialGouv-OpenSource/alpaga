@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { arrivalPlace, arrivals, arrivalsText, firstLook, type Seen } from "../lib/a11y";
-import { getState, tlKey, useStore } from "../lib/store";
+import { channelById, getState, tlKey, useStore } from "../lib/store";
 import type { Message } from "../lib/types";
 
 type Say = (fresh: Message[], roomId: string, thread: boolean) => void;
@@ -44,7 +44,7 @@ export function Announcer() {
   const thread = useStore((s) => (s.rhs?.kind === "thread" ? s.rhs : null));
 
   const say = useRef<Say>((fresh, roomId, inThread) => {
-    const channel = getState().channels.find((c) => c.id === roomId);
+    const channel = channelById(getState(), roomId);
     if (!channel) return;
     const texts = arrivalsText(fresh, arrivalPlace(channel, inThread));
     setLines((old) => [...old, ...texts.map((text) => ({ id: nextLine++, text }))].slice(-KEEP));

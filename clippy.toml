@@ -1,0 +1,5 @@
+# Lu par clippy pour le moteur (src-tauri) et pour la version terminal (tui).
+disallowed-methods = [
+  { path = "matrix_sdk::Room::leave", reason = "quitte aussi les anciennes versions du salon : passer par MatrixService::leave (#1153)" },
+  { path = "matrix_sdk_ui::spaces::leave::LeaveSpaceHandle::leave", reason = "appelle Room::leave pour chaque salon de l'équipe (#1153)" },
+]

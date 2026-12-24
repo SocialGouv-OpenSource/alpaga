@@ -3,7 +3,7 @@
 // enregistrés » aussi (actions-message.spec.ts). En démo, « Se déconnecter » s'appelle
 // « Quitter la démo », et rend l'écran de connexion comme une vraie déconnexion.
 import type { Page } from "@playwright/test";
-import { enAttente, expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 const compte = (page: Page) => page.getByRole("region", { name: "Compte" });
@@ -94,8 +94,10 @@ test("« Mon compte » : la signature mail se voit avant d'être copiée, avec l
   await expect(fenetre.getByRole("heading", { level: 3, name: "Signature mail" })).toBeVisible();
   const lien = fenetre.getByRole("link", { name: "Me contacter sur Tchap" });
   await expect(lien).toHaveAttribute("href", "https://matrix.to/#/@vous:demo");
-  await fenetre.getByRole("button", { name: "Copier la signature" }).tap();
-  await expect(fenetre.getByRole("button", { name: "Signature copiée ✓" })).toBeVisible();
+  const copier = fenetre.getByRole("button", { name: "Copier la signature" });
+  const noms = await guetter(copier);
+  await copier.tap();
+  await expect.poll(noms).toContain("Signature copiée ✓");
 });
 
 test("« Quitter la démo » : la session se ferme sur l'écran de connexion, d'où « Mode démo » ramène (#985)", async ({
@@ -118,8 +120,6 @@ test("« Quitter la démo » : la session se ferme sur l'écran de connexion, d'
 });
 
 test("après une déconnexion, une nouvelle session s'ouvre sur la liste des canaux (#985)", async ({ page, depart }) => {
-  // Aujourd'hui, l'onglet d'où l'on s'est déconnecté, « Compte », est encore affiché.
-  enAttente("#999");
   await ouvrirDemo(page, depart);
   await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
   await compte(page).getByRole("button", { name: "Quitter la démo" }).tap();
@@ -128,4 +128,9 @@ test("après une déconnexion, une nouvelle session s'ouvre sur la liste des can
   await expect(page.getByRole("region", { name: "Canaux" }).getByRole("heading", { level: 1 })).toContainText(
     "Direction du numérique",
   );
+  // Le bouton Retour repart de zéro aussi : un seul retour referme l'onglet ouvert ensuite.
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await expect(compte(page)).toBeVisible();
+  await page.goBack();
+  await expect(onglets(page).getByRole("button", { name: /^Canaux/ })).toHaveAttribute("aria-current", "page");
 });

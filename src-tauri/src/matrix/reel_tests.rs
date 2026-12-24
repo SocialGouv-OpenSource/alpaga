@@ -7,7 +7,8 @@
 //! - carole et david, pour la clé de récupération et la vérification entre
 //!   sessions : ces essais donnent des clés de signature à leur compte, ce
 //!   qui changerait le démarrage du moteur pour les essais d'alice ;
-//! - émile, pour le profil qu'une version laisse à la suivante (#910).
+//! - émile, pour le profil qu'une version laisse à la suivante (#910), et pour
+//!   la bannière d'un message laissé non lu (#575).
 //!
 //! Ce que seul un vrai serveur montre (#845) : le chiffrement de bout en bout
 //! (échange des clés, message chiffré dans les deux sens) et les vraies
@@ -36,9 +37,14 @@ use matrix_sdk::{
     config::SyncSettings,
     encryption::verification::{Verification, VerificationRequestState},
     ruma::{
-        EventId, OwnedEventId, OwnedTransactionId,
+        EventId, OwnedEventId, OwnedTransactionId, RoomId, RoomVersionId,
         api::client::{
-            room::{create_room::v3::Request as NewRoom, get_room_event},
+            membership::{joined_rooms, leave_room},
+            room::{
+                create_room::v3::{Request as NewRoom, RoomPreset},
+                get_room_event,
+                upgrade_room::v3::Request as Remplacer,
+            },
             uiaa,
         },
         events::{
@@ -48,6 +54,7 @@ use matrix_sdk::{
             receipt::{ReceiptThread, ReceiptType},
             room::{encryption::RoomEncryptionEventContent, message::RoomMessageEventContent},
         },
+        serde::Raw,
     },
 };
 use serde_json::{Value, json};
@@ -97,7 +104,10 @@ async fn alpaga(serveur: &Serveur) -> Bench {
 /// connexion par mot de passe (l'app passe par le SSO de Tchap, que Synapse
 /// n'a pas ici), puis le même démarrage que l'app après la connexion.
 async fn alpaga_de(serveur: &Serveur, compte: &str) -> Bench {
-    let bench = Bench::new();
+    connecter(Bench::new(), serveur, compte).await
+}
+
+async fn connecter(bench: Bench, serveur: &Serveur, compte: &str) -> Bench {
     let service = bench.service.clone();
     let dir = service.stores_root().unwrap().join(random_hex(8).unwrap());
     let passphrase = random_hex(32).unwrap();
@@ -161,6 +171,67 @@ async fn accuse(salon: &Room, alice: &matrix_sdk::ruma::UserId) -> Option<OwnedE
         }
     }
     None
+}
+
+/// Une équipe (espace) créée par bob, où il invite alice.
+async fn equipe_de_bob(bob: &Client, alice: &matrix_sdk::ruma::UserId) -> Room {
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Équipe {}", random_hex(4).unwrap()));
+    demande.invite = vec![alice.to_owned()];
+    demande.creation_content = Some(Raw::new(&json!({ "type": "m.space" })).unwrap().cast_unchecked());
+    bob.create_room(demande).await.expect("équipe créée par bob")
+}
+
+/// Une invitation à une équipe (#1080) arrive par la vraie synchronisation,
+/// avec le nom de l'équipe et de la personne qui invite. Acceptée, l'équipe
+/// apparaît avec ses canaux à rejoindre ; refusée, l'invitation disparaît.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_invitation_a_une_equipe_acceptee_puis_refusee() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let alice = bench.service.client().await.unwrap().user_id().unwrap().to_owned();
+    let bob = bob(&serveur).await;
+    let invitation = |salons: &Value, id: &str| -> Option<Value> {
+        salons["teamInvites"].as_array()?.iter().find(|invite| invite["id"] == id).cloned()
+    };
+    let equipe = |salons: &Value, id: &str| {
+        salons["teams"].as_array().is_some_and(|equipes| equipes.iter().any(|equipe| equipe["id"] == id))
+    };
+
+    // Une équipe avec un canal ouvert à ses membres : le serveur ne montre pas
+    // un canal privé à qui n'y est pas invité.
+    let acceptee = equipe_de_bob(&bob, &alice).await;
+    let id = acceptee.room_id().to_string();
+    let mut demande = NewRoom::new();
+    demande.name = Some("Canal de l'équipe".to_owned());
+    let ouvert = json!({
+        "type": "m.room.join_rules",
+        "state_key": "",
+        "content": { "join_rule": "restricted", "allow": [{ "type": "m.room_membership", "room_id": id }] },
+    });
+    demande.initial_state = vec![Raw::new(&ouvert).unwrap().cast_unchecked()];
+    let canal = bob.create_room(demande).await.expect("canal créé par bob");
+    acceptee
+        .send_state_event_raw("m.space.child", canal.room_id().as_str(), json!({ "via": ["localhost"] }))
+        .await
+        .expect("canal rangé dans l'équipe");
+    let salons = salons_quand(&bench, "invitation à l'équipe", |salons| invitation(salons, &id).is_some()).await;
+    let recue = invitation(&salons, &id).unwrap();
+    assert!(recue["name"].as_str().is_some_and(|nom| nom.starts_with("Équipe ")), "{recue}");
+    assert!(recue["inviter"].as_str().is_some_and(|nom| !nom.is_empty()), "{recue}");
+    assert!(channel(&salons, &id).is_none(), "l'équipe est aussi dans les canaux");
+
+    bench.service.join(id.clone(), vec![]).await.expect("invitation acceptée");
+    salons_quand(&bench, "équipe rejointe", |salons| equipe(salons, &id) && invitation(salons, &id).is_none()).await;
+    let canaux = bench.service.browse(id).await.expect("canaux de l'équipe");
+    assert!(canaux.iter().any(|c| c.id == canal.room_id().as_str()), "canal de l'équipe absent de « Parcourir »");
+
+    let refusee = equipe_de_bob(&bob, &alice).await.room_id().to_string();
+    salons_quand(&bench, "seconde invitation", |salons| invitation(salons, &refusee).is_some()).await;
+    bench.service.leave(refusee.clone()).await.expect("invitation refusée");
+    let salons = salons_quand(&bench, "invitation retirée", |salons| invitation(salons, &refusee).is_none()).await;
+    assert!(!equipe(&salons, &refusee));
 }
 
 /// La chaîne entière : bob écrit dans un salon où il a invité alice ; le
@@ -315,6 +386,528 @@ async fn reel_reprise_apres_une_coupure() {
     .await;
 }
 
+/// Le serveur oublie où en était chaque synchronisation simplifiée, comme il le
+/// fait après une longue absence : l'app relancée repart d'une synchronisation
+/// neuve (`M_UNKNOWN_POS`).
+fn positions_oubliees() {
+    let nom = std::env::var("ALPAGA_ESSAI_CONTENEUR").unwrap_or_else(|_| "alpaga-synapse-essai".to_owned());
+    let code = "import sqlite3; base = sqlite3.connect('/data/homeserver.db', timeout=30); \
+                base.execute('PRAGMA foreign_keys = ON'); \
+                n = base.execute('DELETE FROM sliding_sync_connections').rowcount; base.commit(); \
+                assert n > 0, 'aucune position gardée'";
+    let status =
+        std::process::Command::new("docker").args(["exec", &nom, "python3", "-c", code]).status().expect("docker");
+    assert!(status.success(), "positions de synchronisation de {nom}");
+}
+
+/// Un serveur Matrix ordinaire, hors Tchap (#1179) : la connexion de l'app par
+/// identifiant et mot de passe, lire et écrire dans un salon non chiffré, puis
+/// la relance de l'app, qui retrouve sa session. Un mauvais mot de passe d'abord.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_autre_serveur_par_mot_de_passe() {
+    const DE_BOB: &str = "Bonjour depuis un serveur ordinaire";
+    const D_ALICE: &str = "Bien reçu, hors Tchap";
+    let serveur = serveur();
+    let mut bench = Bench::new();
+    let connexion = |bench: &Bench, mot_de_passe: &str| {
+        let (adresse, compte) = (serveur.adresse.clone(), serveur.alice.clone());
+        bench.service.clone().login_password(adresse, compte, mot_de_passe.to_owned())
+    };
+    let refus = connexion(&bench, "mauvais").await.unwrap_err().to_string();
+    assert_eq!(refus, "Identifiant ou mot de passe refusé par le serveur.");
+    connexion(&bench, &serveur.mot_de_passe).await.expect("connexion d'alice");
+    let alice = bench.service.client().await.unwrap();
+    let bob = bob(&serveur).await;
+
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Ordinaire {}", random_hex(4).unwrap()));
+    demande.invite = vec![alice.user_id().unwrap().to_owned()];
+    let salon = bob.create_room(demande).await.expect("salon créé par bob");
+    let id = salon.room_id().to_string();
+    salons_quand(&bench, "invitation reçue", |salons| channel(salons, &id).is_some_and(|c| c["invited"] == true)).await;
+    alice.join_room_by_id(salon.room_id()).await.expect("alice rejoint le salon");
+    salon.send(RoomMessageEventContent::text_plain(DE_BOB)).await.expect("message de bob");
+    salons_quand(&bench, "message compté", |salons| {
+        channel(salons, &id).is_some_and(|c| c["unreadCount"].as_u64() >= Some(1))
+    })
+    .await;
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("salon ouvert");
+    message_affiche(&bench, &id, DE_BOB).await;
+    bench
+        .service
+        .clone()
+        .send_message(id.clone(), None, D_ALICE.to_owned(), None, Vec::new(), None)
+        .await
+        .expect("message d'alice");
+    message_affiche(&bench, &id, D_ALICE).await;
+    let membres = bench.service.members(id.clone()).await.expect("membres");
+    assert!(membres.can_invite && !membres.can_open_to_externals);
+
+    drop(alice);
+    bench.close_app().await;
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    salons_quand(&bench, "salon retrouvé à la relance", |salons| channel(salons, &id).is_some()).await;
+    bench.service.clone().logout().await.expect("déconnexion");
+}
+
+/// Un canal quitté depuis un autre appareil sort de la liste (#1095) : app
+/// ouverte, app fermée au moment du départ, et app fermée assez longtemps pour
+/// que le serveur ait oublié où elle en était. Dans ce dernier cas, il ne
+/// reparle plus du canal quitté : la base locale le croyait toujours rejoint,
+/// et il restait dans la liste jusqu'à ce qu'on l'ouvre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+#[allow(clippy::disallowed_methods)] // Le départ vient ici d'un autre client, pas d'Alpaga.
+async fn reel_canal_quitte_depuis_un_autre_appareil() {
+    async fn canal(telephone: &Client, nom: &str) -> (String, Room) {
+        let mut demande = NewRoom::new();
+        demande.name = Some(format!("{nom} {}", random_hex(4).unwrap()));
+        let salon = telephone.create_room(demande).await.expect("canal créé au téléphone");
+        (salon.room_id().to_string(), salon)
+    }
+    /// Relance l'app, puis attend qu'un canal créé entre-temps arrive : la
+    /// synchronisation a eu lieu. Le canal quitté doit alors disparaître.
+    async fn relance(bench: &mut Bench, telephone: &Client, quitte: &str) -> bool {
+        let (temoin, _) = canal(telephone, "Témoin").await;
+        bench.reopen_app();
+        bench.service.clone().restore().await;
+        salons_quand(bench, "canal témoin après la relance", |salons| channel(salons, &temoin).is_some()).await;
+        parti(bench, quitte).await
+    }
+    async fn parti(bench: &Bench, id: &str) -> bool {
+        let limite = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < limite {
+            if channel(&serde_json::to_value(bench.service.rooms_snapshot()).unwrap(), id).is_none() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        false
+    }
+
+    let serveur = serveur();
+    let mut bench = Bench::new();
+    let store_id = random_hex(8).unwrap();
+    let dir = bench.service.stores_root().unwrap().join(&store_id);
+    let passphrase = random_hex(32).unwrap();
+    let client = MatrixService::build_client(&serveur.adresse, &dir, &passphrase).await.unwrap();
+    client.matrix_auth().login_username(&serveur.alice, &serveur.mot_de_passe).send().await.expect("connexion");
+    bench.set_stored(StoredSession {
+        homeserver: serveur.adresse.clone(),
+        session: client.matrix_auth().session().expect("session après la connexion"),
+        passphrase: passphrase.clone(),
+        store_id,
+        other_server: false,
+    });
+    bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
+    let telephone = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
+    telephone
+        .matrix_auth()
+        .login_username(&serveur.alice, &serveur.mot_de_passe)
+        .send()
+        .await
+        .expect("connexion du téléphone");
+
+    let (ouverte, salon_ouverte) = canal(&telephone, "App ouverte").await;
+    let (fermee, salon_fermee) = canal(&telephone, "App fermée").await;
+    let (oubliee, salon_oubliee) = canal(&telephone, "Position oubliée").await;
+    salons_quand(&bench, "les trois canaux dans la liste", |salons| {
+        [&ouverte, &fermee, &oubliee].iter().all(|id| channel(salons, id).is_some())
+    })
+    .await;
+
+    salon_ouverte.leave().await.expect("canal quitté, app ouverte");
+    let app_ouverte = parti(&bench, &ouverte).await;
+
+    bench.close_app().await;
+    salon_fermee.leave().await.expect("canal quitté, app fermée");
+    let app_fermee = relance(&mut bench, &telephone, &fermee).await;
+
+    bench.close_app().await;
+    salon_oubliee.leave().await.expect("canal quitté, app fermée longtemps");
+    positions_oubliees();
+    let position_oubliee = relance(&mut bench, &telephone, &oubliee).await;
+
+    let mut au_clic = None;
+    if !position_oubliee {
+        // Ce que la recette a vu : l'ouvrir le fait disparaître.
+        let ouverture = bench.service.clone().timeline_open(oubliee.clone(), None).await;
+        au_clic = Some((ouverture.is_ok(), parti(&bench, &oubliee).await));
+    }
+    assert!(
+        app_ouverte && app_fermee && position_oubliee,
+        "sorti de la liste : app ouverte {app_ouverte}, app fermée {app_fermee}, position oubliée \
+         {position_oubliee} ; au clic (ouvert, parti) {au_clic:?}"
+    );
+}
+
+/// Des invitations qui n'existent plus sortent de la liste à la relance, même
+/// quand le serveur a oublié où en était l'app (#1169) : refusée, ou reprise par
+/// la personne qui invitait. Celle qui attend toujours reste. Pas d'essai pour
+/// une invitation refusée puis oubliée ailleurs : Synapse n'en dit plus rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_invitation_refusee_app_fermee() {
+    async fn inviter(bob: &Client, alice: &matrix_sdk::ruma::UserId, nom: &str) -> Room {
+        let mut demande = NewRoom::new();
+        demande.name = Some(format!("{nom} {}", random_hex(4).unwrap()));
+        demande.invite = vec![alice.to_owned()];
+        bob.create_room(demande).await.expect("canal créé par bob")
+    }
+
+    let serveur = serveur();
+    let mut bench = Bench::new();
+    let store_id = random_hex(8).unwrap();
+    let dir = bench.service.stores_root().unwrap().join(&store_id);
+    let passphrase = random_hex(32).unwrap();
+    let client = MatrixService::build_client(&serveur.adresse, &dir, &passphrase).await.unwrap();
+    client.matrix_auth().login_username(&serveur.alice, &serveur.mot_de_passe).send().await.expect("connexion");
+    bench.set_stored(StoredSession {
+        homeserver: serveur.adresse.clone(),
+        session: client.matrix_auth().session().expect("session après la connexion"),
+        passphrase: passphrase.clone(),
+        store_id,
+        other_server: false,
+    });
+    let alice = client.user_id().unwrap().to_owned();
+    bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
+    let telephone = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
+    telephone
+        .matrix_auth()
+        .login_username(&serveur.alice, &serveur.mot_de_passe)
+        .send()
+        .await
+        .expect("connexion du téléphone");
+    let bob = bob(&serveur).await;
+
+    let refusee = inviter(&bob, &alice, "Refusée").await;
+    let reprise = inviter(&bob, &alice, "Reprise").await;
+    let attendue = inviter(&bob, &alice, "En attente").await;
+    let ids = [&refusee, &reprise, &attendue].map(|salon| salon.room_id().to_string());
+    salons_quand(&bench, "les trois invitations", |salons| ids.iter().all(|id| channel(salons, id).is_some())).await;
+
+    bench.close_app().await;
+    telephone.send(leave_room::v3::Request::new(refusee.room_id().to_owned())).await.expect("invitation refusée");
+    reprise.kick_user(&alice, None).await.expect("invitation reprise");
+    positions_oubliees();
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+
+    // Au-delà des trois demandes de l'app, ce qui reste ne partira plus.
+    let limite = Instant::now() + Duration::from_secs(45);
+    let restees = loop {
+        let salons = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
+        let restees = [0, 1, 2].map(|n| channel(&salons, &ids[n]).is_some());
+        if restees == [false, false, true] || Instant::now() > limite {
+            break restees;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(restees, [false, false, true], "restées : refusée, reprise, en attente");
+}
+
+/// Où est un canal dans la liste du moteur : « listé », « listé, vers X », « remplacé
+/// par X » ou « absent ».
+fn place(bench: &Bench, id: &str) -> String {
+    let liste = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
+    let vers = |canal: &Value| canal["replacedBy"].as_str().map(str::to_owned);
+    if let Some(canal) = channel(&liste, id) {
+        return vers(canal).map_or("listé".to_owned(), |vers| format!("listé, vers {vers}"));
+    }
+    match liste["replaced"].as_array().unwrap().iter().find(|canal| canal["id"] == id) {
+        Some(canal) => format!("remplacé par {}", vers(canal).unwrap()),
+        None => "absent".to_owned(),
+    }
+}
+
+/// Un canal remplacé par une nouvelle version (#1139), par la vraie demande
+/// `/upgrade` : la nouvelle version rejointe, pas rejointe, puis quittée, app
+/// ouverte et app relancée. Deux salons qui se disent liés à tort à un
+/// canal, l'un remplacé par lui, l'autre qui le remplace, ne masquent rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_canal_remplace_par_une_nouvelle_version() {
+    async fn canal(client: &Client, nom: &str, remplace: Option<&str>) -> Room {
+        let mut demande = NewRoom::new();
+        demande.name = Some(format!("{nom} {}", random_hex(4).unwrap()));
+        demande.preset = Some(RoomPreset::PublicChat);
+        if let Some(ancien) = remplace {
+            let creation = json!({ "predecessor": { "room_id": ancien, "event_id": "$invente" } });
+            demande.creation_content = Some(Raw::new(&creation).unwrap().cast_unchecked());
+        }
+        client.create_room(demande).await.expect("canal créé")
+    }
+    async fn remplacer(client: &Client, salon: &Room) -> String {
+        let demande = Remplacer::new(salon.room_id().to_owned(), RoomVersionId::V11);
+        client.send(demande).await.expect("salon remplacé").replacement_room.to_string()
+    }
+    /// Attend que chaque canal soit à sa place, puis qu'un canal créé après arrive :
+    /// la synchronisation est passée, et rien n'a bougé.
+    async fn en_place(bench: &Bench, telephone: &Client, moment: &str, attendu: &[(&str, &str, String)]) {
+        let limite = Instant::now() + PATIENCE;
+        let ecarts = || {
+            let faux = |(nom, id, voulu): &&(&str, &str, String)| {
+                let vu = place(bench, id);
+                (vu != *voulu).then(|| format!("{nom} : {vu}, au lieu de {voulu}"))
+            };
+            attendu.iter().filter_map(|cas| faux(&cas)).collect::<Vec<_>>()
+        };
+        while !ecarts().is_empty() {
+            assert!(Instant::now() < limite, "{moment} : {:?}", ecarts());
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let temoin = canal(telephone, "Témoin", None).await.room_id().to_string();
+        salons_quand(bench, "canal témoin", |liste| channel(liste, &temoin).is_some()).await;
+        assert!(ecarts().is_empty(), "{moment}, après le témoin : {:?}", ecarts());
+        println!("REMPLACE | {moment} : en place");
+    }
+
+    let serveur = serveur();
+    let mut bench = Bench::new();
+    let store_id = random_hex(8).unwrap();
+    let dir = bench.service.stores_root().unwrap().join(&store_id);
+    let passphrase = random_hex(32).unwrap();
+    let client = MatrixService::build_client(&serveur.adresse, &dir, &passphrase).await.unwrap();
+    client.matrix_auth().login_username(&serveur.alice, &serveur.mot_de_passe).send().await.expect("connexion");
+    bench.set_stored(StoredSession {
+        homeserver: serveur.adresse.clone(),
+        session: client.matrix_auth().session().expect("session après la connexion"),
+        passphrase: passphrase.clone(),
+        store_id,
+        other_server: false,
+    });
+    bench.service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
+    let telephone = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
+    telephone.matrix_auth().login_username(&serveur.alice, &serveur.mot_de_passe).send().await.expect("téléphone");
+    let bob = bob(&serveur).await;
+
+    // Remplacé par alice, elle entre d'office dans la nouvelle version ; par bob, non.
+    let par_alice = canal(&telephone, "Par alice", None).await;
+    let par_bob = canal(&bob, "Par bob", None).await;
+    let ferme_alice = canal(&telephone, "App fermée, par alice", None).await;
+    let ferme_bob = canal(&bob, "App fermée, par bob", None).await;
+    let vivant = canal(&bob, "Vivant", None).await;
+    let se_dit_remplace = canal(&bob, "Se dit remplacé", None).await;
+    let dit_remplacer = canal(&bob, "Dit remplacer", Some(vivant.room_id().as_str())).await;
+    for salon in [&par_bob, &ferme_bob, &vivant, &se_dit_remplace, &dit_remplacer] {
+        telephone.join_room_by_id(salon.room_id()).await.expect("alice entre");
+    }
+    let [par_alice_id, par_bob_id, ferme_alice_id, ferme_bob_id, vivant_id, se_dit_remplace_id, dit_remplacer_id] =
+        [&par_alice, &par_bob, &ferme_alice, &ferme_bob, &vivant, &se_dit_remplace, &dit_remplacer]
+            .map(|salon| salon.room_id().to_string());
+    let liste = || "listé".to_owned();
+    en_place(
+        &bench,
+        &telephone,
+        "avant",
+        &[
+            ("par alice", &par_alice_id, liste()),
+            ("par bob", &par_bob_id, liste()),
+            ("app fermée, par alice", &ferme_alice_id, liste()),
+            ("app fermée, par bob", &ferme_bob_id, liste()),
+            ("vivant", &vivant_id, liste()),
+            ("se dit remplacé", &se_dit_remplace_id, liste()),
+            ("dit remplacer", &dit_remplacer_id, liste()),
+        ],
+    )
+    .await;
+
+    // App ouverte.
+    let annonce = json!({ "body": "Remplacé", "replacement_room": vivant_id });
+    se_dit_remplace.send_state_event_raw("m.room.tombstone", "", annonce).await.expect("salon qui se dit remplacé");
+    let suite_alice = remplacer(&telephone, &par_alice).await;
+    let suite_bob = remplacer(&bob, &par_bob).await;
+    let mut sans_lien = vec![
+        ("vivant", vivant_id.as_str(), liste()),
+        ("se dit remplacé", se_dit_remplace_id.as_str(), liste()),
+        ("dit remplacer", dit_remplacer_id.as_str(), liste()),
+    ];
+    let mut attendu = sans_lien.clone();
+    attendu.extend([
+        ("par alice", par_alice_id.as_str(), format!("remplacé par {suite_alice}")),
+        ("suite d'alice", suite_alice.as_str(), liste()),
+        ("par bob", par_bob_id.as_str(), format!("listé, vers {suite_bob}")),
+        ("suite de bob", suite_bob.as_str(), "absent".to_owned()),
+    ]);
+    en_place(&bench, &telephone, "app ouverte", &attendu).await;
+    let moteur = bench.service.client().await.unwrap();
+    assert!(
+        moteur.get_room(se_dit_remplace.room_id()).unwrap().is_tombstoned(),
+        "le salon n'est pas annoncé comme remplacé"
+    );
+
+    // « Aller au nouveau canal », puis le quitter : l'ancien laisse sa place, et la reprend.
+    bench.service.join(suite_bob.clone(), Vec::new()).await.expect("nouvelle version rejointe");
+    attendu.truncate(sans_lien.len() + 2);
+    let mut rejoint = attendu.clone();
+    rejoint.push(("par bob", &par_bob_id, format!("remplacé par {suite_bob}")));
+    rejoint.push(("suite de bob", &suite_bob, liste()));
+    en_place(&bench, &telephone, "nouvelle version rejointe", &rejoint).await;
+    bench.service.leave(suite_bob.clone()).await.expect("nouvelle version quittée");
+    attendu.push(("par bob", &par_bob_id, format!("listé, vers {suite_bob}")));
+    attendu.push(("suite de bob", &suite_bob, "absent".to_owned()));
+    en_place(&bench, &telephone, "nouvelle version quittée", &attendu).await;
+
+    // Remplacés pendant que l'app est fermée.
+    drop(moteur);
+    bench.close_app().await;
+    let suite_ferme_alice = remplacer(&telephone, &ferme_alice).await;
+    let suite_ferme_bob = remplacer(&bob, &ferme_bob).await;
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    attendu.extend([
+        ("app fermée, par alice", ferme_alice_id.as_str(), format!("remplacé par {suite_ferme_alice}")),
+        ("suite, app fermée, d'alice", suite_ferme_alice.as_str(), liste()),
+        ("app fermée, par bob", ferme_bob_id.as_str(), format!("listé, vers {suite_ferme_bob}")),
+        ("suite, app fermée, de bob", suite_ferme_bob.as_str(), "absent".to_owned()),
+    ]);
+    en_place(&bench, &telephone, "app relancée", &attendu).await;
+
+    // Relancée après une longue absence : la synchronisation repart de zéro.
+    bench.close_app().await;
+    positions_oubliees();
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    en_place(&bench, &telephone, "app relancée, position oubliée", &attendu).await;
+
+    // Les anciens canaux n'ont jamais été quittés : le serveur le dit.
+    let rejoints = telephone.send(joined_rooms::v3::Request::new()).await.expect("salons rejoints").joined_rooms;
+    sans_lien.retain(|(_, id, _)| !rejoints.iter().any(|salon| salon == id));
+    assert!(sans_lien.is_empty(), "canaux quittés : {sans_lien:?}");
+    for salon in [&par_alice, &par_bob, &ferme_alice, &ferme_bob] {
+        assert!(rejoints.iter().any(|id| id == salon.room_id()), "ancien canal quitté par Alpaga");
+    }
+}
+
+/// Un canal d'équipe remplacé (#1139) : le serveur ne range pas la nouvelle version dans
+/// l'équipe. L'ancien reste donc dans la liste, jusqu'à ce qu'on l'y range.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_canal_d_equipe_remplace() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let alice = bench.service.client().await.unwrap();
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Équipe {}", random_hex(4).unwrap()));
+    demande.creation_content = Some(Raw::new(&json!({ "type": "m.space" })).unwrap().cast_unchecked());
+    let equipe = alice.create_room(demande).await.expect("équipe créée");
+    let equipe_id = equipe.room_id().to_string();
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Projet {}", random_hex(4).unwrap()));
+    let ancien = alice.create_room(demande).await.expect("canal créé").room_id().to_owned();
+    let ranger = async |canal: &RoomId| {
+        let lien = json!({ "via": ["localhost"] });
+        equipe.send_state_event_raw("m.space.child", canal.as_str(), lien).await.expect("canal rangé dans l'équipe");
+    };
+    let dans_l_equipe = |liste: &Value, id: &RoomId| {
+        let equipes = channel(liste, id.as_str()).map(|canal| canal["teamIds"].clone());
+        equipes.is_some_and(|equipes| equipes.as_array().unwrap().iter().any(|id| *id == equipe_id))
+    };
+    ranger(&ancien).await;
+    salons_quand(&bench, "canal dans l'équipe", |liste| dans_l_equipe(liste, &ancien)).await;
+
+    let remplacer = Remplacer::new(ancien.clone(), RoomVersionId::V11);
+    let nouveau = alice.send(remplacer).await.expect("canal remplacé").replacement_room;
+    let liste = salons_quand(&bench, "les deux canaux", |liste| {
+        channel(liste, nouveau.as_str()).is_some()
+            && channel(liste, ancien.as_str()).is_none_or(|canal| canal["replacedBy"] == nouveau.as_str())
+    })
+    .await;
+    assert!(!dans_l_equipe(&liste, &nouveau), "le serveur range la suite dans l'équipe : l'essai ne prouve rien");
+    assert!(
+        dans_l_equipe(&liste, &ancien),
+        "l'ancien canal a disparu de son équipe : {}",
+        place(&bench, ancien.as_str())
+    );
+
+    ranger(&nouveau).await;
+    let liste =
+        salons_quand(&bench, "ancien canal hors de la liste", |liste| channel(liste, ancien.as_str()).is_none()).await;
+    assert!(dans_l_equipe(&liste, &nouveau), "la nouvelle version n'est pas dans l'équipe");
+    assert_eq!(place(&bench, ancien.as_str()), format!("remplacé par {nouveau}"));
+}
+
+/// Quitter un canal ou une équipe, ou refuser une invitation, ne quitte que lui
+/// (#1153), contre un vrai serveur : chacun est la suite d'un même canal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_quitter_un_canal_ne_quitte_que_lui() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let moteur = bench.service.client().await.unwrap();
+    let alice = moteur.user_id().unwrap().to_owned();
+    let bob = bob(&serveur).await;
+    let rejoints = async || moteur.send(joined_rooms::v3::Request::new()).await.expect("salons rejoints").joined_rooms;
+
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Remplacé {}", random_hex(4).unwrap()));
+    demande.preset = Some(RoomPreset::PublicChat);
+    let ancien = bob.create_room(demande).await.expect("canal créé par bob");
+    let ancien_id = ancien.room_id().to_string();
+    bench.service.join(ancien_id.clone(), vec![]).await.expect("ancien canal rejoint");
+    let remplacer = Remplacer::new(ancien.room_id().to_owned(), RoomVersionId::V11);
+    let nouveau = bob.send(remplacer).await.expect("canal remplacé").replacement_room;
+    bench.service.join(nouveau.to_string(), vec![]).await.expect("nouvelle version rejointe");
+    let connu = Instant::now() + PATIENCE;
+    while moteur.get_room(&nouveau).and_then(|salon| salon.predecessor_room()).is_none() {
+        assert!(Instant::now() < connu, "la nouvelle version ne dit pas d'où elle vient");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    bench.service.leave(nouveau.to_string()).await.expect("nouvelle version quittée");
+    salons_quand(&bench, "nouvelle version hors de la liste", |liste| channel(liste, nouveau.as_str()).is_none()).await;
+    let reste = rejoints().await;
+    assert!(!reste.contains(&nouveau), "la nouvelle version n'est pas quittée");
+    assert!(reste.iter().any(|id| id == ancien.room_id()), "l'ancien canal est quitté aussi");
+
+    // Une invitation à un canal, une à une équipe, puis une équipe rejointe et quittée.
+    for (cas, equipe, rejointe) in [
+        ("invitation à un canal", false, false),
+        ("invitation à une équipe", true, false),
+        ("équipe quittée", true, true),
+    ] {
+        let mut demande = NewRoom::new();
+        demande.name = Some(format!("Suite {}", random_hex(4).unwrap()));
+        demande.invite = vec![alice.clone()];
+        let mut creation = json!({ "predecessor": { "room_id": ancien_id, "event_id": "$fin" } });
+        if equipe {
+            creation["type"] = json!("m.space");
+        }
+        demande.creation_content = Some(Raw::new(&creation).unwrap().cast_unchecked());
+        let suite = bob.create_room(demande).await.expect("suite créée par bob").room_id().to_owned();
+        let etat = || moteur.get_room(&suite).map(|salon| salon.state());
+        let etat_quand = async |voulu: RoomState| {
+            let limite = Instant::now() + PATIENCE;
+            while etat() != Some(voulu) {
+                assert!(Instant::now() < limite, "{cas} : {:?}, au lieu de {voulu:?}", etat());
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        etat_quand(RoomState::Invited).await;
+        // Le SDK crée l'invitation avant d'en enregistrer le contenu : d'où elle vient
+        // se sait un instant après.
+        let limite = Instant::now() + PATIENCE;
+        while moteur.get_room(&suite).and_then(|salon| salon.predecessor_room()).is_none() {
+            assert!(Instant::now() < limite, "{cas} : l'invitation ne dit pas d'où elle vient, l'essai ne prouve rien");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if rejointe {
+            bench.service.join(suite.to_string(), vec![]).await.expect("équipe rejointe");
+            etat_quand(RoomState::Joined).await;
+        }
+        bench.service.leave(suite.to_string()).await.expect(cas);
+        // Dès la réponse : l'équipe est quittée, l'invitation oubliée.
+        assert_eq!(etat(), rejointe.then_some(RoomState::Left), "{cas}");
+        let reste = rejoints().await;
+        assert!(!reste.contains(&suite), "{cas} : toujours rejoint");
+        assert!(reste.iter().any(|id| id == ancien.room_id()), "{cas} : l'ancien canal est quitté aussi");
+    }
+    let liste = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
+    assert!(channel(&liste, &ancien_id).is_some(), "ancien canal sorti de la liste");
+}
+
 /// Le texte d'un message du salon, tel que le moteur l'a envoyé à l'interface :
 /// son identifiant sur le serveur et son genre (`text`, ou `utd` s'il est
 /// resté illisible).
@@ -434,6 +1027,48 @@ async fn reel_salon_chiffre_messages_dans_les_deux_sens() {
     let (recu, genre) = message_affiche(&bench, &id, DE_BOB).await;
     assert_eq!(recu, reponse.as_str());
     assert_eq!(genre, "text", "le message de bob est resté illisible");
+}
+
+/// La bannière d'un message chiffré, d'un bout à l'autre (#575) : il arrive par
+/// la vraie synchronisation, le SDK le déchiffre et le juge avec les vraies
+/// règles du compte, et l'app demande la bannière au système, en clair, avec
+/// son canal. Ce qui n'a pas de bannière est vu par `alerts_tests`. L'affichage
+/// lui-même, par macOS, Windows ou Linux, reste à la recette.
+///
+/// Émile, et non alice : le message reste non lu, et la pastille d'alice est
+/// comptée par un autre essai. Avec bob seul, le canal n'a que deux membres :
+/// pour Matrix, chaque message y notifie comme un message direct.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_banniere_d_un_message_chiffre() {
+    let serveur = serveur();
+    let (bench, bureau) = Bench::with_alerts();
+    let bench = connecter(bench, &serveur, &serveur.emile).await;
+    let bob = bob(&serveur).await;
+    let (id, salon) = canal_chiffre_avec_bob(&bench, &bob).await;
+
+    // Un premier message, jusqu'à l'écran : la clé de bob est arrivée.
+    const PREMIER: &str = "Bonjour émile";
+    const MESSAGE: &str = "Tu as une minute ?";
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("canal ouvert");
+    salon.send(RoomMessageEventContent::text_plain(PREMIER)).await.expect("premier message de bob");
+    message_affiche(&bench, &id, PREMIER).await;
+    let envoye =
+        salon.send(RoomMessageEventContent::text_plain(MESSAGE)).await.expect("message de bob").response.event_id;
+    assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "le message est en clair");
+
+    let limite = Instant::now() + PATIENCE;
+    let banniere = loop {
+        let bannieres = bureau.banners.lock().unwrap().clone();
+        if let Some(banniere) = bannieres.iter().find(|b| b.body.contains(MESSAGE)) {
+            break banniere.clone();
+        }
+        assert!(Instant::now() < limite, "le message n'a pas eu sa bannière : {bannieres:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(banniere.body, format!("bob\u{a0}: {MESSAGE}"));
+    assert!(banniere.title.starts_with("Chiffré "), "le titre est le canal : {banniere:?}");
+    assert_eq!(banniere.room_id.as_deref(), Some(id.as_str()), "un clic ouvre le canal du message");
 }
 
 /// La règle d'accès Tchap d'un salon, contre un vrai serveur (#845, #735) :
@@ -638,6 +1273,14 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
     .await;
     assert_ne!(etat["verified"], true, "la session est vérifiée avant toute comparaison : {etat}");
 
+    // Un appareil écarte la demande d'une session qu'il ne connaît pas encore
+    // (#1138) : l'ancien apprend d'abord celle d'Alpaga, comme un Tchap ouvert.
+    let alpaga = bench.service.client().await.unwrap().device_id().unwrap().to_owned();
+    chez_bob(&ancien, "session d'Alpaga connue de l'ancien appareil", async || {
+        ancien.encryption().get_device(&david, &alpaga).await.unwrap()
+    })
+    .await;
+
     // Alpaga demande ; l'ancien appareil accepte.
     bench.service.clone().verification_start().await.expect("demande de vérification envoyée par le moteur");
     let demande = chez_bob(&ancien, "demande reçue par l'ancien appareil", async || {
@@ -736,6 +1379,7 @@ async fn profil_precedent_ecrit() {
         session: client.matrix_auth().session().expect("session après la connexion"),
         passphrase: passphrase.clone(),
         store_id,
+        other_server: false,
     };
     service.clone().start(client, dir, passphrase).await.expect("démarrage du moteur");
 

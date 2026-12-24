@@ -12,7 +12,10 @@
 //!
 //! L'archive téléchargée n'est installée que si sa signature correspond à la clé
 //! publique de `tauri.conf.json` (`plugins.updater.pubkey`). Le greffon ne
-//! propose qu'une version plus récente que celle qui tourne.
+//! propose qu'une version plus récente que celle qui tourne. Le numéro annoncé
+//! par `latest.json`, qui n'est pas signé, doit être celui que porte la
+//! signature (`requireSignedVersion`, #990) : sans cela, un `latest.json`
+//! falsifié ferait passer une ancienne archive, bien signée, pour une nouvelle.
 //!
 //! Mac, Windows et AppImage Linux. Le paquet `.deb` ne se met pas à jour
 //! seul : chaque version se télécharge sur le site, et « À propos d'Alpaga » le
@@ -60,7 +63,7 @@ pub enum Mode {
     Dev,
 }
 
-/// `dev` : compilation de développement. `appimage` : lancé depuis une
+/// `dev` : compilation de développement, ou version d'essai (`identite.rs`). `appimage` : lancé depuis une
 /// AppImage, seule forme qui se remplace elle-même sous Linux.
 fn mode_of(dev: bool, linux: bool, appimage: bool) -> Mode {
     if dev {
@@ -79,6 +82,8 @@ fn mode_of(dev: bool, linux: bool, appimage: bool) -> Mode {
 pub fn update_mode() -> Mode {
     #[cfg(desktop)]
     let mode = desktop::mode();
+    // La page ne l'appelle pas au téléphone, où sa phrase sur le site serait
+    // fausse : TestFlight et l'APK y tiennent lieu de mise à jour.
     #[cfg(mobile)]
     let mode = Mode::Manual;
     mode
@@ -142,7 +147,11 @@ mod desktop {
     pub struct Pending(Mutex<Option<Update>>);
 
     pub fn mode() -> Mode {
-        mode_of(cfg!(debug_assertions), cfg!(target_os = "linux"), std::env::var_os("APPIMAGE").is_some())
+        mode_of(
+            cfg!(debug_assertions) || crate::identite::TRIAL,
+            cfg!(target_os = "linux"),
+            std::env::var_os("APPIMAGE").is_some(),
+        )
     }
 
     /// Faux dans une compilation de développement, et sous Linux hors d'une
@@ -227,6 +236,8 @@ mod desktop {
         // Sous Windows, l'installateur arrête l'app sans sortie normale (#777).
         crate::window_state::save(app);
         let archive = download(app, &update).await?;
+        // Même raison : cet arrêt n'est pas une ouverture mal finie (#1186).
+        app.state::<crate::launches::Launches>().settle();
         // `install` vérifie de nouveau la signature avant de toucher à l'app.
         update.install(archive).context("installation de la mise à jour")?;
         tracing::info!("version {} installée, redémarrage", update.version);
@@ -257,14 +268,30 @@ mod desktop {
         const SIGNATURE: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWDVxWnZkUFNlcFBGMnpzanZQL0wvVFF0QkxSbldSdmFxKzRvbUsxVUV1Z3RRcC9VU3JHaUkxdjc2MnNEeTNpZDNhb3I3YlJDOUVUeWVvdDZsTUhIcldvWjVoalVNMVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkxNjQ5MDUxCWZpbGU6cGF5bG9hZAl2ZXJzaW9uOjIuMC4wCkREcTJDTE9FbDVjUW1DMmVKUkhsblpQVlZpT1pzdTFDanBQS1FvZWk0QS9YQmZrRHFHTzBCK1FNcmNySGdFUTVxVjNtbmU3NXRkRldoSnBxVVhoOUFBPT0=";
         /// L'archive que `SIGNATURE` signe.
         const ARCHIVE: &[u8] = b"test";
+        /// Une autre paire de clés jetable du greffon, et sa signature de la même
+        /// archive, faite par minisign : elle ne porte pas de numéro de version.
+        const PUBKEY_UNVERSIONED: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgRTc2MjBGMTg0MkI0RTgxRgpSV1FmNkxSQ0dBOWk1M21sWWVjTzRJelQ1MVRHUHB2V3VjTlNDaDFDQk0wUVRhTG43M1k3R0ZPMw==";
+        const SIGNATURE_UNVERSIONED: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkKUlVRZjZMUkNHQTlpNTU5cjNnN1YxcU55SkRBcEdpcDhNZnFjYWRJZ1Q5Q3VoVjNFTWhIb04xbUdUa1VpZEYvejdTcmxRZ1hkeThvZmpiN2JOSkp5bERPb2NyQ284S0x6WndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNjMzNzAwODM1CWZpbGU6dGVzdAlwcmVoYXNoZWQKd0xNRGp5OUZMQXV4WjNxNE5sRXZrZ3R5aHJyMGd0VHU2S0M0S0JKZElUYmJPZUFpMXpCSVlvMHY0aVRndDhqSnBJaWRSSm5wOTRBQlFrSkFnQW9vQlE9PQ==";
+
+        /// Le réglage du greffon dans l'app publiée.
+        fn published() -> serde_json::Value {
+            let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+            config["plugins"]["updater"].clone()
+        }
+
+        fn app(version: &str) -> App<MockRuntime> {
+            app_trusting(version, PUBKEY)
+        }
 
         /// Une app factice à la version `version`, avec le greffon de mise à
-        /// jour. Sa configuration autorise l'adresse sans TLS du serveur local,
-        /// ce que celle de l'app publiée ne fait pas.
-        fn app(version: &str) -> App<MockRuntime> {
+        /// jour, réglé comme celui de l'app publiée à deux choses près : la clé
+        /// `pubkey`, et l'adresse sans TLS du serveur local, qu'il autorise.
+        fn app_trusting(version: &str, pubkey: &str) -> App<MockRuntime> {
             let mut context = mock_context(noop_assets());
             context.package_info_mut().version = version.parse().unwrap();
-            let config = serde_json::json!({ "pubkey": PUBKEY, "dangerousInsecureTransportProtocol": true });
+            let mut config = published();
+            config["pubkey"] = pubkey.into();
+            config["dangerousInsecureTransportProtocol"] = true.into();
             context.config_mut().plugins.0.insert("updater".into(), config);
             mock_builder()
                 .plugin(tauri_plugin_updater::Builder::new().build())
@@ -277,6 +304,10 @@ mod desktop {
         /// `version` dans `latest.json` et sert `archive`. Rend l'adresse de
         /// `latest.json`.
         fn serve(version: &str, notes: &str, archive: &'static [u8]) -> String {
+            serve_signed(version, notes, archive, SIGNATURE)
+        }
+
+        fn serve_signed(version: &str, notes: &str, archive: &'static [u8], signature: &str) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let platform = tauri_plugin_updater::target().unwrap();
@@ -284,7 +315,7 @@ mod desktop {
                 "version": version,
                 "notes": notes,
                 "pub_date": "2026-12-22T00:00:00Z",
-                "platforms": { platform: { "url": format!("{base}/archive"), "signature": SIGNATURE } },
+                "platforms": { platform: { "url": format!("{base}/archive"), "signature": signature } },
             })
             .to_string();
             std::thread::spawn(move || {
@@ -372,15 +403,43 @@ mod desktop {
             assert!(pending(app.handle()).is_ok());
         }
 
+        /// `latest.json` n'est pas signé : un numéro plus grand, avec l'archive
+        /// et la signature d'une version plus ancienne, est refusé (#990).
+        #[tokio::test]
+        async fn une_archive_signee_pour_une_autre_version_est_refusee() {
+            let app = app("2.0.1");
+            assert!(find(app.handle(), &serve("3.0.0", "", ARCHIVE)).await.unwrap().is_some());
+
+            let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
+            let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
+            assert!(
+                matches!(cause, Some(tauri_plugin_updater::Error::SignedVersionMismatch { signed, announced })
+                    if signed == "2.0.0" && announced == "3.0.0"),
+                "{refused:#}"
+            );
+        }
+
+        /// Une signature juste, mais qui ne dit pas pour quelle version, est
+        /// refusée aussi : sinon elle passerait pour n'importe laquelle.
+        #[tokio::test]
+        async fn une_signature_sans_numero_de_version_est_refusee() {
+            let app = app_trusting("1.0.0", PUBKEY_UNVERSIONED);
+            find(app.handle(), &serve_signed("2.0.0", "", ARCHIVE, SIGNATURE_UNVERSIONED)).await.unwrap();
+
+            let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
+            let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
+            assert!(matches!(cause, Some(tauri_plugin_updater::Error::MissingSignedVersion)), "{refused:#}");
+        }
+
         /// L'app publiée ne lit que GitHub, en HTTPS. Hors d'une compilation de
         /// développement, le greffon refuse toute autre adresse, sauf si la
         /// configuration le permet : celle de l'app ne permet rien.
         #[test]
         fn l_app_publiee_ne_lit_que_github_en_https() {
             assert!(STABLE.starts_with("https://github.com/SocialGouv-OpenSource/alpaga/releases/latest/download/"));
-            let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-            let updater = config["plugins"]["updater"].as_object().unwrap();
-            let allowed = ["pubkey", "windows"];
+            let updater = published();
+            let updater = updater.as_object().unwrap();
+            let allowed = ["pubkey", "requireSignedVersion", "windows"];
             assert!(updater.keys().all(|key| allowed.contains(&key.as_str())), "{:?}", updater.keys());
         }
 

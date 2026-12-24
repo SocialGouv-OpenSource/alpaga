@@ -190,6 +190,12 @@
   float: left;
   margin-right: 8px;
 }
+/* Un bloc qui a sa barre, son fond ou ses puces commence sous le nom, comme en affichage
+   standard (#1094) : à côté du nom flottant, le texte s’écarte, mais pas la barre d’une
+   citation, le fond d’un bloc de code ni les puces, qui passaient dessous. */
+.msg.compact :is(.msg-reply, .md > :is(blockquote, pre, .md-code, ul, ol, details)) {
+  clear: left;
+}
 .msg-body {
   position: relative;
   flex: 1;
@@ -779,4 +785,13 @@
 }
 .msg.editing .readers {
   --ring: var(--selected);
+}
+
+/* Conversation centrée (#1007), comme « Affichage du canal » dans Mattermost : les messages
+   et la zone de saisie dans une colonne de 800 px au plus, au milieu. Sur un grand écran,
+   les lignes restent courtes, autour de 90 caractères (WCAG 1.4.8). */
+.main.centered :is(.scroller-inner, .composer-wrap) {
+  width: 100%;
+  max-width: 800px;
+  margin-inline: auto;
 }

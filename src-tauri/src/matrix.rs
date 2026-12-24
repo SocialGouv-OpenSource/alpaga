@@ -118,6 +118,8 @@ pub(crate) use access_rules::AccessRule;
 mod alerts_tests;
 pub(crate) mod antivirus;
 #[cfg(test)]
+mod calls_tests;
+#[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;
 mod dates;
@@ -127,7 +129,11 @@ pub(crate) mod drafts;
 mod drafts_tests;
 pub(crate) mod edits;
 #[cfg(test)]
+mod expired_calls_tests;
+#[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod formatting_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -135,11 +141,17 @@ mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
+mod leaving;
+mod left_rooms;
+mod memory;
 #[cfg(test)]
 mod messages_tests;
 #[cfg(test)]
 mod notify_tests;
 pub(crate) mod opengraph;
+mod other_server;
+#[cfg(test)]
+mod other_server_tests;
 mod photos;
 #[cfg(test)]
 mod polls_tests;
@@ -161,6 +173,7 @@ mod reel_tests;
 pub(crate) mod reminders;
 #[cfg(test)]
 mod reminders_tests;
+mod replaced;
 #[cfg(test)]
 mod room_mention_tests;
 pub(crate) mod room_mentions;
@@ -180,9 +193,14 @@ mod state_messages_tests;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+pub(crate) mod unmarked;
 #[cfg(test)]
 mod unread_tests;
+#[cfg(test)]
+mod unreadable_events_tests;
 pub(crate) mod uploads;
+#[cfg(test)]
+mod verification_tests;
 mod videos;
 #[cfg(desktop)]
 mod wake;
@@ -197,8 +215,9 @@ pub(crate) use sso::room_link;
 /// Schéma d'URL de l'application. À la fin de la connexion, le navigateur
 /// renvoie vers `fr.gouv.social.alpaga://sso?…`, comme l'appli Tchap de
 /// bureau le fait avec son propre schéma. Le pare-feu de Tchap refuse les
-/// retours vers une adresse locale (`http://127.0.0.1`).
-pub const URL_SCHEME: &str = "fr.gouv.social.alpaga";
+/// retours vers une adresse locale (`http://127.0.0.1`). Une version d'essai a
+/// le sien (`identite.rs`).
+pub const URL_SCHEME: &str = crate::identite::IDENTIFIER;
 
 /// Nombre maximal de salons suivis dans la liste (largement au-dessus d'un
 /// usage normal).
@@ -233,6 +252,11 @@ const THREADS_FETCHED: u32 = 50;
 /// dans le trousseau (#547).
 const UNSAVED_MARK: &str = "session-non-rangee";
 const THREAD_PAGES: usize = 40;
+/// Messages cités cherchés en même temps (#1093).
+const QUOTES_AT_ONCE: usize = 4;
+/// Au-delà, un message cité est dit introuvable : le SDK réessaie sans limite
+/// un serveur en panne.
+const QUOTE_PATIENCE: Duration = Duration::from_secs(30);
 /// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
 const THREAD_PAGE_RETRIES: usize = 3;
 
@@ -310,9 +334,20 @@ type SasChanges = Pin<Box<dyn Stream<Item = SasState> + Send>>;
 /// Vérification en cours depuis un autre appareil.
 #[derive(Default)]
 struct Verifying {
+    /// Numéro de la tentative en cours : chaque nouvel envoi et chaque abandon le
+    /// changent. Une tentative qui n'a plus le sien s'arrête, sans toucher à la
+    /// suivante (#1144).
+    attempt: u64,
     request: Option<VerificationRequest>,
     sas: Option<SasVerification>,
     task: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+impl Verifying {
+    /// Oublie la tentative en cours ; son numéro reste, pour reconnaître la suivante.
+    fn clear(&mut self) {
+        *self = Self { attempt: self.attempt, ..Self::default() };
+    }
 }
 
 #[derive(Clone)]
@@ -371,6 +406,9 @@ pub struct MatrixService {
     /// Une session est rangée dans le trousseau, qui n'a pas pu être lu au
     /// lancement : elle n'est ni ouverte ni effacée (voir `logged_out`).
     session_kept: AtomicBool,
+    /// La session ouverte est sur un serveur hors Tchap (#1179) : ni serveur
+    /// d'identité, ni règles pour les externes, ni antivirus.
+    other_server: AtomicBool,
     /// Session vérifiée ici (clé ou emojis) : elle reste affichée comme
     /// vérifiée le temps que le serveur diffuse les signatures.
     verified_here: AtomicBool,
@@ -394,8 +432,13 @@ pub struct MatrixService {
     thread_counts: StdMutex<HashMap<String, u32>>,
     /// Racines dont le nombre de réponses a été demandé une à une.
     thread_roots_asked: StdMutex<HashSet<String>>,
-    /// Réponses dont le message cité a été demandé (#602), une fois chacune.
-    replies_asked: StdMutex<HashSet<String>>,
+    /// Réponses dont le message cité est en cours de recherche (#602), par
+    /// timeline (son adresse). Retirées dès la réponse : une timeline
+    /// reconstruite a perdu ses citations, il faut les redemander (#1093).
+    replies_asked: StdMutex<HashSet<(usize, OwnedEventId)>>,
+    /// Réponses dont la recherche a échoué alors que le SDK la dit toujours en
+    /// cours : « Message introuvable » (#1093).
+    replies_lost: StdMutex<HashSet<OwnedEventId>>,
     /// Empreinte des fils vus par le SDK dans chaque canal : quand elle change
     /// (nouvelle réponse), on redemande les nombres au serveur.
     thread_marks: StdMutex<HashMap<String, u64>>,
@@ -452,6 +495,7 @@ impl MatrixService {
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
+            other_server: AtomicBool::new(false),
             verified_here: AtomicBool::new(false),
             verifying: StdMutex::new(Verifying::default()),
             verification_busy: AtomicBool::new(false),
@@ -462,6 +506,7 @@ impl MatrixService {
             thread_counts: StdMutex::new(HashMap::new()),
             thread_roots_asked: StdMutex::new(HashSet::new()),
             replies_asked: StdMutex::new(HashSet::new()),
+            replies_lost: StdMutex::new(HashSet::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
             emitting: StdMutex::new(()),
@@ -528,6 +573,16 @@ impl MatrixService {
     }
 
     async fn build_client(homeserver: &str, dir: &Path, passphrase: &str) -> Result<Client> {
+        // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
+        Self::build_client_with(http::client()?, homeserver, dir, passphrase).await
+    }
+
+    async fn build_client_with(
+        http: matrix_sdk::reqwest::Client,
+        homeserver: &str,
+        dir: &Path,
+        passphrase: &str,
+    ) -> Result<Client> {
         std::fs::create_dir_all(dir).context("création de la base locale")?;
         // iPhone : le dossier de toutes les bases reste hors des sauvegardes. Une
         // base d'avant cette version l'est à la reprise suivante de la session.
@@ -547,11 +602,11 @@ impl MatrixService {
         #[cfg(desktop)]
         let builder = builder
             .search_index_store(search::index_store(dir, passphrase))
-            .with_enable_automatic_back_pagination(cfg!(not(test)) && search::index_on_disk());
+            .with_enable_automatic_back_pagination(backfills(dir) && search::index_on_disk());
         builder
             .homeserver_url(homeserver)
-            // Celui de matrix-sdk, plus des pings HTTP/2 (#253, `http.rs`).
-            .http_client(http::client()?)
+            .http_client(http)
+            .media_fetcher(Arc::new(http::MediaDownloads))
             .sqlite_store(dir, Some(passphrase))
             .with_encryption_settings(EncryptionSettings {
                 auto_enable_cross_signing: false,
@@ -562,6 +617,13 @@ impl MatrixService {
             .build()
             .await
             .context("création du client Matrix")
+    }
+
+    /// Au démarrage, après plusieurs ouvertures mal finies (#1186) : l'écran de
+    /// secours, sans rien lire. `restore` attend le choix de l'agent.
+    #[cfg(not(sans_tauri))]
+    pub fn wait_for_choice(&self) {
+        self.set_state(SessionState::Rescue);
     }
 
     /// Au démarrage : reprend la session enregistrée, s'il y en a une.
@@ -631,10 +693,12 @@ impl MatrixService {
 
     async fn resume(self: Arc<Self>, stored: StoredSession) -> Result<()> {
         let dir = self.stores_root()?.join(&stored.store_id);
-        let client = Self::build_client(&stored.homeserver, &dir, &stored.passphrase).await?;
+        let http = if stored.other_server { http::other_client()? } else { http::client()? };
+        let client = Self::build_client_with(http, &stored.homeserver, &dir, &stored.passphrase).await?;
         startup::step("base locale ouverte", &startup::stores_label(&dir));
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
         startup::step("session rouverte", "");
+        self.other_server.store(stored.other_server, Ordering::Relaxed);
         self.start(client, dir, stored.passphrase).await
     }
 
@@ -669,8 +733,21 @@ impl MatrixService {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }
+        self.keep_and_start(client, homeserver, store_id, passphrase, false).await
+    }
+
+    /// Une fois connecté : range la session dans le trousseau, et l'ouvre.
+    async fn keep_and_start(
+        self: Arc<Self>,
+        client: Client,
+        homeserver: String,
+        store_id: String,
+        passphrase: String,
+        other_server: bool,
+    ) -> Result<()> {
+        let dir = self.stores_root()?.join(&store_id);
         let session = client.matrix_auth().session().context("session absente après la connexion")?;
-        let stored = StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id };
+        let stored = StoredSession { homeserver, session, passphrase: passphrase.clone(), store_id, other_server };
         match self.app.save_session(&stored) {
             Ok(()) => {}
             // Sans trousseau (#540), la session ne dure que le temps du lancement.
@@ -684,7 +761,29 @@ impl MatrixService {
             Err(e) => return Err(e.context("enregistrement de la session dans le trousseau")),
         }
         self.session_kept.store(false, Ordering::Relaxed);
+        self.other_server.store(other_server, Ordering::Relaxed);
         self.start(client, dir, passphrase).await
+    }
+
+    /// La session ouverte est sur un serveur Matrix hors Tchap (#1179).
+    fn on_other_server(&self) -> bool {
+        self.other_server.load(Ordering::Relaxed)
+    }
+
+    /// Refuse ce qui passe par le serveur d'identité ou les règles de Tchap.
+    fn require_tchap(&self) -> Result<()> {
+        if self.on_other_server() {
+            return Err(anyhow!(
+                "Ce serveur n'est pas Tchap\u{a0}: cherchez une personne par son nom ou son identifiant, pas par son adresse e-mail."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Un compte du serveur des externes de Tchap. Ailleurs, le nom du serveur
+    /// ne dit rien de tel.
+    fn is_external(&self, user_id: &UserId) -> bool {
+        !self.on_other_server() && is_external_server(user_id.server_name().as_str())
     }
 
     async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
@@ -838,6 +937,8 @@ impl MatrixService {
                 }
             }
         });
+        // Relevées avant la synchronisation : celles que la base gardait (#1169).
+        let invitations = client.invited_rooms();
         sync.start().await;
         let display_name = person_name(client.account().get_display_name().await.ok().flatten().as_deref(), &user_id);
         let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
@@ -868,6 +969,7 @@ impl MatrixService {
             tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
+            tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
         ];
         // Bureau : sortie de veille et changement de réseau (#700). Pas dans les
         // essais, où l'horloge et le réseau sont ceux de la machine.
@@ -1007,6 +1109,7 @@ impl MatrixService {
                 display_name: me.display_name,
                 avatar: me.avatar,
                 keys_missing: self.keys_missing.load(Ordering::Relaxed),
+                other_server: self.on_other_server(),
                 verified: verification == VerificationState::Verified || self.verified_here.load(Ordering::Relaxed),
             });
         }
@@ -1060,6 +1163,7 @@ impl MatrixService {
                     display_name: me.display_name,
                     avatar: me.avatar,
                     keys_missing: self.keys_missing.load(Ordering::Relaxed),
+                    other_server: self.on_other_server(),
                     verified: signed,
                 });
                 Ok(())
@@ -1086,6 +1190,7 @@ impl MatrixService {
             display_name: me.display_name,
             avatar: me.avatar,
             keys_missing: self.keys_missing.load(Ordering::Relaxed),
+            other_server: self.on_other_server(),
             verified: false,
         });
     }
@@ -1104,51 +1209,94 @@ impl MatrixService {
     /// Demande à un autre appareil déjà connecté (Tchap sur le téléphone, par
     /// exemple) de confirmer cette session, par comparaison d'emojis.
     pub async fn verification_start(self: Arc<Self>) -> Result<()> {
-        self.verification_cancel().await;
-        let request = self.send_verification_request().await?;
-        self.verification_busy.store(true, Ordering::Relaxed);
-        self.emit_verification(VerificationUpdate::Requested);
-        let task = tauri::async_runtime::spawn(self.clone().verification_flow(request));
-        self.verifying.lock().unwrap().task = Some(task);
+        let attempt = self.end_verification().await;
+        let request = match self.clone().send_verification_request(attempt).await {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            // Dit aussi par l'événement : la TUI ne lit que lui.
+            Err(e) if self.verification_failed(attempt, format!("{e:#}")) => return Err(e),
+            Err(_) => return Ok(()),
+        };
+        // Sous le verrou : un abandon passe avant, et rien ne démarre, ou après, et il
+        // trouve le suivi à arrêter.
+        let mut verifying = self.verifying.lock().unwrap();
+        if verifying.attempt == attempt {
+            self.verification_busy.store(true, Ordering::Relaxed);
+            self.emit_verification(VerificationUpdate::Requested);
+            verifying.task = Some(tauri::async_runtime::spawn(self.clone().verification_flow(attempt, request)));
+        }
         Ok(())
     }
 
     /// Envoie la demande à nos autres appareils : ceux que notre identité a
     /// signés (les sessions non vérifiées ne la reçoivent pas).
-    async fn send_verification_request(&self) -> Result<VerificationRequest> {
+    ///
+    /// Le SDK choisit les destinataires dans la liste des appareils qu'il a déjà.
+    /// Juste après la connexion, elle peut dater : un appareil ajouté depuis ne
+    /// recevrait rien (#1138). On la redemande donc au serveur avant chaque envoi.
+    /// Et quand aucun appareil n'est signé, le SDK écrit à tous les autres, qui ne
+    /// peuvent pas vérifier cette session : on le dit plutôt que de faire attendre.
+    ///
+    /// Reste un cas que l'envoi ne voit pas : un appareil qui ne connaît pas encore
+    /// cette session écarte la demande. L'écran propose alors de la renvoyer.
+    ///
+    /// `None` : la tentative a été abandonnée entre-temps (#1144). Avant l'envoi, rien
+    /// ne part ; pendant, la demande est annulée sur les autres appareils.
+    async fn send_verification_request(self: Arc<Self>, attempt: u64) -> Result<Option<VerificationRequest>> {
         let client = self.client().await?;
         let user_id = client.user_id().context("non connecté")?.to_owned();
         let encryption = client.encryption();
-        let identity = match encryption.get_user_identity(&user_id).await? {
-            Some(identity) => Some(identity),
-            None => encryption.request_user_identity(&user_id).await?,
+        let identity = encryption
+            .request_user_identity(&user_id)
+            .await
+            .context("lecture des appareils de votre compte")?
+            .context("Votre compte n'a pas encore de clés de chiffrement\u{a0}: utilisez la clé de récupération.")?;
+        let devices = encryption.get_user_devices(&user_id).await?;
+        let mut recipients = 0;
+        for device in devices.devices().filter(|device| Some(device.device_id()) != client.device_id()) {
+            // Le critère du SDK pour ses destinataires.
+            let signed = device.is_cross_signed_by_owner();
+            recipients += usize::from(signed);
+            tracing::debug!(
+                device = %device.device_id(),
+                name = device.display_name().unwrap_or("?"),
+                signed,
+                "appareil du compte"
+            );
         }
-        .context("Votre compte n'a pas encore de clés de chiffrement\u{a0}: utilisez la clé de récupération.")?;
-        if tracing::enabled!(tracing::Level::DEBUG)
-            && let Ok(devices) = encryption.get_user_devices(&user_id).await
-        {
-            for device in devices.devices() {
-                tracing::debug!(
-                    device = %device.device_id(),
-                    name = device.display_name().unwrap_or("?"),
-                    signed = device.is_cross_signed_by_owner(),
-                    "appareil du compte"
-                );
-            }
+        tracing::info!("demande de vérification : {recipients} appareil(s) peuvent la recevoir");
+        if recipients == 0 {
+            anyhow::bail!(
+                "Aucun autre appareil vérifié n'est connecté à votre compte\u{a0}: utilisez la clé de récupération."
+            );
+        }
+        if self.verifying.lock().unwrap().attempt != attempt {
+            return Ok(None);
         }
         let request = identity
             .request_verification_with_methods(vec![VerificationMethod::SasV1])
             .await
             .context("envoi de la demande de vérification")?;
-        self.verifying.lock().unwrap().request = Some(request.clone());
-        Ok(request)
+        let kept = {
+            let mut verifying = self.verifying.lock().unwrap();
+            let current = verifying.attempt == attempt;
+            if current {
+                verifying.request = Some(request.clone());
+            }
+            current
+        };
+        if !kept {
+            let _ = request.cancel().await;
+            return Ok(None);
+        }
+        Ok(Some(request))
     }
 
     /// Suit la demande, puis la comparaison d'emojis. Les deux appareils
     /// peuvent lancer la comparaison en même temps : le protocole n'en garde
     /// qu'une (celle de l'appareil à l'identifiant le plus petit) et la demande
     /// passe alors à celle-là, qu'il faut accepter si c'est celle de l'autre.
-    async fn verification_flow(self: Arc<Self>, mut request: VerificationRequest) {
+    async fn verification_flow(self: Arc<Self>, attempt: u64, mut request: VerificationRequest) {
         enum Next {
             Request(Option<VerificationRequestState>),
             Sas(Option<SasState>),
@@ -1165,20 +1313,19 @@ impl MatrixService {
             match request_state.take() {
                 Some(VerificationRequestState::Ready { .. }) if !started => {
                     started = true;
-                    self.emit_verification(VerificationUpdate::Accepted);
+                    self.emit_step(attempt, VerificationUpdate::Accepted);
                     match request.start_sas().await {
-                        Ok(Some(ours)) => match self.follow_sas(&ours).await {
+                        Ok(Some(ours)) => match self.follow_sas(attempt, &ours).await {
                             Ok((changes, state)) => {
                                 (sas, sas_changes, sas_state) = (Some(ours), Some(changes), Some(state))
                             }
                             Err(e) => {
-                                return self
-                                    .verification_failed(format!("La comparaison n'a pas pu démarrer ({e:#})."));
+                                return self.stop_flow(attempt, format!("La comparaison n'a pas pu démarrer ({e:#})."));
                             }
                         },
                         Ok(None) => {}
                         Err(e) => {
-                            return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e})."));
+                            return self.stop_flow(attempt, format!("La comparaison n'a pas pu démarrer ({e})."));
                         }
                     }
                 }
@@ -1187,23 +1334,24 @@ impl MatrixService {
                     // les deux l'ont lancée en même temps. On la suit dans tous les
                     // cas (le SDK dit « lancée par nous » pour les deux, car c'est
                     // nous qui avons envoyé la demande).
-                    Verification::SasV1(kept) => match self.follow_sas(&kept).await {
+                    Verification::SasV1(kept) => match self.follow_sas(attempt, &kept).await {
                         Ok((changes, state)) => {
                             (sas, sas_changes, sas_state) = (Some(kept), Some(changes), Some(state))
                         }
                         Err(e) => {
-                            return self.verification_failed(format!("La comparaison n'a pas pu démarrer ({e:#})."));
+                            return self.stop_flow(attempt, format!("La comparaison n'a pas pu démarrer ({e:#})."));
                         }
                     },
                     _ => {
                         let _ = request.cancel().await;
-                        return self.verification_failed(
+                        return self.stop_flow(
+                            attempt,
                             "L'autre appareil propose un QR code\u{a0}: choisissez plutôt la comparaison d'emojis."
                                 .into(),
                         );
                     }
                 },
-                Some(VerificationRequestState::Done) => return self.verification_succeeded().await,
+                Some(VerificationRequestState::Done) => return self.verification_succeeded(attempt).await,
                 Some(VerificationRequestState::Cancelled(info)) => {
                     // Un appareil qui garde une demande précédente restée sans suite
                     // (l'app fermée pendant l'attente) annule l'ancienne et la
@@ -1216,18 +1364,22 @@ impl MatrixService {
                     if !started && !resent && automatic {
                         resent = true;
                         tracing::info!("demande annulée aussitôt par un autre appareil : nouvel envoi");
-                        match self.send_verification_request().await {
-                            Ok(fresh) => {
+                        // Dans sa propre tâche : un abandon arrête ce suivi, mais pas un
+                        // envoi commencé, qui s'annule alors de lui-même (#1144).
+                        let resend = tauri::async_runtime::spawn(self.clone().send_verification_request(attempt));
+                        match resend.await.map_err(anyhow::Error::from).flatten() {
+                            Ok(None) => return,
+                            Ok(Some(fresh)) => {
                                 request = fresh;
                                 request_changes = Box::pin(request.changes());
                                 request_state = Some(request.state());
                                 sent_at = Instant::now();
                                 continue;
                             }
-                            Err(e) => return self.verification_failed(format!("{e:#}")),
+                            Err(e) => return self.stop_flow(attempt, format!("{e:#}")),
                         }
                     }
-                    return self.verification_failed(cancel_reason(&info));
+                    return self.stop_flow(attempt, cancel_reason(&info));
                 }
                 _ => {}
             }
@@ -1243,17 +1395,17 @@ impl MatrixService {
                             description: emoji.description.to_owned(),
                         })
                         .collect();
-                    self.emit_verification(VerificationUpdate::Emojis { emojis });
+                    self.emit_step(attempt, VerificationUpdate::Emojis { emojis });
                 }
                 Some(SasState::KeysExchanged { emojis: None, .. }) => {
                     if let Some(current) = &sas {
                         let _ = current.cancel().await;
                     }
-                    return self.verification_failed("L'autre appareil ne propose pas la comparaison d'emojis.".into());
+                    return self.stop_flow(attempt, "L'autre appareil ne propose pas la comparaison d'emojis.".into());
                 }
-                Some(SasState::Confirmed) => self.emit_verification(VerificationUpdate::Confirmed),
-                Some(SasState::Done { .. }) => return self.verification_succeeded().await,
-                Some(SasState::Cancelled(info)) => return self.verification_failed(cancel_reason(&info)),
+                Some(SasState::Confirmed) => self.emit_step(attempt, VerificationUpdate::Confirmed),
+                Some(SasState::Done { .. }) => return self.verification_succeeded(attempt).await,
+                Some(SasState::Cancelled(info)) => return self.stop_flow(attempt, cancel_reason(&info)),
                 _ => {}
             }
             let next = tokio::select! {
@@ -1276,17 +1428,22 @@ impl MatrixService {
 
     /// Suit une comparaison d'emojis et l'accepte si elle attend notre accord,
     /// c'est-à-dire si l'autre appareil l'a lancée (sans effet sinon).
-    async fn follow_sas(&self, sas: &SasVerification) -> Result<(SasChanges, SasState)> {
-        self.verifying.lock().unwrap().sas = Some(sas.clone());
+    async fn follow_sas(&self, attempt: u64, sas: &SasVerification) -> Result<(SasChanges, SasState)> {
+        {
+            let mut verifying = self.verifying.lock().unwrap();
+            if verifying.attempt == attempt {
+                verifying.sas = Some(sas.clone());
+            }
+        }
         let changes: SasChanges = Box::pin(sas.changes());
         sas.accept().await?;
         Ok((changes, sas.state()))
     }
 
-    async fn verification_succeeded(&self) {
+    async fn verification_succeeded(&self, attempt: u64) {
         self.stop_asking_recovery.store(true, Ordering::Relaxed);
         self.verified_here.store(true, Ordering::Relaxed);
-        self.emit_verification(VerificationUpdate::Done);
+        self.emit_step(attempt, VerificationUpdate::Done);
         // L'autre appareil envoie aussitôt la clé de la sauvegarde des messages.
         // On l'attend un peu avant d'ouvrir les canaux : l'historique se
         // déchiffre alors dès l'ouverture.
@@ -1305,24 +1462,51 @@ impl MatrixService {
             })
             .await;
         }
-        *self.verifying.lock().unwrap() = Verifying::default();
-        self.verification_busy.store(false, Ordering::Relaxed);
+        {
+            let mut verifying = self.verifying.lock().unwrap();
+            if verifying.attempt != attempt {
+                return;
+            }
+            verifying.clear();
+            self.verification_busy.store(false, Ordering::Relaxed);
+        }
         if let Some(me) = self.me.lock().unwrap().clone() {
             self.set_state(SessionState::Ready {
                 user_id: me.user_id,
                 display_name: me.display_name,
                 avatar: me.avatar,
                 keys_missing: self.keys_missing.load(Ordering::Relaxed),
+                other_server: self.on_other_server(),
                 verified: true,
             });
         }
     }
 
-    fn verification_failed(&self, reason: String) {
+    /// Fin sur un échec, montré à l'agent. Rend `false`, sans rien faire, si la
+    /// tentative n'est plus celle en cours : elle a été abandonnée.
+    fn verification_failed(&self, attempt: u64, reason: String) -> bool {
+        let mut verifying = self.verifying.lock().unwrap();
+        if verifying.attempt != attempt {
+            return false;
+        }
         tracing::warn!("vérification interrompue : {reason}");
-        *self.verifying.lock().unwrap() = Verifying::default();
+        verifying.clear();
         self.verification_busy.store(false, Ordering::Relaxed);
         self.emit_verification(VerificationUpdate::Cancelled { reason });
+        true
+    }
+
+    /// Le même, pour un suivi qui s'arrête là.
+    fn stop_flow(&self, attempt: u64, reason: String) {
+        self.verification_failed(attempt, reason);
+    }
+
+    /// Une étape du suivi, montrée tant que sa tentative est celle en cours.
+    fn emit_step(&self, attempt: u64, update: VerificationUpdate) {
+        let verifying = self.verifying.lock().unwrap();
+        if verifying.attempt == attempt {
+            self.emit_verification(update);
+        }
     }
 
     /// « Ils correspondent ».
@@ -1339,18 +1523,30 @@ impl MatrixService {
         Ok(())
     }
 
-    /// Abandon par l'utilisateur (ou nouvelle demande).
+    /// Abandon par l'utilisateur.
     pub async fn verification_cancel(&self) {
-        let verifying = std::mem::take(&mut *self.verifying.lock().unwrap());
-        if let Some(task) = verifying.task {
+        self.end_verification().await;
+    }
+
+    /// Met fin à la tentative en cours, et rend le numéro de la suivante. Un envoi
+    /// pas encore fini le voit et s'arrête de lui-même (#1144).
+    async fn end_verification(&self) -> u64 {
+        let (ended, next) = {
+            let mut verifying = self.verifying.lock().unwrap();
+            let next = verifying.attempt + 1;
+            // Avec le numéro : l'état « en cours » est celui de la même tentative.
+            self.verification_busy.store(false, Ordering::Relaxed);
+            (std::mem::replace(&mut *verifying, Verifying { attempt: next, ..Verifying::default() }), next)
+        };
+        if let Some(task) = ended.task {
             task.abort();
         }
-        self.verification_busy.store(false, Ordering::Relaxed);
-        if let Some(sas) = verifying.sas {
+        if let Some(sas) = ended.sas {
             let _ = sas.cancel().await;
-        } else if let Some(request) = verifying.request {
+        } else if let Some(request) = ended.request {
             let _ = request.cancel().await;
         }
+        next
     }
 
     pub async fn logout(self: Arc<Self>) -> Result<()> {
@@ -1399,6 +1595,7 @@ impl MatrixService {
         self.thread_counts.lock().unwrap().clear();
         self.thread_roots_asked.lock().unwrap().clear();
         self.replies_asked.lock().unwrap().clear();
+        self.replies_lost.lock().unwrap().clear();
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
@@ -1448,6 +1645,17 @@ impl MatrixService {
         let capabilities = client.homeserver_capabilities();
         let can_set_name = capabilities.can_change_displayname().await.unwrap_or(false);
         let can_set_avatar = capabilities.can_change_avatar().await.unwrap_or(false);
+        // Ni liste rouge ni page de compte hors Tchap (#1179).
+        if self.on_other_server() {
+            return Ok(Account {
+                permalink: permalink_for(&user_id),
+                can_set_name,
+                can_set_avatar,
+                red_list: None,
+                account_url: None,
+                account_actions: Vec::new(),
+            });
+        }
         let red_list = match client.account().fetch_account_data(HIDE_PROFILE_EVENT.into()).await {
             Ok(raw) => Some(raw.is_some_and(|raw| hides_profile(raw.json().get()))),
             Err(e) => {
@@ -1540,6 +1748,7 @@ impl MatrixService {
             display_name: me.display_name,
             avatar: me.avatar,
             keys_missing: self.keys_missing.load(Ordering::Relaxed),
+            other_server: self.on_other_server(),
             verified,
         });
     }
@@ -1580,7 +1789,7 @@ impl MatrixService {
                         for diff in diffs {
                             diff.apply(&mut rooms);
                         }
-                        if !listed {
+                        if !listed && !self.on_other_server() {
                             tauri::async_runtime::spawn(self.clone().fetch_access_rules(client.clone()));
                         }
                         listed = true;
@@ -1690,7 +1899,7 @@ impl MatrixService {
             tokio::time::sleep(startup::REPORT_EVERY).await;
             let rooms = self.rooms.lock().unwrap().channels.len();
             let stores = startup::stores_label(&store_dir);
-            tracing::info!("session : {}, {rooms} salons dans la liste, {stores}", startup::memory_label());
+            tracing::info!("session : {}, {rooms} salons dans la liste, {stores}", memory::app_label());
         }
     }
 
@@ -1879,12 +2088,18 @@ impl MatrixService {
             _ => Layout::read(&sections::Settings::new()),
         };
         let mut channels = Vec::new();
+        let mut team_invites = Vec::new();
         // Les règles du compte, pour les canaux où @room est ignoré (#500).
         let ruleset = notification_settings.ruleset().await;
         let mut present = HashSet::new();
         for (order, item) in rooms.iter().enumerate() {
             let room: &Room = item;
             if room.is_space() {
+                // Une équipe rejointe vient des filtres d'espaces, plus haut. Une
+                // invitation, elle, n'est que dans cette liste (#1080).
+                if room.state() == RoomState::Invited {
+                    team_invites.push(team_invite(room).await);
+                }
                 continue;
             }
             let id = room.room_id().to_string();
@@ -2020,6 +2235,7 @@ impl MatrixService {
                 low_priority: room.is_low_priority(),
                 notify,
                 ignore_room_mention,
+                call_participants: room_rows::call_participants(room),
                 invited: room.state() == RoomState::Invited,
                 order: order as u32,
                 aliases: room
@@ -2029,12 +2245,14 @@ impl MatrixService {
                     .map(|alias| alias.to_string())
                     .collect(),
                 id: id.clone(),
+                replaced_by: None,
             };
             rows.keep(id, fingerprint, local_rule, channel.clone());
             channels.push(channel);
         }
         rows.retain(&present);
-        RoomsUpdate { teams, channels, sections: layout.sections, section_order: layout.order }
+        let replaced = replaced::set_aside(client, &mut channels);
+        RoomsUpdate { teams, team_invites, channels, replaced, sections: layout.sections, section_order: layout.order }
     }
 
     // --------------------------------------------------------------- sections
@@ -2134,10 +2352,12 @@ impl MatrixService {
     /// Notifications d'un canal : tous les messages, mentions et mots-clés, ou
     /// aucune (`None` : le réglage par défaut du compte). Le choix va dans les
     /// règles de notification du compte, comme avec Tchap web et Element : il
-    /// vaut aussi sur le téléphone.
-    pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<()> {
+    /// vaut aussi sur le téléphone. Faux : le niveau est enregistré, mais @room,
+    /// qui était ignoré, ne l'est peut-être plus (#1194).
+    pub async fn set_notify_mode(&self, room_id: String, mode: Option<NotifyMode>) -> Result<bool> {
         let settings = self.active.lock().await.as_ref().context("non connecté")?.notification_settings.clone();
         let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
+        let own = self.client().await?.user_id().context("non connecté")?.to_owned();
         let _one_at_a_time = self.rule_changes.lock().await;
         // Le SDK efface toutes les règles sur mesure du salon, celles d'un
         // @room ignoré comprises (#500) : elles sont reposées ensuite, sauf en
@@ -2148,22 +2368,23 @@ impl MatrixService {
             None => settings.delete_user_defined_room_rules(&room_id).await,
         }
         .context("Tchap a refusé le réglage")?;
+        let mut kept = true;
         if ignored && !room_mentions::is_ignored(&settings.ruleset().await, &room_id) {
-            let own = self.client().await?.user_id().context("non connecté")?.to_owned();
             // Le niveau, lui, est enregistré : un échec ici n'est pas un refus du
-            // réglage demandé. Après un second essai, la case revient décochée.
-            let mut kept = room_mentions::ignore(&settings, &own, &room_id).await;
-            if kept.is_err() {
-                kept = room_mentions::ignore(&settings, &own, &room_id).await;
+            // réglage demandé. Après un second essai, l'interface le dit à l'agent.
+            let mut rules = room_mentions::ignore(&settings, &own, &room_id).await;
+            if rules.is_err() {
+                rules = room_mentions::ignore(&settings, &own, &room_id).await;
             }
-            if let Err(e) = kept {
+            if let Err(e) = rules {
+                kept = false;
                 tracing::warn!("@room n'est plus ignoré dans {room_id} après le changement de niveau : {e:#}");
             }
         }
         // Les règles gardées ici sont déjà à jour : la liste suit sans attendre
         // que la synchronisation les rapporte.
         self.rooms_refresh.notify_one();
-        Ok(())
+        Ok(kept)
     }
 
     /// Ignorer @room dans ce canal, ou non (#500) : `room_mentions`.
@@ -2259,8 +2480,18 @@ impl MatrixService {
         let client = self.client().await?;
         // Un identifiant (`!…`) ou une adresse (`#…`, /join #742).
         let target = <&RoomOrAliasId>::try_from(room_id.as_str()).context("adresse de canal invalide")?;
-        let servers: Vec<OwnedServerName> = via.iter().filter_map(|s| ServerName::parse(s).ok()).collect();
-        client.join_room_by_id_or_alias(target, &servers).await.context("impossible de rejoindre ce canal")?;
+        let mut servers: Vec<OwnedServerName> = via.iter().filter_map(|s| ServerName::parse(s).ok()).collect();
+        if servers.is_empty() {
+            servers = replaced::servers_to(&client, &room_id).await;
+        }
+        // Une invitation à une équipe s'accepte par le même appel (#1080).
+        let space = <&RoomId>::try_from(room_id.as_str()).ok().and_then(|id| client.get_room(id));
+        let refused = if space.is_some_and(|room| room.is_space()) {
+            "impossible de rejoindre cette équipe"
+        } else {
+            "impossible de rejoindre ce canal"
+        };
+        client.join_room_by_id_or_alias(target, &servers).await.context(refused)?;
         Ok(())
     }
 
@@ -2292,11 +2523,6 @@ impl MatrixService {
         // « unrestricted » le leur ouvre (le serveur interdit ensuite de revenir en arrière).
         let rule = if input.external { "unrestricted" } else { "restricted" };
         let mut initial_state = vec![
-            Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
-                "type": ACCESS_RULES_EVENT,
-                "state_key": "",
-                "content": { "rule": rule },
-            }))?),
             InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::new(
                 EventEncryptionAlgorithm::MegolmV1AesSha2,
             ))
@@ -2304,6 +2530,13 @@ impl MatrixService {
             InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(HistoryVisibility::Invited))
                 .to_raw_any(),
         ];
+        if !self.on_other_server() {
+            initial_state.push(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
+                "type": ACCESS_RULES_EVENT,
+                "state_key": "",
+                "content": { "rule": rule },
+            }))?));
+        }
         let mut room_version = None;
         if let Some(space) = &space {
             let mut parent = SpaceParentEventContent::new(vec![server.clone()]);
@@ -2410,7 +2643,7 @@ impl MatrixService {
                 let target = m.user_id();
                 // Pas d'action sur soi-même : se rétrograder serait sans retour.
                 let other = target != &*me;
-                let external = is_external_server(target.server_name().as_str());
+                let external = self.is_external(target);
                 Member {
                     user_id: target.to_string(),
                     name: person_name(m.display_name(), target.as_str()),
@@ -2427,7 +2660,8 @@ impl MatrixService {
             })
             .collect();
         members.sort_by_cached_key(|m| (m.invited, role_rank(m.role), m.name.to_lowercase()));
-        let rules = access_rules_content(&client, room.room_id()).await;
+        let tchap = !self.on_other_server();
+        let rules = if tchap { access_rules_content(&client, room.room_id()).await } else { None };
         let rule = rules.as_ref().and_then(|c| c.get("rule")).and_then(|r| r.as_str());
         let external_allowed = rule == Some("unrestricted");
         // Tchap refuse toute invitation de plus dans une conversation privée.
@@ -2440,7 +2674,7 @@ impl MatrixService {
             can_invite: !direct && levels.as_ref().is_none_or(|l| l.user_can_invite(&me)),
             external_allowed,
             direct,
-            can_open_to_externals: !external_allowed && !direct && !forum && may_change_rule,
+            can_open_to_externals: tchap && !external_allowed && !direct && !forum && may_change_rule,
             my_role: levels.as_ref().map_or("member", |l| role_of(l.for_user(&me))),
             can_mention_room: levels.as_ref().is_some_and(|l| l.user_can_trigger_room_notification(&me)),
         })
@@ -2515,7 +2749,7 @@ impl MatrixService {
             && let Ok(user_id) = UserId::parse(&term)
         {
             return Ok(vec![Person {
-                external: is_external_server(user_id.server_name().as_str()),
+                external: self.is_external(&user_id),
                 name: user_id.localpart().to_owned(),
                 avatar: None,
                 user_id: Some(user_id.to_string()),
@@ -2523,6 +2757,7 @@ impl MatrixService {
             }]);
         }
         if looks_like_email(&term) {
+            self.require_tchap()?;
             return Ok(vec![self.find_by_email(&client, term).await?]);
         }
         let found = client.search_users(&term, 20).await.context("recherche dans l'annuaire Tchap")?;
@@ -2531,7 +2766,7 @@ impl MatrixService {
             .into_iter()
             .filter(|u| u.user_id != me)
             .map(|u| Person {
-                external: is_external_server(u.user_id.server_name().as_str()),
+                external: self.is_external(&u.user_id),
                 name: person_name(u.display_name.as_deref(), u.user_id.as_str()),
                 avatar: u.avatar_url.as_ref().map(|url| url.to_string()),
                 user_id: Some(u.user_id.to_string()),
@@ -2574,7 +2809,7 @@ impl MatrixService {
         let field = |name: &str| profile.as_ref().and_then(|p| p.get(name)).and_then(|v| v.as_str()).map(str::to_owned);
         let name = field("displayname").unwrap_or_else(|| email.clone());
         Ok(Person {
-            external: is_external_server(user_id.server_name().as_str()),
+            external: self.is_external(&user_id),
             name,
             avatar: field("avatar_url"),
             user_id: Some(user_id.to_string()),
@@ -2590,6 +2825,7 @@ impl MatrixService {
         if let Some(user_id) = user_id {
             room.invite_user_by_id(&UserId::parse(&user_id)?).await.context("Tchap a refusé l'invitation")?;
         } else if let Some(address) = email {
+            self.require_tchap()?;
             let token = self.identity_token(&client).await?;
             let invite = Invite3pidInit {
                 id_server: IDENTITY_SERVER.to_owned(),
@@ -2607,6 +2843,7 @@ impl MatrixService {
     /// Ouvre un canal aux externes (règle Tchap `unrestricted`). Définitif : le
     /// serveur interdit ensuite de revenir en arrière.
     pub async fn open_to_externals(self: Arc<Self>, room_id: String) -> Result<()> {
+        self.require_tchap()?;
         let client = self.client().await?;
         let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
         let mut content = access_rules_content(&client, room.room_id())
@@ -2717,19 +2954,12 @@ impl MatrixService {
     pub async fn person_email(&self, user_id: String) -> Result<Option<String>> {
         let user_id = UserId::parse(&user_id)?;
         let candidates = email_candidates(user_id.localpart());
-        if candidates.is_empty() {
+        if candidates.is_empty() || self.on_other_server() {
             return Ok(None);
         }
         let client = self.client().await?;
         let found = self.lookup_emails(&client, &candidates).await?;
         Ok(candidates.into_iter().find(|email| found.get(email).is_some_and(|id| *id == user_id)))
-    }
-
-    pub async fn leave(&self, room_id: String) -> Result<()> {
-        let client = self.client().await?;
-        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
-        room.leave().await.context("impossible de quitter ce canal")?;
-        Ok(())
     }
 
     // -------------------------------------------------------------- timelines
@@ -2789,7 +3019,10 @@ impl MatrixService {
             active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
             tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
-            if !self.access_rules.lock().unwrap().contains_key(&room_id) && local_access_rule(&room).await.is_none() {
+            if !self.on_other_server()
+                && !self.access_rules.lock().unwrap().contains_key(&room_id)
+                && local_access_rule(&room).await.is_none()
+            {
                 tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
             }
         }
@@ -2930,7 +3163,8 @@ impl MatrixService {
             let names = self.names.lock().unwrap();
             let avatars = self.avatars.lock().unwrap();
             let counts = self.thread_counts.lock().unwrap();
-            let known = Known { names: &names, avatars: &avatars };
+            let lost = self.replies_lost.lock().unwrap();
+            let known = Known { names: &names, avatars: &avatars, lost: &lost };
             items
                 .iter()
                 .filter_map(|item| {
@@ -3112,6 +3346,7 @@ impl MatrixService {
             let names = self.names.lock().unwrap();
             let avatars = self.avatars.lock().unwrap();
             let counts = self.thread_counts.lock().unwrap();
+            let lost = self.replies_lost.lock().unwrap();
             for item in items.iter() {
                 if let Some(virtual_item) = item.as_virtual() {
                     match virtual_item {
@@ -3122,7 +3357,7 @@ impl MatrixService {
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
-                let known = Known { names: &names, avatars: &avatars };
+                let known = Known { names: &names, avatars: &avatars, lost: &lost };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
                 if after_read_marker {
                     after_read_marker = false;
@@ -3179,19 +3414,13 @@ impl MatrixService {
         }
         // Messages cités hors de la timeline : le SDK les cherche dans son cache,
         // puis auprès du serveur, et met la réponse à jour ; la timeline repart.
+        let address = Arc::as_ptr(timeline) as usize;
         let replies: Vec<OwnedEventId> = {
             let mut asked = self.replies_asked.lock().unwrap();
-            replies.into_iter().filter(|reply| asked.insert(reply.to_string())).collect()
+            replies.into_iter().filter(|reply| asked.insert((address, reply.clone()))).collect()
         };
         if !replies.is_empty() {
-            let timeline = timeline.clone();
-            tauri::async_runtime::spawn(async move {
-                for reply in replies {
-                    if let Err(e) = timeline.fetch_details_for_event(&reply).await {
-                        tracing::debug!("message cité introuvable pour {reply}\u{a0}: {e}");
-                    }
-                }
-            });
+            tauri::async_runtime::spawn(self.clone().ask_quotes(timeline.clone(), thread.map(str::to_owned), replies));
         }
         // Nouvelle réponse dans un fil : le SDK ne compte que ce qu'il a vu
         // passer, on redemande les nombres au serveur (une fois pour plusieurs).
@@ -3268,6 +3497,30 @@ impl MatrixService {
         }
         timeline.fetch_members().await;
         self.reemit(room.room_id().as_str(), thread.as_deref()).await;
+    }
+
+    /// Cherche les messages cités par ces réponses. Trouvé ou refusé par le
+    /// serveur, le SDK le dit dans la timeline. Mais il laisse la recherche « en
+    /// cours » s'il trouve un message qu'on ne peut pas citer, et réessaie sans
+    /// fin un serveur en panne : la citation est alors dite introuvable, jusqu'à
+    /// la prochaine ouverture du canal (#1093).
+    async fn ask_quotes(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>, replies: Vec<OwnedEventId>) {
+        // `timeline` est gardée jusqu'au bout : son adresse ne peut pas resservir.
+        let address = Arc::as_ptr(&timeline) as usize;
+        futures_util::stream::iter(replies)
+            .for_each_concurrent(QUOTES_AT_ONCE, |reply| {
+                let (this, timeline, thread) = (&self, &timeline, thread.as_deref());
+                async move {
+                    let found = tokio::time::timeout(QUOTE_PATIENCE, timeline.fetch_details_for_event(&reply)).await;
+                    if !matches!(found, Ok(Ok(()))) {
+                        tracing::debug!("message cité introuvable pour {reply}\u{a0}: {found:?}");
+                        this.replies_lost.lock().unwrap().insert(reply.clone());
+                        this.reemit(timeline.room().room_id().as_str(), thread).await;
+                    }
+                    this.replies_asked.lock().unwrap().remove(&(address, reply));
+                }
+            })
+            .await;
     }
 
     /// Très grand canal : profil de chaque auteur inconnu, une fois par session.
@@ -3603,7 +3856,8 @@ impl MatrixService {
         let names = self.names.lock().unwrap();
         let avatars = self.avatars.lock().unwrap();
         let counts = self.thread_counts.lock().unwrap();
-        let known = Known { names: &names, avatars: &avatars };
+        let lost = self.replies_lost.lock().unwrap();
+        let known = Known { names: &names, avatars: &avatars, lost: &lost };
         let mut files = Vec::new();
         let mut searched_since = None;
         for item in items.iter() {
@@ -4230,6 +4484,8 @@ fn reaction_senders<'a>(
 struct Known<'a> {
     names: &'a HashMap<String, String>,
     avatars: &'a HashMap<String, String>,
+    /// Réponses dont le message cité ne sera pas trouvé.
+    lost: &'a HashSet<OwnedEventId>,
 }
 
 /// Traduit un élément de timeline du SDK en message pour l'interface.
@@ -4252,7 +4508,10 @@ fn map_event(
     let mut location = None;
     let (kind, body): (&'static str, String) = match event.content() {
         TimelineItemContent::MsgLike(msg) => {
-            reply_to = msg.in_reply_to.as_ref().map(|reply| quoted(reply, names));
+            reply_to = msg.in_reply_to.as_ref().map(|reply| {
+                let lost = event.event_id().is_some_and(|id| known.lost.contains(id));
+                quoted(reply, names, lost)
+            });
             // Le plus grand des trois comptes : celui du SDK (réponses vues
             // passer), celui du serveur demandé à l'ouverture, celui joint à
             // la racine quand elle a été chargée.
@@ -4444,8 +4703,9 @@ fn poll_of(state: &PollState, own: &UserId) -> Poll {
     }
 }
 
-/// Le message cité par une réponse (#602), tel que le SDK le connaît.
-fn quoted(reply: &InReplyToDetails, names: &HashMap<String, String>) -> ReplyTo {
+/// Le message cité par une réponse (#602), tel que le SDK le connaît. `lost` :
+/// la recherche a échoué, même si le SDK la dit en cours.
+fn quoted(reply: &InReplyToDetails, names: &HashMap<String, String>, lost: bool) -> ReplyTo {
     let mut quoted = ReplyTo {
         event_id: reply.event_id.to_string(),
         sender: None,
@@ -4461,6 +4721,7 @@ fn quoted(reply: &InReplyToDetails, names: &HashMap<String, String>) -> ReplyTo 
             quoted.state = "ready";
         }
         TimelineDetails::Error(_) => quoted.state = "missing",
+        TimelineDetails::Pending if lost => quoted.state = "missing",
         TimelineDetails::Unavailable | TimelineDetails::Pending => {}
     }
     quoted
@@ -4479,7 +4740,7 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
             MessageType::Video(_) => "Vidéo",
             MessageType::Audio(_) => "Message audio",
             MessageType::File(file) => file.filename(),
-            _ => strip_reply_fallback(message.body(), msg.in_reply_to.is_some()),
+            other => return excerpt(&unmarked::unmarked(other, msg.in_reply_to.is_some())),
         },
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
@@ -4488,6 +4749,33 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
         _ => return None,
     };
     excerpt(text)
+}
+
+/// Invitation en attente à un espace. La personne qui invite se lit dans
+/// l'invitation elle-même : l'espace n'est pas encore synchronisé.
+async fn team_invite(room: &Room) -> TeamInvite {
+    let inviter = match room.invite_details().await {
+        Ok(invite) => Some(notifications::member_name(room, &invite.inviter_id).await),
+        Err(e) => {
+            tracing::debug!("invitation à une équipe sans personne qui invite : {e}");
+            None
+        }
+    };
+    let name = room.cached_display_name().map(|name| name.to_string()).or_else(|| room.name()).unwrap_or_default();
+    TeamInvite {
+        id: room.room_id().to_string(),
+        name: notifications::named(name, notifications::UNNAMED_TEAM),
+        avatar: room.avatar_url().map(|url| url.to_string()),
+        topic: room.topic().unwrap_or_default(),
+        inviter,
+    }
+}
+
+/// La remontée automatique de l'historique. Dans les essais, seulement si le
+/// dossier de la base le demande (`search_tests`).
+#[cfg(desktop)]
+fn backfills(dir: &Path) -> bool {
+    cfg!(not(test)) || dir.join("essai-remontee").exists()
 }
 
 /// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.

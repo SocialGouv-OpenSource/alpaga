@@ -738,7 +738,7 @@ function Pill({
 }) {
   const label = useStore((s) => {
     if (kind === "user") return personName(s, id);
-    const known = s.channels.find((c) => isPermalinkTo(c, { kind, id }));
+    const known = [...s.channels, ...s.replaced].find((c) => isPermalinkTo(c, { kind, id }));
     return known ? channelTitle(known) : null;
   });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {

@@ -79,6 +79,10 @@ test("chaque modification ajoute une version", async ({ page, depart, isMobile }
     await fil.getByRole("textbox", { name: "Modifier le message" }).fill(texte);
     await page.keyboard.press("Enter");
     await expect(message).toContainText(texte);
+    // La modification finie, le focus revient à la zone de saisie du bas, à l'image suivante :
+    // après le nouveau texte. L'essai qui mettait aussitôt le focus sur « Plus d'actions » se le
+    // faisait reprendre, et son Entrée partait dans la zone vide.
+    await expect(fil.getByRole("textbox", { name: /^Message dans / })).toBeFocused();
   }
 
   await message.getByRole("button", { name: "(modifié)" }).click();

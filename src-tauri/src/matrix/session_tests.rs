@@ -24,7 +24,7 @@ use matrix_sdk::{
         client::{mock_session_meta, mock_session_tokens},
         mocks::MatrixMockServer,
         wiremock::{
-            Mock, ResponseTemplate,
+            Mock, MockServer, ResponseTemplate,
             matchers::{any, body_bytes, header, method, path, path_regex},
         },
     },
@@ -38,6 +38,8 @@ use super::{
     antivirus::Verdict,
     uploads::{SendOutcome, Upload},
 };
+#[cfg(not(sans_tauri))]
+use crate::notifications::{Alerts, TestDesk};
 use crate::{
     model::SessionState,
     notifications::Unread,
@@ -49,6 +51,21 @@ use crate::{
 /// sur l'événement qu'elle guette, en quelques millisecondes d'habitude, en
 /// quelques secondes sur une machine saturée (#405).
 pub(super) const PATIENCE: Duration = Duration::from_secs(120);
+
+/// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
+/// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
+/// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
+pub(super) async fn quiet_sliding_sync(server: &MatrixMockServer) {
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .mount(server.server())
+        .await;
+}
 
 /// Ce que le faux hôte a vu passer.
 #[derive(Default)]
@@ -166,6 +183,18 @@ impl Bench {
         Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: false }
     }
 
+    /// Un service avec les notifications de l'app, sur le bureau d'un essai :
+    /// les bannières qu'elle demande au système s'y lisent (#575).
+    #[cfg(not(sans_tauri))]
+    pub(super) fn with_alerts() -> (Self, Arc<TestDesk>) {
+        let mut bench = Self::new();
+        let desk = Arc::new(TestDesk::default());
+        let host = FakeHost { root: bench.root.clone(), seen: bench.seen.clone() };
+        let alerts = Arc::new(Alerts::for_test(desk.clone()));
+        bench.service = Arc::new(MatrixService::with_host(Box::new(host), Some(alerts)));
+        (bench, desk)
+    }
+
     /// Un service sur un dossier de données donné, qui reste après l'essai : le
     /// profil qu'une version laisse à la suivante (#910).
     pub(super) fn sur(root: PathBuf) -> Self {
@@ -217,8 +246,13 @@ impl Bench {
         fs::create_dir_all(self.stores_dir().join(name)).unwrap();
     }
 
-    fn stored(&self) -> Option<StoredSession> {
+    pub(super) fn stored(&self) -> Option<StoredSession> {
         self.seen.session.lock().unwrap().clone()
+    }
+
+    /// Le trousseau refuse de rendre ce qu'il a.
+    pub(super) fn lock_keyring(&self) {
+        self.seen.locked.store(true, Ordering::Relaxed);
     }
 
     /// Une session « dans le trousseau », pour l'utilisateur du faux serveur.
@@ -228,6 +262,7 @@ impl Bench {
             session: MatrixSession { meta: mock_session_meta(), tokens: mock_session_tokens() },
             passphrase: random_hex(32).unwrap(),
             store_id: store_id.to_owned(),
+            other_server: false,
         });
     }
 
@@ -359,6 +394,54 @@ pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
     )
 }
 
+/// Un faux serveur Matrix pour un essai, qui **ne reprend pas** le serveur d'un
+/// essai fini.
+///
+/// `MatrixMockServer::new` tire un serveur du lot partagé de wiremock : il
+/// reprend donc, à coup sûr, le port d'un essai déjà terminé. Si l'app de cet
+/// essai ne s'est pas arrêtée — ses tâches de fond tournent sur le runtime global
+/// de Tauri, qui survit à l'essai —, elle interroge encore ce port et vole les
+/// réponses de l'essai suivant, ou gonfle le compte de ses requêtes : d'où des
+/// essais instables, seulement en suite complète ou sous charge. `builder().start()`
+/// ouvre un serveur neuf ; le système peut encore redonner un port tout juste
+/// libéré, mais rarement, et jamais le serveur encore interrogé.
+///
+/// Tous les essais passent par ici : la garde `aucun_serveur_du_lot_partage`
+/// échoue si l'un rappelle `MatrixMockServer::new` directement.
+pub(crate) async fn mock_server() -> MatrixMockServer {
+    MatrixMockServer::from_server(MockServer::builder().start().await)
+}
+
+/// Garde des essais instables : aucun essai ne doit tirer un serveur du lot
+/// partagé de wiremock, qui ramène celui d'un essai fini. Tous passent par
+/// `mock_server()`.
+#[test]
+fn aucun_serveur_du_lot_partage() {
+    // Construit à l'exécution, pour que ce fichier-ci ne se dénonce pas lui-même.
+    let interdit = format!("MatrixMockServer::{}()", "new");
+    let racine = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut pile = vec![racine.clone()];
+    let mut fautifs: Vec<String> = Vec::new();
+    while let Some(dossier) = pile.pop() {
+        for entree in fs::read_dir(&dossier).unwrap() {
+            let chemin = entree.unwrap().path();
+            if chemin.is_dir() {
+                pile.push(chemin);
+            } else if chemin.extension().is_some_and(|e| e == "rs")
+                && fs::read_to_string(&chemin).unwrap().contains(&interdit)
+            {
+                fautifs.push(chemin.strip_prefix(&racine).unwrap_or(&chemin).to_string_lossy().into_owned());
+            }
+        }
+    }
+    fautifs.sort();
+    assert!(
+        fautifs.is_empty(),
+        "Ces essais ramènent le serveur d'un essai fini, d'où des essais instables : {fautifs:?}. \
+         Utiliser le serveur partagé « crate::matrix::session_tests::mock_server() » à la place."
+    );
+}
+
 fn link(url: &str) -> Url {
     Url::parse(url).unwrap()
 }
@@ -377,7 +460,7 @@ fn sso_state(page: &Url) -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_login().ok().expect(1).named("connexion").mount().await;
     server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
@@ -447,7 +530,7 @@ async fn connexion_par_le_lien_de_retour_puis_deconnexion() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn annulation_de_la_connexion() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_login().ok().never().named("connexion").mount().await;
     let bench = Bench::new();
@@ -473,7 +556,7 @@ async fn annulation_de_la_connexion() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reprise_de_la_session_puis_deconnexion() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
     let bench = Bench::new();
@@ -547,7 +630,7 @@ async fn sans_trousseau_les_bases_non_rangees_partent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reprise_impossible_base_illisible() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     // Base chiffrée avec une autre phrase secrète que celle du trousseau.
@@ -567,7 +650,7 @@ async fn reprise_impossible_base_illisible() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jeton_refuse_par_le_serveur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     // Fin de session décidée par le serveur : pas de déconnexion à lui demander.
     server.mock_logout().ok().never().named("déconnexion").mount().await;
@@ -609,7 +692,7 @@ async fn jeton_refuse_par_le_serveur() {
 /// fichier n'est jamais servi comme image. La déconnexion oublie tout.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn piece_jointe_analysee_avant_tout_telechargement() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_logout().ok().mount().await;
     let scan = |media_id: &str| {
@@ -686,7 +769,7 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
 /// dossier » ne connaît que les fichiers enregistrés pendant la session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn piece_jointe_enregistree_dans_telechargements() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_logout().ok().mount().await;
     let scan = |media_id: &str| {
@@ -780,7 +863,7 @@ async fn piece_jointe_enregistree_dans_telechargements() {
 /// ne sait pas nettoyer, ne part qu'avec l'accord de l'agent (#450).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fichier_joint_envoye_dans_le_salon() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_logout().ok().mount().await;
     server.mock_authenticated_media_config().ok(UInt::from(1000u32)).mount().await;
