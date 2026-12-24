@@ -46,7 +46,7 @@ jobs:
       - name: Compiler le banc
         id: compiler
         timeout-minutes: 20
-        run: cargo build --release --locked --manifest-path outils/essai-delai/Cargo.toml
+        run: cargo build --release --locked --bin essai-delai --manifest-path outils/essai-delai/Cargo.toml
 
       - name: Mesurer
         timeout-minutes: 25

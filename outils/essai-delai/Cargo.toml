@@ -5,6 +5,7 @@ description = "Banc jetable : combien de temps met la voix du PARC à lire une p
 license = "MIT"
 edition = "2024"
 publish = false
+default-run = "essai-delai"
 
 # Hors de l'app : sa propre compilation, son propre Cargo.lock.
 [workspace]
