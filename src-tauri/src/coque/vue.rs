@@ -42,13 +42,13 @@ mod commun {
 
     use tauri::AppHandle;
     use wry::{
-        NewWindowResponse, Rect, WebViewBuilder,
+        NewWindowResponse, PageLoadEvent, Rect, WebViewBuilder,
         dpi::{LogicalPosition, LogicalSize},
     };
 
     use super::Spec;
     use crate::coque::{
-        fichiers,
+        fichiers, page_ready,
         regles::{Asked, Rules},
     };
 
@@ -87,7 +87,7 @@ mod commun {
         let Spec { script, rules, accepted, refused, .. } = spec;
         let (files, channel, navigation, windows, downloads): (Arc<Rules>, _, _, _, _) =
             (rules.clone(), rules.clone(), rules.clone(), rules.clone(), rules.clone());
-        let ipc = app.clone();
+        let (ipc, loaded, key) = (app.clone(), app.clone(), rules.integration.key);
         builder
             .with_bounds(rect(place))
             .with_initialization_script(script)
@@ -124,6 +124,12 @@ mod commun {
                     tracing::warn!("coque : téléchargement refusé ({})", scheme_of(&url));
                 }
                 allowed
+            })
+            // Une page neuve ne sait rien de ce que la coque a dit à la précédente.
+            .with_on_page_load_handler(move |event, _| {
+                if matches!(event, PageLoadEvent::Finished) {
+                    later(&loaded, move |app| page_ready(app, key));
+                }
             })
             .with_devtools(false)
             .with_clipboard(false)

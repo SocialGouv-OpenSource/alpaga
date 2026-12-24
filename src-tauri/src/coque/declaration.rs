@@ -7,6 +7,17 @@
 //! déclaration vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
 //! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
 //!
+//! La coque dit deux choses à toute page, par un événement sur `window`, une fois la page
+//! chargée puis à chaque changement :
+//!
+//! - `alpaga-plein-ecran` : si elle a tout l'écran (`detail` : vrai ou faux) ;
+//! - `alpaga-taille-du-texte` : la taille du texte du chat, que sa vue a déjà prise (`detail` :
+//!   1 pour 100 %, 2 pour 200 %).
+//!
+//! La page ne peut ni les demander, ni changer la taille. Le navigateur lui signale aussi la
+//! taille à sa façon (`resize`), avant ou après l'événement : elle ne compte pas sur l'ordre.
+//! Tant qu'elle n'a rien reçu, elle se tient à 100 %, hors du plein écran.
+//!
 //! Une page d'un autre éditeur sans droit au micro n'ouvre pas d'onglet : voir [`Permission`].
 
 use std::{path::Path, time::Duration};

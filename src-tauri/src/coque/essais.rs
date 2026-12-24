@@ -19,7 +19,7 @@ use super::{
     reglage::Settings,
     regles::{Asked, FOCUS_END, FOCUS_START, FULLSCREEN_OFF, FULLSCREEN_ON, Generated, Message, Rules},
     reseau::Host,
-    suits,
+    suits, zoom_told,
 };
 
 /// Une intégration de test : un bloc-notes, sans micro ni réseau.
@@ -501,6 +501,30 @@ fn les_pages_prennent_la_taille_du_texte_du_chat() {
         assert_eq!(shell.zoomed(absurd), Vec::<&str>::new());
     }
     assert_eq!(shell.0.lock().unwrap().zoom, 2.0);
+}
+
+/// La page apprend la taille du texte par un événement qui ne porte qu'un nombre : une fois
+/// chargée, sur Mac comme sous Windows, puis à chaque changement, et après le réglage de sa vue.
+#[test]
+fn la_page_apprend_la_taille_du_texte() {
+    for (zoom, number) in [(1.0, "1"), (1.1, "1.1"), (2.0, "2")] {
+        assert_eq!(
+            zoom_told(zoom),
+            format!("window.dispatchEvent(new CustomEvent('alpaga-taille-du-texte', {{ detail: {number} }}))")
+        );
+    }
+    let shell = include_str!("../coque.rs");
+    let body = |name: &str| {
+        let from = shell.find(name).unwrap();
+        &shell[from..from + shell[from..].find("\n}\n").unwrap()]
+    };
+    assert!(body("pub fn page_ready(").contains("zoom_page(key, chat_zoom())"));
+    assert!(body("pub fn zoomed(").contains("zoom_page(key, zoom)"));
+    let page = body("fn zoom_page(");
+    assert!(page.find("vue::zoom(").unwrap() < page.find("vue::eval(").unwrap());
+    // Une fois, dans ce que les deux vues partagent.
+    assert_eq!(include_str!("vue.rs").matches("page_ready(app, key)").count(), 1);
+    assert_eq!(include_str!("vue/webview2.rs").matches("page_ready").count(), 0);
 }
 
 /// Sous Windows, le chat n'est écouté que par la vue d'un onglet qui s'ouvre : ni au
