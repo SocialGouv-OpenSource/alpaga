@@ -2,8 +2,10 @@
 # fonction Cargo `voix`. Aucun build publié ne la porte. Le reste du code de la voix se compile et
 # s'essaie déjà dans « Moteur (Linux) » (checks.yml), sans elle : ici, il n'y a que ce qui la
 # touche (`moteur.rs`).
-# - Sur une PR, seulement si ce dossier ou ce fichier change. Pas exigé pour fusionner.
-# - Chaque mardi sur main : une montée de dépendances ne le lance pas, et peut casser le C++.
+# - Sur une PR, seulement si elle change le code de la voix (`parc/voix.rs` et `parc/voix/`), les
+#   dépendances du moteur, ou ce fichier. Pas exigé pour fusionner.
+# - Chaque mardi sur main : les outils de la machine de GitHub (compilateur C++, CMake, Rust)
+#   changent sans PR, et peuvent casser le C++.
 # Le cache de Rust est celui de « Moteur (Linux) », relu et jamais réécrit : le job porte donc le
 # même nom (`moteur`) et la même variable, qui entrent tous deux dans la clé. Le C++ se recompile à
 # chaque fois.
@@ -14,7 +16,10 @@ name: Voix
 on:
   pull_request:
     paths:
+      - "src-tauri/src/parc/voix.rs"
       - "src-tauri/src/parc/voix/**"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
       - ".github/workflows/voix.yml"
   schedule:
     # Le mardi à 4 h 47 UTC, hors de l'affluence des heures rondes.

@@ -239,6 +239,10 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     },
     /** La clé est-elle au Gestionnaire d'identification ? Son nom seulement. */
     clePresente: () => commande("cmdkey", ["/list"]).includes(SERVICE),
+    /** L'entrée dit-elle la clé au poste ? « oui » ou « non », rien d'autre n'en sort. */
+    cleAuPoste: () => ps("auposte", `parc.${SERVICE}`).trim(),
+    /** Cette lecture distingue-t-elle une clé du poste d'une clé de compte ? Sur une fausse entrée. */
+    lectureEprouvee: () => ps("temoin", "temoin.parcours-essai").trim() === "non|oui",
     // Windows ne pose pas de question pour une clé rangée par la même personne.
     provoquerUneDemande: null,
     droits(fichier) {

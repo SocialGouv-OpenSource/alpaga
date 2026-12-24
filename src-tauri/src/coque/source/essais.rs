@@ -1347,6 +1347,221 @@ async fn la_cle_du_poste_n_invite_pas_a_se_connecter() {
     assert!(asked(&server).await.is_empty());
 }
 
+/// Le fichier de trace, réécrit à la main au nom d'un autre, ne lui donne pas la clé : l'entrée du
+/// trousseau dit à qui elle est. Rien ne part, et les réglages offrent d'effacer celle qui reste.
+#[tokio::test]
+async fn une_trace_reecrite_ne_donne_pas_la_cle() {
+    const OTHER: &str = "@autre:exemple.fr";
+    const MACHINE: &str = r#"{"poste":true}"#;
+    let of = |account| serde_json::to_string(&Trace::of(account).unwrap()).unwrap();
+    let cases = [
+        // La clé d'un compte, donnée au poste, puis à un autre compte.
+        (Chat::Open(US.into()), MACHINE.to_owned(), Chat::Nobody),
+        (Chat::Open(US.into()), of(OTHER), Chat::Open(OTHER.into())),
+        // Celle du poste, donnée à un compte.
+        (Chat::Nobody, of(US), Chat::Open(US.into())),
+    ];
+    for (owner, forged, thief) in cases {
+        let server = service(fine()).await;
+        let mut bench = Bench::bare("reecrite");
+        bench.configure(&server.uri(), ALONE);
+        bench.chat(owner.clone());
+        bench.keep(KEY);
+        let trace = std::fs::read(bench.reader.trace()).unwrap();
+
+        std::fs::write(bench.reader.trace(), &forged).unwrap();
+        bench.chat(thief.clone());
+        // Le fichier seul le dirait à nous.
+        assert_eq!(bench.reader.owner(), Owner::Us, "{thief:?}");
+        let page = bench.refresh().await;
+        assert!(page["erreur"].as_str().unwrap().starts_with("aucune clé"), "{thief:?} {page}");
+        assert!(page["marees"].is_null() && asked(&server).await.is_empty(), "{thief:?}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left, "{thief:?}");
+        assert!(bench.holds(KEY), "{thief:?}");
+
+        // À qui elle est vraiment, elle sert encore.
+        std::fs::write(bench.reader.trace(), trace).unwrap();
+        bench.chat(owner.clone());
+        assert!(bench.refresh().await["marees"].is_array(), "{owner:?}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Kept, "{owner:?}");
+    }
+}
+
+/// Une entrée du trousseau qui ne dit pas à qui elle est ne sert pas. Elle s'efface, et une autre
+/// se saisit.
+#[tokio::test]
+async fn une_cle_sans_signature_ne_sert_pas() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("sans-signature", &server.uri());
+    let mut entry: Value = serde_json::from_str(bench.vault.content.lock().unwrap().as_ref().unwrap()).unwrap();
+    entry.as_object_mut().unwrap().remove("signe").unwrap();
+    *bench.vault.content.lock().unwrap() = Some(entry.to_string());
+    assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("aucune clé"));
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left);
+    assert!(asked(&server).await.is_empty());
+    bench.typed("").unwrap();
+    assert!(bench.vault_is_empty());
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Absent);
+    bench.keep(KEY);
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Kept);
+}
+
+/// La session se perd pendant que le trousseau répond : c'est elle que la page nomme, pas la clé.
+#[tokio::test]
+async fn une_session_perdue_pendant_que_le_trousseau_repond_se_dit() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("perdue-pendant", &server.uri());
+    bench.vault.slow.store(true, Ordering::SeqCst);
+    bench.ask();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while bench.vault.read.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("le trousseau n'est pas lu");
+    bench.chat(Chat::Unsure);
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    assert!(bench.next().await["erreur"].as_str().unwrap().starts_with("votre session n’est pas encore ouverte"));
+    assert!(asked(&server).await.is_empty());
+}
+
+/// Un compte remplace sa clé, et le fichier de trace passe « au poste » à cet instant, quel qu'il
+/// soit : la nouvelle clé reste à ce compte, ou n'est pas gardée. Jamais au poste.
+#[test]
+fn remplacer_une_cle_ne_la_donne_jamais_au_poste() {
+    const MACHINE: &str = r#"{"poste":true}"#;
+    let server = "https://marees.exemple.fr";
+    let (mut kept, mut moments) = (0, 0);
+    for moment in 0.. {
+        let mut bench = Bench::bare("remplacee");
+        bench.configure(server, ALONE);
+        bench.keep(KEY);
+        // Le fichier change à la énième fois que la saisie demande où en est la session.
+        let (trace, asked) = (bench.reader.trace(), Arc::new(AtomicUsize::new(0)));
+        let (path, count) = (trace.clone(), asked.clone());
+        let before = std::mem::replace(
+            &mut bench.reader.account,
+            Arc::new(move || {
+                if count.fetch_add(1, Ordering::SeqCst) == moment {
+                    std::fs::write(&path, MACHINE).unwrap();
+                }
+                Chat::Open(US.into())
+            }),
+        );
+        let typed = bench.typed("autre-cle");
+        if asked.load(Ordering::SeqCst) <= moment {
+            break;
+        }
+        moments += 1;
+        kept += usize::from(typed.is_ok());
+
+        // Le compte parti, le fichier dit la clé au poste.
+        bench.reader.account = before;
+        bench.chat(Chat::Nobody);
+        std::fs::write(&trace, MACHINE).unwrap();
+        assert_eq!(bench.reader.owner(), Owner::Us, "moment {moment}");
+        let left = bench.reader.secret(true).unwrap().etat;
+        assert_eq!(left, SecretState::Left, "moment {moment}, {typed:?}");
+    }
+    // Il y a bien eu des moments à essayer, dont un où la clé a été gardée.
+    assert!(moments >= 3 && kept >= 1, "{moments} moments, {kept} clés gardées");
+}
+
+/// La session change pendant la saisie, à n'importe quel moment avant que la clé soit signée : elle
+/// n'est gardée pour personne, surtout pas pour la session suivante.
+#[test]
+fn une_cle_saisie_n_est_pas_a_la_session_suivante() {
+    const OTHER: &str = "@autre:exemple.fr";
+    let (us, other) = (Chat::Open(US.into()), Chat::Open(OTHER.into()));
+    let cases = [(us.clone(), other.clone()), (us.clone(), Chat::Nobody), (us, Chat::Unsure), (Chat::Nobody, other)];
+    // Sans clé gardée avant, et avec une.
+    for ((typing, next), before) in cases.into_iter().flat_map(|case| [(case.clone(), false), (case, true)]) {
+        let mut moments = 0;
+        for moment in 1.. {
+            let mut bench = Bench::bare("suivante");
+            bench.configure("https://marees.exemple.fr", ALONE);
+            bench.chat(typing.clone());
+            if before {
+                bench.keep(KEY);
+            }
+            let asked = Arc::new(AtomicUsize::new(0));
+            let (count, first, then) = (asked.clone(), typing.clone(), next.clone());
+            bench.reader.account =
+                Arc::new(
+                    move || {
+                        if count.fetch_add(1, Ordering::SeqCst) < moment { first.clone() } else { then.clone() }
+                    },
+                );
+            let typed = bench.typed("autre-cle");
+            if asked.load(Ordering::SeqCst) <= moment {
+                break;
+            }
+            moments += 1;
+            let case = format!("{typing:?} puis {next:?}, moment {moment}, {typed:?}");
+            assert!(typed.is_err() && !bench.holds("autre-cle"), "{case}");
+        }
+        assert!(moments >= 2, "{typing:?} puis {next:?}");
+    }
+}
+
+/// Un autre enregistrement tient le verrou : la session de la saisie est celle d'avant l'attente.
+#[test]
+fn l_attente_ne_change_pas_a_qui_est_la_cle_saisie() {
+    let bench = Bench::bare("attente");
+    bench.configure("https://marees.exemple.fr", "/releve");
+    let (asked, mut reader) = (Arc::new(AtomicUsize::new(0)), bench.reader.clone());
+    let (count, now) = (asked.clone(), bench.reader.account.clone());
+    reader.account = Arc::new(move || {
+        let chat = now();
+        count.fetch_add(1, Ordering::SeqCst);
+        chat
+    });
+    let held = bench.reader.locks.vault.lock().unwrap();
+    let typing = std::thread::spawn(move || reader.keep(KEY, Some("marees.exemple.fr")));
+    let start = Instant::now();
+    while asked.load(Ordering::SeqCst) == 0 && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    bench.signed_in(Some("@autre:exemple.fr"));
+    drop(held);
+    assert!(typing.join().unwrap().unwrap_err().starts_with("Votre session a changé"));
+    assert!(bench.vault_is_empty() && bench.files().is_empty());
+}
+
+/// Le fichier de trace change sans arrêt pendant qu'un compte remplace sa clé : ce que le trousseau
+/// garde ne vient jamais de ce fichier.
+#[test]
+fn le_fichier_de_trace_n_entre_pas_au_trousseau() {
+    let bench = Bench::new("melangee", "https://marees.exemple.fr");
+    let (trace, over) = (bench.reader.trace(), AtomicBool::new(false));
+    let ours = std::fs::read(&trace).unwrap();
+    let ours_too = serde_json::from_slice::<Value>(&ours).unwrap();
+    // À la première saisie, les deux portent la même : elle est remplacée une fois, au calme.
+    bench.keep(KEY);
+    assert!(!bench.holds(ours_too["sel"].as_str().unwrap()));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let next = trace.with_extension("melange");
+            while !over.load(Ordering::SeqCst) {
+                for content in [br#"{"poste":true}"#.as_slice(), &ours] {
+                    let _ = std::fs::write(&next, content).and_then(|()| std::fs::rename(&next, &trace));
+                }
+            }
+        });
+        let start = Instant::now();
+        let mut copied = false;
+        while !copied && start.elapsed() < Duration::from_secs(1) {
+            let _ = bench.typed(KEY);
+            let content = bench.vault.content.lock().unwrap().clone();
+            let entry = content.map(|content| serde_json::from_str::<Value>(&content).unwrap()["signe"].clone());
+            copied = entry.is_some_and(|signed| signed["poste"] == true || signed == ours_too);
+        }
+        over.store(true, Ordering::SeqCst);
+        assert!(!copied, "la signature du trousseau vient du fichier");
+    });
+}
+
 /// Une version d'avant ce réglage lit la trace du poste comme une trace abîmée : elle efface.
 #[test]
 fn une_version_plus_ancienne_efface_la_cle_du_poste() {

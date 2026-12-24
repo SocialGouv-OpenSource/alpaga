@@ -2,7 +2,7 @@
 # Windows. « quitter » est repris d'essai-ouvertures-windows.ps1.
 #
 # Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png|.bmp> | droits <fichier> | approuve <certificat> | fenetres toutes
-#         | calcul <pid> | tenir <pid> | devant <pid> | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reduire|reel|x>" | fenetre <fichier>
+#         | auposte <nom au trousseau> | temoin <nom au trousseau> | calcul <pid> | tenir <pid> | devant <pid> | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reduire|reel|x>" | fenetre <fichier>
 param([Parameter(Mandatory)] [string] $Geste, [Parameter(Mandatory)] [string] $Quoi)
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
@@ -16,6 +16,65 @@ if ($Geste -eq "calcul") {
   $pages = 0.0
   Get-Process msedgewebview2 -ErrorAction SilentlyContinue | ForEach-Object { $pages += $_.TotalProcessorTime.TotalSeconds }
   Write-Output ([string]::Format([cultureinfo]::InvariantCulture, "{0:F2}|{1:F2}", $sien, $pages))
+  exit 0
+}
+
+# À qui l'app a rangé sa clé : « oui » si c'est au poste, « non » sinon. Ni la clé, ni l'entrée ne
+# sortent d'ici, même dans une erreur : celles de PowerShell citent ce qu'elles lisent.
+# « temoin » range deux fausses entrées sous ce nom, une d'un compte puis une du poste, et dit ce que
+# la même lecture en pense : « non|oui » si elle les distingue. Il retire l'entrée après lui.
+if ($Geste -eq "auposte" -or $Geste -eq "temoin") {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Trousseau {
+  // Publique : sinon un champ jamais écrit donne un avertissement, qu'Add-Type prend pour une faute.
+  [StructLayout(LayoutKind.Sequential)] public struct Element {
+    public uint Flags; public uint Type; public IntPtr TargetName; public IntPtr Comment;
+    public uint DateBasse; public uint DateHaute;
+    public uint Taille; public IntPtr Contenu; public uint Persist;
+    public uint Attributs; public IntPtr Attributes; public IntPtr TargetAlias; public IntPtr UserName;
+  }
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredReadW(string nom, uint genre, uint rien, out IntPtr element);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredWriteW(ref Element element, uint rien);
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CredDeleteW(string nom, uint genre, uint rien);
+  [DllImport("advapi32.dll")] static extern void CredFree(IntPtr element);
+  // Une entrée générique, son contenu en UTF-16 : la forme de `keyring`.
+  public static string Lire(string nom) {
+    IntPtr ou;
+    if (!CredReadW(nom, 1, 0, out ou)) throw new Exception("absente");
+    try {
+      Element element = (Element) Marshal.PtrToStructure(ou, typeof(Element));
+      return Marshal.PtrToStringUni(element.Contenu, (int) element.Taille / 2);
+    } finally { CredFree(ou); }
+  }
+  public static void Ranger(string nom, string contenu) {
+    Element element = new Element();
+    element.Type = 1; element.Persist = 1; element.Taille = (uint) contenu.Length * 2;
+    element.TargetName = Marshal.StringToHGlobalUni(nom);
+    element.UserName = Marshal.StringToHGlobalUni("essai");
+    element.Contenu = Marshal.StringToHGlobalUni(contenu);
+    if (!CredWriteW(ref element, 0)) throw new Exception("refusée");
+  }
+  public static void Retirer(string nom) { CredDeleteW(nom, 1, 0); }
+}
+"@
+  function AuPoste([string] $Nom) {
+    try { $lu = [Trousseau]::Lire($Nom) } catch { Faute "l'entrée du trousseau ne se lit pas" }
+    try { $signe = (ConvertFrom-Json -InputObject $lu).signe } catch { Faute "l'entrée du trousseau n'a pas la forme attendue" }
+    if ($null -eq $signe) { return "non" }
+    $champs = @($signe.PSObject.Properties | ForEach-Object { $_.Name })
+    if ($champs.Count -eq 1 -and $champs[0] -eq "poste" -and $signe.poste -is [bool] -and $signe.poste) { return "oui" }
+    return "non"
+  }
+  if ($Geste -eq "auposte") { Write-Output (AuPoste $Quoi); exit 0 }
+  $dits = @()
+  foreach ($signe in '{"sel":"00","compte":"00"}', '{"poste":true}') {
+    try { [Trousseau]::Ranger($Quoi, '{"origine":"https://essai.invalid","cle":"rien","signe":' + $signe + '}') } catch { Faute "l'entrée témoin ne se range pas" }
+    $dits += AuPoste $Quoi
+  }
+  [Trousseau]::Retirer($Quoi)
+  Write-Output ($dits -join "|")
   exit 0
 }
 

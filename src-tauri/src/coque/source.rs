@@ -17,6 +17,8 @@
 //!   sa configuration est refusée avant tout envoi ;
 //! - le secret est gardé au trousseau avec le serveur pour lequel il a été saisi,
 //!   et n'est envoyé qu'à lui. Effacé, il emporte les données gardées ;
+//! - le trousseau dit aussi à qui il est ([`Stored`]). Le fichier de trace le dit sans l'ouvrir ;
+//!   changé à la main, il peut empêcher le secret de servir, pas le donner à un autre ;
 //! - il est au compte du chat qui l'a saisi. Se déconnecter efface les deux ; une session
 //!   perdue les laisse à ce compte, et un autre qui se connecte les efface. Tant que le
 //!   compte n'est pas reconnu, rien ne se lit et rien ne se montre ([`Trace`]) ;
@@ -34,14 +36,20 @@
 //! - une intégration retirée du registre laisse sa clé au trousseau et ses fichiers sur le
 //!   poste, car l'app ne sait plus les nommer. La version qui la retire doit les effacer ;
 //! - réservée et plus nommée dans le fichier du poste, elle n'a plus de case, donc plus de
-//!   bouton pour supprimer sa clé. Se déconnecter l'efface ;
+//!   bouton pour supprimer sa clé. Se déconnecter efface celle d'un compte. Celle du poste reste,
+//!   jusqu'à ce qu'un compte s'ouvre ;
 //! - la marque d'une déconnexion s'écrit une fois que le serveur du chat a répondu. Une app
 //!   quittée pendant cette attente n'a rien marqué ;
-//! - si ni la marque ne s'écrit ni le trousseau ne répond, rien n'est effacé, et le même
-//!   compte retrouve sa clé ;
+//! - si ni la marque ne s'écrit ni le trousseau ne répond, rien n'est effacé, et rien ne reprend
+//!   avant un lancement ou un changement de session. Le même compte retrouve sa clé, et celle du
+//!   poste peut servir de nouveau. Seul le journal le dit, et la fin de session l'efface ;
 //! - depuis l'écran de connexion, « Ouvrir … », dans le menu, ouvre encore l'onglet : le moteur
 //!   ne distingue pas cet écran de la démo, où il doit s'ouvrir. Il n'y montre pas de données,
 //!   sauf si ce poste garde le secret sans compte ;
+//! - les données gardées sont en clair, et seul le fichier de trace dit à qui elles sont. Qui
+//!   peut écrire dans ce dossier peut déjà les y lire ;
+//! - ce que dit le trousseau garde d'un fichier changé, pas d'un programme lancé dans la même
+//!   session de l'ordinateur : sous Windows, il peut lire le trousseau lui-même ;
 //! - gardé par le poste, le secret n'est plus effacé par une déconnexion. Ce qui le protège : la
 //!   session de l'ordinateur, le bouton qui l'efface, et les droits du compte du service ;
 //! - une connexion annulée ou refusée laisse un doute sur le compte. Le secret du poste ne sert
@@ -177,6 +185,8 @@ enum Failure {
     Nothing,
     Config(String),
     NoKey,
+    /// Le trousseau garde une clé qui n'est pas à nous, ou qui ne dit pas à qui elle est.
+    NotOurs,
     OtherServer,
     NoSession,
     /// La clé est au poste, et on ne sait pas si un compte est ouvert.
@@ -202,7 +212,7 @@ impl std::fmt::Display for Failure {
         f.write_str(match self {
             Self::Nothing => "rien n’a été demandé",
             Self::Config(why) => return write!(f, "la configuration de ce poste est refusée ({why})"),
-            Self::NoKey => "aucune clé n’est enregistrée. Ajoutez-la dans les réglages d’Alpaga",
+            Self::NoKey | Self::NotOurs => "aucune clé n’est enregistrée. Ajoutez-la dans les réglages d’Alpaga",
             Self::OtherServer => {
                 "la clé enregistrée est celle d’un autre serveur, elle n’a pas été envoyée. Saisissez-la de nouveau dans les réglages d’Alpaga"
             }
@@ -377,25 +387,22 @@ impl Vault for Keychain {
     }
 }
 
-/// Ce que le trousseau garde : le secret et son serveur, ensemble. Pas de `Debug`.
+/// Ce que le trousseau garde : le secret, son serveur, et à qui il est, ensemble. Pas de `Debug`.
 #[derive(Serialize, Deserialize)]
 struct Stored {
     origine: String,
     cle: String,
-}
-
-/// Le secret de ce serveur, et d'aucun autre.
-fn secret_for(vault: &dyn Vault, key: &str, origin: &str) -> Result<String, Failure> {
-    let content = vault.read(key).map_err(|()| Failure::NoVault)?.ok_or(Failure::NoKey)?;
-    let stored: Stored = serde_json::from_str(&content).map_err(|_| Failure::NoKey)?;
-    if stored.origine == origin { Ok(stored.cle) } else { Err(Failure::OtherServer) }
+    /// Vient toujours de la session, jamais du fichier de trace : le changer ne donne pas le
+    /// secret à un autre.
+    signe: Signed,
 }
 
 // ------------------------------------------------------------------ la trace
 
 /// Ce qui dit, sans ouvrir le trousseau, qu'un secret y est, et à qui il est. Écrite avant
 /// lui, retirée après lui : jamais de secret sans trace. Elle ne porte ni le secret, ni une
-/// adresse, ni l'identifiant du compte.
+/// adresse, ni l'identifiant du compte. Le trousseau le dit aussi, à côté du secret ([`Stored`]) :
+/// la trace peut l'empêcher de servir, pas le donner à un autre.
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 enum Signed {
@@ -634,6 +641,11 @@ impl Reader {
     }
 
     fn owner(&self) -> Owner {
+        self.owner_in(&(self.account)())
+    }
+
+    /// À qui est la trace, pour cette session.
+    fn owner_in(&self, chat: &Chat) -> Owner {
         match self.doomed().try_exists() {
             Ok(false) => {}
             Ok(true) => return Owner::Stale,
@@ -644,9 +656,14 @@ impl Reader {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Owner::Nobody,
             Err(_) => return Owner::Unreadable,
         };
-        let Ok(trace) = serde_json::from_slice::<Signed>(&bytes) else { return Owner::Stale };
-        match ((self.account)(), trace) {
-            (Chat::Open(account), Signed::Account(trace)) if trace.is(&account) => Owner::Us,
+        serde_json::from_slice(&bytes).map_or(Owner::Stale, |signed| self.whose(chat, &signed))
+    }
+
+    /// À qui est ce qui porte cette signature, pour cette session. La même règle pour la trace et
+    /// pour l'entrée du trousseau.
+    fn whose(&self, chat: &Chat, signed: &Signed) -> Owner {
+        match (chat, signed) {
+            (Chat::Open(account), Signed::Account(trace)) if trace.is(account) => Owner::Us,
             (Chat::Open(_), _) => Owner::Stale,
             (Chat::Nobody, Signed::Machine { .. }) if self.without_account() => Owner::Us,
             (_, Signed::Account(_)) => Owner::Unknown,
@@ -672,6 +689,18 @@ impl Reader {
             Owner::Unreadable => Err(Failure::NoDisk),
             Owner::Nobody | Owner::Stale => Err(Failure::NoKey),
         }
+    }
+
+    /// Le secret de ce serveur, et d'aucun autre, si l'entrée du trousseau le dit à nous.
+    /// Bloquant.
+    fn secret_for(&self, origin: &str) -> Result<String, Failure> {
+        let content = self.vault.read(self.key).map_err(|()| Failure::NoVault)?.ok_or(Failure::NoKey)?;
+        let stored: Stored = serde_json::from_str(&content).map_err(|_| Failure::NotOurs)?;
+        if self.whose(&(self.account)(), &stored.signe) != Owner::Us {
+            // La session a pu changer pendant que le trousseau répondait : c'est alors la raison.
+            return Err(self.ours().err().filter(|why| *why != Failure::NoKey).unwrap_or(Failure::NotOurs));
+        }
+        if stored.origine == origin { Ok(stored.cle) } else { Err(Failure::OtherServer) }
     }
 
     /// Dès maintenant, le secret ne sert plus et les données ne se montrent plus, même si
@@ -730,25 +759,34 @@ impl Reader {
         marking
     }
 
-    /// Trace le secret qui va être gardé, au nom du compte ouvert ou du poste. La session est
-    /// relue sous le verrou : un changement vient avant, et on en tient compte, ou après, et il
-    /// voit la trace.
-    fn sign(&self) -> Result<(), String> {
+    /// Trace le secret qui va être gardé, au nom du compte ouvert ou du poste. `typed` : la session
+    /// où il a été saisi. Elle est relue sous le verrou, une fois : un changement vient avant, et
+    /// rien n'est gardé, ou après, et il voit la trace. Rend la signature à garder avec le secret :
+    /// celle de cette session, même quand la trace est déjà là.
+    fn sign(&self, typed: &Chat) -> Result<Signed, String> {
         let _short = self.locks.trace.lock().unwrap();
-        match self.owner() {
-            Owner::Us => return Ok(()),
-            Owner::Nobody => {}
+        let chat = (self.account)();
+        if chat != *typed {
+            return Err(Self::CHANGED.into());
+        }
+        let traced = match self.owner_in(&chat) {
+            Owner::Us => true,
+            Owner::Nobody => false,
             Owner::Unknown | Owner::Stale => return Err(Self::NOT_OPEN.into()),
             Owner::Asleep => return Err(self.not_alone()),
             Owner::Unreadable => return Err(Self::NOT_READ.into()),
+        };
+        let signed = self.signature(&chat)?;
+        if !traced {
+            put(&self.trace(), &signed).map_err(|_| Self::NOT_KEPT)?;
         }
-        put(&self.trace(), &self.signature()?).map_err(|_| Self::NOT_KEPT.to_owned())
+        Ok(signed)
     }
 
-    /// Au nom de qui un secret se garderait maintenant, ou pourquoi il ne se garde pas.
-    fn signature(&self) -> Result<Signed, String> {
-        match (self.account)() {
-            Chat::Open(account) => Ok(Signed::Account(Trace::of(&account).ok_or(Self::NOT_KEPT)?)),
+    /// Au nom de qui un secret saisi dans cette session se garde, ou pourquoi il ne se garde pas.
+    fn signature(&self, chat: &Chat) -> Result<Signed, String> {
+        match chat {
+            Chat::Open(account) => Ok(Signed::Account(Trace::of(account).ok_or(Self::NOT_KEPT)?)),
             Chat::Nobody if self.without_account() => Ok(Signed::Machine { poste: Always }),
             Chat::Unsure if self.without_account() => Err(self.not_alone()),
             _ => Err(Self::NOT_OPEN.into()),
@@ -760,6 +798,7 @@ impl Reader {
     }
 
     const NOT_ERASED: &str = "Ce qui était gardé avant n’a pas pu être effacé en entier\u{a0}: la nouvelle clé n’a pas été gardée. Réessayez dans un moment.";
+    const CHANGED: &str = "Votre session a changé pendant l’enregistrement\u{a0}: la clé n’a pas été gardée.";
     const NOT_OPEN: &str = "Votre session n’est pas ouverte\u{a0}: la clé n’a pas été gardée.";
     const NOT_READ: &str =
         "Alpaga n’a pas pu lire son dossier sur ce poste\u{a0}: la clé n’a pas été gardée. Réessayez dans un moment.";
@@ -841,8 +880,8 @@ impl Reader {
         let (origin, url) = address(query.as_ref())?;
         self.ours()?;
         // Le trousseau peut attendre une réponse de la personne : pas sur ce fil.
-        let (vault, key) = (self.vault, self.key);
-        let secret = tauri::async_runtime::spawn_blocking(move || secret_for(vault, key, &origin));
+        let reader = self.clone();
+        let secret = tauri::async_runtime::spawn_blocking(move || reader.secret_for(&origin));
         let secret = secret.await.map_err(|_| Failure::NoVault)??;
         self.leaving(id)?;
         let (status, body) = ask(url.clone(), &secret, self.delay).await?;
@@ -925,11 +964,13 @@ impl Reader {
             (Owner::Nobody, None) => return None,
             (Owner::Nobody, Some((_, pour))) => (pour, SecretState::Absent),
             (Owner::Unreadable, Some((_, pour))) => (pour, SecretState::Unreadable),
-            (Owner::Us, Some((origin, pour))) => match secret_for(self.vault, self.key, &origin) {
+            (Owner::Us, Some((origin, pour))) => match self.secret_for(&origin) {
                 Ok(_) => (pour, SecretState::Kept),
                 Err(Failure::OtherServer) => (pour, SecretState::Other),
-                Err(Failure::NoVault) => (pour, SecretState::Unreadable),
-                Err(_) => (pour, SecretState::Absent),
+                Err(Failure::NoVault | Failure::NoDisk) => (pour, SecretState::Unreadable),
+                Err(Failure::NoKey) => (pour, SecretState::Absent),
+                // Une clé est là, et n'est pas à nous.
+                Err(_) => (String::new(), SecretState::Left),
             },
             _ => (String::new(), SecretState::Left),
         };
@@ -940,6 +981,8 @@ impl Reader {
     /// personne avait sous les yeux ; si ce n'est plus le même, rien n'est gardé. Vide, il
     /// est effacé, et les données gardées avec lui. Bloquant.
     fn keep(&self, typed: &str, shown: Option<&str>) -> Result<(), String> {
+        // Avant d'attendre un verrou ou le trousseau : la clé est à qui l'a saisie.
+        let session = (self.account)();
         let typed = typed.trim();
         let _one_at_a_time = self.locks.vault.lock().unwrap();
         if typed.is_empty() {
@@ -955,8 +998,6 @@ impl Reader {
                 "Le serveur a changé dans la configuration de ce poste\u{a0}: c’est maintenant {pour}. La clé n’a pas été gardée. Vérifiez ce serveur, puis enregistrez-la de nouveau."
             ));
         }
-        let stored = Stored { origine, cle: typed.to_owned() };
-        let content = serde_json::to_string(&stored).map_err(|_| Self::NOT_KEPT)?;
         // Ce qui était à un autre compte part d'abord, données comprises.
         let owner = self.owner();
         if owner == Owner::Stale {
@@ -965,12 +1006,13 @@ impl Reader {
         // Sans trace, le trousseau peut garder la clé d'un autre : le dossier de l'app a pu être
         // vidé, et lui non. Signer d'abord la donnerait à qui signe, si l'app s'arrêtait là.
         if owner == Owner::Nobody {
-            self.signature()?;
+            self.signature(&session)?;
             if self.vault.erase(self.key).is_err() || self.forget(true).is_err() {
                 return Err(self.unwritten(false, Unwritten::Intact));
             }
         }
-        self.sign()?;
+        let stored = Stored { origine, cle: typed.to_owned(), signe: self.sign(&session)? };
+        let content = serde_json::to_string(&stored).map_err(|_| Self::NOT_KEPT)?;
         match self.vault.write(self.key, &content) {
             Ok(()) => {
                 let _ = self.forget(false);

@@ -74,6 +74,22 @@ export async function jouerLaCle(poste, { voir, dire }) {
     // « NoKey » dirait que la clé est perdue, « Unsure » ou « NotAlone » qu'elle ne sert pas.
     voir(`${attente} : la lecture est partie avec la clé, vers un serveur qui n'existe pas`, !!tentees && tentees.every((quoi) => quoi === "Unreachable"));
   }
+  /** Attente 6. Une lecture qui échoue compte comme un échec, sans arrêter la suite. */
+  function auPoste(quand) {
+    let dit = "pas de réponse";
+    try {
+      dit = poste.cleAuPoste();
+    } catch {}
+    dire(`l'entrée du trousseau dit la clé au poste : ${["oui", "non"].includes(dit) ? dit : "pas de réponse"}`);
+    voir(`attente 6 : ${quand}, l'entrée du trousseau dit la clé au poste`, dit === "oui");
+  }
+  const eprouvee = () => {
+    try {
+      return poste.lectureEprouvee();
+    } catch {
+      return false;
+    }
+  };
   async function fermer() {
     await poste.quitter();
     journaux.push(poste.journal());
@@ -82,6 +98,7 @@ export async function jouerLaCle(poste, { voir, dire }) {
   try {
     // 1. Sans compte, en mode démo : le champ s'affiche, la clé s'enregistre.
     voir("avant : aucune clé au trousseau de Windows", !poste.clePresente());
+    voir("avant : la lecture de l'entrée distingue une clé du poste d'une clé de compte", eprouvee());
     await poste.lancer("cle-1", { NO_COLOR: "1" });
     await ouvrirLesReglages();
     voir("attente 1 : les réglages disent que le poste gardera la clé, sans compte", await montre([PHRASE, AUCUNE]));
@@ -92,6 +109,7 @@ export async function jouerLaCle(poste, { voir, dire }) {
     voir("attente 1 : la clé s'enregistre", gardee);
     if (!gardee) throw new Error("sans clé enregistrée, la suite ne dirait rien");
     voir("attente 1 : elle est au trousseau de Windows", poste.clePresente());
+    auPoste("une fois saisie");
     await sansLaCle("chat", "les réglages, une fois enregistrée", GARDEE);
     await poste.cliquer("chat", "~(?i)^ouvrir le parc$");
     await lectureTentee("avant la fermeture");
@@ -111,6 +129,7 @@ export async function jouerLaCle(poste, { voir, dire }) {
     // 2 et 5. Rouverte : l'onglet s'ouvre depuis l'écran de connexion, la clé sert encore.
     await poste.lancer("cle-2", { NO_COLOR: "1" });
     voir("attente 2 : la clé est toujours au trousseau", poste.clePresente());
+    auPoste("après réouverture");
     voir("attente 5 : l'app rouvre sur l'écran de connexion, sans démo", (await la("chat", "Mode démo")) && !(await poste.voit("chat", COMPTE)));
     await poste.cliquer("chat", ONGLET);
     await poste.cliquer("chat", "~(?i)^ouvrir le parc$");

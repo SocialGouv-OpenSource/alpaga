@@ -48,8 +48,8 @@ jobs:
       - name: L'arbre annoncé est celui de l'app
         shell: bash
         run: |
-          outils/essai-voix-app/arbre.sh d4b5652e862589c3ac960a43a9d131cd220847e4
-          test "$(grep -cE '^ *key: essai-app-cle-voix-d4b5652e862589c3ac960a43a9d131cd220847e4' .github/workflows/essai-voix-windows.yml)" = 2
+          outils/essai-voix-app/arbre.sh ba9632387d6468e489de32fddc8c6a0c10e33e3d
+          test "$(grep -cE '^ *key: essai-app-cle-voix-ba9632387d6468e489de32fddc8c6a0c10e33e3d' .github/workflows/essai-voix-windows.yml)" = 2
 
       # Le résultat vaut pour cet assemblage. Certains de ces commits ne sont pas encore publiés.
       - name: Les commits assemblés
@@ -59,11 +59,15 @@ jobs:
           echo 'clé : 37f4b0e1 Le PARC : une clé gardée par le poste, sans compte, si grist.json le demande (#1276)'
           echo 'clé : e101b414 La page de l’écran partagé : sans compte, avec la clé gardée par le poste (#1276)'
           echo 'clé : 4837b083 La clé du poste : une trace illisible se relit, une clé sans trace s’efface d’abord (#1276)'
+          echo 'clé : 13563f52 La clé d’un service : l’entrée du trousseau dit à qui elle est (#1276)'
+          echo 'clé : 02cd3281 La clé d’un service : à la session qui l’a saisie, et visible tant qu’elle reste (#1276)'
+          echo 'clé : dd18a5e9 La clé du poste : la page de l’écran partagé ne fait plus supprimer une bonne clé (#1276)'
           echo 'voix et app d’essai : a3861a3d Le PARC : dicter ses ordres, derrière la fonction `voix`, éteinte (#1264)'
+          echo 'voix et app d’essai : df105ef8 Le PARC, la voix : un onglet qui change ne laisse pas le micro ouvert derrière (#1264)'
           echo 'voix et app d’essai : 7ea203c9 Le PARC : l’entrée de la voix se règle à 13 ou 30 secondes (#1273)'
           echo 'voix et app d’essai : ed519cd2 Le PARC : dire que la voix relit une phrase, et garder ce message tant qu’une phrase attend (#1275)'
           echo 'voix et app d’essai : b0606ff5 Le PARC : une app d’essai Windows avec la voix, construite à la main (#1264)'
-          echo 'arbre de l’app : f0c5dbed3e555e506f192ae184013ed51e81e2fb'
+          echo 'arbre de l’app : 922de13027699c1524db197a3165258dbc4860d4'
 
       # Avant de compiler : la session, le processeur, un serveur qui n'existe pas, et un micro
       # inventé qui dit une phrase, entendu par Edge.
@@ -88,7 +92,7 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis
             outils/essai-delai/target/release/essai-delai.exe
-          key: essai-app-cle-voix-d4b5652e862589c3ac960a43a9d131cd220847e4
+          key: essai-app-cle-voix-ba9632387d6468e489de32fddc8c6a0c10e33e3d
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
         if: steps.garde.outputs.cache-hit != 'true'
@@ -172,7 +176,7 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis
             outils/essai-delai/target/release/essai-delai.exe
-          key: essai-app-cle-voix-d4b5652e862589c3ac960a43a9d131cd220847e4
+          key: essai-app-cle-voix-ba9632387d6468e489de32fddc8c6a0c10e33e3d
 
       - name: Installer l'app, en silence
         id: installer
