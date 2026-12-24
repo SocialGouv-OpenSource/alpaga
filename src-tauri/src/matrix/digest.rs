@@ -763,7 +763,9 @@ impl MatrixService {
     /// ce salon à l'instant de le lire, ou `None`. La règle d'accès est relue
     /// sur le serveur, et retenue ; une lecture qui échoue refuse le salon
     /// (`UnknownRule`) : ni la copie locale ni la règle gardée ne la
-    /// remplacent, elles peuvent dater.
+    /// remplacent, elles peuvent dater. Compilé pour la collecte, qui n'existe
+    /// que sur le bureau, et pour ses essais.
+    #[cfg(any(all(desktop, not(sans_tauri)), test))]
     pub(crate) async fn digest_read_exclusion(&self, client: &Client, room_id: &RoomId) -> Option<DigestExclusion> {
         let Some(room) = joined(client, room_id) else {
             return exclusion(RoomFacts::NOT_JOINED);
