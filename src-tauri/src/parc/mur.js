@@ -18,6 +18,8 @@ let departements = [];
 let plein = false;
 let interpreter = () => ({ action: "inconnu" });
 let tuiles = [];
+/** La dernière tuile atteinte : le seul arrêt de tabulation du mur, d'où les flèches repartent. */
+let arret = null;
 /** La liste ouverte, le produit ouvert, la page de la liste. */
 let groupe = null;
 let choisi = -1;
@@ -105,6 +107,14 @@ function animer(noeud, images, duree, delai = 0) {
 
 // ------------------------------------------------------------------ le mur
 
+function arreterSur(tuile) {
+  if (arret) arret.tabIndex = -1;
+  arret = tuile ?? null;
+  if (arret) arret.tabIndex = 0;
+}
+// Au clavier, au doigt ou par un lecteur d'écran : c'est le focus qui dit où l'on en est.
+mur.addEventListener("focusin", (e) => tuiles.includes(e.target) && arreterSur(e.target));
+
 function batirLeMur() {
   mur.replaceChildren();
   $("departements").replaceChildren();
@@ -122,6 +132,7 @@ function batirLeMur() {
     rang.append(repere);
     for (const i of siens) {
       const tuile = bouton("tuile", undefined, () => ouvrir(i), decrire(produits[i]));
+      tuile.tabIndex = -1;
       tuile.append(el("span", "", cesures(produits[i].nom)));
       tuiles[i] = tuile;
       rang.append(tuile);
@@ -135,6 +146,7 @@ function batirLeMur() {
     filtre.append(el("b", "", siens.length));
     $("departements").append(filtre);
   });
+  arreterSur(tuiles[0]);
   morceau = mesurer();
   disposer();
 }
@@ -296,7 +308,7 @@ function montrer(source = -1) {
     // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
     if (!dansLeChamp && !guide.open) panneau.focus({ preventScroll: true });
   } else {
-    if (etaitOuvert && !dansLeChamp && !guide.open) (depart?.isConnected ? depart : (tuiles[source] ?? tuiles[0]))?.focus();
+    if (etaitOuvert && !dansLeChamp && !guide.open) (depart?.isConnected ? depart : (tuiles[source] ?? arret))?.focus();
     depart = null;
     if (!etaitOuvert) {
       voile.hidden = true;
@@ -499,7 +511,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
     if (choisi >= 0 || groupe) remonter();
-    else if (document.activeElement === champ) tuiles[0]?.focus();
+    else if (document.activeElement === champ) arret?.focus();
     else if (plein) demanderLePleinEcran(false);
     return;
   }
