@@ -915,14 +915,15 @@ export async function ecran(poste, { barrieres, notes = carnet() }) {
     if (poste.options) {
       const coupee = await optionDeLaDictee(poste, notes);
       if (barrieres === "app") notes.condition("l'option de l'app est bien arrivée à WebView2", coupee);
-      else notes.condition("l'option de l'app est bien retirée, pour le témoin", !coupee);
+      else notes.condition("l'option de l'app est bien retirée", !coupee);
     }
-    // Windows : l'option de WebView2 n'est là que dans l'app telle quelle, la seconde compilation
-    // la retire. Mac : le témoin saute tout le correctif.
-    if (barrieres === "aucune" || (poste.systeme !== "mac" && barrieres === "filtre")) {
+    // Windows : l'app telle quelle a l'option de WebView2 et le script. La seconde compilation retire
+    // l'option : le script est seul (« filtre »), puis sauté à son tour (« aucune »). Mac : le témoin
+    // saute tout le correctif.
+    if (barrieres === "aucune") {
       notes.temoin("sans ce qui la coupe, la page et ses cadres ont de quoi dicter", noms.length === 6 && [0, 2, 4].every((i) => noms[i] === "oui"));
       if (poste.systeme !== "mac" && noms[1] !== "oui") observer("le nom sans préfixe manque aussi au témoin : son absence de l'app ne prouve rien");
-    } else voir("ni la page ni ses cadres n'ont de quoi dicter, sous aucun des deux noms", dictee === "absente" && noms.every((nom) => nom === "non"));
+    } else voir(`${barrieres === "filtre" ? "l'option retirée, le script suffit : " : ""}ni la page ni ses cadres neufs n'ont de quoi dicter, sous aucun des deux noms`, dictee === "absente" && noms.every((nom) => nom === "non"));
     if (barrieres === "aucune") {
       // Un seul geste : la fenêtre du système resterait devant le suivant.
       const fonctions = await lireLEcran(poste, notes);

@@ -6,7 +6,8 @@
 //   font tourner les deux pages : le parcours doit en arrêter un sans se tromper ;
 // - **Windows** : la politique de la page n'interdit plus ni le micro ni l'écran, pour voir ce que
 //   font les filtres quand la demande leur parvient ; la même variable laisse passer l'écran, et le journal le dit.
-//   L'option qui coupe la dictée est retirée : c'est son témoin, regardé sans être appelé.
+//   L'option qui coupe la dictée est retirée : le script de l'app doit suffire. La même variable
+//   le saute aussi : c'est le témoin des deux, regardé sans être appelé.
 //   Le filtre du micro ne change pas : la page n'y a pas droit, il refuse ;
 // - **les deux** : avec ALPAGA_ESSAI_OUVERTURE_LENTE, la page du PARC met une minute à s'ouvrir, et le
 //   témoin ne referme pas celle qui arrive après la session.
@@ -77,7 +78,11 @@ export const changements = {
     "src-tauri/src/coque/regles.rs": (texte) =>
       changer(changer(texte, 'open("microphone", Asked::Microphone)', '"microphone=(self)".to_owned(), "display-capture=(self)".to_owned()'), /^ +"display-capture",\r?\n(?= +"encrypted-media")/m, ""),
     "src-tauri/src/coque/vue/webview2.rs": (entier) => {
-      const texte = changer(entier, ",ScriptedSpeechRecognition,UnprefixedSpeechRecognition\"", '"');
+      const texte = changer(
+        changer(entier, ",ScriptedSpeechRecognition,UnprefixedSpeechRecognition\"", '"'),
+        "(NO_DICTATION, false)",
+        `(if ${SANS}.is_none() { NO_DICTATION } else { "void 0;" }, false)`,
+      );
       const debut = texte.indexOf("capture d'écran refusée");
       if (debut < 0) throw new Error("filtre de l'écran introuvable");
       const fin = texte.indexOf("})),", debut);
