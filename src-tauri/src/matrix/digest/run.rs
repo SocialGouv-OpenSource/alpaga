@@ -498,7 +498,18 @@ impl MatrixService {
         // Gardé pour juger la sortie : le lancement prend le sien.
         let witness = service.clone();
         let (rooms, excluded) = self.digest_readable(&ticket.client, &config.scope).await;
-        let batch = collect(rooms, &cursors, now_ms()).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        let mut batch = collect(rooms, &cursors, now_ms()).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        // La clé du service ne part pas au modèle, même collée dans un message ou dans la consigne.
+        let redacted = without_key_in(&mut batch, &witness);
+        let brief = witness.redacted(&config.brief);
+        if redacted > 0 || brief.is_some() {
+            tracing::warn!(
+                messages = redacted,
+                brief = brief.is_some(),
+                "synthèse : clé du service retirée de ce qui part"
+            );
+        }
+        let brief = brief.unwrap_or(config.brief);
         tracing::info!(
             rooms = batch.rooms,
             skipped = batch.skipped,
@@ -527,7 +538,7 @@ impl MatrixService {
             binary,
             parent: ticket.store_dir.join(RUN_DIR),
             bot: recipe::bot(),
-            recipe: recipe::recipe(&batch, &config.brief, &recent, &nonce),
+            recipe: recipe::recipe(&batch, &brief, &recent, &nonce),
             node: recipe::NODE,
             service,
             model: config.service.model,
@@ -714,6 +725,25 @@ fn finished(outcome: Outcome) -> Result<Value, Failure> {
         Outcome::TimedOut => Failure::new(TIMED_OUT),
     };
     Err(failure)
+}
+
+/// Retire la clé du service du texte, du nom d'auteur et du nom de canal de
+/// chaque message du lot, avant la recette ([`Service::redacted`]). Rend le
+/// nombre de messages touchés. La marque est plus courte que la clé : le lot
+/// reste dans les plafonds de la collecte.
+pub(super) fn without_key_in(batch: &mut Batch, service: &Service) -> usize {
+    let mut touched = 0;
+    for message in &mut batch.messages {
+        let mut found = false;
+        for field in [&mut message.text, &mut message.sender_name, &mut message.room_name] {
+            if let Some(clean) = service.redacted(field) {
+                *field = clean;
+                found = true;
+            }
+        }
+        touched += usize::from(found);
+    }
+    touched
 }
 
 /// La synthèse sans ce qui porte la clé du service, telle qu'elle serait

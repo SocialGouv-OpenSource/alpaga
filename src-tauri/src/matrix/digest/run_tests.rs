@@ -1835,35 +1835,42 @@ fn two_points_output() -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ce_qui_redit_la_cle_est_ecarte_sans_bloquer_le_lot() {
     let cut = format!("{}\u{200b}{}", &KEY[..10], &KEY[10..]);
-    // (cas, champ modifié et son texte, message `$m2` qui porte la clé, titres des points gardés, titre gardé)
-    type Case<'a> = (&'a str, Option<(&'a str, String)>, bool, &'a [&'a str], &'a str);
+    // (cas, champs modifiés et leur texte, message `$m2` qui porte la clé, titres des points gardés, titre gardé)
+    type Case<'a> = (&'a str, Vec<(&'a str, String)>, bool, &'a [&'a str], &'a str);
     let cases: [Case; 6] = [
         (
             "dans le titre de la synthèse",
-            Some(("/title", format!("Clé {KEY}"))),
+            vec![("/title", format!("Clé {KEY}"))],
             false,
             &["Recette", "Jeudi"],
             "Synthèse",
         ),
         (
             "dans le titre d'un point",
-            Some(("/points/0/title", KEY.to_owned())),
+            vec![("/points/0/title", KEY.to_owned())],
             false,
             &["Jeudi"],
             "Mise en production",
         ),
         (
             "dans un résumé, coupée",
-            Some(("/points/0/summary", format!("Voir {cut}."))),
+            vec![("/points/0/summary", format!("Voir {cut}."))],
             false,
             &["Jeudi"],
             "Mise en production",
         ),
-        ("dans l'extrait d'une source", None, true, &["Jeudi"], "Mise en production"),
-        ("dans chaque point", Some(("/points/1/summary", KEY.to_owned())), true, &[], ""),
-        ("nulle part : le témoin", None, false, &["Recette", "Jeudi"], "Mise en production"),
+        // La clé collée dans un message est retirée avant la recette : l'extrait porte la marque, le point reste.
+        ("dans l'extrait d'une source", vec![], true, &["Recette", "Jeudi"], "Mise en production"),
+        (
+            "dans chaque point",
+            vec![("/points/0/summary", KEY.to_owned()), ("/points/1/summary", KEY.to_owned())],
+            false,
+            &[],
+            "",
+        ),
+        ("nulle part : le témoin", vec![], false, &["Recette", "Jeudi"], "Mise en production"),
     ];
-    for (what, field, posted, kept, title) in cases {
+    for (what, fields, posted, kept, title) in cases {
         let server = mock_server().await;
         let bench = session(&server).await;
         let latest = if posted { format!("Voici la clé : {KEY}") } else { "La recette est finie.".to_owned() };
@@ -1871,7 +1878,7 @@ async fn ce_qui_redit_la_cle_est_ecarte_sans_bloquer_le_lot() {
         configure(&bench, config()).await;
         let dir = Dir::new();
         let mut output = two_points_output();
-        if let Some((field, said)) = field {
+        for (field, said) in fields {
             *output.pointer_mut(field).expect("un champ de la sortie") = json!(said);
         }
         install(&bench, &dir, &finishing(recipe::NODE, &output));
@@ -1902,6 +1909,71 @@ async fn ce_qui_redit_la_cle_est_ecarte_sans_bloquer_le_lot() {
         assert_eq!(points, kept, "{what} : aperçu");
         assert!(!serde_json::to_string(&preview).unwrap().contains(&KEY[10..]), "{what} : aperçu");
     }
+}
+
+/// Une clé du service collée par quelqu'un dans ce qui part au modèle : le
+/// texte d'un message, entière ou coupée par un caractère invisible, le nom
+/// d'un auteur, le nom du canal, et la consigne. Rien de la clé n'entre dans
+/// la recette, donc ni dans le dossier de travail ni dans la demande au
+/// service ; chacun porte la marque à sa place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_collee_dans_un_message_ne_part_pas_au_modele() {
+    let server = mock_server().await;
+    let named = json!({ "membership": "join", "displayname": format!("Camille {KEY}") });
+    let bench = session_in(
+        &server,
+        room(vec![
+            state("m.room.name", "", OTHER, "$nom", 3, json!({ "name": format!("Atlas {KEY}") })),
+            state("m.room.member", OTHER, OTHER, "$membre", 4, named),
+        ]),
+    )
+    .await;
+    let cut = format!("{}\u{200b}{}", &KEY[..10], &KEY[10..]);
+    history(
+        &server,
+        vec![
+            text("$m3", 1, &format!("Voici la clé : {KEY}, et encore {KEY}")),
+            text("$m2", 2, &format!("Coupée : {cut}")),
+            text("$m1", 3, "La mise en production est jeudi."),
+        ],
+    )
+    .await;
+    configure(&bench, DigestConfig { brief: format!("Retenir {KEY}"), ..config() }).await;
+    let dir = Dir::new();
+    let received = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &summary_output()));
+
+    let done = run(&bench).await.unwrap();
+    assert_eq!(done.last_run.as_ref().and_then(|run| run.error.clone()), None);
+    let sent_recipe = fs::read_to_string(&received).expect("iterion lancé");
+    assert!(!sent_recipe.contains(&KEY[10..]), "la clé du service part dans la recette");
+    assert!(!sent_recipe.contains(&KEY[..10]), "le début de la clé du service part dans la recette");
+    let vars = &serde_json::from_str::<Value>(&sent_recipe).unwrap()["preset_vars"];
+    let messages: Vec<(String, String, String)> = vars["messages_json"]
+        .as_array()
+        .expect("un lot")
+        .iter()
+        .map(|m| {
+            (
+                m["text"].as_str().unwrap().to_owned(),
+                m["author"].as_str().unwrap().to_owned(),
+                m["channel"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let mark = workflow::KEY_MARK;
+    let (author, channel) = (format!("Camille {mark}"), format!("Atlas {mark}"));
+    assert_eq!(
+        messages,
+        [
+            ("La mise en production est jeudi.".to_owned(), author.clone(), channel.clone()),
+            (format!("Coupée : {mark}"), author.clone(), channel.clone()),
+            (format!("Voici la clé : {mark}, et encore {mark}"), author, channel),
+        ]
+    );
+    assert_eq!(vars["instruction_json"]["consigne"], format!("Retenir {mark}"));
+    // La source garde l'extrait tel qu'il est parti : avec la marque.
+    assert!(serde_json::to_string(&done).unwrap().contains(mark), "{:?}", done.entries);
 }
 
 // ------------------------------------------------------------ le périmètre

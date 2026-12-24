@@ -45,6 +45,12 @@ const MODELS_BYTES: usize = 1 << 20;
 /// ([`Service::names_key`]).
 const KEY_CHARS: usize = 16;
 
+/// Ce qui remplace la clé du service dans ce qui part au modèle
+/// ([`Service::redacted`]). Plus courte que toute clé qui compte : un texte
+/// qui la reçoit ne s'allonge pas, et le lot reste dans ses plafonds.
+pub(crate) const KEY_MARK: &str = "[clé retirée]";
+const _: () = assert!(KEY_MARK.len() <= KEY_CHARS);
+
 /// Le refus d'un nom de modèle qui porte la clé du service.
 pub(crate) const MODEL_HOLDS_KEY: &str = "Modèle refusé\u{a0}: il contient la clé du service.";
 
@@ -92,6 +98,22 @@ impl Service {
     /// remplissage (« x ») que bien des noms contiennent sans rien en dire.
     pub(crate) fn names_key(&self, text: &str) -> bool {
         self.key.chars().count() >= KEY_CHARS && text.contains(&self.key)
+    }
+
+    /// `text` sans la clé du service, chaque occurrence remplacée par
+    /// [`KEY_MARK`] ; rien s'il ne la porte pas. La clé se cherche dans le
+    /// texte sans ses caractères qui ne s'affichent pas, hors blancs
+    /// (`texte::invisible`, `texte::is_format`) : coupée par l'un d'eux, un
+    /// modèle la lirait encore. Le texte rendu les a alors perdus. Une clé
+    /// de moins de `KEY_CHARS` caractères ne compte pas, comme pour
+    /// [`Self::names_key`].
+    pub(crate) fn redacted(&self, text: &str) -> Option<String> {
+        if self.key.chars().count() < KEY_CHARS {
+            return None;
+        }
+        let hidden = |c: char| !c.is_whitespace() && (crate::texte::invisible(c) || crate::texte::is_format(c));
+        let shown: String = text.chars().filter(|&c| !hidden(c)).collect();
+        shown.contains(&self.key).then(|| shown.replace(&self.key, KEY_MARK))
     }
 }
 

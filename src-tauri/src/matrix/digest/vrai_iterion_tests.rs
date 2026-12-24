@@ -508,3 +508,38 @@ async fn vrai_iterion_fait_corriger_un_champ_type_hors_schema_deux_fois_au_plus(
         assert_eq!(entries(&parent), Vec::<String>::new(), "rien ne reste du lancement");
     }
 }
+
+/// Une clé du service collée dans un message du lot : retirée par le moteur
+/// avant la recette (`without_key_in`), elle n'est ni dans le corps de la
+/// demande, ni dans un fichier du dossier de travail. Le témoin : sans ce
+/// retrait, le vrai iterion l'envoie et l'écrit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+async fn vrai_iterion_n_envoie_pas_une_cle_collee_dans_un_message() {
+    for redact in [false, true] {
+        let dir = Dir::new();
+        let server = serving(Answer::Digest(digest())).await;
+        let mut posted = batch(&format!("Voici la clé du service : {KEY}"));
+        let service = Service::local(server.uri(), KEY.to_owned());
+        if redact {
+            assert_eq!(super::run::without_key_in(&mut posted, &service), 1);
+        }
+        let asked = asking(&dir, &server, &posted, &recipe::nonce().unwrap()).await;
+        let kept = tokio::task::block_in_place(|| launch_keeping(&asked, &Handle::new(), LIMIT, |_| {}));
+        let on_disk = files_under(kept.dir.root()).iter().filter(|file| holds(&fs::read(file).unwrap(), KEY)).count();
+        let requests = server.received_requests().await.unwrap();
+        let in_body = requests.iter().any(|request| holds(&request.body, KEY));
+        assert!(matches!(kept.outcome, Outcome::Finished(_)), "issue inattendue : {:?}", kept.outcome);
+        kept.remove().unwrap();
+        if redact {
+            assert!(!in_body, "la clé collée dans un message part dans le corps de la demande");
+            assert_eq!(on_disk, 0, "la clé collée dans un message est dans un fichier du dossier de travail");
+            assert!(requests.iter().any(|request| holds(&request.body, "[clé retirée]")), "la marque n'est pas partie");
+        } else {
+            assert!(
+                in_body && on_disk > 0,
+                "le témoin : sans le retrait, iterion n'envoie ni n'écrit plus le message tel quel"
+            );
+        }
+    }
+}
