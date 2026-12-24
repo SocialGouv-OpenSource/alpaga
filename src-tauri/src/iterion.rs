@@ -13,9 +13,12 @@
 //!
 //! Alpaga ne passe à iterion qu'un environnement réduit à quelques variables
 //! du système (`PASSED`), et le lance dans un dossier où un `.env` vide
-//! l'empêche d'aller lire ceux du poste. Rien ne le confine pour autant : il
-//! tourne avec les droits de l'agent. Ce qui protège, c'est que seul le
-//! binaire épinglé tourne.
+//! l'empêche d'aller lire ceux du poste. Pour un workflow
+//! (`iterion/desktop/workflow.rs`), s'y ajoutent l'adresse du service de
+//! modèles et sa clé, qu'iterion ne reçoit que par cet environnement, et un
+//! dossier de travail où il écrit en clair ce qu'il lit, effacé après chaque
+//! lancement. Rien ne le confine pour autant : il tourne avec les droits de
+//! l'agent. Ce qui protège, c'est que seul le binaire épinglé tourne.
 //!
 //! Bureau seulement : ni iOS ni Android ne lancent un second programme.
 
@@ -26,6 +29,10 @@ mod pin;
 
 use serde::Serialize;
 use tauri::AppHandle;
+
+// Lancer un workflow (#1021) : ce que la synthèse des canaux appelle.
+#[cfg(desktop)]
+pub(crate) use desktop::workflow;
 
 /// Un binaire d'iterion : pour quel système, et ce qu'il doit être à l'octet près.
 struct Asset {
@@ -115,6 +122,9 @@ mod desktop {
         Asset, Engine, Progress,
         pin::{ASSETS, VERSION},
     };
+
+    /// Lancer un workflow dans un dossier de travail, et lire son issue (#1021).
+    pub(crate) mod workflow;
 
     /// Les versions publiées d'iterion.
     const RELEASES: &str = "https://github.com/iterion-cloud/iterion/releases/download";
@@ -598,7 +608,8 @@ mod desktop {
             "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7";
 
         /// Un binaire d'essai de trois octets, « abc ».
-        const ESSAI: Asset = Asset { os: "essai", arch: "essai", name: "iterion-essai", size: 3, sha384: ABC };
+        pub(super) const ESSAI: Asset =
+            Asset { os: "essai", arch: "essai", name: "iterion-essai", size: 3, sha384: ABC };
 
         /// Un dossier de l'essai, supprimé à sa fin.
         struct Dir(PathBuf);

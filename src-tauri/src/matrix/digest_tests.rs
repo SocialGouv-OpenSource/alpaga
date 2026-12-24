@@ -32,14 +32,15 @@ const SERVICE: &str = "https://ia.exemple.fr/v1";
 /// Un secret glissé dans une adresse : aucun refus ne le répète.
 const HIDDEN: &str = "secret-factice";
 /// Les valeurs de la base, sous les noms que les autres modules de la synthèse lisent.
-const STORED: [&[u8]; 7] = [
+const STORED: [&[u8]; 8] = [
     b"alpaga.digest.config",
     b"alpaga.digest.key",
     b"alpaga.digest.pending",
     b"alpaga.digest.entries",
     b"alpaga.digest.seen",
     b"alpaga.digest.last_run",
-    b"alpaga.digest.cursor",
+    b"alpaga.digest.recent_since",
+    b"alpaga.digest.since",
 ];
 
 /// Des réglages que tout accepte, sur le salon du banc.
@@ -200,7 +201,7 @@ async fn raw(bench: &Bench, key: &[u8]) -> Option<Vec<u8>> {
 
 /// La clé rangée et l'adresse confirmée qu'elle sert.
 async fn stored_key(bench: &Bench) -> Option<(String, String)> {
-    stored_at(bench, b"alpaga.digest.key").await
+    secret::stored(&bench.service.saved_store().await.unwrap()).await
 }
 
 /// L'adresse qui attend la fenêtre, telle que la base la garde.
@@ -208,12 +209,6 @@ async fn pending_url(bench: &Bench) -> Option<String> {
     let store = bench.service.saved_store().await.unwrap();
     let pending: Option<Pending> = store.read_value(b"alpaga.digest.pending").await.unwrap();
     pending.map(|pending| pending.base_url)
-}
-
-async fn stored_at(bench: &Bench, key: &[u8]) -> Option<(String, String)> {
-    let store = bench.service.saved_store().await.unwrap();
-    let stored: Option<StoredKey> = store.read_value(key).await.unwrap();
-    stored.map(|stored| (stored.key, stored.base_url))
 }
 
 /// Le refus de ces réglages, avec toutes ses causes, comme la page le reçoit ;
@@ -367,7 +362,7 @@ async fn la_cle_ne_suit_pas_une_autre_adresse() {
 async fn la_page_ne_voit_une_cle_que_si_elle_sert_l_adresse_rangee() {
     let server = mock_server().await;
     let bench = digest_bench(&server).await;
-    let elsewhere = StoredKey { base_url: "https://collecte.exemple.net/v1".to_owned(), key: KEY.to_owned() };
+    let elsewhere = json!({ "baseUrl": "https://collecte.exemple.net/v1", "key": KEY });
 
     // Des réglages, sans clé.
     put(&bench, b"alpaga.digest.config", &config()).await;
@@ -491,7 +486,7 @@ async fn la_cle_n_est_ecrite_dans_aucun_journal() {
         assert_eq!(service.clone().digest_seen(5).await.unwrap().seen, 5);
         service.clone().digest_disable().await.unwrap();
     }
-    .with_subscriber(tracing::Dispatch::new(subscriber))
+    .with_subscriber(crate::journal_tests::scoped(subscriber))
     .await;
     let text = String::from_utf8_lossy(&journal.0.lock().unwrap()).into_owned();
     assert!(text.contains("temoin-du-journal"), "le journal ne capte rien : {text}");
@@ -845,12 +840,11 @@ async fn desactiver_efface_tout() {
     let bench = digest_bench(&server).await;
     let service = &bench.service;
     activate(&bench, config(), KEY).await;
-    // Une autre adresse en attente de confirmation.
+    // Une autre adresse en attente de confirmation : l'instant de ce changement se range.
     configure(&bench, config_at("https://collecte.exemple.net/v1")).await.unwrap();
-    // Ce que les exécutions écrivent : synthèses, dernière exécution, curseur.
+    // Ce que les exécutions écrivent : synthèses, dernière exécution.
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
     put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true }).await;
-    put(&bench, b"alpaga.digest.cursor", &json!({ ROOM: "$dernier-lu" })).await;
     service.clone().digest_seen(1_800_000_000_000).await.unwrap();
     for key in STORED {
         assert!(raw(&bench, key).await.is_some(), "{} absent avant l'effacement", String::from_utf8_lossy(key));
@@ -1403,6 +1397,19 @@ fn hors_bureau_la_synthese_ne_s_active_pas() {
     assert_eq!(checked(true, config()).unwrap(), config());
     let refused = checked(false, config()).unwrap_err().to_string();
     assert!(refused.contains("app de bureau"), "{refused}");
+}
+
+/// Hors bureau, une exécution, un aperçu et la liste des modèles répondent
+/// par ce même refus : leurs commandes le prennent là où les réglages le
+/// prennent.
+#[test]
+fn hors_bureau_les_autres_commandes_disent_le_refus_des_reglages() {
+    let refused = off_desktop().to_string();
+    assert_eq!(
+        refused,
+        "La synthèse n'existe que dans l'app de bureau\u{a0}: elle ne peut pas être activée sur cet appareil."
+    );
+    assert_eq!(checked(false, config()).unwrap_err().to_string(), refused);
 }
 
 /// L'adresse rangée : normalisée, sans barre finale, et stable quand on la

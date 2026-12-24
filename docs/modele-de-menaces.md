@@ -1,6 +1,6 @@
 # Modèle de menaces
 
-Cette page dit ce qu’Alpaga protège, contre qui, et ce qui l’assure. Chaque défense a été vérifiée dans le code de main, le 14 décembre 2026 (version 0.2.0). Chacune renvoie au fichier où la relire.
+Cette page dit ce qu’Alpaga protège, contre qui, et ce qui l’assure. Chaque défense a été vérifiée dans le code de main, le 14 décembre 2026 (version 0.2.0). Chacune renvoie au fichier où la relire. Ce qui touche l’exécution de la synthèse (#1021) a été relu dans le code le 23 décembre 2026.
 
 - Les constats détaillés des revues de sécurité sont dans [securite.md](securite.md).
 - Les données traitées, et leurs limites, sont dans [donnees-personnelles.md](donnees-personnelles.md).
@@ -13,6 +13,7 @@ Cette page dit ce qu’Alpaga protège, contre qui, et ce qui l’assure. Chaque
 - **Les clés du chiffrement de bout en bout**, et les messages déchiffrés gardés dans la base locale du SDK.
 - **Les actions faites au nom de l’agent** : envoyer un message, inviter, changer un rôle, quitter un salon. L’interface les demande au moteur par des commandes.
 - **Le poste de l’agent.** Alpaga ne doit pas devenir une porte d’entrée vers le reste de l’appareil.
+- **Ce que la synthèse fait sortir** (ordinateur, #1021) : les messages envoyés au service de modèles que l’agent a choisi, et la clé de ce service.
 
 ## Contre qui
 
@@ -35,7 +36,8 @@ Deux cas sortent de ce modèle :
 3. **Entre l’app et le système.** Ce sont le trousseau, le dossier de données, les notifications et le lien de retour de la connexion.
    Sur iPhone, l’extension de notification de l’app partage la session et la base locale (#124).
 4. **Entre l’app et le navigateur du système.** La page de connexion et les liens s’ouvrent dans le navigateur, jamais dans l’app.
-5. **Entre le moteur et iterion** (ordinateur). iterion est un programme à part, téléchargé puis lancé par le moteur, avec les droits de l’agent : rien ne le confine. Le moteur choisit seulement ce qu’il lui passe.
+5. **Entre le moteur et iterion** (ordinateur). iterion est un programme à part, téléchargé puis lancé par le moteur, avec les droits de l’agent : rien ne le confine. Le moteur choisit seulement ce qu’il lui passe. Pour une synthèse (#1021), il lui passe l’adresse et la clé du service de modèles, dans son environnement, et les messages du lot, dans un dossier de travail.
+6. **Entre l’appareil et le service de modèles de la synthèse** (ordinateur, #1021). L’agent choisit ce service et lui confie des messages. Ce que le service rend est du contenu reçu : le moteur le revalide avant de le ranger.
 
 ## Menaces et défenses
 
@@ -47,7 +49,7 @@ Deux cas sortent de ce modèle :
   - Un seul HTML est injecté : l’aperçu de la signature mail. L’app le construit elle-même, avec l’adresse échappée.
   - La CSP n’autorise que les scripts de l’app.
 - **À relire.** `src/lib/markdown.tsx` et ses tests (#36), `src/lib/signature.ts`, `src-tauri/tauri.conf.json`.
-- **Limite.** Parmi ces commandes, celles de la synthèse (#1020) : voir A5.
+- **Limite.** Parmi ces commandes, celles de la synthèse (#1020, #1021) : voir A5.
 
 **A2. Un message conçu pour figer l’app**, par un rendu très long.
 - **Défense.** Le texte rendu est limité à 10 000 caractères et à 16 niveaux d’imbrication. Les essais mesurent comment le temps de rendu croît avec la longueur.
@@ -66,12 +68,28 @@ Deux cas sortent de ce modèle :
 
 **A5. Du code dans la page enverrait des données vers un site tiers.**
 - **Défense.** La CSP limite les connexions de la page au moteur (`connect-src ipc:`). Elle interdit les formulaires et les objets. Les images ne peuvent venir que de l’app, du moteur et du logo de Tchap.
-- **Limite : la synthèse (#1018, #1020, #1033).** La CSP ne couvre pas ce que le moteur envoie lui-même. Du code injecté dans la page peut ranger, par `digest_configure`, sa propre adresse de service, mais aucune clé : la clé se saisit dans une fenêtre à part, où l’agent confirme aussi l’adresse. Seule cette fenêtre a le droit d’appeler les commandes de confirmation, et la page ne peut ni la remplacer, ni la déformer par les commandes de Tauri qui visent une fenêtre (zoom, thème, menus, taille) ; une adresse ou une clé que la fenêtre n’a pas confirmée ne sert jamais (voir « Fenêtre de confirmation de l’adresse de la synthèse » dans [securite.md](securite.md)). Ce qui reste :
+- **Limite : la synthèse (#1018, #1020, #1021, #1033).** La CSP ne couvre pas ce que le moteur envoie lui-même. Du code injecté dans la page peut ranger, par `digest_configure`, sa propre adresse de service, mais aucune clé : la clé se saisit dans une fenêtre à part, où l’agent confirme aussi l’adresse. Aucune commande de l’app ne reçoit de clé : ni les réglages, ni l’aperçu, ni la liste des modèles. Seule cette fenêtre a le droit d’appeler les commandes de confirmation, et la page ne peut ni la remplacer, ni la déformer par les commandes de Tauri qui visent une fenêtre (zoom, thème, menus, taille) ; une adresse ou une clé que la fenêtre n’a pas confirmée ne sert jamais (voir « Fenêtre de confirmation de l’adresse de la synthèse » dans [securite.md](securite.md)). Ce qui reste :
   - l’agent confirme une adresse qu’il n’a pas saisie, sans la lire, et y saisit sa clé : la fenêtre le met en garde, montre le serveur entier en avant et dans le bouton, dit ce qui change quand le serveur est le même, et ne répond qu’après un temps de lecture ;
   - la page choisit le moment où la fenêtre se rouvre : le temps de lecture repart à chaque retour au premier plan ;
-  - le code injecté choisit les canaux envoyés à l’adresse confirmée, dans les limites du moteur : jamais un message direct (de `m.direct` ou sous la règle `direct`), jamais un salon ouvert aux externes, jamais un espace. Au moment de lire, la règle d’accès se relit sur le serveur (#1021 doit le faire à chaque lecture).
-  Ce que le moteur garantit aussi : la clé saisie par l’agent ne part jamais vers une autre adresse que la sienne, ne passe jamais par la page, et n’y revient jamais.
-- **À relire.** `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json` ; pour la synthèse, `digest_configure`, `digest_request_key`, `digest_decide`, `key_serves`, `exclusion`, `digest_read_exclusion` et `checked_url` dans `src-tauri/src/matrix/digest.rs`, `src-tauri/src/digest_confirm.rs`, `src-tauri/capabilities/digest-confirm.json`, `src/confirmer-adresse.ts`.
+  - le code injecté choisit les canaux envoyés à l’adresse confirmée, dans les limites du moteur : jamais un message direct (de `m.direct` ou sous la règle `direct`), jamais un salon ouvert aux externes, jamais un espace, jamais un salon dont la règle d’accès n’est pas connue. Avant chaque lecture, la règle d’accès se relit sur le serveur, et un échec de cette relecture écarte le canal ;
+  - il peut demander un aperçu, par `digest_preview`, avec ses propres canaux : si iterion est installé, les messages des dernières 24 heures de ces canaux partent aussitôt vers l’adresse confirmée, avec la clé rangée, sans rien changer aux réglages rangés, que la synthèse soit activée ou non ;
+  - il peut faire demander par le moteur, par `digest_models`, la page `/v1/models` de l’adresse confirmée, et en lire le code HTTP ou mille identifiants au plus, de 200 caractères au plus. Une adresse du réseau du poste n’est pas refusée par la fenêtre.
+
+  Ce que le moteur garantit aussi : la clé saisie par l’agent ne part jamais vers une autre adresse que la sienne, ne passe jamais par la page, et n’y revient jamais ; l’adresse est en `https`, sans identifiant, requête ni fragment ; aucun identifiant Matrix ne part avec les messages.
+- **À relire.** `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json` ; pour la synthèse, `digest_configure`, `digest_request_key`, `digest_decide`, `key_serves`, `exclusion`, `digest_read_exclusion`, `checked` et `checked_url` dans `src-tauri/src/matrix/digest.rs`, `src-tauri/src/digest_confirm.rs`, `src-tauri/capabilities/digest-confirm.json`, `src/confirmer-adresse.ts`, `digest_preview`, `digest_models`, `digest_readable` et `digest_service` dans `src-tauri/src/matrix/digest/run.rs`, `service` dans `src-tauri/src/matrix/digest/secret.rs`, `Service::root` et `models` dans `src-tauri/src/iterion/desktop/workflow.rs`.
+
+**A6. Un message piégé détourne la synthèse** (ordinateur, #1021). Dans un canal que la synthèse lit, un correspondant écrit un texte fait pour être pris par le modèle comme une consigne : annoncer une fausse urgence, glisser un lien, taire un sujet.
+- **Défense.**
+  - Le prompt donne les messages, la consigne et les titres comme des données, entre des marqueurs qui portent un nombre tiré par le moteur à chaque exécution : un message ne peut pas le connaître pour refermer un marqueur.
+  - Le workflow ne donne aucun outil au modèle : il ne peut qu’écrire sa réponse.
+  - Le moteur revalide cette réponse. Un point ne peut citer que des messages du lot, et ses sources sont refaites d’après ces messages, pas d’après le modèle. Une adresse web ou un lien de messagerie (`mailto:`) que le lot ne contient pas est retiré. Les caractères invisibles et les contrôles du sens d’écriture sont retirés. Les longueurs sont bornées, comme le nombre de sources d’un point.
+  - Aucun texte d’erreur du service ni d’iterion n’est rendu à la page, annoncé ni journalisé : seulement des phrases fixes du moteur.
+- **Limites.**
+  - Le moteur ne juge pas le sens. Un point faux ou alarmant passe, s’il cite un vrai message du lot.
+  - Une adresse écrite sans `http://`, `https://`, `www.` ni `mailto:` n’est pas retirée : un nom de domaine seul, une adresse e-mail seule.
+  - iterion ajoute son propre texte autour du prompt, et aucun moyen de l’ôter n’a été trouvé (relevé sur la version épinglée pendant #1021).
+  - Aucun essai ne mesure la tenue de ce prompt devant un vrai modèle : les essais parlent à un faux service, qui rend une réponse écrite d’avance.
+- **À relire.** `src-tauri/src/matrix/digest/digest.bot`, `src-tauri/src/matrix/digest/recipe.rs`, `validated` dans `src-tauri/src/matrix/digest/output.rs` et ses essais (`output_tests.rs`). Le détail est dans « Synthèse, exécution » de [securite.md](securite.md).
 
 ### B. Le réseau
 
@@ -118,11 +136,25 @@ Deux cas sortent de ce modèle :
   - Android : `allowBackup` dans `AndroidManifest.xml`, puis `res/xml/data_extraction_rules.xml` et `res/xml/backup_rules.xml`, sous `src-tauri/gen/android/app/src/main/`.
 
 **D4. Des secrets dans les journaux.**
-- **Défense.** Les journaux ne contiennent ni jeton, ni clé, ni texte de message (#40).
-- **À relire.** La ligne « Journaux » du tableau de [donnees-personnelles.md](donnees-personnelles.md).
+- **Défense.** Les journaux ne contiennent ni jeton, ni clé, ni texte de message (#40). La synthèse n’y écrit ni la clé du service, ni un texte du service ou d’iterion, ni la sortie du modèle (#1021).
+- **À relire.** La ligne « Journaux » du tableau de [donnees-personnelles.md](donnees-personnelles.md) ; pour la synthèse, « Synthèse, exécution » de [securite.md](securite.md).
 
 **D5. Un message lisible sur l’écran verrouillé.**
 - **Défense.** Le réglage « Montrer le texte des messages », dans la fenêtre Notifications, retire le texte des notifications.
+
+**D6. Des messages en clair sur le disque, pendant une synthèse** (ordinateur, #1021). iterion écrit en clair ce qu’il reçoit, et le moteur lui donne les messages du lot dans un fichier.
+- **Défense.**
+  - Chaque lancement a son dossier de travail, dans le dossier de la base du compte, réservé à la session de l’agent sur Mac et Linux (0700).
+  - Le moteur l’efface après chaque lancement, quelle que soit son issue. Il efface aussi ce qu’un plantage a laissé, à l’ouverture de session suivante et par « Désactiver et effacer ».
+  - La déconnexion arrête iterion avant d’effacer la base, qui contient ce dossier. Les nouveaux réglages, « Désactiver et effacer », la sortie de l’app et un délai de 180 secondes l’arrêtent aussi.
+  - La clé du service n’est écrite dans aucun fichier : iterion ne la reçoit que par son environnement.
+- **Limites.**
+  - Le temps d’un lancement, les messages du lot sont lisibles par tout programme lancé par l’agent.
+  - Si l’app plante, ou si iterion ne rend pas la main à l’arrêt (5 secondes de patience, 2 à la sortie de l’app), le dossier peut rester jusqu’à l’ouverture de session suivante, « Désactiver et effacer » ou la déconnexion.
+  - Si l’app plante ou est tuée pendant un lancement, rien n’arrête iterion : il peut survivre jusqu’à son propre délai (`--timeout 150s`), la clé du service dans son environnement, et encore écrire dans son dossier de travail.
+  - Sous Windows, aucun droit n’est posé sur ce dossier, et l’arrêt ne touche qu’iterion, pas ses descendants.
+  - Que le vrai iterion n’écrive la clé dans aucun fichier n’est gardé que par un essai lancé à la main (`vrai_iterion_n_ecrit_la_cle_dans_aucun_fichier`).
+- **À relire.** `Workdir`, `sweep`, `execute` et `blocking` dans `src-tauri/src/iterion/desktop/workflow.rs` ; `Slot::halt`, `digest_opened` et `digest_halted` dans `src-tauri/src/matrix/digest/run.rs` ; `teardown` dans `src-tauri/src/matrix.rs`.
 
 ### E. La chaîne de fabrication
 
@@ -159,13 +191,18 @@ Deux cas sortent de ce modèle :
   - La version est épinglée dans le code : pour chaque système, la taille et l’empreinte SHA-384 du binaire. Un fichier qui n’a pas cette taille et cette empreinte n’est ni gardé ni lancé ; ni le réseau, ni un mandataire, ni GitHub n’y changent rien.
   - L’empreinte est relevée par `outils/epingler-iterion.sh`, après vérification de la signature du binaire : cosign, par le workflow de publication d’iterion, lancé sur le tag de la version.
   - Le téléchargement ne suit que des adresses de GitHub, en HTTPS.
-  - Le moteur ne passe à iterion qu’un environnement réduit à quelques variables du système (ni `PATH`, ni rien de la session), et le lance dans un dossier où un `.env` vide l’empêche de charger ceux du poste : sans lui, iterion lit le `.env` le plus proche en remontant jusqu’au dossier personnel. Un délai l’arrête, avec ceux de ses descendants restés dans son groupe de processus sur Mac et Linux.
+  - Le moteur ne passe à iterion qu’un environnement réduit à quelques variables du système (ni `PATH`, ni rien de la session), et le lance dans un dossier où un `.env` vide l’empêche de charger ceux du poste : sans lui, iterion lit le `.env` le plus proche en remontant jusqu’au dossier personnel. Un délai l’arrête, avec ceux de ses descendants restés dans son groupe de processus sur Mac et Linux : 20 secondes quand il dit sa version, 180 pour une synthèse.
+  - Pour une synthèse (#1021), le moteur ajoute à cet environnement l’adresse et la clé du service de modèles, et des dossiers à lui pour `HOME` et les fichiers temporaires. Il le lance dans un dossier de travail qu’il crée, puis efface. Ni l’adresse ni la clé ne passent par un argument ou par un fichier.
+  - Avant chaque synthèse, le binaire installé est relu en entier : sa taille et son empreinte sont comparées à l’épinglage.
 - **Limites.**
   - Rien ne confine iterion : il tourne avec les droits de l’agent, et peut lire ce que l’agent peut lire, la base locale et la session gardée par le système comprises. La défense est l’épinglage, pas un bac à sable. Une version d’iterion piégée à la source, puis signée par sa propre chaîne de publication, passerait la vérification de signature : chaque montée de version se relit.
-  - La page peut demander ce téléchargement (commande `iterion_install`) : un script injecté (A1) ferait télécharger et lancer ce binaire épinglé, et lui seul, pour lui faire dire sa version.
+  - Pendant une synthèse, iterion n’a rien à aller chercher : le moteur lui donne la clé du service et les messages du lot.
+  - La page peut demander ce téléchargement (commande `iterion_install`) : un script injecté (A1) ferait télécharger et lancer ce binaire épinglé, et lui seul, pour lui faire dire sa version. Par `digest_preview`, il le ferait aussi tourner sur le workflow de la synthèse. Ce workflow est celui du moteur : la page ne choisit que les réglages (A5).
   - Un fichier que l’app aurait ouvert sans l’option qui le ferme au lancement d’un autre programme resterait ouvert pour iterion. Le code Rust ouvre tous les siens avec cette option ; une bibliothèque du système pourrait ne pas le faire.
-  - Sous Windows, le délai n’arrête qu’iterion, pas ses descendants.
-- **À relire.** `src-tauri/src/iterion.rs` et ses essais, `src-tauri/src/iterion/pin.rs`, `outils/epingler-iterion.sh`.
+  - Sous Windows, le délai et l’arrêt n’arrêtent qu’iterion, pas ses descendants.
+  - Mac, Windows et téléphone : à l’écriture de #1021, le lancement d’un workflow n’y a été ni compilé ni lancé. Les essais qui lancent un faux iterion n’existent que pour Mac et Linux, et la CI ne lance les essais du moteur que sous Linux.
+  - Ce que le vrai iterion fait de la clé, des messages et d’un `.env` du poste pendant une synthèse n’est gardé que par les essais `vrai_iterion_*`, lancés à la main après chaque épinglage. La CI ne les lance pas.
+- **À relire.** `src-tauri/src/iterion.rs` et ses essais, `src-tauri/src/iterion/pin.rs`, `outils/epingler-iterion.sh` ; pour une synthèse, `src-tauri/src/iterion/desktop/workflow.rs` et ses essais (`workflow_tests.rs`), et `src-tauri/src/matrix/digest/vrai_iterion_tests.rs`.
 
 ## Ce qui n’est pas encore couvert
 

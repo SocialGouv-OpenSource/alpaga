@@ -21,6 +21,8 @@ mod essai_demarrage;
 mod icons;
 mod identite;
 mod iterion;
+#[cfg(test)]
+mod journal_tests;
 mod launches;
 #[cfg(desktop)]
 mod logs;
@@ -1212,6 +1214,9 @@ pub fn run() {
             matrix::digest::digest_request_key,
             matrix::digest::digest_disable,
             matrix::digest::digest_seen,
+            matrix::digest::digest_run_now,
+            matrix::digest::digest_preview,
+            matrix::digest::digest_models,
             matrix::digest::digest_room_include,
             matrix::digest::digest_room_dismiss,
             matrix::edits::message_edit,
@@ -1243,6 +1248,10 @@ pub fn run() {
                 coque::on_exit(_app);
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
+                    // Bureau : iterion, s'il écrit une synthèse, est arrêté d'abord
+                    // (#1021). Il tient la clé du service dans son environnement.
+                    #[cfg(desktop)]
+                    service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
                 });
             }

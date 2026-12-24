@@ -2,12 +2,11 @@
 //! choisi et sa clé, les canaux à lire, la consigne, le rythme, puis les
 //! synthèses écrites, le repère « vu jusqu'à » et la dernière exécution.
 //!
-//! Tout reste sur l'appareil, chiffré comme les détails des messages
+//! Tout cela reste sur l'appareil, chiffré comme les détails des messages
 //! enregistrés (`saved.rs`), et disparaît avec la base à la déconnexion, ou
-//! par « Désactiver et effacer ». La clé du service ne quitte jamais le
-//! moteur : la page sait seulement s'il y en a une (`hasKey`). Elle est
-//! rangée avec l'adresse pour laquelle elle a été saisie, et ne vaut que
-//! pour elle.
+//! par « Désactiver et effacer ». La clé du service ne va jamais vers la
+//! page, qui sait seulement s'il y en a une (`hasKey`). Elle est rangée avec
+//! l'adresse pour laquelle elle a été saisie, et ne part que vers elle.
 //!
 //! La page principale ne voit ni ne transmet jamais la clé (#1033). Une
 //! adresse jamais confirmée, ou une nouvelle clé, attend une fenêtre à part
@@ -22,6 +21,10 @@
 //! choix ; un canal rejoint ensuite reste à confirmer (`pendingRooms`), et un
 //! canal quitté sort des réglages. Au moment de lire, la règle se relit sur le
 //! serveur ([`MatrixService::digest_read_exclusion`]).
+//!
+//! Sur le bureau, une exécution (#1021, `digest/run.rs`) lit les messages
+//! récents des canaux des réglages, les envoie au service par iterion, et
+//! range la synthèse revalidée : à la demande, en aperçu, ou selon le rythme.
 
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
@@ -37,24 +40,56 @@ use super::{
 };
 use crate::texte;
 
+/// Les messages récents des canaux choisis, lus sur le serveur.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod collect;
+/// Ce que les modules de la synthèse se passent : lot, repères, synthèse validée.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod model;
+/// La sortie du modèle, revalidée par le moteur.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod output;
+/// Le workflow et la recette donnés à iterion.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod recipe;
+/// Une exécution, de la collecte au rangement, et ce que la session en garde.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod run;
+/// Le rythme : quand une exécution est due.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod schedule;
+/// La clé du service : rangée avec son adresse, rendue à elle seule.
+mod secret;
+/// Sur le vrai binaire d'iterion, à la main, sur Mac ou Linux.
+#[cfg(all(test, unix, desktop, not(sans_tauri)))]
+mod vrai_iterion_tests;
+
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) use run::{HALT_PATIENCE, Slot};
+
 /// Les réglages, chiffrés dans la base du compte.
 const CONFIG_KEY: &[u8] = b"alpaga.digest.config";
-/// La clé du service, avec l'adresse confirmée qu'elle sert.
-const SECRET_KEY: &[u8] = b"alpaga.digest.key";
-/// Ce qui attend la fenêtre de confirmation : une adresse, sans clé.
+/// Ce qui attend la fenêtre de confirmation : une adresse, sans clé. La clé
+/// elle-même se range et se lit dans `digest/secret.rs`.
 const PENDING_KEY: &[u8] = b"alpaga.digest.pending";
 /// Les synthèses écrites.
 const ENTRIES_KEY: &[u8] = b"alpaga.digest.entries";
 /// Le repère « vu jusqu'à » (ms).
 const SEEN_KEY: &[u8] = b"alpaga.digest.seen";
-/// La dernière exécution.
+/// La dernière exécution, et jusqu'où chaque canal a été lu.
 const LAST_RUN_KEY: &[u8] = b"alpaga.digest.last_run";
-/// Jusqu'où chaque canal a été lu.
-const CURSOR_KEY: &[u8] = b"alpaga.digest.cursor";
+/// L'instant (ms) du dernier changement de service ou de canaux : le titre
+/// d'une synthèse écrite avant lui n'est plus redonné au modèle.
+const RECENT_SINCE_KEY: &[u8] = b"alpaga.digest.recent_since";
+/// L'instant (ms) des derniers réglages rangés : l'échéance du rythme compte
+/// depuis lui tant qu'aucune exécution ne l'a suivi.
+const SINCE_KEY: &[u8] = b"alpaga.digest.since";
 /// Événement de l'interface : l'état de la synthèse a changé.
 const DIGEST_CHANGED: &str = "digest";
 /// La synthèse lance un programme à part, qui n'existe que sur le bureau.
 const AVAILABLE: bool = cfg!(desktop);
+/// Le refus de la fenêtre de confirmation qui confirme sans clé.
+const NO_KEY: &str = "Saisissez la clé du service.";
 
 /// Assez pour l'adresse d'un service compatible OpenAI, passerelle et
 /// locataire compris ; assez court pour que la fenêtre de confirmation la
@@ -328,6 +363,58 @@ pub async fn digest_seen(service: tauri::State<'_, Arc<MatrixService>>, ts: u64)
     service.inner().clone().digest_seen(ts).await.map_err(crate::fail)
 }
 
+/// Écrit une synthèse maintenant, et rend l'état une fois l'exécution finie.
+/// Un échec de l'exécution n'est pas une erreur : il est dans `lastRun`.
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_run_now(service: tauri::State<'_, Arc<MatrixService>>) -> Result<DigestState, String> {
+    #[cfg(desktop)]
+    let done = service.inner().clone().digest_run_now().await;
+    #[cfg(mobile)]
+    let done: Result<DigestState> = {
+        let _ = &service;
+        Err(off_desktop())
+    };
+    done.map_err(crate::fail)
+}
+
+/// Un aperçu de la synthèse que ces réglages donnent sur les dernières
+/// 24 heures, sans rien ranger. La page ne donne aucune clé : la clé rangée
+/// sert, si elle a été confirmée pour cette adresse. Rien : rien à signaler.
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_preview(
+    service: tauri::State<'_, Arc<MatrixService>>,
+    config: DigestConfig,
+) -> Result<Option<DigestEntry>, String> {
+    #[cfg(desktop)]
+    let done = service.inner().clone().digest_preview(config).await;
+    #[cfg(mobile)]
+    let done: Result<Option<DigestEntry>> = {
+        let _ = (&service, config);
+        Err(off_desktop())
+    };
+    done.map_err(crate::fail)
+}
+
+/// Les modèles que le service de `base_url` annonce. La page ne donne aucune
+/// clé : la clé rangée sert, si elle a été confirmée pour cette adresse.
+#[cfg(not(sans_tauri))]
+#[tauri::command]
+pub async fn digest_models(
+    service: tauri::State<'_, Arc<MatrixService>>,
+    base_url: String,
+) -> Result<Vec<String>, String> {
+    #[cfg(desktop)]
+    let done = service.inner().clone().digest_models(base_url).await;
+    #[cfg(mobile)]
+    let done: Result<Vec<String>> = {
+        let _ = (&service, base_url);
+        Err(off_desktop())
+    };
+    done.map_err(crate::fail)
+}
+
 #[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn digest_room_include(
@@ -356,7 +443,9 @@ impl MatrixService {
     /// Range les réglages : la synthèse est activée. La clé ne passe jamais
     /// par ici. Une adresse autre que l'adresse confirmée attend la fenêtre de
     /// confirmation, qui s'ouvre, et ne sert à rien d'ici là ; de retour à
-    /// l'adresse confirmée, sa clé sert de nouveau.
+    /// l'adresse confirmée, sa clé sert de nouveau. Sur le bureau, une
+    /// exécution en cours est arrêtée, et le rythme repart des nouveaux
+    /// réglages.
     pub async fn digest_configure(self: Arc<Self>, config: DigestConfig) -> Result<DigestState> {
         let client = self.client().await?;
         let mut config = checked(AVAILABLE, config)?;
@@ -367,10 +456,14 @@ impl MatrixService {
         // Lu avant toute écriture : une valeur illisible arrête la commande sans rien changer.
         let kept = kept(&store).await?;
         if let DigestScope::All { rooms, dismissed } = config.scope {
-            config.scope = self.all_scope(&client, rooms, dismissed, kept.config.map(|kept| kept.scope)).await?;
+            let old = kept.config.as_ref().map(|kept| kept.scope.clone());
+            config.scope = self.all_scope(&client, rooms, dismissed, old).await?;
         }
+        // Le nom du modèle va à la page, et en argument à iterion : il ne porte pas la clé.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        secret::check_model_name(&store, &config.service).await?;
         let url = &config.service.base_url;
-        let confirmed = kept.key.as_ref().is_some_and(|stored| &stored.base_url == url);
+        let confirmed = kept.key_for.as_ref().is_some_and(|base_url| base_url == url);
         let pending = match kept.pending {
             // Déjà en attente : l'enregistrement montré reste valable.
             Some(pending) if &pending.base_url == url => Some(pending),
@@ -386,8 +479,25 @@ impl MatrixService {
                 Some(pending)
             }
         };
-        // L'interface reçoit l'état réel même si cette écriture échoue : l'attente a pu changer.
-        let written = store.write_value(CONFIG_KEY, &config).await;
+        // Un autre service, ou d'autres canaux : les titres déjà écrits ne repartent pas.
+        let moved = kept
+            .config
+            .as_ref()
+            .is_some_and(|old| old.service.base_url != config.service.base_url || old.scope != config.scope);
+        // L'interface reçoit l'état réel même si une écriture échoue : l'attente a pu changer.
+        let written = async {
+            let now = super::reminders::now_ms();
+            if moved {
+                store.write_value(RECENT_SINCE_KEY, &now).await?;
+            }
+            store.write_value(SINCE_KEY, &now).await?;
+            store.write_value(CONFIG_KEY, &config).await
+        }
+        .await;
+        #[cfg(all(desktop, not(sans_tauri)))]
+        if written.is_ok() {
+            self.digest_rescheduled().await;
+        }
         let state = self.changed(&client, &store).await?;
         written?;
         if pending.is_some() {
@@ -417,14 +527,24 @@ impl MatrixService {
     }
 
     /// « Désactiver et effacer » : les valeurs de la synthèse sont retirées de
-    /// la base, sans être relues ; une valeur illisible s'efface aussi.
+    /// la base, sans être relues ; une valeur illisible s'efface aussi. Sur
+    /// le bureau, l'exécution en cours et le rythme s'arrêtent d'abord, et ce
+    /// qu'un lancement a laissé sur le disque est effacé.
     pub async fn digest_disable(self: Arc<Self>) -> Result<DigestState> {
         let client = self.client().await?;
         let store = self.saved_store().await?;
-        for key in [CONFIG_KEY, SECRET_KEY, PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, CURSOR_KEY] {
+        #[cfg(all(desktop, not(sans_tauri)))]
+        let swept = self.digest_halted().await;
+        store.remove_value(CONFIG_KEY).await?;
+        secret::forget(&store).await?;
+        for key in [PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {
             store.remove_value(key).await?;
         }
-        self.changed(&client, &store).await
+        let state = self.changed(&client, &store).await?;
+        // L'interface a reçu l'état réel : les valeurs sont effacées même si un reste ne l'est pas.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        swept?;
+        Ok(state)
     }
 
     /// Avance le repère « vu jusqu'à », au plus jusqu'à la synthèse rangée la
@@ -484,7 +604,7 @@ impl MatrixService {
     /// Change les canaux du mode « Tous » ; `change` rend faux s'il n'y a rien
     /// à changer : rien n'est écrit, rien n'est annoncé. Un refus non plus.
     async fn change_all_scope(
-        &self,
+        self: &Arc<Self>,
         client: &Client,
         room_id: &str,
         change: impl FnOnce(&mut Vec<String>, &mut Vec<String>) -> Result<bool>,
@@ -503,6 +623,11 @@ impl MatrixService {
             return Ok(self.state_of(client, kept).await);
         }
         store.write_value(CONFIG_KEY, config).await?;
+        // D'autres canaux : les titres déjà écrits ne repartent pas.
+        store.write_value(RECENT_SINCE_KEY, &super::reminders::now_ms()).await?;
+        // Une exécution en cours lit encore les anciens canaux : elle s'arrête.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        self.digest_rescheduled().await;
         self.changed(client, &store).await
     }
 
@@ -563,7 +688,7 @@ impl MatrixService {
         let kept = kept(&self.saved_store().await?).await?;
         Ok(kept.pending.map(|pending| PendingAddress {
             base_url: pending.base_url,
-            confirmed: kept.key.map(|key| key.base_url),
+            confirmed: kept.key_for,
             token: pending.token,
         }))
     }
@@ -591,10 +716,17 @@ impl MatrixService {
             ));
         }
         match (confirm, key.as_deref()) {
-            (true, None) => return Err(anyhow::anyhow!("Saisissez la clé du service.")),
+            (true, None) => return Err(anyhow::anyhow!(NO_KEY)),
             (true, Some(key)) => {
                 let key = checked_key(key)?;
-                store.write_value(SECRET_KEY, &StoredKey { base_url: pending.base_url, key: key.to_owned() }).await?;
+                // Le nom du modèle va à la page, et en argument à iterion : il ne porte pas la clé.
+                #[cfg(all(desktop, not(sans_tauri)))]
+                if let Some(config) = kept.config.as_ref().filter(|config| config.service.base_url == pending.base_url)
+                    && secret::names_key(&pending.base_url, key, &config.service.model)
+                {
+                    return Err(anyhow::anyhow!(crate::iterion::workflow::MODEL_HOLDS_KEY));
+                }
+                secret::keep(&store, &pending.base_url, key).await?;
             }
             (false, Some(_)) => {
                 return Err(anyhow::anyhow!("Une clé ne s'envoie qu'avec la confirmation de l'adresse."));
@@ -602,6 +734,11 @@ impl MatrixService {
             (false, None) => {}
         }
         store.remove_value(PENDING_KEY).await?;
+        // Une exécution en cours ne garde pas l'ancienne clé, et le rythme repart.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        if confirm {
+            self.digest_rescheduled().await;
+        }
         self.changed(&client, &store).await
     }
 
@@ -626,8 +763,9 @@ impl MatrixService {
     /// ce salon à l'instant de le lire, ou `None`. La règle d'accès est relue
     /// sur le serveur, et retenue ; une lecture qui échoue refuse le salon
     /// (`UnknownRule`) : ni la copie locale ni la règle gardée ne la
-    /// remplacent, elles peuvent dater.
-    #[cfg_attr(not(test), expect(dead_code, reason = "la lecture de la synthèse (#1021) l'emploie"))]
+    /// remplacent, elles peuvent dater. Compilé pour la collecte, qui n'existe
+    /// que sur le bureau, et pour ses essais.
+    #[cfg(any(all(desktop, not(sans_tauri)), test))]
     pub(crate) async fn digest_read_exclusion(&self, client: &Client, room_id: &RoomId) -> Option<DigestExclusion> {
         let Some(room) = joined(client, room_id) else {
             return exclusion(RoomFacts::NOT_JOINED);
@@ -653,6 +791,13 @@ impl MatrixService {
     /// Ce que la page sait de la synthèse : ce que la base garde, et ce que
     /// la session dit des salons à cet instant.
     async fn state_of(&self, client: &Client, kept: Kept) -> DigestState {
+        let running = self.digest_running().await;
+        self.state_with(client, kept, running).await
+    }
+
+    /// [`Self::state_of`], `running` donné par l'appelant : une exécution qui
+    /// tient le verrou de la session.
+    async fn state_with(&self, client: &Client, kept: Kept, running: bool) -> DigestState {
         let joined_rooms = self.joined_rooms(client).await;
         let known: HashMap<&str, Option<DigestExclusion>> =
             joined_rooms.iter().map(|room| (room.room_id.as_str(), room.exclusion)).collect();
@@ -684,14 +829,14 @@ impl MatrixService {
         DigestState {
             available: AVAILABLE,
             enabled: kept.config.is_some(),
-            has_key: key_serves(kept.key.as_ref(), kept.config.as_ref()),
+            has_key: key_serves(kept.key_for.as_deref(), kept.config.as_ref()),
             pending_address: kept.pending.map(|pending| pending.base_url),
             config: kept.config,
             joined_rooms,
             pending_rooms,
             excluded_rooms,
             entries: kept.entries,
-            running: false,
+            running,
             last_run: kept.last_run,
             seen: kept.seen,
         }
@@ -703,6 +848,19 @@ impl MatrixService {
         let state = self.state_of(client, kept(store).await?).await;
         self.announce(&state)?;
         Ok(state)
+    }
+
+    /// Une exécution est en cours. Il n'y en a que sur le bureau. Prend le
+    /// verrou de la session : à appeler la base ouverte, jamais ce verrou tenu.
+    async fn digest_running(&self) -> bool {
+        #[cfg(all(desktop, not(sans_tauri)))]
+        {
+            self.active.lock().await.as_ref().is_some_and(|active| active.digest.running())
+        }
+        #[cfg(not(all(desktop, not(sans_tauri))))]
+        {
+            false
+        }
     }
 
     /// Envoie l'état à l'interface, et retient les listes de canaux annoncées.
@@ -876,15 +1034,6 @@ fn parsed_room(room: &str) -> Result<matrix_sdk::ruma::OwnedRoomId> {
         .map_err(|_| anyhow::anyhow!("Canal «\u{a0}{room}\u{a0}» refusé\u{a0}: ce n'est pas un identifiant de salon."))
 }
 
-/// La clé du service, avec l'adresse pour laquelle elle a été saisie. Elle ne
-/// s'affiche pas (ni `Debug`, ni type envoyé à la page).
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredKey {
-    base_url: String,
-    key: String,
-}
-
 /// Une adresse qui attend la fenêtre de confirmation, sans clé : la clé se
 /// saisit dans la fenêtre. Le jeton change à chaque nouvel enregistrement.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -900,30 +1049,32 @@ impl Pending {
     }
 }
 
-/// La clé ne vaut que pour l'adresse confirmée où elle a été saisie : une
-/// autre adresse ne la reçoit jamais, ni l'adresse en attente. Sans
+/// La clé rangée pour l'adresse confirmée `key_for` ne vaut que pour elle :
+/// une autre adresse ne la reçoit jamais, ni l'adresse en attente. Sans
 /// réglages, elle attend ceux de son adresse.
-fn key_serves(key: Option<&StoredKey>, config: Option<&DigestConfig>) -> bool {
-    key.is_some_and(|key| config.is_none_or(|config| key.base_url == config.service.base_url))
+fn key_serves(key_for: Option<&str>, config: Option<&DigestConfig>) -> bool {
+    key_for.is_some_and(|base_url| config.is_none_or(|config| base_url == config.service.base_url))
 }
 
-/// Ce que la base garde de la synthèse.
+/// Ce que la base garde de la synthèse. La clé du service n'y est pas.
 struct Kept {
     config: Option<DigestConfig>,
-    key: Option<StoredKey>,
+    /// L'adresse confirmée pour laquelle une clé est rangée.
+    key_for: Option<String>,
     pending: Option<Pending>,
     entries: Vec<DigestEntry>,
     last_run: Option<DigestRun>,
     seen: u64,
 }
 
-/// Lit ce que l'état montre et les clés, pas le curseur ; une valeur
+/// Lit ce que l'état montre, l'adresse que sert la clé et l'adresse en
+/// attente. De la dernière exécution, les repères des canaux ne se lisent pas
+/// ici. Une valeur
 /// illisible est une erreur qui la nomme, jamais une valeur par défaut.
 async fn kept(store: &SavedStore<'_>) -> Result<Kept> {
     Ok(Kept {
         config: store.read_value(CONFIG_KEY).await.context("réglages de la synthèse illisibles")?,
-        // La cause n'est pas jointe : une erreur de lecture cite la valeur lue, ici la clé.
-        key: store.read_value(SECRET_KEY).await.map_err(|_| anyhow::anyhow!("clé du service illisible"))?,
+        key_for: secret::bound(store).await?,
         pending: store
             .read_value(PENDING_KEY)
             .await
@@ -938,9 +1089,7 @@ async fn kept(store: &SavedStore<'_>) -> Result<Kept> {
 /// Ce qui dépend de la session (canaux rejoints, admis) se vérifie ensuite.
 fn checked(available: bool, mut config: DigestConfig) -> Result<DigestConfig> {
     if !available {
-        return Err(anyhow::anyhow!(
-            "La synthèse n'existe que dans l'app de bureau\u{a0}: elle ne peut pas être activée sur cet appareil."
-        ));
+        return Err(off_desktop());
     }
     config.service.base_url = checked_url(&config.service.base_url)?;
     check_model(&config.service.model)?;
@@ -964,6 +1113,14 @@ fn checked(available: bool, mut config: DigestConfig) -> Result<DigestConfig> {
     check_schedule(&config.schedule)?;
     check_answers(&config.answers)?;
     Ok(config)
+}
+
+/// Le refus de la synthèse hors de l'app de bureau : celui de ses réglages,
+/// et celui d'une exécution, d'un aperçu ou de la liste des modèles.
+fn off_desktop() -> anyhow::Error {
+    anyhow::anyhow!(
+        "La synthèse n'existe que dans l'app de bureau\u{a0}: elle ne peut pas être activée sur cet appareil."
+    )
 }
 
 /// L'adresse du service telle qu'elle est rangée : normalisée, sans barre
