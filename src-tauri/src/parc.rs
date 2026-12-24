@@ -21,6 +21,7 @@ use crate::coque::{
     declaration::{Action, Embedded, Empty, Icon, Integration, OPEN_ACTION, Setting},
     regles::{Generated, Message},
 };
+use crate::texte;
 
 /// Le fichier des produits, sur le poste comme pour la page.
 const DATA: &str = "parc.json";
@@ -105,26 +106,47 @@ struct Served {
     demonstration: Option<String>,
 }
 
-/// Un texte affichable : ni vide s'il est obligatoire, ni trop long, sans
-/// caractère de contrôle ni chevron. La page ne l'écrit que comme du texte ;
+/// Un texte tel qu'il se voit : sans caractère de mise en forme, ni blanc aux
+/// bouts. Deux noms d'apparence identique sont alors le même, et rien ne change
+/// le sens de lecture de ce qui suit.
+fn tidy(text: &mut String) {
+    text.retain(|c| !texte::is_format(c));
+    let seen = text.trim_matches(|c: char| c.is_whitespace() || texte::is_filler(c));
+    if seen.len() != text.len() {
+        *text = seen.to_owned();
+    }
+}
+
+/// Un texte affichable : visible s'il est obligatoire, pas trop long, sans saut de
+/// ligne, caractère de contrôle ni chevron. La page ne l'écrit que comme du texte ;
 /// un chevron n'a rien à faire dans un nom, et trahit un fichier trafiqué.
 fn plain(text: &str, max: usize, required: bool) -> bool {
-    !(required && text.trim().is_empty())
+    !(required && text.chars().all(texte::invisible))
         && text.chars().count() <= max
-        && !text.chars().any(|c| c.is_control() || matches!(c, '<' | '>'))
+        && !text.chars().any(|c| c.is_control() || texte::is_line_separator(c) || matches!(c, '<' | '>'))
 }
 
 /// Vérifie le contenu du fichier. L'erreur dit où, jamais quoi : elle va au
 /// journal et à l'écran.
 fn parse(bytes: &[u8]) -> Result<Park, String> {
+    // La marque que PowerShell 5 et le Bloc-notes mettent au début d'un fichier UTF-8.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let park: Park = serde_json::from_slice(bytes)
         .map_err(|error| format!("contenu inattendu, ligne {}, colonne {}", error.line(), error.column()))?;
-    check(&park)?;
-    Ok(park)
+    checked(park)
 }
 
-/// Ce que des produits doivent respecter, d'où qu'ils viennent.
-fn check(park: &Park) -> Result<(), String> {
+/// Des produits, d'où qu'ils viennent : leurs textes tels qu'ils se voient, puis ce
+/// qu'ils doivent respecter.
+fn checked(mut park: Park) -> Result<Park, String> {
+    for text in [&mut park.titre, &mut park.entete, &mut park.source, &mut park.date] {
+        tidy(text);
+    }
+    for product in &mut park.produits {
+        tidy(&mut product.nom);
+        tidy(&mut product.departement);
+        product.alias.iter_mut().for_each(tidy);
+    }
     let lines = [(&park.titre, true), (&park.entete, false), (&park.source, false), (&park.date, false)];
     if !lines.iter().all(|(text, required)| plain(text, MAX_LINE, *required)) {
         return Err("titre, en-tête, source ou date non valide".into());
@@ -147,7 +169,7 @@ fn check(park: &Park) -> Result<(), String> {
     if departments.len() > MAX_DEPARTMENTS {
         return Err(format!("plus de {MAX_DEPARTMENTS} départements"));
     }
-    Ok(())
+    Ok(park)
 }
 
 /// Les produits du poste ; `None` s'il n'y a pas de fichier. Lu borné.
@@ -391,6 +413,57 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// PowerShell 5 met une marque au début du fichier (`-Encoding UTF8`) : ignorée. Une
+    /// seule, et au début seulement.
+    #[test]
+    fn la_marque_au_debut_du_fichier_est_ignoree() {
+        let marked = |times: usize| [b"\xEF\xBB\xBF".repeat(times), file(|_| {})].concat();
+        assert_eq!(parse(&marked(1)), parse(&marked(0)));
+        assert!(parse(&marked(0)).is_ok());
+        assert!(parse(&marked(2)).is_err());
+    }
+
+    /// Des blancs aux bouts, ou un caractère qui ne se voit pas, ne font ni un autre nom,
+    /// ni un second département d'apparence identique.
+    #[test]
+    fn les_noms_sont_lus_tels_qu_ils_se_voient() {
+        let same = [
+            "Forêt",
+            "Forêt ",
+            " Forêt",
+            "\tForêt\r\n",
+            "Forêt\u{a0}",
+            "Forêt\u{3164}",
+            "Fo\u{200B}rêt",
+            "Forêt\u{202E}",
+            "\u{FEFF}Forêt",
+            "Fo\u{AD}rêt",
+            "\u{200B} Forêt \u{2060}",
+        ];
+        let park = parse(&file(|value| {
+            let one =
+                |name: &&str| json!({ "nom": name, "departement": name, "phase": 0, "audience": 0, "alias": [name] });
+            value["produits"] = same.iter().map(one).collect();
+            for field in ["titre", "entete", "source", "date"] {
+                value[field] = json!(" Fo\u{200B}rêt ");
+            }
+        }))
+        .unwrap();
+        for (product, written) in park.produits.iter().zip(same) {
+            assert_eq!((&*product.nom, &*product.departement), ("Forêt", "Forêt"), "{written:?}");
+            assert_eq!(product.alias, ["Forêt"], "{written:?}");
+        }
+        assert_eq!([&park.titre, &park.entete, &park.source, &park.date], ["Forêt"; 4]);
+        // Ce qui se voit reste : les espaces au milieu, les accents, un emoji et sa variante.
+        for kept in ["Grande  forêt", "L’été\u{a0}: 2 °C", "❤\u{FE0F}", "غابة", "森林"] {
+            let park = parse(&file(|value| value["produits"][0]["nom"] = json!(kept))).unwrap();
+            assert_eq!(park.produits[0].nom, kept);
+        }
+        // La longueur se compte sur ce qui se voit.
+        let long = format!("{}{}", "a".repeat(MAX_NAME), " ".repeat(20));
+        assert!(parse(&file(|value| value["produits"][0]["nom"] = json!(long))).is_ok());
+    }
+
     /// Absent ou refusé : le jeu inventé, et la raison, jamais une erreur muette.
     #[test]
     fn sans_fichier_valide_le_jeu_de_demonstration_et_la_raison() {
@@ -449,6 +522,12 @@ mod tests {
             product("nom", json!("<script>SECRET</script>")),
             product("nom", json!("<img src=x onerror=SECRET>")),
             product("nom", json!("SECRET\u{0}")),
+            product("nom", json!("SECRET\nSECRET")),
+            product("nom", json!("SECRET\u{2028}SECRET")),
+            // Rien à voir : une espace sans chasse, un blanc, un braille vide.
+            product("nom", json!("\u{200B}")),
+            product("nom", json!("\u{a0}\u{2800} ")),
+            product("departement", json!("\u{FEFF} \u{202E}")),
             product("nom", json!("")),
             product("nom", json!("SECRET".repeat(20))),
             product("nom", json!({ "SECRET": 1 })),
