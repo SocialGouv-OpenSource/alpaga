@@ -15,6 +15,7 @@ use super::{
         Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
     },
     epingles::Pins,
+    once_loaded,
     registre::{self, Registered},
     reglage::Settings,
     regles::{Asked, FOCUS_END, FOCUS_START, FULLSCREEN_OFF, FULLSCREEN_ON, Generated, Message, Rules},
@@ -521,10 +522,33 @@ fn la_page_apprend_la_taille_du_texte() {
     assert!(body("pub fn page_ready(").contains("zoom_page(key, chat_zoom())"));
     assert!(body("pub fn zoomed(").contains("zoom_page(key, zoom)"));
     let page = body("fn zoom_page(");
-    assert!(page.find("vue::zoom(").unwrap() < page.find("vue::eval(").unwrap());
+    assert!(page.find("vue::zoom(").unwrap() < page.find("run(key, ").unwrap());
     // Une fois, dans ce que les deux vues partagent.
     assert_eq!(include_str!("vue.rs").matches("page_ready(app, key)").count(), 1);
     assert_eq!(include_str!("vue/webview2.rs").matches("page_ready").count(), 0);
+}
+
+/// Rien n'est dit à une page qui n'a pas fini de charger : elle n'écoute peut-être pas encore.
+/// Aucun script n'y va par un autre chemin, sinon il passerait devant ceux qui attendent.
+#[test]
+fn une_page_n_entend_la_coque_qu_une_fois_chargee() {
+    assert_eq!(
+        once_loaded("window.dire(1)"),
+        "(() => { const run = () => { window.dire(1) }; \
+         if (document.readyState === 'complete') run(); \
+         else window.addEventListener('load', run, { once: true }); })()"
+    );
+    let shell = include_str!("../coque.rs");
+    assert_eq!(shell.matches("vue::eval(").count(), 1);
+    assert!(shell.contains("    vue::eval(key, &once_loaded(script));\n"));
+    for (name, source) in [
+        ("commandes.rs", include_str!("commandes.rs")),
+        ("source.rs", include_str!("source.rs")),
+        ("vue.rs", include_str!("vue.rs")),
+        ("webview2.rs", include_str!("vue/webview2.rs")),
+    ] {
+        assert!(!source.contains("vue::eval("), "{name}");
+    }
 }
 
 /// Sous Windows, le chat n'est écouté que par la vue d'un onglet qui s'ouvre : ni au

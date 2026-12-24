@@ -7,8 +7,8 @@
 //! déclaration vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
 //! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
 //!
-//! La coque dit deux choses à toute page, par un événement sur `window`, une fois la page
-//! chargée puis à chaque changement :
+//! La coque dit deux choses à toute page, par un événement sur `window`, à son `load` puis à
+//! chaque changement. La page écoute donc dès son premier script, sans rien attendre avant :
 //!
 //! - `alpaga-plein-ecran` : si elle a tout l'écran (`detail` : vrai ou faux) ;
 //! - `alpaga-taille-du-texte` : la taille du texte du chat, que sa vue a déjà prise (`detail` :

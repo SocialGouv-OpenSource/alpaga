@@ -888,7 +888,7 @@ pub fn zoomed(zoom: f64) {
 fn zoom_page(key: &'static str, zoom: f64) -> bool {
     let set = vue::zoom(key, zoom);
     if set {
-        vue::eval(key, &zoom_told(zoom));
+        run(key, &zoom_told(zoom));
     }
     set
 }
@@ -918,7 +918,24 @@ pub fn eval(app: &AppHandle, key: &'static str, script: String) -> bool {
     if !SHELL.is_loaded(key) {
         return false;
     }
-    app.run_on_main_thread(move || vue::eval(key, &script)).is_ok()
+    app.run_on_main_thread(move || run(key, &script)).is_ok()
+}
+
+/// Le seul passage vers la page d'un onglet. Sur le fil principal.
+fn run(key: &str, script: &str) {
+    vue::eval(key, &once_loaded(script));
+}
+
+/// Ce script, joué quand la page a fini de charger : tout de suite, ou à son `load`.
+/// WebKit annonce une page finie avant que son module écoute, et ce qu'on lui dirait
+/// alors se perdrait. Tous les scripts attendent de même, donc dans l'ordre. Une page
+/// remplacée avant son `load` emporte les siens : aucun n'est joué deux fois.
+fn once_loaded(script: &str) -> String {
+    format!(
+        "(() => {{ const run = () => {{ {script} }}; \
+         if (document.readyState === 'complete') run(); \
+         else window.addEventListener('load', run, {{ once: true }}); }})()"
+    )
 }
 
 /// Ferme un onglet. Sa page, si elle est chargée, a le délai de sa déclaration
