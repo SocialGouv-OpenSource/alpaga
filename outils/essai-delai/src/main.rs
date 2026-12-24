@@ -4,7 +4,8 @@
 //! réseau : il lit des fichiers WAV (mono, 16 kHz, 16 bits) et un modèle déjà sur le disque.
 //!
 //! Usage : essai-delai [--bref] <dossier du modèle> <dossier des sons>
-//! `--bref` : seulement le nombre de fils que l'app choisirait, avec les réglages de l'app.
+//! `--bref` : seulement le nombre de fils que l'app choisirait, avec les réglages de l'app puis
+//! l'entrée courte.
 //! Le tableau s'écrit ligne à ligne, dans le journal et dans GITHUB_STEP_SUMMARY : un essai
 //! coupé en route laisse ce qu'il a déjà mesuré.
 
@@ -183,16 +184,16 @@ fn mesurer(
         return Ok(());
     }
     verdict(&totaux)?;
-    if bref {
-        return Ok(());
-    }
 
     dire("\nAutres réglages, première lecture, même nombre de fils (l'app ne les a pas) :\n")?;
     entete()?;
-    for (nom, reglage) in [
+    let courte = ("entrée de 13 s", Reglage { images: Some(moteur::MAX_SECONDS * 100), ..Reglage::default() });
+    let autres = [
         ("faisceau de 1", Reglage { faisceau: Some(1), ..Reglage::default() }),
         ("trois candidats", Reglage { candidats: Some(3), ..Reglage::default() }),
-    ] {
+    ];
+    let autres = autres.into_iter().filter(|_| !bref);
+    for (nom, reglage) in [courte].into_iter().chain(autres) {
         *REGLAGE.lock().unwrap() = reglage;
         for son in sons {
             ligne(son, nom, &passer(&moteur, son, &lectures[0].1)?)?;
@@ -235,13 +236,13 @@ fn entete() -> Result<()> {
 }
 
 fn ligne(son: &Son, lecture: &str, m: &Mesure) -> Result<()> {
-    let texte = if m.texte.is_empty() { "(rien)".into() } else { m.texte.replace('|', "/") };
+    let texte = if m.texte.is_empty() { "(rien)".into() } else { m.texte.replace('|', "/").replace('\n', " / ") };
     dire(&format!(
         "| {} | {lecture} | {} | {} | {} | {} | {texte} |",
         son.nom,
         n(m.mediane),
         n(m.pire),
-        m.texte.chars().count(),
+        m.texte.lines().next().map_or(0, |premier| premier.chars().count()),
         m.jetons,
     ))
 }
