@@ -119,6 +119,11 @@ Un onglet peut montrer les données d'un service. C'est le moteur qui les lit : 
 
 **Par défaut, la clé est au compte du chat qui l'a saisie.** Se déconnecter l'efface, avec les données gardées. Un autre compte ne la retrouve pas.
 
+**À qui est la clé** se lit à deux endroits : un fichier du dossier d'Alpaga, `trace-….json`, et l'entrée du trousseau, à côté de la clé. Elle ne sert que si les deux la disent à la session du moment. Changer le fichier à la main peut donc l'empêcher de servir, pas la donner à quelqu'un d'autre. Cela ne ferme pas tout :
+
+- **Les dernières données lues sont en clair** dans le même dossier (`source-….json`), et seul le fichier de trace dit à qui les montrer. Qui peut écrire dans ce dossier peut déjà les y lire.
+- **Un programme lancé dans la même session de l'ordinateur** n'est pas arrêté : sous Windows, il peut lire l'entrée du trousseau lui-même.
+
 **Un poste peut demander à garder la clé lui-même, sans compte** : `"sans_compte": true` dans la configuration de la source, par exemple `grist.json`. C'est fait pour un écran partagé, où aucun compte n'est ouvert. Avant la saisie, les réglages le disent.
 
 - **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion par le navigateur, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne s'efface, et une page qui s'ouvre ne montre rien. Une page déjà ouverte garde ce qu'elle montrait jusqu'à sa prochaine lecture. Une connexion par mot de passe, à un autre serveur, ne se voit qu'une fois le compte ouvert : jusque-là, la clé sert encore.
@@ -127,6 +132,7 @@ Un onglet peut montrer les données d'un service. C'est le moteur qui les lit : 
 - **Ce qui protège encore** : la session de l'ordinateur, le bouton « Supprimer la clé et les données lues », et la clé elle-même. Elle doit être celle d'un compte du service réservé à ce poste, en lecture seule, sur ce seul document.
 - **Si le réglage est retiré**, la clé ne sert plus, mais elle reste au trousseau : le bouton l'efface.
 - **Limites** : une connexion par le navigateur, annulée ou refusée, laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga. Et si ce fichier reste illisible plus d'une minute, puis que la session se perd avant un autre lancement, la clé du poste sert de nouveau.
+- **Un effacement raté des deux côtés** : si, quand un compte s'ouvre, Alpaga ne peut ni écrire dans son dossier ni joindre le trousseau, rien ne s'efface, et rien ne reprend avant un lancement ou un changement de session. Seul le journal le dit, et la fin de session efface le journal. La clé du poste peut donc servir de nouveau, une fois ce compte parti.
 
 ## Secrets (revue du 2026-12-13, #38)
 

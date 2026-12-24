@@ -1345,6 +1345,116 @@ async fn la_cle_du_poste_n_invite_pas_a_se_connecter() {
     assert!(asked(&server).await.is_empty());
 }
 
+/// Le fichier de trace, réécrit à la main au nom d'un autre, ne lui donne pas la clé : l'entrée du
+/// trousseau dit à qui elle est. Rien ne part, et les réglages disent qu'il n'y a pas de clé.
+#[tokio::test]
+async fn une_trace_reecrite_ne_donne_pas_la_cle() {
+    const OTHER: &str = "@autre:exemple.fr";
+    const MACHINE: &str = r#"{"poste":true}"#;
+    let of = |account| serde_json::to_string(&Trace::of(account).unwrap()).unwrap();
+    let cases = [
+        // La clé d'un compte, donnée au poste, puis à un autre compte.
+        (Chat::Open(US.into()), MACHINE.to_owned(), Chat::Nobody),
+        (Chat::Open(US.into()), of(OTHER), Chat::Open(OTHER.into())),
+        // Celle du poste, donnée à un compte.
+        (Chat::Nobody, of(US), Chat::Open(US.into())),
+    ];
+    for (owner, forged, thief) in cases {
+        let server = service(fine()).await;
+        let mut bench = Bench::bare("reecrite");
+        bench.configure(&server.uri(), ALONE);
+        bench.chat(owner.clone());
+        bench.keep(KEY);
+        let trace = std::fs::read(bench.reader.trace()).unwrap();
+
+        std::fs::write(bench.reader.trace(), &forged).unwrap();
+        bench.chat(thief.clone());
+        // Le fichier seul le dirait à nous.
+        assert_eq!(bench.reader.owner(), Owner::Us, "{thief:?}");
+        let page = bench.refresh().await;
+        assert!(page["erreur"].as_str().unwrap().starts_with("aucune clé"), "{thief:?} {page}");
+        assert!(page["marees"].is_null() && asked(&server).await.is_empty(), "{thief:?}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Absent, "{thief:?}");
+        assert!(bench.holds(KEY), "{thief:?}");
+
+        // À qui elle est vraiment, elle sert encore.
+        std::fs::write(bench.reader.trace(), trace).unwrap();
+        bench.chat(owner.clone());
+        assert!(bench.refresh().await["marees"].is_array(), "{owner:?}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Kept, "{owner:?}");
+    }
+}
+
+/// Une entrée du trousseau qui ne dit pas à qui elle est vaut une clé absente.
+#[tokio::test]
+async fn une_cle_sans_signature_ne_sert_pas() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("sans-signature", &server.uri());
+    let mut entry: Value = serde_json::from_str(bench.vault.content.lock().unwrap().as_ref().unwrap()).unwrap();
+    entry.as_object_mut().unwrap().remove("signe").unwrap();
+    *bench.vault.content.lock().unwrap() = Some(entry.to_string());
+    assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("aucune clé"));
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Absent);
+    assert!(asked(&server).await.is_empty());
+}
+
+/// La session se perd pendant que le trousseau répond : c'est elle que la page nomme, pas la clé.
+#[tokio::test]
+async fn une_session_perdue_pendant_que_le_trousseau_repond_se_dit() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("perdue-pendant", &server.uri());
+    bench.vault.slow.store(true, Ordering::SeqCst);
+    bench.ask();
+    while bench.vault.read.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    bench.chat(Chat::Unsure);
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    assert!(bench.next().await["erreur"].as_str().unwrap().starts_with("votre session n’est pas encore ouverte"));
+    assert!(asked(&server).await.is_empty());
+}
+
+/// Un compte remplace sa clé, et le fichier de trace passe « au poste » à cet instant, quel qu'il
+/// soit : la nouvelle clé reste à ce compte, ou n'est pas gardée. Jamais au poste.
+#[test]
+fn remplacer_une_cle_ne_la_donne_jamais_au_poste() {
+    const MACHINE: &str = r#"{"poste":true}"#;
+    let server = "https://marees.exemple.fr";
+    let (mut kept, mut moments) = (0, 0);
+    for moment in 0.. {
+        let mut bench = Bench::bare("remplacee");
+        bench.configure(server, ALONE);
+        bench.keep(KEY);
+        // Le fichier change à la énième fois que la saisie demande où en est la session.
+        let (trace, asked) = (bench.reader.trace(), Arc::new(AtomicUsize::new(0)));
+        let (path, count) = (trace.clone(), asked.clone());
+        let before = std::mem::replace(
+            &mut bench.reader.account,
+            Arc::new(move || {
+                if count.fetch_add(1, Ordering::SeqCst) == moment {
+                    std::fs::write(&path, MACHINE).unwrap();
+                }
+                Chat::Open(US.into())
+            }),
+        );
+        let typed = bench.typed("autre-cle");
+        if asked.load(Ordering::SeqCst) <= moment {
+            break;
+        }
+        moments += 1;
+        kept += usize::from(typed.is_ok());
+
+        // Le compte parti, le fichier dit la clé au poste.
+        bench.reader.account = before;
+        bench.chat(Chat::Nobody);
+        std::fs::write(&trace, MACHINE).unwrap();
+        assert_eq!(bench.reader.owner(), Owner::Us, "moment {moment}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Absent, "moment {moment}, {typed:?}");
+    }
+    // Il y a bien eu des moments à essayer, dont un où la clé a été gardée.
+    assert!(moments >= 3 && kept >= 1, "{moments} moments, {kept} clés gardées");
+}
+
 /// Une version d'avant ce réglage lit la trace du poste comme une trace abîmée : elle efface.
 #[test]
 fn une_version_plus_ancienne_efface_la_cle_du_poste() {
