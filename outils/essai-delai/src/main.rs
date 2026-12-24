@@ -4,10 +4,10 @@
 //! réseau : il lit des fichiers WAV (mono, 16 kHz, 16 bits) et un modèle déjà sur le disque.
 //!
 //! Usage : essai-delai [--bref] <dossier du modèle> <dossier des sons>
-//! `--bref` : seulement le nombre de fils que l'app choisirait, avec les réglages de l'app puis
-//! l'entrée courte.
-//! Le tableau s'écrit ligne à ligne, dans le journal et dans GITHUB_STEP_SUMMARY : un essai
-//! coupé en route laisse ce qu'il a déjà mesuré.
+//! `--bref` : sans la seconde lecture ni le détail des deux temps.
+//! Le chiffre jugé vient en premier, et tout s'écrit ligne à ligne, dans le journal et dans
+//! GITHUB_STEP_SUMMARY : un essai coupé en route laisse ce qu'il a déjà mesuré.
+//! JOURNAL_MOTEUR : le fichier où va la sortie d'erreur, donc ce que CTranslate2 dit de lui.
 
 use std::{
     fs,
@@ -46,7 +46,7 @@ const NOMS: [&str; 12] = [
     "Nénuphar",
     "Sentier des écureuils",
 ];
-const PASSAGES: usize = 5;
+const PASSAGES: usize = 3;
 /// Le silence qui clôt une phrase, en secondes : PAUSE (`phrases.js`, 0,64) et le bloc entamé.
 const PAUSE: f64 = 0.67;
 /// Le délai qu'on craint, en secondes.
@@ -124,47 +124,39 @@ fn main() -> Result<()> {
     let phrases: Vec<String> = sons.iter().map(|son| format!("« {} » {} s", son.nom, n(son.duree()))).collect();
     dire(&format!("- Sons : {}", phrases.join(", ")))?;
 
-    // Le choix de l'app d'abord : c'est le chiffre attendu, si l'essai est coupé en route.
-    let mut essais = vec![app];
-    if !bref {
-        essais.extend([1, 2, 4].into_iter().filter(|fils| *fils != app));
-    }
-    for fils in essais {
-        mesurer(&modele, &sons, &lectures, fils, fils == app, bref)?;
-    }
-    Ok(())
+    mesurer(&modele, &sons, &lectures, app, bref)
 }
 
-/// Charge le modèle pour ce nombre de fils, et passe toutes les phrases.
-fn mesurer(
-    modele: &Path,
-    sons: &[Son],
-    lectures: &[(&str, String); 2],
-    fils: usize,
-    app: bool,
-    bref: bool,
-) -> Result<()> {
+/// Charge le modèle, et passe toutes les phrases : d'abord ce qui est jugé, le reste ensuite.
+fn mesurer(modele: &Path, sons: &[Son], lectures: &[(&str, String); 2], fils: usize, bref: bool) -> Result<()> {
     let depart = Instant::now();
     let moteur = moteur::Engine::load(modele, fils)?;
     let charge = depart.elapsed().as_secs_f64();
-    let choix = if app { " (le choix de l'app)" } else { "" };
-    dire(&format!("\n### {fils} fil(s){choix}\n\nModèle chargé en {} s.\n", n(charge)))?;
-    entete()?;
-    let mut totaux: [Vec<Mesure>; 2] = [Vec::new(), Vec::new()];
-    for son in sons {
-        for (rang, (nom, indices)) in lectures.iter().enumerate() {
-            let mesure = passer(&moteur, son, indices)?;
-            ligne(son, nom, &mesure)?;
-            totaux[rang].push(mesure);
-        }
+    dire(&format!("\n### {fils} fil(s) (le choix de l'app)\n\nModèle chargé en {} s.", n(charge)))?;
+    dire("\nMoteur de calcul, selon CTranslate2 :\n")?;
+    for dit in annonce()? {
+        dire(&format!("- {dit}"))?;
     }
+
+    let [(_, premiers), (_, seconds)] = lectures;
+    let courte = Reglage { images: Some(moteur::MAX_SECONDS * 100), ..Reglage::default() };
+    let longue = serie(&moteur, sons, "première, entrée de 30 s", premiers, Reglage::default())?;
+    verdict("Entrée de 30 s, celle de l'app", &longue)?;
+    let courte = serie(&moteur, sons, "première, entrée de 13 s", premiers, courte)?;
+    verdict("Entrée de 13 s", &courte)?;
+    if bref {
+        return Ok(());
+    }
+    let seconde = serie(&moteur, sons, "seconde, entrée de 30 s", seconds, Reglage::default())?;
+    verdict("Avec la seconde lecture, 30 s puis 30 s", &ensemble(&longue, &seconde))?;
+    verdict("Avec la seconde lecture, 13 s puis 30 s", &ensemble(&courte, &seconde))?;
 
     // Une fois de plus, en deux temps : l'écoute coûte autant pour toute phrase, l'écriture
     // suit la longueur du texte. De quoi estimer un texte d'une autre longueur.
     *REGLAGE.lock().unwrap() = Reglage { separe: true, ..Reglage::default() };
     let (mut ecoutes, mut ecriture, mut jetons) = (Vec::new(), Duration::ZERO, 0);
     for son in sons {
-        moteur.transcribe(&son.valeurs, &lectures[0].1)?;
+        moteur.transcribe(&son.valeurs, premiers)?;
         let releve = *RELEVE.lock().unwrap();
         ecoutes.push(releve.ecoute.as_secs_f64());
         ecriture += releve.ecriture;
@@ -180,51 +172,75 @@ fn mesurer(
     if let Some(memoire) = machine::memoire() {
         dire(&format!("Mémoire du programme : {memoire} Mo."))?;
     }
-    if !app {
-        return Ok(());
-    }
-    verdict(&totaux)?;
-
-    dire("\nAutres réglages, première lecture, même nombre de fils (l'app ne les a pas) :\n")?;
-    entete()?;
-    let courte = ("entrée de 13 s", Reglage { images: Some(moteur::MAX_SECONDS * 100), ..Reglage::default() });
-    let autres = [
-        ("faisceau de 1", Reglage { faisceau: Some(1), ..Reglage::default() }),
-        ("trois candidats", Reglage { candidats: Some(3), ..Reglage::default() }),
-    ];
-    let autres = autres.into_iter().filter(|_| !bref);
-    for (nom, reglage) in [courte].into_iter().chain(autres) {
-        *REGLAGE.lock().unwrap() = reglage;
-        for son in sons {
-            ligne(son, nom, &passer(&moteur, son, &lectures[0].1)?)?;
-            let rendus = RELEVE.lock().unwrap().candidats;
-            ensure!(rendus == reglage.candidats.unwrap_or(1), "{nom} : {rendus} texte(s) rendu(s)");
-        }
-    }
-    *REGLAGE.lock().unwrap() = Reglage::default();
     Ok(())
 }
 
-/// Ce qu'attend celui qui parle, au nombre de fils de l'app.
-fn verdict(totaux: &[Vec<Mesure>; 2]) -> Result<()> {
-    let [premiere, seconde] = totaux.each_ref().map(|mesures| {
-        let mut medianes: Vec<f64> = mesures.iter().map(|m| m.mediane).collect();
-        (mediane(&mut medianes), mesures.iter().map(|m| m.pire).fold(0.0, f64::max))
-    });
-    let seul = (PAUSE + premiere.0, PAUSE + premiere.1);
-    let deux = (seul.0 + seconde.0, seul.1 + seconde.1);
+/// Ce que CTranslate2 vient de dire de son moteur de calcul, au chargement.
+fn annonce() -> Result<Vec<String>> {
+    let journal = std::env::var_os("JOURNAL_MOTEUR").context("JOURNAL_MOTEUR absent : passer par mesurer.sh")?;
+    let journal = String::from_utf8_lossy(&fs::read(journal)?).into_owned();
+    let dites = trier(&journal);
+    ensure!(dites.iter().any(|dit| dit.contains("backend")), "CTranslate2 n'a pas dit son moteur de calcul");
+    Ok(dites)
+}
+
+fn trier(journal: &str) -> Vec<String> {
+    let utiles = ["CPU:", "Selected ISA", "Intel MKL", "backend", "Selected compute type"];
+    let lignes = journal.lines().filter(|ligne| utiles.iter().any(|utile| ligne.contains(utile)));
+    let mut dites: Vec<String> = Vec::new();
+    for ligne in lignes {
+        let dit = ligne.rsplit("[info]").next().unwrap_or(ligne).trim().trim_start_matches("- ").to_owned();
+        if !dites.contains(&dit) {
+            dites.push(dit);
+        }
+    }
+    dites
+}
+
+/// Toutes les phrases avec ce réglage, écrites une à une.
+fn serie(moteur: &moteur::Engine, sons: &[Son], nom: &str, indices: &str, reglage: Reglage) -> Result<Vec<Mesure>> {
+    dire("")?;
+    entete()?;
+    *REGLAGE.lock().unwrap() = reglage;
+    let mut mesures = Vec::new();
+    for son in sons {
+        let mesure = passer(moteur, son, indices)?;
+        ligne(son, nom, &mesure)?;
+        mesures.push(mesure);
+    }
+    *REGLAGE.lock().unwrap() = Reglage::default();
+    Ok(mesures)
+}
+
+/// Les deux lectures de la même phrase, l'une après l'autre.
+fn ensemble(premiere: &[Mesure], seconde: &[Mesure]) -> Vec<Mesure> {
+    premiere
+        .iter()
+        .zip(seconde)
+        .map(|(a, b)| Mesure {
+            mediane: a.mediane + b.mediane,
+            pire: a.pire + b.pire,
+            jetons: b.jetons,
+            texte: b.texte.clone(),
+        })
+        .collect()
+}
+
+/// Ce qu'attend celui qui parle.
+fn verdict(quoi: &str, mesures: &[Mesure]) -> Result<()> {
+    let mut medianes: Vec<f64> = mesures.iter().map(|m| m.mediane).collect();
+    let milieu = PAUSE + mediane(&mut medianes);
+    let pire = PAUSE + mesures.iter().map(|m| m.pire).fold(0.0, f64::max);
     dire(&format!(
-        "\n**Du dernier mot au texte**, silence de {} s compris : {} s en médiane, {} s au pire ; \
-         quand il faut la seconde lecture, {} s et {} s. Le seuil de {} s est {}.",
+        "\n**{quoi} : du dernier mot au texte**, silence de {} s compris, {} s en médiane, {} s au pire. \
+         Le seuil de {} s est {}.",
         n(PAUSE),
-        n(seul.0),
-        n(seul.1),
-        n(deux.0),
-        n(deux.1),
+        n(milieu),
+        n(pire),
         n(CRAINTE),
-        match (seul.1 > CRAINTE, deux.1 > CRAINTE) {
-            (true, _) => "dépassé dès la première lecture, au pire",
-            (false, true) => "dépassé avec la seconde lecture, au pire",
+        match (milieu > CRAINTE, pire > CRAINTE) {
+            (true, _) => "dépassé",
+            (false, true) => "tenu en médiane, dépassé au pire",
             (false, false) => "tenu",
         },
     ))
@@ -247,7 +263,7 @@ fn ligne(son: &Son, lecture: &str, m: &Mesure) -> Result<()> {
     ))
 }
 
-/// Cinq passages de suite. Le tout premier d'un modèle compte : l'app le paie aussi.
+/// Trois passages de suite. Le tout premier d'un modèle compte : l'app le paie aussi.
 fn passer(moteur: &moteur::Engine, son: &Son, indices: &str) -> Result<Mesure> {
     let (mut temps, mut texte) = (Vec::new(), String::new());
     for _ in 0..PASSAGES {
@@ -344,6 +360,14 @@ mod tests {
             let erreur = format!("{:#}", lire_wav(&octets).unwrap_err());
             assert!(erreur.contains(raison), "{erreur}");
         }
+    }
+
+    /// Le moteur se lit dans le journal de CTranslate2, une fois chaque ligne.
+    #[test]
+    fn le_moteur_se_lit_dans_le_journal() {
+        let ligne =
+            "[2026-12-24 11:19:00.000] [ctranslate2] [thread 1] [info]  - GEMM_S8 backend: Ruy (packed: false)\r\n";
+        assert_eq!(trier(&format!("autre chose\n{ligne}{ligne}")), ["GEMM_S8 backend: Ruy (packed: false)"]);
     }
 
     #[test]

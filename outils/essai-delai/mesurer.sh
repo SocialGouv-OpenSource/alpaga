@@ -1,16 +1,11 @@
 #!/usr/bin/env bash
-# Lance le banc et ajoute au résumé ce que CTranslate2 dit de son moteur de calcul.
+# Lance le banc. Ce que CTranslate2 dit de son moteur passe par un fichier : le banc l'y relit
+# dès que le modèle est chargé, avant toute mesure.
 # Usage : mesurer.sh [--bref] <dossier du modèle> <dossier des sons>
 set -euo pipefail
 ici=$(cd "$(dirname "$0")" && pwd)
-export CT2_VERBOSE=1
-journal=$(mktemp)
-echec=0
-"$ici/target/release/essai-delai" "$@" 2> "$journal" || echec=$?
-if [ "$echec" != 0 ]; then
-  cat "$journal" >&2
-  exit "$echec"
-fi
-moteur=$(grep -E 'CPU:|Selected ISA|Intel MKL|backend|Selected compute type' "$journal" | sed -E 's/^.*\[info\] +(- )?/- /' | awk '!vu[$0]++')
-[ -n "$moteur" ] || { echo "ÉCHEC : CTranslate2 n'a pas dit son moteur de calcul" >&2; exit 1; }
-printf '\nMoteur de calcul, selon CTranslate2 :\n\n%s\n' "$moteur" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+JOURNAL_MOTEUR=$(mktemp)
+# Le banc est un programme de Windows : il lui faut un chemin de Windows.
+if command -v cygpath > /dev/null; then JOURNAL_MOTEUR=$(cygpath -m "$JOURNAL_MOTEUR"); fi
+export JOURNAL_MOTEUR CT2_VERBOSE=1
+"$ici/target/release/essai-delai" "$@" 2> "$JOURNAL_MOTEUR" || { echec=$?; cat "$JOURNAL_MOTEUR" >&2; exit "$echec"; }

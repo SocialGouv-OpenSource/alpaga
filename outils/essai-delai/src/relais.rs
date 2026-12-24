@@ -27,16 +27,13 @@ pub struct Reglage {
 #[derive(Clone, Copy, Default)]
 pub struct Releve {
     pub jetons: usize,
-    /// Textes candidats rendus.
-    pub candidats: usize,
     pub ecoute: Duration,
     pub ecriture: Duration,
 }
 
 pub static REGLAGE: Mutex<Reglage> =
     Mutex::new(Reglage { faisceau: None, candidats: None, images: None, separe: false });
-pub static RELEVE: Mutex<Releve> =
-    Mutex::new(Releve { jetons: 0, candidats: 0, ecoute: Duration::ZERO, ecriture: Duration::ZERO });
+pub static RELEVE: Mutex<Releve> = Mutex::new(Releve { jetons: 0, ecoute: Duration::ZERO, ecriture: Duration::ZERO });
 
 pub struct StorageView<'a>(ct2::StorageView<'a>);
 
@@ -83,7 +80,6 @@ impl Whisper {
         let mut resultats = self.0.generate(ecoute.as_ref().unwrap_or(&son.0), debut, &options)?;
         *RELEVE.lock().unwrap() = Releve {
             jetons: resultats.first().and_then(|r| r.sequences.first()).map_or(0, Vec::len),
-            candidats: resultats.first().map_or(0, |r| r.sequences.len()),
             ecoute: ecoutee,
             ecriture: depart.elapsed() - ecoutee,
         };
