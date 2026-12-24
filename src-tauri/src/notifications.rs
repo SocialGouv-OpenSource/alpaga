@@ -1422,9 +1422,9 @@ impl SoundOutcome {
 
     fn log_line(self) -> &'static str {
         match self {
-            Self::Unwanted => "bannière montrée sans son : « Jouer un son » est décoché",
-            Self::DroppedByDesktop => "son de la bannière retenu : le bureau l'a fermée en moins de 300 ms",
-            Self::DesktopSilenced => "son de la bannière retenu : un réglage du bureau coupe les bannières",
+            Self::Unwanted => "bannière montrée sans son\u{a0}: «\u{a0}Jouer un son\u{a0}» est décoché",
+            Self::DroppedByDesktop => "son de la bannière retenu\u{a0}: le bureau l'a fermée en moins de 300\u{a0}ms",
+            Self::DesktopSilenced => "son de la bannière retenu\u{a0}: un réglage du bureau coupe les bannières",
             Self::Requested => "son de la bannière demandé à la page",
         }
     }
@@ -1675,9 +1675,15 @@ mod tests {
     #[test]
     fn chaque_issue_du_son_a_sa_ligne_du_journal() {
         use SoundOutcome::*;
-        assert_eq!(Unwanted.log_line(), "bannière montrée sans son : « Jouer un son » est décoché");
-        assert_eq!(DroppedByDesktop.log_line(), "son de la bannière retenu : le bureau l'a fermée en moins de 300 ms");
-        assert_eq!(DesktopSilenced.log_line(), "son de la bannière retenu : un réglage du bureau coupe les bannières");
+        assert_eq!(Unwanted.log_line(), "bannière montrée sans son\u{a0}: «\u{a0}Jouer un son\u{a0}» est décoché");
+        assert_eq!(
+            DroppedByDesktop.log_line(),
+            "son de la bannière retenu\u{a0}: le bureau l'a fermée en moins de 300\u{a0}ms"
+        );
+        assert_eq!(
+            DesktopSilenced.log_line(),
+            "son de la bannière retenu\u{a0}: un réglage du bureau coupe les bannières"
+        );
         assert_eq!(Requested.log_line(), "son de la bannière demandé à la page");
         assert_eq!(sound::DROPPED_WITHIN.as_millis(), 300, "la ligne du journal cite le délai");
     }
