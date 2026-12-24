@@ -52,7 +52,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::{MatrixService, drafts::Draft, rooms_tests::channel, session_tests::Bench};
+use super::{AccessRule, MatrixService, drafts::Draft, rooms_tests::channel, session_tests::Bench};
 use crate::{
     model::NewChannel,
     storage::{StoredSession, random_hex},
@@ -486,7 +486,7 @@ async fn reel_regle_d_acces_posee_puis_absente() {
     let limite = Instant::now() + PATIENCE;
     loop {
         let gardees = bench.service.kept_access_rules().await;
-        if gardees.get(&id) == Some(&None) && gardees.get(&ouvert) == Some(&Some(true)) {
+        if gardees.get(&id) == Some(&AccessRule::Absent) && gardees.get(&ouvert) == Some(&AccessRule::External) {
             break;
         }
         assert!(Instant::now() < limite, "règles gardées : {gardees:?}");

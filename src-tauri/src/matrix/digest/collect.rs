@@ -124,31 +124,21 @@ async fn collect_within(
     Ok(batch)
 }
 
-/// Les salons à lire, dans l'ordre de leur identifiant : ceux choisis et
-/// encore rejoints, ou tous les salons rejoints hors espaces, les
-/// conversations privées seulement si `include_direct`. Le journal dit
-/// combien de canaux choisis ne sont plus rejoints.
+/// Les salons à lire, dans l'ordre de leur identifiant : ceux des réglages
+/// encore rejoints. En « Tous », ce sont les canaux retenus par le moteur
+/// (`rooms`), jamais les canaux écartés ni ceux à confirmer. Le journal dit
+/// combien de canaux des réglages ne sont plus rejoints.
 fn rooms_in_scope(client: &Client, scope: &DigestScope) -> Vec<Room> {
-    let candidates: Vec<Room> = match scope {
-        DigestScope::Selected { rooms } => {
-            rooms.iter().filter_map(|id| client.get_room(&RoomId::parse(id).ok()?)).collect()
-        }
-        DigestScope::All { include_direct } => client
-            .rooms()
-            .into_iter()
-            .filter(|room| !room.is_space() && (*include_direct || room.direct_targets().is_empty()))
-            .collect(),
-    };
-    // `get_room` et `rooms` rendent aussi les invitations et les salons quittés.
-    let mut rooms: Vec<Room> = candidates.into_iter().filter(|room| room.state() == RoomState::Joined).collect();
+    let (DigestScope::Selected { rooms: chosen } | DigestScope::All { rooms: chosen, .. }) = scope;
+    let candidates = chosen.iter().filter_map(|id| client.get_room(&RoomId::parse(id).ok()?));
+    // `get_room` rend aussi les invitations et les salons quittés.
+    let mut rooms: Vec<Room> = candidates.filter(|room| room.state() == RoomState::Joined).collect();
     rooms.sort_by(|a, b| a.room_id().cmp(b.room_id()));
     rooms.dedup_by(|a, b| a.room_id() == b.room_id());
     // Les réglages ne rangent que des canaux rejoints, chacun une fois : il en manque, ils ont été quittés.
-    if let DigestScope::Selected { rooms: chosen } = scope
-        && rooms.len() < chosen.len()
-    {
+    if rooms.len() < chosen.len() {
         tracing::warn!(
-            "synthèse : canaux choisis qui ne sont plus rejoints : {} sur {}",
+            "synthèse : canaux des réglages qui ne sont plus rejoints : {} sur {}",
             chosen.len() - rooms.len(),
             chosen.len()
         );

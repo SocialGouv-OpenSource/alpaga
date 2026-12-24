@@ -57,6 +57,24 @@ pub(super) async fn service(store: &SavedStore<'_>, base_url: &str) -> Result<Op
     Ok(stored.map(|stored| Service::new(stored.base_url, stored.key)))
 }
 
+/// `model` porte la clé `key` du service de `base_url`. Le nom du modèle va à
+/// la page, et en argument à iterion : il ne doit pas la porter.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) fn names_key(base_url: &str, key: &str, model: &str) -> bool {
+    Service::new(base_url.to_owned(), key.to_owned()).names_key(model)
+}
+
+/// Refuse un modèle dont le nom porte la clé rangée pour l'adresse de
+/// `service`. Sans clé pour cette adresse, rien à comparer : la fenêtre de
+/// confirmation le vérifie quand la clé arrive.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) async fn check_model_name(store: &SavedStore<'_>, service: &super::DigestService) -> Result<()> {
+    match self::service(store, &service.base_url).await? {
+        Some(stored) if stored.names_key(&service.model) => Err(anyhow!(crate::iterion::workflow::MODEL_HOLDS_KEY)),
+        _ => Ok(()),
+    }
+}
+
 /// Essais : la clé rangée et l'adresse qu'elle sert.
 #[cfg(test)]
 pub(super) async fn stored(store: &SavedStore<'_>) -> Option<(String, String)> {

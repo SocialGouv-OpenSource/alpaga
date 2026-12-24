@@ -232,10 +232,11 @@ async fn with_journal<T>(work: impl Future<Output = T>) -> (T, String) {
     (result, written)
 }
 
-/// Le périmètre : un salon choisi puis quitté, une invitation, un
-/// espace, une conversation privée avec et sans `include_direct`.
+/// Le périmètre : un salon choisi puis quitté, une invitation, un espace,
+/// une conversation privée. En « Tous », seuls les canaux retenus se lisent,
+/// jamais les canaux écartés.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn le_perimetre_garde_les_salons_rejoints_et_les_conversations_demandees() {
+async fn le_perimetre_garde_les_salons_rejoints_des_reglages() {
     const LEFT: &str = "!quitte:localhost";
     const INVITED: &str = "!invitation:localhost";
     const SPACE: &str = "!espace:localhost";
@@ -306,15 +307,16 @@ async fn le_perimetre_garde_les_salons_rejoints_et_les_conversations_demandees()
     assert_eq!((chosen.rooms, chosen.skipped), (2, 0));
     assert_eq!((pages_asked(&server, LEFT).await, pages_asked(&server, INVITED).await), (0, 0));
 
-    // Tous : ni l'espace, ni l'invitation, ni le salon quitté ; la conversation privée si elle est demandée.
-    let all = collected(&client, &DigestScope::All { include_direct: false }, &Cursors::new()).await;
+    // Tous : les canaux retenus encore rejoints ; jamais un canal écarté.
+    let retained = [ROOM, LEFT, INVITED].map(str::to_owned).to_vec();
+    let all = DigestScope::All { rooms: retained, dismissed: vec![DIRECT.to_owned(), SPACE.to_owned()] };
+    let all = collected(&client, &all, &Cursors::new()).await;
     assert_eq!(read_rooms(&all), [ROOM]);
-    let with_direct = collected(&client, &DigestScope::All { include_direct: true }, &Cursors::new()).await;
-    assert_eq!(read_rooms(&with_direct), [ROOM, DIRECT]);
     assert_eq!(
         (pages_asked(&server, LEFT).await, pages_asked(&server, INVITED).await, pages_asked(&server, SPACE).await),
         (0, 0, 0)
     );
+    assert_eq!(pages_asked(&server, DIRECT).await, 1, "un canal écarté lu en «\u{a0}Tous\u{a0}»");
 }
 
 /// Indéchiffrable, supprimé, état, réaction, vidéo, audio, demande de
@@ -1417,7 +1419,7 @@ async fn un_canal_choisi_puis_quitte_se_dit_au_journal() {
     let (batch, journal) = with_journal(collected(&client, &scope, &cursors)).await;
     assert_eq!((read_rooms(&batch), batch.rooms, batch.skipped), (vec![ROOM], 1, 0));
     assert_eq!(pages_asked(&server, SECOND_ROOM).await, 0, "le canal quitté a été lu");
-    assert!(journal.contains("canaux choisis qui ne sont plus rejoints : 1 sur 2"), "{journal}");
+    assert!(journal.contains("canaux des réglages qui ne sont plus rejoints : 1 sur 2"), "{journal}");
 
     // Le témoin : tous rejoints, le journal n'en dit rien.
     let scope = only(&[ROOM]);
@@ -1492,10 +1494,9 @@ async fn une_page_entiere_au_dela_de_la_borne_arrete_la_remontee() {
     assert_eq!(journal.matches("repère introuvable").count(), 2, "{journal}");
 }
 
-/// « Sans les conversations privées » écarte les salons que le compte a
-/// marqués comme tels (`m.direct`), ceux que la liste des salons range parmi
-/// les conversations privées. Une conversation à deux sans cette marque est
-/// lue comme un canal.
+/// La synthèse écarte les messages directs marqués comme tels (`m.direct`,
+/// ou règle d'accès `direct` : `exclusion`). Une conversation à deux sans
+/// cette marque est lue comme un canal, et nommée comme lui.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_conversation_a_deux_sans_marque_privee_est_lue_comme_un_canal() {
     let server = MatrixMockServer::new().await;
@@ -1503,7 +1504,7 @@ async fn une_conversation_a_deux_sans_marque_privee_est_lue_comme_un_canal() {
     let (_bench, client) = session(&server, json!({ DIRECT: pair })).await;
     page(&server, DIRECT, None, vec![text(OTHER, "$message", NOW - MINUTE, "Message à deux")], None).await;
 
-    let batch = collected(&client, &DigestScope::All { include_direct: false }, &Cursors::new()).await;
+    let batch = collected(&client, &only(&[DIRECT]), &Cursors::new()).await;
     assert_eq!(texts(&batch), ["Message à deux"]);
     assert_eq!(names(&batch), [("Canal sans nom", "Autre Membre")]);
 }

@@ -52,6 +52,12 @@ pub trait Host: Send + Sync {
     /// installé, ou n'est plus celui épinglé. Bloquant.
     #[cfg(all(desktop, not(sans_tauri)))]
     fn engine(&self) -> Result<PathBuf>;
+    /// Ouvre, ou ramène devant en la relisant, la fenêtre où l'agent confirme
+    /// l'adresse du service de synthèse en attente (`digest_confirm.rs`).
+    /// Elle n'existe que dans l'app.
+    fn confirm_address(&self) -> Result<()> {
+        Err(anyhow::anyhow!("La confirmation de l'adresse du service de synthèse n'existe que dans l'app de bureau."))
+    }
 }
 
 impl dyn Host {
@@ -104,5 +110,9 @@ impl Host for AppHandle {
     #[cfg(desktop)]
     fn engine(&self) -> Result<PathBuf> {
         crate::iterion::workflow::installed(self)
+    }
+
+    fn confirm_address(&self) -> Result<()> {
+        crate::digest_confirm::open(self)
     }
 }

@@ -36,6 +36,8 @@ Pour un bug, partez de ce que la personne voit :
 | `logs.rs`, `journal_requetes.rs` | Journal du bureau dans un fichier ; une ligne par requête en erreur |
 | `open_files.rs` | Mac et Linux : la limite des fichiers ouverts, relevée au lancement |
 | `navigation.rs`, `browser.rs` | La fenêtre ne quitte jamais l’app ; les liens s’ouvrent dans le navigateur du système |
+| `digest_confirm.rs` | Synthèse : la fenêtre à part où l’agent confirme l’adresse du service et saisit sa clé (page `confirmer-adresse.html`, script `src/confirmer-adresse.ts`), son garde de navigation (sa seule page), et son greffon intégré, que seule sa capacité (`capabilities/digest-confirm.json`) permet |
+| `zoom.rs` | Taille du texte de la fenêtre principale : menu Présentation du Mac, raccourcis Ctrl de Windows et Linux (`window_zoom`, qui ne règle que la fenêtre qui l’appelle) |
 | `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé une fois après un clic de l’agent, pour un message vocal (#964) |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
@@ -58,13 +60,13 @@ Dans `matrix/`, un module par domaine :
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |
-| `digest.rs` | Synthèse : réglages, clé du service et synthèses, chiffrés dans la base du compte ; les sept commandes `digest_*` |
-| `digest/run.rs` | Synthèse, une exécution (#1021) : la place (une seule à la fois), la collecte, le lancement d’iterion, le rangement, l’aperçu, la liste des modèles, la tâche du rythme, les arrêts, et les phrases d’un échec |
-| `digest/collect.rs` | Les messages récents des canaux choisis, lus sur le serveur ; les noms envoyés au modèle |
+| `digest.rs` | Synthèse : réglages, clé du service et synthèses, chiffrés dans la base du compte ; adresse en attente de confirmation et jeton de l’enregistrement montré ; canaux jamais lus (`exclusion`, `digest_read_exclusion` à chaque lecture), admissibilité de chaque salon, canaux à confirmer du mode « Tous » ; annonce quand la liste des salons les change ; les commandes `digest_*` |
+| `digest/run.rs` | Synthèse, une exécution (#1021) : la place (une seule à la fois), les canaux écartés au moment de lire, la collecte, le lancement d’iterion, le rangement, l’aperçu, la liste des modèles, la tâche du rythme, les arrêts, et les phrases d’un échec |
+| `digest/collect.rs` | Les messages récents des canaux admis, lus sur le serveur ; les noms envoyés au modèle |
 | `digest/recipe.rs`, `digest/digest.bot` | Ce qu’iterion reçoit : la recette d’un lot, et le workflow avec son prompt |
 | `digest/output.rs` | La sortie du modèle, revalidée avant d’être rangée |
 | `digest/schedule.rs` | Quand une exécution est due ; l’heure locale du poste |
-| `digest/secret.rs`, `digest/model.rs` | La clé du service et son adresse ; les types du lot, des repères et de la synthèse validée |
+| `digest/secret.rs`, `digest/model.rs` | La clé du service et son adresse, seul lecteur de la clé rangée ; les types du lot, des repères et de la synthèse validée |
 | `room_mentions.rs`, `pushers.rs` | Ignorer @room dans un canal ; diagnostic du push |
 | `startup.rs` | Mesures du démarrage et de la mémoire, dans le journal |
 
@@ -108,8 +110,8 @@ Une erreur à ces endroits déconnecte les agents, perd des données ou expose d
 | Stockage local | la base du SDK et sa phrase de passe (`matrix.rs`), `matrix/saved.rs`, `matrix/search.rs`, `matrix/drafts.rs`, `matrix/digest.rs` et `matrix/digest/secret.rs` (clé d’un service tiers), `matrix/digest/model.rs` (la dernière exécution et les repères, dans une seule valeur), `backup.rs` | Tout ce qui est écrit sur le disque est chiffré ; un changement de format doit relire l’ancien, ou l’abandonner proprement. Une exception, le temps d’un lancement : le dossier de travail d’iterion, en clair |
 | Mise à jour automatique | `updates.rs`, `tauri.conf.json` (clé publique, adresses), `outils/preparer-mise-a-jour.sh`, `build.yml`, `version.yml` | Une mise à jour cassée ne se répare pas par une mise à jour : il faut que chaque agent réinstalle |
 | Moteur d’IA téléchargé | `iterion.rs`, `iterion/pin.rs`, `iterion/desktop/workflow.rs`, `outils/epingler-iterion.sh` | Alpaga lance ce programme sur le poste de l’agent : seul le binaire épinglé, à l’octet près, doit pouvoir tourner. Pour une synthèse, il reçoit la clé du service dans son environnement et les messages dans son dossier de travail, qui doit disparaître après chaque lancement |
-| Synthèse : ce qui sort de l’appareil (#1021) | `matrix/digest/run.rs`, `collect.rs`, `recipe.rs`, `digest.bot` et `secret.rs`, dans `matrix/digest/` | Des messages, ceux des salons chiffrés compris, partent vers un service tiers choisi par l’agent. Ni la clé du service ni un identifiant Matrix ne doivent s’y glisser, et la clé ne doit partir que vers son adresse |
-| Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir |
+| Synthèse : ce qui sort de l’appareil (#1021) | `matrix/digest/run.rs`, `collect.rs`, `recipe.rs`, `digest.bot` et `secret.rs`, dans `matrix/digest/` | Des messages, ceux des salons chiffrés compris, partent vers un service tiers choisi par l’agent. Ni la clé du service ni un identifiant Matrix ne doivent s’y glisser, la clé ne doit partir que vers son adresse, et aucun canal exclu (message direct, salon ouvert aux externes, règle inconnue) ne doit être lu |
+| Droits de la page | `tauri.conf.json` (CSP), `src-tauri/capabilities/`, `digest_confirm.rs` et `build.rs` (greffon de la fenêtre de confirmation), `zoom.rs` | La page n’a le droit d’appeler que le moteur ; l’élargir ouvre l’app à ce qu’un message peut contenir. Donner à `main` les permissions `digest-confirm:*` laisserait un script injecté confirmer sa propre adresse de synthèse ; lui rendre `core:default`, `set_webview_zoom` ou `set_theme` lui laisserait déformer la fenêtre de confirmation. Une commande de l’app qui recevrait une clé du service la laisserait choisir le compte qui reçoit les messages |
 | Contenu reçu | `lib/markdown.tsx`, `matrix/antivirus.rs`, `matrix/previews.rs`, `media.rs`, `matrix/digest/output.rs` (la sortie du modèle de la synthèse) | Ce contenu vient d’autres comptes, peut-être malveillants ; la sortie du modèle vient d’un service tiers qui a lu leurs messages |
 
 Une PR qui touche une de ces zones le dit dans sa description, et se fait relire avant fusion.
@@ -147,8 +149,8 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
-| Synthèse (réglages, clé, synthèses gardées) | `digest_tests.rs` | | |
-| Synthèse, une exécution : la place, le rangement, les repères, l’aperçu, la liste des modèles, les arrêts, le rythme, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
+| Synthèse (réglages, clé, synthèses gardées, canaux admis, adresse à confirmer) | `digest_tests.rs`, et les essais de `digest_confirm.rs`, dans `src-tauri/src/` | `src/confirmer-adresse.test.ts` | `e2e/bureau/confirmer-adresse.spec.ts` |
+| Synthèse, une exécution : la place, le rangement, les repères, l’aperçu, la liste des modèles, les arrêts, le rythme, les canaux exclus au moment de lire, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
 | Synthèse, ce qui est lu : périmètre, genres de messages, modifications, plafonds, repères, noms sans identifiant | `digest/collect_tests.rs`, avec `/messages` simulé | | |
 | Synthèse, ce qu’iterion reçoit et ce qu’il rend : recette, variables du workflow ; validation de la sortie du modèle | `digest/recipe_tests.rs`, `digest/output_tests.rs` | | |
 | Synthèse, le rythme : échéances, heure locale | `digest/schedule_tests.rs` | | |

@@ -55,12 +55,19 @@ const FAILED_WITHOUT_CODE: &str = "La synthèse a échoué (statut failed, code 
 /// Ce qu'un service écrirait autour de la clé qu'il refuse.
 const SAID_ABOUT_KEY: &str = "texte-factice-du-service-sur-la-cle";
 
-/// Le salon du banc : sa création, l'arrivée du compte, puis `more`.
+/// La règle d'accès Tchap d'un salon fermé aux externes : la synthèse peut le lire.
+fn restricted(tag: &str) -> Value {
+    state("im.vector.room.access_rules", "", OTHER, &format!("$acces-{tag}"), 2, json!({ "rule": "restricted" }))
+}
+
+/// Le salon du banc : sa création, l'arrivée du compte, sa règle d'accès
+/// (fermé aux externes), puis `more`.
 fn room(more: Vec<Value>) -> Value {
     let me = user_id();
     let mut events = vec![
         state("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
         state("m.room.member", &me, &me, "$arrivee", 2, json!({ "membership": "join" })),
+        restricted("atlas"),
     ];
     events.extend(more);
     joined(events, vec![])
@@ -148,9 +155,45 @@ fn every(hours: u8) -> DigestConfig {
     DigestConfig { schedule: DigestSchedule::Every { hours }, ..config() }
 }
 
-/// Active la synthèse avec ces réglages et la clé du banc.
+/// Active la synthèse avec ces réglages. Une adresse en attente est
+/// confirmée avec la clé du banc, saisie dans la fenêtre de confirmation.
 async fn configure(bench: &Bench, config: DigestConfig) -> DigestState {
-    bench.service.clone().digest_configure(config, Some(KEY.to_owned())).await.expect("réglages acceptés")
+    let state = bench.service.clone().digest_configure(config).await.expect("réglages acceptés");
+    if state.pending_address.is_none() {
+        return state;
+    }
+    confirm(bench, KEY).await.expect("adresse confirmée")
+}
+
+/// La fenêtre de confirmation confirme l'adresse qu'elle montre, avec `key`.
+async fn confirm(bench: &Bench, key: &str) -> Result<DigestState> {
+    let token = bench.service.clone().digest_pending().await?.context("aucune adresse en attente")?.token;
+    bench.service.clone().digest_decide(token, true, Some(key.to_owned())).await
+}
+
+/// Range ces réglages, puis la clé `key` saisie dans la fenêtre de
+/// confirmation, qui s'ouvre aussi pour une adresse déjà confirmée.
+async fn configure_with(bench: &Bench, config: DigestConfig, key: &str) -> Result<DigestState> {
+    let state = bench.service.clone().digest_configure(config).await?;
+    if state.pending_address.is_none() {
+        bench.service.clone().digest_request_key().await?;
+    }
+    confirm(bench, key).await
+}
+
+/// « Tous les canaux », réglages « Tous » vides : le moteur les remplit.
+fn all() -> DigestScope {
+    DigestScope::All { rooms: Vec::new(), dismissed: Vec::new() }
+}
+
+/// Range directement des réglages « Tous » sur le canal du banc, et la clé du
+/// banc : une session sans salon ne peut pas les faire accepter. Rangés, des
+/// réglages « Tous » gardent leurs canaux (`all_scope`).
+async fn kept_all(bench: &Bench, config: DigestConfig) {
+    let store = bench.service.saved_store().await.unwrap();
+    let scope = DigestScope::All { rooms: vec![ROOM.to_owned()], dismissed: Vec::new() };
+    store.write_value(CONFIG_KEY, &DigestConfig { scope, ..config }).await.unwrap();
+    secret::keep(&store, SERVICE, KEY).await.unwrap();
 }
 
 async fn run(bench: &Bench) -> Result<DigestState> {
@@ -1312,23 +1355,24 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     let server = MatrixMockServer::new().await;
     // Une session sans salon : aucun salon n'y ajoute de tâche en cours de route.
     let mut bench = open_session(&server).await;
-    let every = |hours| DigestConfig { scope: DigestScope::All { include_direct: false }, ..every(hours) };
-    // Sans synthèse activée : pas de tâche du rythme, et dix tâches de session.
+    let every = |hours| DigestConfig { scope: all(), ..every(hours) };
+    // Sans synthèse activée : pas de tâche du rythme, et onze tâches de session.
     assert!(rhythm(&bench).await.is_none(), "une tâche du rythme sans synthèse activée");
-    assert_eq!(bench.service.session_tasks().await, 10);
+    assert_eq!(bench.service.session_tasks().await, 11);
 
     // Activée : une tâche, à part de celles de la session.
+    kept_all(&bench, every(2)).await;
     configure(&bench, every(2)).await;
     let first = rhythm(&bench).await.expect("une tâche du rythme, la synthèse activée");
     assert!(!first.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 10);
+    assert_eq!(bench.service.session_tasks().await, 11);
 
     // De nouveaux réglages : la tâche précédente est abandonnée, une neuve la remplace.
     configure(&bench, every(4)).await;
     let second = rhythm(&bench).await.expect("une tâche du rythme, après de nouveaux réglages");
     until("tâche précédente abandonnée", || first.is_finished()).await;
     assert!(!second.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 10);
+    assert_eq!(bench.service.session_tasks().await, 11);
 
     // L'app se ferme : la tâche s'arrête. Elle repart à l'ouverture, la synthèse étant activée.
     bench.close_app().await;
@@ -1338,7 +1382,7 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
     let third = rhythm(&bench).await.expect("une tâche du rythme, à l'ouverture de la session");
     assert!(!third.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 10);
+    assert_eq!(bench.service.session_tasks().await, 11);
 
     // Désactivée : plus de tâche.
     bench.service.clone().digest_disable().await.unwrap();
@@ -1458,6 +1502,7 @@ async fn un_corpus_hostile_ne_fait_partir_aucun_identifiant_matrix() {
                     json!({ "creator": OTHER, "room_version": "10" }),
                 ),
                 state("m.room.member", &me, &me, &format!("$arrivee-{tag}"), 2, json!({ "membership": "join" })),
+                restricted(tag),
                 state("m.room.name", "", OTHER, &format!("$nom-{tag}"), 3, json!({ "name": name })),
                 state("m.room.member", OTHER, OTHER, &format!("$membre-{tag}"), 4, named),
             ],
@@ -1510,7 +1555,7 @@ async fn un_corpus_hostile_ne_fait_partir_aucun_identifiant_matrix() {
         let messages = format!("/_matrix/client/v3/rooms/{room}/messages");
         Mock::given(method("GET")).and(path(messages)).respond_with(page(events)).mount(server.server()).await;
     }
-    configure(&bench, DigestConfig { scope: DigestScope::All { include_direct: true }, ..config() }).await;
+    configure(&bench, DigestConfig { scope: all(), ..config() }).await;
     let dir = Dir::new();
     let received = dir.0.join("recette-recue.json");
     install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &nothing_output()));
@@ -1536,14 +1581,13 @@ async fn un_corpus_hostile_ne_fait_partir_aucun_identifiant_matrix() {
             "Voyez avec @collegue:localhost pour la suite.",
             "budget",
             "conseil",
-            "direct",
         ]
     );
     // Les noms : jamais un identifiant, ni rien qui en porte un.
     let channels: HashSet<String> = field("channel").into_iter().collect();
     let authors: HashSet<String> = field("author").into_iter().collect();
     let set = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<HashSet<String>>();
-    assert_eq!(channels, set(&["Projet Atlas", "Canal sans nom", "Conversation"]));
+    assert_eq!(channels, set(&["Projet Atlas", "Canal sans nom"]));
     assert_eq!(authors, set(&["Autre Membre", "Membre"]));
     // Toute la recette : le serveur des identifiants n'y est nommé qu'une fois, par le témoin.
     assert_eq!(recipe.matches("localhost").count(), 1, "un identifiant Matrix dans la recette : {recipe}");
@@ -1592,23 +1636,24 @@ fn with_model(model: &str) -> DigestConfig {
     DigestConfig { service: DigestService { model: model.to_owned(), ..config().service }, ..config() }
 }
 
-/// Un nom de modèle qui porte la clé du service est refusé par les réglages,
-/// que la clé soit donnée ou déjà rangée, et rien n'en est rangé.
+/// Un nom de modèle qui porte la clé du service est refusé, que la clé
+/// arrive par la fenêtre de confirmation ou soit déjà rangée, et la clé
+/// n'en est pas rangée.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_modele_qui_porte_la_cle_est_refuse_par_les_reglages() {
     const REFUSED: &str = "Modèle refusé\u{a0}: il contient la clé du service.";
     let server = MatrixMockServer::new().await;
     let bench = session(&server).await;
-    // La clé donnée avec les réglages.
-    let given = bench.service.clone().digest_configure(with_model(&format!("modele-{KEY}")), Some(KEY.to_owned()));
-    assert_eq!(refusal("modèle qui porte la clé donnée", given.await), REFUSED);
-    assert_eq!(raw(&bench, CONFIG_KEY).await, None, "réglages rangés malgré le refus");
+    // La clé saisie dans la fenêtre, après les réglages.
+    let given = configure_with(&bench, with_model(&format!("modele-{KEY}")), KEY).await;
+    assert_eq!(refusal("modèle qui porte la clé saisie", given), REFUSED);
     let state = read_state(&bench).await;
-    assert!(!state.enabled && !state.has_key, "clé rangée malgré le refus");
+    assert!(!state.has_key && state.pending_address.is_some(), "clé rangée malgré le refus");
+    assert_eq!(secret::stored(&bench.service.saved_store().await.unwrap()).await, None);
 
     // La clé déjà rangée.
     configure(&bench, config()).await;
-    let kept = bench.service.clone().digest_configure(with_model(KEY), None);
+    let kept = bench.service.clone().digest_configure(with_model(KEY));
     assert_eq!(refusal("modèle qui porte la clé rangée", kept.await), REFUSED);
     let state = read_state(&bench).await;
     assert_eq!(state.config.map(|config| config.service.model).as_deref(), Some("modele-essai"));
@@ -1620,7 +1665,8 @@ async fn un_modele_qui_porte_la_cle_est_refuse_par_les_reglages() {
 async fn une_cle_courte_ne_fait_refuser_aucun_modele() {
     let server = MatrixMockServer::new().await;
     let bench = session(&server).await;
-    let configured = |model: String, key: String| bench.service.clone().digest_configure(with_model(&model), Some(key));
+    let on = &bench;
+    let configured = |model: String, key: String| async move { configure_with(on, with_model(&model), &key).await };
     configured("mixtral-8x7b-instruct".to_owned(), "x".to_owned()).await.expect("une clé d'un caractère");
     let fifteen = "k".repeat(15);
     configured(format!("modele-{fifteen}"), fifteen).await.expect("une clé de quinze caractères");
@@ -1686,7 +1732,7 @@ async fn titles_given(bench: &Bench, dir: &Dir, output: &Value) -> Value {
 async fn un_titre_ecrit_avant_un_changement_de_service_ou_de_canaux_ne_repart_pas() {
     let elsewhere =
         || DigestConfig { service: DigestService { base_url: ELSEWHERE.to_owned(), ..config().service }, ..config() };
-    let all = || DigestConfig { scope: DigestScope::All { include_direct: false }, ..config() };
+    let all = || DigestConfig { scope: all(), ..config() };
     for (what, changed) in [("autre service", elsewhere()), ("autres canaux", all())] {
         let server = MatrixMockServer::new().await;
         let bench = session(&server).await;
@@ -1734,7 +1780,7 @@ async fn sans_aucun_canal_a_lire_l_execution_le_dit() {
     // Tous les canaux, pour un compte sans aucun salon.
     let server = MatrixMockServer::new().await;
     let bench = open_session(&server).await;
-    configure(&bench, DigestConfig { scope: DigestScope::All { include_direct: false }, ..config() }).await;
+    kept_all(&bench, config()).await;
     install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
     let done = run(&bench).await.expect("un échec de l'exécution n'est pas une erreur de la commande");
     let last = done.last_run.expect("exécution notée");

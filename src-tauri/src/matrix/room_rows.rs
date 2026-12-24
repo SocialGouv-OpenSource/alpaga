@@ -59,18 +59,33 @@ impl Dirty {
 pub(super) struct RoomsRefresh {
     notify: Notify,
     dirty: Mutex<Dirty>,
+    /// Demandes de recalcul de tous les salons, pour les essais.
+    #[cfg(test)]
+    pub all_requests: std::sync::atomic::AtomicUsize,
+    /// Salons demandés par la tâche des canaux de la synthèse, pour les essais.
+    #[cfg(test)]
+    pub digest_marks: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for RoomsRefresh {
     fn default() -> Self {
         // La première liste se calcule en entier.
-        Self { notify: Notify::new(), dirty: Mutex::new(Dirty::all()) }
+        Self {
+            notify: Notify::new(),
+            dirty: Mutex::new(Dirty::all()),
+            #[cfg(test)]
+            all_requests: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            digest_marks: std::sync::atomic::AtomicUsize::new(0),
+        }
     }
 }
 
 impl RoomsRefresh {
     /// Tous les salons sont à recalculer (le nom reste celui de `Notify`).
     pub fn notify_one(&self) {
+        #[cfg(test)]
+        self.all_requests.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.dirty.lock().unwrap().all = true;
         self.notify.notify_one();
     }
@@ -100,7 +115,7 @@ impl RoomsRefresh {
 pub(super) struct Row {
     fingerprint: u64,
     /// La règle d'accès lue dans l'état du salon, s'il la porte.
-    pub local_rule: Option<Option<bool>>,
+    pub local_rule: Option<super::AccessRule>,
     pub channel: Channel,
 }
 
@@ -119,8 +134,15 @@ impl RowCache {
         self.rows.get(room_id).filter(|row| row.fingerprint == fingerprint)
     }
 
-    pub fn keep(&mut self, room_id: String, fingerprint: u64, local_rule: Option<Option<bool>>, channel: Channel) {
+    pub fn keep(&mut self, room_id: String, fingerprint: u64, local_rule: Option<super::AccessRule>, channel: Channel) {
         self.rows.insert(room_id, Row { fingerprint, local_rule, channel });
+    }
+
+    /// La règle d'accès de la copie locale du salon, telle que le dernier
+    /// calcul l'a lue ; `None` si elle ne la porte pas, ou s'il n'est pas dans
+    /// la liste.
+    pub fn local_rule(&self, room_id: &str) -> Option<super::AccessRule> {
+        self.rows.get(room_id).and_then(|row| row.local_rule)
     }
 
     /// Oublie les salons qui ne sont plus dans la liste.

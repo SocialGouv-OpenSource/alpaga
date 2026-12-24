@@ -31,11 +31,10 @@ use serde_json::Value;
 
 use super::{
     super::{Active, Arc, MatrixService, reminders::now_ms, saved::SavedStore},
-    AVAILABLE, CONFIG_KEY, DIGEST_CHANGED, DigestConfig, DigestEntry, DigestRun, DigestSchedule, DigestState,
-    ENTRIES_KEY, LAST_RUN_KEY, NO_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule, checked, checked_key,
-    checked_url,
+    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestRun, DigestSchedule, DigestScope, DigestState, ENTRIES_KEY,
+    LAST_RUN_KEY, NO_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule, checked, checked_key, checked_url,
     collect::collect,
-    joined_by, kept,
+    kept,
     model::{Batch, Cursors, Progress, RUN_DIR, Summary},
     output::validated,
     recipe, schedule, secret,
@@ -220,7 +219,10 @@ impl MatrixService {
         key: Option<String>,
     ) -> Result<Option<DigestEntry>> {
         let client = self.client().await?;
-        let config = checked(AVAILABLE, config, joined_by(&client))?;
+        let config = checked(AVAILABLE, config)?;
+        if let DigestScope::Selected { rooms } = &config.scope {
+            self.check_admitted(&client, rooms).await?;
+        }
         let service = self.digest_service(&config.service.base_url, key.as_deref()).await?;
         let ticket = self.digest_begin().await?;
         let plan = Plan { service, config, cursors: Cursors::new(), recent: Vec::new() };
@@ -366,7 +368,7 @@ impl MatrixService {
                 if last_run.and_then(|run| run.error).as_deref() != Some(BAD_SCHEDULE) {
                     tracing::warn!("synthèse : rythme rangé refusé, aucune exécution ne part");
                     write(&store, Verdict::Failed(BAD_SCHEDULE.to_owned())).await?;
-                    self.changed(&store).await?;
+                    self.changed(&self.client().await?, &store).await?;
                 }
                 return Ok(());
             }
@@ -417,7 +419,7 @@ impl MatrixService {
         }
         let ticket =
             Ticket { store_dir: active.store_dir.clone(), client: active.client.clone(), handle: Handle::new() };
-        self.app.emit(DIGEST_CHANGED, kept.state(true))?;
+        self.announce(&self.state_with(&ticket.client, kept, true).await)?;
         active.digest.current = Some(ticket.handle.clone());
         *self.digest_handle.lock().unwrap() = Some(ticket.handle.clone());
         tracing::info!("synthèse : exécution commencée");
@@ -557,8 +559,8 @@ impl MatrixService {
         // Libérée même si une écriture a échoué : sinon plus aucune exécution ne partirait.
         slot.current = None;
         // L'interface reçoit l'état réel, puis l'appelant l'erreur d'écriture s'il y en a une.
-        let state = kept(&store).await?.state(false);
-        self.app.emit(DIGEST_CHANGED, &state)?;
+        let state = self.state_with(&ticket.client, kept(&store).await?, false).await;
+        self.announce(&state)?;
         written.map(|()| Some(state))
     }
 

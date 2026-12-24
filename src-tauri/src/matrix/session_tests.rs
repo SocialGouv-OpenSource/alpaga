@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -75,6 +75,8 @@ struct Seen {
     /// Le binaire d'iterion « installé » (#1021) : un faux, posé par l'essai.
     #[cfg(all(desktop, not(sans_tauri)))]
     engine: Mutex<Option<PathBuf>>,
+    /// Ouvertures de la fenêtre de confirmation de l'adresse de la synthèse.
+    confirm_windows: AtomicUsize,
 }
 
 /// L'app autour du service, tout en mémoire.
@@ -137,6 +139,11 @@ impl Host for FakeHost {
     #[cfg(all(desktop, not(sans_tauri)))]
     fn engine(&self) -> Result<PathBuf> {
         self.seen.engine.lock().unwrap().clone().ok_or_else(|| anyhow!("iterion n'est pas installé sur le banc"))
+    }
+
+    fn confirm_address(&self) -> Result<()> {
+        self.seen.confirm_windows.fetch_add(1, Ordering::Relaxed);
+        Ok(())
     }
 }
 
@@ -296,6 +303,11 @@ impl Bench {
     pub(super) fn emitted(&self, event: &str) -> Vec<Value> {
         let events = self.seen.events.lock().unwrap();
         events.iter().filter(|(name, _)| name == event).map(|(_, payload)| payload.clone()).collect()
+    }
+
+    /// Combien de fois la fenêtre de confirmation de l'adresse s'est ouverte.
+    pub(super) fn confirm_windows(&self) -> usize {
+        self.seen.confirm_windows.load(Ordering::Relaxed)
     }
 
     /// Tout ce que le moteur a envoyé à l'interface, quel que soit le nom.
