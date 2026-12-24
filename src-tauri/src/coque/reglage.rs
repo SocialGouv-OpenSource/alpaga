@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use super::{declaration::Integration, registre::Registered};
+use super::{declaration::Integration, registre::Registered, source::Secret};
 
 const FILE: &str = "integrations.json";
 
@@ -46,7 +46,7 @@ impl Settings {
     }
 
     /// Le fichier nomme cette clé, allumée ou éteinte.
-    fn names(&self, key: &str) -> bool {
+    pub fn names(&self, key: &str) -> bool {
         self.0.contains_key(key)
     }
 
@@ -65,6 +65,7 @@ impl Settings {
                 description: integration.setting.description,
                 actif: self.enabled(integration.key),
                 onglet: (integration.opens_alone && self.enabled(integration.key)).then_some(integration.title),
+                secret: None,
             })
             .collect()
     }
@@ -91,6 +92,9 @@ pub struct SettingBox {
     /// Le titre de son onglet, si elle est allumée et s'ouvre seule : la page
     /// propose alors de l'ouvrir.
     pub onglet: Option<&'static str>,
+    /// Le secret que sa source attend sur ce poste, et s'il est là. Jamais sa
+    /// valeur. Rempli seulement pour la page des réglages, qui le demande.
+    pub secret: Option<Secret>,
 }
 
 static LOADED: Mutex<Option<Settings>> = Mutex::new(None);

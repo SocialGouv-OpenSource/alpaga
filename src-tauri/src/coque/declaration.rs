@@ -9,7 +9,9 @@
 //!
 //! Une page d'un autre éditeur sans droit au micro n'ouvre pas d'onglet : voir [`Permission`].
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
+
+use super::source::{Configured, State};
 
 /// Temps le plus long laissé à une intégration pour finir quand on la ferme.
 pub const MAX_CLOSING: Duration = Duration::from_secs(2);
@@ -163,6 +165,25 @@ pub const SHELL_GENRE: &str = "coque";
 /// ([`Integration::opens_alone`]) : la même que son entrée de menu.
 pub const OPEN_ACTION: &str = "ouvrir";
 
+/// Le genre de messages par lequel une page demande à relire sa source ([`Source`]).
+/// Il ne porte rien : la page ne choisit ni quoi, ni où. Aucune intégration ne le
+/// déclare elle-même.
+pub const REFRESH_GENRE: &str = "actualiser";
+
+/// Les données d'un service, que le moteur lit pour la page (`source.rs`). La page
+/// n'en connaît ni l'adresse ni le secret, et l'intégration ne voit pas le secret.
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+    /// Le nom du secret, pour son champ dans les réglages : « Clé d'accès au service ».
+    pub secret: &'static str,
+    /// La demande que décrit la configuration du poste, lue dans ce dossier. Sans
+    /// configuration, rien n'est demandé et rien ne se montre. L'erreur dit où elle
+    /// est mauvaise, jamais ce qu'elle porte.
+    pub query: fn(&Path) -> Configured,
+    /// Ce que la page reçoit, à l'ouverture puis à chaque lecture.
+    pub shown: fn(&Path, &State) -> serde_json::Value,
+}
+
 /// Un fichier de la page, embarqué dans le binaire de l'app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Embedded {
@@ -184,7 +205,7 @@ pub struct Empty {
     pub actions: &'static [Action],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Integration {
     /// Clé de l'intégration : « notes ».
     pub key: &'static str,
@@ -207,6 +228,8 @@ pub struct Integration {
     pub page: Page,
     pub permissions: &'static [Permission],
     pub network: Network,
+    /// Les données que le moteur lit pour elle, auprès d'un service.
+    pub source: Option<Source>,
     /// Les genres de messages que la page peut envoyer à la coque.
     pub messages: &'static [&'static str],
     /// Elle peut demander tout l'écran : la barre d'onglets se retire, le temps
@@ -256,6 +279,7 @@ impl Integration {
             page: Page { wasm: false, inline_styles: false, local_data: false },
             permissions: &[],
             network: Network::None,
+            source: None,
             messages: &[],
             fullscreen: false,
             profile: None,
@@ -321,6 +345,10 @@ impl Integration {
         check(self.generated.iter().all(|file| path(file)), "fichier écrit par le moteur mal nommé");
         check(self.messages.iter().all(|genre| word(genre)), "genre de message mal formé");
         check(!self.messages.contains(&SHELL_GENRE), "genre de message réservé à la coque");
+        check(!self.messages.contains(&REFRESH_GENRE), "genre de message réservé à la source");
+        check(self.source.is_none_or(|source| !source.secret.trim().is_empty()), "source sans nom pour son secret");
+        // Ce que le moteur lit pour elle ne doit pas pouvoir repartir d'elle.
+        check(self.source.is_none() || self.network == Network::None, "source lue pour une page qui a son réseau");
         check(self.own_code || self.allows(Permission::Microphone), "code d'un autre éditeur, sans droit au micro");
         check(self.single, "plusieurs exemplaires\u{a0}: pas encore");
         check(

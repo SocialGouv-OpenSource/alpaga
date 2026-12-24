@@ -391,3 +391,12 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Le secret qu'attend une intégration, sous sa case dans les réglages. */
+.coque-secret {
+  display: grid;
+  gap: 6px;
+}
+.coque-secret .field-hint {
+  margin: 0;
+}

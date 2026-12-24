@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use super::{
-    declaration::{Form, Integration, Permission, SHELL_GENRE},
+    declaration::{Form, Integration, Permission, REFRESH_GENRE, SHELL_GENRE},
     reseau::{self, Host},
 };
 
@@ -169,6 +169,11 @@ impl Rules {
             };
             let contenu = *words.iter().find(|word| **word == raw.contenu)?;
             return Some(Message { genre: SHELL_GENRE, rang: 0, contenu: contenu.to_owned() });
+        }
+        // Relire sa source : le mot seul. Ce qu'il porterait est laissé ici.
+        if raw.genre == REFRESH_GENRE {
+            let asked = Message { genre: REFRESH_GENRE, rang: 0, contenu: String::new() };
+            return self.integration.source.is_some().then_some(asked);
         }
         let genre = self.integration.messages.iter().copied().find(|declared| *declared == raw.genre)?;
         Some(Message { genre, rang: raw.rang, contenu: raw.contenu })
