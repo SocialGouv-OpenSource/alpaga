@@ -504,13 +504,20 @@ window.addEventListener("alpaga-plein-ecran", (e) => {
   disposer();
   if (choisi < 0 && !groupe) repos();
 });
-// La page change de largeur avant ou après ce message : la scène, qui en change aussi, se redispose.
+/** Le centième de la largeur que la page aurait à 100 %, pour ses tailles de texte (`parc.css`). */
+function suivreLaLargeur() {
+  const { style } = document.documentElement;
+  if (zoom === 1) style.removeProperty("--centieme");
+  else style.setProperty("--centieme", `${(innerWidth * zoom) / 100}px`);
+  disposer();
+}
+// La page change de largeur avant ou après ce message : elle se remesure les deux fois.
 window.addEventListener("alpaga-taille-du-texte", ({ detail }) => {
   if (!(Number.isFinite(detail) && detail > 0)) return;
   zoom = Math.abs(detail - 1) < 0.001 ? 1 : detail;
-  document.documentElement.style.setProperty("--zoom", zoom);
-  disposer();
+  suivreLaLargeur();
 });
+addEventListener("resize", () => zoom !== 1 && suivreLaLargeur());
 $("plein").onclick = () => demanderLePleinEcran(!plein);
 // Un écran touché de tous côtés : ni menu, ni agrandissement de la page par pincement.
 for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
