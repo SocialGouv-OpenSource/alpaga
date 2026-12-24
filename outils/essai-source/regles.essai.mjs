@@ -90,5 +90,5 @@ test("une page muette ne prouve aucune absence", async () => {
 test("sur Mac, chaque geste dit ses touches de commande", () => {
   const code = readFileSync(join(import.meta.dirname, "mac.swift"), "utf8");
   assert.equal(code.split(".post(tap:").length - 1, 1, "un seul endroit envoie les gestes : `envoyer`");
-  assert.match(code, /geste\.flags = commandes\n\s*geste\.post\(tap:/);
+  assert.match(code, /geste\.flags = commandes\r?\n\s*geste\.post\(tap:/);
 });
