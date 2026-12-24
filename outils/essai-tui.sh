@@ -48,11 +48,11 @@ PY
       (source "$J/essai.env" && essai synapse --ignored --test-threads=1 "$@")
     }
     comme_la_ci() { passage reel_canal reel_liste reel_mentionner reel_message_trouve; }
-    # Avec un canal neuf à chaque tour. Les mêmes conditions qu'au premier lancement, où l'essai d'avant
+    # Avec une session neuve à chaque tour. Les mêmes conditions qu'au premier lancement, où l'essai d'avant
     # échouait 4 fois sur 10, 1 sur 4 et 6 sur 6.
-    ESSAI_ATTENTE_1=45 compter attente-canal-ouvert 6 passage reel_message_trouve
-    ESSAI_ATTENTE_0=45 compter attente-avant-d-ouvrir 8 passage reel_message_trouve
     compter comme-la-ci 14 comme_la_ci
+    ESSAI_ATTENTE_1=45 compter attente-au-second-tour 6 passage reel_message_trouve
+    ESSAI_ATTENTE_0=45 compter attente-au-premier-tour 8 passage reel_message_trouve
     outils/synapse-essai.sh arreter
     ;;
 esac

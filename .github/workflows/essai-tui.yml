@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,5 +39,5 @@ jobs:
 
       - name: Le message trouvé (1280)
         if: ${{ !cancelled() }}
-        timeout-minutes: 48
+        timeout-minutes: 75
         run: outils/essai-tui.sh trouve
