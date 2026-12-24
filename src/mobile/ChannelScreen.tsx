@@ -4,6 +4,7 @@
 import { useEffect, useRef } from "react";
 import { Composer } from "../components/Composer";
 import { BottomScroller, MessageRows } from "../components/Messages";
+import { ReplacedBanner } from "../components/ReplacedBanner";
 import { channelIntro, channelName, sentence } from "../components/ui";
 import { plural } from "../lib/format";
 import {
@@ -107,6 +108,7 @@ export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) 
         </h1>
       </header>
       <SyncBanner />
+      <ReplacedBanner c={c} mobile />
       {c.invited ? (
         <Invite c={c} />
       ) : (
@@ -119,9 +121,14 @@ export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) 
                 </div>
                 <p>{channelIntro(c, teamName, external)}</p>
               </div>
+            ) : timeline?.error ? (
+              // Un élément à part (`key`) : une alerte n’est dite que si elle apparaît (#1031).
+              <div key="erreur" className="history-status" role="alert">
+                Impossible de charger ce canal : {timeline.error}
+              </div>
             ) : (
-              <div className="history-status">
-                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+              <div key="chargement" className="history-status">
+                Chargement de l’historique…
               </div>
             )}
             <MessageRows

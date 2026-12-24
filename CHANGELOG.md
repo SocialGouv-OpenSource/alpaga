@@ -13,6 +13,91 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.26 — 23 décembre 2026
+
+- **Mac.** ⌃⌘F passe en plein écran et en sort, comme dans les autres apps. Les boutons de la fenêtre sont alignés avec le reste de la barre du haut.
+- **Téléphone.** Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il attend votre choix avant de charger vos conversations, et propose de se mettre à jour. Vos messages ne sont pas perdus.
+- **Version terminal.** Un résultat de recherche ou une mention ouvre le canal sur le message trouvé, même ancien ; Ctrl+D ramène aux derniers messages. « a » sur un message permet d’y répondre en le citant. Si votre réglage « Ignorer les mentions @room » n’a pas pu être gardé, Alpaga vous le dit.
+
+## 0.4.25 — 23 décembre 2026
+
+- **Ouverture.** Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il attend votre choix avant de charger vos conversations, et propose de se mettre à jour. Vos messages ne sont pas perdus.
+- **Appels de groupe.** Quand un appel de groupe est en cours dans un de vos canaux, Alpaga l’affiche dans la liste et en haut du canal, sur ordinateur, et vous propose de le rejoindre dans Tchap web.
+- **Mentions.** En tapant « @ », vous trouvez aussi les personnes invitées dans le canal qui n’ont pas encore accepté. Elles ne sont prévenues qu’une fois entrées.
+- **Invitations.** Une invitation refusée ne reste plus affichée après avoir fermé puis rouvert Alpaga.
+- **Notifications.** Si votre réglage « Ignorer les mentions @room » n’a pas pu être gardé en changeant le niveau de notification d’un canal, Alpaga vous le dit.
+- **Version terminal.** « alpaga-tui --version » et l’aide (« ? ») donnent le numéro de la version installée.
+
+## 0.4.24 — 23 décembre 2026 (non publiée)
+
+- Ses nouveautés sont dans la 0.4.25.
+
+## 0.4.23 — 23 décembre 2026
+
+Cette version corrige surtout la stabilité et la sécurité : installez-la sans attendre, sur tous vos appareils.
+
+Si Alpaga se ferme dès son ouverture, téléchargez cette version sur le site et installez-la par-dessus l’ancienne, sans désinstaller ni rien effacer. Sur iPhone, passez par TestFlight.
+
+- **Canaux.** Un canal remplacé par une nouvelle version n’apparaît plus en double. Si vous ouvrez l’ancien, Alpaga vous conduit au nouveau.
+- **Notifications.** Le texte d’une notification s’affiche sans les marques de mise en forme.
+
+## 0.4.22 — 23 décembre 2026
+
+Cette version améliore aussi la stabilité et la sécurité : installez-la dès que possible.
+
+- **Canaux.** Quitter un canal ne vous fait plus quitter son ancienne version.
+- **Messages.** Alpaga limite la mise en forme qu’il lit dans un message reçu : un message démesuré ne le ralentit plus. L’aperçu d’un message cité s’affiche sans les marques « ** » et « _ ».
+- **Vérification par emojis.** La demande parvient aussi à un appareil ajouté juste avant, et Alpaga vous dit quand aucun de vos appareils ne peut la recevoir. « Annuler » l’arrête vraiment, y compris sur votre autre appareil.
+- **Recherche.** Sous Windows, les mots que Windows avait pu garder de vos recherches sont effacés au premier lancement. Vous restez connecté, et vos réglages ne changent pas.
+
+## 0.4.21 — 23 décembre 2026
+
+- **Partager vers Alpaga.** Sur Android, envoyez une photo, un fichier ou un lien depuis une autre app : choisissez Alpaga, puis le canal. Rien ne part avant que vous n’appuyiez sur « Envoyer ».
+- **Canaux.** Un canal quitté depuis Tchap ou un autre appareil ne reste plus dans la liste après une longue absence. Si le canal ouvert disparaît, Alpaga dit pourquoi. Dans « Quitter le canal », les boutons ne bougent plus quand un avertissement s’affiche.
+- **Équipes.** Sur le téléphone aussi, une invitation à une équipe s’affiche sous « Invitations » : touchez-la pour rejoindre l’équipe ou refuser.
+- **Recherche.** Sous Windows, la petite fenêtre de suggestions ne s’ouvre plus sous le champ, et les mots que vous tapez ne sont plus gardés par Windows.
+- **Version terminal.** Tapez « @ » et choisissez une personne du canal pour la mentionner : elle est maintenant prévenue. « x » permet de quitter un canal, après une confirmation.
+
+## 0.4.20 — 23 décembre 2026
+
+- **Messages cités.** Quand on revient dans un canal, ou après un saut à une date, un message cité ne reste plus bloqué sur « Recherche du message cité… ». En affichage compact, la citation, le code et les listes ne recouvrent plus le nom de l’auteur.
+- **Équipes.** Une invitation à une équipe s’affiche maintenant sous « Invitations » : cliquez-la pour rejoindre l’équipe ou refuser. Sur ordinateur et dans la version terminal pour l’instant.
+- **Apparence.** « Contraste » permet de renforcer les textes, les traits et les bords d’Alpaga, sans changer le réglage de votre appareil.
+- **Recherche.** Elle ne dit plus « Indexation en cours » à chaque lancement, une fois votre historique indexé.
+- **Emoji.** Le sélecteur s’ouvre plus vite, et ne fige plus Alpaga sur les ordinateurs lents.
+- **Images.** Une image que le serveur refuse ne reste plus en chargement pendant de longues minutes.
+- **Téléphone.** Sur Android, le trombone permet aussi de prendre une photo ou d’en choisir une.
+- **Version terminal.** Ctrl+P crée un sondage et « c » clôt le vôtre. « t » montre aux autres quand vous écrivez ; c’est coupé au départ.
+
+## 0.4.19 — 23 décembre 2026
+
+- **Recherche.** Sur Mac et Linux, la recherche retrouve des messages anciens qui manquaient dans certains canaux. La remise en état se fait seule, au premier lancement.
+- **Barre latérale.** Pour mettre un canal en favori ou en basse priorité, glissez-le sur la section, même quand elle est vide : elle s’affiche le temps du geste.
+- **Messages.** Un message modifié le dit toujours, même quand il suit un autre message de la même personne. Sur Mac, « Confirmer la clôture » d’un sondage s’annule dès que vous cliquez ailleurs.
+- **Téléphone.** Après une déconnexion, Alpaga se rouvre sur la liste de vos canaux. Un message supprimé ne propose plus d’actions. Sur Android, le texte suit la taille de police du téléphone sans déformer les avatars ni les onglets, et Alpaga ne se recharge plus quand vous la changez.
+- **Accessibilité.** Avec un lecteur d’écran, un canal ou un fil qui ne se charge pas est annoncé tout de suite. Sur téléphone, VoiceOver et TalkBack disent le résultat de vos actions, comme « Tout marquer comme lu » ou un rappel programmé.
+- **Version terminal.** Vous pouvez maintenant modifier et supprimer vos messages, joindre un fichier et enregistrer une pièce jointe, voter à un sondage, rejoindre un canal de l’équipe et répondre à une invitation. Un message commencé reste dans son canal, même après fermeture. Une mention fait sonner le terminal. Les rappels, les messages enregistrés, les membres et les notifications d’un canal y sont aussi. Dans la liste des canaux, « ? » montre toutes les touches.
+
+## 0.4.18 — 23 décembre 2026
+
+- **L’app Mac est signée et contrôlée par Apple.** Alpaga s’ouvre dès l’installation, sans passer par « Ouvrir quand même ». Après cette mise à jour, macOS peut vous redemander l’accès au trousseau : choisissez « Toujours autoriser ».
+
+## 0.4.17 — 23 décembre 2026
+
+- **Messages vocaux.** Sur Mac, cliquez sur le micro de la zone de saisie pour enregistrer un message vocal. Réécoutez-le, puis envoyez-le.
+- **Ignorer une personne.** Sur sa fiche (un clic sur son nom), « Ignorer cette personne… » masque ses messages et ses invitations, dans Alpaga comme dans Tchap. « Mon compte », puis « Personnes ignorées », permet de revenir en arrière.
+- **Répondre depuis une notification.** Sur Mac, « Répondre » envoie une réponse sans ouvrir Alpaga, dans le canal ou dans le fil du message. Les notifications d’un canal quittent aussi le centre de notifications quand vous l’avez lu.
+- **Messages.** Un message très long se replie, avec « Afficher plus ». Un clic sur « (modifié) » montre les versions successives d’un message. Un bloc de code qui annonce son langage est coloré.
+- **Dates.** Le jour reste visible en haut de la conversation pendant le défilement. Un clic sur le jour, ou `/date`, mène à une autre date du canal.
+- **Apparence.** Au choix : un affichage compact des messages, une conversation centrée ou en pleine largeur, et les noms des auteurs en couleur. Le sélecteur d’emoji propose la couleur de peau, et la retient.
+- **Barre latérale.** Glissez un canal sur une section pour l’y ranger ; au clavier, « Ranger dans ».
+- **Téléphone.** Les actions d’un message proposent « Signaler… » et « Me le rappeler… ». Vous pouvez aussi créer un sondage et retrouver la liste de vos rappels. Sur iPhone, le texte suit la taille choisie dans les Réglages.
+- **Recherche.** Une recherche ne reste plus vide parce qu’un seul de ses résultats n’a pas pu être relu.
+- **Accessibilité.** Alpaga suit le contraste élevé de Windows et « Augmenter le contraste » du Mac et de l’iPhone. Dans l’image en grand, les flèches du clavier déplacent l’image zoomée.
+- **Linux.** Un clic sur l’icône ouvre ou range la fenêtre, et le menu s’ouvre au clic droit. Alpaga joue lui-même le son de ses notifications, réglable. Avec le paquet `.deb`, « À propos d’Alpaga » renvoie au site pour les mises à jour.
+- **Position.** La précision d’une position partagée s’affiche correctement (« à 30 m près »).
+- **Sécurité.** La fenêtre d’Alpaga refuse par défaut le micro, la caméra et le partage d’écran. Le micro ne s’ouvre que le temps d’enregistrer un message vocal, à votre demande.
+
 ## 0.4.15 — 22 décembre 2026
 
 - **Sécurité.** La bibliothèque Matrix passe en 0.20.1, qui corrige six failles du chiffrement et de la vérification des sessions, dont des messages qui pouvaient partir en clair dans un salon chiffré tout juste créé. Mettez à jour.

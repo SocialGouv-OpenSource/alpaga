@@ -1,0 +1,145 @@
+# alpaga-tui, Alpaga dans le terminal (tui/), joint à une version déjà publiée, pour s'installer en
+# une ligne par tui/installer.sh (#760). Lancé par build.yml sur le tag, après la publication : la
+# version ne l'attend pas, et un échec ici ne la touche pas. Entre les deux, tui/installer.sh prend
+# les binaires de la version précédente. Le relancer remplace les binaires (--clobber) :
+# `gh workflow run tui-version.yml --ref vX.Y.Z`.
+# Sur main, à la demande : construit les binaires, sans rien publier.
+name: TUI de la version
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  # Comme « choix-mac » de build.yml, en court : le Mac de l'utilisateur s'il est libre, ou occupé.
+  # Un job de la file l'occupe une à deux minutes : l'attendre vaut mieux qu'une heure chez GitHub
+  # (0.4.19, #1101).
+  choix-mac:
+    name: Mac de l'utilisateur ou de GitHub
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    outputs:
+      machine: ${{ steps.choix.outputs.machine }}
+    steps:
+      - name: Choisir
+        id: choix
+        env:
+          MAC_LOCAL: ${{ vars.MAC_LOCAL }}
+          REF: ${{ github.ref }}
+        run: |
+          machine='"macos-26-intel"'
+          read -r heure libres raison <<< "${MAC_LOCAL:-0 0 absent}"
+          [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
+          [[ "$libres" =~ ^[0-9]+$ ]] || libres=0
+          age=$(( $(date +%s) - heure ))
+          case "$REF" in
+            refs/tags/v* | refs/heads/main)
+              if [ "$age" -ge 0 ] && [ "$age" -lt 300 ] && { [ "$libres" -ge 1 ] || [ "$raison" = occupé ]; }; then
+                machine='["self-hosted","alpaga-mac"]'
+              fi ;;
+          esac
+          echo "Choix du Mac : $machine (signal « ${MAC_LOCAL:-absent} », il y a ${age} s, sur $REF)" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "machine=$machine" >> "$GITHUB_OUTPUT"
+
+  # Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc). Mac Apple Silicon : sur le Mac de
+  # l'utilisateur, compilé sur place ; sinon en croisé depuis un Mac Intel de GitHub, un autre
+  # réservoir que les Mac arm64, qui manquent : compter une heure (0.4.12, 0.4.19), d'où la limite
+  # de 110 min. Sans cache de Rust : rien n'en écrit pour elle, et la place manque au dépôt (10 Go
+  # en tout).
+  tui:
+    name: TUI (${{ matrix.nom }})
+    needs: choix-mac
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: alpaga-tui-linux-x64
+            cible: x86_64-unknown-linux-gnu
+          - nom: alpaga-tui-macos-arm64
+            cible: aarch64-apple-darwin
+    runs-on: ${{ matrix.nom == 'alpaga-tui-linux-x64' && 'ubuntu-22.04' || fromJSON(needs.choix-mac.outputs.machine) }}
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+          targets: ${{ matrix.cible }}
+
+      - name: Dossier de compilation du Mac de l'utilisateur
+        if: runner.environment == 'self-hosted'
+        env:
+          CIBLE: ${{ matrix.cible }}
+        run: echo "CARGO_TARGET_DIR=/Users/$(id -un)/cibles/tui-$CIBLE" >> "$GITHUB_ENV"
+
+      # Le trousseau du bureau (Secret Service) passe par D-Bus.
+      - name: Bibliothèques du système
+        if: runner.os == 'Linux'
+        run: outils/apt-installer.sh libdbus-1-dev pkg-config
+
+      - name: Compilation
+        env:
+          CIBLE: ${{ matrix.cible }}
+          NOM: ${{ matrix.nom }}
+        run: |
+          cargo build --manifest-path tui/Cargo.toml --locked --release -p alpaga-tui --target "$CIBLE"
+          mkdir -p sortie
+          cp "${CARGO_TARGET_DIR:-tui/target}/$CIBLE/release/alpaga-tui" "sortie/$NOM"
+          file "sortie/$NOM"
+
+      # Avant l'envoi (#1180) : le binaire se lance, et répond le numéro du tag ; à la demande sur
+      # une branche, celui de l'app. Sous Linux, c'est ici la plus ancienne Ubuntu visée. Un échec
+      # arrête « publier » : la version garde les autres fichiers, et tui/installer.sh prend les
+      # binaires de la précédente.
+      - name: Se lance, avec le bon numéro
+        env:
+          NOM: ${{ matrix.nom }}
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/v*) numero=${GITHUB_REF_NAME#v} ;;
+            *) numero=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' src-tauri/tauri.conf.json) ;;
+          esac
+          outils/verifier-tui.sh "sortie/$NOM" "$numero"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.nom }}
+          if-no-files-found: error
+          path: sortie/${{ matrix.nom }}
+
+  publier:
+    name: Joindre alpaga-tui à la version
+    needs: tui
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # Joindre les binaires à la version publiée par « publication ».
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: alpaga-tui-*
+          path: tui
+          merge-multiple: true
+
+      - name: Joindre alpaga-tui à la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+        run: |
+          ls -l tui
+          for nom in alpaga-tui-linux-x64 alpaga-tui-macos-arm64; do
+            if [ ! -s "tui/$nom" ]; then
+              echo "::error::Binaire absent des artefacts : $nom."
+              exit 1
+            fi
+          done
+          gh release upload "$GITHUB_REF_NAME" -R "$DEPOT" --clobber tui/alpaga-tui-linux-x64 tui/alpaga-tui-macos-arm64

@@ -2,14 +2,12 @@
 //! l'historique chargé sur l'appareil. Sur le banc d'essai de `session_tests` :
 //! faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     config::SyncSettings,
-    test_utils::{
-        mocks::MatrixMockServer,
-        wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{method, path},
-        },
+    test_utils::wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path, path_regex},
     },
 };
 use serde_json::json;
@@ -21,7 +19,7 @@ const OTHER: &str = "@autre:localhost";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fichiers_du_canal_sans_les_messages() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_room_state_encryption().plain().mount().await;
     let bench = Bench::new();
@@ -80,4 +78,43 @@ async fn fichiers_du_canal_sans_les_messages() {
     let attachment = found.files[0].message.attachment.as_ref().unwrap();
     assert_eq!(attachment.name, "plan.png");
     assert_eq!(found.searched_since, Some(4), "le plus ancien message parcouru");
+}
+
+/// Une image que le pare-feu de Tchap refuse (#735) : une page HTML, avec une
+/// erreur 500. Trois essais, et l'échec est rendu tout de suite ; le SDK, seul,
+/// la redemandait pendant un quart d'heure. Une erreur isolée, elle, passe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_image_refusee_n_est_pas_redemandee_sans_fin() {
+    use std::time::{Duration, Instant};
+
+    let server = mock_server().await;
+    server.mock_versions().ok().mount().await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base");
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+
+    let thumbnail =
+        |id: &str| Mock::given(method("GET")).and(path_regex(format!(r"/media/.*thumbnail/example\.org/{id}$")));
+    let firewall =
+        || ResponseTemplate::new(500).set_body_raw("<html>Le serveur semble injoignable</html>", "text/html");
+    thumbnail("refusee").respond_with(firewall()).mount(server.server()).await;
+    thumbnail("capricieuse").respond_with(firewall()).up_to_n_times(1).mount(server.server()).await;
+    thumbnail("capricieuse")
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"image".to_vec()))
+        .mount(server.server())
+        .await;
+    let asked = async |id: &str| {
+        let requests = server.server().received_requests().await.unwrap_or_default();
+        requests.iter().filter(|request| request.url.path().ends_with(&format!("/example.org/{id}"))).count()
+    };
+
+    let start = Instant::now();
+    assert!(bench.service.avatar("example.org", "refusee").await.is_err());
+    assert_eq!(asked("refusee").await, 3);
+    assert!(start.elapsed() < Duration::from_secs(30), "échec rendu en {:?}", start.elapsed());
+
+    assert_eq!(bench.service.avatar("example.org", "capricieuse").await.unwrap(), b"image");
+    assert_eq!(asked("capricieuse").await, 2);
 }

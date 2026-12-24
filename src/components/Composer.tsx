@@ -3,8 +3,6 @@
 // moteur envoie aussi en HTML pour les autres clients (Tchap, Element).
 
 import {
-  lazy,
-  Suspense,
   useEffect,
   useId,
   useLayoutEffect,
@@ -50,11 +48,15 @@ import {
   useStore,
 } from "../lib/store";
 import { formatMib } from "../lib/uploads";
-import { IS_MOBILE } from "../mobile/platform";
+import { pickFiles } from "../mobile/attach";
+import { openSheet } from "../mobile/nav";
+import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
+import { EmojiPicker } from "./EmojiPickerLazy";
 import {
   IconAt,
   IconCheck,
   IconClip,
+  IconMic,
   IconPoll,
   IconClose,
   IconCode,
@@ -73,11 +75,9 @@ import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { ComposerPreview } from "./LinkPreviews";
 import { ComposerFiles } from "./Uploads";
+import { canRecordVoice, VoiceRecorder } from "./VoiceRecorder";
 import { isolated } from "./ui";
 import { IS_MAC } from "./Navigation";
-
-/** Le sélecteur d’emoji (#264) et sa liste ne sont chargés qu’à la première ouverture. */
-const EmojiPicker = lazy(() => import("./EmojiPicker"));
 
 interface Props {
   draftKey: string;
@@ -203,6 +203,8 @@ export function Composer({
   const mentioning = !!token;
   /** Sélecteur d’emoji ouvert. */
   const [picking, setPicking] = useState(false);
+  /** Message vocal en cours d’enregistrement (#964). */
+  const [recording, setRecording] = useState(false);
   /** Téléphone (#369) : la rangée de mise en forme, sous la barre, qu'ouvre « Aa ». */
   const [formatting, setFormatting] = useState(formatOpen);
   const formatId = `${id}-format`;
@@ -211,9 +213,11 @@ export function Composer({
   useEffect(() => {
     if (dismissed !== null && typing?.start !== dismissed) setDismissed(null);
   }, [typing?.start, dismissed]);
+  // Un changement de membres pendant la frappe fait relire la liste ouverte.
+  const membersVersion = useStore((s) => s.membersVersion);
   useEffect(() => {
     if (roomId && mentioning) void loadMentionable(roomId);
-  }, [roomId, mentioning]);
+  }, [roomId, mentioning, membersVersion]);
   // Téléphone : la liste tient entre l'en-tête de l'écran et la zone de saisie, et défile
   // au-delà. Clavier ouvert, la place manque : sans cela, son haut, avec les premiers noms,
   // sortirait de l'écran.
@@ -743,22 +747,30 @@ export function Composer({
           />
         )}
         {picking && (
-          <Suspense fallback={null}>
-            <EmojiPicker
-              onPick={(unicode) => {
-                setPicking(false);
-                insert(unicode);
-              }}
-              onClose={(back) => {
-                setPicking(false);
-                // Au téléphone, le focus revient au bouton, comme après une fenêtre : la saisie
-                // ouvrirait le clavier (#320).
-                if (back) (IS_MOBILE ? emojiButton.current : ref.current)?.focus();
-              }}
-            />
-          </Suspense>
+          <EmojiPicker
+            onPick={(unicode) => {
+              setPicking(false);
+              insert(unicode);
+            }}
+            onClose={(back) => {
+              setPicking(false);
+              // Au téléphone, le focus revient au bouton, comme après une fenêtre : la saisie
+              // ouvrirait le clavier (#320).
+              if (back) (IS_MOBILE ? emojiButton.current : ref.current)?.focus();
+            }}
+          />
         )}
         {canAttach && <ComposerFiles draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
+        {recording && roomId && (
+          <VoiceRecorder
+            roomId={roomId}
+            threadRoot={threadRoot}
+            onDone={() => {
+              setRecording(false);
+              ref.current?.focus();
+            }}
+          />
+        )}
         {!editing && <ComposerPreview draftKey={draftKey} onRemoved={() => ref.current?.focus()} />}
         {replying && !editing && (
           <div className="composer-context" id={`${id}-context`}>
@@ -904,13 +916,33 @@ export function Composer({
                   className="icon-btn"
                   aria-label="Joindre un fichier"
                   title={limit !== null ? `Joindre un fichier (${formatMib(limit)} au plus)` : "Joindre un fichier"}
-                  onClick={() => fileInput.current?.click()}
+                  aria-haspopup={IS_ANDROID ? "dialog" : undefined}
+                  onClick={() => {
+                    const input = fileInput.current;
+                    if (!input) return;
+                    // Android n’a pas le menu d’iOS : la feuille du téléphone le remplace (#336).
+                    if (IS_ANDROID) openSheet({ kind: "attach", pick: (source) => pickFiles(input, source) });
+                    else input.click();
+                  }}
                 >
                   <IconClip />
                 </button>
               )}
-              {/* Sondage (#637) : dans le canal, au bureau ; ni dans un fil ni au téléphone pour l’instant. */}
-              {canAttach && !threadRoot && !IS_MOBILE && (
+              {/* Message vocal (#964) : au bureau, quand la fenêtre sait enregistrer. */}
+              {canAttach && canRecordVoice() && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Enregistrer un message vocal"
+                  title="Enregistrer un message vocal"
+                  disabled={recording}
+                  onClick={() => setRecording(true)}
+                >
+                  <IconMic />
+                </button>
+              )}
+              {/* Sondage (#637), au téléphone aussi (#701) : dans le canal, pas dans un fil. */}
+              {canAttach && !threadRoot && (
                 <button
                   type="button"
                   className="icon-btn"

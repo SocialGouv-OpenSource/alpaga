@@ -139,6 +139,22 @@
 .welcome-form .waiting {
   margin-bottom: 0;
 }
+
+/* Écran de secours (Rescue.tsx) */
+.rescue-title:focus {
+  outline: none;
+}
+.welcome-card > .rescue-safe {
+  margin-bottom: 8px;
+  color: var(--text);
+}
+.rescue-note {
+  margin: 0;
+}
+/* Vide, la zone d’annonce ne laisse pas d’écart entre les boutons. */
+.rescue-status:empty {
+  margin-top: -14px;
+}
 .sas-emojis {
   list-style: none;
   margin: 0;

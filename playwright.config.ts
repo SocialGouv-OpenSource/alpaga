@@ -26,7 +26,11 @@ export default defineConfig<Options>({
   testDir: "e2e",
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  reporter: "list",
+  // Dans la CI, la suite s'arrête d'elle-même à 25 minutes, avant que GitHub ne coupe le job à 30 :
+  // un job coupé ne garde aucun journal. Le journal dit alors quels essais tournaient. La suite
+  // prend 16 minutes au plus sur les Mac de GitHub ; la limite de chaque essai ne change pas.
+  globalTimeout: process.env.CI ? 25 * 60_000 : 0,
+  reporter: process.env.CI ? [["list"], ["./e2e/essais-en-cours.ts"]] : "list",
   // Captures de référence (#119) : une image par vue, thème et projet, à la taille
   // CSS de la fenêtre, sans le suffixe du système (elles ne sont faites que sur Mac).
   // Seuil de 0,02 par pixel : d'un lancement à l'autre, le bord de quelques lettres

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     config::SyncSettings,
     test_utils::{
@@ -192,7 +193,7 @@ async fn sent_when(bench: &Bench, what: &str, ready: impl Fn(&[SavedMessage]) ->
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_liste_de_l_appareil_rejoint_celle_du_compte_une_seule_fois() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, room_sync()).await;
     accept_writes(&server).await;
@@ -226,7 +227,7 @@ async fn la_liste_de_l_appareil_rejoint_celle_du_compte_une_seule_fois() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ajout_et_retrait_partent_de_la_liste_du_serveur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, room_sync()).await;
     accept_writes(&server).await;
@@ -270,7 +271,7 @@ async fn ajout_et_retrait_partent_de_la_liste_du_serveur() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_changement_venu_d_un_autre_appareil_arrive_a_l_interface() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, room_sync()).await;
     let _none = server_list(&server, None).await;

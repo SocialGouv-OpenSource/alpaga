@@ -48,7 +48,7 @@ use tauri_plugin_notification::NotificationExt;
 
 #[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
-use crate::matrix::room_mentions;
+use crate::matrix::{room_mentions, unmarked::unmarked};
 use crate::model::{NotifyMode, RoomsUpdate};
 use crate::sound;
 // Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
@@ -278,9 +278,11 @@ impl Shown {
 /// invitation en attente. Leurs notifications peuvent partir (#491, #787).
 #[cfg(any(target_os = "android", all(target_os = "macos", not(sans_tauri)), test))]
 fn read_rooms(update: &RoomsUpdate) -> HashSet<&str> {
+    // Un canal remplacé (#1139) n'a plus de non-lu à montrer : ses bannières partent aussi.
     update
         .channels
         .iter()
+        .chain(&update.replaced)
         .filter(|channel| !(channel.invited || channel.unread || channel.mentions > 0))
         .map(|channel| channel.id.as_str())
         .collect()
@@ -404,9 +406,49 @@ enum What {
 #[cfg(sans_tauri)]
 pub use crate::sans_tauri::Alerts;
 
+/// Là où paraissent les bannières et la pastille : l'app. Les essais ont le
+/// leur, sans fenêtre ni système, qui note les bannières demandées (#575).
+#[cfg(not(sans_tauri))]
+enum Desk {
+    App(AppHandle),
+    #[cfg(test)]
+    Test(std::sync::Arc<TestDesk>),
+}
+
+#[cfg(not(sans_tauri))]
+impl Desk {
+    /// L'app ; toujours là hors des essais.
+    fn app(&self) -> Option<&AppHandle> {
+        match self {
+            Desk::App(app) => Some(app),
+            #[cfg(test)]
+            Desk::Test(_) => None,
+        }
+    }
+}
+
+/// Une bannière demandée au système, vue par un essai.
+#[cfg(all(test, not(sans_tauri)))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestBanner {
+    pub title: String,
+    pub body: String,
+    pub room_id: Option<String>,
+    pub sound: bool,
+}
+
+/// Le bureau des essais.
+#[cfg(all(test, not(sans_tauri)))]
+#[derive(Default)]
+pub(crate) struct TestDesk {
+    pub banners: Mutex<Vec<TestBanner>>,
+    /// La fenêtre d'Alpaga est au premier plan.
+    pub in_front: AtomicBool,
+}
+
 #[cfg(not(sans_tauri))]
 pub struct Alerts {
-    app: AppHandle,
+    desk: Desk,
     path: Option<PathBuf>,
     saved: Mutex<Saved>,
     session: Mutex<Option<Session>>,
@@ -436,6 +478,16 @@ pub struct Alerts {
 impl Alerts {
     pub fn new(app: AppHandle) -> Self {
         let path = app.path().app_config_dir().ok().map(|dir| dir.join("preferences.json"));
+        Self::on(Desk::App(app), path)
+    }
+
+    /// Sur le bureau d'un essai, avec les réglages de départ, non enregistrés.
+    #[cfg(test)]
+    pub(crate) fn for_test(desk: std::sync::Arc<TestDesk>) -> Self {
+        Self::on(Desk::Test(desk), None)
+    }
+
+    fn on(desk: Desk, path: Option<PathBuf>) -> Self {
         let mut saved: Saved = path
             .as_ref()
             .and_then(|path| std::fs::read(path).ok())
@@ -443,7 +495,7 @@ impl Alerts {
             .unwrap_or_default();
         let forgotten = forget_missing_sound(&mut saved, path.as_deref().and_then(std::path::Path::parent));
         let alerts = Self {
-            app,
+            desk,
             path,
             #[cfg(target_os = "android")]
             shown: Mutex::new(Shown::restore(&saved.displayed)),
@@ -529,12 +581,12 @@ impl Alerts {
         let dir = self.settings_dir()?;
         let mut saved = self.saved.lock().unwrap();
         if saved.custom_sound.is_none() {
-            anyhow::bail!("aucun son choisi");
+            anyhow::bail!("Aucun son choisi\u{a0}: les notifications jouent le son d’Alpaga.");
         }
         if forget_missing_sound(&mut saved, Some(dir)) {
             drop(saved);
             self.save();
-            anyhow::bail!("Le son choisi n’est plus là\u{a0}: Alpaga joue le sien.");
+            anyhow::bail!("Le son choisi n’est plus là\u{a0}: les notifications joueront le son d’Alpaga.");
         }
         sound::read(dir).map_err(|e| hidden_path(e, "Le son choisi ne se lit pas."))
     }
@@ -605,8 +657,7 @@ impl Alerts {
         // L'appel attend sa réponse : posé à part, il ne retarde pas la
         // synchronisation, qui démarre juste après.
         #[cfg(mobile)]
-        {
-            let app = self.app.clone();
+        if let Some(app) = self.desk.app().cloned() {
             tauri::async_runtime::spawn_blocking(move || {
                 if let Err(e) = app.notification().request_permission() {
                     tracing::warn!("autorisation des notifications non demandée : {e}");
@@ -729,10 +780,10 @@ impl Alerts {
 
     /// Un clic sur une bannière ramène Alpaga et ouvre le canal concerné.
     pub fn listen_clicks(&self) {
+        let Some(app) = self.desk.app().cloned() else { return };
         #[cfg(target_os = "macos")]
-        mac::listen_clicks(&self.app);
-        let app = self.app.clone();
-        let _ = self.app.notification().on_action(move |action| {
+        mac::listen_clicks(&app);
+        let _ = app.clone().notification().on_action(move |action| {
             if action.action_id() != "tap" {
                 return;
             }
@@ -830,7 +881,16 @@ impl Alerts {
         if self.active_room.lock().unwrap().as_deref() != Some(room_id) {
             return false;
         }
-        self.app.get_webview_window("main").is_some_and(|window| {
+        #[cfg(test)]
+        if let Desk::Test(desk) = &self.desk {
+            return desk.in_front.load(Ordering::Relaxed);
+        }
+        // Sous un onglet de la coque, le chat n'est pas sous les yeux.
+        #[cfg(not(sans_tauri))]
+        if crate::coque::chat_covered() {
+            return false;
+        }
+        self.desk.app().and_then(|app| app.get_webview_window("main")).is_some_and(|window| {
             window.is_visible().unwrap_or(false)
                 && window.is_focused().unwrap_or(false)
                 && !window.is_minimized().unwrap_or(false)
@@ -860,6 +920,13 @@ impl Alerts {
     fn banner(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
         #[cfg(not(target_os = "macos"))]
         let _ = reply;
+        #[cfg(test)]
+        if let Desk::Test(desk) = &self.desk {
+            let room_id = room_id.map(str::to_owned);
+            desk.banners.lock().unwrap().push(TestBanner { title: title.into(), body: body.into(), room_id, sound });
+            return;
+        }
+        let Some(app) = self.desk.app() else { return };
         // Windows : une bannière qui porte le lien de son salon (#683, `toast.rs`), pour
         // qu'un clic ouvre la conversation, même depuis le centre de notifications ; sans
         // salon (l'essai), un lien qui ramène Alpaga. L'app installée seulement : son
@@ -867,7 +934,7 @@ impl Alerts {
         #[cfg(windows)]
         if !tauri::is_dev() {
             let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
-            match crate::toast::show(&self.app.config().identifier, title, body, &link, sound) {
+            match crate::toast::show(&app.config().identifier, title, body, &link, sound) {
                 Ok(()) => {
                     self.flash();
                     return;
@@ -883,7 +950,7 @@ impl Alerts {
             }
             return;
         }
-        let mut builder = self.app.notification().builder().title(title).body(body);
+        let mut builder = app.notification().builder().title(title).body(body);
         // Android : la petite icône d'Alpaga (#389), dans res/drawable-*. Le greffon
         // ne se règle pas dans la configuration de Tauri ; sans elle, c'est le « i »
         // d'Android. Son numéro est choisi ici, pour la retirer quand son salon
@@ -938,20 +1005,20 @@ impl Alerts {
 
     /// Linux (#993) : demande à la page de jouer le son réglé, sauf si le bureau
     /// a supprimé la bannière : fermée dans les [`sound::DROPPED_WITHIN`] qui
-    /// suivent, ou bannières coupées par « Ne pas déranger » de GNOME. La page le
+    /// suivent, ou bannières coupées par un réglage du bureau (GNOME, Cinnamon). La page le
     /// joue même fenêtre fermée : elle reste chargée tant qu'Alpaga est ouvert.
     #[cfg(target_os = "linux")]
     fn play_sound_unless_dropped(&self, closed: std::sync::Arc<AtomicBool>) {
+        let Some(app) = self.desk.app().cloned() else { return };
         let cue = self.sound_cue();
-        let app = self.app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             std::thread::sleep(sound::DROPPED_WITHIN);
             if closed.load(Ordering::Relaxed) {
                 tracing::debug!("bannière fermée aussitôt par le bureau : pas de son");
                 return;
             }
-            if sound::gnome_banners_off() {
-                tracing::debug!("bannières coupées dans GNOME : pas de son");
+            if sound::desktop_silences_banners() {
+                tracing::debug!("bannières coupées par le bureau : pas de son");
                 return;
             }
             if let Err(e) = app.emit("notification-sound", cue) {
@@ -978,7 +1045,7 @@ impl Alerts {
     /// Windows : le bouton de la barre des tâches clignote jusqu'au retour.
     #[cfg(windows)]
     fn flash(&self) {
-        if let Some(window) = self.app.get_webview_window("main")
+        if let Some(window) = self.desk.app().and_then(|app| app.get_webview_window("main"))
             && !window.is_focused().unwrap_or(true)
         {
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Informational));
@@ -1037,9 +1104,8 @@ impl Alerts {
     fn send_badge(&self, change: Option<(Badge, Option<Badge>)>) {
         #[cfg(desktop)]
         {
-            if let Some((badge, previous)) = change {
-                let app = self.app.clone();
-                let _ = self.app.run_on_main_thread(move || show_badge(&app, badge, previous));
+            if let (Some((badge, previous)), Some(app)) = (change, self.desk.app().cloned()) {
+                let _ = app.clone().run_on_main_thread(move || show_badge(&app, badge, previous));
             }
         }
         #[cfg(target_os = "ios")]
@@ -1070,7 +1136,7 @@ fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
                 Badge::Count(count) => Some(count.to_string()),
                 Badge::Dot | Badge::Nothing => None,
             };
-            let _ = tray.set_title(title);
+            let _ = tray.set_title(crate::identite::menu_bar_title(crate::identite::TRIAL, title));
             if previous.is_none_or(|previous| (previous == Badge::Dot) != (badge == Badge::Dot)) {
                 let icon = if badge == Badge::Dot { icons::menu_bar_dot() } else { icons::menu_bar() };
                 let _ = tray.set_icon_templated(Some(icon));
@@ -1145,7 +1211,13 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     });
     #[cfg(target_os = "macos")]
-    let builder = builder.icon_templated(icons::menu_bar());
+    let builder = {
+        let builder = builder.icon_templated(icons::menu_bar());
+        match crate::identite::menu_bar_title(crate::identite::TRIAL, None) {
+            Some(title) => builder.title(title),
+            None => builder,
+        }
+    };
     #[cfg(not(target_os = "macos"))]
     let builder = {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
@@ -1383,8 +1455,8 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
                 MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
                 MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
                 MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                MessageType::Emote(emote) => What::Does(clean(&emote.body)),
-                other => What::Says(clean(other.body())),
+                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote))),
+                other => What::Says(clean(&unmarked(other))),
             }
         }
         AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
@@ -1397,15 +1469,11 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
     })
 }
 
-/// Texte sur une ligne, sans la citation d'une réponse, coupé s'il est long.
-/// Un message fait seulement de caractères de contrôle du sens d'écriture
-/// devient vide : la bannière n'en montre alors rien.
-fn clean(body: &str) -> String {
-    let body = match body.split_once("\n\n") {
-        Some((quote, reply)) if quote.starts_with("> <") && quote.lines().all(|line| line.starts_with('>')) => reply,
-        _ => body,
-    };
-    let text = without_direction_controls(body).split_whitespace().collect::<Vec<_>>().join(" ");
+/// Texte sur une ligne, coupé s'il est long. Un message fait seulement de
+/// caractères de contrôle du sens d'écriture devient vide : la bannière n'en
+/// montre alors rien.
+fn clean(text: &str) -> String {
+    let text = without_direction_controls(text).split_whitespace().collect::<Vec<_>>().join(" ");
     if text.chars().count() > 200 { format!("{}…", text.chars().take(199).collect::<String>()) } else { text }
 }
 
@@ -1480,7 +1548,7 @@ pub(crate) fn room_label(name: String, space: bool, direct: &[String]) -> String
 
 /// Nom de l'auteur dans la bannière : son nom dans le salon, sinon celui tiré
 /// de son identifiant ([`crate::matrix::person_name`]).
-async fn member_name(room: &Room, user_id: &UserId) -> String {
+pub(crate) async fn member_name(room: &Room, user_id: &UserId) -> String {
     let member = room.get_member_no_sync(user_id).await.ok().flatten();
     crate::matrix::person_name(member.as_ref().and_then(|member| member.display_name()), user_id.as_str())
 }
@@ -1668,10 +1736,12 @@ mod tests {
             low_priority: false,
             notify,
             ignore_room_mention: false,
+            call_participants: 0,
             invited: false,
             order: 0,
             section: None,
             aliases: Vec::new(),
+            replaced_by: None,
         }
     }
 
@@ -2081,12 +2151,78 @@ mod tests {
         assert!(!is_fresh(now - 5_000, now, Some(started), now - 1_000, false));
     }
 
+    /// Un événement reçu, avec ce contenu.
+    fn received(kind: &str, content: serde_json::Value) -> AnySyncTimelineEvent {
+        serde_json::from_value(serde_json::json!({
+            "type": kind, "sender": "@autre:exemple.org", "event_id": "$message", "origin_server_ts": 1,
+            "content": content,
+        }))
+        .unwrap()
+    }
+
+    /// Texte de la bannière d'un message dans un canal, avec ou sans son
+    /// contenu selon le réglage.
+    fn banner(event: &AnySyncTimelineEvent, preview: bool) -> String {
+        compose(describe(event).unwrap(), "Julie", "DNU", false, false, preview).1
+    }
+
     #[test]
-    fn reply_quote_is_dropped() {
-        assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), "Oui, à 14 h");
-        assert_eq!(clean("> une vraie citation\n\nma réponse"), "> une vraie citation ma réponse");
+    fn banner_text_is_one_short_line() {
         assert_eq!(clean("  plusieurs\n lignes  "), "plusieurs lignes");
         assert_eq!(clean(&"a".repeat(300)).chars().count(), 200);
+    }
+
+    /// La bannière montre le texte sans les marques de mise en forme (#1145),
+    /// ni la citation que les anciens clients recopient en tête.
+    #[test]
+    fn banner_text_without_markdown() {
+        let text = |body: &str| received("m.room.message", serde_json::json!({ "msgtype": "m.text", "body": body }));
+        assert_eq!(
+            banner(&text("**Réunion** : [le plan](https://exemple.gouv.fr), `salle_b`"), true),
+            "Julie\u{a0}: Réunion : le plan, salle_b"
+        );
+        assert_eq!(
+            banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            "Julie\u{a0}: Oui, à 14 h"
+        );
+        let emote = serde_json::json!({ "msgtype": "m.emote", "body": "part en *réunion*" });
+        assert_eq!(banner(&received("m.room.message", emote), true), "Julie part en réunion");
+        // Un passage masqué par son auteur le reste.
+        let spoiler = serde_json::json!({
+            "msgtype": "m.text", "body": "Le code : 1234", "format": "org.matrix.custom.html",
+            "formatted_body": "Le code : <span data-mx-spoiler>1234</span>",
+        });
+        assert_eq!(banner(&received("m.room.message", spoiler), true), "Julie\u{a0}: Le code : Texte masqué");
+    }
+
+    /// Le réglage qui masque le contenu : rien du message, mis en forme ou non
+    /// (#1145).
+    #[test]
+    fn banner_with_hidden_content_shows_nothing_of_the_message() {
+        for kind in ["m.text", "m.emote", "m.notice"] {
+            let content = serde_json::json!({
+                "msgtype": kind, "body": "**secret**", "format": "org.matrix.custom.html",
+                "formatted_body": "<strong>secret</strong>",
+            });
+            assert_eq!(banner(&received("m.room.message", content), false), "Nouveau message de Julie", "{kind}");
+        }
+    }
+
+    /// Un message pas encore déchiffré : la bannière dit qu'il y en a un, sans
+    /// rien de plus, même quand le contenu est montré (#1145).
+    #[test]
+    fn banner_of_an_undecrypted_message_shows_nothing_of_it() {
+        let encrypted = received(
+            "m.room.encrypted",
+            serde_json::json!({
+                "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+                "session_id": "session", "body": "**secret**",
+            }),
+        );
+        for preview in [true, false] {
+            assert_eq!(banner(&encrypted, preview), "Nouveau message de Julie");
+        }
     }
 
     #[test]

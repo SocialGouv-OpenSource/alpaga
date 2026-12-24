@@ -128,6 +128,9 @@ describe("filtres tapés, comme dans Mattermost (#670)", () => {
   it("de:, dans:, avant:, après: et le: filtrent, seuls ou avec du texte", () => {
     expect(ids({ text: "de:lea" })).toEqual(["5"]);
     expect(ids({ text: "dans:!b:exemple.fr" })).toEqual(["5"]);
+    // Le nom d’un canal remplacé (#1139) trouve aussi ses messages d’avant.
+    const replaced = { ...state, replaced: [{ id: "!b:exemple.fr", name: "projet" }] } as unknown as State;
+    expect(searchHits(replaced, { ...NO_FILTERS, text: "dans:projet" }, NOW).map((h) => h.m.id)).toEqual(["5"]);
     const day = (offset: number) => {
       const d = new Date(NOW + offset * DAY);
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -246,5 +249,15 @@ describe("note de l'index (#672, #736)", () => {
     const label = indexLabel({ kind: "unavailable" }, false);
     expect(label).toMatch(/^Index de l’historique indisponible/);
     expect(label).not.toMatch(/Indexation/);
+  });
+
+  it("« en cours » la première fois seulement ; ensuite, ce qui s’ajoute encore (#1078)", () => {
+    const building = indexLabel({ kind: "building" }, false);
+    const updating = indexLabel({ kind: "updating" }, false);
+    const ready = indexLabel({ kind: "ready" }, false);
+    expect(building).toMatch(/^Indexation de l’historique en cours/);
+    expect(updating).toBe(`${ready} Les messages reçus pendant qu’Alpaga était fermé s’y ajoutent peu à peu.`);
+    expect(updating).not.toMatch(/en cours|Indexation/);
+    expect(ready).toMatch(/environ trois mois d’historique/);
   });
 });

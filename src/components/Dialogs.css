@@ -623,11 +623,41 @@
   color: var(--text-2);
   line-height: 1.5;
 }
+/* Avertissement qui arrive après l’ouverture : sous les boutons, pour ne pas les déplacer (#1115). */
+.dialog-late-note {
+  margin: 0 20px 20px;
+}
 /* Fichiers non nettoyés (#450) : leurs noms en liste, coupés n'importe où s'ils sont longs. */
 .uncleaned-files {
   margin: 8px 0 0;
   padding-left: 20px;
   overflow-wrap: anywhere;
+}
+/* Historique des modifications d’un message (#965) : une version par bloc. */
+.versions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.version {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--msg-hover);
+}
+.version-text {
+  margin: 2px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.version-unreadable {
+  color: var(--muted);
+  font-style: italic;
 }
 .confirm-quote {
   display: flex;

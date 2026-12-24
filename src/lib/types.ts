@@ -12,6 +12,8 @@
 export type SearchIndex =
   | { kind: "none" }
   | { kind: "building"; progress?: number }
+  /** Déjà indexé une fois en entier : seuls s’ajoutent les messages reçus app fermée (#1078). */
+  | { kind: "updating" }
   | { kind: "ready" }
   | { kind: "unavailable" };
 
@@ -27,6 +29,11 @@ export type SessionState =
   /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
   | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }
+  /**
+   * Écran de secours : Alpaga s’est fermé plusieurs fois de suite à l’ouverture. Il attend le choix
+   * de la personne, sans ouvrir la session. Aucun autre champ : l’écran ne dépend de rien du compte.
+   */
+  | { kind: "rescue" }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
   /**
    * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
@@ -39,6 +46,8 @@ export type SessionState =
       avatar: string | null;
       verified: boolean;
       keysMissing?: boolean;
+      /** Un serveur Matrix hors Tchap (#1179) : ce qui est propre à Tchap se cache. */
+      otherServer?: boolean;
     };
 
 export interface Team {
@@ -95,12 +104,19 @@ export interface Channel {
    * téléphone. Ne survit pas à une sourdine. Absent : non.
    */
   ignoreRoomMention?: boolean;
+  /**
+   * Personnes dans l’appel de groupe en cours dans ce salon, lancé depuis Tchap web (#1160).
+   * Absent ou 0 : pas d’appel.
+   */
+  callParticipants?: number;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */
   section: string | null;
   /** Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi. */
   aliases: string[];
+  /** Remplacé par une nouvelle version (`m.room.tombstone`, #1139) : le canal où aller. */
+  replacedBy?: string | null;
 }
 
 /** Section personnelle de la barre latérale, au format d’Element : Tchap web montre les mêmes. */
@@ -115,9 +131,27 @@ export interface Section {
 /** Où ranger un canal : Favoris, Basse priorité, une section (son identifiant) ou nulle part (`none`). */
 export type Placement = "fav" | "low" | "none" | (string & {});
 
+/** Invitation en attente à une équipe (#1080). Celles à un canal sont des canaux `invited`. */
+export interface TeamInvite {
+  id: string;
+  name: string;
+  /** Adresse `mxc://` de l’avatar de l’espace. */
+  avatar: string | null;
+  topic: string;
+  /** Nom de la personne qui invite, si l’invitation le dit. */
+  inviter: string | null;
+}
+
 export interface RoomsUpdate {
   teams: Team[];
+  /** Absent : aucune. */
+  teamInvites?: TeamInvite[];
   channels: Channel[];
+  /**
+   * Canaux remplacés dont on a rejoint la suite (#1139) : hors de la liste, mais leurs
+   * messages restent à lire. Leur `replacedBy` est dans `channels`. Absent : aucun.
+   */
+  replaced?: Channel[];
   /** Sections personnelles, dans leur ordre. */
   sections: Section[];
   /** Ordre des sections déplaçables : sections personnelles, `channels` (Canaux) et `dms` (Messages directs). */
@@ -577,6 +611,16 @@ export interface OutgoingFile {
 /** Issue d’un envoi : parti, ou retenu, sans rien envoyer, parce que le moteur n’a pas pu le nettoyer de sa position (#450). */
 export type SendOutcome = "sent" | "uncleaned";
 
+/** Une version d’un message (#965) : son texte d’origine, ou celui d’une modification. */
+export interface MessageVersion {
+  eventId: string;
+  ts: number;
+  /** Absent si cette version n’a pas pu être déchiffrée. */
+  body: string | null;
+  /** Le message tel qu’il a été envoyé, avant toute modification. */
+  original: boolean;
+}
+
 /** Version plus récente de l’app de bureau, trouvée par le moteur (#10). */
 export interface AvailableUpdate {
   version: string;
@@ -753,6 +797,10 @@ export interface Backend {
   uploadLimit(): Promise<number>;
   /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
   sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<SendOutcome>;
+  /** Message vocal (#964) : l’agent vient de cliquer sur le micro, la prochaine demande de micro passe, une fois. */
+  allowMicrophone(): Promise<void>;
+  /** L’enregistrement est fini, envoyé ou jeté : le micro est refusé, et le moteur arrête une capture restée ouverte. */
+  microphoneDone(): Promise<void>;
   /**
    * Téléphone : copie déchiffrée de la pièce jointe d’un message, que le système partage
    * ou enregistre (#336) ; rend son chemin. Elle remplace la précédente.
@@ -763,9 +811,15 @@ export interface Backend {
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
+  /** Hors Tchap (#1179) : l’adresse à proposer, ou `null` si le poste ne le permet pas (le cas de tous les agents). */
+  otherServer(): Promise<{ adresse: string } | null>;
+  /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
+  loginPassword(address: string, user: string, password: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
+  /** Écran de secours, « Ouvrir quand même » : ouvre la session comme au lancement. */
+  openAnyway(): Promise<void>;
   /** Vérification depuis un autre appareil, par comparaison d'emojis. */
   verificationStart(): Promise<void>;
   verificationConfirm(): Promise<void>;
@@ -779,6 +833,8 @@ export interface Backend {
   timelinePaginate(roomId: string, threadRoot: string | null): Promise<boolean>;
   /** Ouvre le canal sur un message (#614) : une timeline centrée, sans les nouveaux messages. */
   timelineFocus(roomId: string, eventId: string): Promise<void>;
+  /** Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms). */
+  eventAt(roomId: string, ts: number): Promise<string>;
   /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
   timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */
@@ -810,6 +866,8 @@ export interface Backend {
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
   /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
   reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
+  /** Les versions d’un message modifié (#965), de la plus récente à celle d’origine. Lues sur le serveur. */
+  messageVersions(roomId: string, eventId: string): Promise<MessageVersion[]>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   /** Crée un sondage dans le canal (#637), au format de Tchap. */
@@ -953,8 +1011,11 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
-  /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
-  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
+  /**
+   * Règle les notifications d’un canal (`null` : réglage par défaut du compte). Faux : le
+   * niveau est enregistré, mais @room, qui était ignoré, ne l’est peut-être plus (#1194).
+   */
+  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<boolean>;
   /** Ignore @room dans un canal, ou non (#500). Refusé pour un canal en sourdine. */
   setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<void>;
   /**

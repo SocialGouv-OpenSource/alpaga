@@ -8,6 +8,7 @@ import { formatSize } from "../lib/attachments";
 import { errorText, fold, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
+  channelById,
   channelTitle,
   closeRhs,
   getState,
@@ -166,9 +167,10 @@ export function Result({
   sameChannel = false,
   roomName,
 }: ResultProps) {
-  const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
-  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
+  // Le canal du message lui-même, même remplacé par une nouvelle version (#1139).
+  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true, true)));
   const gone = !channel && roomName !== undefined;
   const content = (
     <>
@@ -224,7 +226,7 @@ export function Result({
 function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const thread = useStore((s) => s.timelines[tlKey(roomId, rootId)]);
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -256,7 +258,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
             <div className="history-status">Chargement du fil…</div>
           )}
           <div className="thread-divider">{plural(count, "réponse", "réponses")}</div>
-          {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
+          {thread?.error && <p className="empty" role="alert">Impossible de charger le fil : {thread.error}</p>}
           <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
         </FollowScroller>
         <NewBelow count={below.count} onJump={jump} />
@@ -345,6 +347,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           type="search"
           value={filters.text}
           autoFocus={!filters.mentions}
+          autoComplete="off"
           placeholder="Mot, « expression », de:, dans:, avant:, après:, le:"
           title="Mots, « expression exacte » entre guillemets, et filtres de:, dans:, avant:, après:, le:"
           onChange={(e) => onChange({ text: e.target.value })}
@@ -489,7 +492,7 @@ function DraftsPanel() {
         {list.length > 0 && (
           <div role="list">
             {list.map((d) => {
-              const channel = channels.find((c) => c.id === d.roomId);
+              const channel = channelById(getState(), d.roomId);
               const name = channel ? channelTitle(channel) : "Canal";
               return (
                 <div key={d.key} role="listitem" style={{ position: "relative" }}>
@@ -692,7 +695,7 @@ function MemberRow({
           {confirm === "remove" && team && !m.invited && (
             <p className="member-note">La personne reste dans les canaux de l’équipe qu’elle a déjà rejoints.</p>
           )}
-          {error && <div className="row-error">{error}</div>}
+          {error && <div className="row-error" role="alert">{error}</div>}
         </div>
       )}
     </div>
@@ -706,7 +709,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   );
   const title = useStore((s) => {
     if (team) return s.teams.find((t) => t.id === s.teamId)?.name ?? "";
-    const c = s.channels.find((x) => x.id === s.channelId);
+    const c = channelById(s, s.channelId);
     return c ? channelTitle(c) : "";
   });
   const myId = useStore((s) => ("userId" in s.session ? s.session.userId : ""));
@@ -753,6 +756,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
               type="search"
               value={query}
               aria-label="Filtrer les membres"
+              autoComplete="off"
               placeholder="Filtrer les membres"
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -781,7 +785,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
                 <div className="spinner" style={{ margin: "8px auto" }} />
               </div>
             )}
-            {error && <p className="empty">Impossible de lire les membres : {error}</p>}
+            {error && <p className="empty" role="alert">Impossible de lire les membres : {error}</p>}
             {info && (
               <>
                 <div className="members-group" id={presentId}>
@@ -838,7 +842,7 @@ const FILE_FILTERS: { id: FileFilter; label: string }[] = [
  * d’abord. Le panneau dit jusqu’où il a cherché, et « Chercher plus loin » remonte encore.
  */
 function FilesPanel({ roomId }: { roomId: string }) {
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const found = useStore((s) => s.roomFiles[roomId]);
   const [filter, setFilter] = useState<FileFilter>("all");
   const files = (found?.files ?? []).filter(({ message: m }) =>
@@ -903,7 +907,7 @@ function FilesPanel({ roomId }: { roomId: string }) {
  * plus récents d’abord. Un clic mène au message ; qui peut épingler peut aussi les retirer.
  */
 function PinsPanel({ roomId }: { roomId: string }) {
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const pins = useStore((s) => s.pins[roomId]);
   const items = useMemo(() => [...(pins?.items ?? [])].sort((a, b) => b.ts - a.ts), [pins]);
   // Le sous-titre (le canal) est caché aux lecteurs d’écran par la région status : elle le dit.

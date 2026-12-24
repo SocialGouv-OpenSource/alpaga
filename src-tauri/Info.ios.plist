@@ -18,11 +18,15 @@
 	<string>UIStatusBarStyleDefault</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
-	<!-- Photo de profil : le sélecteur d'iOS propose l'appareil photo et la photothèque. -->
+	<!-- Photo de profil et trombone de la zone de saisie (#336) : le menu d'iOS propose la
+	     photothèque et l'appareil photo. Le trombone accepte tout fichier, donc aussi une vidéo
+	     filmée : sans la clé du micro, iOS arrêterait l'app au début de l'enregistrement. -->
 	<key>NSCameraUsageDescription</key>
-	<string>Alpaga utilise l'appareil photo pour prendre votre photo de profil.</string>
+	<string>Alpaga utilise l'appareil photo pour prendre une photo ou une vidéo à envoyer, ou votre photo de profil.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Alpaga utilise le micro pour le son des vidéos que vous filmez avant de les envoyer.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Alpaga accède à vos photos pour choisir votre photo de profil.</string>
+	<string>Alpaga accède à vos photos pour envoyer celles que vous choisissez, ou pour votre photo de profil.</string>
 	<!-- Feuille de partage (#336) : « Enregistrer l'image » ajoute une image reçue aux photos.
 	     Sans cette clé, iOS arrête l'app à ce choix. -->
 	<key>NSPhotoLibraryAddUsageDescription</key>

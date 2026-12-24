@@ -68,6 +68,7 @@ impl MatrixService {
 
 #[cfg(test)]
 mod tests {
+    use crate::matrix::session_tests::mock_server;
     use matrix_sdk::{
         ruma::api::client::push::RuleKind,
         test_utils::mocks::{MatrixMockServer, PushRuleIdSpec},
@@ -108,7 +109,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn les_mots_cles_du_compte_se_lisent_s_ajoutent_et_se_retirent() {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = open_session(&server).await;
         sync(&bench, &server, json!({ "next_batch": "s1", "account_data": { "events": [push_rules()] } })).await;
         server.mock_set_push_rules(RuleKind::Content, PushRuleIdSpec::Any).ok().mount().await;

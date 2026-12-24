@@ -2,9 +2,8 @@
 //! la base du compte, chiffrés, effacés quand le texte est vide. Sur le banc
 //! d'essai de `session_tests`, avec le salon de `messages_tests`.
 
+use crate::matrix::session_tests::mock_server;
 use std::{fs, path::Path};
-
-use matrix_sdk::test_utils::mocks::MatrixMockServer;
 
 use super::{
     drafts::Draft,
@@ -20,7 +19,7 @@ fn draft(text: &str, html: Option<&str>) -> Draft {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_brouillon_par_canal_et_par_fil() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let service = &bench.service;
     let load = |root: Option<&str>| service.clone().draft_load(ROOM.to_owned(), root.map(str::to_owned));
@@ -55,7 +54,7 @@ async fn un_brouillon_par_canal_et_par_fil() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_brouillon_est_chiffre_dans_la_base() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let text = "Brouillon confidentiel du ticket 317";
     bench.service.clone().draft_save(ROOM.to_owned(), None, Some(draft(text, None))).await.unwrap();
