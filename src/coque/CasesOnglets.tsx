@@ -142,6 +142,11 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
       </p>
       {ouvert && (
         <>
+          {secret.sansCompte && (
+            <p className="field-hint" id={`${id}-poste`}>
+              Cette clé sera gardée par ce poste, sans compte. Toute personne qui ouvre cette session de l’ordinateur verra les données.
+            </p>
+          )}
           <label className="label" htmlFor={id}>
             {present ? `${secret.libelle} (nouvelle)` : secret.libelle}
           </label>
@@ -153,7 +158,7 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
             spellCheck={false}
             value={saisie ?? ""}
             aria-invalid={!!error}
-            aria-describedby={error ? `${id}-erreur ${id}-aide` : `${id}-aide`}
+            aria-describedby={[error && `${id}-erreur`, secret.sansCompte && `${id}-poste`, `${id}-aide`].filter(Boolean).join(" ")}
             onChange={(e) => setSaisie(e.target.value)}
           />
           <p className="field-hint" id={`${id}-aide`}>

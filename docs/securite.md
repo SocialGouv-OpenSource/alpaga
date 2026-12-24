@@ -113,6 +113,21 @@ La politique servie avec la page (`Content-Security-Policy`) ne lui laisse joind
 - **Windows.** Un script posé avant la page, qui retire les deux noms à la page et à ses cadres (`coque/webrtc.js`). WebView2 n'a pas de réglage pour cela : c'est la seule barrière. Son effet a été vu dans Chromium (`e2e/coque/webrtc.spec.ts`), pas encore dans WebView2.
 - **Limites.** Une page à qui l'on donne un serveur garde WebRTC, qui peut joindre n'importe quelle adresse. Les demandes de noms (DNS) qu'une page peut provoquer n'ont pas été étudiées.
 
+### Clé d'un service lu par un onglet
+
+Un onglet peut montrer les données d'un service. C'est le moteur qui les lit : la page ne reçoit ni la clé, ni l'adresse (`src-tauri/src/coque/source.rs`). La clé est au trousseau du poste, liée au serveur affiché à la saisie, et n'est envoyée qu'à lui.
+
+**Par défaut, la clé est au compte du chat qui l'a saisie.** Se déconnecter l'efface, avec les données gardées. Un autre compte ne la retrouve pas.
+
+**Un poste peut demander à garder la clé lui-même, sans compte** : `"sans_compte": true` dans la configuration de la source, par exemple `grist.json`. C'est fait pour un écran partagé, où aucun compte n'est ouvert. Avant la saisie, les réglages le disent.
+
+- **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne se montre, rien ne s'efface.
+- **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant.
+- **Ce qu'on perd** : plus aucune déconnexion ne l'efface. Toute personne qui ouvre cette session de l'ordinateur voit les données, sans se connecter à Alpaga : « Ouvrir … », dans le menu, les montre même sur l'écran de connexion.
+- **Ce qui protège encore** : la session de l'ordinateur, le bouton « Supprimer la clé et les données lues », et la clé elle-même. Elle doit être celle d'un compte du service réservé à ce poste, en lecture seule, sur ce seul document.
+- **Si le réglage est retiré**, la clé ne sert plus, mais elle reste au trousseau : le bouton l'efface.
+- **Limite** : une connexion annulée ou refusée laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga.
+
 ## Secrets (revue du 2026-12-13, #38)
 
 Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitignore` écarte les clés, les certificats, les profils Apple, les fichiers `.env` et `.dev.vars`, et le dossier `.wrangler/`.
