@@ -46,7 +46,7 @@ use crate::coque::{
 /// (`webkitSpeechRecognition`, puis `SpeechRecognition`), qui peut envoyer le son à un
 /// serveur sans passer par la politique de la page. Elles ne valent que pour cet onglet : le
 /// chat a son propre dossier, donc ses propres options. Leur effet se voit dans Chromium
-/// (`e2e/coque/dictee.spec.ts`) ; dans WebView2, il reste à mesurer.
+/// (`e2e/coque/dictee.spec.ts`) ; dans WebView2, il a été mesuré dans l'app le 24 décembre 2026.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
      --disable-blink-features=FileSystemAccessLocal,ScriptedSpeechRecognition,UnprefixedSpeechRecognition";
 

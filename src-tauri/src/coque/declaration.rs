@@ -58,9 +58,10 @@ impl Form {
 /// politique de la page. Où en est cette règle :
 ///
 /// - Mac : la dictée est coupée dans WebKit (`vue/webkit.rs`) ;
-/// - Windows : elle est coupée par une option de WebView2 (`vue/webview2.rs`), dont l'effet reste
-///   à mesurer. Avant d'y accorder le micro à une page, il faut un second verrou : un script posé
-///   avant elle, qui retire les deux noms de la dictée à la page et à ses cadres.
+/// - Windows : elle est coupée par une option de WebView2 (`vue/webview2.rs`), dont l'effet a été
+///   mesuré dans l'app. Une version à venir pourrait l'ignorer : avant d'y accorder le micro à une
+///   page, il faut un second verrou, un script posé avant elle, qui retire les deux noms de la
+///   dictée à la page et à ses cadres.
 ///
 /// Ce qui n'est pas déclaré est toujours refusé par le filtre de la vue. Mais sur Mac, ce
 /// filtre ne suffit pas. Pour le micro, le système pose sa question (« Alpaga souhaite accéder
@@ -83,6 +84,12 @@ impl Form {
 /// n'a de texte d'explication que pour le micro (`NSMicrophoneUsageDescription`, dans
 /// `Info.plist`) : sans celui de la caméra, WebKit la refuse sans poser de question. Le jour où
 /// l'app Mac déclare la caméra, ce détour est à relire.
+///
+/// Que la page n'a plus de quoi demander l'écran ni la dictée est prouvé dans une vraie app, sur
+/// macOS 26.7.3 (`docs/securite.md`). Sans ces réglages, la page qui demande l'écran y ferme tout
+/// Alpaga : WebKit s'arrête en préparant la demande.
+/// **Une page qui doit demander l'écran exige donc une réponse de l'app à cette demande**,
+/// éprouvée dans une vraie app.
 ///
 /// Une page d'un autre éditeur sans droit au micro n'ouvre toujours pas d'onglet
 /// ([`Integration::own_code`]) : la fermeture ci-dessus tient à des réglages privés de WebKit.
@@ -167,6 +174,9 @@ pub const REFRESH_GENRE: &str = "actualiser";
 
 /// Les données d'un service, que le moteur lit pour la page (`source.rs`). La page
 /// n'en connaît ni l'adresse ni le secret, et l'intégration ne voit pas le secret.
+///
+/// Retirer une intégration du registre laisse son secret et ses données sur les postes : la
+/// version qui la retire doit d'abord les effacer.
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
     /// Le nom du secret, pour son champ dans les réglages : « Clé d'accès au service ».

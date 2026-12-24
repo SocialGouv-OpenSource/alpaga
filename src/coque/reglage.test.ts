@@ -57,10 +57,10 @@ describe("réglage des intégrations", () => {
     const secret = { libelle: "Clé", pour: "marees.exemple.fr", etat: "absent" as const };
     const reglage = creerReglage(moteur([{ ...une("notes", true), secret }]));
     await reglage.lire(true);
-    await reglage.garder("notes", "cle-fictive");
+    await reglage.garder("notes", "cle-fictive", "marees.exemple.fr");
     expect(reglage.cases()[0].secret?.etat).toBe("garde");
     expect(JSON.stringify(reglage.cases())).not.toContain("cle-fictive");
-    await reglage.garder("notes", "");
+    await reglage.garder("notes", "", "marees.exemple.fr");
     expect(reglage.cases()[0].secret?.etat).toBe("absent");
   });
 
@@ -74,11 +74,11 @@ describe("réglage des intégrations", () => {
       garder: () => ((etat = "absent"), Promise.reject(new Error("pas les données"))),
     });
     await reglage.lire(true);
-    await expect(reglage.garder("notes", "")).rejects.toThrow("pas les données");
+    await expect(reglage.garder("notes", "", "marees.exemple.fr")).rejects.toThrow("pas les données");
     expect(reglage.cases()[0].secret?.etat).toBe("absent");
     // Sans réponse à la relecture non plus : c'est la première erreur qui se dit, et rien ne se vide.
     muet = true;
-    await expect(reglage.garder("notes", "")).rejects.toThrow("pas les données");
+    await expect(reglage.garder("notes", "", "marees.exemple.fr")).rejects.toThrow("pas les données");
     expect(reglage.cases()).toHaveLength(1);
   });
 

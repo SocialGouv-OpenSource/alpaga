@@ -51,3 +51,6 @@ dist-ssr
 # Essais dans les navigateurs (Playwright)
 /test-results/
 /playwright-report/
+
+# Binaires du Mac, un par architecture (outils/binaires-mac.sh)
+/binaires-mac/

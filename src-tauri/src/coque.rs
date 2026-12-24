@@ -1381,9 +1381,9 @@ pub async fn coque_reglages(app: AppHandle, secrets: Option<bool>) -> Vec<Settin
     let mut boxes = without.clone();
     // Le trousseau peut attendre une réponse de la personne : pas sur un fil du chat.
     let read = tauri::async_runtime::spawn_blocking(move || {
-        // Éteinte, elle n'a rien à lui demander.
-        for one in boxes.iter_mut().filter(|one| one.actif) {
-            one.secret = source::secret(&app, one.cle);
+        // Éteinte, elle n'a rien à lui demander : on dit seulement s'il en reste quelque chose.
+        for one in &mut boxes {
+            one.secret = source::secret(&app, one.cle, one.actif);
         }
         boxes
     });
@@ -1398,22 +1398,27 @@ fn boxes(app: &AppHandle) -> Vec<SettingBox> {
 }
 
 /// Règle une intégration : l'allume ou l'éteint, ou garde le secret saisi (vide :
-/// l'efface). Le secret ne fait que passer : rien ne le rend, rien ne le note.
+/// l'efface). `pour` : le serveur affiché à la saisie. Le secret ne fait que passer :
+/// rien ne le rend, rien ne le note.
 #[tauri::command]
 pub async fn coque_regler(
     app: AppHandle,
     cle: String,
     actif: Option<bool>,
     secret: Option<String>,
+    pour: Option<String>,
 ) -> Result<(), String> {
     if !boxes(&app).iter().any(|one| one.cle == cle) {
         return Err("Cette fonction n’existe pas sur ce poste.".into());
     }
     let lost = "Alpaga n’a pas pu enregistrer ce réglage.";
     if let Some(secret) = secret {
-        reglage::current(&app).require(&cle)?;
+        // Éteinte, elle ne reçoit pas de secret, mais le sien s'efface.
+        if !secret.trim().is_empty() {
+            reglage::current(&app).require(&cle)?;
+        }
         let (app, cle) = (app.clone(), cle.clone());
-        let kept = tauri::async_runtime::spawn_blocking(move || source::keep(&app, &cle, &secret));
+        let kept = tauri::async_runtime::spawn_blocking(move || source::keep(&app, &cle, &secret, pour.as_deref()));
         kept.await.map_err(|_| lost)??;
     }
     let Some(actif) = actif else { return Ok(()) };

@@ -16,7 +16,7 @@ export interface CaseReglage {
   actif: boolean;
   /** Le titre de son onglet, si elle est allumée et s'ouvre seule. */
   onglet?: string | null;
-  /** Le secret que sa source attend sur ce poste, si on l'a demandé (`lire`). */
+  /** Le secret que sa source attend sur ce poste, ou y a laissé, si on l'a demandé (`lire`). */
   secret?: SecretAttendu | null;
 }
 
@@ -25,15 +25,18 @@ export interface SecretAttendu {
   libelle: string;
   /** Le serveur qui le recevra, et lui seul. */
   pour: string;
-  /** `autre` : gardé pour un autre serveur, il ne sera pas envoyé à celui-ci. */
-  etat: "absent" | "garde" | "autre" | "illisible";
+  /**
+   * `autre` : gardé pour un autre serveur, il ne sera pas envoyé à celui-ci. `reste` : il ne
+   * sert pas ou plus (intégration éteinte, configuration retirée), on ne peut que l'effacer.
+   */
+  etat: "absent" | "garde" | "autre" | "illisible" | "reste";
 }
 
 export interface MoteurDuReglage {
   lire(secrets: boolean): Promise<CaseReglage[]>;
   regler(cle: string, actif: boolean): Promise<void>;
-  /** Garde ce secret, ou l'efface s'il est vide. */
-  garder(cle: string, secret: string): Promise<void>;
+  /** Garde ce secret, ou l'efface s'il est vide. `pour` : le serveur affiché à la saisie. */
+  garder(cle: string, secret: string, pour: string): Promise<void>;
 }
 
 /** Tant que le moteur n'a rien dit, et hors de l'app : aucune case, tout est éteint. */
@@ -74,10 +77,13 @@ export function creerReglage(moteur: MoteurDuReglage) {
       // Relues : allumée, une intégration donne le titre de son onglet, et le secret qu'elle attend.
       dire(await moteur.lire(true).catch(() => cases.map((c) => (c.cle === cle ? { ...c, actif } : c))));
     },
-    /** Confie un secret au moteur, puis relit ce qu'il en dit. La page n'en garde rien. */
-    async garder(cle: string, secret: string) {
+    /**
+     * Confie un secret au moteur, puis relit ce qu'il en dit. La page n'en garde rien. Le moteur
+     * refuse si `pour`, le serveur affiché, n'est plus celui de la configuration.
+     */
+    async garder(cle: string, secret: string, pour: string) {
       try {
-        await moteur.garder(cle, secret);
+        await moteur.garder(cle, secret, pour);
       } catch (e) {
         // Un échec peut n'être qu'à moitié : la clé effacée, pas les données. Ce qui se voit est relu.
         await moteur.lire(true).then(dire, () => {});
@@ -94,7 +100,7 @@ export const reglage = creerReglage({
     return secrets ? invoke<CaseReglage[]>("coque_reglages", { secrets }) : invoke<CaseReglage[]>("coque_reglages");
   },
   regler: (cle, actif) => invoke<void>("coque_regler", { cle, actif }),
-  garder: (cle, secret) => invoke<void>("coque_regler", { cle, secret }),
+  garder: (cle, secret, pour) => invoke<void>("coque_regler", { cle, secret, pour }),
 });
 
 /** Ouvre l'onglet d'une intégration qui s'ouvre seule, ou le met devant. */
