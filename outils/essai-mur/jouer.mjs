@@ -115,43 +115,47 @@ async function jouer(app) {
   await quitter(un.processus);
 
   dire("\nSecond lancement : la même app, le même jeu, sans la clé du lancement.");
-  const deux = await lancer(app, { parc: true });
-  const fin = Date.now() + guetter(duree) * 1000;
-  let vu = etat(deux.processus.pid);
-  const devant = [vu.devantCachee];
-  const dits = () => journal().slice(deux.debut);
-  while (Date.now() < fin && tenus(rien(vu, dits()))) {
-    await dormir(500);
-    vu = etat(deux.processus.pid);
-    devant.push(vu.devantCachee);
-  }
   // Une app en panne ne montrerait rien non plus : elle tourne, et a écrit dans son journal.
-  voir(`rien ne s'ouvre en ${guetter(duree)} s`, { ...rien(vu, dits()), "l'app tourne toujours": deux.processus.exitCode === null, "elle a écrit dans son journal": dits().length > 0 }, vu);
-  // Constaté, pas un seuil : cela ne vient pas de l'ouverture au lancement.
-  dire(`Fenêtre cachée, mais premier plan à l'app : ${devant.filter(Boolean).length} relevé(s) sur ${devant.length}, dernier : ${devant.at(-1)}`);
-  dire(`journal :\n${lignes(deux.debut).join("\n") || "aucune ligne de la coque"}`);
-  await quitter(deux.processus);
+  await guette(app, { parc: true }, guetter(duree), rien, (dits) => ({ "elle a écrit dans son journal": dits.length > 0 }));
 
   dire("\nTroisième lancement : la clé est là, pour une intégration éteinte et pour une que l'app ne connaît pas.");
-  const trois = await lancer(app, { parc: false, parc_au_lancement: true, inconnue: true, inconnue_au_lancement: true });
-  const terme = Date.now() + guetter(duree) * 1000;
-  const lus = () => journal().slice(trois.debut);
-  let ici = etat(trois.processus.pid);
-  while (Date.now() < terme && tenus(fermee(ici, lus()))) {
-    await dormir(500);
-    ici = etat(trois.processus.pid);
-  }
-  voir(`rien ne s'ouvre en ${guetter(duree)} s, et le journal dit pourquoi`, { ...fermee(ici, lus()), ...ditEteinte(lus()), "l'app tourne toujours": trois.processus.exitCode === null }, ici);
-  dire(`journal :\n${lignes(trois.debut).join("\n") || "aucune ligne de la coque"}`);
+  const lus = await guette(app, { parc: false, parc_au_lancement: true, inconnue: true, inconnue_au_lancement: true }, guetter(duree), fermee, ditEteinte);
   // Constaté, pas un seuil : l'app ne parcourt que les intégrations qu'elle connaît.
-  const inconnue = lus().split("\n").filter((une) => une.includes("inconnue"));
+  const inconnue = lus.split("\n").filter((une) => une.includes("inconnue"));
   dire(`Pour la clé inconnue, le journal dit : ${inconnue.join(" / ") || "rien"}`);
-  await quitter(trois.processus);
+}
+
+/**
+ * Lance l'app et la regarde tout ce temps, même après un défaut : c'est le premier relevé fautif qui
+ * compte, et le dernier s'écrit aussi. Rend ce que le journal a dit.
+ */
+async function guette(app, reglages, secondes, seuils, alaFin) {
+  const { processus, debut } = await lancer(app, reglages);
+  const dits = () => journal().slice(debut);
+  const fin = Date.now() + secondes * 1000;
+  let [fautif, vu, relevés, devant] = [null, null, 0, 0];
+  do {
+    vu = etat(processus.pid);
+    relevés++;
+    devant += vu.devantCachee ? 1 : 0;
+    if (!tenus(seuils(vu, dits()))) fautif ??= vu;
+    await dormir(500);
+  } while (Date.now() < fin);
+  const juge = fautif ?? vu;
+  voir(`rien ne s'ouvre en ${secondes} s (${relevés} relevés)`, { ...seuils(juge, dits()), ...alaFin(dits()), "l'app tourne toujours": processus.exitCode === null }, juge);
+  if (fautif) dire(`dernier relevé : ${JSON.stringify(vu)}`);
+  // Constaté, pas un seuil : cela ne vient pas de l'ouverture au lancement.
+  dire(`Fenêtre cachée, mais premier plan à l'app : ${devant} relevé(s) sur ${relevés}, le dernier : ${vu.devantCachee}`);
+  dire(`journal :\n${lignes(debut).join("\n") || "aucune ligne de la coque"}`);
+  await quitter(processus);
+  return dits();
 }
 
 const [quoi, app] = process.argv.slice(2);
 if (quoi === "machine") {
   const lu = etat(0);
+  // Un programme quelconque, le pilote : tout ce qui lit une fenêtre a tourné avant de compiler.
+  etat(process.pid);
   voir("la machine, avant de compiler", machine(lu), lu);
 } else if (quoi === "app" && app) {
   const avant = etat(0);

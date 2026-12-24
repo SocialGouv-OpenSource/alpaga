@@ -22,6 +22,7 @@ public static class Ecran {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool EnumWindows(Visite visite, IntPtr rien);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr fenetre);
+  [DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr fenetre, int quoi);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr fenetre);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr fenetre, out uint pid);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr fenetre, out Cadre cadre);
@@ -44,16 +45,32 @@ public static class Ecran {
   static string Sorte(IntPtr fenetre) { var nom = new StringBuilder(256); GetClassNameW(fenetre, nom, 256); return nom.ToString(); }
   static int[] Quatre(Cadre c) { return new[] { c.Gauche, c.Haut, c.Droite, c.Bas }; }
 
-  /// La fenêtre d'événements de l'app. Transparente et sans contenu, elle est « visible » pour Windows
-  /// seulement (tao, `create_event_target_window`).
   const string Evenements = "Tao Thread Event Target";
+
+  /// Une fenêtre que personne ne voit ni ne touche, et que Windows dit pourtant visible : jamais active,
+  /// traversée par la souris, en couches sans contenu, hors de la barre des tâches. L'app en a au moins
+  /// deux : celle des événements (tao), et celle du greffon « une seule instance ».
+  const int Fantome = 0x08000000 | 0x00080000 | 0x20 | 0x80;
+  static bool SeVoit(IntPtr fenetre) { return IsWindowVisible(fenetre) && (GetWindowLongW(fenetre, -20) & Fantome) != Fantome; }
+
+  /// Toutes les fenêtres de ce programme : de quoi expliquer un relevé inattendu.
+  static string[] Toutes(uint pid) {
+    var liste = new List<string>();
+    EnumWindows((fenetre, rien) => {
+      Cadre c;
+      if (Programme(fenetre) == pid && GetWindowRect(fenetre, out c))
+        liste.Add(Sorte(fenetre) + " " + (c.Droite - c.Gauche) + "x" + (c.Bas - c.Haut) + (SeVoit(fenetre) ? " se voit" : IsWindowVisible(fenetre) ? " fantôme" : " cachée"));
+      return true;
+    }, IntPtr.Zero);
+    return liste.ToArray();
+  }
 
   /// La plus grande fenêtre visible de ce programme : la sienne, pas celles, minuscules, de ses outils.
   static IntPtr Sienne(uint pid) {
     IntPtr trouvee = IntPtr.Zero; long aire = 0;
     EnumWindows((fenetre, rien) => {
       Cadre c;
-      if (Programme(fenetre) == pid && Sorte(fenetre) != Evenements && IsWindowVisible(fenetre) && GetWindowRect(fenetre, out c)) {
+      if (Programme(fenetre) == pid && SeVoit(fenetre) && GetWindowRect(fenetre, out c)) {
         long sien = (long) (c.Droite - c.Gauche) * (c.Bas - c.Haut);
         if (sien > aire) { aire = sien; trouvee = fenetre; }
       }
@@ -71,6 +88,7 @@ public static class Ecran {
     dit["quiDevant"] = devant == IntPtr.Zero ? "aucune" : Sorte(devant);
     // Cachée, l'app a-t-elle quand même le premier plan, donc le clavier ?
     dit["devantCachee"] = pid != 0 && devant != IntPtr.Zero && Programme(devant) == pid && !IsWindowVisible(devant);
+    if (pid != 0) dit["fenetres"] = Toutes(pid);
     if (sienne != IntPtr.Zero) {
       Cadre c; GetWindowRect(sienne, out c);
       dit["cadre"] = Quatre(c);
