@@ -69,7 +69,8 @@ mod commun {
     /// La page peut-elle avoir ceci à l'instant ? La réponse va au journal.
     pub fn permission(rules: &Rules, asked: Asked, name: &str) -> bool {
         let integration = rules.integration;
-        let allowed = rules.permission(asked);
+        let allowed =
+            rules.permission(asked) && (asked != Asked::Microphone || crate::coque::microphone_open(integration));
         tracing::info!(
             "coque : {name} {} à l'onglet «\u{a0}{}\u{a0}»",
             if allowed { "accordé" } else { "refusé" },
@@ -281,6 +282,22 @@ mod native {
         })
     }
 
+    /// Coupe le micro de la vue, au niveau de WebKit : la capture s'arrête, quoi
+    /// que fasse la page.
+    pub fn mute(key: &str) -> bool {
+        with(key, |view| {
+            let native = view.webview();
+            // SAFETY : sur le fil principal ; `setMicrophoneCaptureState:completionHandler:`
+            // est une méthode de WKWebView depuis macOS 12. L'état 0 est
+            // `WKMediaCaptureStateNone`, et le bloc de fin peut être nul.
+            unsafe {
+                let nothing: *const block2::Block<dyn Fn()> = std::ptr::null();
+                let _: () = msg_send![&*native, setMicrophoneCaptureState: 0isize, completionHandler: nothing];
+            }
+        })
+        .is_some()
+    }
+
     /// Au retour dans la fenêtre, AppKit rend le focus à la vue qui l'avait.
     pub fn had_focus(_key: &str) -> bool {
         false
@@ -327,13 +344,19 @@ mod native {
     pub fn asks_before_capture() -> bool {
         false
     }
+    pub fn mute(_key: &str) -> bool {
+        false
+    }
     pub fn destroy(_key: &str) {}
     pub fn destroy_all() {}
 }
 
 pub use native::{
-    asks_before_capture, build, destroy, destroy_all, eval, focus, had_focus, place, set_accessible, zoom,
+    asks_before_capture, build, destroy, destroy_all, eval, focus, had_focus, mute, place, set_accessible, zoom,
 };
+
+/// Couper le micro recharge-t-il la page ? WebView2 n'a pas d'autre moyen sûr.
+pub const MUTE_RELOADS: bool = cfg!(windows);
 
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));

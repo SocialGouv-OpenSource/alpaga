@@ -55,6 +55,7 @@ function distance(a, b) {
 const RETOUR = /^(dezoom(e|er|ez)?|retour|revenir|reviens|revenez|retourenarriere|(fermer?|fermez)lafiche|precedentniveau)$/;
 const MUR =
   /^((retour|revenir)?(au|surle|le)?mur|(retoural?)?accueil|(affiche[rz]?)?tout(afficher)?|(retourala)?vuedensemble|touslesproduits|dezoome[rz]?(tout|completement))$/;
+const SILENCE = /^(arrete[rz]?|coupe[rz]?|stop)(le)?micro(sil[tv](e|ous)plait|svp)?$/;
 const SUIVANT = /^(fiche|produit|page|choix|le|la)?(suivant|suivante|apres)$/;
 const PRECEDENT = /^(fiche|produit|page|choix|le|la)?(precedent|precedente|avant)$/;
 const ORDRE = [
@@ -104,7 +105,8 @@ export const departementsDe = (produits) => [...new Set(produits.map((p) => p.de
 
 /**
  * Prépare l'interprétation des commandes pour ces produits. La fonction rendue lit un texte
- * et dit quoi faire : `mur`, `retour`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
+ * et dit quoi faire : `mur`, `retour`, `silence`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
+ * `dicte` : le texte vient du micro.
  */
 export function creerCommandes(produits) {
   const departements = departementsDe(produits);
@@ -122,12 +124,15 @@ export function creerCommandes(produits) {
   const garder = (test) => tous.filter((i) => test(produits[i], i));
   const groupe = (ids, titre, plus = {}) => ({ action: "groupe", ids, titre, ...plus });
 
-  return function interpreter(texte) {
+  return function interpreter(texte, { dicte = false } = {}) {
     const commande = normaliser(texte);
     if (!commande) return { action: "mur" };
+    // Couper le micro à la voix passe avant tout, même avant un produit du même nom.
+    if (dicte && SILENCE.test(commande)) return { action: "silence" };
     // Le nom exact d'un produit passe avant tout mot réservé : « Accueil », « Veille »…
     if (!noms.includes(commande)) {
       if (MUR.test(commande)) return { action: "mur" };
+      if (SILENCE.test(commande)) return { action: "silence" };
       if (RETOUR.test(commande)) return { action: "retour" };
       if (SUIVANT.test(commande)) return { action: "bouger", sens: 1 };
       if (PRECEDENT.test(commande)) return { action: "bouger", sens: -1 };

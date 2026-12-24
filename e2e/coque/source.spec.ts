@@ -4,7 +4,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, commander, champ, etat, lus, messages, ouvrirParc, panneau, rendre, tuile } from "./parc-page";
+import { DEMO, commander, champ, etat, lus, messages, moteurDe, ouvrirParc, panneau, recharger, rendre, simulerLeMicro, tuile } from "./parc-page";
 
 const MOT = { genre: "actualiser", rang: 0, contenu: "" };
 const ERREUR = "le serveur est injoignable. Vérifiez votre connexion, puis réessayez";
@@ -198,3 +198,40 @@ for (const [width, height] of [[1280, 800], [640, 480], [320, 256]] as const)
     await expect(bouton(page)).toHaveText("Lecture…");
     expect(await contraste(bouton(page))).toBeGreaterThanOrEqual(4.5);
   });
+
+test("avec la voix : la seconde lecture propose les produits du moment, par leur rang dans la liste reçue", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...lus(AVANT), voix: true });
+  // Décalée : le rang de Bigorneau dans la liste reçue n'est pas celui du mur.
+  const recue = [...DEMO.slice(5), ...DEMO.slice(0, 5)];
+  await rendre(page, lus(recue));
+  await page.locator("#micro").click();
+  const moteur = moteurDe(page);
+  await moteur({ etat: "pret" });
+  await moteur({ etat: "texte", rang: 1, texte: "Zoome sur bigornaud de mer" });
+  const relire = (await messages(page)).filter((m) => m.genre === "relire");
+  expect(relire).toHaveLength(1);
+  // Le plus proche d'abord.
+  expect(recue[Number(relire[0].contenu.split(",")[0])].nom).toBe("Bigorneau");
+});
+
+test("micro coupé par un rechargement : la page relit ses produits, et un échec ne cache pas pourquoi le micro s'est coupé", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...lus(DEMO), voix: true });
+  await rendre(page, lus(DEMO));
+  await tuile(page, "Bigorneau").click();
+  await page.locator("#micro").click();
+  const moteur = moteurDe(page);
+  await moteur({ etat: "pret" });
+  await recharger(page);
+  expect((await messages(page)).map((m) => [m.genre, m.contenu])).toEqual([["ecoute", "revenue"], ["actualiser", ""]]);
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre" });
+  await rendre(page, lus(DEMO, { erreur: ERREUR }));
+  await expect(page.locator("#echec")).toBeInViewport({ ratio: 1 });
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: trois minutes sans ordre\.$/);
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  // Demandé par la personne, l'échec se dit.
+  await bouton(page).click();
+  await rendre(page, lus(DEMO, { erreur: ERREUR }));
+  await expect(etat(page)).toHaveText(`Produits non relus\u00a0: ${ERREUR}.`);
+});

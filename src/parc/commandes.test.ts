@@ -66,6 +66,7 @@ describe("commandes du PARC", () => {
     for (const phrase of ["Dézoome", "dézoomer", "retour", "Fermez la fiche"]) expect(lire(phrase), phrase).toEqual({ action: "retour" });
     for (const phrase of ["Retour au mur", "accueil", "affiche tout", "vue d’ensemble", "dézoome complètement", "  "])
       expect(lire(phrase), phrase).toEqual({ action: "mur" });
+    for (const phrase of ["Coupe le micro", "arrêtez le micro", "stop micro"]) expect(lire(phrase), phrase).toEqual({ action: "silence" });
     expect(lire("Fiche suivante")).toEqual({ action: "bouger", sens: 1 });
     expect(lire("page précédente")).toEqual({ action: "bouger", sens: -1 });
   });
@@ -79,18 +80,32 @@ describe("commandes du PARC", () => {
   });
 
   it("le nom exact d'un produit passe avant un mot réservé", () => {
-    const reserves = ["Veille", "Transfert", "Maintenance", "Accueil", "Suivant", "Retour", "Mur", "Plus d’un million", "Rivière"];
+    const reserves = ["Veille", "Stop micro", "Transfert", "Maintenance", "Accueil", "Suivant", "Retour", "Mur", "Plus d’un million", "Rivière"];
     const lire = creerCommandes([
       { nom: "Moulin", departement: "Rivière", phase: 5, audience: 4 },
       ...reserves.map((nom) => ({ nom, departement: "Prairie", phase: 0, audience: 0 })),
     ]);
     reserves.forEach((nom, i) => {
-      for (const phrase of [nom, `Zoome sur ${nom}`, nom.toUpperCase()]) expect(lire(phrase), phrase).toMatchObject({ action: "groupe", ids: [i + 1] });
+      for (const phrase of [nom, `Zoome sur ${nom}`, nom.toUpperCase(), `${nom}.`, `Zoom sur, ${nom}, s'il vous plaît.`]) expect(lire(phrase), phrase).toMatchObject({ action: "groupe", ids: [i + 1] });
     });
     // Le mot réservé reste : sous une autre forme, ou si l'on dit que c'est un département.
     expect(lire("en veille")).toMatchObject({ titre: "En sommeil", ids: [0] });
     expect(lire("retour au mur")).toEqual({ action: "mur" });
     for (const phrase of ["ouvre le département Rivière", "département rivière"]) expect(lire(phrase), phrase).toMatchObject({ departement: "Rivière", ids: [0] });
+  });
+
+  it("dicté, couper le micro passe avant tout, même avant un produit du même nom ; écrit, le nom exact", () => {
+    const phrases = ["Coupe le micro", "Arrête le micro", "Stop micro"];
+    const lire = creerCommandes(phrases.map((nom) => ({ nom, departement: "Prairie", phase: 0, audience: 0 })));
+    phrases.forEach((phrase, i) => {
+      for (const dite of [phrase, `${phrase}.`, `${phrase}, s'il vous plaît.`, `${phrase} s'il te plaît`]) expect(lire(dite, { dicte: true }), dite).toEqual({ action: "silence" });
+      expect(lire(phrase), phrase).toMatchObject({ action: "groupe", ids: [i] });
+    });
+    // Sans produit de ce nom, l'écrire coupe aussi. Une phrase qui en parle, non.
+    expect(creerCommandes(produits)("coupe le micro")).toEqual({ action: "silence" });
+    expect(lire("Le micro coupe tout le temps", { dicte: true })).not.toEqual({ action: "silence" });
+    // C'est la seule exception.
+    expect(creerCommandes([{ nom: "Accueil", departement: "Prairie", phase: 0, audience: 0 }])("Accueil.", { dicte: true })).toMatchObject({ action: "groupe", ids: [0] });
   });
 
   it("« fais un zoom sur », à toutes les personnes", () => {
