@@ -80,7 +80,7 @@ const ETATS: Record<SecretAttendu["etat"], string> = {
   illisible: "Alpaga n’a pas pu lire la clé sur ce poste. Déverrouillez le trousseau s’il ne l’est pas, puis rouvrez les réglages.",
   reste: "Une clé est encore gardée sur ce poste.",
   "a-effacer":
-    "Ce que ce poste gardait n’a pas encore pu être effacé en entier. Rien n’en sert plus, et Alpaga réessaie. Déverrouillez le trousseau s’il ne l’est pas, ou supprimez-le ici.",
+    "Ce que ce poste gardait n’a pas encore pu être effacé en entier. Rien n’en sert plus, et Alpaga réessaie. Pour ne pas attendre, déverrouillez le trousseau s’il ne l’est pas, puis choisissez «\u00a0Supprimer la clé et les données lues\u00a0».",
 };
 
 /** Le secret d'une intégration : on le saisit, on le remplace, on le supprime. On ne le relit pas. */
@@ -182,7 +182,7 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
       {supprimer && (
         <div className="coque-gestes">
           <button type="button" className="btn btn-secondary" disabled={occupe} aria-describedby={`${id}-question`} onClick={() => changer(null)}>
-            Garder la clé
+            {secret.etat === "a-effacer" ? "Annuler" : "Garder la clé"}
           </button>
           <button type="button" className="btn btn-danger" disabled={occupe} onClick={() => void confier("")}>
             Confirmer la suppression

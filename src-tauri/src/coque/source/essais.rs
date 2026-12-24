@@ -967,7 +967,7 @@ async fn un_autre_compte_n_herite_de_rien() {
     assert_eq!(bench.opened()["marees"], Value::Null);
     let said = bench.refresh().await;
     assert!(
-        said["marees"].is_null() && said["erreur"].as_str().unwrap().starts_with("une clé est encore gardée"),
+        said["marees"].is_null() && said["erreur"].as_str().unwrap().starts_with("ce que ce poste gardait"),
         "{said}"
     );
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Doomed);
@@ -1090,7 +1090,7 @@ async fn un_effacement_interrompu_reprend() {
     assert_eq!(bench.files(), ["source-marees.json", "trace-marees.effacer"]);
     // Rien n'est encore effacé, et rien ne sert plus.
     assert!(!bench.vault_is_empty() && bench.opened()["marees"].is_null());
-    assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("une clé est encore gardée"));
+    assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("ce que ce poste gardait"));
     assert_eq!(asked(&server).await.len(), 1);
 
     // Au lancement suivant, avant toute session, le trousseau ne répond toujours pas.
@@ -1206,7 +1206,7 @@ async fn un_effacement_rate_se_reessaie_sans_relancer() {
         let secret = bench.reader.secret(true).unwrap();
         assert_eq!((secret.etat, secret.sans_compte), (SecretState::Doomed, false), "{turn:?}");
         let page = bench.refresh().await;
-        assert!(page["erreur"].as_str().unwrap().starts_with("une clé est encore gardée"), "{turn:?} {page}");
+        assert!(page["erreur"].as_str().unwrap().starts_with("ce que ce poste gardait"), "{turn:?} {page}");
         assert_eq!(bench.typed("autre-cle").unwrap_err(), Reader::NOT_ERASED, "{turn:?}");
 
         let retry = tokio::spawn(bench.reader.clone().clean_later());
@@ -1341,17 +1341,22 @@ async fn une_trace_longtemps_illisible_se_relit_encore() {
         let retry = tokio::spawn(bench.reader.clone().clean_later());
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(bench.holds(KEY) && !retry.is_finished(), "poste {machine}");
-        std::fs::remove_dir(&trace).unwrap();
-        std::fs::rename(&aside, &trace).unwrap();
+        {
+            // Aucun essai ne lit pendant l'échange : sans trace du tout, il s'arrêterait là.
+            let _vault = bench.reader.locks.vault.lock().unwrap();
+            let _retried = bench.reader.locks.retried.lock().unwrap();
+            std::fs::remove_dir(&trace).unwrap();
+            std::fs::rename(&aside, &trace).unwrap();
+        }
         assert!(tokio::time::timeout(Duration::from_secs(20), retry).await.unwrap().unwrap(), "poste {machine}");
         assert_eq!((bench.holds(KEY), bench.files().is_empty()), (!machine, machine), "poste {machine}");
     }
 }
 
-/// Dans l'app, chaque effacement qui peut rater est suivi de ses réessais. Lu dans le source : ces
-/// chemins demandent l'app.
+/// Dans l'app, chaque effacement qui peut rater est suivi de ses réessais. Ces chemins demandent
+/// l'app : ils ne sont que lus.
 #[test]
-fn chaque_effacement_rate_est_reessaye() {
+fn le_source_reessaie_apres_chaque_effacement() {
     let own = include_str!("../source.rs");
     let body = |name: &str| own.split(name).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
     for (name, first) in [
@@ -1821,7 +1826,7 @@ async fn un_compte_qui_s_ouvre_efface_la_cle_du_poste() {
             // La lecture en cours est arrêtée : relue, la page ne l'attend pas, et n'a plus rien à
             // montrer.
             assert!(bench.reader.reads.0.lock().unwrap()["marees"].running.is_none());
-            empty(&bench.refresh().await, "une clé est encore gardée");
+            empty(&bench.refresh().await, "ce que ce poste gardait");
             assert!(bench.silent().await);
             assert!(bench.holds(KEY));
         }

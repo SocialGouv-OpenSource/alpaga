@@ -190,8 +190,10 @@ enum Failure {
     Nothing,
     Config(String),
     NoKey,
-    /// Une clé reste, et n'est pas à nous : à un autre, à effacer, ou sans dire à qui elle est.
+    /// Le trousseau garde une clé qui n'est pas à nous, ou qui ne dit pas à qui elle est.
     NotOurs,
+    /// À effacer, et pas encore parti en entier : peut-être seulement les données ou la trace.
+    NotErased,
     OtherServer,
     NoSession,
     /// La clé est au poste, et on ne sait pas si un compte est ouvert.
@@ -220,6 +222,9 @@ impl std::fmt::Display for Failure {
             Self::NoKey => "aucune clé n’est enregistrée. Ajoutez-la dans les réglages d’Alpaga",
             Self::NotOurs => {
                 "une clé est encore gardée sur ce poste, mais elle ne peut pas servir. Supprimez-la dans les réglages d’Alpaga, puis saisissez la vôtre"
+            }
+            Self::NotErased => {
+                "ce que ce poste gardait n’est pas encore effacé en entier. Supprimez-le dans les réglages d’Alpaga, puis saisissez votre clé"
             }
             Self::OtherServer => {
                 "la clé enregistrée est celle d’un autre serveur, elle n’a pas été envoyée. Saisissez-la de nouveau dans les réglages d’Alpaga"
@@ -716,7 +721,7 @@ impl Reader {
             Owner::Asleep => Err(self.asleep()),
             Owner::Unreadable => Err(Failure::NoDisk),
             Owner::Nobody => Err(Failure::NoKey),
-            Owner::Stale => Err(Failure::NotOurs),
+            Owner::Stale => Err(Failure::NotErased),
         }
     }
 
