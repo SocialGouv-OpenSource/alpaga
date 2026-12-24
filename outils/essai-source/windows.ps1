@@ -105,6 +105,7 @@ public static class Mains {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr fenetre, ref Point point);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr fenetre, uint quoi);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr fenetre, out uint pid);
@@ -142,14 +143,16 @@ public static class Mains {
     return GetForegroundWindow() == fenetre;
   }
   // Rend le programme qui recevrait le clic à sa place ; zéro si le clic est parti dans l'app.
-  // Un point hors de l'écran n'a pas de fenêtre : la souris serait ramenée au bord, sur une autre.
+  // Hors de l'écran, Windows dit quand même « l'app », mais ramène la souris au bord, sur la barre des
+  // tâches : on regarde donc où elle est vraiment arrivée.
   public static long Cliquer(IntPtr fenetre, int x, int y) {
     var point = new Point { X = x, Y = y };
     ClientToScreen(fenetre, ref point);
-    IntPtr dessous = WindowFromPoint(point);
-    if (dessous == IntPtr.Zero) return -1;
-    if (GetAncestor(dessous, 2) != fenetre) return Programme(dessous);
     SetCursorPos(point.X, point.Y); Thread.Sleep(150);
+    Point arrivee; GetCursorPos(out arrivee);
+    if (arrivee.X != point.X || arrivee.Y != point.Y) return -1;
+    IntPtr dessous = WindowFromPoint(point);
+    if (GetAncestor(dessous, 2) != fenetre) return Programme(dessous);
     mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(80);
     mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
     return 0;
