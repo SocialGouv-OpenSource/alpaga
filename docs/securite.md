@@ -121,12 +121,12 @@ Un onglet peut montrer les données d'un service. C'est le moteur qui les lit : 
 
 **Un poste peut demander à garder la clé lui-même, sans compte** : `"sans_compte": true` dans la configuration de la source, par exemple `grist.json`. C'est fait pour un écran partagé, où aucun compte n'est ouvert. Avant la saisie, les réglages le disent.
 
-- **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne se montre, rien ne s'efface.
-- **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant.
+- **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion par le navigateur, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne s'efface, et une page qui s'ouvre ne montre rien. Une page déjà ouverte garde ce qu'elle montrait jusqu'à sa prochaine lecture. Une connexion par mot de passe, à un autre serveur, ne se voit qu'une fois le compte ouvert : jusque-là, la clé sert encore.
+- **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer, et une lecture en cours s'arrête. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant. Si le fichier qui dit à qui est la clé ne se lit pas à ce moment-là, un antivirus le tient par exemple, Alpaga ne montre rien, le relit pendant une minute environ, et le note au journal.
 - **Ce qu'on perd** : plus aucune déconnexion ne l'efface. Toute personne qui ouvre cette session de l'ordinateur voit les données, sans se connecter à Alpaga : « Ouvrir … », dans le menu, les montre même sur l'écran de connexion.
 - **Ce qui protège encore** : la session de l'ordinateur, le bouton « Supprimer la clé et les données lues », et la clé elle-même. Elle doit être celle d'un compte du service réservé à ce poste, en lecture seule, sur ce seul document.
 - **Si le réglage est retiré**, la clé ne sert plus, mais elle reste au trousseau : le bouton l'efface.
-- **Limite** : une connexion annulée ou refusée laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga.
+- **Limites** : une connexion par le navigateur, annulée ou refusée, laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga. Et si ce fichier reste illisible plus d'une minute, puis que la session se perd avant un autre lancement, la clé du poste sert de nouveau.
 
 ## Secrets (revue du 2026-12-13, #38)
 

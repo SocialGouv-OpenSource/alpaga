@@ -87,6 +87,14 @@ use crate::{identite::IDENTIFIER, matrix::MatrixService, model::SessionState, st
 const DELAY: Duration = Duration::from_secs(10);
 /// Temps entre deux demandes. Relire plus tôt redonne ce qui vient d'être lu.
 const GAP: Duration = Duration::from_secs(5);
+/// Attentes avant de relire une trace illisible : un antivirus peut la tenir un moment.
+const RETRIES: &[Duration] = &[
+    Duration::from_millis(200),
+    Duration::from_secs(1),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
 /// Taille la plus grande d'une réponse, une fois décompressée.
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
 /// Le fichier des données gardées : la réponse triée, avec sa date et son adresse.
@@ -449,7 +457,8 @@ enum Chat {
     Open(String),
     /// Aucun compte, et c'est sûr.
     Nobody,
-    /// Au lancement, pendant une connexion, session perdue ou illisible : on ne sait pas.
+    /// Au lancement, pendant une connexion par le navigateur, session perdue ou illisible : on ne
+    /// sait pas. Une connexion par mot de passe ne se voit qu'une fois le compte ouvert.
     Unsure,
 }
 
@@ -470,6 +479,24 @@ enum Owner {
     Stale,
     /// Le disque n'a pas répondu, un antivirus par exemple tient le fichier : rien ne sert, et
     /// rien ne s'efface.
+    Unreadable,
+}
+
+impl Owner {
+    /// Ce qui a été montré avant ne doit plus l'être.
+    fn hides(self) -> bool {
+        matches!(self, Self::Stale | Self::Unreadable)
+    }
+}
+
+/// Ce qu'a donné la marque de la clé du poste, quand un compte s'ouvre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Marking {
+    /// Marquée, ou rien à marquer.
+    Done,
+    /// À marquer, et la marque n'a pas pu s'écrire.
+    Unwritten,
+    /// La trace est là, et ne se lit pas : à qui est la clé, on ne sait pas.
     Unreadable,
 }
 
@@ -587,6 +614,7 @@ struct Reader {
     reads: &'static Reads,
     delay: Duration,
     gap: Duration,
+    retries: &'static [Duration],
 }
 
 impl Reader {
@@ -663,13 +691,43 @@ impl Reader {
     }
 
     /// Un compte est ouvert et le secret était au poste : marqué ici même, il ne revient pas si
-    /// l'app est quittée avant l'effacement et relancée sans compte. Faux si la marque n'a pas
-    /// pu s'écrire.
-    fn doom_machine(&self) -> bool {
+    /// l'app est quittée avant l'effacement et relancée sans compte.
+    fn doom_machine(&self) -> Marking {
+        self.doom_machine_if(|chat| matches!(chat, Chat::Open(_)))
+    }
+
+    fn doom_machine_if(&self, opened: impl Fn(Chat) -> bool) -> Marking {
         let _short = self.locks.trace.lock().unwrap();
-        let ours = |bytes: Vec<u8>| matches!(serde_json::from_slice(&bytes), Ok(Signed::Machine { .. }));
-        let machine = std::fs::read(self.trace()).is_ok_and(ours);
-        !machine || !matches!((self.account)(), Chat::Open(_)) || self.mark().is_ok()
+        if !opened((self.account)()) {
+            return Marking::Done;
+        }
+        let bytes = match std::fs::read(self.trace()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Marking::Done,
+            Err(_) => return Marking::Unreadable,
+        };
+        let machine = matches!(serde_json::from_slice(&bytes), Ok(Signed::Machine { .. }));
+        if !machine || self.mark().is_ok() { Marking::Done } else { Marking::Unwritten }
+    }
+
+    /// Relit une trace qui ne se lisait pas quand un compte s'est ouvert, jusqu'à savoir. Jamais
+    /// marquée à l'aveugle : ce peut être celle de ce compte. Bloquant.
+    fn insist(&self, mut marking: Marking) -> Marking {
+        if marking != Marking::Unreadable {
+            return marking;
+        }
+        tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: trace illisible, relue dans un moment", self.key);
+        for wait in self.retries {
+            std::thread::sleep(*wait);
+            // La session a pu se perdre depuis : le compte s'est ouvert quand même. Quittée
+            // exprès, elle a déjà tout marqué.
+            marking = self.doom_machine_if(|chat| chat != Chat::Nobody);
+            if marking != Marking::Unreadable {
+                return marking;
+            }
+        }
+        tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: trace toujours illisible, rien d'effacé", self.key);
+        marking
     }
 
     /// Trace le secret qui va être gardé, au nom du compte ouvert ou du poste. La session est
@@ -684,13 +742,17 @@ impl Reader {
             Owner::Asleep => return Err(self.not_alone()),
             Owner::Unreadable => return Err(Self::NOT_READ.into()),
         }
-        let trace = match (self.account)() {
-            Chat::Open(account) => Signed::Account(Trace::of(&account).ok_or(Self::NOT_KEPT)?),
-            Chat::Nobody if self.without_account() => Signed::Machine { poste: Always },
-            Chat::Unsure if self.without_account() => return Err(self.not_alone()),
-            _ => return Err(Self::NOT_OPEN.into()),
-        };
-        put(&self.trace(), &trace).map_err(|_| Self::NOT_KEPT.to_owned())
+        put(&self.trace(), &self.signature()?).map_err(|_| Self::NOT_KEPT.to_owned())
+    }
+
+    /// Au nom de qui un secret se garderait maintenant, ou pourquoi il ne se garde pas.
+    fn signature(&self) -> Result<Signed, String> {
+        match (self.account)() {
+            Chat::Open(account) => Ok(Signed::Account(Trace::of(&account).ok_or(Self::NOT_KEPT)?)),
+            Chat::Nobody if self.without_account() => Ok(Signed::Machine { poste: Always }),
+            Chat::Unsure if self.without_account() => Err(self.not_alone()),
+            _ => Err(Self::NOT_OPEN.into()),
+        }
     }
 
     fn not_alone(&self) -> String {
@@ -899,6 +961,14 @@ impl Reader {
         let owner = self.owner();
         if owner == Owner::Stale {
             self.erase().map_err(|_| Self::NOT_ERASED)?;
+        }
+        // Sans trace, le trousseau peut garder la clé d'un autre : le dossier de l'app a pu être
+        // vidé, et lui non. Signer d'abord la donnerait à qui signe, si l'app s'arrêtait là.
+        if owner == Owner::Nobody {
+            self.signature()?;
+            if self.vault.erase(self.key).is_err() || self.forget(true).is_err() {
+                return Err(self.unwritten(false, Unwritten::Intact));
+            }
         }
         self.sign()?;
         match self.vault.write(self.key, &content) {
@@ -1111,9 +1181,9 @@ fn follow(
 fn clean_all(app: &AppHandle, turn: Turn) {
     let readers = registre::all().into_iter().filter_map(|(integration, _)| reader(app, integration));
     let clear = clearing(readers.collect(), turn);
-    // Ce qui est marqué ne se montre plus : une page ouverte n'attend pas le trousseau.
+    // Ce qui ne sert plus ne se montre plus : une page ouverte n'attend pas le trousseau.
     for (integration, _) in registre::all() {
-        if turn == Turn::Opened && known(app, integration.key).is_some_and(|one| one.owner() == Owner::Stale) {
+        if turn == Turn::Opened && known(app, integration.key).is_some_and(|one| one.owner().hides()) {
             refresh(app, integration.key);
         }
     }
@@ -1130,20 +1200,25 @@ fn clean_all(app: &AppHandle, turn: Turn) {
 }
 
 /// À la déconnexion, tout est à effacer, et ce qui était au poste l'est dès qu'un compte
-/// s'ouvre. La marque s'écrit ici même : l'app peut être quittée avant la fin. Rend
-/// l'effacement, à faire hors du fil du chat : il attend le trousseau.
+/// s'ouvre. La marque s'écrit ici même : l'app peut être quittée avant la fin. Une lecture en
+/// cours s'arrête : la page, relue ensuite, ne l'attend pas. Rend l'effacement, à faire hors du
+/// fil du chat : il attend le trousseau.
 fn clearing(readers: Vec<Reader>, turn: Turn) -> impl FnOnce() + Send + 'static {
     let marked = readers.into_iter().map(|reader| {
-        let unmarked = match turn {
-            Turn::Left => reader.doom().is_err(),
-            Turn::Opened => !reader.doom_machine(),
+        let marking = match turn {
+            Turn::Left if reader.doom().is_err() => Marking::Unwritten,
+            Turn::Left => Marking::Done,
+            Turn::Opened => reader.doom_machine(),
         };
-        (unmarked, reader)
+        if turn == Turn::Opened && reader.owner().hides() {
+            let _ = reader.forget(false);
+        }
+        (marking, reader)
     });
     let marked: Vec<_> = marked.collect();
     move || {
-        for (unmarked, reader) in marked {
-            match reader.clean(unmarked) {
+        for (marking, reader) in marked {
+            match reader.clean(reader.insist(marking) == Marking::Unwritten) {
                 None => {}
                 Some(Ok(())) => tracing::info!("coque : source de «\u{a0}{}\u{a0}» effacée", reader.key),
                 Some(Err(why)) => tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: {why}", reader.key),
@@ -1190,6 +1265,7 @@ fn reader(app: &AppHandle, integration: &'static Integration) -> Option<Reader> 
         reads: &READS,
         delay: DELAY,
         gap: GAP,
+        retries: RETRIES,
     })
 }
 

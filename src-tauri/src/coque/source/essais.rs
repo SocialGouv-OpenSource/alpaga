@@ -119,6 +119,8 @@ struct Memory {
     read: AtomicUsize,
     mute: AtomicBool,
     refuse: Mutex<Option<Unwritten>>,
+    /// Ce qu'il portait quand la dernière écriture est arrivée.
+    replaced: Mutex<Option<String>>,
 }
 
 impl Vault for Memory {
@@ -139,7 +141,7 @@ impl Vault for Memory {
             }
             return Err(before);
         }
-        *self.content.lock().unwrap() = Some(content.to_owned());
+        *self.replaced.lock().unwrap() = self.content.lock().unwrap().replace(content.to_owned());
         Ok(())
     }
     fn erase(&self, _: &str) -> Result<(), ()> {
@@ -205,6 +207,7 @@ impl Bench {
             reads: Box::leak(Box::default()),
             delay: Duration::from_secs(5),
             gap: Duration::ZERO,
+            retries: &[],
         };
         Self { reader, vault, account, unsure, open: Arc::new(AtomicBool::new(true)), given, give, dir }
     }
@@ -1410,9 +1413,11 @@ async fn un_compte_qui_s_ouvre_efface_la_cle_du_poste() {
         bench.chat(Chat::Open(US.into()));
         let clear = clearing(vec![bench.reader.clone()], Turn::Opened);
         if waits {
-            // La lecture en cours, puis une autre : la page n'a déjà plus rien à montrer.
-            empty(&bench.next().await);
+            // La lecture en cours est arrêtée : relue, la page ne l'attend pas, et n'a plus rien à
+            // montrer.
+            assert!(bench.reader.reads.0.lock().unwrap()["marees"].running.is_none());
             empty(&bench.refresh().await);
+            assert!(bench.silent().await);
             assert!(bench.holds(KEY));
         }
         clear();
@@ -1427,7 +1432,7 @@ async fn un_compte_qui_s_ouvre_efface_la_cle_du_poste() {
     // Dans l'app, la page est relue avant l'effacement, et après.
     let all = include_str!("../source.rs").split("fn clean_all(").nth(1).unwrap().split("\n}\n").next().unwrap();
     let (before, after) = all.split_once("        clear();").unwrap();
-    assert!(before.contains("one.owner() == Owner::Stale") && before.contains("refresh(app, integration.key);"));
+    assert!(before.contains("one.owner().hides()") && before.contains("refresh(app, integration.key);"));
     assert!(after.contains("refresh(&app, integration.key);"));
 }
 
@@ -1475,6 +1480,91 @@ fn quittee_avant_la_fin_la_cle_du_poste_ne_revient_pas() {
         move |turn| clearing(vec![reader.clone()], turn)()
     });
     assert_eq!(left(&bench), (vec![], false));
+}
+
+/// La trace ne se lit pas quand un compte s'ouvre, le temps d'un antivirus. Relue, elle se marque,
+/// même si la session s'est perdue entre-temps : la clé du poste ne revient pas. Tant qu'elle ne
+/// se lit pas, rien ne s'efface : ce peut être celle de ce compte.
+#[test]
+fn une_trace_illisible_se_relit_quand_un_compte_s_ouvre() {
+    let server = "https://marees.exemple.fr";
+    let us = || Chat::Open(US.into());
+    // La clé est au poste ou à ce compte ; la trace revient à la relecture `back` ; le chat en est
+    // alors là. La clé reste-t-elle ?
+    for (machine, back, then, stays) in [
+        (true, 2, us(), false),
+        (true, 2, Chat::Unsure, false),
+        // Quittée exprès, la déconnexion a déjà tout marqué : ce qui est là est venu depuis.
+        (true, 2, Chat::Nobody, true),
+        (true, 9, us(), true),
+        (false, 2, us(), true),
+        (false, 9, us(), true),
+    ] {
+        let case = format!("poste {machine}, relecture {back}, {then:?}");
+        let mut bench = if machine { Bench::alone("illisible", server) } else { Bench::new("illisible", server) };
+        bench.reader.retries = &[Duration::ZERO; 4];
+        let (trace, aside) = (bench.reader.trace(), bench.dir.join("a-cote"));
+        std::fs::rename(&trace, &aside).unwrap();
+        std::fs::create_dir(&trace).unwrap();
+        bench.chat(us());
+        assert_eq!(bench.reader.owner(), Owner::Unreadable, "{case}");
+
+        // La session est demandée une fois par relecture : c'est là que la trace revient.
+        let (asked, now, late) = (AtomicUsize::new(0), us(), then.clone());
+        let mut reader = bench.reader.clone();
+        reader.account = Arc::new(move || {
+            // La première est celle de l'ouverture.
+            let turn = asked.fetch_add(1, Ordering::SeqCst);
+            if turn == back {
+                std::fs::remove_dir(&trace).unwrap();
+                std::fs::rename(&aside, &trace).unwrap();
+            }
+            if turn < back { now.clone() } else { late.clone() }
+        });
+        clearing(vec![reader], Turn::Opened)();
+        assert_eq!(bench.holds(KEY), stays, "{case}");
+        // L'app relancée sans compte : la clé du poste ne sert que si elle devait rester.
+        bench.chat(Chat::Nobody);
+        assert_eq!(bench.reader.owner() == Owner::Us, machine && stays && back < 9, "{case}");
+        assert_eq!(bench.files().is_empty(), !stays, "{case}");
+    }
+}
+
+/// Le dossier de l'app a été vidé, et pas le trousseau : la clé qui y reste est à on ne sait qui.
+/// Elle part avant que la trace dise « au poste », ou nomme un compte : l'app arrêtée juste après
+/// la trace ne la trouve plus.
+#[test]
+fn une_cle_sans_trace_ne_devient_celle_de_personne() {
+    let server = "https://marees.exemple.fr";
+    let orphan = |name: &str| {
+        let bench = Bench::new(name, server);
+        std::fs::remove_dir_all(&bench.reader.data).unwrap();
+        bench.configure(server, ALONE);
+        bench
+    };
+    for chat in [Chat::Nobody, Chat::Open("@autre:exemple.fr".into())] {
+        // La trace ne peut pas s'écrire : la clé d'avant était déjà partie.
+        let bench = orphan("orpheline");
+        bench.chat(chat.clone());
+        let inside = bench.reader.trace().with_extension("nouveau").join("dedans");
+        std::fs::create_dir_all(&inside).unwrap();
+        assert_eq!(bench.typed("autre-cle").unwrap_err(), Reader::NOT_KEPT, "{chat:?}");
+        assert!(bench.vault_is_empty() && bench.reader.owner() == Owner::Nobody, "{chat:?}");
+        std::fs::remove_dir_all(inside.parent().unwrap()).unwrap();
+        // Puis elle s'écrit, et la nouvelle clé ne remplace rien.
+        bench.keep("autre-cle");
+        assert!(bench.holds("autre-cle") && bench.vault.replaced.lock().unwrap().is_none(), "{chat:?}");
+    }
+    // Le trousseau se tait : aucune trace, donc rien ne sert.
+    let bench = orphan("orpheline-muette");
+    bench.chat(Chat::Nobody);
+    bench.vault.mute.store(true, Ordering::SeqCst);
+    assert!(bench.typed("autre-cle").unwrap_err().starts_with("Le trousseau de ce poste a refusé la clé"));
+    assert!(bench.files().is_empty() && bench.holds(KEY));
+    // Rien n'allait être gardé : rien ne part.
+    bench.vault.mute.store(false, Ordering::SeqCst);
+    bench.chat(Chat::Unsure);
+    assert!(bench.typed("autre-cle").is_err() && bench.holds(KEY));
 }
 
 // ------------------------------------------------------- la session du chat
