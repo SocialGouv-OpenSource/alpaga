@@ -33,29 +33,29 @@ test("un seul guet tourne en fond, au rythme que la machine a prouvé tenir", ()
   assert.match(guets[0], /, GUET\)$/);
 });
 
-test("un geste trop long arrête tout avant la compilation, et se dit pendant un sujet", async () => {
+test("un geste trop long arrête tout avant la compilation, et se dit pendant un sujet", async (t) => {
   const travail = mkdtempSync(join(tmpdir(), "chrono-"));
   const lignes = [];
   const notes = { dire: (ligne) => lignes.push(ligne) };
-  const occuper = (ms) => () => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  // Une horloge factice : la vraie, sur une machine chargée, allonge les gestes au hasard.
+  let horloge = 0;
+  t.mock.method(performance, "now", () => horloge);
+  const occuper = (...durees) => () => void (horloge += durees.length > 1 ? durees.shift() : durees[0]);
   try {
     await chronometrer({ fenetres: occuper(5), provoquerUneDemande: () => {} }, { travail, notes });
-    await assert.rejects(chronometrer({ fenetres: occuper(400), provoquerUneDemande: () => {} }, { travail, notes }), /fenetres prend \d+\.\d\d s, pour 0\.35 s/);
+    await assert.rejects(chronometrer({ fenetres: occuper(400), provoquerUneDemande: () => {} }, { travail, notes }), /fenetres prend 0\.40 s, pour 0\.35 s/);
     // Sous Windows, sans guet, le même geste est isolé : il a plus de temps.
     await chronometrer({ fenetres: occuper(400) }, { travail, notes });
   } finally {
     rmSync(travail, { recursive: true });
   }
-  const poste = { fenetres: occuper(20), nom: "poste" };
+  const poste = { fenetres: occuper(20, 30), nom: "poste" };
   const dire = surveiller(poste);
-  const debut = performance.now();
   poste.fenetres();
   poste.fenetres();
-  const deux = (performance.now() - debut) / 1000;
   dire(notes);
-  // Le plus long des deux, pas leur somme. Une machine chargée peut les allonger tous les deux.
-  const [, pire] = lignes.at(-1).match(/fenetres (\d+\.\d\d) s au pire, 2 fois/);
-  assert.ok(pire >= 0.02 && pire <= deux - 0.01, `${pire} s, pour ${deux} s en tout`);
+  // Le plus long des deux, pas leur somme.
+  assert.match(lignes.at(-1), /fenetres 0\.03 s au pire, 2 fois/);
 });
 
 test("la règle voit une lecture directe", () => {
@@ -70,7 +70,19 @@ const sourd = (texte, boutons = []) => {
   return lectures({ textes: async () => (parle() ? texte : ""), voit: async (_, nom) => parle() && boutons.includes(nom), ecrit: async () => (parle() ? "x" : "") }, { pas: 20 });
 };
 
-test("une page qui ne répond qu'une fois sur trois ne trompe aucune lecture", async () => {
+/** Joue ceci sous une horloge factice, qui n'avance que quand rien d'autre n'est à faire. */
+async function horsDuTemps(t, jouer) {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let fini = false;
+  const jeu = jouer().finally(() => (fini = true));
+  while (!fini) {
+    await new Promise((suite) => setImmediate(suite));
+    t.mock.timers.tick(5);
+  }
+  return jeu;
+}
+
+test("une page qui ne répond qu'une fois sur trois ne trompe aucune lecture", (t) => horsDuTemps(t, async () => {
   const page = sourd("Le PARC 3 produits", ["Fermer"]);
   assert.ok(await page.montre(["PARC", /\d produits/], 1));
   assert.equal(await page.montre("Autre", 0.4), null);
@@ -83,13 +95,13 @@ test("une page qui ne répond qu'une fois sur trois ne trompe aucune lecture", a
   assert.equal(await page.partie("onglet", "Ouvrir", 1), true);
   assert.equal(await page.lequel("chat", ["Ouvrir", "Fermer"], 1), "Fermer");
   assert.ok(await page.porte("Champ", "x", 1));
-});
+}));
 
-test("une page muette ne prouve aucune absence", async () => {
+test("une page muette ne prouve aucune absence", (t) => horsDuTemps(t, async () => {
   const page = sourd("");
   assert.equal(await page.cache("Autre", { avec: "PARC", secondes: 0.4 }), null);
   assert.equal(await page.jamais("Autre", { avec: "PARC", secondes: 0.4 }), false);
-});
+}));
 
 test("sur Mac, chaque geste dit ses touches de commande", () => {
   const code = readFileSync(join(import.meta.dirname, "mac.swift"), "utf8");
