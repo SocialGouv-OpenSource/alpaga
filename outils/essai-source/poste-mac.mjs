@@ -180,6 +180,15 @@ export function posteMac({ app, sortie, travail }) {
       if (!(await attendre(() => poste.voit(vue, nom), 25))) throw new Error(`rien à cliquer qui s'appelle « ${nom} »`);
       mac("cliquer", pid, nom);
     },
+    /** Ce que l'app devant demande au système : 1 Dock masqué au repos, 2 Dock masqué, 4 menus au repos. */
+    presentation: () => Number(mac("presentation")),
+    /** Le Dock est-il à l'écran ? Lu chez lui, par l'accessibilité. */
+    dock() {
+      const [vu, place] = mac("dock").trim().split("|");
+      return { vu: vu === "oui", place };
+    },
+    souris: (ou) => void mac("souris", ou),
+    echap: () => void mac("echap", pid),
     /** Toutes les fenêtres à l'écran : « numéro|programme|calque|taille ». */
     fenetres: () => mac("ecran").split("\n").filter(Boolean),
     async saisir(vue, nom, texte) {
@@ -195,6 +204,15 @@ export function posteMac({ app, sortie, travail }) {
         if (/could not be found/.test(erreur.message)) return false;
         throw erreur;
       }
+    },
+    /**
+     * Met au trousseau, à la place de la clé, un élément inventé et rangé par un autre programme : c'est
+     * le cas d'une clé gardée par une autre version de l'app. La lire ferait paraître une fenêtre.
+     */
+    remplacerLaCle() {
+      seulementSurGitHub();
+      commande("security", ["delete-generic-password", "-s", SERVICE, "-a", "parc"]);
+      commande("security", ["add-generic-password", "-s", SERVICE, "-a", "parc", "-w", "invente"]);
     },
     /**
      * Un autre programme demande la clé : le système doit poser sa question. Rend les programmes qui

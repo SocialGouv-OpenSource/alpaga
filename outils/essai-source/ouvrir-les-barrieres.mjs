@@ -2,7 +2,7 @@
 // GitHub. Jamais commité. Le correctif et les filtres de l'app restent en place ; ce qui change :
 //
 // - **Mac** : la page du PARC reçoit la sonde (`sonde-page.js`), la variable
-//   ALPAGA_ESSAI_SANS_BARRIERE saute le correctif, pour le témoin, et le journal dit quels processus
+//   ALPAGA_ESSAI_SANS_BARRIERE saute le correctif, pour le témoin, comme celui du Dock, et le journal dit quels processus
 //   font tourner les deux pages : le parcours doit en arrêter un sans se tromper ;
 // - **Windows** : la politique de la page n'interdit plus ni le micro ni l'écran, pour voir ce que
 //   font les filtres quand la demande leur parvient ; la même variable laisse passer l'écran, et le journal le dit.
@@ -50,6 +50,8 @@ function changer(texte, avant, apres) {
 
 export const changements = {
   darwin: {
+    // Le témoin garde le Dock de `tao`, qui vient avec la souris.
+    "src-tauri/src/coque/ecran.rs": (texte) => changer(texte, "        set(app, true);\n        remove_dock();", `        set(app, true);\n        if ${SANS}.is_none() { remove_dock(); }`),
     "src-tauri/src/coque/vue.rs": (entier) => {
       const pose = "VIEWS.with(|views| views.borrow_mut().insert(key, view));";
       const texte = changer(entier, pose, pose + MOTEURS);

@@ -16,6 +16,8 @@
 //       l'écran demandé après un vrai clic, et ce que le système en montre ;
 //   node outils/essai-source/parcours.mjs onglet <app> <sortie> <travail>
 //       le moteur d'un onglet épinglé s'arrête d'un coup : l'onglet reste, vide, et se rouvre ;
+//   node outils/essai-source/parcours.mjs dock <app> <sortie> <travail> <app|aucune>
+//       la page en plein écran, la souris menée au bord bas : le Dock vient-il (Mac) ;
 //   node outils/essai-source/parcours.mjs voix <app> <sortie> <travail>
 //       la coque coupe le micro, et la page dit pourquoi, même si elle met du temps à revenir (Windows).
 //
@@ -26,7 +28,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -42,6 +44,9 @@ const CHAT = "~^Chat($|[ :,])";
 /** Ce qui dit que la page du PARC est là. */
 const PAGE = "~^(Actualiser|Lecture…)$";
 const FICHIER = "source-parc.json";
+/** Ce qui dit qu'une clé est gardée ; puis le nom qu'il prend quand tout est à effacer (#1248). */
+const TRACE = "trace-parc.json";
+const MARQUE = "trace-parc.effacer";
 
 /** Ce que l'app lirait dans un Grist inventé. */
 const configuration = (serveur) => ({
@@ -118,6 +123,8 @@ function pas(poste) {
       if (!(await attendre(() => poste.voit("chat", COMPTE), 30))) throw new Error("la démo ne s'affiche pas");
     },
     async reglages() {
+      // Déjà ouverts : le bouton du compte est derrière eux.
+      if ((await lit()).includes("Regrouper les non-lus en tête")) return;
       if (await poste.voit("chat", CHAT)) await poste.cliquer("chat", CHAT);
       await poste.cliquer("chat", COMPTE);
       await poste.cliquer("chat", "Apparence");
@@ -163,7 +170,7 @@ async function sansProxy(poste, { dire }) {
 /** Le parcours entier, sur ce poste. */
 export async function jouer(celui, { travail, notes = carnet() }) {
   const poste = { ...celui };
-  for (const geste of ["approuve", "approuver", "poserProxy", "retirerProxy", "proxyPose", "clePresente", "provoquerUneDemande"])
+  for (const geste of ["approuve", "approuver", "poserProxy", "retirerProxy", "proxyPose", "clePresente", "remplacerLaCle", "provoquerUneDemande"])
     if (poste[geste]) poste[geste] = aLaMachine(poste[geste]);
   const { voir, observer, dire, nonJoue } = notes;
   const temoin = notes.temoin.bind(notes);
@@ -182,9 +189,13 @@ export async function jouer(celui, { travail, notes = carnet() }) {
   }
   const g = await grist({ cle, certificat: papiers, produits: MATIN });
   const relais = await proxy({ cle, hote: `localhost:${g.port}` });
-  const tchap = await matrix({ utilisateur: "essai", motDePasse });
+  const tchap = await matrix({ utilisateurs: ["essai", "voisin"], motDePasse });
   const config = (nom) => join(poste.config, nom);
   const garde = join(poste.donnees, FICHIER);
+  const trace = join(poste.donnees, TRACE);
+  const marque = join(poste.donnees, MARQUE);
+  const tout = () => poste.clePresente() && existsSync(garde) && existsSync(trace);
+  const plusRien = () => !poste.clePresente() && ![garde, trace, marque].some((nom) => existsSync(nom));
   const poser = (nom, contenu) => {
     mkdirSync(poste.config, { recursive: true });
     writeFileSync(config(nom), JSON.stringify(contenu, null, 2));
@@ -200,11 +211,66 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     await poste.lancer(nom);
     await demo();
   };
+  // Le réglage d'Alpaga pour un serveur hors Tchap (#1179). Le compte et le serveur sont inventés ; la
+  // session, son moteur et ses événements sont ceux de l'app. Sans session, pas de clé (#1248).
+  const entrer = async (qui) => {
+    await poste.cliquer("chat", "Autre serveur");
+    await poste.saisir("chat", "Identifiant", qui);
+    await poste.saisir("chat", "Mot de passe", motDePasse);
+    await poste.cliquer("chat", "Se connecter");
+    if (!(await attendre(() => poste.voit("chat", COMPTE), 60))) throw new Error("la session ne s'ouvre pas");
+  };
+  /** Ouvre l'app, qui reprend sa session. Sans session, `qui` se connecte. */
+  const lancerConnecte = async (nom, qui = null) => {
+    poser("autre-serveur.json", { actif: true, adresse: tchap.adresse });
+    await poste.lancer(nom);
+    const vu = await attendre(async () => ((await poste.voit("chat", COMPTE)) ? "session" : (await poste.voit("chat", "Autre serveur")) && "connexion"), 40);
+    if (vu === "session" && !qui) return;
+    if (vu !== "connexion" || !qui) throw new Error(vu ? `l'app s'ouvre sur « ${vu} »` : "l'app ne montre ni session ni connexion");
+    await entrer(qui);
+  };
+  /** Une clé au trousseau et des produits lus, depuis les réglages. */
+  const ranger = async () => {
+    await reglages();
+    // Un effacement raté plus haut a déjà son échec : il ne cache pas ce qui suit.
+    if (existsSync(marque) || existsSync(trace)) {
+      await poste.cliquer("chat", "Supprimer la clé et les données lues");
+      await montre("Aucune clé n’est enregistrée.");
+    }
+    await poste.saisir("chat", "Clé d’accès à Grist", cle);
+    await poste.cliquer("chat", "Enregistrer la clé");
+    if (!(await montre("Une clé est enregistrée."))) throw new Error("la clé ne s'enregistre pas");
+    await ouvrir();
+    await actualiser();
+    if (!(await attendre(tout, 25))) throw new Error("rien à effacer : le point ne prouverait rien");
+  };
   const image = (nom) => {
     try {
       poste.photo(nom);
     } catch (erreur) {
       dire(`Image impossible (${nom}) : ${erreur.message}`);
+    }
+  };
+  // Toute fenêtre neuve est notée, sans savoir laquelle serait la question du trousseau : c'est le
+  // dernier point qui l'apprendra.
+  const programme = (fenetre) => fenetre.split("|")[1];
+  const guets = new Map();
+  let guetEnPanne = false;
+  const guetter = async (quand, corps) => {
+    const deja = new Set(poste.fenetres().map(rang));
+    const vues = [];
+    guets.set(quand, vues);
+    const guet = setInterval(() => {
+      try {
+        vues.push(...poste.fenetres().filter((fenetre) => !deja.has(rang(fenetre))).map(programme));
+      } catch {
+        guetEnPanne = true;
+      }
+    }, 700);
+    try {
+      return await corps();
+    } finally {
+      clearInterval(guet);
     }
   };
   // Ce qu'un point attend de ceux d'avant. Sans cela, il accuserait la coque à tort : il n'est pas joué.
@@ -243,9 +309,22 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     await poste.quitter();
   });
 
+  await point("Point 8. Sans session, en démo : la clé est refusée", [], async () => {
+    poser("integrations.json", { parc: true });
+    await lancer("8-demo");
+    await reglages();
+    await poste.saisir("chat", "Clé d’accès à Grist", cle);
+    await poste.cliquer("chat", "Enregistrer la clé");
+    voir("l'app dit que la session n'est pas ouverte, et que rien n'est gardé", await montre("Votre session n’est pas ouverte : la clé n’a pas été gardée."));
+    voir("rien au trousseau, aucun fichier", plusRien());
+    voir("le serveur n'a reçu aucune connexion", g.vu.connexions === 0);
+    image("8-demo");
+    await poste.quitter();
+  });
+
   await point("Point 1. La clé, saisie dans les réglages", [], async () => {
     poser("integrations.json", { parc: false });
-    await lancer("1-chaine");
+    await lancerConnecte("1-chaine", "essai");
     await reglages();
     temoin("avec integrations.json, la même lecture des réglages voit la case", (await lit()).includes("Le PARC (essai)"));
     voir("case décochée : aucune connexion", g.vu.connexions === 0);
@@ -255,10 +334,23 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     await poste.saisir("chat", "Clé d’accès à Grist", cle);
     image("1-cle-saisie");
     voir("la clé ne se lit pas à l'écran", !(await lit()).includes(cle));
+    // La configuration du poste change sous les réglages ouverts. Ce serveur n'existe pas.
+    poser("grist.json", configuration("https://autre.invalid"));
+    await poste.cliquer("chat", "Enregistrer la clé");
+    voir("le serveur a changé : la clé est refusée, et l'app le dit", await montre("Le serveur a changé dans la configuration de ce poste"));
+    voir("la page montre le nouveau serveur", await montre("autre.invalid seulement"));
+    voir("rien au trousseau, aucun fichier", plusRien());
+    poser("grist.json", configuration(g.adresse));
+    // Le même refus dans l'autre sens, puis le bon serveur est sous les yeux.
+    await poste.cliquer("chat", "Enregistrer la clé");
+    if (!(await montre(/envoyée à localhost(:\d+)? seulement/))) throw new Error("la page ne montre pas le serveur revenu");
     await poste.cliquer("chat", "Enregistrer la clé");
     voir("la clé est dite enregistrée", await montre("Une clé est enregistrée."));
     temoin("le trousseau a maintenant l'élément que le point 7 n'y trouvait pas", poste.clePresente());
     voir("enregistrer la clé n'envoie rien", g.vu.connexions === 0);
+    const dit = existsSync(trace) ? readFileSync(trace, "utf8") : "";
+    voir("une trace dit qu'une clé est là, sans la clé, ni l'adresse, ni le compte", !!dit && ![cle, "localhost", "essai"].some((quoi) => dit.includes(quoi)));
+    if (dit) voir(`seule la personne lit la trace (${poste.droits(trace).dit})`, poste.droits(trace).bon);
   });
 
   await point("Point 2. https : un certificat que la machine n'approuve pas", ["app"], async () => {
@@ -358,28 +450,14 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     temoin("sans proxy réglé, la demande ne passe plus par lui", (await attendre(async () => !/Produits non relus/.test(await lit()), 25)) && relais.vu.tunnels.length === passes);
   });
 
-  const programme = (fenetre) => fenetre.split("|")[1];
-  let ouvertes = null;
-  let guetEnPanne = false;
   await point("Point 4. L'app quittée, puis rouverte, serveur éteint", ["https", "produits"], async () => {
     await poste.quitter();
     const trouve = porteurs(poste.dossiers, cle);
     voir(`app fermée, la clé n'est dans aucun de ses fichiers (${trouve.lus} lus, ${trouve.muets} fermés)`, trouve.trouves.length === 0);
     await g.eteindre();
     const avant = g.vu.demandes.length;
-    // Toute fenêtre neuve est notée, sans savoir laquelle serait la question du trousseau : c'est le
-    // dernier point qui l'apprendra.
-    const deja = new Set(poste.fenetres().map(rang));
-    ouvertes = [];
-    const guet = setInterval(() => {
-      try {
-        ouvertes.push(...poste.fenetres().filter((fenetre) => !deja.has(rang(fenetre))).map(programme));
-      } catch {
-        guetEnPanne = true;
-      }
-    }, 700);
-    try {
-      await lancer("4-relance");
+    await guetter("la relance", async () => {
+      await lancerConnecte("4-relance");
       await reglages();
       voir("la clé est toujours enregistrée", await montre("Une clé est enregistrée."));
       await ouvrir();
@@ -391,51 +469,78 @@ export async function jouer(celui, { travail, notes = carnet() }) {
       await actualiser();
       voir("serveur rallumé, la demande part avec la même clé", (await attendre(() => g.vu.demandes.length === avant + 1, 25)) && g.vu.demandes.at(-1).cle === "bonne");
       voir("la page le montre", await attendre(async () => !/Produits non relus/.test(await lit()), 25));
-    } finally {
-      clearInterval(guet);
-    }
+    });
     if (!poste.provoquerUneDemande) observer("fenêtre du trousseau : sans objet ici, Windows n'en a pas pour une clé rangée par la même personne");
   });
 
-  await point("Point 5. Se déconnecter", ["produits"], async () => {
-    if (!poste.vit()) await lancer("5-reprise");
-    // Le réglage d'Alpaga pour un serveur hors Tchap (#1179). Le compte et le serveur sont inventés ;
-    // la session, son moteur et l'événement de déconnexion sont ceux de l'app.
-    poser("autre-serveur.json", { actif: true, adresse: tchap.adresse });
-    const reste = () => ({ cle: poste.clePresente(), fichier: existsSync(garde) });
-    const entiers = (vu) => vu.cle && vu.fichier;
-    if (!voir("au départ, la clé et le fichier sont là", entiers(reste()))) throw new Error("rien à effacer : le point ne prouverait rien");
-    const entrer = async () => {
-      await poste.cliquer("chat", "Autre serveur");
-      await poste.saisir("chat", "Identifiant", "essai");
-      await poste.saisir("chat", "Mot de passe", motDePasse);
-      await poste.cliquer("chat", "Se connecter");
-      if (!(await attendre(() => poste.voit("chat", COMPTE), 60))) throw new Error("la session ne s'ouvre pas");
-    };
-    if (await poste.voit("chat", CHAT)) await poste.cliquer("chat", CHAT);
-    await poste.cliquer("chat", COMPTE);
-    await poste.cliquer("chat", "Quitter la démo");
-    if (!(await attendre(() => poste.voit("chat", "Autre serveur"), 25))) throw new Error("l'écran de connexion ne propose pas « Autre serveur »");
-    await dormir(3000);
-    temoin("quitter la démo n'efface rien", entiers(reste()));
-    await entrer();
-    voir("une vraie session du moteur est ouverte", tchap.vu.connexions === 1);
-    image("5-session-ouverte");
+  await point("Point 5. La clé est au compte qui l'a saisie", ["https", "produits"], async () => {
+    if (!poste.vit()) await lancerConnecte("5-reprise");
+    if (!voir("au départ, la clé, les produits et la trace sont là", tout())) throw new Error("rien à effacer : le point ne prouverait rien");
+    voir("une vraie session du moteur est ouverte", tchap.vu.connexions > 0);
     tchap.expirer();
     voir("le serveur ferme la session : l'app le dit", await montre("Votre session a été fermée", 60));
     await dormir(5000);
-    temoin("une session perdue garde la clé et le fichier", entiers(reste()));
+    temoin("une session perdue garde tout", tout());
+    await poste.quitter();
+    // Au lancement d'un poste sans session, le moteur envoie le même état qu'à une déconnexion voulue.
     tchap.vider();
-    await entrer();
-    temoin("se reconnecter non plus n'efface rien", entiers(reste()));
-    await poste.cliquer("chat", COMPTE);
-    await poste.cliquer("chat", "Se déconnecter");
-    voir("l'app est revenue à la connexion", await attendre(() => poste.voit("chat", "Autre serveur"), 40));
-    voir("le serveur a reçu la déconnexion", tchap.vu.deconnexions === 1);
-    voir("la clé a quitté le trousseau", await attendre(() => !poste.clePresente(), 15));
-    voir("le fichier des produits est effacé", await attendre(() => !existsSync(garde), 15));
-    voir("le journal le dit", /déconnexion, source de « parc » effacée/.test(propre(poste.journal())));
-    image("5-deconnecte");
+    await lancerConnecte("5-perdue", "essai");
+    await dormir(3000);
+    temoin("ouvrir l'app sans session, puis se reconnecter au même compte, garde tout", tout());
+    await reglages();
+    voir("le même compte retrouve sa clé", await montre("Une clé est enregistrée."));
+    tchap.expirer();
+    if (!(await montre("Votre session a été fermée", 60))) throw new Error("la session ne se perd pas une seconde fois");
+    tchap.vider();
+    await entrer("voisin");
+    voir("un autre compte se connecte : la clé, les produits et la trace sont effacés", await attendre(plusRien, 20));
+    await reglages();
+    voir("il lui est dit qu'aucune clé n'est enregistrée", await montre("Aucune clé n’est enregistrée."));
+    image("5-autre-compte");
+  });
+
+  await point("Point 5, suite. L'effacement va jusqu'au bout", ["https"], async () => {
+    if (!poste.vit()) {
+      if (existsSync(garde)) throw new Error("le point d'avant n'est pas allé au bout");
+      await lancerConnecte("5-suite");
+    }
+    await guetter("l'effacement", async () => {
+      await ranger();
+      await reglages();
+      await poste.cliquer("chat", CASE);
+      voir("décochée, la case dit qu'une clé reste", await montre("Une clé est encore gardée sur ce poste."));
+      voir("et ne propose que de la supprimer", !(await poste.voit("chat", "Remplacer la clé")) && !(await poste.voit("chat", "Enregistrer la clé")));
+      image("5-cle-qui-reste");
+      if (poste.remplacerLaCle) {
+        poste.remplacerLaCle();
+        notes.condition("la clé au trousseau est celle d'un autre programme", poste.clePresente());
+      }
+      await poste.cliquer("chat", "Supprimer la clé et les données lues");
+      voir("supprimée des réglages : plus rien au trousseau ni sur le poste", await attendre(plusRien, 20));
+      await poste.cliquer("chat", CASE);
+
+      // L'app quittée entre la marque et l'effacement laisse exactement ces fichiers. Les poser à la
+      // main vaut mieux que de tuer l'app au bon moment : elle efface en quelques millisecondes.
+      await ranger();
+      await poste.quitter();
+      renameSync(trace, marque);
+      temoin("avant la relance, la clé et les produits sont encore là", poste.clePresente() && existsSync(garde));
+      await lancerConnecte("5-interrompu");
+      voir("un effacement interrompu reprend au lancement, et va jusqu'au bout", await attendre(plusRien, 20));
+      await reglages();
+      voir("la session, elle, reste ouverte, sans clé enregistrée", await montre("Aucune clé n’est enregistrée."));
+
+      await ranger();
+      if (await poste.voit("chat", CHAT)) await poste.cliquer("chat", CHAT);
+      const avant = tchap.vu.deconnexions;
+      await poste.cliquer("chat", COMPTE);
+      await poste.cliquer("chat", "Se déconnecter");
+      voir("l'app est revenue à la connexion", await attendre(() => poste.voit("chat", "Autre serveur"), 40));
+      voir("le serveur a reçu la déconnexion", tchap.vu.deconnexions === avant + 1);
+      voir("se déconnecter efface la clé, les produits et la trace", await attendre(plusRien, 20));
+      voir("le journal le dit", (propre(poste.journal()).match(/source de « parc » effacée/g) ?? []).length === 2);
+      image("5-deconnecte");
+    });
     if (tchap.vu.inconnues.size) observer(`demandes que le faux serveur Matrix ne connaît pas : ${[...tchap.vu.inconnues].join(" ; ")}`);
     await poste.quitter();
   });
@@ -449,7 +554,8 @@ export async function jouer(celui, { travail, notes = carnet() }) {
       poste.menage();
       poser("grist.json", configuration(g.adresse));
       poser("integrations.json", { parc: true });
-      await lancer("4-trousseau");
+      tchap.vider();
+      await lancerConnecte("4-trousseau", "essai");
       await reglages();
       if (!poste.clePresente()) {
         await poste.saisir("chat", "Clé d’accès à Grist", cle);
@@ -463,10 +569,16 @@ export async function jouer(celui, { travail, notes = carnet() }) {
       temoin("un autre programme qui demande la clé fait paraître une fenêtre, et le guet la voit", neuves.length > 0);
       voir("cet autre programme n'a pas eu la clé", !lue);
       const siens = new Set(neuves.map(programme));
-      if (!ouvertes) return nonJoue("aucune fenêtre du trousseau pendant la relance", "la relance n'a pas été jouée");
-      notes.condition("le guet a tenu pendant toute la relance", !guetEnPanne);
-      observer(`fenêtres ouvertes pendant la relance : ${[...new Set(ouvertes)].join(", ") || "aucune"}`);
-      if (siens.size) voir("aucune fenêtre du trousseau pendant la relance", !ouvertes.some((nom) => siens.has(nom)));
+      notes.condition("le guet a tenu tout du long", !guetEnPanne);
+      for (const quand of ["la relance", "l'effacement"]) {
+        const vues = guets.get(quand);
+        if (!vues) {
+          nonJoue(`aucune fenêtre du trousseau pendant ${quand}`, "ce moment n'a pas été joué");
+          continue;
+        }
+        observer(`fenêtres ouvertes pendant ${quand} : ${[...new Set(vues)].join(", ") || "aucune"}`);
+        if (siens.size) voir(`aucune fenêtre du trousseau pendant ${quand}`, !vues.some((nom) => siens.has(nom)));
+      }
     });
 
   if (poste.vit()) await poste.quitter().catch(() => poste.tuer());
@@ -853,6 +965,79 @@ export async function onglet(poste, { notes = carnet() }) {
   return notes;
 }
 
+/** Ce que l'app demande au système (NSApplicationPresentationOptions) : le Dock, avec les menus au repos. */
+const DOCK_AU_REPOS = 1 | 4;
+const DOCK_MASQUE = 2 | 4;
+
+/**
+ * Sur Mac, la page en plein écran, et la souris menée au bord bas : le Dock vient-il (#1250) ?
+ * `barrieres` : « app », avec le correctif ; « aucune », le témoin, où le Dock doit venir. Sans lui,
+ * un Dock qu'on ne voit pas ne prouverait rien.
+ */
+export async function dock(poste, { barrieres, notes = carnet() }) {
+  const { voir, temoin, condition, observer, dire } = notes;
+  const { demo, reglages, ouvrir } = pas(poste);
+  const corrige = barrieres === "app";
+  const image = (nom) => {
+    try {
+      poste.photo(`dock-${barrieres}-${nom}`);
+    } catch (erreur) {
+      dire(`Image impossible : ${erreur.message}`);
+    }
+  };
+  const ouvert = () => poste.voit("onglet", "Quitter le plein écran");
+  const auRepos = async () => {
+    poste.souris("milieu");
+    return attendre(() => poste.presentation() === 0 && poste.dock().vu, 10);
+  };
+  const entrerEnGrand = async () => {
+    await poste.cliquerPourDeVrai("onglet", "Plein écran");
+    const vu = await attendre(async () => poste.disparue() || (await ouvert()), 15);
+    if (poste.disparue()) throw Object.assign(new Error("l'app s'est fermée en passant en plein écran"), { faute: "la coque" });
+    if (!vu) throw new Error("la page ne passe pas en plein écran");
+    await dormir(1500);
+  };
+  dire(`=== Le Dock et la page en plein écran, ${corrige ? "avec" : "sans"} le correctif`);
+  try {
+    poserLeParcSeul(poste);
+    await poste.lancer(`dock-${barrieres}`, corrige ? {} : { ALPAGA_ESSAI_SANS_BARRIERE: "1" });
+    await demo();
+    await reglages();
+    await ouvrir();
+    if (!condition(`avant, le Dock est à l'écran (${poste.dock().place})`, await auRepos())) throw new Error("la suite ne prouverait rien");
+    await entrerEnGrand();
+    voir("passer en plein écran ne ferme pas l'app", poste.vit());
+    const demande = poste.presentation();
+    if (corrige) voir(`l'app demande au système de masquer le Dock (${demande})`, demande === DOCK_MASQUE);
+    else temoin(`sans le correctif, le Dock n'est masqué qu'au repos (${demande})`, demande === DOCK_AU_REPOS);
+    observer(`avant que la souris descende, le Dock est ${poste.dock().vu ? "à l'écran" : "masqué"}`);
+    poste.souris("bas");
+    const venu = await attendre(() => poste.dock().vu, 4);
+    image("souris-en-bas");
+    observer(`souris en bas : ${poste.dock().place}`);
+    if (corrige) voir("la souris menée en bas, le Dock ne vient pas", !venu);
+    else temoin("sans le correctif, la souris menée en bas fait venir le Dock : la mesure le voit", venu);
+    poste.souris("milieu");
+    poste.echap();
+    voir("Échap rend l'écran", await attendre(async () => !(await ouvert()), 10));
+    voir("et le Dock revient", await auRepos());
+    if (corrige) {
+      await entrerEnGrand();
+      await poste.cliquer("chat", "~^Fermer l’onglet Le PARC");
+      voir("la croix de l'onglet ferme la page", await attendre(async () => !(await poste.voit("onglet", PAGE).catch(() => false)), 15));
+      voir("et le Dock revient aussi", await auRepos());
+      image("apres-la-croix");
+      voir("l'app tourne toujours", poste.vit());
+    }
+  } catch (erreur) {
+    notes.casse("dock", erreur);
+    image("echec");
+    await direOuOnEnEst(poste, notes);
+  }
+  poste.tuer();
+  return notes;
+}
+
 /** Le temps que met une page lente à finir de charger. La page, elle, n'attend que trois secondes. */
 const LENTEUR = 12_000;
 
@@ -964,9 +1149,9 @@ if (process.argv[1] === import.meta.filename) {
   // Playwright ne sert qu'à Windows : le Mac ne le charge pas.
   const creer = process.platform === "darwin" ? (await import("./poste-mac.mjs")).posteMac : (await import("./poste-windows.mjs")).posteWindows;
   const [geste, ...reste] = process.argv.slice(2);
-  const usage = { nettoyer: 0, verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, voix: 3 };
+  const usage = { nettoyer: 0, verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, dock: 4, voix: 3 };
   if (reste.length !== usage[geste]) {
-    console.error("usage : parcours.mjs nettoyer | verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | voix <app> <sortie> <travail>");
+    console.error("usage : parcours.mjs nettoyer | verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | dock <app> <sortie> <travail> <app|aucune> | voix <app> <sortie> <travail>");
     process.exit(2);
   }
   const sansApp = geste === "verifier" || geste === "nettoyer";
@@ -990,6 +1175,7 @@ if (process.argv[1] === import.meta.filename) {
     micro: () => micro(poste, { politique: reste[3], notes }),
     ecran: () => ecran(poste, { barrieres: reste[3], notes }),
     onglet: () => onglet(poste, { notes }),
+    dock: () => dock(poste, { barrieres: reste[3], notes }),
     voix: () => voix(poste, { notes }),
   };
   // Même après une erreur que personne n'attendait, le journal de l'app sort : c'est lui qui l'explique.

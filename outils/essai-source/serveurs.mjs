@@ -148,8 +148,9 @@ export async function proxy({ cle, hote, chemin = CHEMIN, port = 0 }) {
  * déconnexion. Le moteur d'Alpaga, lui, est le vrai. `expirer()` : le serveur ne reconnaît plus la
  * session, comme après une expulsion.
  */
-export async function matrix({ utilisateur, motDePasse, port = 0 }) {
-  const moi = `@${utilisateur}:localhost`;
+export async function matrix({ utilisateurs, motDePasse, port = 0 }) {
+  // Un compte à la fois : le dernier entré. Pour en changer, `vider` d'abord.
+  let moi = `@${utilisateurs[0]}:localhost`;
   const vu = { connexions: 0, deconnexions: 0, inconnues: new Set() };
   const jetons = new Map();
   let donnees = new Map();
@@ -182,7 +183,8 @@ export async function matrix({ utilisateur, motDePasse, port = 0 }) {
     if (cas === "GET /login") return dire(200, { flows: [{ type: "m.login.password" }] });
     if (cas === "POST /login") {
       const qui = corps.identifier?.user ?? corps.user;
-      if (![utilisateur, moi].includes(qui) || corps.password !== motDePasse) return refuser(403, "M_FORBIDDEN");
+      if (!utilisateurs.includes(qui) || corps.password !== motDePasse) return refuser(403, "M_FORBIDDEN");
+      moi = `@${qui}:localhost`;
       const appareil = corps.device_id ?? randomBytes(5).toString("hex").toUpperCase();
       const jeton = randomBytes(12).toString("hex");
       jetons.set(jeton, appareil);

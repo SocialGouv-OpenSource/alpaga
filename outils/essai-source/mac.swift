@@ -9,6 +9,10 @@
 //   presser <pid> <nom>           presser un bouton, un choix, une case, un onglet
 //   cliquer <pid> <nom>           cliquer dessus à la souris, comme une main
 //   ecran                         toutes les fenêtres à l'écran, une par ligne, et qui les dessine
+//   presentation                  ce que l'app devant demande au système : Dock et barre des menus
+//   dock                          le Dock est-il à l'écran, et où
+//   souris <bas|milieu>           mener la souris au bord bas de l'écran, ou l'en retirer
+//   echap <pid>                   la touche Échap
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
 //
 // <nom> : le nom exact, ou une expression régulière précédée de « ~ ».
@@ -80,6 +84,15 @@ func trouver(_ pid: pid_t, _ roles: Set<String>, _ voulu: String) -> AXUIElement
   }
 }
 
+/// Sa place à l'écran.
+func cadre(_ element: AXUIElement) -> CGRect? {
+  var (place, taille) = (CGPoint.zero, CGSize.zero)
+  guard let lieu = lire(element, kAXPositionAttribute), let etendue = lire(element, kAXSizeAttribute),
+    AXValueGetValue(lieu as! AXValue, .cgPoint, &place), AXValueGetValue(etendue as! AXValue, .cgSize, &taille)
+  else { return nil }
+  return CGRect(origin: place, size: taille)
+}
+
 func fenetres() -> [[String: Any]] {
   CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
 }
@@ -121,15 +134,43 @@ case "cliquer":
   app?.activate()
   usleep(700_000)
   guard let element = trouver(pid(), COMMANDES, nom(3)) else { finir("introuvable : \(nom(3))") }
-  var (place, taille) = (CGPoint.zero, CGSize.zero)
-  guard let lieu = lire(element, kAXPositionAttribute), let etendue = lire(element, kAXSizeAttribute),
-    AXValueGetValue(lieu as! AXValue, .cgPoint, &place), AXValueGetValue(etendue as! AXValue, .cgSize, &taille)
-  else { finir("sans place à l'écran : \(nom(3))") }
-  let milieu = CGPoint(x: place.x + taille.width / 2, y: place.y + taille.height / 2)
+  guard let place = cadre(element) else { finir("sans place à l'écran : \(nom(3))") }
+  let milieu = CGPoint(x: place.midX, y: place.midY)
   for genre in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
     guard let geste = CGEvent(mouseEventSource: nil, mouseType: genre, mouseCursorPosition: milieu, mouseButton: .left) else { finir("clic impossible") }
     geste.post(tap: .cghidEventTap)
     usleep(80_000)
+  }
+case "presentation":
+  print(NSApplication.shared.currentSystemPresentationOptions.rawValue)
+case "dock":
+  guard let lui = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else { finir("pas de Dock") }
+  guard let liste = enfants(AXUIElementCreateApplication(lui.processIdentifier)).first(where: { texte($0, kAXRoleAttribute) == kAXListRole }),
+    let place = cadre(liste)
+  else { finir("le Dock ne dit pas où il est") }
+  let ecran = CGDisplayBounds(CGMainDisplayID())
+  let vu = ecran.intersection(place)
+  // Masqué, il garde parfois un filet au bord.
+  print("\(!vu.isNull && vu.width >= 20 && vu.height >= 20 ? "oui" : "non")|\(place) dans \(ecran)")
+case "souris":
+  let ecran = CGDisplayBounds(CGMainDisplayID())
+  let bas = nom(2) == "bas"
+  let but = CGPoint(x: ecran.midX, y: bas ? ecran.maxY - 1 : ecran.midY)
+  // Comme une main : elle descend, puis pousse contre le bord. Un saut d'un coup ne réveille pas le Dock.
+  for pas in 1...40 {
+    let y = bas ? min(but.y, ecran.midY + ecran.height / 2 * Double(pas) / 20) : but.y
+    guard let geste = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: but.x, y: y), mouseButton: .left) else { finir("geste impossible") }
+    geste.setIntegerValueField(.mouseEventDeltaY, value: bas ? 12 : 0)
+    geste.post(tap: .cghidEventTap)
+    usleep(25_000)
+  }
+case "echap":
+  NSRunningApplication(processIdentifier: pid())?.activate()
+  usleep(300_000)
+  for enfoncee in [true, false] {
+    guard let touche = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: enfoncee) else { finir("touche impossible") }
+    touche.post(tap: .cghidEventTap)
+    usleep(50_000)
   }
 case "ecran":
   for fenetre in fenetres() {
