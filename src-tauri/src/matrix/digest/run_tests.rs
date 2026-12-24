@@ -517,27 +517,132 @@ async fn rien_a_signaler_avance_les_reperes_sans_ecrire_de_synthese() {
     assert_eq!(read_up_to(&bench).await, up_to("$m2"), "repères rangés sans rien à signaler");
 }
 
+/// Une sortie que le moteur refuse en entier : `points` n'est pas un tableau,
+/// et le titre est un texte du service, qui ne doit jamais s'afficher.
+fn unusable_output() -> Value {
+    json!({ "nothing": false, "title": "Texte-du-service-refuse", "points": "pas un tableau" })
+}
+
+/// Les textes des messages de la recette reçue par le faux iterion en `path`.
+fn recipe_texts(path: &Path) -> Vec<String> {
+    let recipe: Value = serde_json::from_slice(&fs::read(path).expect("iterion lancé")).unwrap();
+    let messages = recipe["preset_vars"]["messages_json"].as_array().expect("un lot").clone();
+    messages.iter().filter_map(|message| message["text"].as_str().map(str::to_owned)).collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn une_sortie_refusee_note_l_echec_et_garde_les_reperes() {
+async fn une_sortie_refusee_repart_une_fois_puis_les_reperes_avancent() {
     let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
-    // Le canal a déjà été lu jusqu'à « $m1 ».
+    let dir = Dir::new();
+    let sent = |pass: u32| dir.0.join(format!("recette-{pass}.json"));
+    let both = ["La mise en production est jeudi.", "La recette est finie."];
+
+    // Premier refus : les repères restent, la note retient d'où le lot est parti.
+    install(&bench, &dir, &keeping_recipe(&sent(1), recipe::NODE, &unusable_output()));
+    let first = run(&bench).await.unwrap().last_run.expect("exécution notée");
+    assert_eq!(first.error.as_deref(), Some("Le service a rendu une réponse inutilisable."));
+    assert!(!first.found);
+    assert_eq!(recipe_texts(&sent(1)), both);
+    let kept = progress(&bench).await.expect("dernière exécution rangée");
+    assert!(kept.cursors.is_empty(), "repères avancés au premier refus : {:?}", kept.cursors);
+    assert_eq!(kept.refused, Some(Cursors::new()), "le refus n'est pas noté");
+
+    // Second refus du même lot : il est reparti une fois, puis les repères avancent.
+    install(&bench, &dir, &keeping_recipe(&sent(2), recipe::NODE, &unusable_output()));
+    let second = run(&bench).await.unwrap();
+    assert_eq!(recipe_texts(&sent(2)), both, "le même lot n'est pas reparti");
+    let last = second.last_run.clone().expect("exécution notée");
+    assert_eq!(
+        last.error.as_deref(),
+        Some(
+            "Le service a rendu deux fois de suite une réponse inutilisable pour les mêmes messages\u{a0}: 2 messages n'ont pas pu être résumés."
+        )
+    );
+    assert!(!last.found && second.entries.is_empty());
+    assert_eq!(read_up_to(&bench).await, up_to("$m2"), "repères restés après le second refus");
+    assert_eq!(progress(&bench).await.expect("rangée").refused, None, "la note du refus reste");
+    assert!(!serde_json::to_string(&second).unwrap().contains("Texte-du-service"), "un texte du service s'affiche");
+
+    // Le passage suivant ne renvoie plus ces messages : rien de neuf, iterion n'est pas lancé.
+    install(&bench, &dir, &keeping_recipe(&sent(3), recipe::NODE, &unusable_output()));
+    let third = run(&bench).await.unwrap().last_run.expect("exécution notée");
+    assert!(!sent(3).exists(), "le lot refusé deux fois est reparti");
+    assert_eq!(third.error, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_seul_message_refuse_deux_fois_se_dit_au_singulier() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    // Le canal a déjà été lu jusqu'à « $m1 » : le lot n'a que « $m2 ».
     let before = Progress {
         run: DigestRun { ts: 5, error: None, found: false },
         cursors: Cursors::from([(ROOM.to_owned(), Cursor { event_id: "$m1".to_owned(), ts: 5 })]),
+        refused: None,
     };
     put(&bench, LAST_RUN_KEY, &before).await;
     let dir = Dir::new();
-    let unusable = json!({ "nothing": false, "title": "Titre", "points": "pas un tableau" });
-    install(&bench, &dir, &finishing(recipe::NODE, &unusable));
+    install(&bench, &dir, &finishing(recipe::NODE, &unusable_output()));
+    run(&bench).await.unwrap();
+    assert_eq!(read_up_to(&bench).await, up_to("$m1"), "repères avancés au premier refus");
+    let last = run(&bench).await.unwrap().last_run.expect("exécution notée");
+    assert_eq!(
+        last.error.as_deref(),
+        Some(
+            "Le service a rendu deux fois de suite une réponse inutilisable pour les mêmes messages\u{a0}: 1 message n'a pas pu être résumé."
+        )
+    );
+    assert_eq!(read_up_to(&bench).await, up_to("$m2"));
+}
 
-    let done = run(&bench).await.unwrap();
-    let last = done.last_run.expect("exécution notée");
-    assert_eq!(last.error.as_deref(), Some("Le service a rendu une réponse inutilisable."));
-    assert!(!last.found && done.entries.is_empty());
-    assert_eq!(read_up_to(&bench).await, up_to("$m1"), "repères rangés après une sortie refusée");
+/// Un échec sans sortie à juger entre deux refus ne remet pas le compte à
+/// zéro : le lot ne repart qu'une fois vers le modèle. Une synthèse écrite
+/// efface la note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_echec_sans_sortie_garde_la_note_du_refus_une_synthese_l_efface() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    install(&bench, &dir, &finishing(recipe::NODE, &unusable_output()));
+    run(&bench).await.unwrap();
+    install(&bench, &dir, &failing());
+    let failed = run(&bench).await.unwrap().last_run.expect("exécution notée");
+    assert_eq!(failed.error.as_deref(), Some("La synthèse a échoué (statut failed, code MODEL_UNAVAILABLE)."));
+    assert_eq!(progress(&bench).await.expect("rangée").refused, Some(Cursors::new()), "l'échec efface la note");
+    install(&bench, &dir, &finishing(recipe::NODE, &unusable_output()));
+    run(&bench).await.unwrap();
+    assert_eq!(read_up_to(&bench).await, up_to("$m2"), "le lot est reparti une troisième fois vers le modèle");
+
+    // Ailleurs, une synthèse écrite après un refus efface la note.
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    install(&bench, &dir, &finishing(recipe::NODE, &unusable_output()));
+    run(&bench).await.unwrap();
+    install(&bench, &dir, &finishing(recipe::NODE, &summary_output()));
+    assert_eq!(run(&bench).await.unwrap().entries.len(), 1);
+    assert_eq!(progress(&bench).await.expect("rangée").refused, None, "une synthèse écrite garde la note du refus");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_apercu_refuse_dit_la_reponse_inutilisable_sans_rien_ranger() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    install(&bench, &dir, &finishing(recipe::NODE, &unusable_output()));
+    let refused = bench.service.clone().digest_preview(config()).await.expect_err("un aperçu refusé");
+    assert_eq!(format!("{refused:#}"), "Le service a rendu une réponse inutilisable.");
+    assert_eq!(progress(&bench).await, None, "un aperçu a rangé quelque chose");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -604,6 +709,7 @@ async fn si_aucun_canal_n_a_pu_etre_lu_l_echec_est_note_et_les_reperes_restent()
     let before = Progress {
         run: DigestRun { ts: 5, error: None, found: false },
         cursors: Cursors::from([(ROOM.to_owned(), Cursor { event_id: "$m1".to_owned(), ts: 5 })]),
+        refused: None,
     };
     put(&bench, LAST_RUN_KEY, &before).await;
     let dir = Dir::new();
@@ -2258,7 +2364,12 @@ async fn run_with_excluded(how: Exclude) -> (Bench, MatrixMockServer, Vec<String
     secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
     let old = Cursor { event_id: "$repere-exclu".to_owned(), ts: 1 };
     let last = DigestRun { ts: 1, error: None, found: false };
-    put(&bench, LAST_RUN_KEY, &Progress { run: last, cursors: Cursors::from([(EXCLUDED.to_owned(), old)]) }).await;
+    put(
+        &bench,
+        LAST_RUN_KEY,
+        &Progress { run: last, cursors: Cursors::from([(EXCLUDED.to_owned(), old)]), refused: None },
+    )
+    .await;
     let dir = Dir::new();
     let received = dir.0.join("recette-recue.json");
     install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &summary_output()));

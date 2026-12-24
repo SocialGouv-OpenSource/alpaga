@@ -432,3 +432,79 @@ async fn vrai_iterion_ecrit_un_lot_dans_ce_que_la_collecte_en_compte() {
     // Les crochets du tableau en plus, la virgule du dernier message en moins.
     assert_eq!(read, counted + 1, "le modèle lit {read} caractères, la collecte en compte {counted}");
 }
+
+/// Le corps de chaque demande que `server` a reçue, dans l'ordre.
+async fn bodies(server: &MockServer) -> Vec<Value> {
+    let requests = server.received_requests().await.unwrap();
+    requests.iter().map(|request| serde_json::from_slice(&request.body).unwrap()).collect()
+}
+
+/// Le schéma de sortie part au service comme un outil que la demande impose,
+/// et `points` y accepte toute valeur JSON : iterion 7.60.0 n'a pas de
+/// tableau d'objets dans son langage de schéma. Un `points` objet, chaîne, ou
+/// tableau écrit dans une chaîne finit le nœud sans un tour de correction :
+/// une seule demande part. Le moteur refuse alors la sortie en entier.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+async fn vrai_iterion_laisse_passer_un_points_qui_n_est_pas_un_tableau() {
+    let point = json!({ "title": "T", "summary": "S", "importance": "act", "sources": ["m1"] });
+    for points in [json!({ "0": point }), json!("m1"), json!(json!([point]).to_string())] {
+        let dir = Dir::new();
+        let answer = json!({ "nothing": false, "title": "Titre", "points": points });
+        let server = serving(Answer::Digest(answer)).await;
+        let batch = batch("Bonjour.");
+        let asked = asking(&dir, &server, &batch, &recipe::nonce().unwrap()).await;
+        let outcome = launch(asked, Handle::new(), LIMIT).await.unwrap();
+        let sent = bodies(&server).await;
+        assert_eq!(sent.len(), 1, "un tour de correction est parti pour points = {points}");
+        // L'outil imposé, et son schéma : trois champs requis, `points` de tout type.
+        let tool = &sent[0]["tools"][0]["function"];
+        assert_eq!(sent[0]["tool_choice"]["function"]["name"], tool["name"], "l'outil du schéma n'est pas imposé");
+        let schema = &tool["parameters"];
+        assert_eq!(schema["required"], json!(["nothing", "title", "points"]));
+        assert_eq!(schema["properties"]["nothing"]["type"], "boolean");
+        assert_eq!(
+            schema["properties"]["points"]["type"],
+            json!(["object", "array", "string", "number", "boolean", "null"]),
+            "le schéma de `points` a changé : iterion sait-il décrire un tableau d'objets ?"
+        );
+        let Outcome::Finished(output) = outcome else { panic!("issue inattendue pour {points} : {outcome:?}") };
+        assert_eq!(output["points"], points, "iterion a changé la sortie du modèle");
+        assert_eq!(validated(&output, &batch), Err(super::model::Invalid::Points), "points = {points}");
+    }
+}
+
+/// Le témoin du précédent : un champ que le schéma type (`nothing`, un
+/// booléen) rendu sous un autre type est redemandé au modèle, avec l'erreur
+/// de validation. La même réponse fautive arrête les corrections dès le
+/// premier tour ; une réponse qui change mais reste fautive en reçoit deux
+/// (le budget par défaut d'iterion). Puis le nœud échoue (`SCHEMA_VALIDATION`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+async fn vrai_iterion_fait_corriger_un_champ_type_hors_schema_deux_fois_au_plus() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for (varied, asked_times) in [(false, 2), (true, 3)] {
+        let dir = Dir::new();
+        let server = MockServer::start().await;
+        let turn = AtomicUsize::new(0);
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(move |request: &Request| {
+                let n = if varied { turn.fetch_add(1, Ordering::SeqCst) } else { 0 };
+                stream(request, &json!({ "nothing": format!("non-{n}"), "title": "Titre", "points": [] }))
+            })
+            .mount(&server)
+            .await;
+        let asked = asking(&dir, &server, &batch("Bonjour."), &recipe::nonce().unwrap()).await;
+        let parent = asked.parent.clone();
+        let outcome = launch(asked, Handle::new(), LIMIT).await.unwrap();
+        let sent = bodies(&server).await;
+        assert_eq!(sent.len(), asked_times, "demandes reçues, réponse qui change : {varied}");
+        let correction =
+            sent[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
+        assert!(correction.contains("field \"nothing\": expected bool"), "pas de tour de correction : {correction}");
+        let Outcome::Failed { code, .. } = outcome else { panic!("issue inattendue : {outcome:?}") };
+        assert_eq!(code.as_ref().map(|code| code.as_str()), Some("SCHEMA_VALIDATION"));
+        assert_eq!(entries(&parent), Vec::<String>::new(), "rien ne reste du lancement");
+    }
+}

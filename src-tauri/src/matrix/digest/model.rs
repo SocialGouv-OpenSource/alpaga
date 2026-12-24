@@ -87,6 +87,11 @@ pub(super) struct Progress {
     /// Absents d'une valeur rangée sans eux : aucun canal n'a encore de repère.
     #[serde(default)]
     pub(super) cursors: Cursors,
+    /// La dernière exécution a refusé en entier la sortie du service : les
+    /// repères d'où son lot est parti. Un second refus du lot parti des mêmes
+    /// repères les fait avancer. Rien d'un message n'y est gardé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) refused: Option<Cursors>,
 }
 
 /// Le lot collecté.

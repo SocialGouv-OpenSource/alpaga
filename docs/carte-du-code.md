@@ -141,7 +141,7 @@ Tout se lance depuis la racine du dépôt. `npm run verifier` joue l’ensemble,
 | Un essai de navigateur | `npm run build`, puis `npx playwright test e2e/bureau/fichier.spec.ts --project=bureau-chromium` |
 | Contre un vrai serveur Matrix | `outils/synapse-essai.sh demarrer`, puis les essais `reel_*` (voir `matrix/reel_tests.rs`) |
 | Toute la synthèse | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib matrix::digest`, puis la même avec `iterion::desktop::workflow` |
-| Sur le vrai iterion, à la main | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored vrai_iterion` : télécharge iterion (environ 160 Mo), sur Mac ou Linux |
+| Sur le vrai iterion, à la main | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored vrai_iterion` : télécharge iterion (environ 160 Mo), sur Mac ou Linux. Ce qu’iterion fait d’une sortie hors schéma : `vrai_iterion_laisse_passer_un_points_qui_n_est_pas_un_tableau`, `vrai_iterion_fait_corriger_un_champ_type_hors_schema_deux_fois_au_plus` |
 
 Les essais de navigateur portent sur le build (`dist/`) : après un changement de l’interface, relancez `npm run build`. Les projets sont `bureau-chromium`, `bureau-webkit`, `android-chromium` et `iphone-webkit` ; `e2e/commun/` tourne dans les quatre.
 
@@ -163,7 +163,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
 | Synthèse (réglages, clé, synthèses gardées, canaux admis, adresse à confirmer) | `digest_tests.rs`, et les essais de `digest_confirm.rs`, dans `src-tauri/src/` | `src/confirmer-adresse.test.ts` | `e2e/bureau/confirmer-adresse.spec.ts` |
-| Synthèse, une exécution : la place, le rangement, les repères, l’aperçu, la liste des modèles, les arrêts, le rythme, les canaux exclus au moment de lire, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
+| Synthèse, une exécution : la place, le rangement, les repères, le lot refusé qui ne repart qu’une fois, l’aperçu, la liste des modèles, les arrêts, le rythme, les canaux exclus au moment de lire, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
 | Synthèse, ce qui est lu : périmètre, genres de messages, modifications, plafonds, repères, noms sans identifiant | `digest/collect_tests.rs`, avec `/messages` simulé | | |
 | Synthèse, ce qu’iterion reçoit et ce qu’il rend : recette, variables du workflow ; validation de la sortie du modèle | `digest/recipe_tests.rs`, `digest/output_tests.rs` | | |
 | Synthèse, le rythme : échéances, heure locale | `digest/schedule_tests.rs` | | |

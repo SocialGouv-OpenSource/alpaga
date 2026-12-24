@@ -72,6 +72,8 @@ const STOPPED: &str = "La synthèse a été arrêtée.";
 /// Une faute de l'appareil : dossier de travail, lancement, lecture de la base.
 const NOT_LAUNCHED: &str = "La synthèse n'a pas pu être lancée sur cet appareil.";
 const UNUSABLE: &str = "Le service a rendu une réponse inutilisable.";
+/// Le même lot refusé deux fois de suite : ses repères avancent sans synthèse.
+const UNUSABLE_TWICE: &str = "Le service a rendu deux fois de suite une réponse inutilisable pour les mêmes messages";
 const NO_ROOM_READ: &str = "Aucun canal n'a pu être lu.";
 const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
 /// Aucune clé confirmée pour l'adresse demandée : la clé ne se saisit que
@@ -148,6 +150,12 @@ enum Verdict {
     Nothing(Cursors),
     /// Un échec : la phrase de `lastRun.error`. Les repères ne bougent pas.
     Failed(String),
+    /// La sortie du service refusée en entier, pour le lot lu depuis les
+    /// repères `start` : la première fois, les repères restent et le même lot
+    /// repart au passage suivant ; au second refus de suite du même lot, ils
+    /// avancent jusqu'à `read`, et la dernière exécution dit combien de
+    /// messages n'ont pas pu être résumés.
+    Refused { start: Cursors, read: Cursors, messages: usize },
     /// La synthèse n'est pas activée : rien n'est noté.
     Disabled,
     /// Un aperçu : rien n'est écrit.
@@ -161,6 +169,7 @@ impl Verdict {
             Self::Written(..) => "synthèse écrite",
             Self::Nothing(_) => "rien à signaler",
             Self::Failed(_) => "échec",
+            Self::Refused { .. } => "sortie du service refusée",
             Self::Disabled => "synthèse désactivée",
             Self::Preview => "aperçu",
         }
@@ -242,6 +251,10 @@ impl MatrixService {
         }
         match tried {
             Ok(Verdict::Written(entry, _)) => Ok(Some(entry)),
+            Ok(Verdict::Refused { .. }) => {
+                tracing::info!("synthèse : aperçu en échec : {UNUSABLE}");
+                Err(anyhow!(UNUSABLE))
+            }
             Ok(_) => Ok(None),
             Err(Failure(phrase)) => {
                 tracing::info!("synthèse : aperçu en échec : {phrase}");
@@ -534,7 +547,7 @@ impl MatrixService {
             Ok(None) => Ok(Verdict::Nothing(batch.cursors)),
             Err(invalid) => {
                 tracing::warn!("synthèse : sortie du service refusée ({invalid:?})");
-                Err(Failure::new(UNUSABLE))
+                Ok(Verdict::Refused { start: cursors, read: batch.cursors, messages: batch.messages.len() })
             }
         }
     }
@@ -624,17 +637,34 @@ impl MatrixService {
 /// d'abord, puis la dernière exécution et les repères se rangent en une
 /// valeur : si cette seconde écriture échoue, les repères n'ont pas avancé,
 /// et le même lot repart au passage suivant.
+///
+/// Une sortie refusée en entier est notée avec les repères d'où son lot est
+/// parti (`Progress::refused`) : c'est ce qui reconnaît « le même lot » au
+/// passage suivant, sans garder aucun message. Un échec qui n'a pas eu de
+/// sortie à juger (service saturé, canal illisible…) garde cette note ; une
+/// synthèse écrite, ou rien à signaler, l'efface.
 async fn write(store: &SavedStore<'_>, verdict: Verdict) -> Result<()> {
-    let (error, entry, read) = match verdict {
-        Verdict::Written(entry, cursors) => (None, Some(entry), cursors),
-        Verdict::Nothing(cursors) => (None, None, cursors),
-        Verdict::Failed(phrase) => (Some(phrase), None, Cursors::new()),
-        Verdict::Disabled | Verdict::Preview => return Ok(()),
-    };
+    if matches!(verdict, Verdict::Disabled | Verdict::Preview) {
+        return Ok(());
+    }
     // Lus avant toute écriture : une valeur illisible n'est pas remplacée.
     let progress: Option<Progress> =
         store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?;
-    let mut cursors = progress.map(|progress| progress.cursors).unwrap_or_default();
+    let (mut cursors, refused_before) =
+        progress.map(|progress| (progress.cursors, progress.refused)).unwrap_or_default();
+    let (error, entry, read, refused) = match verdict {
+        Verdict::Written(entry, cursors) => (None, Some(entry), cursors, None),
+        Verdict::Nothing(cursors) => (None, None, cursors, None),
+        Verdict::Failed(phrase) => (Some(phrase), None, Cursors::new(), refused_before),
+        Verdict::Refused { start, read, messages } if refused_before.as_ref() == Some(&start) => {
+            tracing::warn!(
+                "synthèse : même lot refusé deux fois de suite, repères avancés, {messages} messages non résumés"
+            );
+            (Some(unsummarized(messages)), None, read, None)
+        }
+        Verdict::Refused { start, .. } => (Some(UNUSABLE.to_owned()), None, Cursors::new(), Some(start)),
+        Verdict::Disabled | Verdict::Preview => return Ok(()),
+    };
     cursors.extend(read);
     let found = entry.is_some();
     if let Some(entry) = entry {
@@ -644,7 +674,16 @@ async fn write(store: &SavedStore<'_>, verdict: Verdict) -> Result<()> {
         store.write_value(ENTRIES_KEY, &entries).await?;
     }
     let run = DigestRun { ts: now_ms(), error, found };
-    store.write_value(LAST_RUN_KEY, &Progress { run, cursors }).await
+    store.write_value(LAST_RUN_KEY, &Progress { run, cursors, refused }).await
+}
+
+/// La phrase d'un lot refusé deux fois de suite, avec le nombre de ses
+/// messages : rien du service n'y entre.
+fn unsummarized(messages: usize) -> String {
+    match messages {
+        1 => format!("{UNUSABLE_TWICE}\u{a0}: 1 message n'a pas pu être résumé."),
+        n => format!("{UNUSABLE_TWICE}\u{a0}: {n} messages n'ont pas pu être résumés."),
+    }
 }
 
 /// Ajoute une synthèse aux synthèses rangées, qui ne changent pas : elle
