@@ -186,7 +186,7 @@ describe("brouillon de la Synthèse (#1023)", () => {
     // Le téléchargement n'est pas attendu pour quitter l'étape du service.
     expect(stepBlocker(1, draft(), NO_ENGINE)).toBeNull();
     const unsupported: DigestEngine = { ...NO_ENGINE, state: { supported: false, version: "", size: 0, installed: false } };
-    expect(stepBlocker(1, draft(), unsupported)).toMatch(/^Ce système n’a pas de moteur de synthèse/);
+    expect(stepBlocker(1, draft(), unsupported)).toMatch(/^Ce système n’a pas de moteur de synthèse \(iterion\)/);
 
     expect(stepBlocker(2, draft({ rooms: [] }), ready)).toBe("Cochez au moins un canal.");
     expect(stepBlocker(2, draft({ rooms: [], scope: "all" }), ready)).toBeNull();
@@ -198,9 +198,9 @@ describe("brouillon de la Synthèse (#1023)", () => {
 
     // « Activer » n'attend aucune clé.
     expect(stepBlocker(5, draft(), ready)).toBeNull();
-    expect(stepBlocker(5, draft(), NO_ENGINE)).toMatch(/^Le moteur de synthèse n’est pas encore téléchargé/);
+    expect(stepBlocker(5, draft(), NO_ENGINE)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
     const absent: DigestEngine = { ...NO_ENGINE, state: { supported: true, version: "1.0.0", size: 1, installed: false } };
-    expect(stepBlocker(5, draft(), absent)).toMatch(/^Le moteur de synthèse n’est pas encore téléchargé/);
+    expect(stepBlocker(5, draft(), absent)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
   });
 
   it("ce que le moteur refuserait du service est dit dès sa saisie, pas à « Activer »", () => {

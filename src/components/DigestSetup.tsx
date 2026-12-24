@@ -365,93 +365,122 @@ function ServiceFields({ setup }: FieldsProps) {
   );
 }
 
-/** Le moteur de synthèse : son état, son téléchargement et son avancée. */
+/**
+ * Le moteur de synthèse (iterion) se télécharge seul, l’accord donné : dans l’assistant, dès
+ * l’étape 2 (`agreed`) ; dans les réglages, dès leur ouverture, la Synthèse activée l’ayant déjà
+ * reçu. Avant l’accord, rien ne part vers GitHub. Un échec ne relance rien de lui-même : seul
+ * « Réessayer » relance. Un téléchargement en cours n’est jamais doublé : `installEngine` le laisse
+ * aller, quelle que soit la fenêtre qui le redemande.
+ */
+function useEngineAutoInstall(agreed: boolean) {
+  const missing = useStore((s) => !!s.digestEngine.state?.supported && !s.digestEngine.state.installed);
+  const failed = useStore((s) => s.digestEngine.error !== null);
+  useEffect(() => {
+    if (agreed && missing && !failed) void installEngine();
+  }, [agreed, missing, failed]);
+}
+
+/** Le moteur de synthèse (iterion) : son état, l’avancée de son téléchargement, et « Réessayer » après un échec. */
 function EngineBlock() {
   const engine = useStore((s) => s.digestEngine);
   const id = useId();
   const status = useRef<HTMLParagraphElement>(null);
-  const installed = !!engine.state?.installed;
-  const was = useRef(installed);
-  // Le bouton de téléchargement disparaît quand le moteur est là : s’il avait le focus, il passe à l’état.
-  useLayoutEffect(() => {
-    const lost = !document.activeElement || document.activeElement === document.body;
-    if (installed && !was.current && lost) status.current?.focus();
-    was.current = installed;
-  }, [installed]);
+  const retry = useRef<HTMLButtonElement>(null);
   const { state, download } = engine;
+  const installed = !!state?.installed;
+  const downloading = !!download;
+  const failed = !!state?.supported && !installed && !downloading && engine.error !== null;
+  // À l’échec, la ligne d’état laisse sa place à « Réessayer » ; au départ du téléchargement,
+  // « Réessayer » la lui rend. Le focus de ce qui disparaît passe à ce qui le remplace. De
+  // l’avancée à la fin, la ligne d’état reste le même élément : le focus y reste.
+  const wasFailed = useRef(failed);
+  useLayoutEffect(() => {
+    if (failed === wasFailed.current) return;
+    wasFailed.current = failed;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost) (failed ? retry.current : status.current)?.focus();
+  }, [failed]);
   // Le bloc garde sa hauteur du début du téléchargement à sa fin, et après : ce qui est sous
   // lui, « Suivant » compris, ne bouge pas sous le pointeur à chaque annonce d’avancée.
   const box = useRef<HTMLDivElement>(null);
   const [held, setHeld] = useState<number | null>(null);
-  const downloading = !!download;
   useLayoutEffect(() => {
     // La hauteur exacte, pas `offsetHeight` arrondi : un bloc de 163,5 px réservé à 163 remonterait d’un pixel.
     if (downloading && box.current) setHeld(box.current.getBoundingClientRect().height);
   }, [downloading]);
+  const statusText = installed
+    ? `Le moteur de synthèse (iterion) est téléchargé${state?.version ? ` (version ${state.version})` : ""}.`
+    : downloading
+      ? "Téléchargement du moteur de synthèse (iterion)…"
+      : "Le moteur de synthèse (iterion) n’est pas encore téléchargé.";
   return (
     <div ref={box} style={held === null ? undefined : { minHeight: held }}>
-      <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Moteur de synthèse</h3>
-      {!state && engine.error === null && <p style={{ margin: 0 }}>Recherche du moteur de synthèse…</p>}
+      <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Moteur de synthèse (iterion)</h3>
+      {!state && engine.error === null && <p style={{ margin: 0 }}>Recherche du moteur de synthèse (iterion)…</p>}
       {state && !state.supported && (
         <div className="note warn">
           <span>
-            {"Ce système n’a pas de moteur de synthèse\u00a0: la Synthèse ne peut pas y être activée."}
+            {"Ce système n’a pas de moteur de synthèse (iterion)\u00a0: la Synthèse ne peut pas y être activée."}
           </span>
         </div>
       )}
-      {state?.supported && installed && (
-        <p ref={status} tabIndex={-1} style={{ margin: 0, outline: "none" }}>
-          Le moteur de synthèse est téléchargé{state.version ? ` (version ${state.version})` : ""}.
+      {state?.supported && !installed && !failed && (
+        <p style={{ margin: "0 0 8px" }}>
+          {`La synthèse est écrite par un programme à part, le moteur de synthèse (iterion), qu’Alpaga télécharge une fois depuis GitHub (${megabytes(state.size)}). Le téléchargement continue pendant les étapes suivantes.`}
         </p>
       )}
-      {state?.supported && !installed && (
-        <>
-          <p style={{ margin: "0 0 8px" }} id={`${id}-about`}>
-            La synthèse est écrite par un programme à part, qu’Alpaga télécharge une fois depuis GitHub. Le
-            téléchargement continue pendant les étapes suivantes.
-          </p>
+      {state?.supported && !failed && (
+        <p ref={status} tabIndex={-1} style={{ margin: 0, outline: "none" }}>
+          {statusText}
+        </p>
+      )}
+      {/* À l’échec, le message prend la place de la présentation et de la ligne d’état, et « Réessayer »
+          celle de la barre, à la même hauteur : le bloc ne grandit pas, et « Suivant », dessous, ne bouge pas. */}
+      <Problem
+        id={`${id}-error`}
+        text={
+          engine.error === null
+            ? null
+            : said(
+                state ? "Le téléchargement du moteur de synthèse (iterion) a échoué" : "Moteur de synthèse (iterion) introuvable",
+                engine.error,
+              )
+        }
+      />
+      {state?.supported &&
+        !installed &&
+        (failed ? (
           <button
+            ref={retry}
             type="button"
             className="btn btn-secondary"
-            style={LONG_LABEL}
-            aria-describedby={`${id}-about`}
-            aria-disabled={download ? true : undefined}
-            aria-busy={download ? true : undefined}
+            style={ENGINE_ROW}
+            aria-describedby={`${id}-error`}
             onClick={() => void installEngine()}
           >
-            {download ? "Téléchargement en cours…" : `Télécharger le moteur de synthèse (${megabytes(state.size)})`}
+            Réessayer
           </button>
-          {/* La barre et son pourcentage ont leur place dès avant le téléchargement, cachés : rien ne s’ajoute pendant
-              le téléchargement. Après un échec, la ligne laisse sa place au message d’erreur, qui sinon pousserait « Suivant ». */}
-          <div
-            style={{
-              marginTop: 8,
-              visibility: download ? undefined : "hidden",
-              display: !download && engine.error !== null ? "none" : undefined,
-            }}
-          >
+        ) : (
+          // La barre et son pourcentage ont leur place dès avant le téléchargement, cachés : rien ne s’ajoute quand il part.
+          <div style={{ ...ENGINE_ROW, display: "flex", alignItems: "center", gap: 8, visibility: downloading ? undefined : "hidden" }}>
             <progress
               className="index-progress"
+              style={{ flex: 1, margin: 0 }}
               max={100}
               value={download?.percent ?? undefined}
-              aria-label="Téléchargement du moteur de synthèse"
+              aria-label="Téléchargement du moteur de synthèse (iterion)"
             />
             <span aria-hidden="true" className="field-hint">
               {download && download.percent !== null ? `${download.percent}\u00a0%` : "\u00a0"}
             </span>
           </div>
-        </>
-      )}
-      <Problem
-        text={
-          engine.error === null
-            ? null
-            : said(state ? "Le téléchargement du moteur de synthèse a échoué" : "Moteur de synthèse introuvable", engine.error)
-        }
-      />
+        ))}
     </div>
   );
 }
+
+/** La ligne de la barre et « Réessayer », qui la remplace : même place, même hauteur. */
+const ENGINE_ROW = { marginTop: 8, minHeight: 36 } as const;
 
 /** Le nom d’un canal pour la liste, d’après la barre latérale ; inconnu d’elle, son identifiant. */
 const roomLabel = (channels: Channel[], roomId: string): string => {
@@ -798,7 +827,7 @@ function BriefFields({ setup, rebuild }: FieldsProps & { rebuild: boolean }) {
   const running = trial.kind === "running";
   // Le moteur n’emploie que la clé confirmée pour l’adresse des réglages : sans elle, pas d’essai.
   const why = !installed
-    ? "«\u00a0Essayer\u00a0» attend le moteur de synthèse, qui n’est pas encore téléchargé."
+    ? "«\u00a0Essayer\u00a0» attend le moteur de synthèse (iterion), qui n’est pas encore téléchargé."
     : keyBlocker(digest, draft.baseUrl);
   useFocusBack(replacing);
   // Échap referme cette question, pas la fenêtre. Sur `window` : avant la garde de la fenêtre.
@@ -959,7 +988,8 @@ function ConsentFields({ setup }: FieldsProps) {
         </li>
         <li>
           <strong>{"Ce que GitHub voit\u00a0:"}</strong> l’adresse IP de ce poste, l’heure, qu’il s’agit d’Alpaga (sa
-          version) et, par le fichier demandé, le système de l’ordinateur, au téléchargement du moteur de synthèse.
+          version) et, par le fichier demandé, le système de l’ordinateur, au téléchargement du moteur de synthèse
+          (iterion). Ce téléchargement commence dès votre accord, en passant à l’étape suivante.
         </li>
         <li>
           <strong>{"Ce qui reste sur cet appareil\u00a0:"}</strong> les synthèses, vos réglages et la clé du service,
@@ -1001,6 +1031,8 @@ function DigestWizard({ setup }: FieldsProps) {
   const step = Math.min(Math.max(draft.step, 0), SETUP_STEPS.length - 1);
   const last = step === SETUP_STEPS.length - 1;
   const blocker = stepBlocker(step, draft, engine);
+  // L’accord est donné en quittant l’étape 1, case cochée : le moteur de synthèse part alors.
+  useEngineAutoInstall(draft.consent && step >= 1);
   // Avant l’activation, les réponses sont gardées dans la session : fermer ne perd rien. « Activer »
   // accepté, l’assistant resté ouvert sur une saisie faite pendant l’attente : la Synthèse est
   // activée, la fenêtre rouvrira sur ses réglages, et cette saisie n’y sera pas. Pendant
@@ -1102,7 +1134,7 @@ const SECTION_TITLE = { margin: "6px 0 0", fontSize: 15 } as const;
 const UNSAVED = "Vos changements ne sont pas enregistrés\u00a0: ils seront perdus à la fermeture.";
 
 const ERASED =
-  "Désactiver la Synthèse efface de cet appareil ses réglages, la clé du service et toutes les synthèses déjà écrites. Le moteur de synthèse reste téléchargé.";
+  "Désactiver la Synthèse efface de cet appareil ses réglages, la clé du service et toutes les synthèses déjà écrites. Le moteur de synthèse (iterion) reste téléchargé.";
 
 /** Les réglages de la Synthèse activée : les mêmes choix sur une page, et « Désactiver et effacer ». */
 function DigestSettings({ setup }: FieldsProps) {
@@ -1126,6 +1158,8 @@ function DigestSettings({ setup }: FieldsProps) {
     () => escape.current(),
   );
   useFocusBack(erasing);
+  // La Synthèse activée a reçu l’accord : un moteur qui manque (une mise à jour en épingle un autre) part à l’ouverture.
+  useEngineAutoInstall(true);
   // Le bloc du moteur, montré tant qu’il manque, reste une fois le moteur là : sa ligne d’état reçoit le focus.
   const engineShown = useRef(false);
   if ((engine.state && !engine.state.installed) || engine.error !== null) engineShown.current = true;

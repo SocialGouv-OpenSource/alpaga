@@ -59,10 +59,14 @@ async function rouvrir(page: Page) {
   await expect(fenetre(page)).toBeVisible();
 }
 
-/** De l'étape 1 à l'étape 2 : le consentement. */
-async function consentir(page: Page) {
+/**
+ * De l'étape 1 à l'étape 2 : le consentement. Le moteur de synthèse (iterion) part alors seul.
+ * `horloge` : l'horloge de la page s'arrête avant « Suivant », et l'avancée se lit à chaque pas.
+ */
+async function consentir(page: Page, { horloge = false } = {}) {
   await expect(etape(page, "Ce qui sort de l’appareil")).toBeVisible();
   await fenetre(page).getByRole("checkbox", { name: /^J’ai compris/ }).check();
+  if (horloge) await page.clock.pauseAt(new Date(Date.now() + 2000));
   await avancer(page);
   await expect(etape(page, "Le service")).toBeFocused();
 }
@@ -78,16 +82,17 @@ async function passer(page: Page, ms: number) {
   for (let reste = ms; reste > 0; reste -= 100) await page.clock.runFor(100);
 }
 
-/** Au clavier : le bouton disparaît, moteur téléchargé, et le focus qu'il avait passe à l'état du moteur. */
-async function telecharger(page: Page) {
-  await auClavier(page, fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }));
-}
+/** La barre d'avancée du téléchargement du moteur de synthèse. */
+const barre = (page: Page) => fenetre(page).getByRole("progressbar", { name: "Téléchargement du moteur de synthèse (iterion)" });
+/** La ligne d'état du moteur de synthèse, pendant le téléchargement puis à sa fin : le même élément. */
+const etatDuMoteur = (page: Page) => fenetre(page).getByText(/^(Téléchargement du moteur de synthèse \(iterion\)…|Le moteur de synthèse \(iterion\) est téléchargé)/);
+const ECHEC =
+  /^Le téléchargement du moteur de synthèse \(iterion\) a échoué\s: le téléchargement du moteur de synthèse a été interrompu\.$/;
 
-/** Des étapes 1 à 6, au plus court ; le moteur de synthèse est téléchargé en chemin. */
+/** Des étapes 1 à 6, au plus court ; le moteur de synthèse se télécharge seul en chemin. */
 async function jusquAuRythme(page: Page) {
   await consentir(page);
   await saisirLeService(page);
-  await telecharger(page);
   await avancer(page);
   await expect(etape(page, "Les canaux")).toBeFocused();
   await avancer(page);
@@ -120,6 +125,9 @@ test("l'assistant, de la première étape à la ligne « Synthèse », la clé c
   await expect(fenetre(page)).toContainText("le nom affiché de leur auteur, le nom du canal et l’heure, avec votre consigne");
   await expect(fenetre(page)).toContainText("l’adresse IP de ce poste");
   await expect(fenetre(page)).toContainText("qu’il s’agit d’Alpaga (sa version) et, par le fichier demandé, le système de l’ordinateur");
+  await expect(fenetre(page)).toContainText(
+    "au téléchargement du moteur de synthèse (iterion). Ce téléchargement commence dès votre accord, en passant à l’étape suivante.",
+  );
   // Le focus est sur le titre, décrit par l'étape : ce qui sort de l'appareil se lit avant la case qui l'accepte.
   await expect(etape(page, "Ce qui sort de l’appareil")).toBeFocused();
   await expect(etape(page, "Ce qui sort de l’appareil")).toHaveAccessibleDescription("Activer la Synthèse, étape 1 sur 6");
@@ -146,9 +154,9 @@ test("l'assistant, de la première étape à la ligne « Synthèse », la clé c
   await expect(suivant(page)).toBeEnabled();
   expect(await sansNom(fenetre(page))).toEqual([]);
 
-  // Le moteur de synthèse se télécharge, et l'assistant n'attend pas sa fin.
-  await expect(fenetre(page)).toContainText("Alpaga télécharge une fois depuis GitHub");
-  await telecharger(page);
+  // Le moteur de synthèse (iterion) se télécharge seul, sans bouton, et l'assistant n'attend pas sa fin.
+  await expect(fenetre(page).getByRole("button", { name: /^Télécharger/ })).toHaveCount(0);
+  await expect(etatDuMoteur(page)).toBeVisible();
   await avancer(page);
 
   // 3. Les canaux : ceux que le moteur dit lisibles, ceux d'équipe et les forums cochés. Ni
@@ -299,7 +307,8 @@ test("la fenêtre de confirmation refusée : la clé manque, « Saisir la clé�
 
 test("« Essayer » dit pourquoi il attend, tant que le moteur de synthèse n'est pas téléchargé", async ({ page, depart }) => {
   await ouvrir(page, depart, "synthese-assistant");
-  await consentir(page);
+  // L'horloge arrêtée : le téléchargement, parti seul, ne finit pas pendant l'essai.
+  await consentir(page, { horloge: true });
   await saisirLeService(page);
   await avancer(page);
   await avancer(page);
@@ -307,12 +316,12 @@ test("« Essayer » dit pourquoi il attend, tant que le moteur de synthèse n'es
   await expect(etape(page, "La consigne")).toBeFocused();
   const essayer = fenetre(page).getByRole("button", { name: "Essayer" });
   await expect(essayer).toBeDisabled();
-  await expect(essayer).toHaveAccessibleDescription(/attend le moteur de synthèse, qui n’est pas encore téléchargé/);
+  await expect(essayer).toHaveAccessibleDescription(/attend le moteur de synthèse \(iterion\), qui n’est pas encore téléchargé/);
   // « Activer » l'attend aussi, et le dit.
   await avancer(page);
   const activer = fenetre(page).getByRole("button", { name: "Activer" });
   await expect(activer).toBeDisabled();
-  await expect(activer).toHaveAccessibleDescription(/Le moteur de synthèse n’est pas encore téléchargé/);
+  await expect(activer).toHaveAccessibleDescription(/Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
 });
 
 test("une adresse sans https : « Suivant » le dit dès la saisie", async ({ page, depart }) => {
@@ -326,37 +335,55 @@ test("une adresse sans https : « Suivant » le dit dès la saisie", async ({ pa
   await expect(suivant(page)).toBeEnabled();
 });
 
+test("rien ne part vers GitHub avant l'accord : le téléchargement part au passage à l'étape 2, pas à la case cochée", async ({ page, depart }) => {
+  await ouvrir(page, depart, "synthese-assistant");
+  // L'horloge arrêtée avant la case : un téléchargement parti à la case cochée suivrait cette horloge.
+  await page.clock.pauseAt(new Date(Date.now() + 2000));
+  await fenetre(page).getByRole("checkbox", { name: /^J’ai compris/ }).check();
+  // Parti à la case cochée, le téléchargement simulé (1,5 s) serait fini avant « Suivant ».
+  await passer(page, 2000);
+  await avancer(page);
+  await expect(etape(page, "Le service")).toBeFocused();
+  await expect(fenetre(page).getByText("Téléchargement du moteur de synthèse (iterion)…")).toBeVisible();
+  await expect(barre(page)).not.toHaveAttribute("value");
+  await passer(page, 300);
+  await expect(barre(page)).toHaveAttribute("value", "25");
+});
+
 test("le téléchargement du moteur de synthèse échoue, puis réussit", async ({ page, depart }) => {
   await ouvrir(page, depart, "synthese-assistant", "refus-synthese-moteur");
-  await consentir(page);
-  // L'horloge de la page arrêtée : l'avancée annoncée par le moteur se lit à chaque pas.
-  await page.clock.pauseAt(new Date(Date.now() + 2000));
-  await telecharger(page);
-  const barre = fenetre(page).getByRole("progressbar", { name: "Téléchargement du moteur de synthèse" });
-  await expect(barre).toBeVisible();
-  await expect(fenetre(page).getByRole("button", { name: "Téléchargement en cours…" })).toHaveAttribute("aria-disabled", "true");
+  await consentir(page, { horloge: true });
+  // Parti seul : aucun bouton à presser, une barre et son libellé.
+  await expect(barre(page)).toBeVisible();
+  await expect(fenetre(page).getByText("Téléchargement du moteur de synthèse (iterion)…")).toBeVisible();
+  await expect(fenetre(page).getByRole("button", { name: /^Télécharger/ })).toHaveCount(0);
   await passer(page, 600);
-  await expect(barre).toHaveAttribute("value", "50");
+  await expect(barre(page)).toHaveAttribute("value", "50");
   await expect(fenetre(page).getByText(/^50\s%$/)).toBeVisible();
   await passer(page, 400);
-  await expect(erreur(page)).toHaveText(
-    /^Le téléchargement du moteur de synthèse a échoué\s: le téléchargement du moteur de synthèse a été interrompu\.$/,
-  );
-  await expect(barre).toHaveCount(0);
-  await telecharger(page);
+  await expect(erreur(page)).toHaveText(ECHEC);
+  await expect(barre(page)).toHaveCount(0);
+  // Un échec ne relance rien de lui-même : le temps passe, l'erreur reste, « Réessayer » attend.
+  await passer(page, 2000);
+  await expect(erreur(page)).toHaveText(ECHEC);
+  const reessayer = fenetre(page).getByRole("button", { name: "Réessayer" });
+  await expect(reessayer).toHaveAccessibleDescription(ECHEC);
+  await auClavier(page, reessayer);
   await expect(erreur(page)).toHaveCount(0);
+  await expect(reessayer).toHaveCount(0);
+  // « Réessayer » disparu, son focus passe à la ligne d'état, qui le garde jusqu'à la fin.
+  await expect(etatDuMoteur(page)).toBeFocused();
   await passer(page, 1500);
-  await expect(fenetre(page)).toContainText("Le moteur de synthèse est téléchargé (version 0.0.0-demo).");
-  await expect(fenetre(page).getByRole("button", { name: /^Télécharger/ })).toHaveCount(0);
-  // Le bouton qui avait le focus a disparu : le focus reste dans la fenêtre, sur l'état du moteur.
-  await expect(fenetre(page).getByText("Le moteur de synthèse est téléchargé")).toBeFocused();
+  await expect(fenetre(page)).toContainText("Le moteur de synthèse (iterion) est téléchargé (version 0.0.0-demo).");
+  await expect(fenetre(page).getByText("Le moteur de synthèse (iterion) est téléchargé")).toBeFocused();
+  await expect(annonce(page, "Moteur de synthèse (iterion) téléchargé.")).toBeAttached();
 });
 
 test("un système sans moteur de synthèse : l'assistant le dit et ne va pas plus loin", async ({ page, depart }) => {
   await ouvrir(page, depart, "synthese-sans-moteur");
   await consentir(page);
   // Dit à sa place, avec le moteur de synthèse, et pas seulement près de « Suivant ».
-  await expect(fenetre(page).locator(".note")).toHaveText(/^Ce système n’a pas de moteur de synthèse\s: la Synthèse ne peut pas y être activée\.$/);
+  await expect(fenetre(page).locator(".note")).toHaveText(/^Ce système n’a pas de moteur de synthèse \(iterion\)\s: la Synthèse ne peut pas y être activée\.$/);
   await expect(fenetre(page).getByRole("button", { name: /^Télécharger/ })).toHaveCount(0);
   await saisirLeService(page);
   await expect(suivant(page)).toBeDisabled();
@@ -942,12 +969,22 @@ test.describe("réglages : l'essai, la fermeture, les canaux quittés", () => {
     await expect(enregistrer).toHaveAccessibleDescription("Choisissez l’heure de la synthèse.");
   });
 
-  test("le moteur de synthèse à télécharger de nouveau : à la fin, le focus va à son état, pas en haut de la fenêtre", async ({ page, depart }) => {
+  test("le moteur de synthèse à télécharger de nouveau : il part seul à l'ouverture, sans prendre le focus", async ({ page, depart }) => {
     await ouvrirLesReglages(page, depart, "synthese-moteur-absent");
-    const telechargement = fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" });
-    await telechargement.focus();
-    await page.keyboard.press("Enter");
-    const etat = fenetre(page).getByText("Le moteur de synthèse est téléchargé");
+    await expect(fenetre(page).getByRole("button", { name: /^Télécharger/ })).toHaveCount(0);
+    await expect(fenetre(page).getByText("Téléchargement du moteur de synthèse (iterion)…")).toBeVisible();
+    await expect(fenetre(page).getByText("Le moteur de synthèse (iterion) est téléchargé (version 0.0.0-demo).")).toBeVisible();
+    await expect(etatDuMoteur(page)).not.toBeFocused();
+  });
+
+  test("le moteur de synthèse à télécharger de nouveau, un échec : « Réessayer », puis le focus va à son état, pas en haut de la fenêtre", async ({
+    page,
+    depart,
+  }) => {
+    await ouvrirLesReglages(page, depart, "synthese-moteur-absent", "refus-synthese-moteur");
+    await expect(erreur(page)).toHaveText(ECHEC);
+    await auClavier(page, fenetre(page).getByRole("button", { name: "Réessayer" }));
+    const etat = fenetre(page).getByText("Le moteur de synthèse (iterion) est téléchargé");
     await expect(etat).toBeVisible();
     await expect(etat).toBeFocused();
   });
@@ -1054,11 +1091,11 @@ test.describe("« Suivant » à la souris pendant le téléchargement du moteur 
   // Assez haut pour que l'étape du service tienne à l'écran, bouton compris.
   test.use({ viewport: { width: 1280, height: 1000 } });
 
-  test("le bouton ne bouge pas sous le pointeur, du clic sur « Télécharger » à la fin ; un clic de souris passe à l'étape suivante", async ({ page, depart }) => {
+  test("le bouton ne bouge pas sous le pointeur, du départ du téléchargement à sa fin ; un clic de souris passe à l'étape suivante", async ({ page, depart }) => {
     await ouvrir(page, depart, "synthese-assistant");
-    await consentir(page);
+    await consentir(page, { horloge: true });
     await saisirLeService(page);
-    await page.clock.pauseAt(new Date(Date.now() + 2000));
+    await expect(barre(page)).toBeVisible();
     const place = async () => {
       const b = await suivant(page).boundingBox();
       return b && `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}x${Math.round(b.height)}`;
@@ -1070,7 +1107,6 @@ test.describe("« Suivant » à la souris pendant le téléchargement du moteur 
     const sousLePointeur = () =>
       page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.closest("button")?.textContent?.trim() ?? "autre chose", [x, y]);
     const initiale = await place();
-    await fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }).click();
     await page.mouse.move(x, y);
     const places = new Set([await place()]);
     const sous = new Set([await sousLePointeur()]);
@@ -1080,7 +1116,7 @@ test.describe("« Suivant » à la souris pendant le téléchargement du moteur 
       places.add(await place());
       sous.add(await sousLePointeur());
     }
-    await expect(fenetre(page)).toContainText("Le moteur de synthèse est téléchargé");
+    await expect(fenetre(page)).toContainText("Le moteur de synthèse (iterion) est téléchargé");
     expect([...places]).toEqual([initiale]);
     expect([...sous]).toEqual(["Suivant"]);
     // Le clic, à la souris, là où le pointeur attendait.
@@ -1091,11 +1127,9 @@ test.describe("« Suivant » à la souris pendant le téléchargement du moteur 
 
   test("un clic de souris sur « Suivant » pendant le téléchargement, juste après une annonce d'avancée, passe à l'étape suivante", async ({ page, depart }) => {
     await ouvrir(page, depart, "synthese-assistant");
-    await consentir(page);
+    await consentir(page, { horloge: true });
     await saisirLeService(page);
-    await page.clock.pauseAt(new Date(Date.now() + 2000));
     const depuis = await suivant(page).boundingBox();
-    await fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }).click();
     await page.mouse.move(depuis!.x + depuis!.width / 2, depuis!.y + depuis!.height / 2);
     for (let pas = 0; pas < 4; pas++) await page.clock.runFor(100);
     await expect(fenetre(page).getByText(/^25\s%$/)).toBeVisible();
@@ -1104,20 +1138,23 @@ test.describe("« Suivant » à la souris pendant le téléchargement du moteur 
     await expect(etape(page, "Les canaux")).toBeFocused();
   });
 
-  test("le téléchargement qui échoue à mi-course ne pousse pas « Suivant » hors du pointeur : un clic de souris passe à l'étape suivante", async ({
+  test("le téléchargement qui échoue à mi-course ne pousse pas « Suivant » hors du pointeur, ni « Réessayer » ; un clic de souris passe à l'étape suivante", async ({
     page,
     depart,
   }) => {
     await ouvrir(page, depart, "synthese-assistant", "refus-synthese-moteur");
-    await consentir(page);
+    await consentir(page, { horloge: true });
     await saisirLeService(page);
-    await page.clock.pauseAt(new Date(Date.now() + 2000));
+    await expect(barre(page)).toBeVisible();
     const depuis = await suivant(page).boundingBox();
-    await fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }).click();
     await page.mouse.move(depuis!.x + depuis!.width / 2, depuis!.y + depuis!.height / 2);
     // 25 %, 50 %, puis l'échec.
     for (let pas = 0; pas < 10; pas++) await page.clock.runFor(100);
-    await expect(fenetre(page)).toContainText("Le téléchargement du moteur de synthèse a échoué");
+    await expect(erreur(page)).toHaveText(ECHEC);
+    await expect(fenetre(page).getByRole("button", { name: "Réessayer" })).toBeVisible();
+    const apres = await suivant(page).boundingBox();
+    // Le message prend la place de la présentation et de la ligne d'état, « Réessayer » celle de la barre.
+    expect(apres!.y).toBe(depuis!.y);
     await page.mouse.down();
     await page.mouse.up();
     await expect(etape(page, "Les canaux")).toBeFocused();

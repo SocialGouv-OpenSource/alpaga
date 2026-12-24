@@ -839,7 +839,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
 
   // ------------------------------------------------------------------ moteur de synthèse
 
-  it("le téléchargement : l'avancée annoncée par le moteur, puis le moteur installé ; un second clic ne repart pas", async () => {
+  it("le téléchargement : l'avancée annoncée par le moteur, puis le moteur installé ; un second appel ne repart pas", async () => {
     await open(offered(), ABSENT);
     openDigestSetup();
     await settle();
@@ -861,7 +861,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.installs[0].resolve(INSTALLED);
     await done;
     expect(getState().digestEngine).toEqual({ state: INSTALLED, download: null, error: null });
-    expect(getState().spoken).toBe("Moteur de synthèse téléchargé.");
+    expect(getState().spoken).toBe("Moteur de synthèse (iterion) téléchargé.");
   });
 
   it("le téléchargement échoue : l'erreur est gardée, le moteur reste à télécharger, et un nouvel essai l'efface", async () => {

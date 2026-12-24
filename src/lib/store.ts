@@ -2295,7 +2295,10 @@ function loadEngine() {
     );
 }
 
-/** « Télécharger le moteur de synthèse ». Le téléchargement ne tient pas à la fenêtre : il continue si elle se ferme. */
+/**
+ * Le téléchargement du moteur de synthèse (iterion), lancé par la fenêtre une fois l’accord donné,
+ * ou par « Réessayer ». Il ne tient pas à la fenêtre : il continue si elle se ferme. Un seul à la fois.
+ */
 export async function installEngine() {
   if (state.digestEngine.download) return;
   const target = backend;
@@ -2305,7 +2308,7 @@ export async function installEngine() {
     const engine = await target.iterionInstall();
     if (target !== backend || session !== digestSession) return;
     setState({ digestEngine: { state: engine, download: null, error: null } });
-    if (engine.installed) announce("Moteur de synthèse téléchargé.");
+    if (engine.installed) announce("Moteur de synthèse (iterion) téléchargé.");
   } catch (e) {
     if (target !== backend || session !== digestSession) return;
     setState((s) => ({ digestEngine: { ...s.digestEngine, download: null, error: errorText(e) } }));

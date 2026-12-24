@@ -257,9 +257,9 @@ export const scheduleBlocker = (draft: DigestDraft): string | null =>
     ? "Choisissez l’heure de la synthèse."
     : null;
 
-const NO_SUPPORT = "Ce système n’a pas de moteur de synthèse\u00a0: la Synthèse ne peut pas y être activée.";
+const NO_SUPPORT = "Ce système n’a pas de moteur de synthèse (iterion)\u00a0: la Synthèse ne peut pas y être activée.";
 const NOT_INSTALLED =
-  "Le moteur de synthèse n’est pas encore téléchargé\u00a0: lancez ou attendez son téléchargement, à l’étape 2.";
+  "Le moteur de synthèse (iterion) n’est pas encore téléchargé\u00a0: attendez la fin de son téléchargement, ou relancez-le à l’étape 2.";
 
 /** Ce qui empêche de quitter cette étape de l’assistant, ou d’activer à la dernière ; `null` : rien. */
 export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngine): string | null {

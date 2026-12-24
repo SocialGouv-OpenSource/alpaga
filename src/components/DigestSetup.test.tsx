@@ -41,6 +41,8 @@ const engine = vi.hoisted(() => {
     requests: [] as Pending<unknown[]>[],
     includes: [] as Pending<unknown[]>[],
     dismisses: [] as Pending<unknown[]>[],
+    /** Chaque téléchargement du moteur de synthèse demandé : l'essai y répond quand il le décide. */
+    installs: [] as Pending<unknown[]>[],
     /** Lectures de `digestState` qui échouent encore, comme une valeur illisible. */
     unreadable: 0,
   };
@@ -76,7 +78,7 @@ vi.mock("../lib/demo", () => {
           digestRoomInclude: held(engine.includes),
           digestRoomDismiss: held(engine.dismisses),
           iterionState: async () => engine.iterion,
-          iterionInstall: async () => engine.iterion,
+          iterionInstall: held(engine.installs),
         } as Record<string, unknown>,
         { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
       ) as unknown as Backend,
@@ -141,6 +143,7 @@ const CONFIG: DigestConfig = {
 const ENABLED: DigestState = { ...NO_DIGEST, available: true, enabled: true, hasKey: true, config: CONFIG, joinedRooms: JOINED };
 const OFFERED: DigestState = { ...NO_DIGEST, available: true, joinedRooms: JOINED };
 const INSTALLED: Engine = { supported: true, version: "1.0.0", size: 96_000_000, installed: true };
+const ABSENT: Engine = { ...INSTALLED, installed: false };
 
 /**
  * Comme dans l'app, la fenêtre de la Synthèse est dessinée par `Modals` tant que `modal` vaut
@@ -189,9 +192,9 @@ async function click(target: HTMLElement) {
   await act(async () => target.click());
 }
 
-async function start(initial: DigestState) {
+async function start(initial: DigestState, iterion: Engine = INSTALLED) {
   engine.initial = initial;
-  engine.iterion = INSTALLED;
+  engine.iterion = iterion;
   await store.enterDemo();
   // Les canaux de la barre latérale : la fenêtre en tire les noms, le moteur dit lesquels se lisent.
   await act(async () => store.setState({ channels: CHANNELS }));
@@ -230,7 +233,7 @@ const passwordFields = () => document.querySelectorAll('input[type="password"]')
 describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
   beforeEach(() => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    for (const list of [engine.models, engine.previews, engine.configures, engine.disables, engine.requests, engine.includes, engine.dismisses]) {
+    for (const list of [engine.models, engine.previews, engine.configures, engine.disables, engine.requests, engine.includes, engine.dismisses, engine.installs]) {
       list.length = 0;
     }
     engine.unreadable = 0;
@@ -692,5 +695,153 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     await act(async () => engine.events?.session({ kind: "loggedOut", error: null }));
     await flush();
     expect(store.getState().toast ?? "").not.toMatch(/vos autres réponses le sont/);
+  });
+});
+
+describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné (#1023)", () => {
+  beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    engine.installs.length = 0;
+    engine.unreadable = 0;
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    await act(async () => engine.events?.session({ kind: "loggedOut", error: null }));
+  });
+
+  /** La case de l'étape 1, par le début de son libellé. */
+  const consentBox = (): HTMLInputElement => {
+    const label = [...document.querySelectorAll("label")].find((l) => l.textContent?.startsWith("J’ai compris"));
+    const input = label?.querySelector("input");
+    if (!(input instanceof HTMLInputElement)) throw new Error("pas de case « J’ai compris… »");
+    return input;
+  };
+  /** La ligne d'état du moteur de synthèse, qui reçoit le focus de ce qui disparaît. */
+  const engineStatus = () =>
+    [...document.querySelectorAll("p")].find((p) => /moteur de synthèse \(iterion\)/.test(p.textContent ?? "") && p.getAttribute("tabindex") === "-1") ?? null;
+  const fail = async (i: number) => {
+    await act(async () => engine.installs[i].reject("le téléchargement a été interrompu."));
+    await flush();
+  };
+
+  it("rien ne part vers GitHub avant l'accord : ni la case cochée seule, ni l'étape 2 sans la case", async () => {
+    await start(OFFERED, ABSENT);
+    expect(store.getState().digestEngine.state).toEqual(ABSENT);
+    // La case cochée, puis décochée, puis recochée, à l'étape 1 : rien.
+    await click(consentBox());
+    await click(consentBox());
+    await click(consentBox());
+    expect(consentBox().checked).toBe(true);
+    await flush();
+    expect(engine.installs).toHaveLength(0);
+    // Un brouillon rouvert à l'étape 2 sans la case : rien non plus.
+    await act(async () => store.editDigestDraft({ consent: false, step: 1 }));
+    await flush();
+    expect(engine.installs).toHaveLength(0);
+    // L'étape 1 passée, case cochée : le téléchargement part, sans aucun clic de plus.
+    await goTo(0);
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    expect(engine.installs[0].args).toEqual([]);
+    expect(store.getState().digestEngine.download).toEqual({ percent: null });
+    expect(buttonOrNull("Réessayer")).toBeNull();
+    expect([...document.querySelectorAll("button")].some((b) => /^Télécharger/.test(b.textContent ?? ""))).toBe(false);
+    expect(engineStatus()?.textContent).toBe("Téléchargement du moteur de synthèse (iterion)…");
+    expect(document.querySelector('progress[aria-label="Téléchargement du moteur de synthèse (iterion)"]')).not.toBeNull();
+  });
+
+  it("un assistant rouvert, l'accord déjà dans son brouillon : le téléchargement repart seul", async () => {
+    await start(OFFERED, ABSENT);
+    await act(async () => store.editDigestDraft({ consent: true, step: 3 }));
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+  });
+
+  it("jamais deux téléchargements : ni en revenant à l'étape 1, ni dans une fenêtre rouverte", async () => {
+    await start(OFFERED, ABSENT);
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    await click(button("Précédent"));
+    await click(button("Suivant"));
+    await flush();
+    await act(async () => store.closeModal());
+    await act(async () => store.openDigestSetup());
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    await act(async () => engine.installs[0].resolve(INSTALLED));
+    await flush();
+    expect(says("Le moteur de synthèse (iterion) est téléchargé (version 1.0.0).")).toBe(true);
+    expect(engine.installs).toHaveLength(1);
+  });
+
+  it("un échec ne relance rien de lui-même : seul « Réessayer » relance", async () => {
+    await start(OFFERED, ABSENT);
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    await fail(0);
+    expect(says("Le téléchargement du moteur de synthèse (iterion) a échoué\u00a0: le téléchargement a été interrompu.")).toBe(true);
+    expect(engine.installs).toHaveLength(1);
+    // Les étapes d'avant et d'après ne relancent rien.
+    await click(button("Précédent"));
+    await click(button("Suivant"));
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    const retry = button("Réessayer");
+    expect(retry.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(retry.getAttribute("aria-describedby")!)?.textContent).toMatch(/a échoué/);
+    await click(retry);
+    await flush();
+    expect(engine.installs).toHaveLength(2);
+    expect(buttonOrNull("Réessayer")).toBeNull();
+  });
+
+  it("le focus : de « Réessayer » à la ligne d'état, qui le garde jusqu'à la fin ; un nouvel échec le rend à « Réessayer »", async () => {
+    await start(OFFERED, ABSENT);
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    await fail(0);
+    button("Réessayer").focus();
+    await click(button("Réessayer"));
+    await flush();
+    const status = engineStatus();
+    expect(status?.textContent).toBe("Téléchargement du moteur de synthèse (iterion)…");
+    expect(document.activeElement).toBe(status);
+    await fail(1);
+    expect(document.activeElement).toBe(button("Réessayer"));
+    await click(button("Réessayer"));
+    await flush();
+    await act(async () => engine.installs[2].resolve(INSTALLED));
+    await flush();
+    // Le même élément, qui dit maintenant la fin.
+    expect(document.activeElement?.textContent).toBe("Le moteur de synthèse (iterion) est téléchargé (version 1.0.0).");
+  });
+
+  it("l'agent ailleurs dans la fenêtre : un échec ne lui prend pas le focus", async () => {
+    await start(OFFERED, ABSENT);
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    field("Adresse du service").focus();
+    await fail(0);
+    expect(document.activeElement).toBe(field("Adresse du service"));
+  });
+
+  it("réglages, la Synthèse activée, son moteur à télécharger de nouveau : il part seul à l'ouverture", async () => {
+    await start(ENABLED, ABSENT);
+    expect(engine.installs).toHaveLength(1);
+    expect(says("Téléchargement du moteur de synthèse (iterion)…")).toBe(true);
+    await fail(0);
+    expect(engine.installs).toHaveLength(1);
+    await click(button("Réessayer"));
+    await flush();
+    expect(engine.installs).toHaveLength(2);
   });
 });
