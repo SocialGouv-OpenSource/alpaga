@@ -37,6 +37,12 @@ const CONFIG: &str = "voix.json";
 const QUIET: Duration = Duration::from_secs(180);
 /// Phrases en attente au plus : au-delà, on ne rattrape plus.
 const WAITING: usize = 3;
+/// La plus longue phrase, en échantillons.
+const MOST: usize = moteur::MAX_SECONDS * moteur::RATE;
+/// La même en base 64 : quatre lettres pour trois octets, deux octets par échantillon.
+const LONGEST_SOUND: usize = (MOST * 2).div_ceil(3) * 4;
+/// Le plus long message de la page : cette phrase, et ce qui l'entoure (genre, rang, accolades).
+pub const LONGEST_MESSAGE: usize = LONGEST_SOUND + 64;
 /// Les ordres eux-mêmes, en indice : ils guident le modèle vers ce qu'on attend.
 const ORDERS: &str = "Zoome sur, Ouvre, Dézoome, Retour au mur, La deuxième, Fiche suivante";
 
@@ -435,8 +441,7 @@ fn run(app: &impl Outside, load: Load, settings: &Settings, work: &Receiver<Job>
 /// Le son d'un message : de la base 64, des échantillons de 16 bits. Borné : pas
 /// plus long qu'une phrase, pas plus court qu'un mot.
 fn decode(content: &str) -> Option<Vec<i16>> {
-    let most = moteur::MAX_SECONDS * moteur::RATE;
-    if content.len() > most * 2 * 4 / 3 + 4 {
+    if content.len() > LONGEST_SOUND {
         return None;
     }
     let mut bytes = Vec::with_capacity(content.len() * 3 / 4);
@@ -458,7 +463,7 @@ fn decode(content: &str) -> Option<Vec<i16>> {
         }
     }
     let sound: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|pair| i16::from_le_bytes(*pair)).collect();
-    (moteur::RATE / 10..=most).contains(&sound.len()).then_some(sound)
+    (moteur::RATE / 10..=MOST).contains(&sound.len()).then_some(sound)
 }
 
 #[cfg(test)]
@@ -469,6 +474,13 @@ mod tests {
     };
 
     use super::*;
+    use crate::{
+        coque::{
+            declaration::Integration,
+            regles::{Generated, Rules},
+        },
+        parc::{DATA, PHRASE, declared},
+    };
 
     /// Une page factice : ce qu'on lui a dit, et son écoute, s'il y en a une.
     #[derive(Default)]
@@ -644,6 +656,28 @@ mod tests {
         }
         let second = "AAAA".repeat(16_000 * 2 / 3);
         assert!(decode(&second.repeat(12)).is_some() && decode(&second.repeat(14)).is_none());
+    }
+
+    /// La plus longue phrase permise passe le canal de la coque, même avec le plus grand rang.
+    /// Un peu plus de son, et la coque la refuse sans la lire. La page ne reçoit alors pas de
+    /// réponse : elle coupe donc ses phrases bien avant.
+    #[test]
+    fn la_plus_longue_phrase_passe_le_canal() {
+        const HEARD: Integration = declared(true);
+        let rules = Rules::new(&HEARD, Vec::new(), None, vec![Generated { path: DATA, body: Vec::new() }]).unwrap();
+        let page = format!("{}/index.html", HEARD.origin());
+        let message = |sound: &str| {
+            let body = json!({ "genre": PHRASE, "rang": u64::MAX, "contenu": sound }).to_string();
+            rules.message(&page, &body)
+        };
+        // 416 000 octets de son : 138 666 groupes de trois, et deux octets de reste.
+        let longest = format!("{}AAA=", "AAAA".repeat(MOST * 2 / 3));
+        assert_eq!((longest.len(), LONGEST_SOUND, LONGEST_MESSAGE), (554_668, 554_668, 554_732));
+        let heard = message(&longest).unwrap();
+        assert_eq!(decode(&heard.contenu).unwrap().len(), MOST);
+        assert_eq!(message(&"AAAA".repeat(MOST * 2 / 3 + 20)), None);
+        let cut = include_str!("phrases.js").split_once("PHRASE_MAX = ").unwrap().1.split_once(';').unwrap().0;
+        assert!(cut.parse::<usize>().unwrap() + 2 < moteur::MAX_SECONDS);
     }
 
     /// Une phrase refusée a toujours une réponse, et ne prend la place d'aucune autre.

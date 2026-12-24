@@ -84,6 +84,11 @@ const fn declared(voice: bool) -> Integration {
         parc.permissions = &[Permission::Microphone];
         parc.listens = true;
         parc.messages = &[PHRASE, AGAIN, LISTEN];
+        // Une phrase voyage dans un message : le plafond ordinaire ne la laisserait pas passer.
+        #[cfg(any(feature = "voix", test))]
+        {
+            parc.longest_message = voix::LONGEST_MESSAGE;
+        }
     }
     parc.empty = Empty {
         phrase: "Le mur des produits n’est pas ouvert.",
