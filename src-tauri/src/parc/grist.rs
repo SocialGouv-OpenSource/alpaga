@@ -71,7 +71,11 @@ pub fn query(dir: &Path) -> Configured {
 impl Settings {
     /// L'erreur dit où, jamais quoi. L'adresse du serveur, c'est la coque qui la juge.
     fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let settings: Self = json_of(bytes)?;
+        let mut settings: Self = json_of(bytes)?;
+        settings.phases = seen_keys(settings.phases, "phases")?;
+        settings.audiences = seen_keys(settings.audiences, "audiences")?;
+        settings.departements = seen_keys(settings.departements, "départements")?;
+        settings.alias = seen_keys(settings.alias, "autres noms")?;
         let word = |text: &str| {
             (1..=100).contains(&text.len())
                 && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '~'))
@@ -201,6 +205,17 @@ fn seen(text: &str) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// Une correspondance dont les textes sont lus comme ceux de la table : recopiés d'elle, ils
+/// s'y retrouvent. Deux textes d'apparence identique ne disent pas lequel croire.
+fn seen_keys<T>(map: BTreeMap<String, T>, what: &str) -> Result<BTreeMap<String, T>, String> {
+    let count = map.len();
+    let map: BTreeMap<_, _> = map.into_iter().map(|(key, value)| (seen(&key).unwrap_or_default(), value)).collect();
+    if map.len() < count {
+        return Err(format!("deux textes d’apparence identique dans la correspondance des {what}"));
+    }
+    Ok(map)
+}
+
 /// Une valeur de cellule, en texte. Une référence est un numéro ; une erreur ou
 /// une valeur composée ne se lit pas.
 fn text(value: &Value) -> Option<String> {
@@ -297,6 +312,51 @@ pub mod tests {
         );
         assert_eq!(read.data["ignorees"], 3);
         assert_eq!(aliases(Some(&json!("a\u{200b} ;\u{200b}; b"))), ["a", "b"]);
+    }
+
+    /// Un caractère qui ne se voit pas, recopié de la table dans `grist.json`, ou d'un seul des
+    /// deux côtés, ne fait perdre aucune ligne.
+    #[test]
+    fn les_correspondances_sont_lues_comme_la_table() {
+        let hidden = |text: &str| format!("\u{feff}{text}\u{a0}");
+        for (in_table, in_file) in [(true, true), (true, false), (false, true), (false, false)] {
+            let of = |hide: bool, text: &str| if hide { hidden(text) } else { text.to_owned() };
+            let mut table = rows();
+            let fields = &mut table["records"][1]["fields"];
+            for (column, text) in [("Nom", "Gué"), ("Equipe", "Amont"), ("Etape", "Idée"), ("Public", "Peu")] {
+                fields[column] = of(in_table, text).into();
+            }
+            let mut file = written("https://grist.exemple.fr");
+            file["phases"] = json!({ of(in_file, "Idée"): 0, "En service": 4 });
+            file["audiences"] = json!({ of(in_file, "Peu"): 1, "Beaucoup": 6 });
+            file["departements"] = json!({ of(in_file, "Amont"): "Rivière" });
+            file["alias"] = json!({ of(in_file, "Gué"): ["Passage à pied"] });
+            let read =
+                Settings::parse(file.to_string().as_bytes()).unwrap().read(table.to_string().as_bytes()).unwrap();
+            assert_eq!(
+                read.data["parc"]["produits"][1],
+                json!({ "nom": "Gué", "departement": "Rivière", "phase": 0, "audience": 1, "alias": ["Passage à pied"] }),
+                "table {in_table}, fichier {in_file}"
+            );
+        }
+    }
+
+    /// Deux textes qui n'en font qu'un à l'écran : le fichier est refusé, sans dire lesquels.
+    #[test]
+    fn deux_correspondances_d_apparence_identique_sont_refusees() {
+        for (map, value) in [
+            ("phases", json!(1)),
+            ("audiences", json!(2)),
+            ("departements", json!("Autre")),
+            ("alias", json!(["Autre"])),
+        ] {
+            let mut file = written("https://grist.exemple.fr");
+            file[map]["SECRET"] = value.clone();
+            assert!(Settings::parse(file.to_string().as_bytes()).is_ok(), "{map}");
+            file[map]["SECRET\u{200b}"] = value;
+            let said = Settings::parse(file.to_string().as_bytes()).unwrap_err();
+            assert!(said.starts_with("deux textes d’apparence identique") && !said.contains("SECRET"), "{said}");
+        }
     }
 
     /// `grist.json` se lit aussi avec la marque que PowerShell 5 met au début.
