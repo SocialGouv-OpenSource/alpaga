@@ -43,8 +43,10 @@ func regler(_ preferences: WKPreferences, _ nom: String, _ oui: Bool) {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(.prohibited)
-let fenetre = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
+app.setActivationPolicy(.accessory)
+let fenetre = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+// Montrée : WebKit garde sans réponse la demande d'une page cachée.
+fenetre.orderFrontRegardless()
 
 /// Une page neuve, devant une app neuve : les accords d'un cas ne servent pas au suivant.
 final class Cas {
@@ -95,6 +97,8 @@ func verifier(_ quoi: String, _ bon: Bool, _ lu: String) {
 }
 func ouvrir() -> Cas {
   let cas = Cas()
+  let vue = cas.jouer("return document.visibilityState")
+  guard vue == "visible" else { finir("la page ne se dit pas visible (« \(vue) », fenêtre à l'écran : \(fenetre.isVisible)) : WebKit ne répondrait pas") }
   let rendu = cas.demander()
   guard rendu == "accordé", cas.app.questions == 1, cas.piste() == "live" else { finir("au départ, le micro inventé ne s'ouvre pas : « \(rendu) », \(cas.app.questions) question(s)") }
   return cas
