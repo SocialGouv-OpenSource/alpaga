@@ -509,6 +509,9 @@ function echouer(texte) {
 // ----------------------------------------------------------------- la voix
 
 let ecoute = null;
+/** Le dernier ordre dicté qui a eu un effet : ce qu'il demandait, l'écran et la phrase qu'il a laissés. */
+let obei = null;
+const ecran = () => [choisi, groupe, page];
 let proches = () => [];
 /** Le rang de chaque produit dans la liste du moteur, qui n'est pas rangée par département. */
 let rangs = [];
@@ -519,12 +522,13 @@ function preparerLaVoix() {
   micro.hidden = false;
   ecoute = new Ecoute({
     dire,
-    montrer(etat, niveau) {
+    montrer(etat, niveau, attente) {
       micro.dataset.etat = etat;
+      micro.toggleAttribute("data-attente", attente);
       micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
       micro.style.setProperty("--niveau", niveau);
     },
-    comprendre(texte, seconde) {
+    comprendre(texte, { seconde, redite }) {
       const suite = interpreter(texte, { dicte: true });
       // Un nom rare, mal écrit : le moteur relit la phrase avec les noms qui lui ressemblent.
       const incertain = suite.action === "inconnu" || suite.confirmer;
@@ -532,14 +536,25 @@ function preparerLaVoix() {
       if (relus.length) return relus;
       // Une conversation autour du micro ne doit pas effacer ce qui est affiché.
       if (suite.action === "inconnu" && !merite(texte)) return null;
-      const fait = lancer(texte, { dicte: true });
+      const demande = JSON.stringify([suite.action, suite.sens, suite.n, suite.ids]);
+      // Le même ordre, répété en attendant : l'écran le montre déjà, il ne se rouvre pas. Deux
+      // « suivant » dits de suite restent deux ordres, sauf si la page a dit qu'elle vérifiait.
+      const repete = redite && obei?.demande === demande && obei.ecran.every((quoi, i) => quoi === ecran()[i]);
+      if (repete && (obei.seconde || !["bouger", "retour"].includes(suite.action))) {
+        if ($("etat").dataset.genre === "attente") dire(obei.phrase);
+        return true;
+      }
+      const reussi = lancer(texte, { dicte: true });
       $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
-      return fait;
+      if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("etat").textContent };
+      return reussi;
     },
     libre() {
       const [detail, coupee] = [retenus, ecoute?.etat === "ferme"];
       retenus = null;
       if (detail) recevoirLesProduits(detail, coupee);
+      // Une conversation, lue sans rien donner : plus rien n'attend, la page ne le dit plus.
+      if (!coupee && $("etat").dataset.genre === "attente") dire("À l’écoute.");
     },
   });
   micro.onclick = () => ecoute.basculer();

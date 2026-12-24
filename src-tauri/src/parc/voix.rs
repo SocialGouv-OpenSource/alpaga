@@ -186,10 +186,13 @@ impl Listening {
 
     /// Une phrase dite dans l'écoute `turn`, à lire. Refusée, si son son ne se lit pas ou si trop
     /// d'autres attendent, elle a tout de suite un texte vide : la page l'attendrait sans fin.
+    /// `trop` lui dit que c'est la place qui manquait, pas l'ordre.
     fn said(&mut self, turn: u64, number: u64, sound: Option<Vec<i16>>) -> Option<Value> {
-        let Some(sound) = sound.filter(|_| self.waiting < WAITING) else {
-            return Some(json!({ "etat": "texte", "rang": number, "texte": "" }));
-        };
+        let refused = |full: bool| Some(json!({ "etat": "texte", "rang": number, "texte": "", "trop": full }));
+        let Some(sound) = sound else { return refused(false) };
+        if self.waiting >= WAITING {
+            return refused(true);
+        }
         self.waiting += 1;
         self.phrase = Some((number, sound.clone()));
         let _ = self.jobs.send(Job::Phrase { turn, number, sound, again: None });
@@ -715,13 +718,14 @@ mod tests {
         let (jobs, work) = channel();
         let mut state = Listening::new(jobs);
         let sound = || Some(vec![1; moteur::RATE]);
-        let empty = |number: u64| Some(json!({ "etat": "texte", "rang": number, "texte": "" }));
-        assert_eq!(state.said(1, 1, decode("ce n'est pas du son")), empty(1));
+        let empty =
+            |number: u64, full: bool| Some(json!({ "etat": "texte", "rang": number, "texte": "", "trop": full }));
+        assert_eq!(state.said(1, 1, decode("ce n'est pas du son")), empty(1, false));
         assert_eq!((state.waiting, state.phrase.is_none()), (0, true));
         for number in 2..5 {
             assert_eq!(state.said(1, number, sound()), None);
         }
-        assert_eq!(state.said(1, 5, sound()), empty(5));
+        assert_eq!(state.said(1, 5, sound()), empty(5, true));
         // La dernière acceptée reste celle d'une seconde lecture.
         assert_eq!((state.waiting, state.phrase.as_ref().map(|(number, _)| *number)), (WAITING, Some(4)));
         assert_eq!(work.try_iter().count(), WAITING);

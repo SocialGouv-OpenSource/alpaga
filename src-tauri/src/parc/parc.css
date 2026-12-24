@@ -106,6 +106,9 @@ footer{display:grid;gap:.5em}
 #micro[data-etat=ouvert]{background:#ffd479;border-color:#ffd479;color:#2b1c00}
 #micro i{display:none;width:.75em;height:.75em;border-radius:50%;background:#a3150c;transform:scale(calc(.8 + var(--niveau,0)*1.2))}
 #micro[data-etat=ouvert] i{display:block}
+/* Une phrase attend son texte : le voyant plein devient un anneau ouvert, qui tourne si rien ne l'interdit. */
+#micro[data-attente] i{width:1.05em;height:1.05em;margin:-.15em;background:none;border:.2em solid #a3150c;border-right-color:transparent;transform:none;animation:attente 1.4s linear infinite}
+@keyframes attente{to{transform:rotate(1turn)}}
 form{flex:1;min-width:0;background:#151f2f;border:1px solid var(--bord);border-radius:1em;padding:0 .4em 0 1em;gap:.7em;min-height:44px;color:var(--doux)}
 form input{flex:1;align-self:stretch;color:var(--texte);font-size:1.08em;user-select:text;-webkit-user-select:text}
 form .carre{border-color:transparent}
@@ -116,6 +119,7 @@ form input:focus-visible{outline:none}
 .bas{gap:1em;color:var(--doux);justify-content:space-between;min-height:1.35em}
 #etat{overflow-wrap:anywhere}
 #etat[data-genre="erreur"]{color:#ffc48f}
+#etat[data-genre="attente"]{color:var(--texte)}
 #source{text-align:right}
 .lecture{display:flex;align-items:center;justify-content:flex-end;gap:.8em}
 #actualiser{flex:none;min-height:32px;padding:0 .9em;border-radius:.7em;border:1px solid var(--bord);color:var(--texte);font-weight:600}

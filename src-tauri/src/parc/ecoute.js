@@ -24,7 +24,8 @@ function enBase64(son) {
 
 export class Ecoute {
   /**
-   * `comprendre(texte)` rend ce que le texte a donné : `true` si un ordre a eu un effet,
+   * `montrer(etat, niveau, attente)` : l'écoute, le son reçu, et si une phrase attend.
+   * `comprendre(texte, options)` rend ce que le texte a donné : `true` si un ordre a eu un effet,
    * sinon les rangs des produits à proposer pour une seconde lecture, ou `null`.
    * `libre()` : plus aucune phrase n'attend son texte.
    */
@@ -33,6 +34,10 @@ export class Ecoute {
     this.etat = "ferme";
     /** Les phrases qui attendent leur texte, ou leur seconde lecture. */
     this.attendues = new Set();
+    /** La seule phrase dont le moteur tient encore le son : la dernière qu'il a acceptée. */
+    this.gardee = this.avant = 0;
+    /** Les phrases dites avant que la page ait montré le dernier ordre : peut-être le même, répété. */
+    this.redites = 0;
     // Le numéro de l'écoute. Il part de l'heure : après un rechargement, il reste neuf.
     this.essai = Date.now();
     this.rang = 0;
@@ -97,7 +102,7 @@ export class Ecoute {
     }
   }
 
-  recevoir({ etat, raison, ecoute, rang, texte, seconde }) {
+  recevoir({ etat, raison, ecoute, rang, texte, seconde, trop }) {
     if (etat === "refus") this.fermer(raison, "erreur");
     else if (etat === "coupe") {
       // Celle d'une écoute d'avant, arrivée tard, ne ferme pas celle qui est ouverte.
@@ -109,8 +114,12 @@ export class Ecoute {
     else if (etat === "pret" && this.etat === "ouverture") void this.ouvrir(this.essai);
     else if (etat === "texte" && this.etat === "ouvert") {
       this.attendues.delete(rang);
-      this.lire(rang, texte, seconde);
+      // Refusée : le moteur tient toujours celle d'avant.
+      if (trop !== undefined && this.gardee === rang) this.gardee = this.avant;
+      if (trop) this.dire("Phrase non lue\u00a0: j’en lis encore d’autres. Attendez un instant.", this.attendues.size ? "attente" : "erreur");
+      else this.lire(rang, texte, seconde);
       if (!this.attendues.size) this.libre();
+      this.montrer(this.etat, 0, this.attendues.size > 0);
     }
   }
 
@@ -124,16 +133,20 @@ export class Ecoute {
       if (essai !== this.essai) return;
       const noeud = new AudioWorkletNode(this.contexte, "capture-parc");
       const phrases = new Phrases(this.contexte.sampleRate, (son) => {
-        this.dire("Lecture de la phrase…");
+        // Une autre attend déjà : ce que la page en dit reste.
+        if (!this.attendues.size) this.dire("Lecture de la phrase…", "attente");
         this.attendues.add(++this.rang);
+        [this.avant, this.gardee] = [this.gardee, this.rang];
         envoyer("phrase", this.rang, enBase64(son));
       });
       noeud.port.onmessage = (e) => {
         if (essai !== this.essai) return;
         const avant = phrases.commencee;
-        this.montrer(this.etat, Math.min(1, phrases.pousser(e.data) * 10));
-        if (phrases.commencee && !avant) this.dire("Je vous écoute…");
+        const niveau = Math.min(1, phrases.pousser(e.data) * 10);
+        this.montrer(this.etat, niveau, this.attendues.size > 0);
+        if (phrases.commencee && !avant && !this.attendues.size) this.dire("Je vous écoute…");
       };
+      this.phrases = phrases;
       this.contexte.createMediaStreamSource(flux).connect(noeud);
       // La sortie est muette : rien ne revient dans les haut-parleurs.
       noeud.connect(this.contexte.destination);
@@ -153,29 +166,36 @@ export class Ecoute {
   }
 
   lire(rang, texte, seconde) {
-    if (!texte.trim()) return this.dire("Je n’ai pas entendu d’ordre.", "erreur");
-    const suite = this.comprendre(texte, seconde);
-    if (suite === true) envoyer("ecoute", 0, "compris");
-    else if (suite?.length && !seconde) {
+    const rien = () => this.dire("Je n’ai pas entendu d’ordre.", "erreur");
+    // Un bruit pris pour une phrase ne dit rien tant qu'une autre attend.
+    if (!texte.trim()) return seconde || !this.attendues.size ? rien() : undefined;
+    const suite = this.comprendre(texte, { seconde, redite: rang <= this.redites });
+    if (suite === true) {
+      envoyer("ecoute", 0, "compris");
+      // Une phrase commencée compte : la personne la disait avant de voir l'écran changer.
+      this.redites = this.rang + (this.phrases?.commencee ? 1 : 0);
+    } else if (suite?.length && !seconde) {
       envoyer("relire", rang, suite.join(","));
-      // Le moteur ne garde que la dernière phrase : une autre n'aura pas de seconde lecture.
-      if (rang === this.rang) this.attendues.add(rang);
-    }
+      if (rang !== this.gardee) return;
+      this.attendues.add(rang);
+      this.dire(`J’ai entendu «\u00a0${texte.trim()}\u00a0». Je vérifie le nom, un instant…`, "attente");
+    } else if (suite === null && seconde) rien();
   }
 
   fermer(message, genre) {
     this.essai += 1;
     this.flux?.getTracks().forEach((piste) => piste.stop());
     this.contexte?.close().catch(() => {});
-    this.flux = this.contexte = null;
+    this.flux = this.contexte = this.phrases = null;
+    this.attendues.clear();
+    this.redites = 0;
     this.changer("ferme");
     if (message) this.dire(message, genre);
-    this.attendues.clear();
     this.libre();
   }
 
   changer(etat) {
     this.etat = etat;
-    this.montrer(etat, 0);
+    this.montrer(etat, 0, false);
   }
 }
