@@ -9,7 +9,9 @@
 //   L'option qui coupe la dictée est retirée : c'est son témoin, regardé sans être appelé.
 //   La voix du PARC est compilée (`--features voix`), avec un moteur factice à la place de la
 //   bibliothèque en C++. Le micro n'est accordé à la page que si ALPAGA_ESSAI_VOIX est posée : sans
-//   elle, les témoins du micro, de l'écran et de la dictée voient la même page qu'avant.
+//   elle, les témoins du micro, de l'écran et de la dictée voient la même page qu'avant ;
+// - **les deux** : avec ALPAGA_ESSAI_OUVERTURE_LENTE, la page du PARC met une minute à s'ouvrir, et le
+//   témoin ne referme pas celle qui arrive après la session.
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -48,8 +50,25 @@ function changer(texte, avant, apres) {
   return morceaux.join(apres);
 }
 
+/** Le temps que la session se ferme, pendant que la page s'ouvre. */
+const LENTE = {
+  "src-tauri/src/parc.rs": (texte) =>
+    changer(
+      texte,
+      "            open(&app).map(|()| Followup::default())",
+      `            if std::env::var_os("ALPAGA_ESSAI_OUVERTURE_LENTE").is_some() {
+                tracing::info!("coque : essai, ouverture lente");
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                tracing::info!("coque : essai, la page s'ouvre");
+            }
+            open(&app).map(|()| Followup::default())`,
+    ),
+  "src-tauri/src/coque.rs": (texte) => changer(texte, "if ENDED.load(Ordering::SeqCst) != before {", `if ${SANS}.is_none() && ENDED.load(Ordering::SeqCst) != before {`),
+};
+
 export const changements = {
   darwin: {
+    ...LENTE,
     // Le témoin garde le Dock de `tao`, qui vient avec la souris.
     "src-tauri/src/coque/ecran.rs": (texte) => changer(texte, "        set(app, true);\n        remove_dock();", `        set(app, true);\n        if ${SANS}.is_none() { remove_dock(); }`),
     "src-tauri/src/coque/vue.rs": (entier) => {
@@ -59,6 +78,7 @@ export const changements = {
     },
   },
   win32: {
+    ...LENTE,
     "src-tauri/Cargo.toml": (texte) => changer(texte, 'voix = ["dep:ct2rs-sys"]', "voix = []"),
     "src-tauri/src/parc/voix/moteur.rs": () => ici("moteur-factice.rs"),
     "src-tauri/src/parc/ecoute.js": (texte) => changer(texte, 'envoyer("ecoute", 0, "revenue");', 'if (!window.__essaiMuette) envoyer("ecoute", 0, "revenue");'),

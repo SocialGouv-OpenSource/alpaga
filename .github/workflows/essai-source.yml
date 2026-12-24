@@ -94,6 +94,16 @@ jobs:
         timeout-minutes: 6
         run: node outils/essai-source/parcours.mjs dock src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/dock-aucune" aucune
 
+      - name: La session fermée pendant qu'une page s'ouvre
+        if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/tardive-app" app
+
+      - name: La page tardive, le témoin sans le correctif
+        if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/tardive-aucune" aucune
+
       - name: Le témoin, sans le correctif
         if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
         timeout-minutes: 8
@@ -210,6 +220,16 @@ jobs:
         if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
         timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs ecran src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/ecran-aucune" aucune
+
+      - name: La session fermée pendant qu'une page s'ouvre
+        if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/tardive-app" app
+
+      - name: La page tardive, le témoin sans le correctif
+        if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs tardive src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/tardive-aucune" aucune
 
       - name: Le micro coupé par la coque dit pourquoi
         if: ${{ !cancelled() && steps.ouverte.outcome == 'success' }}

@@ -18,6 +18,8 @@
 //       le moteur d'un onglet épinglé s'arrête d'un coup : l'onglet reste, vide, et se rouvre ;
 //   node outils/essai-source/parcours.mjs dock <app> <sortie> <travail> <app|aucune>
 //       la page en plein écran, la souris menée au bord bas : le Dock vient-il (Mac) ;
+//   node outils/essai-source/parcours.mjs tardive <app> <sortie> <travail> <app|aucune>
+//       la session se ferme pendant qu'une page s'ouvre : reste-t-elle devant l'écran de connexion ;
 //   node outils/essai-source/parcours.mjs voix <app> <sortie> <travail>
 //       la coque coupe le micro, et la page dit pourquoi, même si elle met du temps à revenir (Windows).
 //
@@ -43,6 +45,8 @@ const COMPTE = "~^Mon compte";
 const CHAT = "~^Chat($|[ :,])";
 /** Ce qui dit que la page du PARC est là. */
 const FERMER = "~^Fermer l’onglet Le PARC";
+/** L'onglet du PARC, dans la barre, quel que soit son état. */
+const ONGLET = "~^Le PARC($|,)";
 const PAGE = "~^(Actualiser|Lecture…)$";
 const FICHIER = "source-parc.json";
 /** Ce qui dit qu'une clé est gardée ; puis le nom qu'il prend quand tout est à effacer (#1248). */
@@ -135,6 +139,14 @@ function pas(poste) {
       await poste.cliquer("chat", OUVRIR);
       if (!(await attendre(() => poste.voit("onglet", PAGE), 30))) throw new Error("la page du PARC ne s'affiche pas");
     },
+    /** Depuis l'écran de connexion. Le compte et le serveur sont inventés, la session est celle du moteur. */
+    async entrer(qui, motDePasse) {
+      await poste.cliquer("chat", "Autre serveur");
+      await poste.saisir("chat", "Identifiant", qui);
+      await poste.saisir("chat", "Mot de passe", motDePasse);
+      await poste.cliquer("chat", "Se connecter");
+      if (!(await attendre(() => poste.voit("chat", COMPTE), 60))) throw new Error("la session ne s'ouvre pas");
+    },
   };
 }
 
@@ -202,7 +214,7 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     writeFileSync(config(nom), JSON.stringify(contenu, null, 2));
   };
 
-  const { lit, montre, demo, reglages, ouvrir } = pas(poste);
+  const { lit, montre, demo, reglages, ouvrir, ...suite } = pas(poste);
   // Deux demandes sont espacées de 5 s : plus tôt, la page reçoit ce qui vient d'être lu.
   const actualiser = async () => {
     await dormir(6000);
@@ -214,20 +226,20 @@ export async function jouer(celui, { travail, notes = carnet() }) {
   };
   // Le réglage d'Alpaga pour un serveur hors Tchap (#1179). Le compte et le serveur sont inventés ; la
   // session, son moteur et ses événements sont ceux de l'app. Sans session, pas de clé (#1248).
-  const entrer = async (qui) => {
-    await poste.cliquer("chat", "Autre serveur");
-    await poste.saisir("chat", "Identifiant", qui);
-    await poste.saisir("chat", "Mot de passe", motDePasse);
-    await poste.cliquer("chat", "Se connecter");
-    if (!(await attendre(() => poste.voit("chat", COMPTE), 60))) throw new Error("la session ne s'ouvre pas");
+  const entrer = (qui) => suite.entrer(qui, motDePasse);
+  /** La suppression se confirme : le premier bouton seul n'efface rien. */
+  const supprimer = async () => {
+    await poste.cliquer("chat", "Supprimer la clé et les données lues");
+    await poste.cliquer("chat", "Confirmer la suppression");
   };
-  /** Ouvre l'app, qui reprend sa session. Sans session, `qui` se connecte. */
-  const lancerConnecte = async (nom, qui = null) => {
+  /** Ouvre l'app, qui reprend sa session. Sans session, `qui` se connecte, après `avant`. */
+  const lancerConnecte = async (nom, qui = null, avant = null) => {
     poser("autre-serveur.json", { actif: true, adresse: tchap.adresse });
     await poste.lancer(nom);
     const vu = await attendre(async () => ((await poste.voit("chat", COMPTE)) ? "session" : (await poste.voit("chat", "Autre serveur")) && "connexion"), 40);
     if (vu === "session" && !qui) return;
     if (vu !== "connexion" || !qui) throw new Error(vu ? `l'app s'ouvre sur « ${vu} »` : "l'app ne montre ni session ni connexion");
+    if (avant) await avant();
     await entrer(qui);
   };
   /** Une clé au trousseau et des produits lus, depuis les réglages. */
@@ -235,7 +247,7 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     await reglages();
     // Un effacement raté plus haut a déjà son échec : il ne cache pas ce qui suit.
     if (existsSync(marque) || existsSync(trace)) {
-      await poste.cliquer("chat", "Supprimer la clé et les données lues");
+      await supprimer();
       await montre("Aucune clé n’est enregistrée.");
     }
     await poste.saisir("chat", "Clé d’accès à Grist", cle);
@@ -485,8 +497,22 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     await poste.quitter();
     // Au lancement d'un poste sans session, le moteur envoie le même état qu'à une déconnexion voulue.
     tchap.vider();
-    await lancerConnecte("5-perdue", "essai");
-    await dormir(3000);
+    // L'onglet épinglé revient au lancement, vide : sa page peut s'ouvrir avant la session.
+    poser("onglets.json", { epingles: ["parc"] });
+    const recues = g.vu.demandes.length;
+    await lancerConnecte("5-perdue", "essai", async () => {
+      await poste.cliquer("chat", ONGLET);
+      await ouvrir();
+      voir("sans session, la page ne montre aucun produit gardé", (await montre(/Produits non relus.*session n’est pas/)) && !(await lit()).includes("Parcours Quatre"));
+      image("5-page-sans-session");
+      await dormir(6000);
+      voir("et rien ne part au serveur", g.vu.demandes.length === recues);
+      await poste.cliquer("chat", CHAT);
+    });
+    voir("la session ouverte, la page se relit sans aucun geste", await attendre(() => g.vu.demandes.length === recues + 1, 30));
+    await poste.cliquer("chat", ONGLET);
+    voir("et montre les produits", await montre("Parcours Quatre"));
+    rmSync(config("onglets.json"), { force: true });
     temoin("ouvrir l'app sans session, puis se reconnecter au même compte, garde tout", tout());
     await reglages();
     voir("le même compte retrouve sa clé", await montre("Une clé est enregistrée."));
@@ -517,6 +543,9 @@ export async function jouer(celui, { travail, notes = carnet() }) {
         notes.condition("la clé au trousseau est celle d'un autre programme", poste.clePresente());
       }
       await poste.cliquer("chat", "Supprimer la clé et les données lues");
+      temoin("l'app demande une confirmation, et rien n'est encore effacé", (await attendre(() => poste.voit("chat", "Garder la clé"), 10)) && poste.clePresente() && existsSync(garde) && existsSync(trace));
+      image("5-confirmation");
+      await poste.cliquer("chat", "Confirmer la suppression");
       voir("supprimée des réglages : plus rien au trousseau ni sur le poste", await attendre(plusRien, 20));
       await poste.cliquer("chat", CASE);
 
@@ -1054,6 +1083,55 @@ export async function dock(poste, { barrieres, notes = carnet() }) {
   return notes;
 }
 
+/**
+ * La session du chat se ferme pendant qu'une page s'ouvre (#1249). L'app d'essai fait durer
+ * l'ouverture (`ouvrir-les-barrieres.mjs`) : d'habitude, elle est trop courte pour tomber dessus.
+ * `barrieres` : « app », la page se referme ; « aucune », le témoin, où elle reste devant l'écran
+ * de connexion.
+ */
+export async function tardive(poste, { barrieres, notes = carnet() }) {
+  const { voir, temoin, condition, dire } = notes;
+  const { montre, reglages, entrer } = pas(poste);
+  const corrige = barrieres === "app";
+  const motDePasse = `mdp-invente-${randomBytes(6).toString("hex")}`;
+  notes.taire(motDePasse);
+  const tchap = await matrix({ utilisateurs: ["essai"], motDePasse });
+  const dit = (quoi) => quoi.test(propre(poste.journal()));
+  dire(`=== La session se ferme pendant qu'une page s'ouvre, ${corrige ? "avec" : "sans"} le correctif`);
+  try {
+    poserLeParcSeul(poste);
+    writeFileSync(join(poste.config, "autre-serveur.json"), JSON.stringify({ actif: true, adresse: tchap.adresse }));
+    await poste.lancer(`tardive-${barrieres}`, { ALPAGA_ESSAI_OUVERTURE_LENTE: "1", ...(corrige ? {} : { ALPAGA_ESSAI_SANS_BARRIERE: "1" }) });
+    if (!(await attendre(() => poste.voit("chat", "Autre serveur"), 40))) throw new Error("l'app ne montre pas la connexion");
+    await entrer("essai", motDePasse);
+    await reglages();
+    await poste.cliquer("chat", OUVRIR);
+    const partie = condition("l'ouverture commence", await attendre(() => dit(/essai, ouverture lente/), 10));
+    tchap.expirer();
+    const dehors = await montre("Votre session a été fermée", 50);
+    if (!condition("la session se ferme avant que la page arrive", partie && dehors && !dit(/essai, la page s'ouvre/))) throw new Error("la suite ne prouverait rien");
+    if (!condition("puis la page s'ouvre", await attendre(() => dit(/essai, la page s'ouvre/), 75))) throw new Error("la suite ne prouverait rien");
+    await dormir(5000);
+    const la = await poste.voit("onglet", PAGE).catch(() => false);
+    if (corrige) {
+      voir("la page ne reste pas devant l'écran de connexion", !la);
+      voir("le journal dit pourquoi elle se referme", dit(/session fermée pendant l'ouverture/));
+      voir("l'écran de connexion répond", await attendre(() => poste.voit("chat", "Autre serveur"), 10));
+    } else temoin("sans le correctif, la page est là, sans session", la);
+  } catch (erreur) {
+    notes.casse("page tardive", erreur);
+    await direOuOnEnEst(poste, notes);
+  }
+  try {
+    poste.photo(`tardive-${barrieres}`);
+  } catch (erreur) {
+    dire(`Image impossible : ${erreur.message}`);
+  }
+  poste.tuer();
+  await tchap.arreter();
+  return notes;
+}
+
 /** Le temps que met une page lente à finir de charger. La page, elle, n'attend que trois secondes. */
 const LENTEUR = 12_000;
 
@@ -1165,9 +1243,9 @@ if (process.argv[1] === import.meta.filename) {
   // Playwright ne sert qu'à Windows : le Mac ne le charge pas.
   const creer = process.platform === "darwin" ? (await import("./poste-mac.mjs")).posteMac : (await import("./poste-windows.mjs")).posteWindows;
   const [geste, ...reste] = process.argv.slice(2);
-  const usage = { nettoyer: 0, verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, dock: 4, voix: 3 };
+  const usage = { nettoyer: 0, verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, dock: 4, tardive: 4, voix: 3 };
   if (reste.length !== usage[geste]) {
-    console.error("usage : parcours.mjs nettoyer | verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | dock <app> <sortie> <travail> <app|aucune> | voix <app> <sortie> <travail>");
+    console.error("usage : parcours.mjs nettoyer | verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | dock <app> <sortie> <travail> <app|aucune> | tardive <app> <sortie> <travail> <app|aucune> | voix <app> <sortie> <travail>");
     process.exit(2);
   }
   const sansApp = geste === "verifier" || geste === "nettoyer";
@@ -1192,6 +1270,7 @@ if (process.argv[1] === import.meta.filename) {
     ecran: () => ecran(poste, { barrieres: reste[3], notes }),
     onglet: () => onglet(poste, { notes }),
     dock: () => dock(poste, { barrieres: reste[3], notes }),
+    tardive: () => tardive(poste, { barrieres: reste[3], notes }),
     voix: () => voix(poste, { notes }),
   };
   // Même après une erreur que personne n'attendait, le journal de l'app sort : c'est lui qui l'explique.
