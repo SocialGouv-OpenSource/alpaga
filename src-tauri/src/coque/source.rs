@@ -16,14 +16,28 @@
 //! - l'intégration ne voit pas le secret. Une adresse qui n'est pas au serveur de
 //!   sa configuration est refusée avant tout envoi ;
 //! - le secret est gardé au trousseau avec le serveur pour lequel il a été saisi,
-//!   et n'est envoyé qu'à lui. Effacé, il emporte les données gardées. Se déconnecter
-//!   du chat efface les deux ; une session perdue les laisse ;
+//!   et n'est envoyé qu'à lui. Effacé, il emporte les données gardées ;
+//! - il est au compte du chat qui l'a saisi. Se déconnecter efface les deux ; une session
+//!   perdue les laisse à ce compte, et un autre qui se connecte les efface. Tant que le
+//!   compte n'est pas reconnu, rien ne se lit et rien ne se montre ([`Trace`]) ;
+//! - un effacement interrompu ou refusé reprend au lancement suivant ;
+//! - une erreur de disque ne fait rien effacer : rien ne sert, et on relira plus tard ;
 //! - rien ne part sans page ouverte. La fermer abandonne la lecture en cours ;
 //! - une lecture à la fois, un `GET`, en https, sans suivre de renvoi, et un délai
 //!   entre deux.
 //!
-//! **Pas encore dans tous les cas** : l'effacement peut être manqué à la déconnexion, et la clé
-//! servir au compte suivant après une session perdue (#1248). Voir aussi #1249.
+//! **Des limites** :
+//!
+//! - une intégration retirée du registre laisse sa clé au trousseau et ses fichiers sur le
+//!   poste, car l'app ne sait plus les nommer. La version qui la retire doit les effacer ;
+//! - réservée et plus nommée dans le fichier du poste, elle n'a plus de case, donc plus de
+//!   bouton pour supprimer sa clé. Se déconnecter l'efface ;
+//! - la marque d'une déconnexion s'écrit une fois que le serveur du chat a répondu. Une app
+//!   quittée pendant cette attente n'a rien marqué ;
+//! - si ni la marque ne s'écrit ni le trousseau ne répond, rien n'est effacé, et le même
+//!   compte retrouve sa clé.
+//!
+//! **Pas encore tenu** : voir #1249.
 //!
 //! La demande sort par le même chemin que celles du chat : le proxy réglé dans le
 //! système, et ses certificats.
@@ -43,13 +57,14 @@ use std::{
     collections::BTreeMap,
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
-    sync::{Mutex, Once},
+    sync::{Arc, Mutex, Once},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use matrix_sdk::reqwest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Listener, Manager};
 use url::Url;
 
@@ -58,7 +73,7 @@ use super::{
     registre::{self, Registered},
     reglage::{self, Settings},
 };
-use crate::{identite::IDENTIFIER, matrix::MatrixService};
+use crate::{identite::IDENTIFIER, matrix::MatrixService, model::SessionState, storage::random_hex};
 
 /// Temps laissé à une demande, réponse comprise.
 const DELAY: Duration = Duration::from_secs(10);
@@ -140,6 +155,8 @@ enum Failure {
     Config(String),
     NoKey,
     OtherServer,
+    NoSession,
+    NoDisk,
     NoVault,
     Insecure,
     Address,
@@ -162,6 +179,8 @@ impl std::fmt::Display for Failure {
             Self::OtherServer => {
                 "la clé enregistrée est celle d’un autre serveur, elle n’a pas été envoyée. Saisissez-la de nouveau dans les réglages d’Alpaga"
             }
+            Self::NoSession => "votre session n’est pas encore ouverte. Connectez-vous, puis réessayez",
+            Self::NoDisk => "Alpaga n’a pas pu lire son dossier sur ce poste. Réessayez dans un moment",
             Self::NoVault => "le trousseau de ce poste n’a pas répondu. Déverrouillez-le, puis réessayez",
             Self::Insecure => {
                 "l’adresse du serveur n’est pas valide, rien n’a été envoyé. Dans la configuration de ce poste, écrivez-la en https, sans compte ni paramètre"
@@ -254,14 +273,25 @@ pub enum SecretState {
     Other,
     #[serde(rename = "illisible")]
     Unreadable,
+    /// Il ne sert pas ou plus, mais il est encore là : on ne peut que l'effacer.
+    #[serde(rename = "reste")]
+    Left,
 }
 
 /// Là où les secrets sont gardés, un par intégration. Les essais ont le leur, en mémoire.
 trait Vault: Send + Sync {
     /// `None` s'il n'y a rien.
     fn read(&self, key: &str) -> Result<Option<String>, ()>;
-    fn write(&self, key: &str, content: &str) -> Result<(), ()>;
+    fn write(&self, key: &str, content: &str) -> Result<(), Unwritten>;
     fn erase(&self, key: &str) -> Result<(), ()>;
+}
+
+/// Un secret qui n'a pas pu être gardé : que devient celui d'avant ?
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unwritten {
+    Intact,
+    /// Déjà effacé, pour laisser la place au nouveau.
+    Gone,
 }
 
 /// Le trousseau du système, sous un nom à part de celui de la session.
@@ -287,12 +317,13 @@ impl Vault for Keychain {
             Err(_) => Err(()),
         }
     }
-    fn write(&self, key: &str, content: &str) -> Result<(), ()> {
-        let entry = Self::entry(key)?;
+    fn write(&self, key: &str, content: &str) -> Result<(), Unwritten> {
+        let entry = Self::entry(key).map_err(|()| Unwritten::Intact)?;
         // Mac : un élément existant garderait l'autorisation de l'app qui l'a créé (`storage.rs`).
         #[cfg(target_os = "macos")]
-        self.erase(key)?;
-        entry.set_password(content).map_err(drop)
+        self.erase(key).map_err(|()| Unwritten::Intact)?;
+        let before = if cfg!(target_os = "macos") { Unwritten::Gone } else { Unwritten::Intact };
+        entry.set_password(content).map_err(|_| before)
     }
     /// Sur Mac, `keyring` lirait la clé avant de l'effacer, ce qui peut ouvrir une fenêtre du
     /// trousseau, et ne dirait pas l'échec du système.
@@ -323,6 +354,78 @@ fn secret_for(vault: &dyn Vault, key: &str, origin: &str) -> Result<String, Fail
     let content = vault.read(key).map_err(|()| Failure::NoVault)?.ok_or(Failure::NoKey)?;
     let stored: Stored = serde_json::from_str(&content).map_err(|_| Failure::NoKey)?;
     if stored.origine == origin { Ok(stored.cle) } else { Err(Failure::OtherServer) }
+}
+
+// ------------------------------------------------------------------ la trace
+
+/// Ce qui dit, sans ouvrir le trousseau, qu'un secret y est, et à quel compte du chat il
+/// est. Écrite avant lui, retirée après lui : jamais de secret sans trace. Elle ne porte ni
+/// le secret, ni une adresse, ni l'identifiant du compte.
+#[derive(Serialize, Deserialize)]
+struct Trace {
+    /// Tiré pour cette trace : une même personne n'a pas la même empreinte sur deux postes. Il
+    /// n'empêche pas, sur ce poste, de vérifier un identifiant qu'on devine.
+    sel: String,
+    compte: String,
+}
+
+impl Trace {
+    fn of(account: &str) -> Option<Self> {
+        let sel = random_hex(16).ok()?;
+        let compte = Self::mark(&sel, account);
+        Some(Self { sel, compte })
+    }
+
+    fn mark(salt: &str, account: &str) -> String {
+        format!("{:x}", Sha256::digest(format!("{salt}:{account}")))
+    }
+
+    fn is(&self, account: &str) -> bool {
+        self.sel.len() == 32 && self.compte == Self::mark(&self.sel, account)
+    }
+}
+
+/// À qui est ce que ce poste garde pour une intégration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    /// Rien n'est gardé.
+    Nobody,
+    /// Au compte ouvert : le seul cas où le secret sert et où les données se montrent.
+    Us,
+    /// Pas de session ouverte : on ne sait pas encore.
+    Unknown,
+    /// À un autre compte, à effacer depuis une déconnexion, ou trace lue et abîmée.
+    Stale,
+    /// Le disque n'a pas répondu, un antivirus par exemple tient le fichier : rien ne sert, et
+    /// rien ne s'efface.
+    Unreadable,
+}
+
+/// Les deux verrous d'une source. Celui de la trace ne se tient que le temps de quelques
+/// appels de fichiers : la déconnexion l'attend.
+#[derive(Default)]
+struct Locks {
+    /// Enregistrer et effacer un secret, l'un après l'autre. Le trousseau peut le retenir.
+    vault: Mutex<()>,
+    trace: Mutex<()>,
+}
+
+static LOCKS: Locks = Locks { vault: Mutex::new(()), trace: Mutex::new(()) };
+
+/// Écrit un fichier par son voisin : une coupure n'abîme pas celui d'avant. Sur Mac,
+/// seule la personne du poste le lit ; sous Windows, son dossier est à elle.
+fn put(path: &Path, content: &impl Serialize) -> std::io::Result<()> {
+    let next = path.with_extension("nouveau");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    remove(&next)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&next)?.write_all(&serde_json::to_vec(content)?)?;
+    std::fs::rename(next, path)
 }
 
 // ---------------------------------------------------------------- la demande
@@ -394,6 +497,9 @@ struct Reader {
     config: PathBuf,
     data: PathBuf,
     vault: &'static dyn Vault,
+    /// Le compte du chat dont la session est ouverte, au moment où on le demande.
+    account: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    locks: &'static Locks,
     reads: &'static Reads,
     delay: Duration,
     gap: Duration,
@@ -404,33 +510,91 @@ impl Reader {
         (self.source.query)(&self.config).map_err(Failure::Config)
     }
 
+    // -------------------------------------------------------- la trace
+
+    fn trace(&self) -> PathBuf {
+        self.data.join(format!("trace-{}.json", self.key))
+    }
+
+    /// Le nom que prend la trace quand tout est à effacer.
+    fn doomed(&self) -> PathBuf {
+        self.trace().with_extension("effacer")
+    }
+
+    fn owner(&self) -> Owner {
+        match self.doomed().try_exists() {
+            Ok(false) => {}
+            Ok(true) => return Owner::Stale,
+            Err(_) => return Owner::Unreadable,
+        }
+        let bytes = match std::fs::read(self.trace()) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Owner::Nobody,
+            Err(_) => return Owner::Unreadable,
+        };
+        let Ok(trace) = serde_json::from_slice::<Trace>(&bytes) else { return Owner::Stale };
+        match (self.account)() {
+            None => Owner::Unknown,
+            Some(account) if trace.is(&account) => Owner::Us,
+            Some(_) => Owner::Stale,
+        }
+    }
+
+    fn ours(&self) -> Result<(), Failure> {
+        match self.owner() {
+            Owner::Us => Ok(()),
+            Owner::Unknown => Err(Failure::NoSession),
+            Owner::Unreadable => Err(Failure::NoDisk),
+            Owner::Nobody | Owner::Stale => Err(Failure::NoKey),
+        }
+    }
+
+    /// Dès maintenant, le secret ne sert plus et les données ne se montrent plus, même si
+    /// l'effacement tarde ou si l'app est quittée. N'attend pas le trousseau. Sans trace, la
+    /// marque s'écrit quand même : le dossier de l'app a pu être vidé, et le trousseau non.
+    fn doom(&self) -> std::io::Result<()> {
+        let _short = self.locks.trace.lock().unwrap();
+        match std::fs::rename(self.trace(), self.doomed()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => put(&self.doomed(), &Value::Null),
+            done => done,
+        }
+    }
+
+    /// Trace le secret qui va être gardé, au nom du compte ouvert. Le compte est relu sous
+    /// le verrou : une déconnexion vient avant, et on refuse, ou après, et elle voit la trace.
+    fn sign(&self) -> Result<(), String> {
+        let _short = self.locks.trace.lock().unwrap();
+        match self.owner() {
+            Owner::Us => return Ok(()),
+            Owner::Nobody => {}
+            Owner::Unknown | Owner::Stale => return Err(Self::NOT_OPEN.into()),
+            Owner::Unreadable => return Err(Self::NOT_READ.into()),
+        }
+        let account = (self.account)().ok_or(Self::NOT_OPEN)?;
+        let trace = Trace::of(&account).ok_or(Self::NOT_KEPT)?;
+        put(&self.trace(), &trace).map_err(|_| Self::NOT_KEPT.to_owned())
+    }
+
+    const NOT_ERASED: &str = "Ce qui était gardé avant n’a pas pu être effacé en entier\u{a0}: la nouvelle clé n’a pas été gardée. Réessayez dans un moment.";
+    const NOT_OPEN: &str = "Votre session n’est pas ouverte\u{a0}: la clé n’a pas été gardée.";
+    const NOT_READ: &str =
+        "Alpaga n’a pas pu lire son dossier sur ce poste\u{a0}: la clé n’a pas été gardée. Réessayez dans un moment.";
+    const NOT_KEPT: &str = "Ce poste n’a pas pu écrire dans le dossier d’Alpaga\u{a0}: la clé n’a pas été gardée.";
+
     // ------------------------------------------------- les données gardées
 
     fn file(&self) -> PathBuf {
         self.data.join(format!("source-{}.json", self.key))
     }
 
-    /// Les dernières données lues à cette adresse. Un fichier abîmé ou d'ailleurs
-    /// ne compte pas.
+    /// Les dernières données lues à cette adresse, pour ce compte. Un fichier abîmé ou
+    /// d'ailleurs ne compte pas.
     fn kept(&self, query: &dyn Query) -> Option<Kept> {
+        self.ours().ok()?;
         let (_, url) = address(query).ok()?;
         let mut bytes = Vec::new();
         std::fs::File::open(self.file()).ok()?.take(MAX_KEPT).read_to_end(&mut bytes).ok()?;
         serde_json::from_slice(&bytes).ok().filter(|kept: &Kept| kept.adresse == url.as_str())
-    }
-
-    /// Par un fichier voisin : une coupure n'abîme pas les données d'avant. Sur
-    /// Mac, seule la personne du poste le lit ; sous Windows, son dossier est à elle.
-    fn save(&self, kept: &Kept) -> std::io::Result<()> {
-        let next = self.file().with_extension("nouveau");
-        std::fs::create_dir_all(&self.data)?;
-        remove(&next)?;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(&next)?.write_all(&serde_json::to_vec(kept)?)?;
-        std::fs::rename(next, self.file())
     }
 
     /// Ce que la page montre, sans rien demander au réseau.
@@ -486,6 +650,7 @@ impl Reader {
     async fn read(&self, id: u64) -> Result<(Kept, usize), Failure> {
         let query = self.query()?.ok_or(Failure::Nothing)?;
         let (origin, url) = address(query.as_ref())?;
+        self.ours()?;
         // Le trousseau peut attendre une réponse de la personne : pas sur ce fil.
         let (vault, key) = (self.vault, self.key);
         let secret = tauri::async_runtime::spawn_blocking(move || secret_for(vault, key, &origin));
@@ -510,6 +675,7 @@ impl Reader {
     fn leaving(&self, id: u64) -> Result<(), Failure> {
         let mut reads = self.reads.0.lock().unwrap();
         let progress = reads.get_mut(self.key).filter(|progress| progress.is(id)).ok_or(Failure::Nothing)?;
+        self.ours()?;
         progress.asked = Some(Instant::now());
         progress.given = None;
         Ok(())
@@ -521,6 +687,8 @@ impl Reader {
         let mut reads = self.reads.0.lock().unwrap();
         let progress = reads.get_mut(self.key).filter(|progress| progress.is(id))?;
         progress.running = None;
+        // Déconnecté entre-temps : rien ne s'écrit ni ne se montre.
+        let result = result.and_then(|read| self.ours().map(|()| read));
         match &result {
             Ok(_) => tracing::info!("coque : {}", told(self.key, &result, took)),
             Err(Failure::Nothing) => {}
@@ -529,7 +697,7 @@ impl Reader {
         match result {
             Ok((kept, _)) => {
                 // Non gardées, elles seront redemandées au lieu d'être redonnées.
-                let saved = self.save(&kept);
+                let saved = put(&self.file(), &kept);
                 if saved.is_err() {
                     tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: données lues, non gardées", self.key);
                 }
@@ -546,14 +714,22 @@ impl Reader {
 
     // --------------------------------------------------------- le secret
 
-    /// Ce que les réglages en montrent, si ce poste a une configuration. Bloquant : le trousseau.
-    fn secret(&self) -> Option<Secret> {
-        let (origin, pour) = server(self.query().ok()??.as_ref()).ok()?;
-        let etat = match secret_for(self.vault, self.key, &origin) {
-            Ok(_) => SecretState::Kept,
-            Err(Failure::OtherServer) => SecretState::Other,
-            Err(Failure::NoVault) => SecretState::Unreadable,
-            Err(_) => SecretState::Absent,
+    /// Ce que les réglages en montrent. `on` : l'intégration est allumée. Éteinte, ou sans
+    /// configuration sur ce poste, elle n'attend pas de secret ; il ne se montre que s'il en
+    /// reste un. Bloquant : le trousseau, ouvert seulement si le secret peut servir.
+    fn secret(&self, on: bool) -> Option<Secret> {
+        let place = self.query().ok().flatten().and_then(|query| server(query.as_ref()).ok()).filter(|_| on);
+        let (pour, etat) = match (self.owner(), place) {
+            (Owner::Nobody, None) => return None,
+            (Owner::Nobody, Some((_, pour))) => (pour, SecretState::Absent),
+            (Owner::Unreadable, Some((_, pour))) => (pour, SecretState::Unreadable),
+            (Owner::Us, Some((origin, pour))) => match secret_for(self.vault, self.key, &origin) {
+                Ok(_) => (pour, SecretState::Kept),
+                Err(Failure::OtherServer) => (pour, SecretState::Other),
+                Err(Failure::NoVault) => (pour, SecretState::Unreadable),
+                Err(_) => (pour, SecretState::Absent),
+            },
+            _ => (String::new(), SecretState::Left),
         };
         Some(Secret { libelle: self.source.secret, pour, etat })
     }
@@ -562,8 +738,8 @@ impl Reader {
     /// personne avait sous les yeux ; si ce n'est plus le même, rien n'est gardé. Vide, il
     /// est effacé, et les données gardées avec lui. Bloquant.
     fn keep(&self, typed: &str, shown: Option<&str>) -> Result<(), String> {
-        let unanswered = |()| "Le trousseau de ce poste n’a pas répondu.".to_owned();
         let typed = typed.trim();
+        let _one_at_a_time = self.locks.vault.lock().unwrap();
         if typed.is_empty() {
             return self.erase();
         }
@@ -578,19 +754,60 @@ impl Reader {
             ));
         }
         let stored = Stored { origine, cle: typed.to_owned() };
-        let content = serde_json::to_string(&stored).map_err(|_| unanswered(()))?;
-        self.vault.write(self.key, &content).map_err(unanswered)?;
-        self.forget(false).map_err(|_| unanswered(()))
+        let content = serde_json::to_string(&stored).map_err(|_| Self::NOT_KEPT)?;
+        // Ce qui était à un autre compte part d'abord, données comprises.
+        let owner = self.owner();
+        if owner == Owner::Stale {
+            self.erase().map_err(|_| Self::NOT_ERASED)?;
+        }
+        self.sign()?;
+        match self.vault.write(self.key, &content) {
+            Ok(()) => {
+                let _ = self.forget(false);
+                Ok(())
+            }
+            Err(before) => Err(self.unwritten(owner == Owner::Us, before)),
+        }
+    }
+
+    /// Le trousseau a refusé. S'il ne garde plus rien, plus rien ne doit annoncer une clé. `had` :
+    /// il en gardait une, à ce compte. Rend ce qu'il faut dire.
+    fn unwritten(&self, had: bool, before: Unwritten) -> String {
+        if had && before == Unwritten::Intact {
+            return "Le trousseau de ce poste a refusé la nouvelle clé. Celle d’avant est toujours là.".into();
+        }
+        if self.forget(true).and_then(|()| remove(&self.trace())).is_err() {
+            tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: trace d'une clé non gardée", self.key);
+        }
+        if had {
+            return "Le trousseau de ce poste a refusé la nouvelle clé, et celle d’avant est déjà effacée. Saisissez-la de nouveau.".into();
+        }
+        "Le trousseau de ce poste a refusé la clé\u{a0}: elle n’a pas été gardée. Déverrouillez-le, puis réessayez."
+            .into()
+    }
+
+    /// Efface ce qui n'est plus à garder, et dit ce qu'il en a été. `sure` : même si la
+    /// trace ne le dit pas. Bloquant.
+    fn clean(&self, sure: bool) -> Option<Result<(), String>> {
+        let _one_at_a_time = self.locks.vault.lock().unwrap();
+        // Regardé sous le verrou : un secret saisi entre-temps n'est pas à effacer.
+        (sure || self.owner() == Owner::Stale).then(|| self.erase())
     }
 
     /// Efface le secret et les données gardées, même sans configuration sur ce poste.
-    /// La lecture en cours n'écrira rien ensuite. Bloquant.
+    /// La lecture en cours n'écrira rien ensuite. La trace part en dernier : tant que tout
+    /// n'est pas effacé, elle le fera reprendre. Bloquant, sous le verrou du trousseau.
     fn erase(&self) -> Result<(), String> {
+        if self.doom().is_err() {
+            tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: effacement non marqué", self.key);
+        }
         // D'abord la clé : plus rien ne peut être lu, donc gardé, après l'effacement.
         let erased = self.vault.erase(self.key);
-        let forgotten = self.forget(true);
-        match (erased, forgotten) {
-            (Ok(()), Ok(())) => Ok(()),
+        match (erased, self.forget(true)) {
+            (Ok(()), Ok(())) => remove(&self.trace()).and_then(|()| remove(&self.doomed())).map_err(|_| {
+                "La clé et les données lues sont effacées, mais pas le fichier qui les signale. Réessayez dans un moment."
+                    .into()
+            }),
             (Ok(()), Err(_)) => Err("La clé est effacée, mais pas les dernières données lues.".into()),
             (Err(()), Ok(())) => {
                 Err("Les données lues sont effacées, mais pas la clé\u{a0}: le trousseau de ce poste n’a pas répondu."
@@ -642,69 +859,128 @@ struct Session {
 }
 
 impl Session {
-    /// Cet événement est-il une déconnexion voulue ? Le moteur dit la même chose au
-    /// lancement d'un poste sans session : elle ne compte que si elle était ouverte.
-    fn left(&mut self, payload: &str) -> bool {
-        let Ok(state) = serde_json::from_str::<Value>(payload) else { return false };
-        match state["kind"].as_str() {
-            Some("syncing" | "needsRecovery" | "ready") => self.open = true,
-            Some("loggedOut") => {
+    /// Ce que cet événement change. Le moteur dit la même chose d'une déconnexion voulue et
+    /// du lancement d'un poste sans session : elle ne compte que si elle était ouverte.
+    fn turn(&mut self, payload: &str) -> Option<Turn> {
+        let state = serde_json::from_str::<Value>(payload).ok()?;
+        match state["kind"].as_str()? {
+            "syncing" | "needsRecovery" | "ready" => (!std::mem::replace(&mut self.open, true)).then_some(Turn::Opened),
+            "loggedOut" => {
                 let wanted = state["error"].is_null() && state["kept"] == false && state["notice"].is_null();
-                return std::mem::take(&mut self.open) && wanted;
+                (std::mem::take(&mut self.open) && wanted).then_some(Turn::Left)
             }
-            _ => {}
+            _ => None,
         }
-        false
     }
 }
 
-/// Ce poste nomme-t-il une intégration qui a une source, allumée ou non ? Sinon rien
-/// n'a pu y être gardé : ni écoute, ni trousseau.
-fn may_keep(settings: &Settings, registry: &[Registered]) -> bool {
-    registry.iter().any(|(integration, _)| integration.source.is_some() && settings.names(integration.key))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turn {
+    /// Une session s'ouvre : peut-être celle d'un autre compte.
+    Opened,
+    /// Déconnexion voulue.
+    Left,
+}
+
+/// Ce poste nomme-t-il une intégration qui a une source, allumée ou non, ou porte-t-il
+/// encore sa trace ? Sinon rien n'y est gardé : ni écoute, ni trousseau.
+fn may_keep(settings: &Settings, registry: &[Registered], traced: impl Fn(&'static Integration) -> bool) -> bool {
+    registry.iter().any(|(integration, _)| {
+        integration.source.is_some() && (settings.names(integration.key) || traced(integration))
+    })
 }
 
 /// Écoute la session du chat, une fois par lancement, si ce poste a pu garder un secret.
+/// Reprend d'abord un effacement interrompu.
 pub fn watch(app: &AppHandle) {
     static ONCE: Once = Once::new();
-    static SEEN: Mutex<Session> = Mutex::new(Session { open: false });
-    if !may_keep(&reglage::current(app), &registre::all()) {
+    let traced = |integration| reader(app, integration).is_some_and(|reader| reader.owner() != Owner::Nobody);
+    if !may_keep(&reglage::current(app), &registre::all(), traced) {
         return;
     }
     ONCE.call_once(|| {
         let handle = app.clone();
-        app.listen_any(super::SESSION, move |event| {
-            if SEEN.lock().unwrap().left(event.payload()) {
-                let app = handle.clone();
-                tauri::async_runtime::spawn_blocking(move || erase_all(&app));
-            }
-        });
-        // Elle a pu s'ouvrir avant que la page appelle.
-        let mut seen = SEEN.lock().unwrap();
-        let state = app.try_state::<std::sync::Arc<MatrixService>>().map(|service| service.session_state());
-        seen.left(&state.and_then(|state| serde_json::to_string(&state).ok()).unwrap_or_default());
+        follow(
+            |hear| {
+                app.listen_any(super::SESSION, move |event| hear(event.payload()));
+            },
+            || app.try_state::<Arc<MatrixService>>().map(|service| service.session_state()),
+            move |turn| clean_all(&handle, turn),
+        );
     });
 }
 
-/// Toutes les intégrations, même éteintes ou sans configuration. Bloquant.
-fn erase_all(app: &AppHandle) {
-    for reader in registre::all().into_iter().filter_map(|(integration, _)| reader(app, integration)) {
-        match reader.erase() {
-            Ok(()) => tracing::info!("coque : déconnexion, source de «\u{a0}{}\u{a0}» effacée", reader.key),
-            Err(why) => tracing::warn!("coque : déconnexion, source de «\u{a0}{}\u{a0}» : {why}", reader.key),
+/// Suit la session du chat : `listen` l'écoute, `now` dit où elle en est, `act` agit.
+fn follow(
+    listen: impl FnOnce(Box<dyn Fn(&str) + Send + Sync>),
+    now: impl FnOnce() -> Option<SessionState>,
+    act: impl Fn(Turn) + Clone + Send + Sync + 'static,
+) {
+    let session = Arc::new(Mutex::new(Session::default()));
+    let (heard, react) = (session.clone(), act.clone());
+    listen(Box::new(move |payload| {
+        let turn = heard.lock().unwrap().turn(payload);
+        if let Some(turn) = turn {
+            react(turn);
         }
+    }));
+    // Elle a pu s'ouvrir avant que la page appelle.
+    if let Some(state) = now().and_then(|state| serde_json::to_string(&state).ok()) {
+        session.lock().unwrap().turn(&state);
+    }
+    // Dans tous les cas : ce qui était marqué n'attend pas une session.
+    act(Turn::Opened);
+}
+
+/// Efface ce qui n'est plus à garder, pour toutes les intégrations, même éteintes ou sans
+/// configuration.
+fn clean_all(app: &AppHandle, turn: Turn) {
+    let readers = registre::all().into_iter().filter_map(|(integration, _)| reader(app, integration));
+    tauri::async_runtime::spawn_blocking(clearing(readers.collect(), turn));
+}
+
+/// À la déconnexion, tout est à effacer, et la marque s'écrit ici même : l'app peut être
+/// quittée avant la fin. Rend l'effacement, à faire hors du fil du chat : il attend le trousseau.
+fn clearing(readers: Vec<Reader>, turn: Turn) -> impl FnOnce() + Send + 'static {
+    let marked = readers.into_iter().map(|reader| (turn == Turn::Left && reader.doom().is_err(), reader));
+    let marked: Vec<_> = marked.collect();
+    move || {
+        for (unmarked, reader) in marked {
+            match reader.clean(unmarked) {
+                None => {}
+                Some(Ok(())) => tracing::info!("coque : source de «\u{a0}{}\u{a0}» effacée", reader.key),
+                Some(Err(why)) => tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: {why}", reader.key),
+            }
+        }
+    }
+}
+
+/// Le compte du chat dont la session est ouverte.
+fn account(app: &AppHandle) -> Option<String> {
+    opened_by(app.try_state::<Arc<MatrixService>>()?.session_state())
+}
+
+fn opened_by(state: SessionState) -> Option<String> {
+    match state {
+        SessionState::Syncing { user_id }
+        | SessionState::NeedsRecovery { user_id, .. }
+        | SessionState::Ready { user_id, .. } => Some(user_id),
+        _ => None,
     }
 }
 
 // ----------------------------------------------------------------- dans l'app
 
 fn reader(app: &AppHandle, integration: &'static Integration) -> Option<Reader> {
+    let handle = app.clone();
     Some(Reader {
         key: integration.key,
         source: integration.source?,
         config: app.path().app_config_dir().ok()?,
         data: app.path().app_local_data_dir().ok()?,
         vault: &Keychain,
+        account: Arc::new(move || account(&handle)),
+        locks: &LOCKS,
         reads: &READS,
         delay: DELAY,
         gap: GAP,
@@ -739,9 +1015,10 @@ pub fn abandon(key: &str) {
     READS.abandon(key);
 }
 
-/// Le secret que cette intégration attend sur ce poste. Bloquant.
-pub fn secret(app: &AppHandle, key: &str) -> Option<Secret> {
-    known(app, key)?.secret()
+/// Le secret que cette intégration attend sur ce poste, ou celui qu'elle y a laissé.
+/// `on` : elle est allumée. Bloquant.
+pub fn secret(app: &AppHandle, key: &str, on: bool) -> Option<Secret> {
+    known(app, key)?.secret(on)
 }
 
 /// Garde le secret saisi, ou l'efface s'il est vide. `shown` : le serveur affiché à la

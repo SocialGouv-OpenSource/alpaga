@@ -5,8 +5,8 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Secret } from "./CasesOnglets";
-import type { SecretAttendu } from "./reglage";
+import { Case, Secret } from "./CasesOnglets";
+import { type SecretAttendu, reglage } from "./reglage";
 
 let boite: HTMLDivElement;
 let racine: Root;
@@ -102,7 +102,7 @@ it("clé d'un autre serveur, trousseau muet : chacun sa phrase", async () => {
   await rendre("autre");
   expect(boite.textContent).toContain("celle d’un autre serveur");
   await rendre("illisible");
-  expect(boite.textContent).toContain("Le trousseau de ce poste n’a pas répondu.");
+  expect(boite.textContent).toContain("Alpaga n’a pas pu lire la clé sur ce poste.");
 });
 
 it("le serveur a changé entre-temps : le nouveau s'affiche, et la clé ne part qu'une fois lui montré", async () => {
@@ -119,4 +119,31 @@ it("le serveur a changé entre-temps : le nouveau s'affiche, et la clé ne part 
   expect(champ()?.value).toBe("cle-fictive");
   await act(async () => boite.querySelector("form")?.requestSubmit());
   expect(garder.mock.calls.map(([, , pour]) => pour)).toEqual(["marees.exemple.fr", "autre.exemple.fr"]);
+});
+
+it("une clé qui reste : rien à saisir, on ne peut que l'effacer", async () => {
+  await rendre("reste");
+  expect(boite.querySelector('[role="status"]')?.textContent).toBe("Une clé est encore gardée sur ce poste.");
+  expect(champ()).toBeNull();
+  expect(boutons()).toEqual(["Supprimer la clé et les données lues"]);
+});
+
+it("éteinte, une intégration montre la clé qui reste ; effacée, le focus revient à la case", async () => {
+  const montrer = (etat?: SecretAttendu["etat"]) =>
+    racine.render(
+      <Case
+        c={{ cle: "notes", titre: "Notes", description: "", actif: false, secret: etat && { libelle: "Clé d’accès", pour: "", etat } }}
+      />,
+    );
+  const efface = vi.spyOn(reglage, "garder").mockImplementation(async () => montrer());
+  // Un moteur qui dirait autre chose d'une intégration éteinte n'ouvre pas de champ.
+  await act(async () => montrer("absent"));
+  expect(boite.querySelector("form")).toBeNull();
+  await act(async () => montrer("reste"));
+  await act(async () => boite.querySelector<HTMLElement>("form button")?.focus());
+  await cliquer("Supprimer la clé et les données lues");
+  expect(efface.mock.calls).toEqual([["notes", "", ""]]);
+  expect(boite.querySelector("form")).toBeNull();
+  expect(document.activeElement).toBe(boite.querySelector('input[type="checkbox"]'));
+  efface.mockRestore();
 });

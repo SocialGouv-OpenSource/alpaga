@@ -16,7 +16,7 @@ export interface CaseReglage {
   actif: boolean;
   /** Le titre de son onglet, si elle est allumée et s'ouvre seule. */
   onglet?: string | null;
-  /** Le secret que sa source attend sur ce poste, si on l'a demandé (`lire`). */
+  /** Le secret que sa source attend sur ce poste, ou y a laissé, si on l'a demandé (`lire`). */
   secret?: SecretAttendu | null;
 }
 
@@ -25,8 +25,11 @@ export interface SecretAttendu {
   libelle: string;
   /** Le serveur qui le recevra, et lui seul. */
   pour: string;
-  /** `autre` : gardé pour un autre serveur, il ne sera pas envoyé à celui-ci. */
-  etat: "absent" | "garde" | "autre" | "illisible";
+  /**
+   * `autre` : gardé pour un autre serveur, il ne sera pas envoyé à celui-ci. `reste` : il ne
+   * sert pas ou plus (intégration éteinte, configuration retirée), on ne peut que l'effacer.
+   */
+  etat: "absent" | "garde" | "autre" | "illisible" | "reste";
 }
 
 export interface MoteurDuReglage {

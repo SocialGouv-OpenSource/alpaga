@@ -848,9 +848,16 @@ fn le_trousseau_ne_retient_aucun_fil_du_chat() {
     assert!(body.find("Some(true)").unwrap() < body.find("source::secret(").unwrap());
     // C'est cet appel, au lancement, qui fait suivre la session du chat.
     assert!(body.find("source::watch(&app);").unwrap() < body.find("return").unwrap());
+    // Éteinte, une intégration ne reçoit pas de secret : elle ne peut qu'effacer le sien.
+    let body = source.split("pub async fn coque_regler(").nth(1).unwrap();
+    let refused =
+        body.find("if !secret.trim().is_empty() {\n            reglage::current(&app).require(&cle)?;").unwrap();
+    assert!(refused < body.find("source::keep(").unwrap());
     let own = include_str!("source.rs");
-    assert_eq!(own.matches("erase_all(").count(), 2);
-    assert!(own.contains("spawn_blocking(move || erase_all(&app))"));
+    let body = own.split("fn clean_all(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(own.contains("move |turn| clean_all(&handle, turn)"));
+    assert!(body.contains("spawn_blocking(clearing(readers.collect(), turn));"));
+    assert_eq!(own.matches(".clean(").count(), 1);
 }
 
 /// Une source ne se lit que sur le mot de sa page, ou après une clé changée ; tout ce
