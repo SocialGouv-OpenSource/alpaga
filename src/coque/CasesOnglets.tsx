@@ -14,9 +14,18 @@ export function CasesOnglets() {
   return cases.map((c) => <Case key={c.cle} c={c} />);
 }
 
-function Case({ c }: { c: CaseReglage }) {
+export function Case({ c }: { c: CaseReglage }) {
   const [occupe, setOccupe] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Éteinte, elle n'attend pas de clé, mais celle qui reste peut s'effacer.
+  const secret = c.secret && (c.actif || c.secret.etat === "reste") ? c.secret : null;
+  // La clé qui restait effacée, son formulaire part avec le focus : la case le reprend.
+  const coche = useRef<HTMLInputElement>(null);
+  const montre = useRef(false);
+  useEffect(() => {
+    if (montre.current && !secret && document.activeElement === document.body) coche.current?.focus();
+    montre.current = !!secret;
+  }, [secret]);
   const toggle = async (on: boolean) => {
     setError(null);
     setOccupe(true);
@@ -31,7 +40,7 @@ function Case({ c }: { c: CaseReglage }) {
   return (
     <>
       <label className={`choice${c.actif ? " on" : ""}`}>
-        <input type="checkbox" checked={c.actif} disabled={occupe} onChange={(e) => void toggle(e.target.checked)} />
+        <input ref={coche} type="checkbox" checked={c.actif} disabled={occupe} onChange={(e) => void toggle(e.target.checked)} />
         <span>
           <span className="choice-title">{c.titre}</span>
           <span className="choice-desc">{c.description}</span>
@@ -42,7 +51,7 @@ function Case({ c }: { c: CaseReglage }) {
           {error}
         </p>
       )}
-      {c.actif && c.secret && <Secret cle={c.cle} secret={c.secret} />}
+      {secret && <Secret cle={c.cle} secret={secret} />}
       {c.actif && c.onglet && <Ouvrir c={c} />}
     </>
   );
@@ -69,6 +78,7 @@ const ETATS: Record<SecretAttendu["etat"], string> = {
   garde: "Une clé est enregistrée.",
   autre: "La clé enregistrée est celle d’un autre serveur. Elle ne sera pas envoyée à celui-ci\u00a0: saisissez-la de nouveau.",
   illisible: "Le trousseau de ce poste n’a pas répondu. Déverrouillez-le, puis rouvrez les réglages.",
+  reste: "Une clé est encore gardée sur ce poste.",
 };
 
 /** Le secret d'une intégration : on le saisit, on le remplace, on le supprime. On ne le relit pas. */
@@ -85,8 +95,9 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
     if (!geste || (error && formulaire.current?.contains(document.activeElement))) return;
     formulaire.current?.querySelector<HTMLElement>("input, button")?.focus();
   }, [geste]);
-  const present = secret.etat === "garde" || secret.etat === "autre";
-  const ouvert = saisie !== null || !present;
+  const reste = secret.etat === "reste";
+  const present = reste || secret.etat === "garde" || secret.etat === "autre";
+  const ouvert = !reste && (saisie !== null || !present);
   const changer = (valeur: string | null) => {
     setError(null);
     setSaisie(valeur);
@@ -149,9 +160,11 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
             Enregistrer la clé
           </button>
         ) : (
-          <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer("")}>
-            Remplacer la clé
-          </button>
+          !reste && (
+            <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer("")}>
+              Remplacer la clé
+            </button>
+          )
         )}
         {ouvert && present && (
           <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer(null)}>

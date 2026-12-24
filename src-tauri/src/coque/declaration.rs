@@ -172,6 +172,9 @@ pub const REFRESH_GENRE: &str = "actualiser";
 
 /// Les données d'un service, que le moteur lit pour la page (`source.rs`). La page
 /// n'en connaît ni l'adresse ni le secret, et l'intégration ne voit pas le secret.
+///
+/// Retirer une intégration du registre laisse son secret et ses données sur les postes : la
+/// version qui la retire doit d'abord les effacer.
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
     /// Le nom du secret, pour son champ dans les réglages : « Clé d'accès au service ».

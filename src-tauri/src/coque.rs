@@ -1212,9 +1212,9 @@ pub async fn coque_reglages(app: AppHandle, secrets: Option<bool>) -> Vec<Settin
     let mut boxes = without.clone();
     // Le trousseau peut attendre une réponse de la personne : pas sur un fil du chat.
     let read = tauri::async_runtime::spawn_blocking(move || {
-        // Éteinte, elle n'a rien à lui demander.
-        for one in boxes.iter_mut().filter(|one| one.actif) {
-            one.secret = source::secret(&app, one.cle);
+        // Éteinte, elle n'a rien à lui demander : on dit seulement s'il en reste quelque chose.
+        for one in &mut boxes {
+            one.secret = source::secret(&app, one.cle, one.actif);
         }
         boxes
     });
@@ -1244,7 +1244,10 @@ pub async fn coque_regler(
     }
     let lost = "Alpaga n’a pas pu enregistrer ce réglage.";
     if let Some(secret) = secret {
-        reglage::current(&app).require(&cle)?;
+        // Éteinte, elle ne reçoit pas de secret, mais le sien s'efface.
+        if !secret.trim().is_empty() {
+            reglage::current(&app).require(&cle)?;
+        }
         let (app, cle) = (app.clone(), cle.clone());
         let kept = tauri::async_runtime::spawn_blocking(move || source::keep(&app, &cle, &secret, pour.as_deref()));
         kept.await.map_err(|_| lost)??;
