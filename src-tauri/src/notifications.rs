@@ -1449,14 +1449,15 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
             if matches!(message.content.relates_to, Some(Relation::Replacement(_))) {
                 return None;
             }
+            let reply = matches!(message.content.relates_to, Some(Relation::Reply { .. }));
             match &message.content.msgtype {
                 MessageType::Image(_) => What::Does("a envoyé une image".to_owned()),
                 MessageType::Video(_) => What::Does("a envoyé une vidéo".to_owned()),
                 MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
                 MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
                 MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote))),
-                other => What::Says(clean(&unmarked(other))),
+                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote, reply))),
+                other => What::Says(clean(&unmarked(other, reply))),
             }
         }
         AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
@@ -2181,9 +2182,31 @@ mod tests {
             banner(&text("**Réunion** : [le plan](https://exemple.gouv.fr), `salle_b`"), true),
             "Julie\u{a0}: Réunion : le plan, salle_b"
         );
+        let reply = |body: &str| {
+            received(
+                "m.room.message",
+                serde_json::json!({
+                    "msgtype": "m.text", "body": body,
+                    "m.relates_to": { "m.in_reply_to": { "event_id": "$cite" } },
+                }),
+            )
+        };
+        assert_eq!(
+            banner(&reply("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            "Julie\u{a0}: Oui, à 14 h"
+        );
+        assert_eq!(
+            banner(&reply("> * <@julie:agent.tchap.gouv.fr> applaudit\n\nMoi aussi"), true),
+            "Julie\u{a0}: Moi aussi"
+        );
+        assert_eq!(
+            banner(&reply("> une vraie citation\n\nma réponse"), true),
+            "Julie\u{a0}: une vraie citation ma réponse"
+        );
+        // Hors d'une réponse, les lignes citées ont été tapées : elles restent.
         assert_eq!(
             banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
-            "Julie\u{a0}: Oui, à 14 h"
+            "Julie\u{a0}: <@julie:agent.tchap.gouv.fr> On se voit ? Oui, à 14 h"
         );
         let emote = serde_json::json!({ "msgtype": "m.emote", "body": "part en *réunion*" });
         assert_eq!(banner(&received("m.room.message", emote), true), "Julie part en réunion");

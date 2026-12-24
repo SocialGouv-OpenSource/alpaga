@@ -113,6 +113,7 @@ use crate::{
 };
 
 mod access_rules;
+pub(crate) use access_rules::AccessRule;
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
@@ -122,6 +123,7 @@ mod calls_tests;
 mod channel_events_tests;
 pub(crate) mod compose;
 mod dates;
+pub(crate) mod digest;
 pub(crate) mod drafts;
 #[cfg(test)]
 mod drafts_tests;
@@ -313,6 +315,9 @@ struct Active {
     store_dir: PathBuf,
     /// Phrase de passe de la base, pour la clé des messages enregistrés (voir `saved`).
     passphrase: String,
+    /// Synthèse (#1021) : l'exécution en cours et la tâche du rythme.
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest: digest::Slot,
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -377,7 +382,14 @@ pub struct MatrixService {
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
-    access_rules: StdMutex<HashMap<String, Option<bool>>>,
+    /// Synthèse (#1021) : la poignée de la dernière exécution lancée, hors de
+    /// la session, pour que la sortie de l'app arrête iterion sans l'attendre.
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest_handle: StdMutex<Option<crate::iterion::workflow::Handle>>,
+    access_rules: StdMutex<HashMap<String, AccessRule>>,
+    /// Ce que la synthèse a annoncé de ses canaux, pour l'annoncer de nouveau
+    /// quand la liste des salons le change (`digest.rs`).
+    digest_rooms: StdMutex<digest::RoomsSeen>,
     /// Salons dont la règle d'accès a été demandée pendant la session (#734) :
     /// `None` tant que les règles gardées ne sont pas chargées.
     access_asked: StdMutex<Option<HashSet<String>>>,
@@ -473,7 +485,10 @@ impl MatrixService {
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest_handle: StdMutex::new(None),
             access_rules: StdMutex::new(HashMap::new()),
+            digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
             access_asked: StdMutex::new(None),
             ignored_cache: StdMutex::new(None),
             ignored_changes: AsyncMutex::new(()),
@@ -951,6 +966,7 @@ impl MatrixService {
             }),
             tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
+            tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
             tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
@@ -959,6 +975,11 @@ impl MatrixService {
         // essais, où l'horloge et le réseau sont ceux de la machine.
         #[cfg(all(desktop, not(test)))]
         tasks.push(tauri::async_runtime::spawn(self.clone().wake_task(sync.clone())));
+        // Synthèse (#1021) : les restes d'un lancement interrompu sont effacés,
+        // et le rythme part si elle est activée. Sa tâche est à part : elle
+        // n'existe que le temps où la synthèse est activée.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        let digest = self.digest_opened(&client, &store_dir).await;
         // La surveillance du jeton part une fois la session rangée, verrou tenu :
         // un refus déjà reçu lance aussitôt `teardown`, qui doit trouver la
         // session à fermer. Sinon elle continuerait en arrière-plan.
@@ -973,6 +994,8 @@ impl MatrixService {
             files: HashMap::new(),
             store_dir,
             passphrase,
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest,
         });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
@@ -1540,6 +1563,12 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            // Synthèse (#1021) : iterion s'arrête et son dossier de travail
+            // s'efface avant la base du compte, qui le contient.
+            #[cfg(all(desktop, not(sans_tauri)))]
+            let mut active = active;
+            #[cfg(all(desktop, not(sans_tauri)))]
+            active.digest.halt(digest::HALT_PATIENCE).await;
             active.sync.stop().await;
             if server_logout {
                 let _ = active.client.logout().await;
@@ -1557,6 +1586,7 @@ impl MatrixService {
         *self.me.lock().unwrap() = None;
         *self.rooms.lock().unwrap() = RoomsUpdate::default();
         self.access_rules.lock().unwrap().clear();
+        *self.digest_rooms.lock().unwrap() = digest::RoomsSeen::default();
         *self.access_asked.lock().unwrap() = None;
         *self.ignored_cache.lock().unwrap() = None;
         self.names.lock().unwrap().clear();
@@ -1807,6 +1837,10 @@ impl MatrixService {
             }
             *self.rooms.lock().unwrap() = update.clone();
             let _ = self.app.emit("rooms", update);
+            // Les canaux de la synthèse suivent la liste (#1033).
+            if self.digest_room_facts(&client, &rows).is_some() {
+                tauri::async_runtime::spawn(self.clone().digest_rooms_listed(client.clone()));
+            }
         }
         drop(controller);
     }
@@ -1841,6 +1875,10 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            #[cfg(all(desktop, not(sans_tauri)))]
+            let mut active = active;
+            #[cfg(all(desktop, not(sans_tauri)))]
+            active.digest.halt(digest::HALT_PATIENCE).await;
             active.sync.stop().await;
         }
     }
@@ -2073,7 +2111,7 @@ impl MatrixService {
                 let mut channel = row.channel.clone();
                 channel.order = order as u32;
                 channel.team_ids = membership.get(&id).cloned().unwrap_or_default();
-                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).flatten();
+                channel.external = row.local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external);
                 channel.ignore_room_mention = room_mentions::is_ignored(&ruleset, room.room_id());
                 // L'avatar d'une personne connu depuis, sans changement du salon.
                 if channel.avatar.is_none()
@@ -2172,7 +2210,7 @@ impl MatrixService {
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
-                external: local_rule.or_else(|| access.get(&id).copied()).flatten(),
+                external: local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external),
                 name,
                 kind,
                 encrypted: room.encryption_state().is_encrypted(),
@@ -4093,16 +4131,15 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
 }
 
 /// Règle d'accès Tchap d'un salon d'après sa copie locale, que la
-/// synchronisation tient à jour : `Some(true)` si les externes sont admis,
-/// `None` si le SDK ne l'a pas encore reçue.
-async fn local_access_rule(room: &Room) -> Option<Option<bool>> {
+/// synchronisation tient à jour ; `None` si le SDK ne l'a pas encore reçue.
+async fn local_access_rule(room: &Room) -> Option<AccessRule> {
     use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
     let content = match room.get_state_event(StateEventType::from(ACCESS_RULES_EVENT), "").await.ok()?? {
         RawAnySyncOrStrippedState::Sync(raw) => raw.get_field::<serde_json::Value>("content"),
         RawAnySyncOrStrippedState::Stripped(raw) => raw.get_field::<serde_json::Value>("content"),
     }
     .ok()??;
-    Some(content.get("rule").and_then(|r| r.as_str()).map(|r| r == "unrestricted"))
+    Some(AccessRule::of(Some(&content)))
 }
 
 /// Attend la première réponse du serveur à la synchronisation de la liste des
@@ -4703,7 +4740,7 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
             MessageType::Video(_) => "Vidéo",
             MessageType::Audio(_) => "Message audio",
             MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked::unmarked(other)),
+            other => return excerpt(&unmarked::unmarked(other, msg.in_reply_to.is_some())),
         },
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
@@ -4754,10 +4791,12 @@ fn excerpt(text: &str) -> Option<String> {
     })
 }
 
-/// Corps d'une réponse sans la citation de repli des anciens clients
-/// (« > <@auteur> texte », puis une ligne vide), comme `stripReplyFallback`.
-fn strip_reply_fallback(body: &str) -> &str {
-    if !body.starts_with("> <") {
+/// Corps d'une réponse sans la citation de repli que les anciens clients
+/// recopient en tête, sur une ou plusieurs lignes, puis une ligne vide.
+/// `reply` : l'événement est une réponse (`m.in_reply_to`). Un texte qui
+/// n'en est pas une est rendu tel quel : ses lignes citées ont été tapées.
+fn strip_reply_fallback(body: &str, reply: bool) -> &str {
+    if !reply || !starts_with_reply_fallback(body) {
         return body;
     }
     let mut rest = body;
@@ -4765,6 +4804,13 @@ fn strip_reply_fallback(body: &str) -> &str {
         rest = rest.split_once('\n').map_or("", |(_, after)| after);
     }
     rest.trim_start_matches('\n')
+}
+
+/// Le corps commence par la citation de repli d'une réponse : « > <@auteur>
+/// texte », ou « > * <@auteur> texte » quand le message cité est une action
+/// (`m.emote`).
+pub(crate) fn starts_with_reply_fallback(body: &str) -> bool {
+    body.starts_with("> <") || body.starts_with("> * <")
 }
 
 #[cfg(test)]
@@ -4775,8 +4821,15 @@ mod tests {
     /// citation de repli que les anciens clients recopiaient en tête.
     #[test]
     fn extrait_du_message_cite() {
-        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse"), "Réponse");
-        assert_eq!(strip_reply_fallback("> une citation écrite à la main"), "> une citation écrite à la main");
+        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", true), "Réponse");
+        assert_eq!(strip_reply_fallback("> une citation écrite à la main", true), "> une citation écrite à la main");
+        // La citation de repli d'une réponse à une action (`m.emote`) porte « * » devant l'auteur cité.
+        assert_eq!(strip_reply_fallback("> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse", true), "Réponse");
+        assert_eq!(strip_reply_fallback("> * une liste citée à la main", true), "> * une liste citée à la main");
+        // Hors d'une réponse, rien n'est ôté : ces lignes ont été tapées.
+        let typed = "> * <https://exemple.fr/demarche> : la procédure\n\nÀ appliquer dès lundi.";
+        assert_eq!(strip_reply_fallback(typed, false), typed);
+        assert_eq!(strip_reply_fallback("> <3 merci\n\nÀ tous", false), "> <3 merci\n\nÀ tous");
         assert_eq!(
             excerpt("Bonjour,\n\n  la réunion   est à 10 h."),
             Some("Bonjour, la réunion est à 10 h.".to_owned())

@@ -334,6 +334,12 @@ impl SavedStore<'_> {
         self.client.state_store().set_custom_value_no_read(key, data).await.context("écriture dans la base")
     }
 
+    /// Efface une valeur de la base ; rien d'écrit : rien à faire.
+    pub(super) async fn remove_value(&self, key: &[u8]) -> Result<()> {
+        self.client.state_store().remove_custom_value(key).await.context("effacement dans la base")?;
+        Ok(())
+    }
+
     /// La liste du compte. La première fois sur l'appareil, celle qu'il
     /// gardait seul la rejoint d'abord, lue sur le serveur ; ensuite, la copie
     /// locale, que la synchronisation tient à jour.

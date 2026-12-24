@@ -682,23 +682,27 @@ async fn reel_repondre_en_citant() {
     assert_eq!(tui.appli.avis, None);
 }
 
-/// Une mention d'il y a longtemps (#1215) : le canal s'ouvre sur elle, PgSuiv
-/// montre la suite, et un message envoyé de là ramène aux derniers. Alice
-/// n'était pas connectée : elle n'a reçu que la fin de la conversation. Sans
-/// chiffrement, sinon son appareil neuf ne lirait rien.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
-async fn reel_message_trouve() {
-    const APRES: usize = 90;
-    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+/// Les messages de bob après sa mention. Au-delà d'une centaine, le moteur ne la retrouverait
+/// plus : il relit les cent dernières notifications.
+const APRES: usize = 90;
+
+/// Le canal est-il ouvert autour d'un message, plutôt que sur les derniers ?
+fn autour(appli: &Appli) -> bool {
+    appli.canal_ouvert.as_ref().is_some_and(|v| v.timeline.focus.is_some())
+}
+
+/// Bob mentionne alice dans un canal neuf, puis écrit `APRES` messages. Alice ouvre la TUI et
+/// choisit la mention dans sa liste : le canal s'ouvre autour d'elle. Une session neuve à chaque
+/// fois : une fois un canal ouvert, le moteur en remonte l'historique tout seul. La mention est
+/// alors chargée, et le canal ne s'ouvre plus autour d'elle (#1280).
+async fn ouvrir_autour_d_une_mention(alice: &Client, bob: &Client) -> (Tui, Room, String) {
     let id_alice = alice.user_id().unwrap().to_owned();
-    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
     let mut demande = NouveauSalon::new();
     demande.name = Some(nom("Ancien"));
     demande.invite = vec![id_alice.clone()];
     let salon = bob.create_room(demande).await.expect("canal de bob");
     alice.join_room_by_id(salon.room_id()).await.expect("alice entre");
-    synchroniser(&bob).await;
+    synchroniser(bob).await;
     let mention = nom("Alice, tu peux relire ?");
     let contenu =
         RoomMessageEventContent::text_plain(mention.as_str()).add_mentions(Mentions::with_user_ids([id_alice]));
@@ -711,53 +715,62 @@ async fn reel_message_trouve() {
     let id = salon.room_id().to_string();
     tui.attendre("canal de bob", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
     let place = |a: &Appli| a.mentions.as_ref()?.mentions.iter().position(|m| m.body == mention);
-    let autour = |a: &Appli| a.canal_ouvert.as_ref().and_then(|v| v.timeline.focus.clone());
-    let dernier = |a: &Appli| Some(a.canal_ouvert.as_ref()?.timeline.items.last()?.body.clone());
-    let fin = format!("suite {APRES}");
-    for tour in 0..2 {
-        tui.touche(KeyCode::Char('m'));
-        tui.attendre("mention dans la liste", |a| place(a).is_some()).await;
-        for _ in 0..place(&tui.appli).unwrap() {
-            tui.touche(KeyCode::Down);
-        }
-        tui.touche(KeyCode::Enter);
-        tui.attendre("mention choisie", |a| a.message_choisi().is_some_and(|m| m.body == mention)).await;
-        assert!(autour(&tui.appli).is_some(), "la mention était déjà chargée");
-        assert!(ecran(&tui.appli).contains("Vous lisez d’anciens messages."), "{}", ecran(&tui.appli));
-        if tour == 1 {
-            break;
-        }
-        // Jusqu'au bout, une page par pression, sans trou à l'écran (#1236).
-        let mut page = suites(&tui.appli);
-        while page.last() != Some(&APRES) {
-            let lu = *page.last().unwrap();
-            tui.touche(KeyCode::PageDown);
-            tui.attendre("page suivante", |a| suites(a).last().is_some_and(|n| *n > lu)).await;
-            page = suites(&tui.appli);
-            assert!(page[0] <= lu + 1, "sauté entre {lu} et {} :\n{}", page[0], ecran(&tui.appli));
-        }
-        assert_eq!(dernier(&tui.appli).as_deref(), Some(fin.as_str()));
-        // Et retour, jusqu'à la mention.
-        while !ecran(&tui.appli).contains(&mention) {
-            let page = suites(&tui.appli);
-            tui.touche(KeyCode::PageUp);
-            let plus_haut = |a: &Appli| ecran(a).contains(&mention) || suites(a).first().is_some_and(|n| *n < page[0]);
-            tui.attendre("page précédente", plus_haut).await;
-            let suite = suites(&tui.appli);
-            assert!(suite[suite.len() - 1] + 1 >= page[0], "sauté entre {suite:?} et {page:?}");
-        }
-        tui.ctrl('d');
-        assert_eq!(autour(&tui.appli), None);
-        tui.touche(KeyCode::Esc);
-        assert_eq!(tui.appli.zone, Zone::Liste);
+    tui.touche(KeyCode::Char('m'));
+    tui.attendre("mention dans la liste", |a| place(a).is_some()).await;
+    for _ in 0..place(&tui.appli).unwrap() {
+        tui.touche(KeyCode::Down);
     }
+    tui.touche(KeyCode::Enter);
+    tui.attendre("mention choisie", |a| a.message_choisi().is_some_and(|m| m.body == mention)).await;
+    assert!(autour(&tui.appli), "la mention était déjà chargée");
+    assert!(ecran(&tui.appli).contains("Vous lisez d’anciens messages."), "{}", ecran(&tui.appli));
+    (tui, salon, mention)
+}
+
+/// Une mention d'il y a longtemps (#1215) : le canal s'ouvre sur elle, PgSuiv
+/// montre la suite, et un message envoyé de là ramène aux derniers. Alice
+/// n'était pas connectée : elle n'a reçu que la fin de la conversation. Sans
+/// chiffrement, sinon son appareil neuf ne lirait rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_message_trouve() {
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    let dernier = |a: &Appli| Some(a.canal_ouvert.as_ref()?.timeline.items.last()?.body.clone());
+
+    let (mut tui, _, mention) = ouvrir_autour_d_une_mention(&alice, &bob).await;
+    // Jusqu'au bout, une page par pression, sans trou à l'écran (#1236).
+    let mut page = suites(&tui.appli);
+    while page.last() != Some(&APRES) {
+        let lu = *page.last().unwrap();
+        tui.touche(KeyCode::PageDown);
+        tui.attendre("page suivante", |a| suites(a).last().is_some_and(|n| *n > lu)).await;
+        page = suites(&tui.appli);
+        assert!(page[0] <= lu + 1, "sauté entre {lu} et {} :\n{}", page[0], ecran(&tui.appli));
+    }
+    assert_eq!(dernier(&tui.appli).as_deref(), Some(format!("suite {APRES}").as_str()));
+    // Et retour, jusqu'à la mention.
+    while !ecran(&tui.appli).contains(&mention) {
+        let page = suites(&tui.appli);
+        tui.touche(KeyCode::PageUp);
+        let plus_haut = |a: &Appli| ecran(a).contains(&mention) || suites(a).first().is_some_and(|n| *n < page[0]);
+        tui.attendre("page précédente", plus_haut).await;
+        let suite = suites(&tui.appli);
+        assert!(suite[suite.len() - 1] + 1 >= page[0], "sauté entre {suite:?} et {page:?}");
+    }
+    tui.ctrl('d');
+    assert!(!autour(&tui.appli));
+    tui.touche(KeyCode::Esc);
+    assert_eq!(tui.appli.zone, Zone::Liste);
+    drop(tui);
 
     // Un message envoyé de là : bob le reçoit, et le canal revient aux derniers.
+    let (mut tui, salon, _) = ouvrir_autour_d_une_mention(&alice, &bob).await;
     let reponse = nom("Bien vu");
     tui.envoyer(&reponse);
     chez_bob(&bob, &salon, "réponse", |e| e["content"]["body"] == reponse).await;
     tui.attendre("réponse à l'écran", |a| dernier(a).as_deref() == Some(reponse.as_str())).await;
-    assert_eq!(autour(&tui.appli), None);
+    assert!(!autour(&tui.appli));
 }
 
 /// Autour de la liste : une mention (#949), non lu, favori et basse priorité

@@ -15,7 +15,8 @@ use tauri::AppHandle;
 use super::{
     Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
     declaration::{
-        Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
+        Action, Closing, Empty, Icon, Integration, MAX_CLOSING, MAX_MESSAGE, Network, OPEN_ACTION, ORDINARY_MESSAGE,
+        Permission, SHELL_GENRE,
     },
     epingles::Pins,
     front_told, once_loaded,
@@ -133,6 +134,7 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     let empty = EMPTY;
     assert_eq!(empty.folder, None);
     assert!(empty.generated.is_empty() && empty.permissions.is_empty() && empty.messages.is_empty());
+    assert_eq!(empty.longest_message, ORDINARY_MESSAGE);
     assert_eq!(empty.network, Network::None);
     assert_eq!(empty.profile, None);
     assert!(!empty.page.wasm && !empty.page.inline_styles && !empty.page.local_data);
@@ -197,6 +199,10 @@ fn ce_qu_une_declaration_doit() {
     assert_eq!(faulty(|i| i.folder = Some("/etc")), ["dossier servi mal formé"]);
     assert_eq!(faulty(|i| i.generated = &["../config.json"]), ["fichier écrit par le moteur mal nommé"]);
     assert_eq!(faulty(|i| i.messages = &["send message"]), ["genre de message mal formé"]);
+    let beyond = ["plafond des messages hors des bornes de la coque"];
+    assert_eq!(faulty(|i| i.longest_message = MAX_MESSAGE), Vec::<String>::new());
+    assert_eq!(faulty(|i| i.longest_message = MAX_MESSAGE + 1), beyond);
+    assert_eq!(faulty(|i| i.longest_message = ORDINARY_MESSAGE - 1), beyond);
     assert_eq!(faulty(|i| i.network = Network::ReadBeforeOpening { max: 0 }), ["réseau demandé sans serveur"]);
     assert_eq!(
         faulty(|i| i.empty.actions = &[Action { id: "", label: "Sans identifiant" }]),
@@ -897,6 +903,69 @@ fn le_plein_ecran_ne_tient_que_devant() {
         assert_eq!(shell.leave_full(true), Some("tableau"));
         assert!(!shell.state().plein_ecran);
     }
+}
+
+/// Joue `round` 100 000 fois, ou pendant deux secondes sur une machine lente, et `beside` sans arrêt
+/// dans un autre fil.
+fn while_repeating(beside: impl Fn() + Sync, round: impl Fn(u32)) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let over = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                beside();
+            }
+        });
+        let start = std::time::Instant::now();
+        let rounds =
+            || (0..100_000).take_while(|_| start.elapsed() < std::time::Duration::from_secs(2)).for_each(&round);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(rounds));
+        over.store(true, Ordering::Relaxed);
+        result
+    });
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// L'onglet change pendant que sa page demande tout l'écran. Quel que soit celui qui passe le
+/// premier, elle ne le garde pas derrière : il lui est refusé, ou la sortie qui suit le changement
+/// le lui reprend.
+#[test]
+fn le_plein_ecran_ne_se_donne_pas_derriere_un_onglet_qui_change() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    let ask = || {
+        let _ = shell.enter_full("tableau");
+    };
+    while_repeating(ask, |round| {
+        shell.bring("tableau");
+        shell.bring(CHAT);
+        shell.leave_full(true);
+        for _ in 0..5 {
+            assert_eq!(shell.full(), None, "tour {round}");
+        }
+    });
+}
+
+/// Une sortie partie quand l'onglet était derrière ne lui reprend pas l'écran reçu une fois
+/// revenu devant.
+#[test]
+fn une_sortie_ne_se_fie_pas_a_l_onglet_d_avant() {
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    let leave = || {
+        let _ = shell.leave_full(true);
+    };
+    while_repeating(leave, |round| {
+        shell.bring(CHAT);
+        shell.leave_full(false);
+        shell.bring("tableau");
+        assert!(shell.enter_full("tableau"), "tour {round}");
+        for _ in 0..5 {
+            assert_eq!(shell.full(), Some("tableau"), "tour {round}");
+        }
+    });
 }
 
 /// Le menu de l'app : aller à l'onglet n, le chat en premier ; suivant et

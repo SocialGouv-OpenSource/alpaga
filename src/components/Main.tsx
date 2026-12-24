@@ -1,10 +1,11 @@
-// Zone principale : un canal (en-tête, messages, saisie) ou la vue « Fils de discussion ».
+// Zone principale : un canal (en-tête, messages, saisie), la vue « Fils de discussion » ou la Synthèse.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { callCount, callText } from "../lib/a11y";
+import { clip, coverage, digestStatus, digestTitle, EXCERPT_MAX, groupItems, latestDigest, period } from "../lib/digest";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
-import { formatRelative, plainPreview, plural } from "../lib/format";
+import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
 import { openExternal } from "../lib/links";
 import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
@@ -17,6 +18,7 @@ import {
   directKey,
   dismissUpdate,
   getState,
+  goToMessage,
   installUpdate,
   isDirect,
   isExternal,
@@ -33,6 +35,7 @@ import {
   openModal,
   openThread,
   railTeams,
+  runDigest,
   send,
   sendFirstMessage,
   setNotifyMode,
@@ -43,7 +46,7 @@ import {
   tlKey,
   useStore,
 } from "../lib/store";
-import type { Channel, Person } from "../lib/types";
+import type { Channel, DigestEntry, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import { ReplacedBanner } from "./ReplacedBanner";
 import {
@@ -65,9 +68,10 @@ import {
   IconVideo,
 } from "./icons";
 import { BackToLive, BottomScroller, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
+import { Result } from "./RightPanel";
 import { Bookmarks, VisioButton } from "./Suite";
 import { DropTarget } from "./Uploads";
-import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, sentence, useMenu } from "./ui";
+import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, MessageTime, sentence, useMenu } from "./ui";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -487,6 +491,168 @@ function ThreadsView() {
   );
 }
 
+/**
+ * La Synthèse (#1022) : les synthèses que le moteur a écrites, de la plus ancienne à la plus
+ * récente comme un canal, ouverte sur la plus récente. Titres, résumés et extraits viennent
+ * d’un modèle et de messages d’autres comptes : rendus en texte, jamais en HTML ni en liens.
+ */
+function DigestView() {
+  const digest = useStore((s) => s.digest);
+  const failure = useStore((s) => s.digestError);
+  const status = digestStatus(digest, failure);
+  const latest = latestDigest(digest);
+  // « Nouvelle » ne bouge pas pendant la visite : ouvrir la vue avance aussitôt le repère de lecture.
+  const [seenAtOpen] = useState(digest.seen);
+  // « Aujourd’hui » et « Hier » dépendent du jour, relu à chaque rendu de la vue : les cartes sont
+  // redessinées au premier état reçu du moteur après minuit, pas à minuit même.
+  const day = new Date().toDateString();
+  const list = useRef<HTMLDivElement>(null);
+  /** Où la vue a posé la liste, `null` avant de l’avoir posée. */
+  const placed = useRef<number | null>(null);
+  /**
+   * La liste est-elle restée où la vue l’a posée, ou plus bas ? Noté à chaque défilement, et non
+   * relu de `placed` à l’arrivée d’une synthèse : quand la liste grandit (fenêtre agrandie,
+   * bandeau fermé), sa fin remonte au-dessus de `placed` sans que personne n’ait rien lu d’ancien.
+   */
+  const following = useRef(true);
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const onScroll = () => {
+      following.current =
+        placed.current === null || el.scrollTop >= Math.min(placed.current, el.scrollHeight - el.clientHeight) - 1;
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+  // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
+  // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux.
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (placed.current !== null && (!following.current || el.contains(document.activeElement))) return;
+    el.scrollTop = el.scrollHeight;
+    const last = el.querySelector("article:last-of-type");
+    // Plus haute que l’écran, la synthèse se lit depuis son titre, pas depuis sa fin.
+    const hidden = last ? el.getBoundingClientRect().top - last.getBoundingClientRect().top : 0;
+    if (hidden > 0) el.scrollTop -= hidden + 16;
+    placed.current = el.scrollTop;
+    following.current = true;
+  }, [latest]);
+  return (
+    <>
+      <header className="head">
+        <div className="grow">
+          <h1>Synthèse</h1>
+          {/* Zone d’annonce toujours en place, comme celle de la synchronisation. */}
+          <div className="head-topic" role="status">
+            {!status.error && status.text}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          style={{ flex: "none" }}
+          // Pendant l’exécution, le bouton garde le focus : aria-disabled, pas disabled.
+          aria-disabled={digest.running || undefined}
+          aria-busy={digest.running || undefined}
+          onClick={() => void runDigest()}
+        >
+          Actualiser
+        </button>
+      </header>
+      <SessionBanner />
+      {/* L’échec, dit tout de suite ; les synthèses déjà écrites restent dessous. */}
+      <div role="alert">
+        {status.error && (
+          <div className="banner">
+            <IconAlert />
+            {/* Le texte vient du service du modèle : sans espace, il est coupé où il faut. */}
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{status.text}</span>
+          </div>
+        )}
+      </div>
+      <div className="cards" ref={list}>
+        {digest.entries.length === 0 && <EmptyState pose="cafe">Aucune synthèse pour l’instant.</EmptyState>}
+        {digest.entries.map((entry) => (
+          <DigestCard key={entry.id} entry={entry} fresh={entry.ts > seenAtOpen} day={day} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Une synthèse. Son contenu ne change plus une fois écrit, mais sa date se dit d’après le jour
+ * courant (`day`) : la carte n’est redessinée que pour une autre synthèse (`id`, `ts`), un autre
+ * « Nouvelle » ou un autre jour, pas à chaque état reçu du moteur.
+ */
+const DigestCard = memo(
+  function DigestCard({ entry, fresh }: { entry: DigestEntry; fresh: boolean; day: string }) {
+    const titleId = `synthese-${useId()}`;
+    return (
+      <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} style={{ flex: "none" }}>
+        <div className="card-where">
+          <MessageTime ts={entry.ts}>
+            {formatDay(entry.ts)} à {formatTime(entry.ts)}
+          </MessageTime>
+          {fresh && <span className="card-new">Nouvelle</span>}
+        </div>
+        <h2 id={titleId} dir="auto" style={{ margin: "6px 0 0", fontSize: 16, overflowWrap: "anywhere" }}>
+          {digestTitle(entry.title)}
+        </h2>
+        <div className="card-meta">
+          {coverage(entry)}, {period(entry)}
+          {entry.truncated && " · des messages ont été laissés de côté, faute de place"}
+        </div>
+        {groupItems(entry.items).map((group) => (
+          <div key={group.importance}>
+            <h3 className="menu-label" style={{ margin: "12px 0 0", padding: 0 }}>
+              {group.label}
+            </h3>
+            {group.items.map((item, i) => {
+              const title = digestTitle(item.title);
+              return (
+                <div key={i} style={{ marginTop: 8 }}>
+                  <h4 dir="auto" style={{ margin: 0, fontSize: 14, overflowWrap: "anywhere" }}>
+                    {title}
+                  </h4>
+                  <p dir="auto" style={{ margin: "2px 0 6px", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>
+                    {item.summary}
+                  </p>
+                  {/* Pas de liste vide : un point sans source n’a que son résumé. */}
+                  {item.sources.length > 0 && (
+                    <div role="list" aria-label={`Messages d’origine\u00a0: ${title}`}>
+                      {item.sources.map((source, n) => (
+                        <Result
+                          key={`${n}-${source.eventId}`}
+                          roomId={source.roomId}
+                          roomName={source.roomName}
+                          threadRoot={source.threadRoot}
+                          senderId={source.sender}
+                          senderName={source.senderName}
+                          ts={source.ts}
+                          body={clip(source.excerpt, EXCERPT_MAX)}
+                          onOpen={() => void goToMessage(source.roomId, source.eventId, source.threadRoot)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </article>
+    );
+  },
+  (before, after) =>
+    before.fresh === after.fresh &&
+    before.day === after.day &&
+    before.entry.id === after.entry.id &&
+    before.entry.ts === after.entry.ts,
+);
+
 /** Nombre de membres, qui ouvre le panneau « Membres » (liste et invitations). */
 /**
  * Nom du canal, qui ouvre son menu comme dans Mattermost : inviter, membres
@@ -740,6 +906,8 @@ export function Main() {
       <DrawerToggle />
       {view === "threads" ? (
         <ThreadsView />
+      ) : view === "digest" ? (
+        <DigestView />
       ) : view === "direct" && draft ? (
         <DirectDraftView key={draft.userId} person={draft} />
       ) : channel ? (

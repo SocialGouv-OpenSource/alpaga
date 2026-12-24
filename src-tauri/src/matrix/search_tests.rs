@@ -20,7 +20,7 @@ use matrix_sdk::{
 use serde_json::json;
 
 #[cfg(not(windows))]
-use super::session_tests::{Bench, quiet_sliding_sync};
+use super::session_tests::Bench;
 use super::{
     messages_tests::{ROOM, session_with_room},
     search::{MAX_LOST, load_page},
@@ -178,7 +178,6 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
     }
 
     let server = mock_server().await;
-    quiet_sliding_sync(&server).await;
     let mut bench = session_with_room(&server).await;
     let base = bench.stores_dir().join("base");
     std::fs::write(base.join("essai-remontee"), b"").unwrap();
