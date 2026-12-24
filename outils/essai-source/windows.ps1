@@ -11,16 +11,25 @@ try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catc
 function Faute([string] $Mot) { [Console]::Error.WriteLine($Mot); exit 1 }
 
 # Une fenêtre pour éprouver les mains sans l'app (`eprouverLesMains`). Son champ du bas est hors de
-# l'écran, comme celui d'une app plus haute que lui. Elle écrit où il est, et ce qu'il contient.
+# l'écran, comme celui d'une app plus haute que lui. Elle écrit où il est, ce qu'il
+# contient, et si elle est devant.
 if ($Geste -eq "fenetre") {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
   Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class Devanture {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr fenetre);
-  [DllImport("user32.dll")] public static extern void keybd_event(byte touche, byte place, uint geste, UIntPtr plus);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr fenetre, StringBuilder nom, int taille);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint geste, uint x, uint y, uint donnee, UIntPtr plus);
+  /// « oui » si cette fenêtre est devant ; sinon, la sorte de celle qui y est.
+  public static string Qui(IntPtr fenetre) {
+    IntPtr devant = GetForegroundWindow();
+    if (devant == fenetre) return "oui";
+    var nom = new StringBuilder(256); GetClassNameW(devant, nom, 256);
+    return devant == IntPtr.Zero ? "aucune" : nom.ToString();
+  }
 }
 "@
   $libre = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -35,17 +44,20 @@ public static class Devanture {
   $champ = New-Object System.Windows.Forms.TextBox
   $champ.Dock = "Bottom"; $champ.TabIndex = 1
   $essai.Controls.Add($autre); $essai.Controls.Add($champ)
-  $dire = { [IO.File]::WriteAllText($Quoi, "$($champ.Left + 40)|$($champ.Top + 10)|$($champ.Text)") }
-  # Windows refuse le premier plan à un programme lancé en fond. Une touche Alt le débloque : c'est ce
-  # que fait l'app en s'ouvrant (tao, `force_window_active`). Elle seule en a besoin ici : les gestes
-  # sur l'app, plus bas, ne la forcent jamais devant.
+  $dire = { [IO.File]::WriteAllText($Quoi, "$($champ.Left + 40)|$($champ.Top + 10)|$($champ.Text)|$([Devanture]::Qui($essai.Handle))") }
+  # Windows refuse le premier plan à un programme lancé en fond, même s'il le demande. Un vrai clic le
+  # donne toujours : dans le vide de la fenêtre, entre ses deux champs. Le temps de l'obtenir, elle
+  # passe par-dessus tout. Les gestes sur l'app, plus bas, ne la forcent jamais devant.
   $essai.add_Shown({
-    for ($i = 0; $i -lt 20 -and [Devanture]::GetForegroundWindow() -ne $essai.Handle; $i++) {
-      [Devanture]::keybd_event(0x12, 0x38, 1, [UIntPtr]::Zero)
-      [Devanture]::keybd_event(0x12, 0x38, 3, [UIntPtr]::Zero)
-      [void] [Devanture]::SetForegroundWindow($essai.Handle)
-      Start-Sleep -Milliseconds 100
+    $essai.TopMost = $true
+    $vide = $essai.PointToScreen((New-Object System.Drawing.Point 450, 200))
+    for ($i = 0; $i -lt 20 -and [Devanture]::Qui($essai.Handle) -ne "oui"; $i++) {
+      [System.Windows.Forms.Cursor]::Position = $vide
+      [Devanture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+      [Devanture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+      for ($j = 0; $j -lt 10; $j++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
     }
+    $essai.TopMost = $false
     [void] $autre.Focus()
   })
   $essai.add_Shown($dire); $essai.add_Resize($dire); $champ.add_TextChanged($dire)

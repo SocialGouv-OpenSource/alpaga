@@ -142,8 +142,8 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       fenetre.on("error", () => {});
       const lire = () => {
         try {
-          const [x, y, texte] = readFileSync(fichier, "utf8").split("|");
-          return texte === undefined ? null : { x, y, texte };
+          const [x, y, texte, devant] = readFileSync(fichier, "utf8").split("|");
+          return devant === undefined ? null : { x, y, texte, devant };
         } catch {
           return null;
         }
@@ -154,6 +154,7 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       };
       try {
         if (!(await attendre(lire, 30))) throw new Error("la fenêtre d'essai ne s'ouvre pas");
+        if (!(await attendre(() => lire()?.devant === "oui", 15))) throw new Error(`la fenêtre d'essai ne vient pas devant, « ${lire()?.devant} » y est`);
         const refus = await cliquer().then(() => "", (erreur) => erreur.message);
         const tenue = ps("tenir", fenetre.pid).trim();
         await cliquer();
