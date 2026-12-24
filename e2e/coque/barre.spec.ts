@@ -459,3 +459,38 @@ test.describe("sans onglet", () => {
     expect(morceaux()).toBeGreaterThan(0);
   });
 });
+
+test.describe("un onglet qui s'ouvre seul", () => {
+  test("l'onglet arrive vide, le chat devant ; son action ouvre la page", async ({ page }) => {
+    await ouvrir(page, "tableau");
+    expect(await onglets(page)).toEqual(["chat*", "tableau"]);
+    await onglet(page, "Tableau").click();
+    const vide = page.getByRole("tabpanel", { name: "Tableau" });
+    await expect(vide).toContainText("Le tableau n’est pas ouvert.");
+    await vide.getByRole("button", { name: "Ouvrir le tableau" }).click();
+    await expect(page.getByRole("tabpanel")).toHaveCount(0);
+    expect(await onglets(page)).toEqual(["chat", "tableau*"]);
+    await page.getByRole("button", { name: "Fermer l’onglet Tableau", exact: true }).click();
+    await expect(liste(page)).toHaveCount(0);
+  });
+
+  test("la page ne s'est pas ouverte : l'onglet dit pourquoi, et on peut réessayer", async ({ page }) => {
+    await ouvrir(page, "echec");
+    const vide = page.getByRole("tabpanel", { name: "Tableau" });
+    await expect(vide.getByRole("alert")).toHaveText("L’onglet ne s’est pas ouvert : il demande une version plus récente.");
+    await vide.getByRole("button", { name: "Ouvrir le tableau" }).click();
+    await expect(page.getByRole("tabpanel")).toHaveCount(0);
+  });
+
+  test("à côté d'un autre onglet, chacun garde son nom, son icône et ce que fermer entraîne", async ({ page }) => {
+    await ouvrir(page, "deux");
+    await expect(page.getByRole("tab")).toHaveCount(3);
+    await expect(onglet(page, "Tableau")).toHaveAccessibleName("Tableau");
+    await expect(page.getByRole("button", { name: "Fermer l’onglet Tableau", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Fermer l’onglet Studio et arrêter", exact: true })).toBeVisible();
+    await page.keyboard.press("Meta+2");
+    expect(await onglets(page)).toEqual(["chat", "studio*", "tableau"]);
+    await page.keyboard.press("Meta+3");
+    await expect(page).toHaveTitle("Tableau – Alpaga");
+  });
+});
