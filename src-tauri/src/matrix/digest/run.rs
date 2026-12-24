@@ -146,8 +146,9 @@ impl Ticket {
 enum Verdict {
     /// Une synthèse à ranger, avec les repères du lot.
     Written(DigestEntry, Cursors),
-    /// Rien à signaler : les repères du lot avancent.
-    Nothing(Cursors),
+    /// Rien à signaler : les repères du lot avancent. `truncated` : des
+    /// messages lus sont restés hors du lot ([`Batch::truncated`]).
+    Nothing { cursors: Cursors, truncated: bool },
     /// Un échec : la phrase de `lastRun.error`. Les repères ne bougent pas.
     Failed(String),
     /// La sortie du service refusée en entier, pour le lot lu depuis les
@@ -155,7 +156,7 @@ enum Verdict {
     /// repart au passage suivant ; au second refus de suite du même lot, ils
     /// avancent jusqu'à `read`, et la dernière exécution dit combien de
     /// messages n'ont pas pu être résumés.
-    Refused { start: Cursors, read: Cursors, messages: usize },
+    Refused { start: Cursors, read: Cursors, messages: usize, truncated: bool },
     /// La synthèse n'est pas activée : rien n'est noté.
     Disabled,
     /// Un aperçu : rien n'est écrit.
@@ -167,7 +168,7 @@ impl Verdict {
     fn label(&self) -> &'static str {
         match self {
             Self::Written(..) => "synthèse écrite",
-            Self::Nothing(_) => "rien à signaler",
+            Self::Nothing { .. } => "rien à signaler",
             Self::Failed(_) => "échec",
             Self::Refused { .. } => "sortie du service refusée",
             Self::Disabled => "synthèse désactivée",
@@ -525,7 +526,7 @@ impl MatrixService {
         }
         // Rien de neuf : iterion n'est pas lancé, les canaux lus sont à jour.
         if batch.messages.is_empty() {
-            return Ok(Verdict::Nothing(batch.cursors));
+            return Ok(Verdict::Nothing { cursors: batch.cursors, truncated: batch.truncated });
         }
         let host = self.clone();
         let binary = tauri::async_runtime::spawn_blocking(move || host.app.engine())
@@ -555,10 +556,15 @@ impl MatrixService {
                 let entry = drafted(summary, &batch, now_ms()).map_err(Failure::caused(NOT_LAUNCHED))?;
                 Ok(Verdict::Written(entry, batch.cursors))
             }
-            Ok(None) => Ok(Verdict::Nothing(batch.cursors)),
+            Ok(None) => Ok(Verdict::Nothing { cursors: batch.cursors, truncated: batch.truncated }),
             Err(invalid) => {
                 tracing::warn!("synthèse : sortie du service refusée ({invalid:?})");
-                Ok(Verdict::Refused { start: cursors, read: batch.cursors, messages: batch.messages.len() })
+                Ok(Verdict::Refused {
+                    start: cursors,
+                    read: batch.cursors,
+                    messages: batch.messages.len(),
+                    truncated: batch.truncated,
+                })
             }
         }
     }
@@ -663,17 +669,21 @@ async fn write(store: &SavedStore<'_>, verdict: Verdict) -> Result<()> {
         store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?;
     let (mut cursors, refused_before) =
         progress.map(|progress| (progress.cursors, progress.refused)).unwrap_or_default();
-    let (error, entry, read, refused) = match verdict {
-        Verdict::Written(entry, cursors) => (None, Some(entry), cursors, None),
-        Verdict::Nothing(cursors) => (None, None, cursors, None),
-        Verdict::Failed(phrase) => (Some(phrase), None, Cursors::new(), refused_before),
-        Verdict::Refused { start, read, messages } if refused_before.as_ref() == Some(&start) => {
+    // `truncated` : les repères avancent au-dessus de messages lus restés hors du lot.
+    let (error, entry, read, refused, truncated) = match verdict {
+        Verdict::Written(entry, cursors) => {
+            let truncated = entry.truncated;
+            (None, Some(entry), cursors, None, truncated)
+        }
+        Verdict::Nothing { cursors, truncated } => (None, None, cursors, None, truncated),
+        Verdict::Failed(phrase) => (Some(phrase), None, Cursors::new(), refused_before, false),
+        Verdict::Refused { start, read, messages, truncated } if refused_before.as_ref() == Some(&start) => {
             tracing::warn!(
                 "synthèse : même lot refusé deux fois de suite, repères avancés, {messages} messages non résumés"
             );
-            (Some(unsummarized(messages)), None, read, None)
+            (Some(unsummarized(messages)), None, read, None, truncated)
         }
-        Verdict::Refused { start, .. } => (Some(UNUSABLE.to_owned()), None, Cursors::new(), Some(start)),
+        Verdict::Refused { start, .. } => (Some(UNUSABLE.to_owned()), None, Cursors::new(), Some(start), false),
         Verdict::Disabled | Verdict::Preview => return Ok(()),
     };
     cursors.extend(read);
@@ -684,7 +694,7 @@ async fn write(store: &SavedStore<'_>, verdict: Verdict) -> Result<()> {
         add(&mut entries, entry)?;
         store.write_value(ENTRIES_KEY, &entries).await?;
     }
-    let run = DigestRun { ts: now_ms(), error, found };
+    let run = DigestRun { ts: now_ms(), error, found, truncated };
     store.write_value(LAST_RUN_KEY, &Progress { run, cursors, refused }).await
 }
 

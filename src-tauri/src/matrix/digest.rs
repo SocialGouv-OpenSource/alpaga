@@ -228,6 +228,13 @@ pub struct DigestRun {
     pub error: Option<String>,
     /// Elle a trouvé de quoi écrire une synthèse.
     pub found: bool,
+    /// Ses repères ont avancé au-dessus de messages lus restés hors du lot,
+    /// faute de place, ou d'une remontée arrêtée avant le repère par des
+    /// événements anciens ([`model::Batch::truncated`]) : avec ou sans
+    /// synthèse, ils ne seront pas résumés. Faux pour une valeur rangée sans
+    /// ce champ.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// Pourquoi la synthèse ne lit pas un salon.

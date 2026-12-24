@@ -844,7 +844,7 @@ async fn desactiver_efface_tout() {
     configure(&bench, config_at("https://collecte.exemple.net/v1")).await.unwrap();
     // Ce que les exécutions écrivent : synthèses, dernière exécution.
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
-    put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true }).await;
+    put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true, truncated: false }).await;
     service.clone().digest_seen(1_800_000_000_000).await.unwrap();
     for key in STORED {
         assert!(raw(&bench, key).await.is_some(), "{} absent avant l'effacement", String::from_utf8_lossy(key));
@@ -983,7 +983,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
 
     activate(&bench, config(), KEY).await;
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
-    let failed = DigestRun { ts: 9, error: Some("Service injoignable".to_owned()), found: false };
+    let failed = DigestRun { ts: 9, error: Some("Service injoignable".to_owned()), found: false, truncated: false };
     put(&bench, b"alpaga.digest.last_run", &failed).await;
     bench.service.clone().digest_seen(7).await.unwrap();
 
@@ -1037,7 +1037,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
             "truncated": true,
         }],
         "running": false,
-        "lastRun": { "ts": 9, "error": "Service injoignable", "found": false },
+        "lastRun": { "ts": 9, "error": "Service injoignable", "found": false, "truncated": false },
         "seen": 7,
     });
     assert_eq!(serde_json::to_value(read_state(&bench).await).unwrap(), expected);

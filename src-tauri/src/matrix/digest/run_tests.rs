@@ -581,7 +581,7 @@ async fn un_seul_message_refuse_deux_fois_se_dit_au_singulier() {
     configure(&bench, config()).await;
     // Le canal a déjà été lu jusqu'à « $m1 » : le lot n'a que « $m2 ».
     let before = Progress {
-        run: DigestRun { ts: 5, error: None, found: false },
+        run: DigestRun { ts: 5, error: None, found: false, truncated: false },
         cursors: Cursors::from([(ROOM.to_owned(), Cursor { event_id: "$m1".to_owned(), ts: 5 })]),
         refused: None,
     };
@@ -645,6 +645,42 @@ async fn un_apercu_refuse_dit_la_reponse_inutilisable_sans_rien_ranger() {
     assert_eq!(progress(&bench).await, None, "un aperçu a rangé quelque chose");
 }
 
+/// Une remontée arrêtée avant le repère par une page d'événements anciens
+/// tronque le lot ; le modèle n'a rien à signaler. Les repères avancent
+/// au-dessus du message resté dehors, et la dernière exécution le dit à la
+/// page (`truncated`), synthèse ou non. Une valeur rangée sans ce champ se
+/// relit sans coupe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_lot_tronque_sans_synthese_le_dit_dans_la_derniere_execution() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let mut events = vec![text("$neuf", 1, "Neuf")];
+    events.extend((0..50).map(|rank| text(&format!("$vieux-{rank}"), 8 * 24 * 60 + rank, "Vieux message")));
+    events.push(text("$milieu", 10, "Milieu : la réunion de demain est annulée."));
+    events.push(text("$c", 20, "Repère"));
+    history(&server, events).await;
+    configure(&bench, config()).await;
+    // Une dernière exécution rangée avant ce champ, avec le repère du canal.
+    let before = json!({ "ts": 5, "error": null, "found": false, "cursors": { ROOM: { "eventId": "$c", "ts": 5 } } });
+    put(&bench, LAST_RUN_KEY, &before).await;
+    assert_eq!(read_state(&bench).await.last_run.map(|run| run.truncated), Some(false));
+    let dir = Dir::new();
+    let received = dir.0.join("recette.json");
+    install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &nothing_output()));
+
+    let done = run(&bench).await.unwrap();
+    assert_eq!(recipe_texts(&received), ["Neuf"], "le lot n'est pas celui d'une remontée arrêtée");
+    assert!(done.entries.is_empty());
+    assert_eq!(read_up_to(&bench).await, up_to("$neuf"));
+    let last = done.last_run.clone().expect("exécution notée");
+    assert_eq!((last.error, last.found, last.truncated), (None, false, true));
+    assert!(serde_json::to_string(&done).unwrap().contains("\"truncated\":true"), "la page ne voit pas la coupe");
+
+    // L'exécution suivante, au complet, ne le dit plus.
+    let done = run(&bench).await.unwrap();
+    assert_eq!(done.last_run.map(|run| run.truncated), Some(false));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_derniere_execution_et_les_reperes_se_rangent_en_une_valeur() {
     let server = mock_server().await;
@@ -655,7 +691,7 @@ async fn la_derniere_execution_et_les_reperes_se_rangent_en_une_valeur() {
     install(&bench, &dir, &finishing(recipe::NODE, &summary_output()));
 
     // Une dernière exécution rangée seule, sans repères : l'exécution suivante part, de zéro.
-    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true }).await;
+    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true, truncated: false }).await;
     assert!(read_up_to(&bench).await.is_empty(), "une exécution rangée seule se relit sans repères");
     let done = run(&bench).await.expect("une exécution part d'une dernière exécution rangée seule");
     assert_eq!(done.entries.len(), 1, "{:?}", done.last_run);
@@ -668,7 +704,7 @@ async fn la_derniere_execution_et_les_reperes_se_rangent_en_une_valeur() {
     let value: Value = bench.service.saved_store().await.unwrap().read_value(LAST_RUN_KEY).await.unwrap();
     let mut fields: Vec<&str> = value.as_object().expect("un objet").keys().map(String::as_str).collect();
     fields.sort_unstable();
-    assert_eq!(fields, ["cursors", "error", "found", "ts"]);
+    assert_eq!(fields, ["cursors", "error", "found", "truncated", "ts"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -707,7 +743,7 @@ async fn si_aucun_canal_n_a_pu_etre_lu_l_echec_est_note_et_les_reperes_restent()
         .await;
     configure(&bench, config()).await;
     let before = Progress {
-        run: DigestRun { ts: 5, error: None, found: false },
+        run: DigestRun { ts: 5, error: None, found: false, truncated: false },
         cursors: Cursors::from([(ROOM.to_owned(), Cursor { event_id: "$m1".to_owned(), ts: 5 })]),
         refused: None,
     };
@@ -1981,7 +2017,7 @@ async fn une_cle_collee_dans_un_message_ne_part_pas_au_modele() {
 /// Les titres que l'exécution suivante redonne au modèle. Elle relit le canal
 /// de zéro, et le faux iterion rend `output`.
 async fn titles_given(bench: &Bench, dir: &Dir, output: &Value) -> Value {
-    put(bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true }).await;
+    put(bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true, truncated: false }).await;
     let received = dir.0.join(format!("recette-{}.json", crate::storage::random_hex(4).unwrap()));
     install(bench, dir, &keeping_recipe(&received, recipe::NODE, output));
     run(bench).await.unwrap();
@@ -2134,7 +2170,7 @@ async fn un_rythme_quotidien_jamais_execute_part_quand_l_app_s_ouvre_apres_l_heu
 async fn de_nouveaux_reglages_font_repartir_l_echeance_de_maintenant() {
     let server = mock_server().await;
     let bench = session(&server).await;
-    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: false }).await;
+    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: false, truncated: false }).await;
     let before = now_ms();
     configure(&bench, every(2)).await;
     let mut asked = None;
@@ -2435,7 +2471,7 @@ async fn run_with_excluded(how: Exclude) -> (Bench, MatrixMockServer, Vec<String
     put(&bench, CONFIG_KEY, &DigestConfig { scope: DigestScope::Selected { rooms }, ..config() }).await;
     secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
     let old = Cursor { event_id: "$repere-exclu".to_owned(), ts: 1 };
-    let last = DigestRun { ts: 1, error: None, found: false };
+    let last = DigestRun { ts: 1, error: None, found: false, truncated: false };
     put(
         &bench,
         LAST_RUN_KEY,
@@ -2699,7 +2735,7 @@ async fn ajouter_ou_ecarter_un_canal_arrete_l_execution_et_les_titres() {
     let pid = dir.0.join("pid");
     install(&bench, &dir, &sleeping(&pid));
     // Le canal se relit de zéro : iterion a des messages à recevoir.
-    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true }).await;
+    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true, truncated: false }).await;
     let hanging = start(&bench);
     until("iterion lancé", || running(&pid)).await;
     bench.service.clone().digest_room_include(LATER.to_owned()).await.unwrap();
