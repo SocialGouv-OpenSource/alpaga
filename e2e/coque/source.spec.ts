@@ -154,6 +154,29 @@ test("la fiche d'un produit qui n'y est plus se ferme, et cela se dit", async ({
   expect(await page.evaluate(() => document.activeElement?.className)).toContain("tuile");
 });
 
+test("un produit qui change de département garde sa fiche ; s'il a un homonyme, on ne devine pas", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await ouvrirParc(page, lus(DEMO));
+  const change = (departement: string) => DEMO.map((p) => (p.nom === "Bigorneau" ? { ...p, departement } : p));
+  // Ouvert depuis la liste de son département, qu'il quitte.
+  const ancien = DEMO.find((p) => p.nom === "Bigorneau")!.departement;
+  await page.locator("#departements").getByRole("button", { name: new RegExp(`^${ancien},`) }).click();
+  await page.keyboard.press(String(DEMO.filter((p) => p.departement === ancien).findIndex((p) => p.nom === "Bigorneau") + 1));
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await rendre(page, lus(change("Verger")));
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await expect(panneau(page)).toContainText("Verger");
+  await expect(panneau(page)).toBeFocused();
+  await expect(etat(page)).not.toContainText("n’y figure plus");
+  // Deux produits portent ce nom, puis celui de la fiche part : l'autre ne prend pas sa place.
+  const autre = { ...DEMO.find((p) => p.nom === "Bigorneau")!, departement: "Dune" };
+  await rendre(page, lus([...change("Verger"), autre]));
+  await expect(panneau(page)).toContainText("Verger");
+  await rendre(page, lus([...DEMO.filter((p) => p.nom !== "Bigorneau"), autre]));
+  await expect(page.locator("#voile")).toBeHidden();
+  await expect(etat(page)).toHaveText("Produits à jour\u00a0: Bigorneau n’y figure plus, sa fiche est fermée.");
+});
+
 test("sans source : ni « Actualiser », ni échec, ni demande", async ({ page }) => {
   await ouvrirParc(page);
   await expect(page.locator("#actualiser")).toBeHidden();

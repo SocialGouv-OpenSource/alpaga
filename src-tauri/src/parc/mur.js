@@ -714,7 +714,13 @@ $("actualiser").onclick = () => actualiser(true);
  */
 function remplacer(donnees) {
   const avant = produits;
-  const retrouver = (p) => (p ? produits.findIndex((q) => q.nom === p.nom && q.departement === p.departement) : -1);
+  // Le même nom dans le même département ; à défaut, le seul à porter ce nom, qui a changé de département.
+  const retrouver = (p) => {
+    if (!p) return -1;
+    const exact = produits.findIndex((q) => q.nom === p.nom && q.departement === p.departement);
+    const seul = (liste) => liste.filter((q) => q.nom === p.nom).length === 1;
+    return exact < 0 && seul(avant) && seul(produits) ? produits.findIndex((q) => q.nom === p.nom) : exact;
+  };
   const ouvert = choisi >= 0 || groupe !== null;
   const fiche = avant[choisi];
   // Les tuiles et les départements sont refaits : ce qui rend le pareil de ce nœud, ou lui-même.
