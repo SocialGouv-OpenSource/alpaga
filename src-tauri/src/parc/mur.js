@@ -548,10 +548,17 @@ let rangs = [];
 /** Le bouton du micro, s'il y a de quoi écouter. Son signe reste visible à tous les niveaux. */
 function preparerLaVoix() {
   const micro = $("micro");
-  micro.hidden = false;
+  const continuer = $("continuer");
+  micro.hidden = $("aide-voix").hidden = false;
   ecoute = new Ecoute({
     dire,
     afficher,
+    // Le bouton ne prend pas le focus en venant ; s'il l'a quand il s'en va, le micro le reçoit.
+    prevenir(oui) {
+      const laDessus = document.activeElement === continuer;
+      continuer.hidden = !oui;
+      if (laDessus && !oui) micro.focus({ preventScroll: true });
+    },
     montrer(etat, niveau, attente) {
       micro.dataset.etat = etat;
       micro.toggleAttribute("data-attente", attente);
@@ -584,10 +591,11 @@ function preparerLaVoix() {
       retenus = null;
       if (detail) recevoirLesProduits(detail, coupee);
       // Une conversation, lue sans rien donner : plus rien n'attend, la page ne le dit plus.
-      if (!coupee && $("phrase").dataset.genre === "attente") afficher("À l’écoute.");
+      if (!coupee && $("phrase").dataset.genre === "attente") ecoute.etape("À l’écoute.");
     },
   });
   micro.onclick = () => ecoute.basculer();
+  continuer.onclick = () => ecoute.continuer();
 }
 
 // ---------------------------------------------------------- le plein écran
@@ -770,7 +778,8 @@ function refaireLaListe(liste) {
 /** De quoi retrouver un élément dans la page refaite. */
 function reperer(noeud) {
   if (!noeud || noeud === document.body) return null;
-  if (noeud.id) return { id: noeud.id };
+  // « Continuer l'écoute » ne survit pas à la page : le micro tient sa place.
+  if (noeud.id) return { id: noeud.id === "continuer" ? "micro" : noeud.id };
   if (tuiles.includes(noeud)) return { tuile: signaler(tuiles.indexOf(noeud)) };
   if (noeud.dataset.departement) return { departement: noeud.dataset.departement };
   // Dans le panneau : le produit d'une liste, « Précédent » ou « Suivant », le bouton qui remonte.

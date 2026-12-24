@@ -29,6 +29,7 @@
 <footer>
   <div class="commandes">
   <button type="button" id="micro" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3"/></svg><span>Parler</span><i aria-hidden="true"></i></button>
+  <button type="button" id="continuer" hidden>Continuer l’écoute</button>
   <form id="formulaire">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
     <input id="commande" aria-label="Commande ou nom de produit" title="Commande ou nom de produit" placeholder="Nom du produit ou commande…" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120">
@@ -45,6 +46,7 @@
     <li><kbd>←</kbd> <kbd>→</kbd> ou un balayage : produit ou page d’à côté. <span id="fleches">Sur le mur, les quatre flèches vont de tuile en tuile.</span></li>
     <li><kbd>Échap</kbd> : remonter d’un niveau ; sur le mur, quitter le plein écran.</li>
     <li><kbd>1</kbd> à <kbd>9</kbd>, sans <kbd>Maj</kbd> : dans une liste, ouvrir le produit qui porte ce numéro.</li>
+    <li id="aide-voix" hidden>Le micro se coupe après trois minutes sans ordre compris. La page prévient trente secondes avant&nbsp;: «&nbsp;Continuer l’écoute&nbsp;» le garde ouvert.</li>
   </ul>
 </dialog>
 </body>
