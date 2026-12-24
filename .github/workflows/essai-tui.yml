@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,12 +37,7 @@ jobs:
       - name: Compiler les essais
         run: cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui --tests --no-run
 
-      - name: La connexion (1281)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 25
-        run: outils/essai-tui.sh connexion
-
       - name: Le message trouvé (1280)
         if: ${{ !cancelled() }}
-        timeout-minutes: 55
+        timeout-minutes: 48
         run: outils/essai-tui.sh trouve

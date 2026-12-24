@@ -710,30 +710,37 @@ async fn reel_message_trouve() {
     let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
     let id_alice = alice.user_id().unwrap().to_owned();
     let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
-    let mut demande = NouveauSalon::new();
-    demande.name = Some(nom("Ancien"));
-    demande.invite = vec![id_alice.clone()];
-    let salon = bob.create_room(demande).await.expect("canal de bob");
-    alice.join_room_by_id(salon.room_id()).await.expect("alice entre");
-    synchroniser(&bob).await;
-    let mention = nom("Alice, tu peux relire ?");
-    let contenu =
-        RoomMessageEventContent::text_plain(mention.as_str()).add_mentions(Mentions::with_user_ids([id_alice]));
-    salon.send(contenu).await.expect("mention de bob");
-    for i in 1..=APRES {
-        salon.send(RoomMessageEventContent::text_plain(format!("suite {i}"))).await.expect("suite de bob");
+    // Un canal par tour : une fois un canal ouvert, le moteur en remonte l'historique tout seul,
+    // et la mention finit chargée. La TUI la choisit alors sans ouvrir le canal autour d'elle (#1280).
+    let mut canaux = Vec::new();
+    for _ in 0..2 {
+        let mut demande = NouveauSalon::new();
+        demande.name = Some(nom("Ancien"));
+        demande.invite = vec![id_alice.clone()];
+        let salon = bob.create_room(demande).await.expect("canal de bob");
+        alice.join_room_by_id(salon.room_id()).await.expect("alice entre");
+        synchroniser(&bob).await;
+        let mention = nom("Alice, tu peux relire ?");
+        let contenu = RoomMessageEventContent::text_plain(mention.as_str())
+            .add_mentions(Mentions::with_user_ids([id_alice.clone()]));
+        salon.send(contenu).await.expect("mention de bob");
+        for i in 1..=APRES {
+            salon.send(RoomMessageEventContent::text_plain(format!("suite {i}"))).await.expect("suite de bob");
+        }
+        canaux.push((salon, mention));
     }
 
     let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
     let depart = Instant::now();
-    let id = salon.room_id().to_string();
-    eprintln!("MESURE canal {id}");
-    tui.attendre("canal de bob", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
-    let place = |a: &Appli| a.mentions.as_ref()?.mentions.iter().position(|m| m.body == mention);
+    for (salon, _) in &canaux {
+        let id = salon.room_id().to_string();
+        tui.attendre("canal de bob", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
+    }
     let autour = |a: &Appli| a.canal_ouvert.as_ref().and_then(|v| v.timeline.focus.clone());
     let dernier = |a: &Appli| Some(a.canal_ouvert.as_ref()?.timeline.items.last()?.body.clone());
     let fin = format!("suite {APRES}");
-    for tour in 0..2 {
+    for (tour, (_, mention)) in canaux.iter().enumerate() {
+        let place = |a: &Appli| a.mentions.as_ref()?.mentions.iter().position(|m| m.body == *mention);
         let secondes = std::env::var(format!("ESSAI_ATTENTE_{tour}")).ok().and_then(|s| s.parse().ok());
         if let Some(secondes) = secondes {
             tui.laisser(secondes).await;
@@ -741,7 +748,7 @@ async fn reel_message_trouve() {
         let charges = |a: &Appli| {
             a.canal_ouvert
                 .as_ref()
-                .map(|v| (v.timeline.items.len(), v.timeline.items.iter().any(|m| m.body == mention)))
+                .map(|v| (v.timeline.items.len(), v.timeline.items.iter().any(|m| m.body == *mention)))
         };
         eprintln!(
             "MESURE tour {tour} avant, à {:.1} s, chargés {:?}",
@@ -754,7 +761,7 @@ async fn reel_message_trouve() {
             tui.touche(KeyCode::Down);
         }
         tui.touche(KeyCode::Enter);
-        tui.attendre("mention choisie", |a| a.message_choisi().is_some_and(|m| m.body == mention)).await;
+        tui.attendre("mention choisie", |a| a.message_choisi().is_some_and(|m| m.body == *mention)).await;
         eprintln!(
             "MESURE tour {tour} choisie, à {:.1} s, chargés {:?}, autour {}",
             depart.elapsed().as_secs_f32(),
@@ -777,10 +784,10 @@ async fn reel_message_trouve() {
         }
         assert_eq!(dernier(&tui.appli).as_deref(), Some(fin.as_str()));
         // Et retour, jusqu'à la mention.
-        while !ecran(&tui.appli).contains(&mention) {
+        while !ecran(&tui.appli).contains(mention) {
             let page = suites(&tui.appli);
             tui.touche(KeyCode::PageUp);
-            let plus_haut = |a: &Appli| ecran(a).contains(&mention) || suites(a).first().is_some_and(|n| *n < page[0]);
+            let plus_haut = |a: &Appli| ecran(a).contains(mention) || suites(a).first().is_some_and(|n| *n < page[0]);
             tui.attendre("page précédente", plus_haut).await;
             let suite = suites(&tui.appli);
             assert!(suite[suite.len() - 1] + 1 >= page[0], "sauté entre {suite:?} et {page:?}");
@@ -794,7 +801,7 @@ async fn reel_message_trouve() {
     // Un message envoyé de là : bob le reçoit, et le canal revient aux derniers.
     let reponse = nom("Bien vu");
     tui.envoyer(&reponse);
-    chez_bob(&bob, &salon, "réponse", |e| e["content"]["body"] == reponse).await;
+    chez_bob(&bob, &canaux[1].0, "réponse", |e| e["content"]["body"] == reponse).await;
     tui.attendre("réponse à l'écran", |a| dernier(a).as_deref() == Some(reponse.as_str())).await;
     assert_eq!(autour(&tui.appli), None);
 }

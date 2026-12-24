@@ -9,7 +9,9 @@ essai() { # <fichier d'essai> <arguments…>
 compter() { # <condition> <fois> <commande…>
   local nom=$1 fois=$2 rouges=0; shift 2
   for i in $(seq "$fois"); do
-    if ! "$@" >"$J/$nom-$i.log" 2>&1; then
+    "$@" >"$J/$nom-$i.log" 2>&1; local code=$?
+    echo "$nom $i, sortie $code : $(grep -E "MESURE tour" "$J/$nom-$i.log" | sed "s/MESURE //" | paste -sd "|" -)"
+    if [ "$code" -ne 0 ]; then
       rouges=$((rouges + 1))
       [ "$rouges" -le 2 ] && { echo "--- $nom, échec au passage $i"; grep -E "MESURE|panicked|déjà chargée|attente trop|backfill|remontée" "$J/$nom-$i.log" | cut -c1-420 | tail -40; }
     fi
@@ -46,16 +48,11 @@ PY
       (source "$J/essai.env" && essai synapse --ignored --test-threads=1 "$@")
     }
     comme_la_ci() { passage reel_canal reel_liste reel_mentionner reel_message_trouve; }
-    compter comme-la-ci 10 comme_la_ci
-    ESSAI_ATTENTE_0=45 compter attente-avant-d-ouvrir 4 passage reel_message_trouve
+    # Avec un canal neuf à chaque tour. Les mêmes conditions qu'au premier lancement, où l'essai d'avant
+    # échouait 4 fois sur 10, 1 sur 4 et 6 sur 6.
     ESSAI_ATTENTE_1=45 compter attente-canal-ouvert 6 passage reel_message_trouve
-    export ESSAI_SANS_REMONTEE=1
-    ESSAI_ATTENTE_1=45 compter attente-sans-remontee 6 passage reel_message_trouve
-    compter ci-sans-remontee 6 comme_la_ci
-    echo "--- un passage de chaque, en entier"
-    for f in comme-la-ci-1 attente-canal-ouvert-1 attente-sans-remontee-1; do
-      echo "== $f"; grep -E "MESURE|remontée|backfill" "$J/$f.log" | cut -c1-260 | head -60
-    done
+    ESSAI_ATTENTE_0=45 compter attente-avant-d-ouvrir 8 passage reel_message_trouve
+    compter comme-la-ci 14 comme_la_ci
     outils/synapse-essai.sh arreter
     ;;
 esac
