@@ -30,8 +30,8 @@ export const COMPILATION = {
   darwin: {
     // Sans « strip » : si l'app s'arrête d'elle-même, le rapport de macOS peut nommer ses fonctions.
     env: { ...VITE, APPLE_SIGNING_IDENTITY: "-", CARGO_PROFILE_RELEASE_STRIP: "none" },
-    options: { "telle-quelle": ["--target", "aarch64-apple-darwin", "--bundles", "app"], ouverte: ["--target", "aarch64-apple-darwin", "--bundles", "app"] },
-    produit: "src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app",
+    options: { "telle-quelle": ["--target", "x86_64-apple-darwin", "--bundles", "app"], ouverte: ["--target", "x86_64-apple-darwin", "--bundles", "app"] },
+    produit: "src-tauri/target/x86_64-apple-darwin/release/bundle/macos/Alpaga.app",
     app: "Alpaga.app",
     binaire: "Alpaga.app/Contents/MacOS/alpaga",
   },

@@ -9,7 +9,7 @@ name: Essai de la source
 
 on:
   push:
-    branches: [gary/coque-essai-reunion-mac, gary/coque-essai-reunion-windows]
+    branches: [gary/coque-essai-reunion-mac-intel, gary/coque-essai-reunion-windows]
 
 permissions: {}
 
@@ -20,11 +20,12 @@ concurrency:
 jobs:
   mac:
     name: Parcours sur Mac
-    if: github.ref_name == 'gary/coque-essai-reunion-mac'
-    runs-on: macos-latest
+    if: github.ref_name == 'gary/coque-essai-reunion-mac-intel'
+    runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 75
+    # Une puce Intel compile environ quatre fois moins vite.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +95,7 @@ jobs:
         if: ${{ !cancelled() && steps.apps.outputs.compiler == 'oui' }}
         with:
           toolchain: ${{ steps.plan.outputs.rust }}
-          targets: aarch64-apple-darwin
+          targets: x86_64-apple-darwin
 
       - name: Construire l'app
         id: compile-telle-quelle
