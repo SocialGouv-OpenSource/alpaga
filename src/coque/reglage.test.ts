@@ -45,7 +45,7 @@ describe("réglage des intégrations", () => {
     expect([reglage.actif("studio"), reglage.actif("notes"), reglage.allume()]).toEqual([false, true, true]);
     await reglage.regler("notes", false);
     expect(reglage.allume()).toBe(false);
-    expect([vus[0], vus.at(-1)]).toEqual([true, false]);
+    expect([vus[0], vus[vus.length - 1]]).toEqual([true, false]);
     arreter();
     const avant = vus.length;
     await reglage.regler("studio", true);
