@@ -1,7 +1,7 @@
 // `node --test outils/essai-mur/seuils.test.mjs` : chaque seuil refuse ce qu'il doit refuser.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { guetter, machine, manques, rien, sorti, tenus, venu } from "./seuils.mjs";
+import { guetter, machine, manques, premierPlanSeul, rien, sorti, tenus, venu } from "./seuils.mjs";
 
 const ecran = [0, 0, 1024, 768];
 const barre = ["barre", "barre", "barre"];
@@ -13,6 +13,13 @@ test("le mur : les quatre à la fois", () => {
   assert.ok(tenus(venu(mur)));
   for (const defaut of [{ visible: false }, { devant: false }, { cadre: [0, 0, 1024, 728] }, { cadre: undefined }, { dessus: ["app", "app", "barre"] }, { dessus: undefined }])
     assert.equal(manques(venu({ ...mur, ...defaut })).length, 1, JSON.stringify(defaut));
+});
+
+test("le premier plan seul manque : ce n'est pas un échec du mur", () => {
+  assert.ok(premierPlanSeul(venu({ ...mur, devant: false })));
+  assert.ok(!premierPlanSeul(venu(mur)));
+  assert.ok(!premierPlanSeul(venu({ ...mur, visible: false })));
+  assert.ok(!premierPlanSeul(venu({ ...mur, devant: false, dessus: barre })));
 });
 
 test("après Échap : la fenêtre ordinaire", () => {

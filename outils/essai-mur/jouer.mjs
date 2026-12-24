@@ -9,12 +9,13 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SORTIR, VENIR, guetter, machine, manques, rien, sorti, tenus, venu } from "./seuils.mjs";
+import { SORTIR, VENIR, guetter, machine, manques, premierPlanSeul, rien, sorti, tenus, venu } from "./seuils.mjs";
 
 const ID = "fr.gouv.social.alpaga";
 const COMME_A_L_OUVERTURE = "--ouverture-de-session";
 const dormir = (ms) => new Promise((dit) => setTimeout(dit, ms));
 let ratés = 0;
+let sansReponse = 0;
 
 // Jamais sur le poste de quelqu'un : l'app y est peut-être déjà, avec ses données.
 const { GITHUB_ACTIONS, RUNNER_ENVIRONMENT, RUNNER_NAME = "" } = process.env;
@@ -31,7 +32,10 @@ function voir(titre, seuils, etat) {
   dire(`\n== ${titre}`);
   for (const [nom, tenu] of Object.entries(seuils)) dire(`${tenu ? "tenu  " : "MANQUÉ"} ${nom}`);
   dire(`relevé : ${JSON.stringify(etat)}`);
-  ratés += manques(seuils).length;
+  if (premierPlanSeul(seuils)) {
+    dire(`Le mur est là, mais « ${etat.quiDevant} » a gardé le premier plan. Ce n'est pas compté comme un échec du mur.`);
+    sansReponse++;
+  } else ratés += manques(seuils).length;
 }
 
 const config = join(process.env.APPDATA ?? "", ID);
@@ -75,14 +79,19 @@ async function jouer(app) {
   await dormir(5000);
   const encore = etat(un.processus.pid);
   voir("il y reste", venu(encore), encore);
-  let parti = true;
-  try {
-    fenetre("echap", un.processus.pid);
-  } catch {
-    parti = false;
+  if (premierPlanSeul(venu(encore))) {
+    dire("\n== Échap : NON PROUVÉ. L'app n'est pas devant, la touche n'est pas envoyée.");
+    sansReponse++;
+  } else {
+    let parti = true;
+    try {
+      fenetre("echap", un.processus.pid);
+    } catch {
+      parti = false;
+    }
+    const apres = await attendre(un.processus.pid, SORTIR, sorti);
+    voir(`Échap, sans un clic, l'en sort en ${SORTIR} s au plus`, { "la touche est partie dans l'app": parti, ...sorti(apres.lu) }, apres.lu);
   }
-  const apres = await attendre(un.processus.pid, SORTIR, sorti);
-  voir(`Échap, sans un clic, l'en sort en ${SORTIR} s au plus`, { "la touche est partie dans l'app": parti, ...sorti(apres.lu) }, apres.lu);
   dire(`journal :\n${lignes(un.debut).join("\n")}`);
   await quitter(un.processus);
 
@@ -113,5 +122,8 @@ if (quoi === "machine") {
   console.error("Usage : node jouer.mjs machine | node jouer.mjs app <alpaga.exe>");
   process.exit(2);
 }
-dire(ratés ? `\n${ratés} seuil(s) manqué(s).` : "\nTous les seuils sont tenus.");
-process.exit(ratés ? 1 : 0);
+// Un point sans réponse n'est ni un échec, ni une preuve : le lancement n'est pas vert pour autant.
+if (ratés) dire(`\n${ratés} seuil(s) manqué(s).`);
+if (sansReponse) dire(`\n${sansReponse} point(s) sans réponse : l'essai ne prouve pas tout.`);
+if (!ratés && !sansReponse) dire("\nTous les seuils sont tenus.");
+process.exit(ratés || sansReponse ? 1 : 0);

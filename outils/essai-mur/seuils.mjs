@@ -25,6 +25,12 @@ export const venu = (etat) => ({
   "elle couvre la barre des tâches": tous(etat, "app"),
 });
 
+/**
+ * Tout est venu, sauf le premier plan : Windows le refuse souvent à un programme lancé en fond. Ce n'est
+ * pas un échec du mur. Mais Échap ne partirait pas dans l'app : il reste non prouvé.
+ */
+export const premierPlanSeul = (seuils) => manques(seuils).join() === "elle est devant";
+
 /** Après Échap : une fenêtre ordinaire, toujours là. */
 export const sorti = (etat) => ({
   "la fenêtre est toujours montrée": etat.visible === true,
