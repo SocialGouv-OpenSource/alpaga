@@ -7,12 +7,16 @@
 //! déclaration vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
 //! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
 //!
-//! La coque dit deux choses à toute page, par un événement sur `window`, à son `load` puis à
+//! La coque dit trois choses à toute page, par un événement sur `window`, à son `load` puis à
 //! chaque changement. La page écoute donc dès son premier script, sans rien attendre avant :
 //!
 //! - `alpaga-plein-ecran` : si elle a tout l'écran (`detail` : vrai ou faux) ;
 //! - `alpaga-taille-du-texte` : la taille du texte du chat, que sa vue a déjà prise (`detail` :
-//!   1 pour 100 %, 2 pour 200 %).
+//!   1 pour 100 %, 2 pour 200 %) ;
+//! - `alpaga-devant` : si son onglet est devant (`detail` : vrai ou faux ; faux aussi quand elle
+//!   se ferme). Rien de plus : ni quel autre onglet y est, ni rien du chat. Tant que rien n'est
+//!   dit, elle se croit hors champ. Fenêtre réduite, l'onglet reste devant. Le navigateur peut le
+//!   lui dire (`document.visibilityState`), mais WebView2 n'y est pas tenu.
 //!
 //! La page ne peut ni les demander, ni changer la taille. Le navigateur lui signale aussi la
 //! taille à sa façon (`resize`), avant ou après l'événement : elle ne compte pas sur l'ordre.

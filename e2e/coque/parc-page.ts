@@ -76,6 +76,10 @@ export const lus = (produits: unknown[], lecture = {}) => ({
 export const rendre = (page: Page, donnees: unknown) =>
   page.evaluate((detail) => window.dispatchEvent(new CustomEvent("alpaga-source", { detail })), donnees);
 
+/** Ce que la coque dit quand l'onglet passe devant, ou n'y est plus. */
+export const devant = (page: Page, oui: boolean) =>
+  page.evaluate((detail) => window.dispatchEvent(new CustomEvent("alpaga-devant", { detail })), oui);
+
 /** Un grand mur : 240 produits inventés, noms longs et capitales compris. */
 export const GRAND_MUR = {
   titre: "Le PARC", entete: "Organisation fictive", source: "Inventé", date: "hier",

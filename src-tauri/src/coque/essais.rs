@@ -18,7 +18,7 @@ use super::{
         Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
     },
     epingles::Pins,
-    once_loaded,
+    front_told, once_loaded,
     registre::{self, Registered},
     reglage::Settings,
     regles::{Asked, FOCUS_END, FOCUS_START, FULLSCREEN_OFF, FULLSCREEN_ON, Generated, Message, Rules},
@@ -529,6 +529,73 @@ fn la_page_apprend_la_taille_du_texte() {
     // Une fois, dans ce que les deux vues partagent.
     assert_eq!(include_str!("vue.rs").matches("page_ready(app, key)").count(), 1);
     assert_eq!(include_str!("vue/webview2.rs").matches("page_ready").count(), 0);
+}
+
+/// Une page apprend qu'elle est devant quand elle finit de se charger, puis à chaque changement :
+/// une valeur chacun, et rien quand rien ne change.
+#[test]
+fn la_page_apprend_si_son_onglet_est_devant() {
+    assert_eq!(front_told(true), "window.dispatchEvent(new CustomEvent('alpaga-devant', { detail: true }))");
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.bring("notes");
+    // Elle se charge encore : rien à lui dire, elle se croit hors champ.
+    assert_eq!(shell.front_changes(), []);
+    assert_eq!(shell.front_anew("notes"), Some(true));
+    assert_eq!(shell.front_changes(), []);
+    // Un autre onglet passe devant ; il se charge encore, lui.
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.bring("studio");
+    assert_eq!(shell.front_changes(), [("notes", false)]);
+    assert_eq!(shell.front_changes(), []);
+    assert_eq!(shell.front_anew("studio"), Some(true));
+    // De l'un à l'autre, chacun entend le sien ; le chat devant, aucun ne l'est.
+    shell.bring("notes");
+    assert_eq!(shell.front_changes(), [("notes", true), ("studio", false)]);
+    shell.bring(CHAT);
+    assert_eq!(shell.front_changes(), [("notes", false)]);
+    // Parti et revenu entre deux passages : rien n'a changé pour elle.
+    shell.bring("studio");
+    shell.bring(CHAT);
+    assert_eq!(shell.front_changes(), []);
+    // Rechargée, elle ne sait plus rien : on le lui redit, même inchangé.
+    assert_eq!(shell.front_anew("notes"), Some(false));
+    shell.bring("notes");
+    assert_eq!(shell.front_changes(), [("notes", true)]);
+    assert_eq!(shell.front_anew("notes"), Some(true));
+    // Sa fermeture est demandée : elle n'est plus devant, même si son onglet l'est encore.
+    shell.0.lock().unwrap().tabs[0].closing = Some(true);
+    assert_eq!(shell.front_changes(), [("notes", false)]);
+    assert_eq!(shell.front_anew("absent"), None);
+}
+
+/// Rouverte dans le même onglet, une page neuve ne doit rien à la précédente. Et chacun des trois
+/// moments le dit : la page chargée, l'onglet qui change de place, la fermeture demandée.
+#[test]
+fn une_page_rouverte_apprend_de_nouveau_si_elle_est_devant() {
+    let shell = Shell::new();
+    shell.add_empty(&NOTES, notes(), true);
+    shell.bring("notes");
+    // Un onglet vide n'a pas de page.
+    assert_eq!((shell.front_anew("notes"), shell.front_changes()), (None, vec![]));
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert_eq!(shell.front_anew("notes"), Some(true));
+    shell.finish("notes");
+    assert_eq!(shell.front_changes(), []);
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.bring(CHAT);
+    // Pas encore chargée : `front_anew` le lui dira.
+    assert_eq!(shell.front_changes(), []);
+    assert_eq!(shell.front_anew("notes"), Some(false));
+
+    let source = include_str!("../coque.rs");
+    let body = |name: &str| {
+        let from = source.find(name).unwrap();
+        &source[from..from + source[from..].find("\n}\n").unwrap()]
+    };
+    assert!(body("pub fn page_ready(").contains("SHELL.front_anew(key)"));
+    assert!(body("fn apply(").contains("tell_front();"));
+    assert!(body("pub fn request_close(").contains("run_on_main_thread(tell_front)"));
 }
 
 /// Rien n'est dit à une page qui n'a pas fini de charger : elle n'écoute peut-être pas encore.
