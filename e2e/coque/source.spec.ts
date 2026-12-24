@@ -4,7 +4,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, commander, champ, etat, lus, messages, ouvrirParc, panneau, rendre, tuile } from "./parc-page";
+import { DEMO, commander, champ, devant, etat, lus, messages, ouvrirParc, panneau, rendre, tuile } from "./parc-page";
 
 const MOT = { genre: "actualiser", rang: 0, contenu: "" };
 const ERREUR = "le serveur est injoignable. Vérifiez votre connexion, puis réessayez";
@@ -181,6 +181,93 @@ test("sans source : ni « Actualiser », ni échec, ni demande", async ({ page }
   await ouvrirParc(page);
   await expect(page.locator("#actualiser")).toBeHidden();
   await expect(page.locator("#echec")).toBeHidden();
+  expect(await messages(page)).toEqual([]);
+});
+
+// La relecture sans qu'on la demande : ses attentes sont éprouvées dans `src/parc/relecture.test.ts` ;
+// ici, ce que la page en fait.
+
+const MINUTE = 60_000;
+/** La page ouverte, une première lecture finie, sous une horloge factice. */
+async function ouvrirAvecHorloge(page: Page, donnees = lus(AVANT)) {
+  await page.clock.install({ time: Date.UTC(2026, 0, 5, 9, 30) });
+  await ouvrirParc(page, donnees);
+  await rendre(page, donnees);
+}
+const demandes = async (page: Page) => (await messages(page)).length;
+
+test("devant, elle se relit toutes les cinq minutes, sans un mot ; jamais avant que la coque l'ait dit", async ({ page }) => {
+  await ouvrirAvecHorloge(page);
+  const avant = await etat(page).textContent();
+  await page.clock.runFor(4 * MINUTE);
+  expect(await demandes(page)).toBe(1);
+  await devant(page, true);
+  await page.clock.runFor(MINUTE);
+  expect(await messages(page)).toEqual([MOT, MOT]);
+  await rendre(page, lus(DEMO, { quand: Date.UTC(2026, 0, 5, 9, 35) }));
+  await expect(page.locator("#mur .tuile")).toHaveCount(32);
+  await expect(page.locator("#source")).toContainText(/à \d\d:35$/);
+  await expect(etat(page)).toHaveText(avant!);
+});
+
+test("ni un autre onglet devant, ni une page cachée ne se relisent ; au retour de l'un ou de l'autre, aussitôt", async ({ page }) => {
+  await ouvrirAvecHorloge(page);
+  const cacher = (etatVu: "visible" | "hidden") =>
+    page.evaluate((valeur) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => valeur });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, etatVu);
+  await devant(page, true);
+  await devant(page, false);
+  await page.clock.runFor(20 * MINUTE);
+  expect(await demandes(page)).toBe(1);
+  await devant(page, true);
+  await page.clock.runFor(1);
+  expect(await demandes(page)).toBe(2);
+  await rendre(page, lus(AVANT));
+  await cacher("hidden");
+  await page.clock.runFor(20 * MINUTE);
+  // Devant, mais cachée : il faut les deux.
+  await devant(page, true);
+  await page.clock.runFor(1);
+  expect(await demandes(page)).toBe(2);
+  await cacher("visible");
+  await page.clock.runFor(1);
+  expect(await demandes(page)).toBe(3);
+});
+
+test("un échec se dit une fois ; les suivants restent dans le bandeau, avec la date de la dernière réussite", async ({ page }) => {
+  await ouvrirAvecHorloge(page, lus(DEMO));
+  await devant(page, true);
+  const source = await page.locator("#source").textContent();
+  const phrase = `Produits non relus\u00a0: ${ERREUR}.`;
+  await page.clock.runFor(5 * MINUTE);
+  await rendre(page, lus(DEMO, { erreur: ERREUR }));
+  await expect(etat(page)).toHaveText(phrase);
+  // La personne a fait autre chose : le second échec n'efface pas ce qu'elle lit.
+  await tuile(page, "Bigorneau").click();
+  const lue = await etat(page).textContent();
+  expect(lue).not.toBe(phrase);
+  await page.clock.runFor(10 * MINUTE);
+  expect(await demandes(page)).toBe(3);
+  await rendre(page, lus(DEMO, { erreur: ERREUR }));
+  await expect(etat(page)).toHaveText(lue!);
+  await expect(page.locator("#echec")).toHaveText(phrase);
+  await expect(page.locator("#source")).toHaveText(source!);
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  // Demandé, il se dit toujours ; puis l'attente repart de dix minutes.
+  await bouton(page).click();
+  await rendre(page, lus(DEMO, { erreur: ERREUR }));
+  await expect(etat(page)).toHaveText(phrase);
+  await page.clock.runFor(10 * MINUTE);
+  expect(await demandes(page)).toBe(5);
+});
+
+test("sans source, devant pendant une heure : aucune demande", async ({ page }) => {
+  await page.clock.install();
+  await ouvrirParc(page);
+  await devant(page, true);
+  await page.clock.runFor(60 * MINUTE);
   expect(await messages(page)).toEqual([]);
 });
 

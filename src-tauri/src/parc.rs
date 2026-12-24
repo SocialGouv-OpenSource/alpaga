@@ -47,6 +47,7 @@ pub const PARC: Integration = {
         Embedded { path: "parc.css", body: include_bytes!("parc/parc.css") },
         Embedded { path: "mur.js", body: include_bytes!("parc/mur.js") },
         Embedded { path: "commandes.js", body: include_bytes!("parc/commandes.js") },
+        Embedded { path: "relecture.js", body: include_bytes!("parc/relecture.js") },
     ];
     parc.generated = &[DATA];
     parc.source = Some(Source { secret: "Clé d’accès à Grist", query: grist::query, shown });
@@ -449,6 +450,7 @@ mod tests {
             ("/parc.css", "text/css; charset=utf-8"),
             ("/mur.js", "text/javascript; charset=utf-8"),
             ("/commandes.js", "text/javascript; charset=utf-8"),
+            ("/relecture.js", "text/javascript; charset=utf-8"),
             ("/parc.json", "application/json"),
         ] {
             let response = get(path);
