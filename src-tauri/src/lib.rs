@@ -820,6 +820,36 @@ pub(crate) fn show_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        if let Err(e) = app.run_on_main_thread(move || raise_on_x11(&window)) {
+            tracing::warn!("fenêtre pas remise au premier plan : {e}");
+        }
+    }
+}
+
+/// Linux, X11 : présente la fenêtre avec l'heure du serveur X, sur le fil
+/// principal. `set_focus` la présente avec l'horodatage 0 (tao,
+/// `GDK_CURRENT_TIME`) ; un gestionnaire de fenêtres qui empêche le vol de
+/// focus, comme Muffin sous Cinnamon, refuse alors de la passer devant les
+/// autres (#1291). Un clic sur l'icône de la zone de notification arrive par
+/// D-Bus, sans événement GTK dont reprendre l'heure. Sous Wayland, `set_focus`
+/// suffit à ce que permet le compositeur : rien de plus.
+#[cfg(target_os = "linux")]
+fn raise_on_x11(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    let gtk_window = match window.gtk_window() {
+        Ok(gtk_window) => gtk_window,
+        Err(e) => {
+            tracing::warn!("fenêtre GTK introuvable, pas de premier plan : {e}");
+            return;
+        }
+    };
+    let Some(surface) = gtk_window.window() else {
+        tracing::warn!("fenêtre GTK pas encore affichée, pas de premier plan");
+        return;
+    };
+    if let Ok(x11) = surface.downcast::<gdkx11::X11Window>() {
+        gtk_window.present_with_time(gdkx11::x11_get_server_time(&x11));
     }
 }
 
