@@ -1,8 +1,9 @@
 # 0001. Consigner les décisions d'architecture dans le dépôt
 
 - **Date** : 2026-12-24
-- **Statut** : proposé
+- **Statut** : accepté
 - **Équipe** : toutes
+- **Équipes engagées** : toutes
 - **Tickets et PR** : #1314, #1313
 
 ## Contexte

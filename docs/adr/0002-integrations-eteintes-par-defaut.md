@@ -1,8 +1,9 @@
 # 0002. Une intégration en onglet reste éteinte tant que le poste ne l'allume pas
 
 - **Date** : 2026-12-23, consignée le 2026-12-24
-- **Statut** : proposé, à relire par l'équipe des onglets
+- **Statut** : accepté
 - **Équipe** : onglets
+- **Équipes engagées** : onglets, chat
 - **Tickets et PR** : #1163, #1164, #1165
 
 ## Contexte
@@ -29,4 +30,4 @@ La page d'un onglet a sa propre origine et son propre stockage.
 
 ## Options écartées
 
-Elles n'ont pas été consignées au moment de la décision. À compléter par l'équipe des onglets à la relecture.
+Elles n'ont pas été consignées au moment de la décision. L'équipe des onglets les ajoute ici (#1318) : c'est le seul complément attendu sur cet ADR.

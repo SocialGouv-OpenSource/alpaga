@@ -23,15 +23,19 @@ Un choix qui se défait en une PR n'a pas besoin d'ADR : le ticket suffit.
 3. Ouvrir une PR, avec le statut « proposé ». Sa relecture est le moment où les autres équipes donnent leur avis.
 4. Avant la fusion, passer le statut à « accepté » et ajouter la ligne à la liste ci-dessous.
 
+**Qui accepte.** Un ADR est accepté quand les équipes qu'il engage, nommées dans son en-tête, l'ont relu dans la PR sans objection. Une équipe qui n'a pas répondu après un jour ouvré ne bloque pas la fusion : l'auteur le note dans la PR. Elle peut toujours demander qu'un nouvel ADR remplace la décision.
+
+**Le numéro.** Deux équipes qui écrivent en même temps peuvent prendre le même. La PR qui trouve son numéro pris dans `main` le change avant sa fusion.
+
 Une décision acceptée ne se réécrit pas. Si elle change, un nouvel ADR la remplace, et l'ancien le dit dans son statut. Seules les corrections de forme se font sur place.
 
 Une décision prise avant ce dossier se consigne après coup, avec sa vraie date.
 
-Le dépôt est public : ni nom de personne, ni adresse de serveur, ni secret, comme partout ailleurs.
+Le dépôt est public : ni nom de personne, ni adresse de serveur, ni secret, ni service interne qui n'est pas public, comme partout ailleurs.
 
 ## La liste
 
 | N° | Décision | Statut | Équipe |
 |---|---|---|---|
-| [0001](0001-consigner-les-decisions.md) | Consigner les décisions d'architecture dans le dépôt | proposé | toutes |
-| [0002](0002-integrations-eteintes-par-defaut.md) | Une intégration en onglet reste éteinte tant que le poste ne l'allume pas | proposé | onglets |
+| [0001](0001-consigner-les-decisions.md) | Consigner les décisions d'architecture dans le dépôt | accepté | toutes |
+| [0002](0002-integrations-eteintes-par-defaut.md) | Une intégration en onglet reste éteinte tant que le poste ne l'allume pas | accepté | onglets |
