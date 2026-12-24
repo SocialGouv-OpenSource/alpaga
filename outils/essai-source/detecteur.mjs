@@ -130,3 +130,43 @@ export async function detecteurDuDock(poste, { seuil, notes }) {
     if (!(await attendreLeDock(true))) throw new Error("le Dock n'est pas revenu après le détecteur");
   }
 }
+
+/**
+ * Mac. Le Dock reste-t-il à moitié sorti quand on le retire juste après l'avoir mis au repos, comme la
+ * coque ? Une fenêtre unie le dit sans l'app : 0 puis 5 puis 6, et 6 d'emblée. Une observation : aucun
+ * verdict, et rien de ce qui casse ici n'arrête la suite.
+ */
+export async function observerFenetreVide(poste, { seuil, notes }) {
+  for (const [nom, ordre] of [["5 puis 6, comme la coque", "5,6"], ["6 d'emblée", "6"]]) {
+    let fenetre;
+    try {
+      poste.souris("milieu");
+      fenetre = poste.fenetreVide();
+      await dormir(3000);
+      // Par-dessus le Dock : la fenêtre seule, à quoi tout le reste se compare.
+      const sansDock = poste.bande();
+      const lire = async (quand) => {
+        if (!fenetre.vit()) throw new Error("la fenêtre s'est fermée");
+        const ecarts = [];
+        for (const attente of [2000, 3000]) {
+          await dormir(attente);
+          ecarts.push(partDeBande(sansDock, poste.bande(), seuil).dit);
+        }
+        notes.dire(`OBSERVÉ : fenêtre vide, ${nom}, ${quand} : ${ecarts.join(" puis ")} du bas de l'écran ; options ${poste.presentation()} ; le Dock se dit en ${poste.dock().place.split(" dans ")[0]} ; fenêtres : ${poste.fenetresDuDock().join(" ; ") || "aucune"}`);
+      };
+      fenetre.ordonner("0");
+      await lire("options à 0");
+      fenetre.ordonner(ordre);
+      await lire("au repos");
+      poste.souris("bas");
+      await lire("souris en bas");
+    } catch (erreur) {
+      notes.dire(`::warning::Fenêtre vide, ${nom} : pas observée (${erreur.message}). Le reste se joue.`);
+    } finally {
+      await Promise.resolve().then(() => fenetre?.fermer()).catch(() => {});
+      await Promise.resolve().then(() => poste.souris("milieu")).catch(() => {});
+    }
+    // Le cas suivant, et l'app ensuite, partent d'un Dock revenu.
+    if (!(await attendre(() => poste.dock().vu, 10))) notes.dire("::warning::Fenêtre vide : le Dock n'est pas revenu après elle");
+  }
+}

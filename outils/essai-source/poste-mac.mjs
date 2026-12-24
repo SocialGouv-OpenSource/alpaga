@@ -2,6 +2,7 @@
 //
 // L'app est ouverte par LaunchServices, comme un double clic, et pilotée par `mac.swift`.
 
+import { spawn } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -233,6 +234,23 @@ export function posteMac({ app, sortie, travail }) {
       seulementSurGitHub();
       commande("defaults", ["write", "com.apple.dock", "autohide", "-bool", String(oui)]);
       commande("killall", ["Dock"]);
+    },
+    /** La fenêtre unie de `fenetre-vide.swift`. Seulement sur une machine jetable. */
+    fenetreVide() {
+      seulementSurGitHub();
+      const programme = join(travail, "fenetre-vide");
+      commande("swiftc", ["-O", "-o", programme, join(import.meta.dirname, "fenetre-vide.swift")], { timeout: 120_000 });
+      const lancee = spawn(programme, [], { stdio: ["pipe", "ignore", "ignore"] });
+      // Fermée d'elle-même : l'ordre suivant ne doit pas arrêter le parcours.
+      for (const lui of [lancee, lancee.stdin]) lui.on("error", () => {});
+      return {
+        vit: () => lancee.exitCode === null && lancee.signalCode === null,
+        ordonner: (ordre) => void lancee.stdin.write(`${ordre}\n`),
+        async fermer() {
+          lancee.stdin.end();
+          if (!(await attendre(() => lancee.exitCode !== null || lancee.signalCode !== null, 5))) lancee.kill("SIGKILL");
+        },
+      };
     },
     souris: (ou) => void mac("souris", ou),
     touche: (laquelle) => void mac("touche", pid, laquelle),

@@ -39,7 +39,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { certificat } from "./certificat.mjs";
 import { aLaMachine, attendre, change, dormir, porteurs, propre, rang, seulementSurGitHub } from "./commun.mjs";
-import { detecteur, detecteurDuDock, partDeBande } from "./detecteur.mjs";
+import { detecteur, detecteurDuDock, observerFenetreVide, partDeBande } from "./detecteur.mjs";
 import { CHEMIN, grist, matrix, proxy } from "./serveurs.mjs";
 
 const CASE = "~^Le PARC \\(essai\\)";
@@ -712,6 +712,7 @@ export async function verifier(poste, { travail, notes = carnet(), ouvrir }) {
   if (poste.ecran && !(await detecteur(poste, { seuil: FENETRE_DESSINEE, notes, ouvrir }))) throw new Error("le détecteur de fenêtres est aveugle : rien n'est compilé");
   // Mac : le Dock se juge sur ce qui est dessiné.
   if (poste.cacherLeDock && !(await detecteurDuDock(poste, { seuil: DOCK_DESSINE, notes }))) throw new Error("le bas de l'écran ne dit pas si le Dock est là : rien n'est compilé");
+  if (poste.fenetreVide) await observerFenetreVide(poste, { seuil: DOCK_DESSINE, notes });
   notes.dire(manques.length ? `=== Pilotage possible ; ${manques.length} chose(s) manqueront à la source` : "=== La machine permet tout");
   return notes;
 }
