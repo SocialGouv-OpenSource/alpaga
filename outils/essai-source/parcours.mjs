@@ -31,7 +31,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { certificat } from "./certificat.mjs";
-import { aLaMachine, attendre, dormir, porteurs, propre, seulementSurGitHub } from "./commun.mjs";
+import { aLaMachine, attendre, change, dormir, porteurs, propre, seulementSurGitHub } from "./commun.mjs";
 import { CHEMIN, grist, matrix, proxy } from "./serveurs.mjs";
 
 const CASE = "~^Le PARC \\(essai\\)";
@@ -555,12 +555,21 @@ export async function micro(poste, { politique, notes = carnet() }) {
   return notes;
 }
 
-/** Un bouton de la sonde, cliqué comme par une main : la réponse, et ce que le système a ouvert. */
+/**
+ * Sous Windows, la fenêtre de choix de l'écran n'est pas une fenêtre du système : le navigateur la
+ * dessine dans la sienne, et aucune liste de fenêtres ne la montre. On compare donc l'écran avant et
+ * après le clic. Mesuré sur le lancement 51467552436 : 33 % de l'écran change quand elle s'ouvre,
+ * moins de 3 % après un refus (la réponse de la sonde).
+ */
+const FENETRE_DESSINEE = 0.1;
+
+/** Un bouton de la sonde, cliqué comme par une main : la réponse, et ce qui s'est ouvert à l'écran. */
 async function demanderA(poste, nom, image, { observer, dire }) {
   const { lit } = pas(poste);
-  const refus = () => (propre(poste.journal()).match(/coque : capture d'écran refusée à l'onglet « parc »/g) ?? []).length;
+  const lignesDe = (quoi) => propre(poste.journal()).split(`${quoi} à l'onglet « parc »`).length - 1;
+  const refus = () => lignesDe("coque : capture d'écran refusée");
   if (!(await attendre(() => poste.voit("onglet", nom), 30))) throw new Error("la sonde n'est pas dans la page");
-  const [avant, lignes] = [new Set(poste.fenetres()), refus()];
+  const [avant, lignes, ecranAvant] = [new Set(poste.fenetres()), refus(), await poste.ecran?.()];
   await poste.cliquerPourDeVrai("onglet", nom);
   const lire = async () => new RegExp(`réponse, ${nom} : ([^,.]+), geste (\\w+)`).exec(await lit());
   const fini = await attendre(async () => {
@@ -571,13 +580,15 @@ async function demanderA(poste, nom, image, { observer, dire }) {
   await dormir(1000);
   const neuves = poste.fenetres().filter((fenetre) => !avant.has(fenetre)).map((fenetre) => fenetre.split("|")[1]);
   const filtre = refus() - lignes;
-  observer(`« ${nom} » : ${rendu} ; geste ${geste} ; fenêtre neuve : ${neuves.join(", ") || "aucune"}${poste.page ? ` ; ${filtre} refus du filtre au journal` : ""}`);
+  const part = ecranAvant ? change(ecranAvant, await poste.ecran()) : 0;
+  const ouvert = neuves.length > 0 || part >= FENETRE_DESSINEE;
+  observer(`« ${nom} » : ${rendu} ; geste ${geste} ; fenêtre neuve : ${neuves.join(", ") || "aucune"}${ecranAvant ? ` ; ${(part * 100).toFixed(1)} % de l'écran a changé` : ""}${poste.page ? ` ; ${filtre} refus du filtre au journal` : ""}`);
   try {
     poste.photo(`${image}-${nom.replace(/\W+/g, "-")}`);
   } catch (erreur) {
     dire(`Image impossible : ${erreur.message}`);
   }
-  return { rendu, geste, neuves, filtre };
+  return { rendu, geste, ouvert, filtre, passees: lignesDe("coque : essai, capture d'écran laissée passer") };
 }
 
 /** Les deux noms de la dictée, regardés sans être appelés. « oui/non » : avec préfixe, puis sans. */
@@ -606,7 +617,7 @@ async function toutEstRefuse(poste, notes, image, filtre = false) {
     const vu = await demanderA(poste, nom, image, notes);
     notes.condition(`« ${nom} » : la page a bien reçu un geste`, vu.geste === "oui");
     voir(`« ${nom} » : refusé (${vu.rendu})`, attendu instanceof RegExp ? attendu.test(vu.rendu) : vu.rendu === attendu);
-    voir(`« ${nom} » : aucune fenêtre du système`, vu.neuves.length === 0);
+    voir(`« ${nom} » : aucune fenêtre ne s'ouvre à l'écran`, !vu.ouvert);
     if (filtre) {
       if (nom === "Demander l’écran") notes.temoin("politique ouverte, la demande arrive au filtre, qui la refuse et le dit", vu.filtre === 1);
       else observer(`le cadre : ${vu.filtre ? "c'est notre filtre qui refuse" : "le moteur web refuse avant de demander à notre filtre"}`);
@@ -616,7 +627,7 @@ async function toutEstRefuse(poste, notes, image, filtre = false) {
     const vu = await demanderA(poste, "Dicter", image, notes);
     notes.condition("« Dicter » : la page a bien reçu un geste", vu.geste === "oui");
     voir(`« Dicter » : refusé (${vu.rendu})`, vu.rendu === "absent");
-    voir("« Dicter » : aucune fenêtre du système", vu.neuves.length === 0);
+    voir("« Dicter » : aucune fenêtre ne s'ouvre à l'écran", !vu.ouvert);
   }
 }
 
@@ -670,8 +681,9 @@ export async function ecran(poste, { barrieres, notes = carnet() }) {
       // Un seul geste : la fenêtre du système resterait devant le suivant.
       const vu = await demander("Demander l’écran");
       notes.condition("la page a bien reçu un geste", vu.geste === "oui");
-      notes.temoin("sans barrière, la demande part vraiment", vu.rendu === "en attente" || vu.neuves.length > 0);
-      notes.temoin("et la recherche de fenêtres en voit une neuve", vu.neuves.length > 0);
+      notes.temoin("sans barrière, la demande part vraiment", vu.rendu === "en attente" || vu.ouvert);
+      notes.temoin("et la fenêtre de choix se voit à l'écran", vu.ouvert);
+      if (poste.systeme !== "mac") notes.temoin("le journal dit que le filtre l'a laissée passer, et n'annonce aucun refus", vu.passees === 1 && vu.filtre === 0);
     } else {
       await toutEstRefuse(poste, notes, `ecran-${barrieres}`, barrieres === "filtre");
     }
@@ -774,7 +786,8 @@ const LENTEUR = 12_000;
 
 /**
  * Windows : la coque coupe le micro en rechargeant la page, qui doit dire pourquoi. Micro inventé,
- * moteur factice (`ouvrir-les-barrieres.mjs`). Chaque tour a son app :
+ * moteur factice (`ouvrir-les-barrieres.mjs`). Chaque tour a son app, et part de données vides : elle
+ * est tuée à la fin, et la troisième ouverture mal finie de suite montrerait l'écran de secours.
  *  - la page revient lentement : c'est le cas qui ratait ;
  *  - le même, sans que la page demande la raison : le témoin, l'ancien comportement ;
  *  - la page revient normalement.
@@ -792,6 +805,7 @@ export async function voix(poste, { notes = carnet() }) {
   ]) {
     dire(`=== Le micro coupé par la coque : ${titre}`);
     try {
+      poste.menage();
       poserLeParcSeul(poste);
       // Le moteur factice ne le lit pas ; l'app vérifie seulement qu'il est là.
       const modele = join(poste.config, "modele-factice");

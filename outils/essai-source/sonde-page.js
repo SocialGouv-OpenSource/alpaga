@@ -71,6 +71,8 @@
     var rang = window.length;
     var cadre = document.createElement("iframe");
     cadre.src = "https://exemple.invalid/";
+    // Hors de la mise en page : il ne doit rien déplacer, le parcours compare l'écran avant et après.
+    Object.assign(cadre.style, { position: "fixed", left: "-2000px" });
     document.body.appendChild(cadre);
     ecran(window[rang], dire);
   });

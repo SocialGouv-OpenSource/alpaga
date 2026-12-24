@@ -1,7 +1,7 @@
 # Parcours d'essai de la source (branche jetable) : les gestes que Node ne sait pas faire sous
 # Windows. « quitter » est repris d'essai-ouvertures-windows.ps1.
 #
-# Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png> | droits <fichier> | approuve <certificat> | fenetres toutes
+# Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png|.bmp> | droits <fichier> | approuve <certificat> | fenetres toutes
 param([Parameter(Mandatory)] [string] $Geste, [Parameter(Mandatory)] [string] $Quoi)
 $ErrorActionPreference = "Stop"
 
@@ -10,7 +10,8 @@ if ($Geste -eq "photo") {
   $ecran = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $image = New-Object System.Drawing.Bitmap $ecran.Width, $ecran.Height
   [System.Drawing.Graphics]::FromImage($image).CopyFromScreen($ecran.Location, [System.Drawing.Point]::Empty, $ecran.Size)
-  $image.Save($Quoi)
+  # « .bmp » : pour comparer deux images point par point (`change`, commun.mjs).
+  $image.Save($Quoi, $(if ($Quoi -like "*.bmp") { [System.Drawing.Imaging.ImageFormat]::Bmp } else { [System.Drawing.Imaging.ImageFormat]::Png }))
   exit 0
 }
 

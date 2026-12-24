@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium } from "@playwright/test";
-import { ID, SERVICE, attendre, commande, seulementSurGitHub } from "./commun.mjs";
+import { ID, SERVICE, aLaMachine, attendre, commande, seulementSurGitHub } from "./commun.mjs";
 import { gestes } from "./pages.mjs";
 
 const REGLAGES = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
@@ -121,6 +121,12 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     cliquerPourDeVrai: (vue, nom) => poste.cliquer(vue, nom),
     /** Toutes les fenêtres visibles : « numéro|programme ». */
     fenetres: () => ps("fenetres", "toutes").split(/\r?\n/).filter(Boolean),
+    /** L'écran entier, point par point. */
+    ecran: aLaMachine(() => {
+      const fichier = join(travail, "ecran.bmp");
+      ps("photo", fichier);
+      return readFileSync(fichier);
+    }),
     vit: () => !!processus && processus.exitCode === null,
     /** Les options reçues par le navigateur de cette vue : celles de l'app et celles du parcours. */
     async options(vue) {

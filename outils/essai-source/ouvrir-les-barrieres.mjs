@@ -5,7 +5,7 @@
 //   ALPAGA_ESSAI_SANS_BARRIERE saute le correctif, pour le témoin, et le journal dit quels processus
 //   font tourner les deux pages : le parcours doit en arrêter un sans se tromper ;
 // - **Windows** : la politique de la page n'interdit plus ni le micro ni l'écran, pour voir ce que
-//   font les filtres quand la demande leur parvient ; la même variable laisse passer l'écran.
+//   font les filtres quand la demande leur parvient ; la même variable laisse passer l'écran, et le journal le dit.
 //   L'option qui coupe la dictée est retirée : c'est son témoin, regardé sans être appelé.
 //   La voix du PARC est compilée (`--features voix`), avec un moteur factice à la place de la
 //   bibliothèque en C++. Le micro n'est accordé à la page que si ALPAGA_ESSAI_VOIX est posée : sans
@@ -68,7 +68,12 @@ export const changements = {
       const debut = texte.indexOf("capture d'écran refusée");
       if (debut < 0) throw new Error("filtre de l'écran introuvable");
       const fin = texte.indexOf("})),", debut);
-      return texte.slice(0, debut) + changer(texte.slice(debut, fin), "args.SetCancel(true)", `args.SetCancel(${SANS}.is_none())`) + texte.slice(fin);
+      // Le témoin laisse passer : son journal le dit, au lieu d'annoncer un refus.
+      const ligne = texte.lastIndexOf("tracing::warn!", debut);
+      const refus = texte.slice(ligne, texte.indexOf(";", debut) + 1);
+      const passe = changer(refus, "capture d'écran refusée", "essai, capture d'écran laissée passer");
+      const suite = changer(texte.slice(ligne, fin), "args.SetCancel(true)", `args.SetCancel(${SANS}.is_none())`);
+      return texte.slice(0, ligne) + changer(suite, refus, `if ${SANS}.is_some() { ${passe} } else { ${refus} }`) + texte.slice(fin);
     },
   },
 };

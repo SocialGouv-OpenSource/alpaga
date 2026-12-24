@@ -30,6 +30,26 @@ export async function attendre(essai, secondes = 20, pas = 400) {
   }
 }
 
+/** Une image non compressée, telle que Windows l'écrit : où commencent ses points, et leur forme. */
+function image(octets) {
+  const [largeur, hauteur, taille] = [octets.readInt32LE(18), Math.abs(octets.readInt32LE(22)), octets.readUInt16LE(28) / 8];
+  if (octets.toString("latin1", 0, 2) !== "BM" || taille < 3) throw new Error("image de l'écran illisible");
+  return { largeur, hauteur, taille, debut: octets.readUInt32LE(10), rang: Math.ceil((largeur * taille) / 4) * 4 };
+}
+
+/** La part de l'écran qui a changé entre deux images de même taille, de 0 à 1. */
+export function change(avant, apres) {
+  const [a, b] = [image(avant), image(apres)];
+  if (["largeur", "hauteur", "taille"].some((quoi) => a[quoi] !== b[quoi])) throw new Error("l'écran a changé de taille");
+  let points = 0;
+  for (let y = 0; y < a.hauteur; y++)
+    for (let x = 0; x < a.largeur; x++) {
+      const ici = y * a.rang + x * a.taille;
+      if ([0, 1, 2].some((i) => avant[a.debut + ici + i] !== apres[b.debut + ici + i])) points++;
+    }
+  return points / (a.largeur * a.hauteur);
+}
+
 /** Les espaces insécables se lisent comme les autres. */
 export const propre = (texte) => texte.replace(/\s+/gu, " ").trim();
 
