@@ -45,6 +45,10 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
 #scene{flex:1;min-height:0;position:relative;isolation:isolate}
 /* Chaque zone qui défile le redit : elle n'hérite pas de la scène, et le moteur prendrait le balayage. */
 #scene,#mur,#panneau{touch-action:pan-y}
+/* Enlevée par `mur.js` dès qu'il tourne. Cachée d'abord, à la vue comme à la voix : elle ne paraît
+   que s'il ne vient pas. L'attente reste quand les animations sont réduites. */
+#panne{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-size:1.45em;visibility:hidden;animation:panne 1ms 4s forwards!important}
+@keyframes panne{to{visibility:visible}}
 #mur{height:100%;overflow:hidden auto;padding:4px;margin:0 -4px;display:grid;grid-template-columns:repeat(var(--colonnes,15),minmax(0,1fr));grid-auto-rows:minmax(2.75em,1fr);gap:clamp(3px,.3vw,8px);font-size:14px}
 .groupe{display:contents}
 .tuile,.repere{min-width:0;display:grid;place-items:center;position:relative;border-radius:clamp(4px,.35vw,10px);line-height:1.08;min-height:0;padding:0 3px;text-align:center}

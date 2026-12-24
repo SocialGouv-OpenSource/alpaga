@@ -274,6 +274,49 @@ test("plein écran : demandé sur un geste, quitté par le bouton ou par Échap 
   await expect(page.getByRole("button", { name: "Plein écran", exact: true })).toBeVisible();
 });
 
+for (const mouvement of ["no-preference", "reduce"] as const)
+  test(`un script que le moteur ne lit pas : la page le dit, ${mouvement === "reduce" ? "animations réduites" : "avec les animations"}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: mouvement });
+    await ouvrirParc(page);
+    await page.route("**/mur.js", (route) => route.fulfill({ contentType: "text/javascript", body: "const = ;" }));
+    await page.goto("http://parc.localhost/index.html");
+    const panne = page.getByRole("alert");
+    // Ni vue, ni dite, le temps qu'une page ordinaire démarre.
+    await expect(panne).toHaveCount(0);
+    await expect(panne).toHaveText("Le PARC ne s’est pas chargé. Votre système est peut-être trop ancien.", { timeout: 10_000 });
+    await expect(panne).toBeInViewport({ ratio: 1 });
+    expect(await contraste(panne)).toBeGreaterThanOrEqual(4.5);
+  });
+
+test("quand tout va bien, la phrase de panne ne paraît jamais", async ({ page }) => {
+  // Lue à chaque image, dès que la feuille de style est là (rien n'est peint avant), et jusqu'après
+  // l'attente.
+  await page.addInitScript(() => {
+    const w = window as unknown as { vues: string[] };
+    w.vues = [];
+    const lire = () => {
+      const panne = document.getElementById("panne");
+      if (panne && document.styleSheets.length) w.vues.push(getComputedStyle(panne).visibility);
+      requestAnimationFrame(lire);
+    };
+    lire();
+    document.addEventListener("readystatechange", lire);
+  });
+  await ouvrirParc(page);
+  // Un poste lent : le script met deux secondes à venir.
+  await page.route("**/mur.js", async (route) => {
+    await new Promise((suite) => setTimeout(suite, 2000));
+    await route.fallback();
+  });
+  await page.goto("http://parc.localhost/index.html");
+  await expect(page.locator("html")).toHaveAttribute("data-pret", "oui");
+  await page.waitForTimeout(2500);
+  await expect(page.locator("#panne")).toHaveCount(0);
+  const vues = await page.evaluate(() => (window as unknown as { vues: string[] }).vues);
+  expect(vues.length).toBeGreaterThan(0);
+  expect(vues).not.toContain("visible");
+});
+
 const INVENTE = "aucun fichier parc.json sur ce poste";
 const REFUSE = "le fichier parc.json de ce poste est refusé (produit n° 2 non valide)";
 
@@ -457,6 +500,17 @@ const coupes = (page: Page, ou: string) =>
     }),
   );
 const LONGS = ["Champignonnière", "HYDROMÉTÉOROLOGIE", "Constantinopolitaine", "Bourgmestre-greffier", "ANTHROPOPHAGIQUEMENT", "STRCHMPFTZWRGBKL", "Réf12345678901234567890"];
+
+test("un mot long se coupe entre ses syllabes, un code de dix en dix", async ({ page }) => {
+  const attendus = [
+    "Cham|pi|gnon|nière", "HYDRO|MÉ|TÉO|RO|LO|GIE", "Constan|ti|no|po|li|taine", "Bourgmestre-greffier", "ANTHRO|PO|PHA|GI|QUE|MENT",
+    "STRCHMPFTZ|WRGBKL", "Réf1234567|8901234567|890", "Sentier des écu|reuils", "Épou|van|tail", "Télé|phé|ri|que", "Coque|li|cot",
+    "Obser|va|toire des mon|ta|gnes", "Accro|chage", "Pro|gram|ma|tion", "Biblio|thè|que", "Agglo|mé|ra|tion", "Moulin",
+  ];
+  const produits = attendus.map((nom) => ({ nom: nom.replaceAll("|", ""), departement: "D1", phase: 0, audience: 0 }));
+  await ouvrirParc(page, { ...GRAND_MUR, produits });
+  expect((await page.locator(".tuile span").allTextContents()).map((nom) => nom.replaceAll("\u00ad", "|"))).toEqual(attendus);
+});
 
 for (const [quoi, width, height] of [
   ["1920 × 1080", 1920, 1080],

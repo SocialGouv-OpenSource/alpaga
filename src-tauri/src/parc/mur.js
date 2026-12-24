@@ -50,20 +50,26 @@ const CONSONNE = "(?![aeiouyàâäéèêëîïôöùûüœæ])\\p{L}";
 /**
  * Où un mot long peut se couper, trois lettres au moins de chaque côté : avant une syllabe
  * (« écu|reuils », « champi|gnon »), ou entre deux consonnes qui ne vont pas ensemble
- * (« champignon|nière »).
+ * (« champignon|nière »). La forme se lit sur les trois lettres d'avant, la barre et les quatre
+ * d'après. Pas d'assertion arrière : un Mac d'avant macOS 13.3 ne lirait pas le fichier.
  */
 const SYLLABE = new RegExp(
-  `(?<=\\p{L}{2}${VOYELLE})(?=(?:gn|(?:${CONSONNE})[rlh]?)${VOYELLE}\\p{L})` +
-    `|(?<=\\p{L}${VOYELLE}(?:${CONSONNE}))(?=(?!h)(?:${CONSONNE})${VOYELLE}\\p{L})(?<!g(?=n))(?<![bcdfgkptv](?=[rl]))`,
-  "giu",
+  `^(?:\\p{L}{2}${VOYELLE}\\|(?:gn|${CONSONNE}[rlh]?)${VOYELLE}\\p{L}` +
+    `|\\p{L}${VOYELLE}(?!g\\|n|[bcdfgkptv]\\|[rl])${CONSONNE}\\|(?!h)${CONSONNE}${VOYELLE}\\p{L})`,
+  "iu",
 );
+function couper(mot) {
+  const lettres = [...mot];
+  const coupe = (i) => i > 2 && SYLLABE.test(`${lettres.slice(i - 3, i).join("")}|${lettres.slice(i, i + 4).join("")}`);
+  return lettres.map((lettre, i) => (coupe(i) ? "\u00ad" : "") + lettre).join("");
+}
 /**
  * Un nom à écrire dans une tuile, avec ses traits d'union possibles. Le navigateur n'en trouve
  * pas dans les sigles ni les capitales. Ce qui n'a pas de syllabe, un code par exemple, en
  * reçoit de dix en dix. Le nom dit, lui, reste entier.
  */
 const cesures = (nom) =>
-  nom.replace(/\p{L}{9,}/gu, (mot) => mot.replace(SYLLABE, "\u00ad")).replace(/[^\s\u00ad-]{15,}/gu, (bloc) => bloc.replace(/.{10}(?=.{3})/gu, "$&\u00ad"));
+  nom.replace(/\p{L}{9,}/gu, couper).replace(/[^\s\u00ad-]{15,}/gu, (bloc) => bloc.replace(/.{10}(?=.{3})/gu, "$&\u00ad"));
 
 /**
  * La largeur du plus long morceau qui ne se coupe pas, en tailles de texte, avec la vraie police.
@@ -72,7 +78,7 @@ const cesures = (nom) =>
 function mesurer() {
   const regle = el("div", "mesure");
   const ajouter = (nom, classe) => {
-    for (const bout of nom.split(/(?<=[\s-])/u))
+    for (const bout of nom.match(/[^\s-]*[\s-]|[^\s-]+/gu))
       bout.split("\u00ad").forEach((morceau, i, tous) => regle.append(el("span", classe, morceau.trim() + (i < tous.length - 1 ? "\u2010" : ""))));
   };
   produits.forEach((p) => ajouter(cesures(p.nom), "nom"));
@@ -622,4 +628,6 @@ async function demarrer() {
   repos();
   document.documentElement.dataset.pret = "oui";
 }
+// La page tourne : la phrase qui dit le contraire s'en va avant d'avoir paru.
+$("panne").remove();
 demarrer().catch(() => dire("Les produits n’ont pas pu être lus. Fermez l’onglet, puis ouvrez-le de nouveau.", "erreur"));
