@@ -43,7 +43,7 @@ Trois fichiers de texte, en UTF-8. Le PARC refuse un fichier qui porte un champ 
 
 ### `integrations.json`
 
-Il allume Le PARC sur ce PC. À enregistrer en UTF-8 **sans marque d'ordre (BOM)** : avec elle, l'app ne le lit pas, et rien ne s'allume.
+Il allume Le PARC sur ce PC.
 
 ```json
 {
@@ -144,7 +144,7 @@ Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre c
 
 | Ce qu'on voit | Ce qu'il faut regarder |
 |---|---|
-| Aucune case « Le PARC (essai) » | `integrations.json` : son dossier, son nom, et qu'il est sans marque d'ordre. Alpaga doit avoir été quitté, pas seulement fermé |
+| Aucune case « Le PARC (essai) » | `integrations.json` : son dossier, son nom (le Bloc-notes peut ajouter `.txt`), et son contenu. Alpaga doit avoir été quitté, pas seulement fermé |
 | Le bandeau « Données de démonstration » | La raison est écrite à côté : le plus souvent, la clé manque, ou rien n'a encore été lu |
 | « Produits non relus » | La raison est écrite à côté. Les produits d'avant restent affichés, avec leur date |
 | Le chat se connecte, mais pas Grist | Le proxy : réglé par protocole ou par un script de configuration, il fait échouer la lecture. Un proxy unique (« hôte:port ») marche |
