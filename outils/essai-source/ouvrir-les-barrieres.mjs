@@ -23,7 +23,8 @@ const ici = (nom) => readFileSync(join(import.meta.dirname, nom), "utf8");
 /** Mac : les processus des deux pages, au journal, trois secondes après la création de l'onglet. */
 const MOTEURS = `
         let teller = app.clone();
-        std::thread::spawn(move || {
+        // Le témoin n'arrête aucun moteur : rien de plus que l'app ne doit y tourner.
+        if ${SANS}.is_none() { std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(3));
             let app = teller.clone();
             let _ = teller.run_on_main_thread(move || {
@@ -38,7 +39,7 @@ const MOTEURS = `
                     });
                 }
             });
-        });`;
+        }); }`;
 
 /** Remplace un texte qui doit être là une fois, et une seule. */
 function changer(texte, avant, apres) {

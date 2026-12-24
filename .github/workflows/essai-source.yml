@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 75
     env:
       APPLE_SIGNING_IDENTITY: "-"
+      # Si l'app s'arrête d'elle-même, le rapport de macOS peut alors nommer ses fonctions.
+      CARGO_PROFILE_RELEASE_STRIP: "none"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,19 +61,15 @@ jobs:
       - name: Construire l'app
         run: npm run tauri build -- --target aarch64-apple-darwin --bundles app
 
-      - name: Le parcours
-        timeout-minutes: 20
-        run: node outils/essai-source/parcours.mjs jouer src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/parcours"
+      # La source se joue en dernier, avec cette app-là : la compilation suivante l'écraserait.
+      - name: Garder l'app telle quelle
+        id: telle-quelle
+        run: |
+          mkdir "$RUNNER_TEMP/telle-quelle"
+          ditto src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app "$RUNNER_TEMP/telle-quelle/Alpaga.app"
 
-      # Resté posé, il couperait les téléchargements de la suite.
-      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
-        if: ${{ !cancelled() }}
-        run: node outils/essai-source/parcours.mjs nettoyer
-
-      # Même si le parcours a un échec : c'est une autre question.
       - name: Reconstruire, avec la sonde de l'écran dans la page
         id: sonde
-        if: ${{ !cancelled() && hashFiles('src-tauri/target/aarch64-apple-darwin/release/alpaga') != '' }}
         run: |
           node outils/essai-source/ouvrir-les-barrieres.mjs
           npm run tauri build -- --target aarch64-apple-darwin --bundles app
@@ -90,6 +88,18 @@ jobs:
         if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
         timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs ecran src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/ecran-aucune" aucune
+
+      # En dernier : il finit par la question du trousseau, dont la fenêtre couvre l'écran et ne se
+      # ferme pas. Même si un sujet d'avant a un échec : c'est une autre question.
+      - name: Le parcours
+        if: ${{ !cancelled() && steps.telle-quelle.outcome == 'success' }}
+        timeout-minutes: 20
+        run: node outils/essai-source/parcours.mjs jouer "$RUNNER_TEMP/telle-quelle/Alpaga.app" resultat "$RUNNER_TEMP/parcours"
+
+      # Resté posé, il couperait l'envoi des images.
+      - name: Retirer le proxy d'essai, quoi qu'il soit arrivé
+        if: ${{ !cancelled() }}
+        run: node outils/essai-source/parcours.mjs nettoyer
 
       - name: Images et journal
         if: ${{ !cancelled() }}

@@ -114,7 +114,7 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     },
     /** Sans lui laisser le choix, avec les programmes de ses pages. */
     tuer() {
-      if (processus) commande("taskkill", ["/f", "/t", "/pid", String(processus.pid)]);
+      if (processus?.exitCode === null) commande("taskkill", ["/f", "/t", "/pid", String(processus.pid)]);
       processus = null;
     },
     // Playwright envoie de vraies touches et de vrais clics au moteur : il y voit une personne.
@@ -128,6 +128,9 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       return readFileSync(fichier);
     }),
     vit: () => !!processus && processus.exitCode === null,
+    /** Partie d'elle-même, sans que le parcours l'ait demandé. */
+    disparue: () => !!processus && processus.exitCode !== null,
+    fin: async () => [`code de fin : ${processus?.exitCode}`],
     /** Les options reçues par le navigateur de cette vue : celles de l'app et celles du parcours. */
     async options(vue) {
       return (await demanderAuNavigateur(vue, "SystemInfo.getInfo")).commandLine;
@@ -143,7 +146,6 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     /** La clé est-elle au Gestionnaire d'identification ? Son nom seulement. */
     clePresente: () => commande("cmdkey", ["/list"]).includes(SERVICE),
     // Windows ne pose pas de question pour une clé rangée par la même personne.
-    demandes: () => [],
     provoquerUneDemande: null,
     droits(fichier) {
       const lignes = ps("droits", fichier).trim().split(/\r?\n/).map((ligne) => ligne.split("|"));

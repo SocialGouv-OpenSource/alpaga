@@ -12,8 +12,13 @@
   var dit = place.appendChild(document.createElement("p"));
   dit.textContent = "sonde prête";
   // Regardé, pas demandé : le témoin n'a pas à faire poser une question de plus.
-  // Les deux noms de la dictée : dans la page, dans un cadre neuf atteint par son rang, puis par
-  // son élément.
+  // Chaque fonction est cherchée dans la page, dans un cadre neuf atteint par son rang, puis par son
+  // élément. D'abord celle qui demande l'écran.
+  function demande(vue) {
+    var appareils = vue.navigator.mediaDevices;
+    return appareils && typeof appareils.getDisplayMedia === "function" ? "oui" : "non";
+  }
+  // Puis les deux noms de la dictée.
   function noms(vue) {
     return ["webkitSpeechRecognition", "SpeechRecognition"].map(function (nom) {
       return typeof vue[nom] === "undefined" ? "non" : "oui";
@@ -23,7 +28,10 @@
   var neuf = document.body.appendChild(document.createElement("iframe"));
   neuf.hidden = true;
   var vus = [noms(window), noms(window[rang]), noms(neuf.contentWindow)];
+  var fonctions = [demande(window), demande(window[rang]), demande(neuf.contentWindow)];
   neuf.remove();
+  place.appendChild(document.createElement("p")).textContent =
+    "fonction de l’écran : page " + fonctions[0] + ", rang " + fonctions[1] + ", cadre " + fonctions[2] + ".";
   place.appendChild(document.createElement("p")).textContent =
     "dictée " + (vus.join().indexOf("oui") < 0 ? "absente" : "présente") + ", avec et sans préfixe : page " + vus[0].join("/") + ", rang " + vus[1].join("/") + ", cadre " + vus[2].join("/") + ".";
 

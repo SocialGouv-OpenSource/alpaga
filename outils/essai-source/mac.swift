@@ -3,13 +3,12 @@
 //
 //   autorise                      l'accessibilité est-elle ouverte à cet outil ?
 //   fenetres <pid>                combien de fenêtres ordinaires à l'écran
-//   trousseau                     les fenêtres du système qui demandent un mot de passe ou un accord
 //   devant <pid> | quitter <pid>  la mettre devant ; la quitter, comme le Dock
 //   textes <pid>                  ce qui se lit, une ligne par texte
 //   voit <pid> <genre> <nom>      cet élément est-il là ? genre : commande, champ
 //   presser <pid> <nom>           presser un bouton, un choix, une case, un onglet
 //   cliquer <pid> <nom>           cliquer dessus à la souris, comme une main
-//   ecran                         toutes les fenêtres à l'écran, une par ligne
+//   ecran                         toutes les fenêtres à l'écran, une par ligne, et qui les dessine
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
 //
 // <nom> : le nom exact, ou une expression régulière précédée de « ~ ».
@@ -99,12 +98,6 @@ case "autorise":
 case "fenetres":
   let lui = Int(pid())
   print(fenetres().filter { $0[kCGWindowOwnerPID as String] as? Int == lui && $0[kCGWindowLayer as String] as? Int == 0 }.count)
-case "trousseau":
-  let siens = ["SecurityAgent", "coreauthd", "coreautha", "LocalAuthenticationRemoteService"]
-  for fenetre in fenetres() {
-    let nom = fenetre[kCGWindowOwnerName as String] as? String ?? ""
-    if siens.contains(nom) { print(nom) }
-  }
 case "devant":
   guard let app = NSRunningApplication(processIdentifier: pid()) else { finir("app introuvable") }
   app.activate()
@@ -141,7 +134,9 @@ case "cliquer":
 case "ecran":
   for fenetre in fenetres() {
     let qui = fenetre[kCGWindowOwnerName as String] as? String ?? "?"
-    print("\(fenetre[kCGWindowNumber as String] as? Int ?? 0)|\(qui)")
+    let cadre = fenetre[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    let taille = "\(Int(cadre["Width"] ?? 0))x\(Int(cadre["Height"] ?? 0))"
+    print("\(fenetre[kCGWindowNumber as String] as? Int ?? 0)|\(qui)|\(fenetre[kCGWindowLayer as String] as? Int ?? 0)|\(taille)")
   }
 case "saisir":
   let tape = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""

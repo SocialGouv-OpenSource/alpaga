@@ -50,6 +50,9 @@ export function change(avant, apres) {
   return points / (a.largeur * a.hauteur);
 }
 
+/** Le numéro d'une fenêtre : elle le garde, même si elle change de place ou de taille. */
+export const rang = (fenetre) => fenetre.split("|")[0];
+
 /** Les espaces insécables se lisent comme les autres. */
 export const propre = (texte) => texte.replace(/\s+/gu, " ").trim();
 

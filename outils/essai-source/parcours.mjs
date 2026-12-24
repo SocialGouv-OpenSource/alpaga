@@ -31,7 +31,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { certificat } from "./certificat.mjs";
-import { aLaMachine, attendre, change, dormir, porteurs, propre, seulementSurGitHub } from "./commun.mjs";
+import { aLaMachine, attendre, change, dormir, porteurs, propre, rang, seulementSurGitHub } from "./commun.mjs";
 import { CHEMIN, grist, matrix, proxy } from "./serveurs.mjs";
 
 const CASE = "~^Le PARC \\(essai\\)";
@@ -130,6 +130,23 @@ function pas(poste) {
   };
 }
 
+/** L'app est-elle partie d'elle-même ? Le dit en clair, avec ce que le système en sait. */
+async function direLaFin(poste, { dire }) {
+  if (!poste.disparue()) return false;
+  dire("OBSERVÉ : l'app s'est fermée d'elle-même, sans que le parcours l'ait demandé");
+  const lignes = await Promise.resolve().then(() => poste.fin()).catch((erreur) => [`raison illisible : ${erreur.message}`]);
+  lignes.forEach((ligne) => dire(`  ${ligne}`));
+  // Dit une fois : le poste l'oublie.
+  poste.tuer();
+  return true;
+}
+
+/** Après une erreur : ce qui se lisait à l'écran, ou pourquoi il n'y a plus rien à lire. */
+async function direOuOnEnEst(poste, notes) {
+  if (await direLaFin(poste, notes)) return;
+  if (poste.vit()) notes.dire(`À l'écran : ${(await pas(poste).lit().catch(() => "illisible")).slice(0, 1500)}`);
+}
+
 /** Retire le proxy d'essai, même s'il n'a été posé qu'à moitié. Ne lève jamais. */
 async function sansProxy(poste, { dire }) {
   for (let essai = 1; essai <= 3; essai++) {
@@ -207,8 +224,8 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     } catch (erreur) {
       notes.casse(titre, erreur);
       image(`echec-${titre.slice(0, 7).replace(/\W+/g, "-")}`);
-      if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
-      await poste.quitter().catch(() => {});
+      await direOuOnEnEst(poste, notes);
+      await poste.quitter().catch(() => poste.tuer());
     }
   };
 
@@ -255,7 +272,7 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     image("2-certificat-refuse");
     poste.approuver(papiers.autorite);
     https = notes.condition("la machine approuve maintenant ce certificat", await attendre(() => poste.approuve(serveur), 20));
-    if (!https) return;
+    if (!https) return poste.refus && observer(`ce qu'en dit la machine : ${poste.refus(serveur)}`);
     await actualiser();
     temoin("approuvé, la même page montre les produits", await montre("Parcours Deux"));
     const [demande] = g.vu.demandes;
@@ -341,18 +358,24 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     temoin("sans proxy réglé, la demande ne passe plus par lui", (await attendre(async () => !/Produits non relus/.test(await lit()), 25)) && relais.vu.tunnels.length === passes);
   });
 
+  const programme = (fenetre) => fenetre.split("|")[1];
+  let ouvertes = null;
+  let guetEnPanne = false;
   await point("Point 4. L'app quittée, puis rouverte, serveur éteint", ["https", "produits"], async () => {
     await poste.quitter();
     const trouve = porteurs(poste.dossiers, cle);
     voir(`app fermée, la clé n'est dans aucun de ses fichiers (${trouve.lus} lus, ${trouve.muets} fermés)`, trouve.trouves.length === 0);
     await g.eteindre();
     const avant = g.vu.demandes.length;
-    const demandes = [];
+    // Toute fenêtre neuve est notée, sans savoir laquelle serait la question du trousseau : c'est le
+    // dernier point qui l'apprendra.
+    const deja = new Set(poste.fenetres().map(rang));
+    ouvertes = [];
     const guet = setInterval(() => {
       try {
-        demandes.push(...poste.demandes());
+        ouvertes.push(...poste.fenetres().filter((fenetre) => !deja.has(rang(fenetre))).map(programme));
       } catch {
-        demandes.push("guet en panne");
+        guetEnPanne = true;
       }
     }, 700);
     try {
@@ -371,15 +394,7 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     } finally {
       clearInterval(guet);
     }
-    if (!poste.provoquerUneDemande) {
-      observer("fenêtre du trousseau : sans objet ici, Windows n'en a pas pour une clé rangée par la même personne");
-      return;
-    }
-    voir(`aucune fenêtre du trousseau pendant tout ce temps ${[...new Set(demandes)].join(", ")}`, demandes.length === 0);
-    const autre = await poste.provoquerUneDemande();
-    temoin("un autre programme qui demande la clé fait paraître la fenêtre, et le guet la voit", autre.vue);
-    voir("cet autre programme n'a pas eu la clé", !autre.lue);
-    voir("la fenêtre est repartie", autre.partie);
+    if (!poste.provoquerUneDemande) observer("fenêtre du trousseau : sans objet ici, Windows n'en a pas pour une clé rangée par la même personne");
   });
 
   await point("Point 5. Se déconnecter", ["produits"], async () => {
@@ -425,6 +440,35 @@ export async function jouer(celui, { travail, notes = carnet() }) {
     await poste.quitter();
   });
 
+  // En dernier, sur Mac : la fenêtre du trousseau reste à l'écran, et rien ne se joue plus derrière elle.
+  const question = "Point 4, fin. La question du trousseau";
+  if (poste.provoquerUneDemande)
+    await point(question, [], async () => {
+      // Le point 5 a effacé la clé : l'app la range à nouveau, dans des données vides.
+      if (poste.vit()) await poste.quitter();
+      poste.menage();
+      poser("grist.json", configuration(g.adresse));
+      poser("integrations.json", { parc: true });
+      await lancer("4-trousseau");
+      await reglages();
+      if (!poste.clePresente()) {
+        await poste.saisir("chat", "Clé d’accès à Grist", cle);
+        await poste.cliquer("chat", "Enregistrer la clé");
+      }
+      notes.condition("la clé est au trousseau", await attendre(() => poste.clePresente(), 15));
+      await poste.quitter();
+      const { neuves, lue } = await poste.provoquerUneDemande();
+      observer(`fenêtre neuve, « numéro|programme|calque|taille » : ${neuves.join(" ; ") || `aucune, parmi ${poste.fenetres().join(" ; ")}`}`);
+      image("4-trousseau");
+      temoin("un autre programme qui demande la clé fait paraître une fenêtre, et le guet la voit", neuves.length > 0);
+      voir("cet autre programme n'a pas eu la clé", !lue);
+      const siens = new Set(neuves.map(programme));
+      if (!ouvertes) return nonJoue("aucune fenêtre du trousseau pendant la relance", "la relance n'a pas été jouée");
+      notes.condition("le guet a tenu pendant toute la relance", !guetEnPanne);
+      observer(`fenêtres ouvertes pendant la relance : ${[...new Set(ouvertes)].join(", ") || "aucune"}`);
+      if (siens.size) voir("aucune fenêtre du trousseau pendant la relance", !ouvertes.some((nom) => siens.has(nom)));
+    });
+
   if (poste.vit()) await poste.quitter().catch(() => poste.tuer());
   if (!(await sansProxy(poste, notes))) dire("::warning::le proxy d'essai est resté posé");
   // Rien ne doit rester ouvert : le processus finirait sans rendre la main.
@@ -463,7 +507,6 @@ export async function verifier(poste, { travail, notes = carnet() }) {
     }
   };
   await essayer("le trousseau se lit, et n'a rien au nom de la source", () => !poste.clePresente());
-  if (poste.essayerLeGuet) await essayer("le guet voit la fenêtre du trousseau quand un programme demande ce qui n'est pas à lui", () => poste.essayerLeGuet());
   await essayer("un certificat inventé se fabrique, et n'est pas approuvé d'avance", () => {
     papiers = certificat(mkdtempSync(join(travail, "essai-")));
     serveur = join(papiers.autorite, "..", "serveur.pem");
@@ -569,16 +612,17 @@ async function demanderA(poste, nom, image, { observer, dire }) {
   const lignesDe = (quoi) => propre(poste.journal()).split(`${quoi} à l'onglet « parc »`).length - 1;
   const refus = () => lignesDe("coque : capture d'écran refusée");
   if (!(await attendre(() => poste.voit("onglet", nom), 30))) throw new Error("la sonde n'est pas dans la page");
-  const [avant, lignes, ecranAvant] = [new Set(poste.fenetres()), refus(), await poste.ecran?.()];
+  const [avant, lignes, ecranAvant] = [new Set(poste.fenetres().map(rang)), refus(), await poste.ecran?.()];
   await poste.cliquerPourDeVrai("onglet", nom);
   const lire = async () => new RegExp(`réponse, ${nom} : ([^,.]+), geste (\\w+)`).exec(await lit());
   const fini = await attendre(async () => {
+    if (poste.disparue()) return [null, "rien, l'app s'est fermée", "inconnu"];
     const lu = await lire();
     return lu && lu[1] !== "en attente" && lu;
   }, 8);
   const [, rendu, geste] = fini ?? (await lire()) ?? [null, "rien", "inconnu"];
   await dormir(1000);
-  const neuves = poste.fenetres().filter((fenetre) => !avant.has(fenetre)).map((fenetre) => fenetre.split("|")[1]);
+  const neuves = poste.fenetres().filter((fenetre) => !avant.has(rang(fenetre))).map((fenetre) => fenetre.split("|")[1]);
   const filtre = refus() - lignes;
   const part = ecranAvant ? change(ecranAvant, await poste.ecran()) : 0;
   const ouvert = neuves.length > 0 || part >= FENETRE_DESSINEE;
@@ -588,7 +632,17 @@ async function demanderA(poste, nom, image, { observer, dire }) {
   } catch (erreur) {
     dire(`Image impossible : ${erreur.message}`);
   }
-  return { rendu, geste, ouvert, filtre, passees: lignesDe("coque : essai, capture d'écran laissée passer") };
+  const fermee = await direLaFin(poste, { dire });
+  return { rendu, geste, ouvert, fermee, filtre, passees: lignesDe("coque : essai, capture d'écran laissée passer") };
+}
+
+/** La fonction qui demande l'écran, regardée sans être appelée : dans la page, puis dans deux cadres. */
+async function lireLEcran(poste, { observer }) {
+  const { lit } = pas(poste);
+  const lue = await attendre(async () => /fonction de l’écran : page (oui|non), rang (oui|non), cadre (oui|non)\./.exec(await lit()), 30);
+  if (!lue) throw new Error("la sonde ne dit rien de l'écran");
+  observer(lue[0]);
+  return lue.slice(1);
 }
 
 /** Les deux noms de la dictée, regardés sans être appelés. « oui/non » : avec préfixe, puis sans. */
@@ -612,9 +666,16 @@ async function optionDeLaDictee(poste, { observer }) {
 /** L'écran, par la page et par un cadre ; sur Mac, la dictée aussi. `filtre` : politique ouverte. */
 async function toutEstRefuse(poste, notes, image, filtre = false) {
   const { voir, observer } = notes;
+  const encoreLa = ({ fermee }) => {
+    if (fermee) throw Object.assign(new Error("la page a demandé, et l'app s'est fermée"), { faute: "la coque" });
+  };
+  const fonctions = await lireLEcran(poste, notes);
+  // Windows garde la fonction, et refuse la demande.
+  if (poste.systeme === "mac") voir("ni la page ni ses cadres n'ont la fonction qui demande l'écran", fonctions.every((vue) => vue === "non"));
   const attendu = poste.systeme === "mac" ? "absent" : /^(NotAllowedError|AbortError)$/;
   for (const nom of ["Demander l’écran", "Demander l’écran par un cadre"]) {
     const vu = await demanderA(poste, nom, image, notes);
+    encoreLa(vu);
     notes.condition(`« ${nom} » : la page a bien reçu un geste`, vu.geste === "oui");
     voir(`« ${nom} » : refusé (${vu.rendu})`, attendu instanceof RegExp ? attendu.test(vu.rendu) : vu.rendu === attendu);
     voir(`« ${nom} » : aucune fenêtre ne s'ouvre à l'écran`, !vu.ouvert);
@@ -625,6 +686,7 @@ async function toutEstRefuse(poste, notes, image, filtre = false) {
   }
   if (poste.systeme === "mac") {
     const vu = await demanderA(poste, "Dicter", image, notes);
+    encoreLa(vu);
     notes.condition("« Dicter » : la page a bien reçu un geste", vu.geste === "oui");
     voir(`« Dicter » : refusé (${vu.rendu})`, vu.rendu === "absent");
     voir("« Dicter » : aucune fenêtre ne s'ouvre à l'écran", !vu.ouvert);
@@ -652,10 +714,13 @@ async function poserLaSonde(poste) {
  *  - « app » : l'app telle quelle (Windows), ou la même avec la sonde dans sa page (Mac) ;
  *  - « filtre » (Windows) : la politique de la page n'interdit plus rien, il reste le filtre ;
  *  - « aucune » : le témoin, sans correctif sur Mac, sans filtre ni politique sous Windows.
+ *
+ * Sur Mac, la preuve est un contraste : la fonction est absente de la page avec le correctif, présente
+ * sans lui. L'appeler sans lui n'est qu'une observation : au lancement 51470471081, l'app s'est fermée.
  */
 export async function ecran(poste, { barrieres, notes = carnet() }) {
   const { voir, observer, dire } = notes;
-  const { lit, demo, reglages } = pas(poste);
+  const { demo, reglages } = pas(poste);
   dire(`=== L'écran, barrières : ${barrieres}`);
   try {
     poserLeParcSeul(poste);
@@ -679,17 +744,24 @@ export async function ecran(poste, { barrieres, notes = carnet() }) {
     } else voir("ni la page ni ses cadres n'ont de quoi dicter, sous aucun des deux noms", dictee === "absente" && noms.every((nom) => nom === "non"));
     if (barrieres === "aucune") {
       // Un seul geste : la fenêtre du système resterait devant le suivant.
+      const fonctions = await lireLEcran(poste, notes);
+      // Windows garde la fonction dans tous les cas : elle n'y prouve rien.
+      if (poste.systeme === "mac") notes.temoin("sans le correctif, la page et ses cadres ont la fonction qui demande l'écran", fonctions.every((vue) => vue === "oui"));
       const vu = await demander("Demander l’écran");
-      notes.condition("la page a bien reçu un geste", vu.geste === "oui");
-      notes.temoin("sans barrière, la demande part vraiment", vu.rendu === "en attente" || vu.ouvert);
-      notes.temoin("et la fenêtre de choix se voit à l'écran", vu.ouvert);
-      if (poste.systeme !== "mac") notes.temoin("le journal dit que le filtre l'a laissée passer, et n'annonce aucun refus", vu.passees === 1 && vu.filtre === 0);
+      if (poste.systeme === "mac") {
+        observer(`sans le correctif, la demande ${vu.fermee ? "ferme l'app" : vu.ouvert ? "ouvre une fenêtre" : "n'ouvre rien"}`);
+      } else {
+        notes.condition("la page a bien reçu un geste", vu.geste === "oui");
+        notes.temoin("sans barrière, la demande part vraiment", vu.rendu === "en attente" || vu.ouvert);
+        notes.temoin("et la fenêtre de choix se voit à l'écran", vu.ouvert);
+        notes.temoin("le journal dit que le filtre l'a laissée passer, et n'annonce aucun refus", vu.passees === 1 && vu.filtre === 0);
+      }
     } else {
       await toutEstRefuse(poste, notes, `ecran-${barrieres}`, barrieres === "filtre");
     }
   } catch (erreur) {
     notes.casse("écran", erreur);
-    if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
+    await direOuOnEnEst(poste, notes);
   }
   poste.tuer();
   return notes;
@@ -775,7 +847,7 @@ export async function onglet(poste, { notes = carnet() }) {
   } catch (erreur) {
     notes.casse("onglet", erreur);
     image("onglet-echec");
-    if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
+    await direOuOnEnEst(poste, notes);
   }
   poste.tuer();
   return notes;
@@ -794,7 +866,7 @@ const LENTEUR = 12_000;
  */
 export async function voix(poste, { notes = carnet() }) {
   const { voir, observer, condition, dire } = notes;
-  const { lit, demo, reglages } = pas(poste);
+  const { demo, reglages } = pas(poste);
   const PARC = "~^Le PARC($|,)";
   const OUVERT = "Micro ouvert, couper";
   const sonde = readFileSync(join(import.meta.dirname, "sonde-voix.js"), "utf8").trim();
@@ -860,7 +932,7 @@ export async function voix(poste, { notes = carnet() }) {
       }
     } catch (erreur) {
       notes.casse(`voix, ${titre}`, erreur);
-      if (poste.vit()) dire(`À l'écran : ${(await lit().catch(() => "illisible")).slice(0, 1500)}`);
+      await direOuOnEnEst(poste, notes);
     }
     try {
       poste.photo(`voix-${nom}`);
@@ -873,12 +945,12 @@ export async function voix(poste, { notes = carnet() }) {
   return notes;
 }
 
-/** Du journal de l'app, seules les lignes de la coque sortent, sans rien de secret. */
+/** Du journal de l'app, seules les lignes de la coque et d'un arrêt brutal sortent, sans rien de secret. */
 export function publier(travail, sortie, notes) {
   const lignes = [];
   for (const nom of readdirSync(travail).filter((nom) => /^brut-.*\.log$/.test(nom))) {
     const brut = join(travail, nom);
-    lignes.push(`--- ${nom.slice(5, -4)}`, ...readFileSync(brut, "utf8").split("\n").filter((ligne) => /coque : |panicked/.test(ligne)));
+    lignes.push(`--- ${nom.slice(5, -4)}`, ...readFileSync(brut, "utf8").split("\n").filter((ligne, i, toutes) => /coque : |panicked|Terminating app due to/.test(ligne) || /panicked/.test(toutes[i - 1] ?? "")));
     rmSync(brut);
   }
   const tout = notes.secrets.reduce((reste, secret) => reste.replaceAll(secret, "<inventé>"), lignes.join("\n"));
@@ -911,15 +983,17 @@ if (process.argv[1] === import.meta.filename) {
   }
   if (!sansApp) poste.menage();
   await poste.preparer();
+  const notes = carnet();
   const gestes = {
-    verifier: () => verifier(poste, { travail }),
-    jouer: () => jouer(poste, { travail }),
-    micro: () => micro(poste, { politique: reste[3] }),
-    ecran: () => ecran(poste, { barrieres: reste[3] }),
-    onglet: () => onglet(poste, {}),
-    voix: () => voix(poste, {}),
+    verifier: () => verifier(poste, { travail, notes }),
+    jouer: () => jouer(poste, { travail, notes }),
+    micro: () => micro(poste, { politique: reste[3], notes }),
+    ecran: () => ecran(poste, { barrieres: reste[3], notes }),
+    onglet: () => onglet(poste, { notes }),
+    voix: () => voix(poste, { notes }),
   };
-  const notes = await gestes[geste]();
+  // Même après une erreur que personne n'attendait, le journal de l'app sort : c'est lui qui l'explique.
+  await Promise.resolve().then(gestes[geste]).catch((erreur) => notes.casse(geste, erreur));
   if (geste === "verifier") process.exit(0);
   publier(travail, sortie, notes);
   process.exit(notes.bilan());
