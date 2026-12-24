@@ -36,10 +36,10 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { certificat } from "./certificat.mjs";
 import { aLaMachine, attendre, change, dormir, porteurs, propre, rang, seulementSurGitHub } from "./commun.mjs";
-import { detecteur } from "./detecteur.mjs";
+import { detecteur, detecteurDuDock, partDeBande } from "./detecteur.mjs";
 import { CHEMIN, grist, matrix, proxy } from "./serveurs.mjs";
 
 const CASE = "~^Le PARC \\(essai\\)";
@@ -710,6 +710,8 @@ export async function verifier(poste, { travail, notes = carnet(), ouvrir }) {
   }
   // Windows : sans image de l'écran qui se compare, rien ne dirait qu'une fenêtre s'est ouverte.
   if (poste.ecran && !(await detecteur(poste, { seuil: FENETRE_DESSINEE, notes, ouvrir }))) throw new Error("le détecteur de fenêtres est aveugle : rien n'est compilé");
+  // Mac : le Dock se juge sur ce qui est dessiné.
+  if (poste.cacherLeDock && !(await detecteurDuDock(poste, { seuil: DOCK_DESSINE, notes }))) throw new Error("le bas de l'écran ne dit pas si le Dock est là : rien n'est compilé");
   notes.dire(manques.length ? `=== Pilotage possible ; ${manques.length} chose(s) manqueront à la source` : "=== La machine permet tout");
   return notes;
 }
@@ -784,6 +786,8 @@ export async function micro(poste, { politique, notes = carnet() }) {
  * moins de 3 % après un refus (la réponse de la sonde).
  */
 const FENETRE_DESSINEE = 0.1;
+/** Le Dock couvre les trois quarts de la bande lue en bas de l'écran ; un filet au bord, bien moins. */
+const DOCK_DESSINE = 0.1;
 
 /** Un bouton de la sonde, cliqué comme par une main : la réponse, et ce qui s'est ouvert à l'écran. */
 async function demanderA(poste, nom, image, { observer, dire }) {
@@ -1041,7 +1045,7 @@ const DOCK_MASQUE = 2 | 4;
  * `barrieres` : « app », avec le correctif ; « aucune », le témoin, où le Dock doit venir. Sans lui,
  * un Dock qu'on ne voit pas ne prouverait rien.
  */
-export async function dock(poste, { barrieres, notes = carnet() }) {
+export async function dock(poste, { barrieres, reference, notes = carnet() }) {
   const { voir, temoin, condition, observer, dire } = notes;
   const { demo, reglages, ouvrir } = pas(poste);
   const corrige = barrieres === "app";
@@ -1064,7 +1068,32 @@ export async function dock(poste, { barrieres, notes = carnet() }) {
     if (!vu) throw new Error("la page ne passe pas en plein écran");
     await dormir(1500);
   };
+  /**
+   * Dix secondes, une lecture toutes les demi-secondes : où le Dock dit être, et ce que le serveur de
+   * fenêtres en sait. Une observation : seule l'image du bas de l'écran dit ce qui est dessiné. Rend
+   * cette image, prise au bout de deux secondes, puis à la fin.
+   */
+  const suivre = async (quand) => {
+    const lus = [];
+    let tot;
+    for (let i = 0; i < 20; i++) {
+      if (i === 4) tot = poste.bande();
+      const [place, fenetres] = [poste.dock().place.split(" dans ")[0], poste.fenetresDuDock().join(" ; ") || "aucune"];
+      const lu = `${place} ; fenêtres : ${fenetres}`;
+      if (lus.at(-1)?.lu !== lu) lus.push({ lu, t: (i / 2).toFixed(1) });
+      await dormir(500);
+    }
+    for (const { t, lu } of lus) observer(`${quand}, vers ${t} s : le Dock se dit en ${lu}`);
+    return [tot, poste.bande()];
+  };
+  const part = (avant, apres) => partDeBande(avant, apres, DOCK_DESSINE);
+  /** L'écart de plusieurs images avec une autre : le Dock est vu s'il l'est dans l'une d'elles. */
+  const parts = (avant, images) => {
+    const lues = images.map((lue) => part(avant, lue));
+    return { vu: lues.some(({ vu }) => vu), dit: lues.map(({ dit }) => dit).join(" puis ") };
+  };
   dire(`=== Le Dock et la page en plein écran, ${corrige ? "avec" : "sans"} le correctif`);
+  if (!corrige) rmSync(reference, { force: true });
   try {
     poserLeParcSeul(poste);
     await poste.lancer(`dock-${barrieres}`, corrige ? {} : { ALPAGA_ESSAI_SANS_BARRIERE: "1" });
@@ -1072,19 +1101,34 @@ export async function dock(poste, { barrieres, notes = carnet() }) {
     await reglages();
     await ouvrir(PAGE_SEULE);
     if (!condition(`avant, le Dock est à l'écran (${poste.dock().place})`, await auRepos())) throw new Error("la suite ne prouverait rien");
+    const seule = poste.bande();
     const croix = await poste.voit("chat", FERMER);
     await entrerEnGrand();
     voir("passer en plein écran ne ferme pas l'app", poste.vit());
     const demande = poste.presentation();
     if (corrige) voir(`l'app demande au système de masquer le Dock (${demande})`, demande === DOCK_MASQUE);
     else temoin(`sans le correctif, le Dock n'est masqué qu'au repos (${demande})`, demande === DOCK_AU_REPOS);
-    observer(`avant que la souris descende, le Dock est ${poste.dock().vu ? "à l'écran" : "masqué"}`);
+    const entree = poste.bande();
+    const [tot, repos] = await suivre("au repos");
     poste.souris("bas");
-    const venu = await attendre(() => poste.dock().vu, 4);
+    const bas = await suivre("souris en bas");
     image("souris-en-bas");
-    observer(`souris en bas : ${poste.dock().place}`);
-    if (corrige) voir("la souris menée en bas, le Dock ne vient pas", !venu);
-    else temoin("sans le correctif, la souris menée en bas fait venir le Dock : la mesure le voit", venu);
+    observer(`bas de l'écran : ${part(seule, repos).dit} change entre la page seule et le plein écran, ${part(tot, repos).dit} pendant le repos, ${parts(repos, bas).dit} souris en bas ; seuil ${DOCK_DESSINE * 100} %`);
+    if (corrige) {
+      // Un Dock resté à moitié sorti ne bougerait pas : l'image se compare aussi à celle du témoin, joué
+      // avant, où il était parti.
+      if (notes.condition("le témoin a laissé l'image du bas de la page, sans Dock", existsSync(reference))) {
+        const sansDock = readFileSync(reference);
+        const [auRepos, enBas] = [[tot, repos], bas].map((images) => parts(sansDock, images));
+        observer(`écart avec la page sans Dock : ${part(sansDock, entree).dit} une seconde et demie après l'entrée, ${auRepos.dit} au repos, ${enBas.dit} souris en bas`);
+        voir("avant que la souris bouge, le Dock n'est pas dessiné sur la page", !auRepos.vu);
+        voir("la souris menée en bas, le Dock ne vient pas", !enBas.vu);
+      }
+    } else {
+      const calme = temoin("sans le correctif, au repos, le bas de la page ne bouge pas", !part(tot, repos).vu);
+      const vient = temoin("sans le correctif, la souris menée en bas dessine le Dock : la mesure le voit", parts(repos, bas).vu);
+      if (calme && vient) writeFileSync(reference, repos);
+    }
     poste.souris("milieu");
     poste.touche("echap");
     voir("Échap rend l'écran", await attendre(async () => !(await ouvert()), 10));
@@ -1425,7 +1469,8 @@ if (process.argv[1] === import.meta.filename) {
     micro: () => micro(poste, { politique: reste[3], notes }),
     ecran: () => ecran(poste, { barrieres: reste[3], notes }),
     onglet: () => onglet(poste, { notes }),
-    dock: () => dock(poste, { barrieres: reste[3], notes }),
+    // Le témoin passe d'abord : il laisse au suivant l'image de la page sans Dock.
+    dock: () => dock(poste, { barrieres: reste[3], reference: join(dirname(travail), "dock-absent.bmp"), notes }),
     tardive: () => tardive(poste, { barrieres: reste[3], notes }),
     zoom: () => zoom(poste, { notes }),
     voix: () => voix(poste, { notes }),

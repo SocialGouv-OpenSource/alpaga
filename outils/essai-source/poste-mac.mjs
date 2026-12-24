@@ -218,6 +218,22 @@ export function posteMac({ app, sortie, travail }) {
       const [vu, place] = mac("dock").trim().split("|");
       return { vu: vu === "oui", place };
     },
+    /** Les fenêtres du Dock, selon le serveur de fenêtres : leur cadre, et si elles sont à l'écran. */
+    fenetresDuDock: () => mac("dock-fenetres").split("\n").filter(Boolean),
+    /** Ce qui est dessiné tout en bas de l'écran, sur 64 points. Le curseur n'y est pas. */
+    bande() {
+      const [, largeur, hauteur] = /dans \(\S+ \S+ ([\d.]+), ([\d.]+)\)/.exec(poste.dock().place).map(Number);
+      const [png, bmp] = ["png", "bmp"].map((genre) => join(travail, `bande.${genre}`));
+      commande("screencapture", ["-x", `-R0,${hauteur - 64},${largeur},64`, png]);
+      commande("sips", ["-s", "format", "bmp", png, "--out", bmp]);
+      return readFileSync(bmp);
+    },
+    /** Le réglage de macOS « masquer le Dock au repos ». Seulement sur une machine jetable. */
+    cacherLeDock(oui) {
+      seulementSurGitHub();
+      commande("defaults", ["write", "com.apple.dock", "autohide", "-bool", String(oui)]);
+      commande("killall", ["Dock"]);
+    },
     souris: (ou) => void mac("souris", ou),
     touche: (laquelle) => void mac("touche", pid, laquelle),
     /** Toutes les fenêtres à l'écran : « numéro|programme|calque|taille ». */

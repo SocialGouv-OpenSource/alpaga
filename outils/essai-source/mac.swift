@@ -12,6 +12,7 @@
 //   ecran                         toutes les fenêtres à l'écran, une par ligne, et qui les dessine
 //   presentation                  ce que l'app devant demande au système : Dock et barre des menus
 //   dock                          le Dock est-il à l'écran, et où
+//   dock-fenetres                 les fenêtres du Dock, selon le serveur de fenêtres
 //   souris <bas|milieu>           mener la souris au bord bas de l'écran, ou l'en retirer
 //   touche <pid> <nom>            une touche, l'app devant : echap, ctrl-w, agrandir, reduire, reel, x
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
@@ -171,6 +172,18 @@ case "dock":
   let vu = ecran.intersection(place)
   // Masqué, il garde parfois un filet au bord.
   print("\(!vu.isNull && vu.width >= 20 && vu.height >= 20 ? "oui" : "non")|\(place) dans \(ecran)")
+case "dock-fenetres":
+  // Toutes, même hors de l'écran : le serveur dit lesquelles y sont. Calque 20 : celui du Dock.
+  let toutes = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+  for fenetre in toutes where fenetre[kCGWindowOwnerName as String] as? String == "Dock" {
+    let la = fenetre[kCGWindowIsOnscreen as String] as? Bool ?? false
+    let calque = fenetre[kCGWindowLayer as String] as? Int ?? 0
+    guard la || calque == 20 else { continue }
+    let cadre = fenetre[kCGWindowBounds as String] as? [String: Double] ?? [:]
+    let (x, y, l, h) = (cadre["X"] ?? 0, cadre["Y"] ?? 0, cadre["Width"] ?? 0, cadre["Height"] ?? 0)
+    let opacite = fenetre[kCGWindowAlpha as String] as? Double ?? 0
+    print("calque \(calque), \(Int(l))x\(Int(h)) en \(Int(x)),\(Int(y)), \(la ? "à l'écran" : "hors de l'écran"), opacité \(opacite)")
+  }
 case "souris":
   let ecran = CGDisplayBounds(CGMainDisplayID())
   let bas = nom(2) == "bas"

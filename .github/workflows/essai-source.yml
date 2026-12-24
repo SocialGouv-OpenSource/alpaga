@@ -90,15 +90,16 @@ jobs:
         timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs onglet src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/onglet"
 
-      - name: Le Dock, la page en plein écran et la souris en bas
-        if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
-        timeout-minutes: 6
-        run: node outils/essai-source/parcours.mjs dock src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/dock-app" app
-
+      # Le témoin d'abord : il laisse l'image du bas de la page, sans Dock.
       - name: Le Dock, le témoin sans le correctif
         if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
         timeout-minutes: 6
         run: node outils/essai-source/parcours.mjs dock src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/dock-aucune" aucune
+
+      - name: Le Dock, la page en plein écran et la souris en bas
+        if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node outils/essai-source/parcours.mjs dock src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app resultat "$RUNNER_TEMP/dock-app" app
 
       - name: La session fermée pendant qu'une page s'ouvre
         if: ${{ !cancelled() && steps.sonde.outcome == 'success' }}

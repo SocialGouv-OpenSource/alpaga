@@ -4,6 +4,9 @@
 //
 // Joué avec Edge, avant de compiler : une minute au lieu de vingt. Edge et WebView2 partagent leur
 // moteur, pas leur habillage : le témoin de l'écran, dans l'app, reste la preuve.
+//
+// Sur Mac, la même question pour le Dock : l'image du bas de l'écran le voit-elle ? Sans l'app, par le
+// réglage de macOS qui le masque au repos.
 
 import http from "node:http";
 import { attendre, change, dormir, seulementSurGitHub } from "./commun.mjs";
@@ -87,5 +90,43 @@ export async function detecteur(poste, { seuil, notes, ouvrir = edge }) {
     await edgeOuvert?.fermer().catch(() => {});
     serveur.closeAllConnections();
     serveur.close();
+  }
+}
+
+/** La part du bas de l'écran qui a changé. À partir de `seuil`, le Dock y est venu, ou en est parti. */
+export function partDeBande(avant, apres, seuil) {
+  const lue = change(avant, apres);
+  return { vu: lue >= seuil, dit: `${(lue * 100).toFixed(1)} %` };
+}
+
+/**
+ * Mac. Rend `vrai` si le bas de l'écran change quand le Dock part, puis quand la souris le fait venir,
+ * et ne change pas au repos. Sinon « le Dock n'est pas dessiné » ne voudrait rien dire.
+ */
+export async function detecteurDuDock(poste, { seuil, notes }) {
+  const attendreLeDock = async (vu) => {
+    const la = await attendre(() => poste.dock().vu === vu, 20);
+    // Il glisse : l'image attend qu'il ait fini.
+    await dormir(2000);
+    return la;
+  };
+  poste.souris("milieu");
+  if (!(await attendreLeDock(true))) return notes.dire("Détecteur du Dock : au départ, il n'est pas à l'écran") ?? false;
+  const la = poste.bande();
+  try {
+    poste.cacherLeDock(true);
+    if (!(await attendreLeDock(false))) return notes.dire("Détecteur du Dock : le réglage de macOS ne le masque pas") ?? false;
+    const parti = poste.bande();
+    await dormir(3000);
+    const calme = poste.bande();
+    poste.souris("bas");
+    await attendreLeDock(true);
+    const [depart, repos, venue] = [[la, parti], [parti, calme], [calme, poste.bande()]].map(([a, b]) => partDeBande(a, b, seuil));
+    notes.dire(`Détecteur du Dock : ${depart.dit} du bas de l'écran change quand il part, ${repos.dit} au repos, ${venue.dit} quand la souris le fait venir ; seuil ${seuil * 100} %`);
+    return depart.vu && !repos.vu && venue.vu;
+  } finally {
+    poste.souris("milieu");
+    poste.cacherLeDock(false);
+    if (!(await attendreLeDock(true))) throw new Error("le Dock n'est pas revenu après le détecteur");
   }
 }
