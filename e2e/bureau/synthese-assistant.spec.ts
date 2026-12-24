@@ -5,7 +5,7 @@
 // du moteur (l'adresse attend, puis la décision arrive seule, 600 ms plus tard ; refusée une fois
 // avec `?refus-synthese-cle`). Le vrai moteur, le vrai service et le vrai téléchargement ne
 // passent pas ici.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, sansNom, test } from "../outils";
 
 const avec = (depart: string, ...drapeaux: string[]) =>
@@ -16,13 +16,19 @@ const etape = (page: Page, titre: string) => fenetre(page).getByRole("heading", 
 const suivant = (page: Page) => fenetre(page).getByRole("button", { name: "Suivant" });
 const titreReglages = (page: Page) => fenetre(page).getByRole("heading", { name: "Réglages de la Synthèse" });
 /**
+ * Un bouton activé au clavier, comme le fait un agent qui navigue sans souris. Un essai qui suit
+ * le focus active ainsi chaque bouton dont il le suit : sous WebKit sur Mac, un clic ne donne pas
+ * le focus au bouton, il le pose sur la fenêtre, et rien ne serait à rendre.
+ */
+async function auClavier(page: Page, bouton: Locator) {
+  await bouton.focus();
+  await page.keyboard.press("Enter");
+}
+/**
  * « Suivant », au clavier. Pendant le téléchargement du moteur de synthèse, la fenêtre change de
  * hauteur à chaque annonce d'avancée : un clic visé juste avant tomberait à côté du bouton.
  */
-async function avancer(page: Page) {
-  await suivant(page).focus();
-  await page.keyboard.press("Enter");
-}
+const avancer = (page: Page) => auClavier(page, suivant(page));
 const erreur = (page: Page) => fenetre(page).getByRole("alert").filter({ hasText: /\S/ });
 /** Ce que la page dit de la clé, dans une région `status`. */
 const cleDit = (page: Page, texte: string | RegExp) => fenetre(page).getByRole("status").filter({ hasText: texte });
@@ -72,8 +78,9 @@ async function passer(page: Page, ms: number) {
   for (let reste = ms; reste > 0; reste -= 100) await page.clock.runFor(100);
 }
 
+/** Au clavier : le bouton disparaît, moteur téléchargé, et le focus qu'il avait passe à l'état du moteur. */
 async function telecharger(page: Page) {
-  await fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }).click();
+  await auClavier(page, fenetre(page).getByRole("button", { name: "Télécharger le moteur de synthèse (96 Mo)" }));
 }
 
 /** Des étapes 1 à 6, au plus court ; le moteur de synthèse est téléchargé en chemin. */
@@ -197,10 +204,10 @@ test("l'assistant, de la première étape à la ligne « Synthèse », la clé c
   await expect(fenetre(page)).toContainText("Modifiée à la main, la consigne ne suit plus vos réponses");
   // Écrite à la main, elle n'est remplacée qu'après une question : « Garder la mienne », ou Échap, la laissent.
   const reconstruire = fenetre(page).getByRole("button", { name: "Reconstruire depuis mes réponses" });
-  await reconstruire.click();
+  await auClavier(page, reconstruire);
   await expect(fenetre(page).getByText("La consigne modifiée à la main sera remplacée par celle de vos réponses.")).toBeVisible();
   await expect(fenetre(page).getByLabel("Consigne")).toHaveCount(1);
-  await fenetre(page).getByRole("button", { name: "Garder la mienne" }).click();
+  await auClavier(page, fenetre(page).getByRole("button", { name: "Garder la mienne" }));
   await expect(consigne).toHaveValue("Ma consigne à moi.");
   await expect(reconstruire).toBeFocused();
   await reconstruire.click();
@@ -581,11 +588,16 @@ test.describe("réglages, la Synthèse activée", () => {
     await expect(fenetre(page).getByRole("radio", { name: "Toutes les 2 heures" })).toBeChecked();
   });
 
-  test("les raccourcis globaux, un changement non enregistré : la question d'abord, puis la cible", async ({ page, depart }) => {
+  test("les raccourcis globaux, un changement non enregistré : la question d'abord, puis la cible", async ({ page, depart, browserName }) => {
     await ouvrirLesReglages(page, depart);
     await fenetre(page).getByRole("radio", { name: /^À la demande/ }).check();
     const question = fenetre(page).getByText("Vos changements ne sont pas enregistrés");
-    for (const touche of ["ControlOrMeta+k", "ControlOrMeta+f", "ControlOrMeta+/", "ControlOrMeta+,"]) {
+    // Sur Mac, la page laisse ⌘, à la barre des menus native, qui passe par `onMenu("settings")` :
+    // le navigateur n'a pas ce menu, la touche n'y a pas d'objet. Les essais du magasin
+    // (store.digest-setup.test.ts) posent la question pour chaque action du menu.
+    const mac = browserName === "webkit" && process.platform === "darwin";
+    const touches = ["ControlOrMeta+k", "ControlOrMeta+f", "ControlOrMeta+/", ...(mac ? [] : ["ControlOrMeta+,"])];
+    for (const touche of touches) {
       await fenetre(page).getByLabel("Adresse du service").focus();
       await page.keyboard.press(touche);
       await expect(question, touche).toBeVisible();
@@ -847,7 +859,7 @@ test.describe("réglages : l'essai, la fermeture, les canaux quittés", () => {
     await annuler.focus();
     await page.keyboard.press("Enter");
     await expect(question).toBeVisible();
-    await rester.click();
+    await auClavier(page, rester);
     await expect(annuler).toBeFocused();
     await page.locator(".overlay").click({ position: { x: 5, y: 5 } });
     await expect(question).toBeVisible();
@@ -861,9 +873,8 @@ test.describe("réglages : l'essai, la fermeture, les canaux quittés", () => {
   test("renoncer à effacer rend le focus à « Désactiver et effacer… », par « Annuler » comme par Échap", async ({ page, depart }) => {
     await ouvrirLesReglages(page, depart);
     const effacer = fenetre(page).getByRole("button", { name: "Désactiver et effacer…" });
-    await effacer.focus();
-    await page.keyboard.press("Enter");
-    await fenetre(page).getByRole("button", { name: "Annuler" }).click();
+    await auClavier(page, effacer);
+    await auClavier(page, fenetre(page).getByRole("button", { name: "Annuler" }));
     await expect(effacer).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(fenetre(page).getByRole("button", { name: "Annuler" })).toBeFocused();
