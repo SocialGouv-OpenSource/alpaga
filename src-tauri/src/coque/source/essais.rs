@@ -91,6 +91,8 @@ const TIDES: Integration = {
 /// ses lectures, peut se taire, et peut refuser d'écrire.
 #[derive(Default)]
 struct Memory {
+    /// Il attend la personne avant de répondre.
+    slow: AtomicBool,
     content: Mutex<Option<String>>,
     read: AtomicUsize,
     mute: AtomicBool,
@@ -100,6 +102,9 @@ struct Memory {
 impl Vault for Memory {
     fn read(&self, _: &str) -> Result<Option<String>, ()> {
         self.read.fetch_add(1, Ordering::SeqCst);
+        while self.slow.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         if self.mute.load(Ordering::SeqCst) { Err(()) } else { Ok(self.content.lock().unwrap().clone()) }
     }
     fn write(&self, _: &str, content: &str) -> Result<(), Unwritten> {
@@ -448,6 +453,127 @@ async fn fermee_avant_l_envoi_la_demande_ne_part_pas() {
     let late = Kept { adresse: "https://marees.exemple.fr/".into(), quand: 1, donnees: Value::Null };
     assert_eq!(bench.reader.settle(7, Ok((late, 0)), Duration::ZERO), None);
     assert!(!bench.reader.file().exists());
+}
+
+/// La même chose dans l'ordre réel : le trousseau attend la personne, elle ferme la page,
+/// puis il répond. Une déconnexion pendant cette attente l'arrête aussi.
+#[tokio::test]
+async fn le_trousseau_repond_apres_la_fermeture() {
+    let server = service(fine()).await;
+    for logs_out in [false, true] {
+        let mut bench = Bench::new("tard", &server.uri());
+        bench.vault.slow.store(true, Ordering::SeqCst);
+        bench.ask();
+        while bench.vault.read.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        if logs_out {
+            *bench.account.lock().unwrap() = None;
+            clearing(vec![bench.reader.clone()], Turn::Left)();
+        } else {
+            bench.open.store(false, Ordering::SeqCst);
+            bench.reader.reads.abandon("marees");
+        }
+        bench.vault.slow.store(false, Ordering::SeqCst);
+        assert!(bench.silent().await && asked(&server).await.is_empty(), "{logs_out}");
+        assert_eq!(bench.files(), if logs_out { vec![] } else { vec!["trace-marees.json"] });
+    }
+}
+
+/// « Relis » juste après une lecture : ce qui vient d'être lu est relu et redonné sur un
+/// autre fil que celui du chat, qui le demande.
+#[tokio::test]
+async fn redonner_ne_retient_pas_le_fil_du_chat() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("redonne", &server.uri());
+    bench.reader.gap = Duration::from_secs(60);
+    let first = bench.refresh().await;
+    let (give, given) = tokio::sync::oneshot::channel();
+    bench.reader.refresh(|| true, move |shown| give.send((shown, std::thread::current().id())).unwrap());
+    let (shown, thread) = given.await.unwrap();
+    assert_eq!(shown, first);
+    assert_ne!(thread, std::thread::current().id());
+    assert_eq!(asked(&server).await.len(), 1);
+    // Abandonnée pendant qu'elle se relit : elle n'a plus rien à donner.
+    let reading = bench.account.lock().unwrap();
+    bench.ask();
+    std::thread::sleep(Duration::from_millis(100));
+    bench.reader.reads.abandon("marees");
+    drop(reading);
+    assert!(bench.silent().await);
+}
+
+/// Pendant que les données s'écrivent, le fil du chat peut encore fermer la page ou demander
+/// une lecture. Abandonnée à ce moment, la lecture ne laisse rien.
+#[tokio::test]
+async fn ecrire_ne_retient_pas_le_fil_du_chat() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("ecrit", &server.uri());
+    // Une écriture longue, sur son fil.
+    let (locks, (held, holding), (free, freed)) =
+        (bench.reader.locks, std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+    let writing = std::thread::spawn(move || {
+        let _data = locks.data.lock().unwrap();
+        held.send(()).unwrap();
+        let _ = freed.recv();
+    });
+    holding.recv().unwrap();
+    bench.ask();
+    while asked(&server).await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    bench.ask();
+    bench.reader.reads.abandon("marees");
+    drop(free);
+    writing.join().unwrap();
+    assert!(bench.silent().await);
+    assert_eq!(bench.files(), ["trace-marees.json"]);
+}
+
+/// Des données que ce poste ne saurait pas relire ne s'écrivent pas. La page les reçoit, et
+/// celles d'avant restent, avec leur date.
+#[test]
+fn des_donnees_trop_grandes_ne_s_ecrivent_pas() {
+    let bench = Bench::new("grandes", "https://marees.exemple.fr");
+    let settle = |donnees: Value| {
+        let running = (7, tauri::async_runtime::spawn(async {}));
+        let progress = Progress { running: Some(running), last: 7, ..Progress::default() };
+        bench.reader.reads.0.lock().unwrap().insert("marees", progress);
+        let adresse = "https://marees.exemple.fr/releve?port=tous".into();
+        bench.reader.settle(7, Ok((Kept { adresse, quand: 1, donnees }, 1)), Duration::ZERO).unwrap().kept.unwrap()
+    };
+    settle(json!(["Port inventé"]));
+    let big = Value::String("a".repeat(MAX_KEPT as usize));
+    assert_eq!(settle(big.clone()).donnees, big);
+    assert_eq!(bench.reader.state(None).kept.unwrap().donnees, json!(["Port inventé"]));
+    assert_eq!(bench.files(), ["source-marees.json", "trace-marees.json"]);
+    // Le plus grand fichier écrit se relit.
+    let around = std::fs::metadata(bench.reader.file()).unwrap().len() as usize - r#"["Port inventé"]"#.len();
+    let most = Value::String("a".repeat(MAX_KEPT as usize - around - 2));
+    settle(most.clone());
+    assert_eq!(std::fs::metadata(bench.reader.file()).unwrap().len(), MAX_KEPT);
+    assert_eq!(bench.reader.state(None).kept.unwrap().donnees, most);
+}
+
+/// Sans session, une page rouverte ne montre rien de ce qui est gardé. La session ouverte,
+/// elle se relit sans attendre.
+#[tokio::test]
+async fn une_page_ouverte_avant_la_session_se_relit_ensuite() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("tot", &server.uri());
+    bench.reader.gap = Duration::from_secs(60);
+    let first = bench.refresh().await;
+    assert!(first["marees"].is_array());
+    bench.reader.reads.0.lock().unwrap().clear();
+    *bench.account.lock().unwrap() = None;
+    assert!(bench.opened()["marees"].is_null());
+    let without = bench.refresh().await;
+    assert!(without["marees"].is_null() && without["erreur"].is_string());
+    *bench.account.lock().unwrap() = Some(US.into());
+    let then = bench.refresh().await;
+    assert!(then["marees"].is_array() && then["erreur"].is_null());
+    assert_eq!(asked(&server).await.len(), 2);
 }
 
 /// Deux demandes de suite, une seule au serveur : pendant la lecture, puis juste
@@ -1066,9 +1192,15 @@ fn chaque_etat_du_chat_agit_sur_ce_qui_est_garde() {
         let (reader, account) = (bench.reader.clone(), bench.account.clone());
         *account.lock().unwrap() = opened_by(state.clone());
         let mut heard: Option<Hear> = None;
-        follow(|hear| heard = Some(hear), || Some(state), move |turn| clearing(vec![reader.clone()], turn)());
-        move |state: SessionState| {
-            *account.lock().unwrap() = opened_by(state.clone());
+        let chat = Arc::new(Mutex::new(state));
+        let now = chat.clone();
+        let now = move || Some(now.lock().unwrap().clone());
+        follow(|hear| heard = Some(hear), now, move |turn| clearing(vec![reader.clone()], turn)());
+        // L'état du chat change, puis l'événement part. `late` : il arrive après le suivant.
+        move |state: SessionState, late: Option<SessionState>| {
+            let now = late.unwrap_or_else(|| state.clone());
+            *account.lock().unwrap() = opened_by(now.clone());
+            *chat.lock().unwrap() = now;
             heard.as_ref().unwrap()(&serde_json::to_string(&state).unwrap());
         }
     };
@@ -1087,29 +1219,65 @@ fn chaque_etat_du_chat_agit_sur_ce_qui_est_garde() {
     let one = bench();
     let say = launch(&one, ready(US));
     assert!(there(&one));
-    say(ready(US));
+    say(ready(US), None);
     assert!(there(&one));
-    say(logged_out(None));
+    say(logged_out(None), None);
     assert!(gone(&one));
     drop(one);
 
     // Perdue, puis reprise par le même compte : tout reste. Par un autre : tout s'efface.
     let one = bench();
     let say = launch(&one, SessionState::Loading);
-    say(ready(US));
-    say(logged_out(Some("Votre session a expiré.")));
-    say(ready(US));
+    say(ready(US), None);
+    say(logged_out(Some("Votre session a expiré.")), None);
+    say(ready(US), None);
     assert!(there(&one));
-    say(logged_out(Some("Votre session a expiré.")));
+    say(logged_out(Some("Votre session a expiré.")), None);
     assert!(there(&one));
-    say(SessionState::Syncing { user_id: "@autre:exemple.fr".into() });
+    say(SessionState::Syncing { user_id: "@autre:exemple.fr".into() }, None);
     assert!(gone(&one));
     drop(one);
 
     // Le lancement qui suit une session perdue.
     let one = bench();
-    launch(&one, logged_out(None))(logged_out(None));
+    launch(&one, logged_out(None))(logged_out(None), None);
     assert!(there(&one));
+    drop(one);
+
+    // Le serveur refuse la session pendant que la personne se déconnecte : tout s'efface.
+    let one = bench();
+    let say = launch(&one, ready(US));
+    say(logged_out(Some("Votre session a expiré.")), None);
+    say(logged_out(None), None);
+    assert!(gone(&one));
+    drop(one);
+
+    // Des événements en retard sur l'état du chat. La session est de nouveau ouverte : rien ne
+    // s'efface. Elle est fermée : une ouverture ancienne n'efface rien non plus.
+    let one = bench();
+    let say = launch(&one, ready(US));
+    say(logged_out(None), Some(ready(US)));
+    assert!(there(&one));
+    say(ready(US), Some(logged_out(Some("Votre session a expiré."))));
+    assert!(there(&one));
+    drop(one);
+
+    // Rouverte par un autre compte, dont l'ouverture est arrivée la première : tout s'efface.
+    let one = bench();
+    let say = launch(&one, ready(US));
+    say(ready("@autre:exemple.fr"), None);
+    assert!(there(&one));
+    say(logged_out(None), Some(ready("@autre:exemple.fr")));
+    assert!(gone(&one));
+    drop(one);
+
+    // Après une déconnexion en retard, la suivante compte encore.
+    let one = bench();
+    let say = launch(&one, ready(US));
+    say(logged_out(None), Some(ready(US)));
+    assert!(there(&one));
+    say(logged_out(None), None);
+    assert!(gone(&one));
 }
 
 /// Seule la déconnexion voulue d'une session vue ouverte efface. Le piège : au lancement qui
@@ -1136,11 +1304,12 @@ fn seule_une_deconnexion_voulue_efface() {
     assert_eq!(erasures(&[SessionState::Loading, syncing(), ready(), lost()]), 0);
     assert_eq!(erasures(&[SessionState::Loading, lost()]), 0);
     assert_eq!(erasures(&[SessionState::Loading, left()]), 0);
-    // Perdue pendant ce lancement : ce qui suit ne compte plus, tant qu'on ne se reconnecte pas.
-    assert_eq!(
-        erasures(&[ready(), lost(), left(), entering(), out(Some("Connexion annulée."), false, None), left()]),
-        0
-    );
+    // Perdue pendant ce lancement, puis quittée exprès : une fois, et une seule.
+    assert_eq!(erasures(&[ready(), lost()]), 0);
+    assert_eq!(erasures(&[ready(), lost(), left(), left()]), 1);
+    let cancelled = || out(Some("Connexion annulée."), false, None);
+    assert_eq!(erasures(&[ready(), lost(), entering(), cancelled()]), 0);
+    assert_eq!(erasures(&[ready(), left(), entering(), cancelled(), left()]), 1);
     assert_eq!(erasures(&[ready(), lost(), entering(), syncing(), ready(), left(), left()]), 1);
     // Trousseau du chat illisible, ou absent : même après une session ouverte.
     let unread = || out(Some("Impossible de lire le trousseau"), true, None);
@@ -1151,7 +1320,7 @@ fn seule_une_deconnexion_voulue_efface() {
     }
     assert_eq!(erasures(&[SessionState::Rescue, SessionState::Loading, left()]), 0);
     // Ce qui n'est pas un état du chat n'efface rien.
-    let mut session = Session { open: true };
+    let mut session = Session { open: true, opened: true };
     for payload in ["", "pas du json", "\"loggedOut\"", r#"{"kind":"loggedOut"}"#] {
         assert_eq!(session.turn(payload), None, "{payload}");
     }
@@ -1198,7 +1367,8 @@ fn sans_integration_rien_ne_change() {
     let body = |name: &str| own.split(name).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
     // Sans source au registre, on sort avant d'écouter.
     let watch = body("pub fn watch(");
-    assert!(watch.find("return;").unwrap() < watch.find("listen_any(").unwrap());
+    let out = watch.find("if !may_keep(&reglage::current(app), &registre::all(), traced) {\n        return;").unwrap();
+    assert!(out < watch.find("listen_any(").unwrap());
     // Le vrai trousseau et les dossiers de l'app n'ont qu'une porte, `reader`. Elle demande
     // une intégration : celles du registre, ou celle de l'onglet qui s'ouvre.
     assert_eq!(own.matches("&Keychain").count(), 1);

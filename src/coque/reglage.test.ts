@@ -39,16 +39,17 @@ describe("réglage des intégrations", () => {
   it("allumer une intégration n'allume pas les autres, et ceux qui suivent sont prévenus", async () => {
     const reglage = creerReglage(moteur([une("studio"), une("notes")]));
     await reglage.lire();
-    let vus = 0;
-    const arreter = reglage.suivre(() => vus++);
+    const vus: boolean[] = [];
+    const arreter = reglage.suivre(() => vus.push(reglage.actif("notes")));
     await reglage.regler("notes", true);
     expect([reglage.actif("studio"), reglage.actif("notes"), reglage.allume()]).toEqual([false, true, true]);
     await reglage.regler("notes", false);
     expect(reglage.allume()).toBe(false);
-    expect(vus).toBe(2);
+    expect([vus[0], vus[vus.length - 1]]).toEqual([true, false]);
     arreter();
+    const avant = vus.length;
     await reglage.regler("studio", true);
-    expect(vus).toBe(2);
+    expect(vus).toHaveLength(avant);
     // Une clé que ce poste ne voit pas reste éteinte.
     expect(reglage.actif("absente")).toBe(false);
   });
@@ -89,7 +90,57 @@ describe("réglage des intégrations", () => {
     await reglage.lire();
     await reglage.lire(true);
     await reglage.regler("notes", true);
-    expect(demandes).toEqual([false, true, true]);
+    expect(demandes).toEqual([false, true, false, true]);
+  });
+
+  /** Un moteur dont chaque lecture attend qu'on lui réponde. */
+  function lent() {
+    const lectures: { secrets: boolean; repondre: (cases: CaseReglage[]) => Promise<void> }[] = [];
+    const reglage = creerReglage({
+      lire: (secrets) =>
+        new Promise((finir) =>
+          lectures.push({ secrets, repondre: async (cases) => (finir(cases), void (await new Promise((r) => setTimeout(r)))) }),
+        ),
+      regler: () => Promise.resolve(),
+      garder: () => Promise.resolve(),
+    });
+    return { reglage, lectures };
+  }
+  const passe = () => new Promise((r) => setTimeout(r));
+  const garde = { libelle: "Clé", pour: "marees.exemple.fr", etat: "garde" as const };
+
+  it("deux réponses dans le désordre : la plus ancienne n'éteint pas une case allumée depuis", async () => {
+    const { reglage, lectures } = lent();
+    void reglage.lire(true);
+    const geste = reglage.regler("notes", true);
+    await passe();
+    // La lecture d'avant le geste répond en premier, puis en dernier : elle ne compte plus.
+    await lectures[0].repondre([une("notes", false)]);
+    expect(reglage.cases()).toEqual([]);
+    await lectures[1].repondre([une("notes", true)]);
+    await geste;
+    expect(reglage.actif("notes")).toBe(true);
+    void reglage.lire(true);
+    void reglage.lire(true);
+    await lectures[4].repondre([{ ...une("notes", true), secret: garde }]);
+    await lectures[3].repondre([une("notes", false)]);
+    expect([reglage.actif("notes"), reglage.cases()[0].secret?.etat]).toEqual([true, "garde"]);
+  });
+
+  it("cocher n'attend pas le trousseau, et garde ce qu'on savait des autres", async () => {
+    const { reglage, lectures } = lent();
+    void reglage.lire(true);
+    await lectures[0].repondre([{ ...une("studio", true), secret: garde }, une("notes")]);
+    const geste = reglage.regler("notes", true);
+    await passe();
+    expect(lectures[1].secrets).toBe(false);
+    await lectures[1].repondre([une("studio", true), une("notes", true)]);
+    // Le trousseau n'a pas répondu, et le geste est fini.
+    await geste;
+    expect(lectures[2].secrets).toBe(true);
+    expect(reglage.cases().map((c) => [c.actif, c.secret?.etat])).toEqual([[true, "garde"], [true, undefined]]);
+    await lectures[2].repondre([{ ...une("studio", true), secret: garde }, { ...une("notes", true), secret: { ...garde, etat: "absent" } }]);
+    expect(reglage.cases()[1].secret?.etat).toBe("absent");
   });
 
   it("reste éteint si le moteur ne répond pas ou refuse", async () => {

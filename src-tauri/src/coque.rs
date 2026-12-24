@@ -80,6 +80,8 @@ const FOCUS_EVENT: &str = "coque-focus";
 /// l'app), et l'état de la session.
 const OPEN_ROOM: &str = "open-room";
 const SESSION: &str = "session";
+/// Combien de fois la session du chat s'est fermée depuis le lancement.
+static ENDED: AtomicU64 = AtomicU64::new(0);
 
 /// L'onglet du chat : le premier, jamais déplacé, sans fermeture ni épingle.
 pub const CHAT: &str = "chat";
@@ -775,6 +777,7 @@ fn listen(app: &AppHandle) {
         let handle = app.clone();
         app.listen_any(SESSION, move |event| {
             if session_ended(event.payload()) {
+                ENDED.fetch_add(1, Ordering::SeqCst);
                 for key in SHELL.loaded() {
                     request_close(&handle, key, Close::Page, "session fermée");
                 }
@@ -989,12 +992,30 @@ fn open_alone(app: &AppHandle, key: &str, dark: bool) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = behaviour.act(&app, OPEN_ACTION.to_owned(), dark).await {
+        if let Err(error) = act(&app, integration.key, behaviour, OPEN_ACTION.to_owned(), dark).await {
             tracing::warn!("coque : onglet «\u{a0}{}\u{a0}» non ouvert : {error}", integration.key);
             // L'onglet vide reste, avec de quoi réessayer.
             activate(&app, integration.key);
         }
     });
+}
+
+/// L'action d'une intégration, qui peut ouvrir sa page. Si la session du chat se ferme
+/// entre-temps, la page n'arrive pas derrière l'écran de connexion : elle se referme.
+async fn act(
+    app: &AppHandle,
+    key: &'static str,
+    behaviour: Arc<dyn Behaviour>,
+    action: String,
+    dark: bool,
+) -> Result<Followup, String> {
+    listen(app);
+    let before = ENDED.load(Ordering::SeqCst);
+    let done = behaviour.act(app, action, dark).await;
+    if ENDED.load(Ordering::SeqCst) != before {
+        request_close(app, key, Close::Page, "session fermée pendant l'ouverture");
+    }
+    done
 }
 
 /// Un choix du menu de l'app, ou sous Windows la touche qui le vaut
@@ -1363,12 +1384,12 @@ pub fn coque_epingler(app: AppHandle, onglet: String, epingle: bool) -> Result<(
 #[tauri::command]
 pub async fn coque_agir(app: AppHandle, onglet: String, action: String, sombre: bool) -> Result<Followup, String> {
     gate(&app)?;
-    let behaviour = {
+    let empty = {
         let inner = SHELL.0.lock().unwrap();
-        inner.tabs.iter().find(|tab| tab.key() == onglet && !tab.loaded).map(|tab| tab.behaviour.clone())
+        inner.tabs.iter().find(|tab| tab.key() == onglet && !tab.loaded).map(|tab| (tab.key(), tab.behaviour.clone()))
     };
-    let Some(behaviour) = behaviour else { return Err("Cet onglet n’attend pas d’action.".into()) };
-    behaviour.act(&app, action, sombre).await
+    let Some((key, behaviour)) = empty else { return Err("Cet onglet n’attend pas d’action.".into()) };
+    act(&app, key, behaviour, action, sombre).await
 }
 
 #[cfg(test)]

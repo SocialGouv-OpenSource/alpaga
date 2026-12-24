@@ -18,6 +18,10 @@ const rendre = (etat: SecretAttendu["etat"]) => act(async () => poser(etat));
 const champ = () => boite.querySelector("input");
 const boutons = () => [...boite.querySelectorAll("button")].map((b) => b.textContent);
 const cliquer = (nom: string) => act(async () => [...boite.querySelectorAll("button")].find((b) => b.textContent === nom)?.click());
+const supprimer = async () => {
+  await cliquer("Supprimer la clé et les données lues");
+  await cliquer("Confirmer la suppression");
+};
 const ecrire = (texte: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(champ(), texte);
@@ -68,10 +72,33 @@ it("remplacer ouvre un champ vide, qui prend le focus ; annuler le referme", asy
   expect(garder).not.toHaveBeenCalled();
 });
 
+it("remplacée : le champ dit que celle d'avant sert encore, puis l'état dit que c'est fait", async () => {
+  garder.mockImplementation(async () => poser("garde"));
+  await rendre("garde");
+  await cliquer("Remplacer la clé");
+  expect(champ()?.labels?.[0].textContent).toBe("Clé d’accès (nouvelle)");
+  expect(document.getElementById(champ()?.getAttribute("aria-describedby") ?? "")?.textContent).toContain("Celle d’avant sert tant que");
+  await ecrire("autre-cle");
+  await act(async () => boite.querySelector("form")?.requestSubmit());
+  expect(boite.querySelector('[role="status"]')?.textContent).toBe("La nouvelle clé est enregistrée.");
+});
+
+it("supprimer demande d'abord : la question est lue avec le bouton qui garde, et rien ne part", async () => {
+  await rendre("garde");
+  await cliquer("Supprimer la clé et les données lues");
+  expect(boutons()).toEqual(["Garder la clé", "Confirmer la suppression"]);
+  expect(document.activeElement?.textContent).toBe("Garder la clé");
+  expect(document.getElementById(document.activeElement?.getAttribute("aria-describedby") ?? "")?.textContent).toContain("seront effacées de ce poste");
+  await cliquer("Garder la clé");
+  expect(garder).not.toHaveBeenCalled();
+  expect(boutons()).toEqual(["Remplacer la clé", "Supprimer la clé et les données lues"]);
+  expect(document.activeElement?.textContent).toBe("Remplacer la clé");
+});
+
 it("supprimer confie une clé vide, et rend le champ", async () => {
   garder.mockImplementation(async () => poser("absent"));
   await rendre("garde");
-  await cliquer("Supprimer la clé et les données lues");
+  await supprimer();
   expect(garder.mock.calls).toEqual([["notes", "", "marees.exemple.fr"]]);
   expect(document.activeElement).toBe(champ());
 });
@@ -83,7 +110,7 @@ it("la clé effacée, pas les données : l'état change, l'erreur reste, le focu
   });
   await rendre("garde");
   await act(async () => boite.querySelector<HTMLElement>("button:last-of-type")?.focus());
-  await cliquer("Supprimer la clé et les données lues");
+  await supprimer();
   expect(boite.querySelector('[role="status"]')?.textContent).toBe("Aucune clé n’est enregistrée.");
   expect(boite.querySelector('[role="alert"]')?.textContent).toContain("mais pas les dernières données lues.");
   expect(document.activeElement).toBe(champ());
@@ -96,6 +123,10 @@ it("un refus se dit, et la saisie reste", async () => {
   await act(async () => boite.querySelector("form")?.requestSubmit());
   expect(boite.querySelector('[role="alert"]')?.textContent).toContain("Cette clé n’a pas la forme attendue.");
   expect(champ()?.value).toBe("deux mots");
+  // L'erreur est reliée au champ : elle se relit en y revenant.
+  expect(champ()?.getAttribute("aria-invalid")).toBe("true");
+  const decrit = champ()?.getAttribute("aria-describedby")?.split(" ") ?? [];
+  expect(decrit.map((id) => document.getElementById(id)?.textContent)[0]).toContain("pas la forme attendue");
 });
 
 it("clé d'un autre serveur, trousseau muet : chacun sa phrase", async () => {
@@ -141,7 +172,7 @@ it("éteinte, une intégration montre la clé qui reste ; effacée, le focus rev
   expect(boite.querySelector("form")).toBeNull();
   await act(async () => montrer("reste"));
   await act(async () => boite.querySelector<HTMLElement>("form button")?.focus());
-  await cliquer("Supprimer la clé et les données lues");
+  await supprimer();
   expect(efface.mock.calls).toEqual([["notes", "", ""]]);
   expect(boite.querySelector("form")).toBeNull();
   expect(document.activeElement).toBe(boite.querySelector('input[type="checkbox"]'));
