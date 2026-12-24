@@ -132,15 +132,16 @@ kbd{font:inherit;font-weight:650;color:var(--texte);border:1px solid var(--bord)
 html[data-plein] button,[data-plein] #accueil,[data-plein] #plein,[data-plein] #actualiser{min-height:44px;min-width:44px}
 [data-plein] #mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}
 [data-plein] nav{gap:8px}
-/* La même chose dans une fenêtre, sur un écran sans souris. */
-@media(pointer:coarse){button,.carre,#accueil,#plein,#actualiser,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
+/* La même chose dans une fenêtre, dès qu'un écran se touche, même si une souris est là aussi. */
+@media(any-pointer:coarse){button,.carre,#accueil,#plein,#actualiser,nav .etiquette,.pages button,#exemples button{min-height:44px;min-width:44px}#mur{grid-auto-rows:minmax(max(2.75em,44px),1fr)}nav{gap:8px}}
 
 /* Fenêtre étroite, ou texte agrandi à 200 % : tout s'écrit, la page défile. */
 @container(max-width:54.67em){
   body{height:auto;min-height:100dvh}
   header{flex-wrap:wrap}
-  nav{order:5;flex-basis:100%;justify-content:flex-start}
-  #aide{margin-left:auto}
+  /* Une ligne à eux, sans changer de rang : l'ordre lu et celui de la tabulation restent le même. */
+  nav{flex-basis:100%;justify-content:flex-start}
+  #plein{margin-left:auto}
   #scene{flex:none;height:max(62dvh,280px)}
   #panneau,#panneau.fiche{width:100%}
   .resultats,.resultats.paire{grid-template-columns:repeat(auto-fill,minmax(min(100%,10em),1fr))}
