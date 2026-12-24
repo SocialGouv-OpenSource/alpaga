@@ -78,6 +78,8 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       if (commande("tasklist", ["/fi", `imagename eq ${basename(app)}`, "/nh"]).includes(basename(app))) commande("taskkill", ["/f", "/t", "/im", basename(app)]);
       // Ni session, ni réglage d'un sujet d'avant.
       for (const dossier of new Set([poste.config, poste.donnees])) rmSync(dossier, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+      // La session et la clé sont ailleurs : sans cela, le sujet d'après s'ouvrirait déjà connecté.
+      for (const [, nom] of commande("cmdkey", ["/list"]).matchAll(/target=(\S+)/g)) if (nom.includes(ID)) commande("cmdkey", [`/delete:${nom}`]);
     },
     async preparer() {
       mkdirSync(travail, { recursive: true });
