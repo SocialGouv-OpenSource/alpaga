@@ -832,3 +832,38 @@ fn chaque_commande_de_la_coque_passe_par_le_reglage() {
         assert!(named.iter().any(|name| body.contains(&format!("fn {name}("))), "{body}");
     }
 }
+
+/// Le trousseau peut faire attendre la personne : la coque ne l'ouvre que sur un fil fait
+/// pour attendre. Et une page des réglages qui ne demande pas les secrets ne l'ouvre pas.
+#[test]
+fn le_trousseau_ne_retient_aucun_fil_du_chat() {
+    let source = include_str!("../coque.rs");
+    for call in ["source::secret(", "source::keep("] {
+        let (before, _) = source.split_once(call).unwrap();
+        assert_eq!(source.matches(call).count(), 1, "{call}");
+        let body = before.rsplit("#[tauri::command]").next().unwrap();
+        assert!(body.contains("spawn_blocking(move ||"), "{call}");
+    }
+    let body = source.split("pub async fn coque_reglages(").nth(1).unwrap();
+    assert!(body.find("Some(true)").unwrap() < body.find("source::secret(").unwrap());
+    // C'est cet appel, au lancement, qui fait suivre la session du chat.
+    assert!(body.find("source::watch(&app);").unwrap() < body.find("return").unwrap());
+    let own = include_str!("source.rs");
+    assert_eq!(own.matches("erase_all(").count(), 2);
+    assert!(own.contains("spawn_blocking(move || erase_all(&app))"));
+}
+
+/// Une source ne se lit que sur le mot de sa page, ou après une clé changée ; tout ce
+/// qui ferme la page abandonne la lecture. Lu dans le source : ces chemins demandent l'app.
+#[test]
+fn fermer_une_page_abandonne_sa_lecture() {
+    let source = include_str!("../coque.rs");
+    for name in ["pub fn request_close(", "fn finished(", "pub fn on_exit("] {
+        let body = source.split(name).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+        assert!(body.contains("source::abandon(key);"), "{name}");
+    }
+    assert_eq!(source.matches("source::refresh(").count(), 1);
+    assert!(source.contains("if message.genre == REFRESH_GENRE {\n                source::refresh(app, key);"));
+    let own = include_str!("source.rs");
+    assert_eq!(own.matches("    refresh(app, key);").count(), 1);
+}
