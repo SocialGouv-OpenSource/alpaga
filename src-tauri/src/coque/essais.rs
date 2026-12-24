@@ -15,7 +15,8 @@ use tauri::AppHandle;
 use super::{
     Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
     declaration::{
-        Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
+        Action, Closing, Empty, Icon, Integration, MAX_CLOSING, MAX_MESSAGE, Network, OPEN_ACTION, ORDINARY_MESSAGE,
+        Permission, SHELL_GENRE,
     },
     epingles::Pins,
     front_told, once_loaded,
@@ -133,6 +134,7 @@ fn une_declaration_vide_n_a_droit_a_rien() {
     let empty = EMPTY;
     assert_eq!(empty.folder, None);
     assert!(empty.generated.is_empty() && empty.permissions.is_empty() && empty.messages.is_empty());
+    assert_eq!(empty.longest_message, ORDINARY_MESSAGE);
     assert_eq!(empty.network, Network::None);
     assert_eq!(empty.profile, None);
     assert!(!empty.page.wasm && !empty.page.inline_styles && !empty.page.local_data);
@@ -197,6 +199,10 @@ fn ce_qu_une_declaration_doit() {
     assert_eq!(faulty(|i| i.folder = Some("/etc")), ["dossier servi mal formé"]);
     assert_eq!(faulty(|i| i.generated = &["../config.json"]), ["fichier écrit par le moteur mal nommé"]);
     assert_eq!(faulty(|i| i.messages = &["send message"]), ["genre de message mal formé"]);
+    let beyond = ["plafond des messages hors des bornes de la coque"];
+    assert_eq!(faulty(|i| i.longest_message = MAX_MESSAGE), Vec::<String>::new());
+    assert_eq!(faulty(|i| i.longest_message = MAX_MESSAGE + 1), beyond);
+    assert_eq!(faulty(|i| i.longest_message = ORDINARY_MESSAGE - 1), beyond);
     assert_eq!(faulty(|i| i.network = Network::ReadBeforeOpening { max: 0 }), ["réseau demandé sans serveur"]);
     assert_eq!(
         faulty(|i| i.empty.actions = &[Action { id: "", label: "Sans identifiant" }]),
