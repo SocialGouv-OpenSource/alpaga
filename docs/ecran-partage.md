@@ -151,11 +151,21 @@ Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre c
 | Aucune case « Le PARC (essai) » | `integrations.json` : son dossier, son nom (le Bloc-notes peut ajouter `.txt`), et son contenu. Alpaga doit avoir été quitté, pas seulement fermé |
 | Le bandeau « Données de démonstration » | La raison est écrite à côté : le plus souvent, la clé manque, ou rien n'a encore été lu |
 | La clé est refusée en mode démo | Le plus souvent, `sans_compte` n'est pas à `true` dans `grist.json`. Si une connexion vient d'être annulée ou refusée : quitter Alpaga, le rouvrir, puis la saisir de nouveau |
-| Pas de champ pour la clé, seulement « Supprimer la clé et les données lues » | Dans l'ordre : la case « Le PARC (essai) » est cochée ; la page ne dit pas que la configuration de ce poste est refusée ; `sans_compte` est à `true` dans `grist.json`. Puis quitter Alpaga et le rouvrir : une connexion annulée suffit à cela. En dernier seulement, choisir ce bouton et saisir la clé de nouveau : celle qui reste n'est pas à ce poste |
+| Pas de champ pour la clé, seulement « Supprimer la clé et les données lues » | Ne pas supprimer la clé tout de suite : elle est peut-être bonne. Suivre la liste sous ce tableau |
 | La clé ne sert plus après une connexion annulée ou refusée | Quitter Alpaga, puis le rouvrir. Si un compte s'est ouvert, la clé est effacée : la saisir de nouveau |
 | « Produits non relus » | La raison est écrite à côté. Les produits d'avant restent affichés, avec leur date |
 | « Le serveur est injoignable », alors qu'internet marche | Le proxy : réglé par protocole ou par un script de configuration, il fait échouer la lecture. Un proxy unique (« hôte:port ») marche |
 | Des produits manquent | Le nombre de lignes non reprises, en bas de la page, puis `phases` et `audiences` dans `grist.json` |
+
+**Pas de champ pour la clé** : une faute de réglage montre le même écran qu'une clé à remplacer. Regarder dans l'ordre :
+
+1. La case « Le PARC (essai) » est cochée.
+2. Le fichier s'appelle bien `grist.json` : le Bloc-notes peut ajouter `.txt`, et la page ne le signale pas.
+3. La page ne signale de défaut ni dans la configuration de ce poste, ni dans l'adresse du serveur.
+4. `sans_compte` est à `true` dans `grist.json`.
+5. Quitter Alpaga, puis le rouvrir : une connexion annulée suffit à montrer cet écran.
+
+Si le champ manque encore, choisir « Supprimer la clé et les données lues », puis saisir la clé de nouveau.
 
 ## Retirer Le PARC de ce PC
 

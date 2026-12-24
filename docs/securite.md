@@ -119,7 +119,9 @@ Un onglet peut montrer les données d'un service. C'est le moteur qui les lit : 
 
 **Par défaut, la clé est au compte du chat qui l'a saisie.** Se déconnecter l'efface, avec les données gardées. Un autre compte ne la retrouve pas.
 
-**À qui est la clé** se lit à deux endroits : un fichier du dossier d'Alpaga, `trace-….json`, et l'entrée du trousseau, à côté de la clé. Elle ne sert que si les deux la disent à la session du moment. Une clé est à la session où elle a été saisie : si celle-ci change pendant l'enregistrement, rien n'est gardé. Changer le fichier à la main peut donc l'empêcher de servir, pas la donner à quelqu'un d'autre. Cela ne ferme pas tout :
+**À qui est la clé** se lit à deux endroits : un fichier du dossier d'Alpaga, `trace-….json`, et l'entrée du trousseau, à côté de la clé. Elle ne sert que si les deux la disent à la session du moment. Changer le fichier à la main peut donc l'empêcher de servir, pas la donner à quelqu'un d'autre. Une clé est à la session où elle a été saisie : si celle-ci change avant que la clé soit signée, rien n'est gardé.
+
+Cela ne ferme pas tout :
 
 - **Les dernières données lues sont en clair** dans le même dossier (`source-….json`), et seul le fichier de trace dit à qui les montrer. Qui peut écrire dans ce dossier peut déjà les y lire.
 - **Un programme lancé dans la même session de l'ordinateur** n'est pas arrêté : sous Windows, il peut lire l'entrée du trousseau lui-même.
