@@ -10,6 +10,8 @@ const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "pann
 const immobile = matchMedia("(prefers-reduced-motion: reduce)");
 /** Un écran que l'on touche, sans souris. */
 const tactile = matchMedia("(pointer: coarse)");
+/** Un écran que l'on touche, souris ou non : pour la taille des cibles, et rien d'autre (`parc.css`). */
+const touchable = matchMedia("(any-pointer: coarse)");
 const PAR_PAGE = 12;
 /** Couleurs prévues pour les départements (`parc.css`). Au-delà, elles se répètent : le nom reste écrit. */
 const TONS = 8;
@@ -193,8 +195,8 @@ function disposer(encore = true) {
   const [largeur, hauteur] = [dedans - marge, scene.clientHeight - marge];
   if (!cases || largeur <= 0) return;
   const colonnes = (taille, large = largeur) => Math.max(1, Math.floor((large + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
-  // En plein écran, ou sans souris, on touche les tuiles : 44 px de haut au moins (`parc.css`).
-  const haute = (taille) => Math.max(HAUTE * taille, plein || tactile.matches ? 44 : 0);
+  // En plein écran, ou sur un écran que l'on touche : 44 px de haut au moins (`parc.css`).
+  const haute = (taille) => Math.max(HAUTE * taille, plein || touchable.matches ? 44 : 0);
   const [large, place] = zoom === 1 ? [largeur, hauteur] : placeSansZoom();
   const tient = (taille) => Math.ceil(cases / colonnes(taille, large)) * (haute(taille) + ecart) - ecart <= place;
   let taille = GRAND;
@@ -210,6 +212,7 @@ new ResizeObserver(() => {
   poserLeBas(null);
   disposer();
 }).observe(scene);
+touchable.addEventListener("change", () => disposer());
 
 /** Dernier pas vers le haut ou le bas : la tuile atteinte, et la colonne que l'on suit. */
 let colonneSuivie = { tuile: null, x: 0 };
@@ -243,13 +246,18 @@ const ids = () => groupe?.ids ?? produits.map((_, i) => i);
 function pagination(place, total, nom) {
   if (total < 2) return;
   const rang = el("div", "pages");
-  rang.append(
-    bouton("", "‹  Précédent", () => bouger(-1)),
-    el("span", "", `${nom} ${place + 1} sur ${total}`),
-    bouton("", "Suivant  ›", () => bouger(1)),
-  );
+  const vers = (texte, sens) => {
+    const noeud = bouton("", texte, () => bouger(sens));
+    noeud.dataset.sens = sens;
+    return noeud;
+  };
+  rang.append(vers("‹  Précédent", -1), el("span", "", `${nom} ${place + 1} sur ${total}`), vers("Suivant  ›", 1));
   panneau.append(rang);
 }
+
+// Le panneau se refait à chaque pas : ce qui rend le pareil d'un de ses boutons, s'il y est encore.
+const optionDe = (i) => panneau.querySelector(`[data-produit="${i}"]`);
+const versOu = (sens) => panneau.querySelector(`[data-sens="${sens}"]`);
 
 function remplirLePanneau() {
   panneau.replaceChildren();
@@ -291,6 +299,7 @@ function remplirLePanneau() {
     const p = produits[i];
     const option = bouton("option", undefined, () => ouvrir(i), `${n + 1}. ${decrire(p)}`);
     option.dataset.ton = ton(p.departement);
+    option.dataset.produit = i;
     const etiquette = el("span", "etiquette numero", p.departement);
     etiquette.dataset.numero = n + 1;
     option.append(etiquette, el("strong", "", cesures(p.nom)), el("small", "", PHASES[p.phase]));
@@ -302,8 +311,12 @@ function remplirLePanneau() {
   pagination(page, Math.ceil(groupe.ids.length / PAR_PAGE), "Page");
 }
 
-/** Montre le niveau courant. `source` : la tuile d'où part, ou revient, l'agrandissement. */
-function montrer(source = -1) {
+/**
+ * Montre le niveau courant. `source` : la tuile d'où part, ou revient, l'agrandissement.
+ * `viser` : ce qui prend le focus dans le panneau refait, au lieu du panneau lui-même.
+ * `hauteur` : son défilement à garder ; sinon, il repart du haut.
+ */
+function montrer(source = -1, { viser, hauteur } = {}) {
   const ouvert = choisi >= 0 || groupe !== null;
   const etaitOuvert = !voile.hidden && !voile.inert;
   const dansLeChamp = document.activeElement === champ;
@@ -323,16 +336,23 @@ function montrer(source = -1) {
   // Sur un écran que l'on touche, revenir au champ rouvrirait le clavier par-dessus le mur.
   const ici = document.activeElement;
   if (ouvert && ici !== document.body && !panneau.contains(ici) && !(dansLeChamp && tactile.matches)) depart = ici;
+  // « Précédent » et « Suivant » se pressent plusieurs fois : le focus y reste.
+  const { sens } = ici.dataset;
+  if (enPlace && sens) viser ??= () => versOu(sens);
   mur.inert = ouvert;
   voile.inert = !ouvert;
   if (ouvert) {
     voile.hidden = false;
     const bas = enPlace ? panneau.getBoundingClientRect().bottom : null;
     remplirLePanneau();
-    panneau.scrollTop = 0;
+    panneau.scrollTop = hauteur ?? 0;
     poserLeBas(bas);
     // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
-    if (!dansLeChamp && !guide.open) panneau.focus({ preventScroll: true });
+    if (!dansLeChamp && !guide.open) {
+      const vise = viser?.();
+      (vise ?? panneau).focus({ preventScroll: true });
+      if (hauteur === undefined) vise?.scrollIntoView({ block: "nearest" });
+    }
   } else {
     if (etaitOuvert && !dansLeChamp && !guide.open) (depart?.isConnected ? depart : (tuiles[source] ?? arret))?.focus();
     depart = null;
@@ -432,8 +452,9 @@ function allerAuMur() {
 }
 function remonter() {
   if (choisi >= 0 && groupe && groupe.ids.length > 1) {
+    const quitte = choisi;
     choisi = -1;
-    montrer();
+    montrer(-1, { viser: () => optionDe(quitte) });
     dire(`${groupe.titre}\u00a0: ${pluriel(groupe.ids.length)}.`);
   } else allerAuMur();
 }
@@ -771,6 +792,9 @@ function remplacer(donnees) {
   };
   const focus = document.activeElement;
   const horsDuPanneau = focus !== document.body && !voile.contains(focus);
+  const { produit: rangVise, sens } = focus.dataset;
+  const fermait = panneau.contains(focus) && focus.classList.contains("fermer");
+  const defile = panneau.scrollTop;
   const [viser, revenir, arreter] = [suivre(focus), suivre(depart), suivre(arret)];
   const hauteur = mur.scrollTop;
   installer(donnees);
@@ -784,7 +808,17 @@ function remplacer(donnees) {
     groupe = siens.length && (choisi < 0 || siens.includes(choisi)) ? { ...groupe, ids: siens } : null;
     page = Math.min(page, groupe ? Math.ceil(siens.length / PAR_PAGE) - 1 : 0);
   }
-  if (ouvert) montrer();
+  if (ouvert) {
+    // Le produit atteint dans la liste a pu passer à une autre page : elle le suit.
+    const vise = rangVise === undefined ? -1 : retrouver(avant[rangVise]);
+    const place = choisi < 0 && groupe ? groupe.ids.indexOf(vise) : -1;
+    const laMeme = place < 0 || Math.floor(place / PAR_PAGE) === page;
+    if (!laMeme) page = Math.floor(place / PAR_PAGE);
+    const atteint = () => (sens ? versOu(sens) : fermait ? panneau.querySelector(".fermer") : optionDe(vise));
+    // Une fiche fermée faute de produit laisse sa place à la liste : on y arrive par le haut.
+    if (fiche && choisi < 0) montrer();
+    else montrer(-1, { viser: atteint, hauteur: laMeme ? defile : undefined });
+  }
   // `montrer` a pu prendre le focus : il revient où il était, ou au mur, là où Tab y entre.
   if (horsDuPanneau) (viser() ?? arret).focus({ preventScroll: true });
   return fiche && choisi < 0 ? fiche.nom : null;
