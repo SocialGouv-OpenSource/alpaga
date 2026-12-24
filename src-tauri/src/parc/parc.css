@@ -1,8 +1,9 @@
 /* Le PARC : un mur sombre, dans l'onglet comme sur un grand écran.
 
    Son texte suit la largeur de la page, telle qu'elle serait à 100 %. Agrandie à 200 %, la page se
-   croit deux fois moins large : `--zoom`, que tient `mur.js`, le compense, et le texte double. */
-:root{color-scheme:dark;--fond:#0b111c;--texte:#f4f7ff;--doux:#a3b4ce;--trait:#283649;--bord:#6b7f9e;--zoom:1;--u:clamp(15px,calc(1vw*var(--zoom)),38px);--grand:clamp(24px,calc(3.4vw*var(--zoom)),90px)}
+   croit deux fois moins large : `mur.js` lui donne alors `--centieme`, le centième de sa largeur à
+   100 %. En pixels : dans une taille de texte, WebKit ne réduit pas `1vw`, et Chromium si. */
+:root{color-scheme:dark;--fond:#0b111c;--texte:#f4f7ff;--doux:#a3b4ce;--trait:#283649;--bord:#6b7f9e;--u:clamp(15px,var(--centieme,1vw),38px);--grand:clamp(24px,calc(3.4*var(--centieme,1vw)),90px)}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 /* Le conteneur mesure la page en tailles de texte : voir la fin de cette feuille. */

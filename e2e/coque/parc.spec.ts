@@ -695,6 +695,13 @@ test("la page change de largeur avant ou après le message de la coque : le rés
   expect(await passer(large, 1, true)).toEqual(depart);
   expect(await passer(serre, 2, false)).toEqual(agrandi);
   expect(await passer(large, 1, false)).toEqual(depart);
+  // Agrandie, la fenêtre change de taille : la coque ne redit rien, et la page se remesure.
+  await passer(serre, 2, true);
+  await page.setViewportSize({ width: 640, height: 400 });
+  expect(await dessin(page)).not.toEqual(agrandi);
+  await page.setViewportSize(serre);
+  expect(await dessin(page)).toEqual(agrandi);
+  expect(await passer(large, 1, true)).toEqual(depart);
   // Ni un message à 100 %, ni une valeur absurde ne changent rien.
   for (const rien of [1, 0, -2, null, "2", Number.NaN]) {
     await direLaTaille(page, rien);
