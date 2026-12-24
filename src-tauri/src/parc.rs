@@ -212,9 +212,18 @@ fn valid(product: &Product) -> bool {
         && product.alias.iter().all(|alias| plain(alias, MAX_NAME, true))
 }
 
+/// Ouvre un fichier ordinaire du poste, ou un lien vers un tel fichier. Un tube nommé ferait
+/// attendre sans fin.
+fn open_plain(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    std::fs::File::open(path)
+}
+
 /// Un fichier de configuration du poste, lu borné ; `None` s'il n'y en a pas.
 fn load(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    let file = match std::fs::File::open(path) {
+    let file = match open_plain(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("fichier illisible".into()),
@@ -498,6 +507,34 @@ mod tests {
         std::fs::write(&path, vec![b' '; MAX_BYTES as usize + 1]).unwrap();
         assert_eq!(read(&path), Err("fichier de plus de 512 Ko".into()));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Seul un fichier ordinaire se lit, directement ou par un lien. Un tube nommé est refusé
+    /// aussitôt, sans attendre que quelqu'un y écrive.
+    #[cfg(unix)]
+    #[test]
+    fn seul_un_fichier_ordinaire_se_lit() {
+        let dir = std::env::temp_dir().join(format!("alpaga-parc-tube-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, link, pipe) = (dir.join("fichier"), dir.join("lien"), dir.join("tube"));
+        std::fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let (send, read) = std::sync::mpsc::channel();
+        let refused = Err("fichier illisible".to_owned());
+        for (path, expected) in [
+            (file, Ok(Some(b"x".to_vec()))),
+            (link, Ok(Some(b"x".to_vec()))),
+            (pipe, refused.clone()),
+            (dir.clone(), refused),
+            (dir.join("absent"), Ok(None)),
+        ] {
+            let send = send.clone();
+            std::thread::spawn(move || send.send(load(&path)).unwrap());
+            let found = read.recv_timeout(std::time::Duration::from_secs(20)).expect("une lecture attend sans fin");
+            assert_eq!(found, expected);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// PowerShell 5 met une marque au début du fichier (`-Encoding UTF8`) : ignorée. Une
