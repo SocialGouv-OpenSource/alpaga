@@ -191,9 +191,11 @@ export function posteMac({ app, sortie, travail }) {
     pointer: async (vue, nom) => {
       const la = async () => (await poste.voit(vue, nom)) || (await poste.voit(vue, nom, "champ"));
       if (!(await attendre(la, 25))) throw new Error(`rien à cliquer qui s'appelle « ${nom} »`);
-      mac("cliquer", pid, nom);
+      mac("cliquer", pid, nom, "libre");
       await dormir(500);
     },
+    /** Ramène la fenêtre au-dessus du Dock : sur une machine de GitHub, le bas de la page est dessous. */
+    tenir: () => mac("tenir", pid).trim(),
     /** Ce que porte ce champ de la page de l'onglet. */
     ecrit: async (nom) => cadre(nom).valeur,
     /**

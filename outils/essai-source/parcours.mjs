@@ -711,6 +711,14 @@ export async function verifier(poste, { travail, notes = carnet(), ouvrir }) {
     if (!poses || restes || !voisinLa) throw new Error(`le ménage du Gestionnaire d'identification ne marche pas (posés et vus : ${poses ? "oui" : "non"} ; restent : ${restes} ; l'élément d'un autre est ${voisinLa ? "gardé" : "perdu"}) : rien n'est compilé`);
     notes.dire("OK : le ménage retire une session et une clé posées exprès, et laisse l'élément d'un autre");
   }
+  // Windows : un clic tombé hors de l'app ne se voyait qu'au dernier sujet, après la compilation.
+  if (poste.eprouverLesMains) {
+    const { refus, tenue, ecrit } = await poste.eprouverLesMains();
+    notes.dire(`OBSERVÉ : fenêtre ramenée à ${tenue} ; avant, le clic : ${refus || "parti"}`);
+    if (!/hors de l'app/.test(refus)) throw new Error("un clic hors de la fenêtre n'est pas refusé : rien n'est compilé");
+    if (!ecrit) throw new Error("ni le clic ni la touche n'arrivent à la fenêtre : rien n'est compilé");
+    notes.dire("OK : un clic hors de la fenêtre est refusé ; dans l'écran, elle reçoit le clic et la touche");
+  }
   // Windows : sans image de l'écran qui se compare, rien ne dirait qu'une fenêtre s'est ouverte.
   if (poste.ecran && !(await detecteur(poste, { seuil: FENETRE_DESSINEE, notes, ouvrir }))) throw new Error("le détecteur de fenêtres est aveugle : rien n'est compilé");
   // Mac : le Dock se juge sur ce qui est dessiné.
@@ -921,8 +929,9 @@ export async function ecran(poste, { barrieres, notes = carnet() }) {
     // l'option : le script est seul (« filtre »), puis sauté à son tour (« aucune »). Mac : le témoin
     // saute tout le correctif.
     if (barrieres === "aucune") {
-      notes.temoin("sans ce qui la coupe, la page et ses cadres ont de quoi dicter", noms.length === 6 && [0, 2, 4].every((i) => noms[i] === "oui"));
-      if (poste.systeme !== "mac" && noms[1] !== "oui") observer("le nom sans préfixe manque aussi au témoin : son absence de l'app ne prouve rien");
+      // WebView2 a les deux noms, vu au lancement 51549171854. WebKit n'a que le premier.
+      const attendus = poste.systeme === "mac" ? [0, 2, 4] : [0, 1, 2, 3, 4, 5];
+      notes.temoin("sans ce qui la coupe, la page et ses cadres neufs ont de quoi dicter", noms.length === 6 && attendus.every((i) => noms[i] === "oui"));
     } else voir(`${barrieres === "filtre" ? "l'option retirée, le script suffit : " : ""}ni la page ni ses cadres neufs n'ont de quoi dicter, sous aucun des deux noms`, dictee === "absente" && noms.every((nom) => nom === "non"));
     if (barrieres === "aucune") {
       // Un seul geste : la fenêtre du système resterait devant le suivant.
@@ -1277,6 +1286,13 @@ export async function zoom(poste, { notes = carnet() }) {
     poserLeParcSeul(poste);
     await poste.lancer("zoom");
     await demo();
+    // Sans quoi le bas de la page peut être sous le Dock ou la barre des tâches. Un clic qui y tomberait
+    // est refusé, et le dit.
+    try {
+      observer(`fenêtre ramenée dans l'écran : ${poste.tenir()}`);
+    } catch (erreur) {
+      observer(`fenêtre laissée à sa place : ${erreur.message}`);
+    }
     await reglages();
     await ouvrir(PAGE_SEULE);
     await dormir(2000);

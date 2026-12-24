@@ -126,6 +126,44 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     // Playwright envoie de vraies touches et de vrais clics au moteur : il y voit une personne.
     cliquerPourDeVrai: (vue, nom) => poste.cliquer(vue, nom),
     /**
+     * Ramène la fenêtre dans la place libre de l'écran. Sur une machine de GitHub, il est plus petit
+     * qu'elle : le bas de la page est alors sous la barre des tâches, et un clic irait à celle-ci.
+     */
+    tenir: () => ps("tenir", processus.pid).trim(),
+    /**
+     * La souris et le clavier, sur une fenêtre à nous, avant de compiler : un clic hors d'elle est-il
+     * refusé, et une fois ramenée dans l'écran, reçoit-elle le clic puis la touche ?
+     */
+    async eprouverLesMains() {
+      seulementSurGitHub();
+      const fichier = join(travail, "mains.txt");
+      rmSync(fichier, { force: true });
+      const fenetre = spawn("pwsh", ["-NoProfile", "-File", join(import.meta.dirname, "windows.ps1"), "fenetre", fichier], { stdio: "ignore" });
+      fenetre.on("error", () => {});
+      const lire = () => {
+        try {
+          const [x, y, texte] = readFileSync(fichier, "utf8").split("|");
+          return texte === undefined ? null : { x, y, texte };
+        } catch {
+          return null;
+        }
+      };
+      const cliquer = async () => {
+        const { x, y } = await attendre(lire, 5);
+        ps("clic", `${fenetre.pid}|${x}|${y}`);
+      };
+      try {
+        if (!(await attendre(lire, 30))) throw new Error("la fenêtre d'essai ne s'ouvre pas");
+        const refus = await cliquer().then(() => "", (erreur) => erreur.message);
+        const tenue = ps("tenir", fenetre.pid).trim();
+        await cliquer();
+        ps("touche", `${fenetre.pid}|x`);
+        return { refus, tenue, ecrit: !!(await attendre(() => lire()?.texte === "x", 5)) };
+      } finally {
+        fenetre.kill();
+      }
+    },
+    /**
      * À la vraie souris : Playwright s'adresse au moteur de la page, sans passer par Windows, et ne
      * déplace pas le clavier d'une page à l'autre. `haut` : où la page commence dans la fenêtre.
      */

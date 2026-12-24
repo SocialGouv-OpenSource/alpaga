@@ -8,7 +8,9 @@
 //   voit <pid> <genre> <nom>      cet élément est-il là ? genre : commande, champ
 //   cadre <pid> <nom>             sa place à l'écran, celle de sa page, et ce que porte le champ
 //   presser <pid> <nom>           presser un bouton, un choix, une case, un onglet
-//   cliquer <pid> <nom>           cliquer dessus à la souris, comme une main
+//   tenir <pid>                   ramener sa fenêtre entre la barre des menus et le Dock
+//   cliquer <pid> <nom> [libre]   cliquer dessus à la souris, comme une main ; « libre » : jamais sur
+//                                 le Dock, ni sur la barre des menus, ni hors de l'écran
 //   ecran                         toutes les fenêtres à l'écran, une par ligne, et qui les dessine
 //   presentation                  ce que l'app devant demande au système : Dock et barre des menus
 //   dock                          le Dock est-il à l'écran, et où
@@ -108,6 +110,13 @@ func cadreDeSaPage(_ element: AXUIElement) -> CGRect? {
   return page.flatMap(cadre)
 }
 
+/// La place libre de l'écran, comptée du haut, comme le font l'accessibilité et la souris.
+func placeLibre() -> CGRect {
+  guard let ecran = NSScreen.screens.first else { finir("pas d'écran") }
+  let libre = ecran.visibleFrame
+  return CGRect(x: libre.minX, y: ecran.frame.maxY - libre.maxY, width: libre.width, height: libre.height)
+}
+
 func fenetres() -> [[String: Any]] {
   CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
 }
@@ -155,6 +164,23 @@ case "presser":
   let rendu = AXUIElementPerformAction(element, kAXPressAction as CFString)
   // Le geste peut fermer ce qu'il presse : l'élément n'est alors plus là pour répondre.
   guard [.success, .cannotComplete, .invalidUIElement].contains(rendu) else { finir("geste refusé (\(rendu.rawValue)) : \(nom(3))") }
+case "tenir":
+  let app = AXUIElementCreateApplication(pid())
+  let siennes = lire(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+  guard let fenetre = siennes.first(where: { texte($0, kAXSubroleAttribute) == kAXStandardWindowSubrole }), let avant = cadre(fenetre) else {
+    finir("l'app n'a pas de fenêtre")
+  }
+  let libre = placeLibre()
+  var (coin, taille) = (libre.origin, CGSize(width: min(avant.width, libre.width), height: min(avant.height, libre.height)))
+  for _ in 0..<2 {
+    if let lieu = AXValueCreate(.cgPoint, &coin) { AXUIElementSetAttributeValue(fenetre, kAXPositionAttribute as CFString, lieu) }
+    if let etendue = AXValueCreate(.cgSize, &taille) { AXUIElementSetAttributeValue(fenetre, kAXSizeAttribute as CFString, etendue) }
+    usleep(500_000)
+  }
+  guard let apres = cadre(fenetre), libre.insetBy(dx: -1, dy: -1).contains(apres) else {
+    finir("la fenêtre ne tient pas dans la place libre de l'écran : \(cadre(fenetre) ?? .null), pour \(libre)")
+  }
+  print("\(Int(apres.width)) x \(Int(apres.height)), dans \(Int(libre.width)) x \(Int(libre.height))")
 case "cliquer":
   let app = NSRunningApplication(processIdentifier: pid())
   app?.activate()
@@ -162,6 +188,7 @@ case "cliquer":
   guard let element = trouver(pid(), COMMANDES.union(CHAMPS), nom(3)) else { finir("introuvable : \(nom(3))") }
   guard let place = cadre(element) else { finir("sans place à l'écran : \(nom(3))") }
   let milieu = CGPoint(x: place.midX, y: place.midY)
+  if args.contains("libre"), !placeLibre().contains(milieu) { finir("le point est hors de la place libre de l'écran (\(milieu), pour \(placeLibre())) : rien n'est cliqué") }
   for genre in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
     guard let geste = CGEvent(mouseEventSource: nil, mouseType: genre, mouseCursorPosition: milieu, mouseButton: .left) else { finir("clic impossible") }
     envoyer(geste)
