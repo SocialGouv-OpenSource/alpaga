@@ -21,7 +21,7 @@
 </header>
 <main id="scene">
   <p id="panne" role="alert">Le PARC ne s’est pas chargé. Votre système est peut-être trop ancien.</p>
-  <div id="mur" role="group" aria-label="Produits par département"></div>
+  <div id="mur" role="group" aria-label="Produits par département" aria-describedby="fleches"></div>
   <div id="cible" hidden></div>
   <div id="voile" hidden><section id="panneau" tabindex="-1"></section></div>
 </main>
@@ -38,7 +38,7 @@
   <p>Choisissez une tuile ou un département, ou écrivez une commande dans le champ du bas. Par exemple :</p>
   <div id="exemples"></div>
   <ul>
-    <li><kbd>←</kbd> <kbd>→</kbd> ou un balayage : produit ou page d’à côté. Sur le mur, les quatre flèches vont de tuile en tuile.</li>
+    <li><kbd>←</kbd> <kbd>→</kbd> ou un balayage : produit ou page d’à côté. <span id="fleches">Sur le mur, les quatre flèches vont de tuile en tuile.</span></li>
     <li><kbd>Échap</kbd> : remonter d’un niveau ; sur le mur, quitter le plein écran.</li>
     <li><kbd>1</kbd> à <kbd>9</kbd>, sans <kbd>Maj</kbd> : dans une liste, ouvrir le produit qui porte ce numéro.</li>
   </ul>

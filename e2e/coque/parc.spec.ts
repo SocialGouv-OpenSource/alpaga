@@ -18,10 +18,10 @@ test("le mur : chaque tuile dit produit, département et phase ; rien n'est dema
   expect([ailleurs, erreurs]).toEqual([[], []]);
 });
 
-test("au clavier : du mur à la fiche et retour, le focus revient à sa tuile", async ({ page, suivant }) => {
+test("au clavier : du mur à la fiche et retour, le focus revient à sa tuile", async ({ page }) => {
   await ouvrirParc(page);
   await tuile(page, "Clairière").focus();
-  await page.keyboard.press(suivant);
+  await page.keyboard.press("ArrowRight");
   await expect(tuile(page, "Sous-bois")).toBeFocused();
   await page.keyboard.press("ArrowRight");
   await expect(tuile(page, "Lisière")).toBeFocused();
@@ -98,7 +98,7 @@ test("une touche seule n'agit que dans la liste ; les chiffres y marchent aussi 
   }
 });
 
-test("le focus revient d'où l'on vient : un département, l'aide, le champ", async ({ page, suivant }) => {
+test("le focus revient d'où l'on vient : un département, l'aide, le champ", async ({ page }) => {
   await ouvrirParc(page);
   const [riviere, montagne] = ["Rivière", "Montagne"].map((nom) => page.locator("#departements button", { hasText: nom }));
   await riviere.focus();
@@ -130,12 +130,50 @@ test("le focus revient d'où l'on vient : un département, l'aide, le champ", as
   await panneau(page).getByRole("button", { name: /Remonter/ }).focus();
   await page.keyboard.press("Escape");
   await expect(champ(page)).toBeFocused();
-  // Depuis le champ, Échap va au mur, jamais nulle part ; Tab repart de là.
+  // Depuis le champ, Échap va au mur, jamais nulle part ; les flèches repartent de là.
   await page.keyboard.press("Escape");
   await expect(tuile(page, "Clairière")).toBeFocused();
-  await page.keyboard.press(suivant);
+  await page.keyboard.press("ArrowRight");
   await expect(tuile(page, "Sous-bois")).toBeFocused();
 });
+
+for (const [nom, donnees] of [["de démonstration", undefined], ["plein", GRAND_MUR]] as const)
+  test(`mur ${nom} : un seul arrêt de tabulation entre l'en-tête et le champ, sur la dernière tuile atteinte`, async ({ page, suivant, precedent }) => {
+    await ouvrirParc(page, donnees);
+    const tuiles = page.locator(".tuile");
+    /** Les tabulations pour aller d'un endroit au champ, ou du champ à l'en-tête. */
+    const tabulations = async (touche: string, arrivee: ReturnType<typeof champ>) => {
+      const vues: string[] = [];
+      do {
+        await page.keyboard.press(touche);
+        vues.push(await focus(page));
+      } while (vues.length < 5 && !(await arrivee.evaluate((el) => el === document.activeElement)));
+      return vues.slice(0, -1);
+    };
+    const nommee = (n: number) => tuiles.nth(n).getAttribute("aria-label");
+    const aide = page.getByRole("button", { name: "Aide et exemples" });
+    await aide.focus();
+    expect(await tabulations(suivant, champ(page))).toEqual([await nommee(0)]);
+    // Les flèches vont plus loin ; on y revient, dans les deux sens.
+    await page.keyboard.press(precedent);
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+    await expect(tuiles.nth(3)).toBeFocused();
+    await champ(page).focus();
+    expect(await tabulations(precedent, aide)).toEqual([await nommee(3)]);
+    expect(await tabulations(suivant, champ(page))).toEqual([await nommee(3)]);
+    // Échap y revient aussi. À la souris, la tuile dont on a fermé la fiche devient l'arrêt.
+    await page.keyboard.press("Escape");
+    await expect(tuiles.nth(3)).toBeFocused();
+    await tuiles.nth(6).click();
+    await expect(panneau(page)).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tuiles.nth(6)).toBeFocused();
+    await aide.focus();
+    expect(await tabulations(suivant, champ(page))).toEqual([await nommee(6)]);
+    // Hors de la tabulation, une tuile reste un bouton nommé pour un lecteur d'écran.
+    await expect(page.locator("#mur").getByRole("button")).toHaveCount(await tuiles.count());
+    await expect(page.locator("#mur")).toHaveAccessibleDescription("Sur le mur, les quatre flèches vont de tuile en tuile.");
+  });
 
 test("le bouton du nombre de produits dit ce qu'il fait, au singulier aussi ; la saisie est bornée", async ({ page }) => {
   await ouvrirParc(page);
