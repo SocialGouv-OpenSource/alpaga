@@ -44,12 +44,16 @@ public static class Ecran {
   static string Sorte(IntPtr fenetre) { var nom = new StringBuilder(256); GetClassNameW(fenetre, nom, 256); return nom.ToString(); }
   static int[] Quatre(Cadre c) { return new[] { c.Gauche, c.Haut, c.Droite, c.Bas }; }
 
+  /// La fenêtre d'événements de l'app. Transparente et sans contenu, elle est « visible » pour Windows
+  /// seulement (tao, `create_event_target_window`).
+  const string Evenements = "Tao Thread Event Target";
+
   /// La plus grande fenêtre visible de ce programme : la sienne, pas celles, minuscules, de ses outils.
   static IntPtr Sienne(uint pid) {
     IntPtr trouvee = IntPtr.Zero; long aire = 0;
     EnumWindows((fenetre, rien) => {
       Cadre c;
-      if (Programme(fenetre) == pid && IsWindowVisible(fenetre) && GetWindowRect(fenetre, out c)) {
+      if (Programme(fenetre) == pid && Sorte(fenetre) != Evenements && IsWindowVisible(fenetre) && GetWindowRect(fenetre, out c)) {
         long sien = (long) (c.Droite - c.Gauche) * (c.Bas - c.Haut);
         if (sien > aire) { aire = sien; trouvee = fenetre; }
       }
@@ -65,6 +69,8 @@ public static class Ecran {
     IntPtr devant = GetForegroundWindow();
     dit["devant"] = sienne != IntPtr.Zero && devant == sienne;
     dit["quiDevant"] = devant == IntPtr.Zero ? "aucune" : Sorte(devant);
+    // Cachée, l'app a-t-elle quand même le premier plan, donc le clavier ?
+    dit["devantCachee"] = pid != 0 && devant != IntPtr.Zero && Programme(devant) == pid && !IsWindowVisible(devant);
     if (sienne != IntPtr.Zero) {
       Cadre c; GetWindowRect(sienne, out c);
       dit["cadre"] = Quatre(c);
@@ -113,7 +119,7 @@ public static class Ecran {
   public static bool Quitter(uint pid) {
     bool envoye = false;
     EnumWindows((fenetre, rien) => {
-      if (Programme(fenetre) != pid || Sorte(fenetre) != "Tao Thread Event Target") return true;
+      if (Programme(fenetre) != pid || Sorte(fenetre) != Evenements) return true;
       IntPtr resultat;
       SendMessageTimeoutW(fenetre, 0x0016, (IntPtr) 1, IntPtr.Zero, 0, 15000, out resultat);
       envoye = true;

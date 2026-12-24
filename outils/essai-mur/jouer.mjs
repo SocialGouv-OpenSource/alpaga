@@ -118,13 +118,17 @@ async function jouer(app) {
   const deux = await lancer(app, { parc: true });
   const fin = Date.now() + guetter(duree) * 1000;
   let vu = etat(deux.processus.pid);
+  const devant = [vu.devantCachee];
   const dits = () => journal().slice(deux.debut);
   while (Date.now() < fin && tenus(rien(vu, dits()))) {
     await dormir(500);
     vu = etat(deux.processus.pid);
+    devant.push(vu.devantCachee);
   }
   // Une app en panne ne montrerait rien non plus : elle tourne, et a écrit dans son journal.
   voir(`rien ne s'ouvre en ${guetter(duree)} s`, { ...rien(vu, dits()), "l'app tourne toujours": deux.processus.exitCode === null, "elle a écrit dans son journal": dits().length > 0 }, vu);
+  // Constaté, pas un seuil : cela ne vient pas de l'ouverture au lancement.
+  dire(`Fenêtre cachée, mais premier plan à l'app : ${devant.filter(Boolean).length} relevé(s) sur ${devant.length}, dernier : ${devant.at(-1)}`);
   dire(`journal :\n${lignes(deux.debut).join("\n") || "aucune ligne de la coque"}`);
   await quitter(deux.processus);
 
