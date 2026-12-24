@@ -1,0 +1,95 @@
+# Retire une version publiée (#1140), à la demande. Par défaut, un essai : il dit tout ce qui
+# serait changé et supprimé, sans rien toucher. Le vrai retrait demande de taper le numéro deux
+# fois. C'est une décision du responsable du produit.
+# Tout est dans `outils/retirer-version.sh`. Le workflow y ajoute la copie en artefact, déposée
+# avant la suppression : si le dépôt échoue, rien n'est supprimé.
+name: Retirer une version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version à retirer (vX.Y.Z)
+        required: true
+        type: string
+      confirmation:
+        description: Vide pour un essai. Pour retirer vraiment, le même numéro
+        required: false
+        default: ""
+        type: string
+
+run-name: ${{ inputs.confirmation == '' && 'Essai de retrait de' || 'Retrait de' }} ${{ inputs.version }}
+
+permissions: {}
+
+concurrency:
+  group: retirer-version
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # `pipefail` : l'échec du script ne se perd pas dans `tee`.
+    shell: bash
+
+jobs:
+  essai:
+    name: Essai, rien n'est changé
+    if: inputs.confirmation == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt, et ses versions publiées
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - name: Ce qui serait fait
+        run: |
+          { echo '```'; outils/retirer-version.sh "$VERSION" 2>&1; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  retrait:
+    name: Retrait
+    if: inputs.confirmation != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # changer « Latest », la version retirée et ses fichiers
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ inputs.version }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+      COPIE: ${{ github.workspace }}/copie
+    steps:
+      - name: Depuis main seulement
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Un vrai retrait se lance depuis main. Rien n'a été changé."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - name: Revenir à la version précédente, et le vérifier
+        run: outils/retirer-version.sh "$VERSION" --retirer "$CONFIRMATION" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Copier ce qui sera supprimé
+        run: outils/retirer-version.sh "$VERSION" --copier "$COPIE" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Garder la copie en artefact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Une reprise ne copie que ce qui reste : son artefact ne remplace pas le premier.
+          name: version-retiree-${{ github.run_attempt }}
+          path: ${{ env.COPIE }}
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Supprimer
+        run: outils/retirer-version.sh "$VERSION" --supprimer "$CONFIRMATION" "$COPIE" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

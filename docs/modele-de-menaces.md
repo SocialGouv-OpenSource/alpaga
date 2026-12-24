@@ -35,6 +35,7 @@ Deux cas sortent de ce modèle :
 3. **Entre l’app et le système.** Ce sont le trousseau, le dossier de données, les notifications et le lien de retour de la connexion.
    Sur iPhone, l’extension de notification de l’app partage la session et la base locale (#124).
 4. **Entre l’app et le navigateur du système.** La page de connexion et les liens s’ouvrent dans le navigateur, jamais dans l’app.
+5. **Entre le moteur et iterion** (ordinateur). iterion est un programme à part, téléchargé puis lancé par le moteur, avec les droits de l’agent : rien ne le confine. Le moteur choisit seulement ce qu’il lui passe.
 
 ## Menaces et défenses
 
@@ -152,6 +153,19 @@ Deux cas sortent de ce modèle :
 - **Défense.**
   - Aucun secret n’est présent dans l’historique (#38).
   - Le dépôt est public. L’analyse des secrets de GitHub est activée, ainsi que le blocage des envois qui en contiennent.
+
+**E5. Le moteur d’IA téléchargé est remplacé ou piégé (#1019).** Alpaga ne livre pas iterion, le programme qui exécute ses workflows d’IA : il le télécharge depuis les versions publiées d’iterion sur GitHub, quand l’agent active une fonction qui s’en sert, puis le lance.
+- **Défense.**
+  - La version est épinglée dans le code : pour chaque système, la taille et l’empreinte SHA-384 du binaire. Un fichier qui n’a pas cette taille et cette empreinte n’est ni gardé ni lancé ; ni le réseau, ni un mandataire, ni GitHub n’y changent rien.
+  - L’empreinte est relevée par `outils/epingler-iterion.sh`, après vérification de la signature du binaire : cosign, par le workflow de publication d’iterion, lancé sur le tag de la version.
+  - Le téléchargement ne suit que des adresses de GitHub, en HTTPS.
+  - Le moteur ne passe à iterion qu’un environnement réduit à quelques variables du système (ni `PATH`, ni rien de la session), et le lance dans un dossier où un `.env` vide l’empêche de charger ceux du poste : sans lui, iterion lit le `.env` le plus proche en remontant jusqu’au dossier personnel. Un délai l’arrête, avec ceux de ses descendants restés dans son groupe de processus sur Mac et Linux.
+- **Limites.**
+  - Rien ne confine iterion : il tourne avec les droits de l’agent, et peut lire ce que l’agent peut lire, la base locale et la session gardée par le système comprises. La défense est l’épinglage, pas un bac à sable. Une version d’iterion piégée à la source, puis signée par sa propre chaîne de publication, passerait la vérification de signature : chaque montée de version se relit.
+  - La page peut demander ce téléchargement (commande `iterion_install`) : un script injecté (A1) ferait télécharger et lancer ce binaire épinglé, et lui seul, pour lui faire dire sa version.
+  - Un fichier que l’app aurait ouvert sans l’option qui le ferme au lancement d’un autre programme resterait ouvert pour iterion. Le code Rust ouvre tous les siens avec cette option ; une bibliothèque du système pourrait ne pas le faire.
+  - Sous Windows, le délai n’arrête qu’iterion, pas ses descendants.
+- **À relire.** `src-tauri/src/iterion.rs` et ses essais, `src-tauri/src/iterion/pin.rs`, `outils/epingler-iterion.sh`.
 
 ## Ce qui n’est pas encore couvert
 

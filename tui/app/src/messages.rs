@@ -9,6 +9,8 @@ use ratatui::{
 };
 use serde::Deserialize;
 
+use crate::{sondages::Sondage, trouve::Autour};
+
 /// Les messages d'un canal (`thread_root` absent) ou d'un fil.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -20,6 +22,8 @@ pub struct Timeline {
     pub at_start: bool,
     /// Canal : le premier message non lu.
     pub read_marker: Option<String>,
+    /// Canal ouvert autour d'un message (#1215) ; absent au direct.
+    pub focus: Option<Autour>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -32,6 +36,8 @@ pub struct Message {
     /// Millisecondes depuis 1970.
     pub ts: u64,
     pub body: String,
+    /// Mise en forme : les liens des personnes citées, pour modifier le message.
+    pub html: Option<String>,
     /// `text`, `notice`, `emote`, `image`, `file`, `video`, `audio`, `utd`,
     /// `redacted`, `membership` ou `other`.
     pub kind: String,
@@ -45,6 +51,7 @@ pub struct Message {
     /// `sending` ou `failed` tant que le message n'est pas parti.
     pub send_state: Option<String>,
     pub reply_to: Option<Citation>,
+    pub poll: Option<Sondage>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -78,6 +85,42 @@ impl Message {
     /// Un message qu'on peut lire : ni arrivée ni départ, ni autre événement du canal.
     pub fn est_un_message(&self) -> bool {
         !matches!(self.kind.as_str(), "membership" | "other")
+    }
+
+    /// Un de ses messages déjà partis, pas encore supprimé (#932).
+    pub fn supprimable(&self) -> bool {
+        self.own
+            && self.event_id.is_some()
+            && self.send_state.is_none()
+            && self.est_un_message()
+            && self.kind != "redacted"
+    }
+
+    /// Un sondage encore ouvert (#948).
+    pub fn votable(&self) -> bool {
+        self.event_id.is_some() && self.poll.as_ref().is_some_and(|s| !s.ended && !s.answers.is_empty())
+    }
+
+    /// Son propre sondage, encore ouvert (#1075).
+    pub fn cloturable(&self) -> bool {
+        self.own && self.votable()
+    }
+
+    /// Un message qui s'enregistre ou se rappelle (#944) : parti, lisible, pas supprimé.
+    pub fn gardable(&self) -> bool {
+        let lisible = self.est_un_message() && !matches!(self.kind.as_str(), "redacted" | "utd");
+        lisible && self.event_id.is_some() && self.send_state.is_none()
+    }
+
+    /// Un message dont la pièce jointe s'enregistre (#937).
+    pub fn enregistrable(&self) -> bool {
+        self.attachment.is_some() && self.event_id.is_some() && self.send_state.is_none()
+    }
+
+    /// Un de ses messages texte déjà partis : les seuls qu'on peut modifier,
+    /// comme le bureau (`canEdit`).
+    pub fn modifiable(&self) -> bool {
+        self.supprimable() && matches!(self.kind.as_str(), "text" | "emote")
     }
 }
 
@@ -170,6 +213,15 @@ pub fn lignes(message: &Message, largeur: usize, maintenant: DateTime<Local>, da
             }
             l
         }
+        "poll" => {
+            let sondage = message.poll.clone().unwrap_or_default();
+            let question = couper(&sondage.question, texte_largeur);
+            let mut l: Vec<Line> = question.into_iter().map(|t| Line::from(format!("{retrait}{t}").bold())).collect();
+            for reponse in sondage.lignes() {
+                l.extend(couper(&reponse, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))));
+            }
+            l
+        }
         "emote" => couper(&format!("* {} {}", message.sender_name, message.body), texte_largeur)
             .into_iter()
             .map(|t| Line::from(format!("{retrait}{t}").italic()))
@@ -224,7 +276,7 @@ mod tests {
                 sender_avatar: None,
                 ts: 1_766_000_000_000,
                 body: "Bonjour".into(),
-                html: None,
+                html: Some("<b>Bonjour</b>".into()),
                 kind: "text",
                 attachment: None,
                 link_previews: Vec::new(),
@@ -260,6 +312,7 @@ mod tests {
             ("id1", Some("$evenement"), "Autre")
         );
         assert_eq!((m.kind.as_str(), m.body.as_str(), m.ts), ("text", "Bonjour", 1_766_000_000_000));
+        assert_eq!(m.html.as_deref(), Some("<b>Bonjour</b>"));
         assert!(m.highlighted && m.edited && !m.own);
         assert_eq!(m.reactions, [Reaction { key: "👍".into(), count: 2, mine: true }]);
         assert_eq!(m.thread, Some(Fil { count: 3 }));

@@ -12,6 +12,8 @@
 export type SearchIndex =
   | { kind: "none" }
   | { kind: "building"; progress?: number }
+  /** Déjà indexé une fois en entier : seuls s’ajoutent les messages reçus app fermée (#1078). */
+  | { kind: "updating" }
   | { kind: "ready" }
   | { kind: "unavailable" };
 
@@ -27,6 +29,11 @@ export type SessionState =
   /** `url` : la page de connexion, dès qu’elle est connue, à copier si le navigateur ne s’ouvre pas (#501). */
   | { kind: "loggingIn"; homeserver: string; url?: string | null }
   | { kind: "syncing"; userId: string }
+  /**
+   * Écran de secours : Alpaga s’est fermé plusieurs fois de suite à l’ouverture. Il attend le choix
+   * de la personne, sans ouvrir la session. Aucun autre champ : l’écran ne dépend de rien du compte.
+   */
+  | { kind: "rescue" }
   | { kind: "needsRecovery"; userId: string; error?: string | null }
   /**
    * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
@@ -39,6 +46,8 @@ export type SessionState =
       avatar: string | null;
       verified: boolean;
       keysMissing?: boolean;
+      /** Un serveur Matrix hors Tchap (#1179) : ce qui est propre à Tchap se cache. */
+      otherServer?: boolean;
     };
 
 export interface Team {
@@ -95,12 +104,19 @@ export interface Channel {
    * téléphone. Ne survit pas à une sourdine. Absent : non.
    */
   ignoreRoomMention?: boolean;
+  /**
+   * Personnes dans l’appel de groupe en cours dans ce salon, lancé depuis Tchap web (#1160).
+   * Absent ou 0 : pas d’appel.
+   */
+  callParticipants?: number;
   invited: boolean;
   order: number;
   /** Section personnelle où le canal est rangé. */
   section: string | null;
   /** Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi. */
   aliases: string[];
+  /** Remplacé par une nouvelle version (`m.room.tombstone`, #1139) : le canal où aller. */
+  replacedBy?: string | null;
 }
 
 /** Section personnelle de la barre latérale, au format d’Element : Tchap web montre les mêmes. */
@@ -115,9 +131,27 @@ export interface Section {
 /** Où ranger un canal : Favoris, Basse priorité, une section (son identifiant) ou nulle part (`none`). */
 export type Placement = "fav" | "low" | "none" | (string & {});
 
+/** Invitation en attente à une équipe (#1080). Celles à un canal sont des canaux `invited`. */
+export interface TeamInvite {
+  id: string;
+  name: string;
+  /** Adresse `mxc://` de l’avatar de l’espace. */
+  avatar: string | null;
+  topic: string;
+  /** Nom de la personne qui invite, si l’invitation le dit. */
+  inviter: string | null;
+}
+
 export interface RoomsUpdate {
   teams: Team[];
+  /** Absent : aucune. */
+  teamInvites?: TeamInvite[];
   channels: Channel[];
+  /**
+   * Canaux remplacés dont on a rejoint la suite (#1139) : hors de la liste, mais leurs
+   * messages restent à lire. Leur `replacedBy` est dans `channels`. Absent : aucun.
+   */
+  replaced?: Channel[];
   /** Sections personnelles, dans leur ordre. */
   sections: Section[];
   /** Ordre des sections déplaçables : sections personnelles, `channels` (Canaux) et `dms` (Messages directs). */
@@ -534,6 +568,8 @@ export interface BackendEvents {
   reminderDue(reminder: Reminder): void;
   /** Linux (#993) : une bannière vient d’être montrée, sans son ; la page joue son son. */
   notificationSound(cue: SoundCue): void;
+  /** Synthèse (#1018) : son état a changé (exécution lancée ou finie, synthèse écrite, réglage). */
+  digest(state: DigestState): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -636,6 +672,99 @@ export interface Reminder {
   at: number;
 }
 
+/** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
+export interface DigestService {
+  baseUrl: string;
+  model: string;
+  effort: string | null;
+}
+
+/** Canaux que la synthèse a le droit de lire : ceux choisis, ou tous, ceux à venir compris. */
+export type DigestScope = { kind: "selected"; rooms: string[] } | { kind: "all"; includeDirect: boolean };
+
+/** Quand le moteur écrit une synthèse : à la demande, toutes les `hours` heures, ou chaque jour à l’heure `at`. */
+export type DigestSchedule = { kind: "manual" } | { kind: "every"; hours: number } | { kind: "daily"; at: string };
+
+/** Réponses de l’assistant, d’où vient la consigne (`brief`). */
+export interface DigestAnswers {
+  role: string;
+  matters: string[];
+  mattersMore: string;
+  ignore: string[];
+  ignoreMore: string;
+  length: string;
+  grouping: string;
+}
+
+export interface DigestConfig {
+  service: DigestService;
+  scope: DigestScope;
+  /** Consigne de filtre et de synthèse, que l’agent peut modifier. */
+  brief: string;
+  answers: DigestAnswers;
+  schedule: DigestSchedule;
+  /** Une bannière à chaque synthèse. */
+  banner: boolean;
+}
+
+/** Message d’où vient un point d’une synthèse : de quoi l’afficher et l’ouvrir. */
+export interface DigestSource {
+  roomId: string;
+  roomName: string;
+  eventId: string;
+  threadRoot: string | null;
+  sender: string;
+  senderName: string;
+  ts: number;
+  excerpt: string;
+}
+
+/** Un point d’une synthèse. Titre, résumé et extraits sont du texte brut, écrit par un modèle. */
+export interface DigestItem {
+  title: string;
+  summary: string;
+  /** `act` : demande une action de l’agent ; `info` : à savoir. */
+  importance: "act" | "important" | "info";
+  sources: DigestSource[];
+}
+
+/** Une synthèse datée (`ts`, ms). */
+export interface DigestEntry {
+  id: string;
+  ts: number;
+  title: string;
+  items: DigestItem[];
+  /** Période couverte (ms). */
+  from: number;
+  to: number;
+  /** Combien de canaux et de messages ont été lus. */
+  rooms: number;
+  messages: number;
+  /** Des messages ont été laissés de côté, faute de place. */
+  truncated: boolean;
+}
+
+/** Dernière exécution : son erreur, ou si elle a trouvé de quoi écrire une synthèse. */
+export interface DigestRun {
+  ts: number;
+  error: string | null;
+  found: boolean;
+}
+
+/** La Synthèse (#1018), telle que le moteur la connaît. */
+export interface DigestState {
+  available: boolean;
+  enabled: boolean;
+  hasKey: boolean;
+  config: DigestConfig | null;
+  /** De la plus ancienne à la plus récente. */
+  entries: DigestEntry[];
+  running: boolean;
+  lastRun: DigestRun | null;
+  /** Date (ms) jusqu’à laquelle l’agent a vu les synthèses : non lue si `entry.ts > seen`. */
+  seen: number;
+}
+
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
 export interface UploadProgress {
   id: string;
@@ -668,6 +797,10 @@ export interface Backend {
   uploadLimit(): Promise<number>;
   /** Envoie un fichier joint dans le canal ou le fil ; l’avancée arrive par `uploadProgress`. */
   sendFile(file: OutgoingFile, bytes: ArrayBuffer): Promise<SendOutcome>;
+  /** Message vocal (#964) : l’agent vient de cliquer sur le micro, la prochaine demande de micro passe, une fois. */
+  allowMicrophone(): Promise<void>;
+  /** L’enregistrement est fini, envoyé ou jeté : le micro est refusé, et le moteur arrête une capture restée ouverte. */
+  microphoneDone(): Promise<void>;
   /**
    * Téléphone : copie déchiffrée de la pièce jointe d’un message, que le système partage
    * ou enregistre (#336) ; rend son chemin. Elle remplace la précédente.
@@ -678,9 +811,15 @@ export interface Backend {
   sessionState(): Promise<SessionState>;
   roomsSnapshot(): Promise<RoomsUpdate>;
   login(homeserver: string): Promise<void>;
+  /** Hors Tchap (#1179) : l’adresse à proposer, ou `null` si le poste ne le permet pas (le cas de tous les agents). */
+  otherServer(): Promise<{ adresse: string } | null>;
+  /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
+  loginPassword(address: string, user: string, password: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
+  /** Écran de secours, « Ouvrir quand même » : ouvre la session comme au lancement. */
+  openAnyway(): Promise<void>;
   /** Vérification depuis un autre appareil, par comparaison d'emojis. */
   verificationStart(): Promise<void>;
   verificationConfirm(): Promise<void>;
@@ -764,6 +903,12 @@ export interface Backend {
   /** Ajoute un rappel (un par message, le dernier choisi) ; rend la liste. */
   reminderAdd(reminder: Reminder): Promise<Reminder[]>;
   reminderRemove(key: string): Promise<Reminder[]>;
+  /** Synthèse (#1018) : réglages, synthèses gardées et dernière exécution. */
+  digestState(): Promise<DigestState>;
+  /** L’agent a vu les synthèses jusqu’à `ts` (ms) ; rend l’état. */
+  digestSeen(ts: number): Promise<DigestState>;
+  /** Écrit une synthèse maintenant ; rend l’état une fois l’exécution finie. */
+  digestRunNow(): Promise<DigestState>;
   /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
   savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
   /** Retire un message de la liste, sur tous les appareils ; rend la liste. */
@@ -866,8 +1011,11 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
-  /** Règle les notifications d’un canal (`null` : réglage par défaut du compte). */
-  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<void>;
+  /**
+   * Règle les notifications d’un canal (`null` : réglage par défaut du compte). Faux : le
+   * niveau est enregistré, mais @room, qui était ignoré, ne l’est peut-être plus (#1194).
+   */
+  setNotifyMode(roomId: string, mode: NotifyMode | null): Promise<boolean>;
   /** Ignore @room dans un canal, ou non (#500). Refusé pour un canal en sourdine. */
   setRoomMentionIgnored(roomId: string, ignored: boolean): Promise<void>;
   /**

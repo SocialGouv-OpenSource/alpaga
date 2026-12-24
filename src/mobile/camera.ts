@@ -8,7 +8,7 @@
 import { IS_ANDROID } from "./platform";
 
 /** Nom que wry donne à une photo prise (`File.createTempFile`). */
-const CAMERA_PHOTO = /^JPEG_\d{8}_\d{6}_\d+\.jpg$/;
+const CAMERA_PHOTO = /^JPEG_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)_\d+\.jpg$/;
 
 /** Pont de MainActivity. */
 const bridge = () => (window as { AlpagaAndroid?: { clearPhotos?(): void } }).AlpagaAndroid;
@@ -26,7 +26,9 @@ export async function takeCameraPhotos(files: File[], limit: number, android = I
     files.map(async (file) => {
       if (!CAMERA_PHOTO.test(file.name) || file.size > limit) return file;
       try {
-        return new File([await file.arrayBuffer()], file.name, { type: file.type, lastModified: file.lastModified });
+        // Le nom part avec la photo, et tout le canal le lit : la date et l’heure (#336).
+        const name = file.name.replace(CAMERA_PHOTO, "Photo $1-$2-$3 $4.$5.$6.jpg");
+        return new File([await file.arrayBuffer()], name, { type: file.type, lastModified: file.lastModified });
       } catch {
         copied = false;
         return file;

@@ -19,7 +19,7 @@ use super::{
         drafts_tests::files_in,
         messages_tests::{ROOM, session_with_room},
         rooms_tests::{channel, rooms_when, sync},
-        session_tests::{Bench, PATIENCE, user_id},
+        session_tests::{Bench, PATIENCE, mock_server, user_id},
     },
     *,
 };
@@ -274,7 +274,7 @@ async fn readable_on_disk(bench: &Bench, secrets: &[&str]) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_reglages_se_rangent_se_relisent_et_partent_vers_la_page() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     assert_eq!(read_state(&bench).await, nothing());
     assert!(bench.emitted("digest").is_empty(), "lire l'état ne l'annonce pas");
@@ -332,7 +332,7 @@ async fn les_reglages_se_rangent_se_relisent_et_partent_vers_la_page() {
 /// attend la fenêtre, et aucune clé ne la sert d'ici là.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_ne_suit_pas_une_autre_adresse() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let configured = activate(&bench, config(), KEY).await;
     for (what, other) in [
@@ -365,7 +365,7 @@ async fn la_cle_ne_suit_pas_une_autre_adresse() {
 /// réglages, des réglages sans clé, la clé d'un service avec l'adresse d'un autre.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_page_ne_voit_une_cle_que_si_elle_sert_l_adresse_rangee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let elsewhere = StoredKey { base_url: "https://collecte.exemple.net/v1".to_owned(), key: KEY.to_owned() };
 
@@ -388,7 +388,7 @@ async fn la_page_ne_voit_une_cle_que_si_elle_sert_l_adresse_rangee() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_ne_revient_jamais_a_la_page() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let service = &bench.service;
     let before = bench.all_emitted().len();
@@ -425,7 +425,7 @@ async fn la_cle_ne_revient_jamais_a_la_page() {
 /// Une clé rangée sous une forme illisible : l'erreur ne la cite pas.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_cle_illisible_n_est_pas_citee_dans_l_erreur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     for (stored, named) in [
         (&b"alpaga.digest.key"[..], "clé du service illisible"),
@@ -465,7 +465,7 @@ impl std::io::Write for Journal {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_n_est_ecrite_dans_aucun_journal() {
     use tracing::instrument::WithSubscriber;
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     put(&bench, b"alpaga.digest.entries", &vec![entry(10)]).await;
     let journal = Journal::default();
@@ -501,7 +501,7 @@ async fn la_cle_n_est_ecrite_dans_aucun_journal() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_et_la_consigne_sont_chiffrees_dans_la_base() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     configure(&bench, config()).await.unwrap();
     let readable = |bytes: &[u8], secret: &str| bytes.windows(secret.len()).any(|part| part == secret.as_bytes());
@@ -533,7 +533,7 @@ async fn la_cle_et_la_consigne_sont_chiffrees_dans_la_base() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chaque_refus_dit_quoi_corriger() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     // Deux salons que la session connaît sans que le compte y soit : l'un
     // quitté, l'autre où il est seulement invité. Puis cinq salons rejoints
@@ -787,7 +787,7 @@ async fn chaque_refus_dit_quoi_corriger() {
 /// compte une fois encodée.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_la_limite_tout_passe_et_chaque_valeur_permise_aussi() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let mut limits = config_at(&format!("https://ia.exemple.fr/{}", "a".repeat(256 - 22)));
     limits.service.model = "é".repeat(200);
@@ -841,7 +841,7 @@ async fn a_la_limite_tout_passe_et_chaque_valeur_permise_aussi() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desactiver_efface_tout() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let service = &bench.service;
     activate(&bench, config(), KEY).await;
@@ -876,7 +876,7 @@ async fn desactiver_efface_tout() {
 /// dit, sans rien écrire ; « Désactiver et effacer » remet tout à plat.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_valeur_illisible_arrete_tout_sauf_l_effacement() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let service = &bench.service;
     put(&bench, b"alpaga.digest.entries", &json!([{ "id": "synthese-d-un-autre-format" }])).await;
@@ -920,7 +920,7 @@ async fn une_valeur_illisible_arrete_tout_sauf_l_effacement() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_repere_vu_avance_jusqu_a_la_derniere_synthese_et_ne_recule_pas() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let seen = |ts: u64| bench.service.clone().digest_seen(ts);
 
@@ -947,7 +947,7 @@ async fn le_repere_vu_avance_jusqu_a_la_derniere_synthese_et_ne_recule_pas() {
 /// les annonces ne reculent jamais. Lire et écrire se font sous le même verrou.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn le_repere_tient_sous_des_avancees_simultanees() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     put(&bench, b"alpaga.digest.entries", &vec![entry(u64::MAX)]).await;
     for round in 0..20_u64 {
@@ -969,7 +969,7 @@ async fn le_repere_tient_sous_des_avancees_simultanees() {
 /// `null` pour ce qui manque.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn l_etat_a_la_forme_attendue_par_la_page() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let empty = json!({
         "available": true,
@@ -1089,7 +1089,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
 /// l'enregistrement qu'elle a montré, avec la clé saisie chez elle.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_adresse_jamais_confirmee_attend_la_fenetre_et_ne_sert_pas() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let other = "https://collecte.exemple.net/v1";
     assert_eq!(shown(&bench).await, None);
@@ -1167,7 +1167,7 @@ async fn une_adresse_jamais_confirmee_attend_la_fenetre_et_ne_sert_pas() {
 /// la clé de son propre compte chez le même service.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_nouvelle_cle_se_saisit_dans_la_fenetre() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let service = &bench.service;
     let message = format!("{:#}", service.clone().digest_request_key().await.unwrap_err());
@@ -1201,7 +1201,7 @@ async fn une_nouvelle_cle_se_saisit_dans_la_fenetre() {
 /// répéter, et ne range rien.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_cle_mal_formee_est_refusee_sans_rien_ranger() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     configure(&bench, config()).await.unwrap();
     let nbsp = |text: &str| text.replace('_', "\u{a0}");
@@ -1229,7 +1229,7 @@ async fn une_cle_mal_formee_est_refusee_sans_rien_ranger() {
 /// à confirmer, jusqu'à ce qu'il soit ajouté ou écarté.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tous_retient_les_canaux_du_moment_et_propose_ceux_rejoints_ensuite() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let service = &bench.service;
     let (new, later, external) = ("!nouveau:localhost", "!plus-tard:localhost", "!externe:localhost");
@@ -1307,7 +1307,7 @@ async fn tous_retient_les_canaux_du_moment_et_propose_ceux_rejoints_ensuite() {
 /// l'état le dit (`excludedRooms`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_range_devenu_externe_ou_direct_n_est_plus_lu() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let second = "!second:localhost";
     join(&bench, &server, &[(second, Some("restricted"))]).await;
@@ -1336,7 +1336,7 @@ async fn un_canal_range_devenu_externe_ou_direct_n_est_plus_lu() {
 /// canal admis aussi.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_regle_inconnue_est_refusee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     assert!(!bench.service.access_rules.lock().unwrap().contains_key(ROOM), "règle de ROOM déjà connue");
     let message = refusal(&bench, "règle inconnue", config()).await;
@@ -1354,7 +1354,7 @@ async fn une_regle_inconnue_est_refusee() {
 /// admise.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_regle_gardee_decide_sans_copie_locale() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     for (kept, refused) in [
         (AccessRule::External, Some("il est ouvert aux externes")),
@@ -1474,7 +1474,7 @@ fn all_lists(state: &DigestState) -> (Vec<String>, Vec<String>) {
 /// retenu ni proposé par « Tous ».
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_message_direct_tchap_absent_de_m_direct_n_est_jamais_lu() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let (before, after) = ("!dm-avant:localhost", "!dm-apres:localhost");
     sync(
@@ -1511,7 +1511,7 @@ async fn un_message_direct_tchap_absent_de_m_direct_n_est_jamais_lu() {
 /// connue après une relance, quand le serveur ne répond plus.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_regle_direct_lue_sur_le_serveur_survit_a_une_relance() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let mut bench = digest_bench(&server).await;
     let dm = "!dm-tchap:localhost";
     Mock::given(method("GET"))
@@ -1549,7 +1549,7 @@ async fn la_regle_direct_lue_sur_le_serveur_survit_a_une_relance() {
 /// échoue refuse le salon, et la règle `direct` y compte.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_lecture_relit_la_regle_sur_le_serveur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // La copie locale dit « restreint » : l'aperçu l'admet.
     let bench = digest_bench(&server).await;
     let client = bench.service.client().await.unwrap();
@@ -1606,7 +1606,7 @@ async fn la_lecture_relit_la_regle_sur_le_serveur() {
 /// `excludedRooms`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tous_liste_un_canal_retenu_devenu_externe() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let second = "!second:localhost";
     join(&bench, &server, &[(second, Some("restricted"))]).await;
@@ -1620,7 +1620,7 @@ async fn tous_liste_un_canal_retenu_devenu_externe() {
 /// « ouvert » : la copie locale l'emporte.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_copie_locale_l_emporte_sur_la_regle_gardee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     bench.service.access_rules.lock().unwrap().insert(ROOM.to_owned(), AccessRule::Restricted);
     set_rule(&bench, &server, ROOM, "unrestricted").await;
@@ -1632,7 +1632,7 @@ async fn la_copie_locale_l_emporte_sur_la_regle_gardee() {
 /// Un espace n'est ni retenu par « Tous », ni proposé, ni ajouté.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_espace_n_entre_pas_dans_tous() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let (space, later) = ("!espace:localhost", "!plus-tard:localhost");
     let mut space_room = joined_room(space, Some("restricted"));
@@ -1651,7 +1651,7 @@ async fn un_espace_n_entre_pas_dans_tous() {
 /// ensuite.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_message_direct_n_entre_pas_dans_tous() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let (before, after) = ("!direct-avant:localhost", "!direct-apres:localhost");
     let direct = |rooms: &[&str]| json!({ "events": [{ "type": "m.direct", "content": { OTHER: rooms } }] });
@@ -1677,7 +1677,7 @@ async fn un_message_direct_n_entre_pas_dans_tous() {
 /// Les réglages « Tous » redonnés gardent les canaux écartés.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tous_redonne_garde_les_ecartes() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     activate(&bench, all_scope(), KEY).await;
     let later = "!plus-tard:localhost";
@@ -1691,7 +1691,7 @@ async fn tous_redonne_garde_les_ecartes() {
 /// Les listes sont triées : retenus, à confirmer, écartés, salons rejoints.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_listes_de_canaux_sont_triees() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     join(&bench, &server, &[("!b:localhost", Some("restricted")), ("!a:localhost", Some("restricted"))]).await;
     let state = activate(&bench, all_scope(), KEY).await;
@@ -1717,7 +1717,7 @@ async fn les_listes_de_canaux_sont_triees() {
 /// vu, il est à confirmer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tous_retient_les_canaux_montres_par_la_page() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let (seen, unseen) = ("!vu:localhost", "!pas-vu:localhost");
     join(&bench, &server, &[(seen, Some("restricted"))]).await;
@@ -1735,7 +1735,7 @@ async fn tous_retient_les_canaux_montres_par_la_page() {
 /// est prévenue par l'événement `digest`, sans geste.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_page_est_prevenue_quand_les_canaux_changent() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     activate(&bench, all_scope(), KEY).await;
     let new = "!nouveau:localhost";
@@ -1759,7 +1759,7 @@ async fn la_page_est_prevenue_quand_les_canaux_changent() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_quitte_puis_rejoint_attend_un_geste() {
     for all in [true, false] {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = digest_bench(&server).await;
         let second = "!second:localhost";
         join(&bench, &server, &[(second, Some("restricted"))]).await;
@@ -1805,7 +1805,7 @@ async fn un_canal_quitte_puis_rejoint_attend_un_geste() {
 /// pour la synthèse, et la page en est prévenue.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_salon_devenu_message_direct_par_m_direct_est_annonce_exclu() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = digest_bench(&server).await;
     activate(&bench, all_scope(), KEY).await;
     // La liste suit déjà la règle du banc : seul `m.direct` peut changer ce
@@ -1835,7 +1835,7 @@ async fn un_salon_devenu_message_direct_par_m_direct_est_annonce_exclu() {
 /// une règle pas encore lue. `restricted` reste admis, `unrestricted` refusé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_regle_d_acces_inconnue_est_refusee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let cases = [
         (json!({ "rule": "restricted" }), None),
@@ -1873,7 +1873,7 @@ async fn une_regle_d_acces_inconnue_est_refusee() {
 /// synthèse le disent sans attendre une synchronisation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_regle_relue_sur_le_serveur_est_annoncee_sans_synchro() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rule_at = |rule: &str| {
         Mock::given(method("GET"))
             .and(path_regex(r"/rooms/[^/]*salon-essai[^/]*/state/im\.vector\.room\.access_rules"))

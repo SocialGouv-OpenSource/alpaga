@@ -29,7 +29,8 @@
   align-items: center;
   gap: 2px;
 }
-/* Place des boutons de la fenêtre (trafficLightPosition : x 16, y 20). */
+/* Place des boutons de la fenêtre (trafficLightPosition : x 16, y 22). macOS met leur centre 2 px
+   plus haut que y : 22 les centre dans les 40 px de la barre (#120). */
 .topbar-lights {
   flex: none;
   width: 84px;

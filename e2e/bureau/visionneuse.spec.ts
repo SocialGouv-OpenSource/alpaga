@@ -22,6 +22,10 @@ async function joindreImages(zone: Locator, noms: string[]) {
     champ.files = transfert.files;
     champ.dispatchEvent(new Event("change", { bubbles: true }));
   }, noms);
+  // Les fichiers n'entrent dans la zone de saisie qu'après leur lecture (`attachFiles`). Une
+  // Entrée pressée avant ne trouve rien à envoyer, et l'essai attendait 30 s une image jamais
+  // partie (#1034) : on attend donc de les y voir.
+  for (const nom of noms) await expect(zone.getByRole("button", { name: `Retirer ${nom}` })).toBeVisible();
 }
 
 test("passer d'une image à l'autre et zoomer, sans refermer la vue", async ({ page, depart }) => {

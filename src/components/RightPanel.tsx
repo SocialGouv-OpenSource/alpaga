@@ -5,9 +5,10 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useDrawer } from "../lib/drawer";
 import { focusBeforeRemoval, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
-import { errorText, fold, formatDay, formatRelative, formatTime, plural, quotePreview } from "../lib/format";
+import { errorText, fold, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
+  channelById,
   channelTitle,
   closeRhs,
   getState,
@@ -143,9 +144,15 @@ interface ResultProps {
   onOpen?: () => void;
   /** Taire la ligne du canal, dans une liste d’un seul canal (épinglés, #780). */
   sameChannel?: boolean;
+  /**
+   * Nom du canal noté avec le message (source d’une synthèse). Le canal quitté depuis, ce nom
+   * est montré et la ligne ne mène nulle part : ce n’est plus un bouton.
+   */
+  roomName?: string;
 }
 
-function Result({
+/** Un message hors de sa conversation (recherche, mentions, enregistrés, sources d’une synthèse) : un clic y mène. */
+export function Result({
   roomId,
   threadRoot,
   senderId,
@@ -158,36 +165,57 @@ function Result({
   note,
   onOpen,
   sameChannel = false,
+  roomName,
 }: ResultProps) {
-  const channel = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const team = useStore((s) => (channel ? teamLabel(s, channel) : ""));
-  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true)));
-  // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés.
-  return (
-    <div role="listitem" style={{ position: "relative" }}>
-      <button type="button" className="result" onClick={open}>
-        {!sameChannel && (
-          <span className="result-where">
-            {channel ? sentence`${channelName(channel)} · ${team}` : "Canal quitté"}
-            {threadRoot ? " · dans un fil" : ""}
-            {note ? ` · ${note}` : ""}
+  // Le canal du message lui-même, même remplacé par une nouvelle version (#1139).
+  const open = onOpen ?? (() => (threadRoot ? void openThread(roomId, threadRoot) : void openChannel(roomId, true, true)));
+  const gone = !channel && roomName !== undefined;
+  const content = (
+    <>
+      {!sameChannel && (
+        <span className="result-where">
+          {channel ? (
+            sentence`${channelName(channel)} · ${team}`
+          ) : roomName !== undefined && hasVisibleText(roomName) ? (
+            <>{isolated(roomName)} · Canal quitté</>
+          ) : (
+            "Canal quitté"
+          )}
+          {threadRoot ? " · dans un fil" : ""}
+          {note ? ` · ${note}` : ""}
+        </span>
+      )}
+      <span className="result-row">
+        <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
+        <span style={{ display: "block", minWidth: 0 }}>
+          <span style={{ display: "block" }}>
+            <span style={{ fontWeight: 700 }}>{isolated(senderName)}</span>{" "}
+            <MessageTime className="msg-time" ts={ts}>
+              {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
+            </MessageTime>
           </span>
-        )}
-        <span className="result-row">
-          <Avatar id={senderId} name={senderName} size={28} avatar={senderAvatar} />
-          <span style={{ display: "block", minWidth: 0 }}>
-            <span style={{ display: "block" }}>
-              <span style={{ fontWeight: 700 }}>{isolated(senderName)}</span>{" "}
-              <MessageTime className="msg-time" ts={ts}>
-                {new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} {formatTime(ts)}
-              </MessageTime>
-            </span>
-            <span className="result-text">
-              <Marked text={quotePreview(body)} query={query} />
-            </span>
+          <span className="result-text">
+            <Marked text={quotePreview(body)} query={query} />
           </span>
         </span>
-      </button>
+      </span>
+    </>
+  );
+  // Toujours dans une liste (RGAA 9.3) : recherche, mentions, enregistrés, sources d’une synthèse.
+  return (
+    <div role="listitem" style={{ position: "relative" }}>
+      {gone ? (
+        // Le fond est posé ici : sans lui, le survol d’un résultat cliquable s’appliquerait.
+        <div className="result" style={{ background: "var(--surface)" }}>
+          {content}
+        </div>
+      ) : (
+        <button type="button" className="result" onClick={open}>
+          {content}
+        </button>
+      )}
       {extra}
     </div>
   );
@@ -198,7 +226,7 @@ function Result({
 function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const thread = useStore((s) => s.timelines[tlKey(roomId, rootId)]);
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -230,7 +258,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
             <div className="history-status">Chargement du fil…</div>
           )}
           <div className="thread-divider">{plural(count, "réponse", "réponses")}</div>
-          {thread?.error && <p className="empty">Impossible de charger le fil : {thread.error}</p>}
+          {thread?.error && <p className="empty" role="alert">Impossible de charger le fil : {thread.error}</p>}
           <MessageRows roomId={roomId} threadRoot={rootId} items={replies} avatarSize={32} after={root?.ts} />
         </FollowScroller>
         <NewBelow count={below.count} onJump={jump} />
@@ -319,6 +347,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           type="search"
           value={filters.text}
           autoFocus={!filters.mentions}
+          autoComplete="off"
           placeholder="Mot, « expression », de:, dans:, avant:, après:, le:"
           title="Mots, « expression exacte » entre guillemets, et filtres de:, dans:, avant:, après:, le:"
           onChange={(e) => onChange({ text: e.target.value })}
@@ -463,7 +492,7 @@ function DraftsPanel() {
         {list.length > 0 && (
           <div role="list">
             {list.map((d) => {
-              const channel = channels.find((c) => c.id === d.roomId);
+              const channel = channelById(getState(), d.roomId);
               const name = channel ? channelTitle(channel) : "Canal";
               return (
                 <div key={d.key} role="listitem" style={{ position: "relative" }}>
@@ -680,7 +709,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   );
   const title = useStore((s) => {
     if (team) return s.teams.find((t) => t.id === s.teamId)?.name ?? "";
-    const c = s.channels.find((x) => x.id === s.channelId);
+    const c = channelById(s, s.channelId);
     return c ? channelTitle(c) : "";
   });
   const myId = useStore((s) => ("userId" in s.session ? s.session.userId : ""));
@@ -727,6 +756,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
               type="search"
               value={query}
               aria-label="Filtrer les membres"
+              autoComplete="off"
               placeholder="Filtrer les membres"
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -812,7 +842,7 @@ const FILE_FILTERS: { id: FileFilter; label: string }[] = [
  * d’abord. Le panneau dit jusqu’où il a cherché, et « Chercher plus loin » remonte encore.
  */
 function FilesPanel({ roomId }: { roomId: string }) {
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const found = useStore((s) => s.roomFiles[roomId]);
   const [filter, setFilter] = useState<FileFilter>("all");
   const files = (found?.files ?? []).filter(({ message: m }) =>
@@ -877,7 +907,7 @@ function FilesPanel({ roomId }: { roomId: string }) {
  * plus récents d’abord. Un clic mène au message ; qui peut épingler peut aussi les retirer.
  */
 function PinsPanel({ roomId }: { roomId: string }) {
-  const channel = useStore((s) => s.channels.find((c) => c.id === roomId));
+  const channel = useStore((s) => channelById(s, roomId));
   const pins = useStore((s) => s.pins[roomId]);
   const items = useMemo(() => [...(pins?.items ?? [])].sort((a, b) => b.ts - a.ts), [pins]);
   // Le sous-titre (le canal) est caché aux lecteurs d’écran par la région status : elle le dit.

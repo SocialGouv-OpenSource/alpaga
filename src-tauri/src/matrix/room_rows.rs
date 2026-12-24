@@ -173,7 +173,16 @@ pub(super) fn fingerprint(room: &Room) -> u64 {
     room.encryption_state().is_encrypted().hash(&mut h);
     room.joined_members_count().hash(&mut h);
     room.latest_event_timestamp().map(|ts| u64::from(ts.0)).hash(&mut h);
+    call_participants(room).hash(&mut h);
     h.finish()
+}
+
+/// Personnes dans l'appel de groupe du salon (#1160), d'après l'état que le
+/// SDK garde en mémoire : une par compte, même entrée depuis deux appareils.
+/// 0 sans appel, ou quand tous les participants sont périmés (partis sans
+/// raccrocher).
+pub(super) fn call_participants(room: &Room) -> u64 {
+    room.active_room_call_participants().into_iter().collect::<HashSet<_>>().len() as u64
 }
 
 #[cfg(test)]

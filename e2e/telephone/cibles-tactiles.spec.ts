@@ -6,7 +6,7 @@
 // il ne couvre que son contenu.
 
 import type { Locator, Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, listeEmoji, ouvrirDemo, test } from "../outils";
 
 /**
  * Attend la fin des animations de la page, puis deux images. On mesure et on touche une
@@ -119,7 +119,7 @@ test("sélecteur d'emoji : catégories de 44 px de haut, toute la largeur partag
   // La liste des emojis se charge à part, la première fois : tant qu'elle n'est pas là, une
   // catégorie n'a pas de grille où mener. La feuille monte depuis le bas : on mesure et on
   // touche une fois arrivée.
-  await expect(selecteur.getByRole("listbox", { name: "Emoji" })).toBeVisible();
+  await listeEmoji(selecteur);
   await immobile(page);
   const tous = await boutons(selecteur);
   // Le bouton de la couleur de peau (#792), dans la recherche : 44 × 44 px, fond d'avant.

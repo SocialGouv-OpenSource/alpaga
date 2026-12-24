@@ -2,7 +2,7 @@
 //! échoient. Sur le banc d'essai de `session_tests` : faux serveur Matrix, faux
 //! hôte, sans réseau.
 
-use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use crate::matrix::session_tests::mock_server;
 
 use super::{reminders::Reminder, rooms_tests::open_session};
 
@@ -27,7 +27,7 @@ fn reminder(key: &str, at: u64) -> Reminder {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_rappel_echu_part_les_autres_restent() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let service = bench.service.clone();
 

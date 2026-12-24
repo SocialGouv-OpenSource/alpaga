@@ -6,16 +6,22 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+mod autofill;
 mod autostart;
+mod autre_serveur;
 // Mac : seulement pour ses tests, le Mac ayant la même marque de sauvegarde.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod backup;
 mod browser;
 mod capture;
+mod coque;
 mod digest_confirm;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
+mod identite;
+mod iterion;
+mod launches;
 #[cfg(desktop)]
 mod logs;
 mod matrix;
@@ -25,6 +31,7 @@ mod navigation;
 mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod open_files;
+mod parc;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
@@ -43,6 +50,7 @@ mod zoom;
 
 use std::{sync::Arc, time::Duration};
 
+use launches::Launches;
 use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
 use notifications::{Alerts, NotificationPrefs};
@@ -69,6 +77,26 @@ fn rooms_snapshot(service: Service<'_>) -> RoomsUpdate {
 #[tauri::command]
 async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
     service.inner().clone().login(homeserver).await.map_err(fail)
+}
+
+/// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
+/// fichier du poste le demande.
+#[tauri::command]
+fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
+    autre_serveur::current(&app)
+}
+
+/// Connexion par mot de passe à un serveur hors Tchap (#1179).
+#[tauri::command]
+async fn login_password(
+    app: AppHandle,
+    service: Service<'_>,
+    address: String,
+    user: String,
+    password: String,
+) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_password(address, user, password).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -125,6 +153,38 @@ fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
     essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
 }
 
+/// Écran de secours, « Ouvrir quand même » (#1186, `launches.rs`) : la session
+/// s'ouvre comme au lancement. Un second appel ne fait rien.
+#[tauri::command]
+fn session_open_anyway(app: AppHandle, launches: State<'_, Launches>, service: Service<'_>) {
+    if launches.release() {
+        tracing::info!("session ouverte à la demande");
+        open_session(&app, service.inner().clone());
+    }
+}
+
+/// Reprend la session. Au bout d'un temps de marche normale, l'ouverture s'est
+/// bien passée (`launches.rs`).
+fn open_session(app: &AppHandle, service: Arc<MatrixService>) {
+    // Lu par l'essai de l'app construite (`outils/essai-ouvertures.sh`, #1189).
+    tracing::info!("moteur lancé");
+    tauri::async_runtime::spawn(service.restore());
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(launches::STEADY).await;
+        app.state::<Launches>().settle();
+    });
+}
+
+/// La note de ce lancement (`launches.rs`). Rien dans une compilation de
+/// développement, que l'on arrête et relance sans cesse.
+fn launch_note(app: &AppHandle) -> Option<std::path::PathBuf> {
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    app.path().app_data_dir().ok().map(|dir| dir.join(launches::FILE))
+}
+
 #[tauri::command]
 fn quit(app: AppHandle) {
     app.exit(0);
@@ -156,8 +216,23 @@ async fn timeline_close(service: Service<'_>, room_id: String, thread_root: Opti
 /// Message vocal (#964) : l'agent vient de cliquer sur le micro ; la prochaine
 /// demande de micro de la page passe, une fois (`capture.rs`).
 #[tauri::command]
-fn allow_microphone_once() {
+fn allow_microphone_once(app: AppHandle) {
     capture::allow_microphone_once();
+    #[cfg(target_os = "macos")]
+    capture::watch(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Message vocal (#964) : l'enregistrement est fini, envoyé ou jeté. Le micro est
+/// refusé, et le moteur arrête aussitôt une capture restée ouverte (`capture.rs`).
+#[tauri::command]
+fn microphone_done(app: AppHandle) {
+    capture::microphone_done();
+    #[cfg(target_os = "macos")]
+    capture::release(&app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
 }
 
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
@@ -463,7 +538,7 @@ async fn set_channel_section(service: Service<'_>, room_id: String, target: Stri
 }
 
 #[tauri::command]
-async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<(), String> {
+async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<bool, String> {
     service.set_notify_mode(room_id, mode).await.map_err(fail)
 }
 
@@ -819,6 +894,20 @@ fn desactiver_dmabuf_webkit() {
     }
 }
 
+/// Les fils du moteur sur le bureau, avec une pile de 8 Mio au lieu de 2 : une
+/// marge pour les bibliothèques. Le système n'attribue que la mémoire utilisée.
+/// Pas au téléphone, où l'adressage et le cycle de vie de l'app diffèrent. À
+/// appeler avant tout usage du moteur.
+#[cfg(desktop)]
+fn engine_threads() {
+    match tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build() {
+        // Gardé jusqu'à la fin de l'app, comme celui de Tauri.
+        Ok(runtime) => tauri::async_runtime::set(Box::leak(Box::new(runtime)).handle().clone()),
+        // Tauri crée alors le sien.
+        Err(e) => eprintln!("fils du moteur avec la pile par défaut\u{a0}: {e}"),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
@@ -826,13 +915,19 @@ pub fn run() {
     let open_files = open_files::raise();
     #[cfg(target_os = "linux")]
     desactiver_dmabuf_webkit();
+    #[cfg(desktop)]
+    engine_threads();
     // Origine des durées du démarrage, dans le journal (#703).
     matrix::startup::launched();
     // Essai de démarrage (#816, #817) : sa durée part d'ici.
     essai_demarrage::marker();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("alpaga_lib=info,matrix_sdk=warn"));
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new(
+            // La réindexation des messages de l'appareil (#1068) : ses durées, sans identifiant.
+            "alpaga_lib=info,matrix_sdk=warn,matrix_sdk::event_cache::search_backfill=info",
+        )
+    });
     // iPhone : la sortie standard va dans le journal du système.
     #[cfg(target_os = "ios")]
     tracing_subscriber::fmt().with_env_filter(filter).init();
@@ -891,7 +986,26 @@ pub fn run() {
                 let name = app.package_info().name.clone();
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
+            // Ce lancement est noté avant la fenêtre et la session (#1186, `launches.rs`).
+            let note = if probing { None } else { launch_note(app.handle()) };
+            let launches = Launches::begin(note, &app.package_info().version.to_string());
+            let held = launches.held();
+            // Au téléphone, il compte quand l'app arrive au premier plan (#1187).
+            #[cfg(desktop)]
+            launches.count();
+            app.manage(launches);
+            #[cfg(target_os = "ios")]
+            {
+                let app = app.handle().clone();
+                refresh::on_active(move || app.state::<Launches>().count());
+            }
             main_window(app.handle())?;
+            // Les mots tapés que WebView2 avait gardés (#1129). Pas pendant l'essai de
+            // démarrage, qui n'écrit rien dans les dossiers de l'app.
+            #[cfg(windows)]
+            if !probing {
+                autofill::clear_once(app.handle());
+            }
             let alerts = Arc::new(Alerts::new(app.handle().clone()));
             app.manage(alerts.clone());
             alerts.listen_clicks();
@@ -937,22 +1051,38 @@ pub fn run() {
                 essai_demarrage::watch(app.package_info().version.to_string());
                 return Ok(());
             }
-            tauri::async_runtime::spawn(service.restore());
+            // Plusieurs ouvertures mal finies (#1186) : le moteur attend, et la fenêtre se montre
+            // pour le dire, même quand le système a ouvert Alpaga.
+            if held {
+                service.wait_for_choice();
+                show_main(app.handle());
+            } else {
+                open_session(app.handle(), service);
+            }
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
         // On le quitte par le menu (⌘Q) ou par l'icône de la barre des menus.
         .on_window_event(|window, event| {
+            coque::on_window_event(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.label() == "main"
             {
                 api.prevent_close();
                 hide_main(window.app_handle());
             }
+            // Android : l'app est devant l'agent, ce lancement compte (#1187). Pour
+            // l'iPhone, voir `refresh::on_active`.
+            #[cfg(target_os = "android")]
+            if let tauri::WindowEvent::Focused(true) = event {
+                window.state::<Launches>().count();
+            }
             // Téléphone : en arrière-plan (Android onPause, iOS), le canal
-            // ouvert est lu jusqu'ici (#390).
+            // ouvert est lu jusqu'ici (#390). Une fermeture par le système n'est
+            // alors plus une ouverture mal finie (#1187).
             #[cfg(mobile)]
             if let tauri::WindowEvent::Suspended = event {
+                window.state::<Launches>().settle();
                 advance_read_markers(window.app_handle());
             }
             // iPhone : en arrière-plan, ce qui précède est vu ; les messages
@@ -964,9 +1094,22 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            coque::coque_reglages,
+            coque::coque_regler,
+            coque::coque_ouvrir,
+            coque::coque_etat,
+            coque::coque_placer,
+            coque::coque_activer,
+            coque::coque_entrer,
+            coque::coque_fermer,
+            coque::coque_epingler,
+            coque::coque_agir,
             session_state,
+            session_open_anyway,
             rooms_snapshot,
             login,
+            other_server,
+            login_password,
             cancel_login,
             recover,
             skip_recovery,
@@ -985,6 +1128,7 @@ pub fn run() {
             timeline_focus,
             event_at,
             allow_microphone_once,
+            microphone_done,
             timeline_paginate_forward,
             send_message,
             send_emote,
@@ -1055,6 +1199,8 @@ pub fn run() {
             updates::update_check,
             updates::update_install,
             updates::update_mode,
+            iterion::iterion_state,
+            iterion::iterion_install,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,
@@ -1090,6 +1236,11 @@ pub fn run() {
             // En quittant Alpaga, le canal ouvert est lu jusqu'ici (#390) : deux
             // secondes au plus, pour ne pas retenir la sortie sans réseau.
             if let tauri::RunEvent::Exit = _event {
+                // Une sortie normale n'est pas une ouverture mal finie (#1186).
+                if let Some(launches) = _app.try_state::<Launches>() {
+                    launches.settle();
+                }
+                coque::on_exit(_app);
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;

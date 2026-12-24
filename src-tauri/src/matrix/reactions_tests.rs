@@ -3,6 +3,7 @@
 //! reçues (emoji, nombre, qui a réagi), dans un canal et dans un fil. Sur le
 //! banc d'essai de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use futures_util::StreamExt;
 use matrix_sdk::{
     config::SyncSettings,
@@ -189,7 +190,7 @@ fn annotation(target: &str, key: &str) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reaction_envoyee_puis_retiree() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$ma-reaction")).mount().await;
     server.mock_room_redact().ok(event_id!("$retrait")).mount().await;
     let bench = session_with_room(&server).await;
@@ -217,7 +218,7 @@ async fn reaction_envoyee_puis_retiree() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reactions_recues_regroupees_par_emoji() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
     reactions_shown(&bench, None, MESSAGE, json!([])).await;
@@ -245,7 +246,7 @@ async fn reactions_recues_regroupees_par_emoji() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reactions_dans_un_fil() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$ma-reaction")).mount().await;
     let bench = session_with_room(&server).await;
     bench.service.clone().timeline_open(ROOM.into(), Some(MESSAGE.into())).await.unwrap();

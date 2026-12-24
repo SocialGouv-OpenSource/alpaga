@@ -14,6 +14,7 @@
 //! pastille. Sur le banc d'essai de `session_tests` : faux serveur Matrix,
 //! faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     ruma::{RoomId, UserId, events::AnySyncTimelineEvent, push::Ruleset, serde::Raw},
     test_utils::mocks::MatrixMockServer,
@@ -136,7 +137,7 @@ async fn notifies_and_announces(bench: &Bench, room_id: &str, event: &Value) -> 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn en_tous_les_messages_un_nouveau_nom_ou_sujet_ne_rend_pas_le_canal_non_lu() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server, false).await;
     let events = [renamed("$nom"), new_topic("$sujet", "Nouveau sujet"), arrival("$arrivee"), departure("$depart")];
 
@@ -212,7 +213,7 @@ async fn en_tous_les_messages_un_nouveau_nom_ou_sujet_ne_rend_pas_le_canal_non_l
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn arrivees_et_departs_que_le_compte_fait_notifier_ne_rendent_rien_non_lu() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // Le compte a activé « quand quelqu'un rejoint ou quitte un salon ».
     let bench = session(&server, true).await;
 
@@ -261,7 +262,7 @@ async fn arrivees_et_departs_que_le_compte_fait_notifier_ne_rendent_rien_non_lu(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_compteur_du_serveur_garde_son_role_et_le_remplacement_du_salon_sa_pastille() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server, false).await;
     sync(
         &bench,

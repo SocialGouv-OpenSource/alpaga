@@ -7,6 +7,10 @@ import type {
   BackendEvents,
   BrowseItem,
   Channel,
+  DigestEntry,
+  DigestItem,
+  DigestSource,
+  DigestState,
   DoNotDisturb,
   Draft,
   MediaVerdict,
@@ -29,10 +33,11 @@ import type {
   SessionState,
   SharedLocation,
   Team,
+  TeamInvite,
   ThreadInfo,
   UpdateProgress,
 } from "./types";
-import { fold } from "./format";
+import { fold, quotePreview } from "./format";
 import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
 import { PREVIEWABLE } from "./uploads";
@@ -188,6 +193,13 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
 /**
+ * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
+ * #général une minute après l'ouverture, avec une personne ; une deuxième entre à la deuxième
+ * minute ; il finit à la troisième (#1160).
+ */
+const PASSING_CALL = typeof location !== "undefined" && new URLSearchParams(location.search).has("appel-qui-passe");
+
+/**
  * `?session-a-verifier` dans l'adresse (essais, maquettes) : la démo s'ouvre sur « Vérifiez
  * cette session », comme après une connexion sur un nouvel appareil (#890). Une clé de
  * récupération qui commence par « Es » est acceptée, toute autre est refusée, avec le
@@ -208,6 +220,38 @@ const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(lo
  */
 const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
+/**
+ * `?secours` dans l'adresse (essais, maquettes) : la démo s'ouvre sur l'écran de secours, comme
+ * après plusieurs fermetures de suite. « Ouvrir quand même » mène aux canaux.
+ */
+const RESCUE = typeof location !== "undefined" && new URLSearchParams(location.search).has("secours");
+
+/**
+ * `?synthese` dans l'adresse (essais, maquettes) : la Synthèse est activée (#1022), avec trois
+ * synthèses dont la dernière n'est pas lue ; « Actualiser » en écrit une quatrième.
+ * `?synthese-vide` : activée, sans synthèse, la dernière vérification n'ayant rien trouvé.
+ * `?synthese-erreur` : la dernière exécution a échoué, et « Actualiser » échoue encore.
+ * `?synthese-hostile` : ce qu'un modèle trompé ou un moteur fautif pourrait rendre (balises,
+ * liens, sens d'écriture forcé, titres invisibles ou sans espace, importance inconnue, canal
+ * quitté, extrait et erreur démesurés), pour vérifier que l'écran n'en fait que du texte.
+ * Sans l'un d'eux, la Synthèse n'est pas activée : la démo ne la montre pas.
+ */
+const DIGEST: "full" | "empty" | "failing" | "hostile" | null = (() => {
+  if (typeof location === "undefined") return null;
+  const params = new URLSearchParams(location.search);
+  if (params.has("synthese-hostile")) return "hostile";
+  if (params.has("synthese-erreur")) return "failing";
+  if (params.has("synthese-vide")) return "empty";
+  return params.has("synthese") ? "full" : null;
+})();
+/** L'échec noté à l'ouverture, puis celui d'« Actualiser » : deux textes, pour voir le second remplacer le premier. */
+const DIGEST_FAILURE = "le service de synthèse ne répond pas.";
+const DIGEST_REFUSAL = "le service de synthèse a refusé la demande.";
+/** Textes de `?synthese-hostile` : s'ils étaient lus comme du HTML ou du Markdown, le titre de la page changerait. */
+const HOSTILE_TITLE = "\u202eTitre <b>piégé</b>";
+/** Nom noté avec une source dont le canal a été quitté : il inverserait le reste de sa ligne. */
+const HOSTILE_ROOM = "\u202eancien-projet <b>piégé</b>";
+const HOSTILE_TEXT = `<img src=x onerror="document.title='piege'"> https://exemple.invalid/piege [clic](javascript:document.title='piege') **gras** <a href="https://exemple.invalid">lien</a>`;
 
 const TEAMS: Team[] = [
   { id: "!dn:demo", name: "Direction du numérique", avatar: null, memberCount: 186, canAddChannels: true },
@@ -254,7 +298,7 @@ const DEV = ["!dev:demo"];
 function joinedChannels(): Channel[] {
   return [
     channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, unreadThreads: ["$p1"], topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
-    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42 }),
+    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42, callParticipants: 3 }),
     channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", section: MIGRATION, unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
     channel({ id: "general", teamIds: DN, name: "général", kind: "team", topic: "Informations de la direction", memberCount: 186, aliases: ["#general:demo"] }),
     channel({ id: "annonces", teamIds: DN, name: "annonces", kind: "team", unread: true, topic: "Annonces officielles", memberCount: 186 }),
@@ -284,6 +328,48 @@ function browseOnlyChannels(): Channel[] {
     channel({ id: "atlas-recette", teamIds: ATLAS, name: "atlas-recette", kind: "team", topic: "Campagnes de recette", memberCount: 15 }),
     channel({ id: "dev-rust", teamIds: DEV, name: "rust", kind: "team", topic: "Rust et SDK Matrix", memberCount: 17 }),
   ];
+}
+
+/**
+ * `?invitations` dans l'adresse (essais, maquettes) : deux invitations attendent, un canal et
+ * une conversation privée, pour voir la section « Invitations » de la liste et l'écran qui
+ * propose « Rejoindre » ou « Refuser » (#988).
+ */
+const INVITATIONS = typeof location !== "undefined" && new URLSearchParams(location.search).has("invitations");
+
+/**
+ * `?invitation-equipe` dans l'adresse (essais, maquettes) : une invitation à une équipe attend
+ * une réponse (#1080). Avec `?refus-invitation-equipe`, Tchap refuse la première réponse.
+ */
+const TEAM_INVITATION =
+  typeof location !== "undefined" && /[?&](refus-)?invitation-equipe\b/.test(location.search);
+const TEAM_INVITATION_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-invitation-equipe");
+const INVITED_TEAM: TeamInvite = {
+  id: "equipe-invitee",
+  name: "Transformation numérique",
+  avatar: null,
+  topic: "Les projets communs des directions",
+  inviter: "Thomas Girard",
+};
+
+function invitedChannels(): Channel[] {
+  return [
+    channel({ id: "inv-seminaire", teamIds: DN, name: "séminaire-direction", kind: "invite", invited: true, topic: "Préparation du séminaire de direction", memberCount: 7 }),
+    channel({ id: "inv-tg", peer: "@tg:demo", name: "Thomas Girard", kind: "dm", invited: true }),
+  ];
+}
+
+/**
+ * `?canal-remplace` dans l'adresse (essais, maquettes) : « refonte-site » est remplacé par une
+ * nouvelle version, pas encore rejointe (#1139).
+ */
+const REPLACED = typeof location !== "undefined" && new URLSearchParams(location.search).has("canal-remplace");
+
+/** L'ancien canal, et sa nouvelle version. */
+function replacedChannels(): [Channel, Channel] {
+  const seed = { teamIds: DN, name: "refonte-site", kind: "team" as const, topic: "Refonte du site", memberCount: 12 };
+  return [channel({ ...seed, id: "refonte-1", replacedBy: "refonte-2" }), channel({ ...seed, id: "refonte-2" })];
 }
 
 const escapeHtml = (text: string) =>
@@ -382,9 +468,11 @@ async function demoPlanJpeg(): Promise<ArrayBuffer> {
   canvas.width = 1200;
   canvas.height = 540;
   canvas.getContext("2d")?.drawImage(image, 0, 0, 1200, 540);
-  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-  if (!jpeg) throw new Error("image illisible");
-  return jpeg.arrayBuffer();
+  // `toDataURL`, pas `toBlob`, que Chromium encode pendant les temps morts de la page : sur
+  // une machine chargée, l'essai attendait l'image plus longtemps que sa patience (#1034).
+  const [, encoded] = canvas.toDataURL("image/jpeg", 0.9).split(",");
+  if (!encoded) throw new Error("image illisible");
+  return Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)).buffer;
 }
 
 function demoPlan(): string {
@@ -473,8 +561,8 @@ function seedMessages(): Record<string, Message[]> {
     migration: [
       // Visio du canal, épinglée comme le fait Alpaga.
       {
-        ...message("m0", "jm", "08:40", "Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
-        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Visio du canal</a>',
+        ...message("m0", "jm", "08:40", "Réunion Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
+        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Réunion Visio du canal</a>',
       },
       message("m1", "jm", "09:12", "Bonjour à tous ! Les créations de canaux Mattermost sont gelées depuis ce matin. Les canaux actifs seront recréés dans l’espace de la direction d’ici vendredi.", [["👍", 12], ["✅", 5]]),
       message("m2", "kb", "09:20", "Pour les notifications GitLab et Sentry, on passe par un bot dédié. Elles arriveront toujours dans #incidents-prod."),
@@ -654,14 +742,253 @@ function demoDrafts() {
   };
 }
 
+/** Source d'un point de synthèse : un vrai message de la démo, pour que le clic l'ouvre. */
+function demoSource(
+  channels: Channel[],
+  list: Message[],
+  roomId: string,
+  eventId: string,
+  threadRoot: string | null = null,
+): DigestSource {
+  const m = list.find((x) => x.eventId === eventId);
+  const room = channels.find((c) => c.id === roomId);
+  if (!m || !room) throw new Error(`démo : message ${eventId} de ${roomId} introuvable`);
+  return { roomId, roomName: room.name, eventId, threadRoot, sender: m.sender, senderName: m.senderName, ts: m.ts, excerpt: m.body };
+}
+
+/** La Synthèse de la démo, d'après le drapeau de l'adresse (voir `DIGEST`). */
+function demoDigest(
+  channels: Channel[],
+  messages: Record<string, Message[]>,
+  replies: Record<string, Message[]>,
+): DigestState {
+  if (!DIGEST) {
+    return { available: false, enabled: false, hasKey: false, config: null, entries: [], running: false, lastRun: null, seen: 0 };
+  }
+  const from = (roomId: string, eventId: string) => demoSource(channels, messages[roomId] ?? [], roomId, eventId);
+  const inThread = (roomId: string, root: string, eventId: string) =>
+    demoSource(channels, replies[root] ?? [], roomId, eventId, root);
+  const item = (importance: DigestItem["importance"], title: string, summary: string, sources: DigestSource[]): DigestItem => ({
+    title,
+    summary,
+    importance,
+    sources,
+  });
+  // Chaque source date de la période de sa synthèse, comme le moteur les choisit.
+  const entries: DigestEntry[] = [
+    {
+      id: "synthese-1",
+      ts: todayAt("08:35"),
+      title: "Bascule vers Tchap : le calendrier est fixé",
+      items: [
+        item(
+          "important",
+          "Mattermost passe en lecture seule le 5 janvier",
+          "Tchap devient la messagerie de la direction ce jour-là.",
+          [from("annonces", "$a1")],
+        ),
+        // Un point sans message d'origine : le modèle peut en écrire.
+        item("info", "Rien à faire d’ici là", "Aucune action n’est attendue de votre part avant la bascule.", []),
+      ],
+      from: todayAt("07:30"),
+      to: todayAt("08:35"),
+      rooms: 4,
+      messages: 27,
+      truncated: false,
+    },
+    {
+      id: "synthese-2",
+      ts: todayAt("10:15"),
+      title: "Incident sur la prise de rendez-vous, démo de vendredi",
+      items: [
+        item(
+          "act",
+          "Relire la maquette avant jeudi",
+          "Sophie Martin vous demande de relire la maquette du nouveau parcours de création de canal avant la démo.",
+          [inThread("produit", "$p1", "$p1r2")],
+        ),
+        item(
+          "act",
+          "Préparer un point sur la bascule pour le séminaire",
+          "Karim Benali vous demande de présenter l’avancement de la bascule vers Tchap au séminaire du 18 décembre.",
+          [from("general", "$g2")],
+        ),
+        item(
+          "important",
+          "Erreurs 502 sur l’API de prise de rendez-vous",
+          "Un pod redémarrait en boucle depuis 8 h 40. Luc Petit a relevé son quota de mémoire.",
+          [from("incidents", "$i1"), inThread("incidents", "$i1", "$i1r2")],
+        ),
+        item(
+          "info",
+          "La recherche dans les salons chiffrés passe en priorité 1",
+          "Le backlog du produit a été mis à jour en ce sens.",
+          [from("produit", "$p2")],
+        ),
+      ],
+      from: todayAt("08:35"),
+      to: todayAt("10:15"),
+      rooms: 6,
+      messages: 42,
+      truncated: true,
+    },
+    {
+      id: "synthese-3",
+      ts: todayAt("11:45"),
+      title: "Point sur la migration et fin de l’incident",
+      items: [
+        item(
+          "act",
+          "Répondre à Marie Lefèvre",
+          "Elle vous propose un point de cinq minutes sur la migration.",
+          [from("dm-ml", "$d1")],
+        ),
+        item(
+          "info",
+          "Incident clos sur la prise de rendez-vous",
+          "Retour à la normale à 11 h 30. Le post-mortem a lieu demain à 10 h.",
+          [from("incidents", "$i2"), inThread("incidents", "$i1", "$i1r3")],
+        ),
+      ],
+      from: todayAt("10:15"),
+      to: todayAt("11:45"),
+      rooms: 5,
+      messages: 18,
+      truncated: false,
+    },
+  ];
+  const hostile: DigestEntry[] = [
+    {
+      id: "synthese-hostile-1",
+      ts: todayAt("10:15"),
+      // Le titre de la synthèse finit par 300 lettres sans espace où le couper.
+      title: `${HOSTILE_TITLE}${"w".repeat(300)}`,
+      items: [
+        item("act", HOSTILE_TITLE, HOSTILE_TEXT, [
+          { ...from("migration", "$m5"), senderName: HOSTILE_TITLE, excerpt: HOSTILE_TEXT },
+        ]),
+        // Un titre sans caractère visible, puis une importance que l'écran ne connaît pas.
+        item("important", "\u200b\u2060", "Point au titre invisible.", [from("annonces", "$a1")]),
+        item("urgent" as DigestItem["importance"], "Importance inconnue", "Ce point reste affiché.", []),
+      ],
+      from: todayAt("07:30"),
+      to: todayAt("10:15"),
+      rooms: 2,
+      messages: 3,
+      truncated: false,
+    },
+    {
+      id: "synthese-hostile-2",
+      ts: todayAt("11:45"),
+      title: "\u2800\u3164",
+      items: [
+        // Un titre sans espace, et une source d'un canal quitté depuis, au nom piégé et à l'extrait démesuré.
+        item("info", `https://exemple.invalid/${"a".repeat(300)}`, "Le canal de cette source a été quitté.", [
+          {
+            roomId: "!quitte:demo",
+            roomName: HOSTILE_ROOM,
+            eventId: "$quitte1",
+            threadRoot: null,
+            sender: "@kb:demo",
+            senderName: PEOPLE.kb,
+            ts: todayAt("11:00"),
+            excerpt: "[".repeat(60_000),
+          },
+        ]),
+      ],
+      from: todayAt("10:15"),
+      to: todayAt("11:45"),
+      rooms: 1,
+      messages: 1,
+      truncated: false,
+    },
+  ];
+  const last = todayAt("11:45");
+  return {
+    available: true,
+    enabled: true,
+    hasKey: true,
+    config: {
+      service: { baseUrl: "https://modeles.exemple.fr/v1", model: "modele-de-demonstration", effort: null },
+      scope: {
+        kind: "selected",
+        rooms: ["annonces", "migration", "produit", "incidents", "general", "dm-ml", "atlas-dev", "dev-front"],
+      },
+      brief: "Signale ce qui me demande une action, puis les décisions et les incidents. Laisse de côté les échanges du café.",
+      answers: {
+        role: "Cheffe de projet",
+        matters: ["demandes", "décisions", "incidents"],
+        mattersMore: "",
+        ignore: ["conversations informelles"],
+        ignoreMore: "",
+        length: "courte",
+        grouping: "importance",
+      },
+      schedule: { kind: "every", hours: 2 },
+      banner: true,
+    },
+    entries: DIGEST === "empty" ? [] : DIGEST === "hostile" ? hostile : entries,
+    running: false,
+    lastRun:
+      DIGEST === "failing"
+        ? { ts: last, error: DIGEST_FAILURE, found: false }
+        : DIGEST === "hostile"
+          ? // Une page d'erreur entière, sans espace où la couper.
+            { ts: last, error: `<html><body><h1>502</h1>${"x".repeat(12_000)}</body></html>`, found: false }
+          : { ts: last, error: null, found: DIGEST === "full" },
+    // La dernière synthèse n'est pas encore lue.
+    seen: DIGEST === "empty" ? 0 : todayAt("10:15"),
+  };
+}
+
+/**
+ * La synthèse qu'« Actualiser » ajoute dans la démo, jusqu'à `to`. Sa période part de la
+ * dernière exécution (`last`), ou de sa source la plus ancienne : elle la couvre toujours.
+ */
+function demoFreshDigest(channels: Channel[], messages: Record<string, Message[]>, last: number, to: number): DigestEntry {
+  const review = demoSource(channels, messages["atlas-dev"] ?? [], "atlas-dev", "$x1");
+  const feedback = demoSource(channels, messages["dev-front"] ?? [], "dev-front", "$f1");
+  const from = Math.min(last, review.ts, feedback.ts);
+  return {
+    id: `synthese-${to}`,
+    ts: to,
+    title: "Revue de code et retour d’expérience",
+    items: [
+      {
+        title: "Une revue de code attend un relecteur",
+        summary: "Luc Petit a ouvert une revue sur le module d’import d’Atlas et cherche quelqu’un avant midi.",
+        importance: "important",
+        sources: [review],
+      },
+      {
+        title: "Retour d’expérience jeudi sur les tests d’accessibilité",
+        summary: "Trente minutes en visio, proposées par Thomas Girard.",
+        importance: "info",
+        sources: [feedback],
+      },
+    ],
+    from,
+    to,
+    rooms: 2,
+    messages: 3,
+    truncated: false,
+  };
+}
+
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
-  let session: SessionState = UNVERIFIED
-    ? { kind: "needsRecovery", userId: ME }
-    : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+  let session: SessionState = RESCUE
+    ? { kind: "rescue" }
+    : UNVERIFIED
+      ? { kind: "needsRecovery", userId: ME }
+      : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
+  if (INVITATIONS) channels.push(...invitedChannels());
+  const upgrade = REPLACED ? replacedChannels() : null;
+  if (upgrade) channels.push(upgrade[0]);
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
+  if (upgrade) browseOnly.push(upgrade[1]);
   /** Personnes ignorées par le compte de démo (#783). */
   const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
@@ -708,6 +1035,7 @@ export function createDemoBackend(): Backend {
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
   let reminders: Reminder[] = [];
+  let digest = demoDigest(channels, messages, replies);
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
@@ -721,8 +1049,15 @@ export function createDemoBackend(): Backend {
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
-  const snapshot = () => ({
-    teams: TEAMS.map((t) => ({ ...t })),
+  const snapshot = () => {
+    const all = roomsNow();
+    // Comme le moteur (#1139) : l’ancien canal sort de la liste quand la suite est rejointe.
+    const old = (c: Channel) => !!c.replacedBy && all.channels.some((x) => x.id === c.replacedBy);
+    return { ...all, channels: all.channels.filter((c) => !old(c)), replaced: all.channels.filter(old) };
+  };
+  const roomsNow = () => ({
+    teams: [...TEAMS, ...joinedTeams].map((t) => ({ ...t })),
+    teamInvites: teamInvites.map((t) => ({ ...t })),
     channels: channels.map((c) => ({
       ...c,
       section: sections.some((x) => x.id === c.section) ? c.section : null,
@@ -760,6 +1095,32 @@ export function createDemoBackend(): Backend {
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
 
+  if (PASSING_CALL) {
+    [1, 2, 0].forEach((participants, i) =>
+      window.setTimeout(() => {
+        const general = channels.find((c) => c.id === "general");
+        if (general) general.callParticipants = participants;
+        emitRooms();
+      }, (i + 1) * 60_000),
+    );
+  }
+
+  const teamInvites = TEAM_INVITATION ? [INVITED_TEAM] : [];
+  let teamAnswerRefused = false;
+  /** Répond à l'invitation à une équipe, si `id` en est une. */
+  const answerTeam = (id: string, accept: boolean) => {
+    const index = teamInvites.findIndex((t) => t.id === id);
+    if (index < 0) return false;
+    if (TEAM_INVITATION_REFUSED && !teamAnswerRefused) {
+      teamAnswerRefused = true;
+      throw new Error("Tchap ne répond pas.");
+    }
+    const [invite] = teamInvites.splice(index, 1);
+    if (accept) joinedTeams.push({ id: invite.id, name: invite.name, avatar: null, memberCount: 12, canAddChannels: false });
+    later(emitRooms);
+    return true;
+  };
+  const joinedTeams: Team[] = [];
   // `?refus-signalement` : seul le premier signalement est refusé.
   let reportRefused = false;
   // Historique des modifications (#965) : les versions de chaque message modifié, la plus
@@ -892,6 +1253,8 @@ export function createDemoBackend(): Backend {
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
+    otherServer: async () => null,
+    loginPassword: async () => {},
     cancelLogin: async () => {},
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
@@ -905,6 +1268,11 @@ export function createDemoBackend(): Backend {
         handlers?.session(session);
         throw new Error("clé de récupération refusée");
       }
+      session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+      handlers?.session(session);
+    },
+    // Écran de secours, « Ouvrir quand même ».
+    openAnyway: async () => {
       session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
       handlers?.session(session);
     },
@@ -989,6 +1357,9 @@ export function createDemoBackend(): Backend {
     },
     timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
+    // Dans un navigateur, c’est lui qui demande le micro (#964).
+    allowMicrophone: async () => {},
+    microphoneDone: async () => {},
     sendFile: (file, bytes) =>
       new Promise<SendOutcome>((resolve, reject) => {
         // Photo brute (DNG, TIFF, CR3) : comme le moteur, qui ne sait pas la nettoyer
@@ -1056,7 +1427,7 @@ export function createDemoBackend(): Backend {
                 eventId: replyTo,
                 sender: quoted.sender,
                 senderName: quoted.senderName,
-                excerpt: quoted.body.split(/\s+/).join(" ").slice(0, 200),
+                excerpt: quotePreview(quoted.body).split(/\s+/).join(" ").slice(0, 200),
                 state: "ready" as const,
               }
             : { eventId: replyTo, sender: null, senderName: null, excerpt: null, state: "missing" as const },
@@ -1235,6 +1606,36 @@ export function createDemoBackend(): Backend {
       reminders = reminders.filter((r) => r.key !== key);
       return [...reminders];
     },
+    // Synthèse (#1022), en mémoire : rien ne sort de la page, les synthèses sont écrites d'avance.
+    digestState: async () => digest,
+    digestSeen: async (ts) => {
+      digest = { ...digest, seen: Math.max(digest.seen, ts) };
+      return digest;
+    },
+    digestRunNow: async () => {
+      if (!digest.enabled) throw new Error("la synthèse n’est pas activée.");
+      const tell = (next: DigestState) => {
+        digest = next;
+        handlers?.digest(digest);
+      };
+      tell({ ...digest, running: true });
+      await pause(600);
+      // Toujours après la dernière synthèse, même si la démo tourne avant l'heure de ses messages.
+      const ts = Math.max(Date.now(), ...digest.entries.map((e) => e.ts + 60_000));
+      if (DIGEST === "failing") {
+        tell({ ...digest, running: false, lastRun: { ts, error: DIGEST_REFUSAL, found: false } });
+        throw new Error(DIGEST_REFUSAL);
+      }
+      const last = digest.lastRun?.ts ?? ts;
+      const fresh = DIGEST === "full" ? [demoFreshDigest(channels, messages, last, ts)] : [];
+      tell({
+        ...digest,
+        running: false,
+        entries: [...digest.entries, ...fresh],
+        lastRun: { ts, error: null, found: fresh.length > 0 },
+      });
+      return digest;
+    },
     savedAdd: async (entry) => {
       saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
       return saved;
@@ -1299,6 +1700,15 @@ export function createDemoBackend(): Backend {
           via: [],
         })),
     join: async (roomId) => {
+      if (answerTeam(roomId, true)) return;
+      // Une invitation acceptée : le canal est rejoint, à sa place dans la liste.
+      const invitation = channels.find((c) => c.id === roomId && c.invited);
+      if (invitation) {
+        invitation.invited = false;
+        invitation.memberCount += 1;
+        later(emitRooms);
+        return;
+      }
       const index = browseOnly.findIndex((c) => c.id === roomId);
       if (index >= 0) {
         channels.push({ ...browseOnly[index], memberCount: browseOnly[index].memberCount + 1 });
@@ -1321,6 +1731,7 @@ export function createDemoBackend(): Backend {
       return [...ignoredUsers].sort();
     },
     leave: async (roomId) => {
+      if (answerTeam(roomId, false)) return;
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {
         browseOnly.push(channels[index]);
@@ -1519,6 +1930,7 @@ export function createDemoBackend(): Backend {
       // Comme le moteur : le réglage de @room ne survit pas à une sourdine.
       if (mode === "mute") c.ignoreRoomMention = false;
       later(emitRooms);
+      return true;
     },
     setRoomMentionIgnored: async (roomId, ignored) => {
       await pause(300);

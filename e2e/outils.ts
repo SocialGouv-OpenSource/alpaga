@@ -64,6 +64,28 @@ export async function ouvrirDemo(page: Page, depart: string) {
 }
 
 /**
+ * Retient, à partir de maintenant, chaque texte que prend `zone`, ou chaque élément de la zone
+ * désigné par `selecteur` (CSS). À poser avant le geste, pour un état qui ne dure qu'une ou deux
+ * secondes : une annonce vidée puis redite, « Copié », un message signalé. Un `expect` qui le
+ * cherche après coup le manque si la machine se fige entre le geste et sa première lecture. La
+ * page, elle, le note au moment où il passe : `await expect.poll(vus).toContain("Copié")`.
+ * La zone doit rester la même du geste à la lecture.
+ */
+export async function guetter(zone: Locator, selecteur?: string): Promise<() => Promise<string[]>> {
+  const notes = await zone.evaluateHandle((el, selecteur) => {
+    const textes: string[] = [];
+    new MutationObserver(() => {
+      for (const e of selecteur ? el.querySelectorAll(selecteur) : [el]) {
+        const texte = e.textContent ?? "";
+        if (texte !== textes.at(-1)) textes.push(texte);
+      }
+    }).observe(el, { subtree: true, childList: true, characterData: true, attributeFilter: ["class"] });
+    return textes;
+  }, selecteur);
+  return () => notes.jsonValue();
+}
+
+/**
  * Attend la fin des animations de la page : l'écran d'un canal qui glisse, une feuille qui
  * monte. Avant un geste posé à une place mesurée : sous charge, une animation tarde à
  * partir, Playwright croit sa cible arrêtée à sa place de départ, et le geste tombe à côté
@@ -78,6 +100,18 @@ export async function immobile(page: Page) {
         .map((a) => a.finished.catch(() => undefined)),
     ),
   );
+}
+
+/**
+ * Attend la grille entière du sélecteur d'emoji, tout le temps que l'essai a encore, comme
+ * `emoji-chargement.spec.ts` (#481). À la première ouverture, la liste se charge, puis la grille
+ * se remplit une catégorie à la fois (#1106) : ce délai dépend de la machine, et n'est pas ce que
+ * ces essais vérifient. Le champ de recherche désigne l'emoji actif une fois la grille complète.
+ */
+export async function listeEmoji(selecteur: Locator) {
+  const recherche = selecteur.getByRole("combobox", { name: "Rechercher un emoji" });
+  await expect(recherche).toHaveAttribute("aria-activedescendant", /./, { timeout: test.info().timeout });
+  await expect(selecteur.getByRole("listbox", { name: "Emoji" })).toBeVisible();
 }
 
 let tapAttend = false;
@@ -237,11 +271,16 @@ const ZONES: [string, string][] = [
   ["fenêtre", '[aria-modal="true"]'],
 ];
 
+/** Temps laissé au navigateur pour amener à l'écran l'élément qui vient de recevoir le focus (ms). */
+const PATIENCE_DEFILEMENT = 2000;
+
 interface Releve {
   __arrets: HTMLElement[];
   __styles: string[];
   /** Aspect d'un élément et du cadre qui signale son focus (zone de saisie). */
   __aspect: (el: Element) => string;
+  /** L'élément se voit-il dans la fenêtre ? */
+  __visible: (el: Element) => boolean;
 }
 
 /**
@@ -260,6 +299,21 @@ export async function parcours(page: Page, touche: string, max = 250): Promise<{
       return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join("|");
     };
     w.__aspect = (el) => `${un(el)}||${un(el.closest(".composer"))}`;
+    w.__visible = (el) => {
+      const r = el.getBoundingClientRect();
+      let opacite = 1;
+      for (let e: Element | null = el; e; e = e.parentElement) opacite *= Number(getComputedStyle(e).opacity);
+      return (
+        r.width > 0 &&
+        r.height > 0 &&
+        r.bottom > 0 &&
+        r.right > 0 &&
+        r.top < innerHeight &&
+        r.left < innerWidth &&
+        opacite > 0.1 &&
+        getComputedStyle(el).visibility === "visible"
+      );
+    };
   });
   const arrets: Arret[] = [];
   for (let i = 0; i < max; i++) {
@@ -271,24 +325,21 @@ export async function parcours(page: Page, touche: string, max = 250): Promise<{
       if (w.__arrets.includes(el)) return "boucle";
       w.__arrets.push(el);
       w.__styles.push(w.__aspect(el));
-      const r = el.getBoundingClientRect();
-      let opacite = 1;
-      for (let e: Element | null = el; e; e = e.parentElement) opacite *= Number(getComputedStyle(e).opacity);
-      const visible =
-        r.width > 0 &&
-        r.height > 0 &&
-        r.bottom > 0 &&
-        r.right > 0 &&
-        r.top < innerHeight &&
-        r.left < innerWidth &&
-        opacite > 0.1 &&
-        getComputedStyle(el).visibility === "visible";
+      const visible = w.__visible(el);
       const zone = zones.find(([, sel]) => el.closest(sel))?.[0] ?? "ailleurs";
       const nom = el.getAttribute("aria-label") || (el.textContent ?? "").trim().slice(0, 40);
       return { zone, quoi: `${el.tagName.toLowerCase()} « ${nom} »`, visible };
     }, ZONES);
     if (arret === null) return { arrets, boucle: false };
     if (arret === "boucle") return { arrets, boucle: true };
+    // WebKit amène à l'écran l'élément qui reçoit le focus un instant après le lui avoir donné :
+    // dans une longue liste, un arrêt mesuré avant ce défilement est relu jusqu'à se voir.
+    for (const fin = Date.now() + PATIENCE_DEFILEMENT; !arret.visible && Date.now() < fin; ) {
+      arret.visible = await page.evaluate(() => {
+        const el = document.activeElement;
+        return !!el && (window as unknown as Releve).__visible(el);
+      });
+    }
     arrets.push(arret);
   }
   return { arrets, boucle: true };

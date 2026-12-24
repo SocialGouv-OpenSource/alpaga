@@ -22,6 +22,6 @@ else
   echo "args=" >> "${GITHUB_OUTPUT:?}"
   # Vides, Tauri les lirait quand même.
   if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
-    echo "::warning::Sans TAURI_SIGNING_PRIVATE_KEY (environnement « versions »), pas de fichiers de mise à jour signés : la version part sans latest.json, et les installations ne se mettent pas à jour seules."
+    echo "::warning::Sans TAURI_SIGNING_PRIVATE_KEY (environnement « versions »), pas de fichiers de mise à jour signés : la version ne sera pas publiée (#908)."
   fi
 fi

@@ -1,0 +1,18 @@
+{
+  "_": "Texte d'un message, puis ce qu'il en reste sans ses marques de mise en forme, sur une ligne. Exemples communs au moteur (src-tauri/src/matrix/unmarked.rs : citations et notifications) et à la page (quotePreview, src/lib/format.ts) : #1130, #1145.",
+  "exemples": [
+    ["**Réunion** à _10 h_, *salle* `b_2`, ~~annulée~~", "Réunion à 10 h, salle b_2, annulée"],
+    ["***très*** important", "très important"],
+    ["# Ordre du jour\n\n- un\n- deux\n\n1. trois\n2. quatre", "Ordre du jour • un • deux 1. trois 2. quatre"],
+    ["> rappel\n\nvoir [le plan](https://exemple.gouv.fr/plan)", "rappel voir le plan"],
+    ["Avant :\n```js\nlet a = 1;\n```", "Avant : let a = 1;"],
+    ["> <@a:exemple.fr> Question ?\n\n**Réponse**", "Réponse"],
+    ["Remplacer <nom> par **le vôtre**", "Remplacer <nom> par le vôtre"],
+    ["2 * 3 * 4", "2 * 3 * 4"],
+    ["5 > 3 et 2 < 4", "5 > 3 et 2 < 4"],
+    ["mon_nom_de_fichier.txt", "mon_nom_de_fichier.txt"],
+    ["#équipe-produit", "#équipe-produit"],
+    ["https://exemple.gouv.fr/_a_b", "https://exemple.gouv.fr/_a_b"],
+    ["Bonjour, à 14 h ?", "Bonjour, à 14 h ?"]
+  ]
+}
