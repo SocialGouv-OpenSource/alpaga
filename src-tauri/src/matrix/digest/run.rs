@@ -21,19 +21,22 @@
 //! journal ne les reçoit pas non plus.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow};
-use matrix_sdk::Client;
+use futures_util::{StreamExt, stream};
+use matrix_sdk::{Client, Room};
 use serde_json::Value;
 
 use super::{
     super::{Active, Arc, MatrixService, reminders::now_ms, saved::SavedStore},
-    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestRun, DigestSchedule, DigestScope, DigestState, ENTRIES_KEY,
-    LAST_RUN_KEY, NO_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule, checked, checked_key, checked_url,
-    collect::collect,
+    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestExclusion, DigestRun, DigestSchedule, DigestScope,
+    DigestState, ENTRIES_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule, checked,
+    checked_url,
+    collect::{collect, rooms_in_scope},
     kept,
     model::{Batch, Cursors, Progress, RUN_DIR, Summary},
     output::validated,
@@ -51,6 +54,8 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(2);
 const KEPT_ENTRIES: usize = 50;
 /// Titres des dernières synthèses redonnés au modèle.
 const RECENT_TITLES: usize = 10;
+/// Règles d'accès relues sur le serveur en même temps, avant la collecte.
+const RULE_READS: usize = 8;
 /// Noms de modèles rendus à la page, au plus : les premiers, dans l'ordre du service.
 const MODELS: usize = 1_000;
 /// Intervalle entre deux regards sur le rythme.
@@ -69,8 +74,9 @@ const NOT_LAUNCHED: &str = "La synthèse n'a pas pu être lancée sur cet appare
 const UNUSABLE: &str = "Le service a rendu une réponse inutilisable.";
 const NO_ROOM_READ: &str = "Aucun canal n'a pu être lu.";
 const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
-/// Sans clé donnée, pour un service dont la clé rangée n'est pas la sienne.
-const NO_KEY_FOR: &str = "Saisissez la clé de ce service.";
+/// Aucune clé confirmée pour l'adresse demandée : la clé ne se saisit que
+/// dans la fenêtre de confirmation, jamais dans la page.
+const NO_CONFIRMED_KEY: &str = "Aucune clé n'est confirmée pour cette adresse\u{a0}: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
 const BUSY: &str = "Une synthèse est déjà en cours.";
 const DISABLED: &str = "La synthèse n'est pas activée.";
 /// Un rythme rangé que les réglages refuseraient.
@@ -210,20 +216,23 @@ impl MatrixService {
     }
 
     /// Un aperçu : la synthèse que `config` donne sur les dernières 24 heures,
-    /// sans rien ranger ni avancer. Sans `key`, la clé rangée sert, si elle
-    /// l'a été pour cette adresse. Rien : rien à signaler. Les synthèses déjà
-    /// écrites ne comptent pas : rien n'en est redonné au modèle.
-    pub async fn digest_preview(
-        self: Arc<Self>,
-        config: DigestConfig,
-        key: Option<String>,
-    ) -> Result<Option<DigestEntry>> {
+    /// sans rien ranger ni avancer. La clé rangée sert, si elle a été
+    /// confirmée pour cette adresse ; la page n'en donne jamais. Les canaux
+    /// passent les contrôles de l'enregistrement : chaque canal choisi doit
+    /// être admis, et « Tous » se résout comme à l'enregistrement
+    /// (`all_scope`). Rien : rien à signaler. Les synthèses déjà écrites ne
+    /// comptent pas : rien n'en est redonné au modèle.
+    pub async fn digest_preview(self: Arc<Self>, config: DigestConfig) -> Result<Option<DigestEntry>> {
         let client = self.client().await?;
-        let config = checked(AVAILABLE, config)?;
-        if let DigestScope::Selected { rooms } = &config.scope {
-            self.check_admitted(&client, rooms).await?;
+        let mut config = checked(AVAILABLE, config)?;
+        match config.scope {
+            DigestScope::Selected { ref rooms } => self.check_admitted(&client, rooms).await?,
+            DigestScope::All { rooms, dismissed } => {
+                let kept = kept(&self.saved_store().await?).await?.config.map(|kept| kept.scope);
+                config.scope = self.all_scope(&client, rooms, dismissed, kept).await?;
+            }
         }
-        let service = self.digest_service(&config.service.base_url, key.as_deref()).await?;
+        let service = self.digest_service(&config.service.base_url).await?;
         let ticket = self.digest_begin().await?;
         let plan = Plan { service, config, cursors: Cursors::new(), recent: Vec::new() };
         let tried = self.digest_attempt(&ticket, plan).await;
@@ -242,11 +251,12 @@ impl MatrixService {
     }
 
     /// Les modèles que le service de `base_url` annonce, parmi ceux que les
-    /// réglages acceptent. Sans `key`, la clé rangée sert, si elle l'a été
-    /// pour cette adresse. Ce n'est pas une exécution : aucune place n'est prise.
-    pub async fn digest_models(self: Arc<Self>, base_url: String, key: Option<String>) -> Result<Vec<String>> {
+    /// réglages acceptent. La clé rangée sert, si elle a été confirmée pour
+    /// cette adresse ; la page n'en donne jamais. Ce n'est pas une exécution :
+    /// aucune place n'est prise.
+    pub async fn digest_models(self: Arc<Self>, base_url: String) -> Result<Vec<String>> {
         let base_url = checked_url(&base_url)?;
-        let service = self.digest_service(&base_url, key.as_deref()).await?;
+        let service = self.digest_service(&base_url).await?;
         models_of(&service).await
     }
 
@@ -448,7 +458,7 @@ impl MatrixService {
         let service = secret::service(&store, &config.service.base_url)
             .await
             .map_err(Failure::unread)?
-            .ok_or_else(|| Failure::new(NO_KEY))?;
+            .ok_or_else(|| Failure::new(NO_CONFIRMED_KEY))?;
         let progress: Option<Progress> = store
             .read_value(LAST_RUN_KEY)
             .await
@@ -474,11 +484,12 @@ impl MatrixService {
         let Plan { service, config, cursors, recent } = plan;
         // Gardé pour juger la sortie : le lancement prend le sien.
         let witness = service.clone();
-        let batch =
-            collect(&ticket.client, &config.scope, &cursors, now_ms()).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        let (rooms, excluded) = self.digest_readable(&ticket.client, &config.scope).await;
+        let batch = collect(rooms, &cursors, now_ms()).await.map_err(Failure::caused(NO_ROOM_READ))?;
         tracing::info!(
             rooms = batch.rooms,
             skipped = batch.skipped,
+            excluded,
             messages = batch.messages.len(),
             truncated = batch.truncated,
             undecryptable = batch.undecryptable,
@@ -564,14 +575,50 @@ impl MatrixService {
         written.map(|()| Some(state))
     }
 
-    /// Le service de `base_url`, l'adresse normalisée : avec la clé donnée,
-    /// sinon avec la clé rangée, si elle l'a été pour cette adresse.
-    async fn digest_service(&self, base_url: &str, key: Option<&str>) -> Result<Service> {
-        if let Some(key) = key {
-            return Ok(Service::new(base_url.to_owned(), checked_key(key)?.to_owned()));
-        }
+    /// Le service de `base_url`, l'adresse normalisée, avec la clé rangée si
+    /// elle a été confirmée pour cette adresse ; sinon, le refus renvoie à la
+    /// fenêtre de confirmation.
+    async fn digest_service(&self, base_url: &str) -> Result<Service> {
         let store = self.saved_store().await?;
-        secret::service(&store, base_url).await?.ok_or_else(|| anyhow!(NO_KEY_FOR))
+        secret::service(&store, base_url).await?.ok_or_else(|| anyhow!(NO_CONFIRMED_KEY))
+    }
+
+    /// Les canaux des réglages que la synthèse peut lire à cet instant, dans
+    /// l'ordre de leur identifiant, et le nombre des exclus. Chacun passe juste
+    /// avant la collecte par [`MatrixService::digest_read_exclusion`], qui
+    /// relit sa règle d'accès sur le serveur : un canal exclu, ou dont la
+    /// règle n'a pas pu être relue, n'est pas lu. Le journal donne le nombre
+    /// des exclus par raison, sans identifiant.
+    async fn digest_readable(&self, client: &Client, scope: &DigestScope) -> (Vec<Room>, u32) {
+        let judged: Vec<(Room, Option<DigestExclusion>)> = stream::iter(rooms_in_scope(client, scope))
+            .map(|room| async move {
+                let why = self.digest_read_exclusion(client, room.room_id()).await;
+                (room, why)
+            })
+            .buffered(RULE_READS)
+            .collect()
+            .await;
+        let mut readable = Vec::new();
+        let mut excluded: HashMap<DigestExclusion, u32> = HashMap::new();
+        for (room, why) in judged {
+            match why {
+                None => readable.push(room),
+                Some(why) => *excluded.entry(why).or_default() += 1,
+            }
+        }
+        let count = |why| excluded.get(&why).copied().unwrap_or(0);
+        let total: u32 = excluded.values().sum();
+        if total > 0 {
+            tracing::info!(
+                direct = count(DigestExclusion::Direct),
+                external = count(DigestExclusion::External),
+                space = count(DigestExclusion::Space),
+                unknown_rule = count(DigestExclusion::UnknownRule),
+                not_joined = count(DigestExclusion::NotJoined),
+                "synthèse : canaux exclus au moment de lire : {total}"
+            );
+        }
+        (readable, total)
     }
 }
 

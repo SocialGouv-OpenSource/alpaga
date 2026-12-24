@@ -75,26 +75,21 @@ const NO_DIRECT_NAME: &str = "Conversation";
 /// Nom de tout autre salon sans nom lisible.
 const NO_CHANNEL_NAME: &str = "Canal sans nom";
 
-/// Collecte le lot des canaux de `scope`, chacun depuis son repère de
-/// `cursors` ; sans repère, depuis 24 h environ avant `now` (ms). Un canal en
-/// échec ou trop lent est sauté, compté, journalisé sans contenu. N'écrit rien.
-pub(super) async fn collect(client: &Client, scope: &DigestScope, cursors: &Cursors, now: u64) -> Result<Batch> {
-    collect_within(client, scope, cursors, now, ROOM_TIMEOUT).await
+/// Collecte le lot de `rooms`, les canaux admis par l'exécution
+/// (`run.rs`, `digest_readable`), chacun depuis son repère de `cursors` ;
+/// sans repère, depuis 24 h environ avant `now` (ms). Un canal en échec ou
+/// trop lent est sauté, compté, journalisé sans contenu. N'écrit rien.
+pub(super) async fn collect(rooms: Vec<Room>, cursors: &Cursors, now: u64) -> Result<Batch> {
+    collect_within(rooms, cursors, now, ROOM_TIMEOUT).await
 }
 
 /// [`collect`], avec le délai de lecture d'un canal en argument. Les canaux
 /// sont lus à plusieurs à la fois et rangés dans l'ordre de leur identifiant ;
 /// les plafonds du lot sont tenus une fois tous les canaux lus, et les
 /// messages gardés prennent leur nom dans le lot à la fin.
-async fn collect_within(
-    client: &Client,
-    scope: &DigestScope,
-    cursors: &Cursors,
-    now: u64,
-    patience: Duration,
-) -> Result<Batch> {
+async fn collect_within(rooms: Vec<Room>, cursors: &Cursors, now: u64, patience: Duration) -> Result<Batch> {
     // Chaque lecture possède son salon : le futur de la collecte traverse ainsi les fils.
-    let reads = stream::iter(rooms_in_scope(client, scope))
+    let reads = stream::iter(rooms)
         .map(|room| async move {
             let read = read_or_skip(&room, cursors.get(room.room_id().as_str()), now, patience).await;
             (room, read)
@@ -128,7 +123,7 @@ async fn collect_within(
 /// encore rejoints. En « Tous », ce sont les canaux retenus par le moteur
 /// (`rooms`), jamais les canaux écartés ni ceux à confirmer. Le journal dit
 /// combien de canaux des réglages ne sont plus rejoints.
-fn rooms_in_scope(client: &Client, scope: &DigestScope) -> Vec<Room> {
+pub(super) fn rooms_in_scope(client: &Client, scope: &DigestScope) -> Vec<Room> {
     let (DigestScope::Selected { rooms: chosen } | DigestScope::All { rooms: chosen, .. }) = scope;
     let candidates = chosen.iter().filter_map(|id| client.get_room(&RoomId::parse(id).ok()?));
     // `get_room` rend aussi les invitations et les salons quittés.

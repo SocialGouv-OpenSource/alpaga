@@ -12,7 +12,7 @@ use matrix_sdk::test_utils::{
     mocks::MatrixMockServer,
     wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{method, path},
+        matchers::{method, path, path_regex},
     },
 };
 use serde::Serialize;
@@ -82,8 +82,40 @@ fn channel() -> Value {
     ])
 }
 
-/// Une session ouverte, le salon du banc rejoint.
+/// Le chemin de la règle d'accès Tchap d'un salon sur le serveur ; `room`
+/// est une partie de son identifiant, ou `[^/]+` pour tous.
+fn rule_path(room: &str) -> String {
+    format!(r"^/_matrix/client/v3/rooms/[^/]*{room}[^/]*/state/im\.vector\.room\.access_rules/?$")
+}
+
+/// Le serveur rend la règle `rule` pour les salons dont l'identifiant contient
+/// `room`, avant la règle de tous les salons du banc.
+async fn server_rule(server: &MatrixMockServer, room: &str, response: ResponseTemplate) {
+    Mock::given(method("GET"))
+        .and(path_regex(rule_path(room)))
+        .respond_with(response)
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+}
+
+fn rule(rule: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({ "rule": rule }))
+}
+
+/// Le serveur dit chaque salon fermé aux externes quand l'exécution relit sa
+/// règle d'accès.
+async fn rules_on_server(server: &MatrixMockServer) {
+    Mock::given(method("GET"))
+        .and(path_regex(rule_path("[^/]+")))
+        .respond_with(rule("restricted"))
+        .mount(server.server())
+        .await;
+}
+
+/// Une session ouverte, le salon du banc rejoint, sa règle sur le serveur.
 async fn session_in(server: &MatrixMockServer, room: Value) -> Bench {
+    rules_on_server(server).await;
     let bench = open_session(server).await;
     sync(&bench, server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: room } } })).await;
     bench
@@ -685,7 +717,7 @@ async fn la_cle_rangee_ne_sert_que_l_adresse_pour_laquelle_elle_a_ete_saisie() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn sans_cle_donnee_une_autre_adresse_ne_recoit_rien() {
+async fn une_autre_adresse_ne_recoit_pas_la_cle_rangee() {
     let server = MatrixMockServer::new().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
@@ -695,12 +727,13 @@ async fn sans_cle_donnee_une_autre_adresse_ne_recoit_rien() {
     install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
     let before = bench.emitted("digest").len();
 
-    let models = bench.service.clone().digest_models(ELSEWHERE.to_owned(), None).await;
-    assert_eq!(refusal("liste des modèles d'une autre adresse", models), "Saisissez la clé de ce service.");
+    let models = bench.service.clone().digest_models(ELSEWHERE.to_owned()).await;
+    assert_eq!(refusal("liste des modèles d'une autre adresse", models), NO_CONFIRMED_KEY);
     let elsewhere =
         DigestConfig { service: DigestService { base_url: ELSEWHERE.to_owned(), ..config().service }, ..config() };
-    let preview = bench.service.clone().digest_preview(elsewhere, None).await;
-    assert_eq!(refusal("aperçu pour une autre adresse", preview), "Saisissez la clé de ce service.");
+    let preview = bench.service.clone().digest_preview(elsewhere).await;
+    assert_eq!(refusal("aperçu pour une autre adresse", preview), NO_CONFIRMED_KEY);
+    assert!(NO_CONFIRMED_KEY.contains("fenêtre de confirmation"), "le refus renvoie à la fenêtre");
 
     assert!(!launched.exists(), "iterion lancé avec la clé d'une autre adresse");
     assert_eq!(history_asked(&server).await, 0, "aucun canal n'est lu pour un aperçu refusé");
@@ -803,8 +836,9 @@ async fn un_apercu_ne_redit_ni_la_cle_ni_le_texte_du_service() {
     let dir = Dir::new();
     install(&bench, &dir, &quoting_key());
 
-    // La clé est donnée avec l'aperçu : rien n'est encore rangé.
-    let preview = bench.service.clone().digest_preview(config(), Some(KEY.to_owned()));
+    // La clé est rangée, sans réglages : l'aperçu n'en dépend pas.
+    secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
+    let preview = bench.service.clone().digest_preview(config());
     let (refused, journal) = with_journal(preview).await;
     let Err(refused) = refused else { panic!("un aperçu rendu malgré l'échec d'iterion") };
     let (shown, events) = (format!("{refused:#} {refused:?}"), sent(&bench));
@@ -864,15 +898,13 @@ async fn la_liste_des_modeles_ne_garde_que_ceux_que_les_reglages_acceptent() {
 async fn la_liste_des_modeles_refuse_une_adresse_que_les_reglages_refusent() {
     let server = MatrixMockServer::new().await;
     let bench = session(&server).await;
-    let models = |base_url: &str| bench.service.clone().digest_models(base_url.to_owned(), Some(KEY.to_owned()));
+    secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
+    let models = |base_url: &str| bench.service.clone().digest_models(base_url.to_owned());
     let refused = refusal("adresse en http", models("http://modeles.exemple.invalid/v1").await);
     assert_eq!(refused, "Adresse du service refusée\u{a0}: elle doit commencer par https://.");
     // Une adresse que seule la règle des réglages refuse ainsi : rien d'autre ne dit « illisible ».
     let refused = refusal("adresse sans schéma", models("modeles.exemple.invalid/v1").await);
     assert_eq!(refused, "Adresse du service illisible\u{a0}: elle doit commencer par https://.");
-    // Une clé mal formée n'est donnée à aucune adresse.
-    let spaced = bench.service.clone().digest_models(SERVICE.to_owned(), Some("cle factice".to_owned())).await;
-    assert!(refusal("clé avec une espace", spaced).contains("Clé du service refusée"));
 }
 
 // ------------------------------------------------------------ la place et l'annonce (P7)
@@ -922,7 +954,7 @@ async fn une_seule_execution_a_la_fois() {
     let second = tokio::time::timeout(Duration::from_secs(20), run(&bench)).await;
     let Ok(second) = second else { panic!("une seconde exécution est partie pendant la première") };
     assert_eq!(refusal("seconde exécution", second), "Une synthèse est déjà en cours.");
-    let preview = bench.service.clone().digest_preview(config(), None);
+    let preview = bench.service.clone().digest_preview(config());
     let Ok(preview) = tokio::time::timeout(Duration::from_secs(20), preview).await else {
         panic!("un aperçu est parti pendant une exécution")
     };
@@ -947,7 +979,7 @@ async fn un_echec_apres_la_prise_de_la_place_la_libere() {
     assert_eq!(announced(&bench), [true, false], "la fin de l'exécution est annoncée");
     assert!(!read_state(&bench).await.running, "la place est libre");
     let without_key = without_key.expect("un échec de l'exécution n'est pas une erreur de la commande");
-    assert_eq!(without_key.last_run.and_then(|run| run.error).as_deref(), Some("Saisissez la clé du service."));
+    assert_eq!(without_key.last_run.and_then(|run| run.error).as_deref(), Some(NO_CONFIRMED_KEY));
 
     // Une clé, mais pas de moteur installé sur le poste.
     configure(&bench, config()).await;
@@ -1026,7 +1058,7 @@ async fn un_apercu_n_ecrit_rien() {
     // L'aperçu relit les dernières 24 heures, sans tenir compte du repère, avec la clé rangée.
     let received = dir.0.join("recette-de-l-apercu.json");
     install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &summary_output()));
-    let preview = bench.service.clone().digest_preview(config(), None).await.unwrap();
+    let preview = bench.service.clone().digest_preview(config()).await.unwrap();
     let preview = preview.expect("un aperçu de la synthèse");
     assert_eq!((preview.title.as_str(), preview.messages), ("Mise en production", 2));
     assert_eq!(history_asked(&server).await, 2, "l'aperçu relit le canal");
@@ -1043,7 +1075,7 @@ async fn un_apercu_n_ecrit_rien() {
 
     // Rien à signaler : l'aperçu ne rend rien.
     install(&bench, &dir, &finishing(recipe::NODE, &nothing_output()));
-    assert_eq!(bench.service.clone().digest_preview(config(), None).await.unwrap(), None);
+    assert_eq!(bench.service.clone().digest_preview(config()).await.unwrap(), None);
 }
 
 // ------------------------------------------------------------ le rangement (P4, P5)
@@ -1487,6 +1519,7 @@ async fn un_corpus_hostile_ne_fait_partir_aucun_identifiant_matrix() {
     /// L'identifiant qu'un membre tape lui-même : le témoin, qui part avec son texte.
     const TYPED: &str = "@collegue:localhost";
     let server = MatrixMockServer::new().await;
+    rules_on_server(&server).await;
     let bench = open_session(&server).await;
     let me = user_id();
     let a_room = |tag: &str, name: &str, display: &str| {
@@ -1706,7 +1739,7 @@ async fn une_synthese_qui_redit_la_cle_est_refusee() {
         assert_eq!(leaks(&places, &[KEY, &KEY[10..]]), Vec::<String>::new(), "{what}");
 
         // Un aperçu de la même sortie est refusé par la même phrase.
-        let preview = bench.service.clone().digest_preview(config(), None).await;
+        let preview = bench.service.clone().digest_preview(config()).await;
         assert_eq!(refusal("aperçu qui redit la clé", preview), UNUSABLE, "{what}");
     }
 }
@@ -2040,7 +2073,8 @@ async fn un_apercu_aux_reglages_refuses_ne_lit_rien_et_ne_lance_rien() {
     let dir = Dir::new();
     let launched = dir.0.join("recette-recue.json");
     install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
-    let preview = |config: DigestConfig| bench.service.clone().digest_preview(config, Some(KEY.to_owned()));
+    secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
+    let preview = |config: DigestConfig| bench.service.clone().digest_preview(config);
     let with_service = |service: DigestService| DigestConfig { service, ..config() };
 
     let http = DigestService { base_url: "http://modeles.exemple.invalid/v1".to_owned(), ..config().service };
@@ -2097,4 +2131,372 @@ fn l_echeance_du_rythme_se_lit_a_l_heure_locale_du_poste() {
     let said = stdout.split_once(SAID).map(|(_, said)| said.lines().next().unwrap_or_default().to_owned());
     // Due une minute après 8 h, heure de Calcutta ; pas une minute avant.
     assert_eq!(said.as_deref(), Some("true,false"), "sous Asia/Kolkata : {stdout}");
+}
+
+// ------------------------------------------------------------ les canaux exclus au moment de lire (#1033)
+
+/// Un second canal des réglages, que chaque scénario rend exclu au moment de lire.
+const EXCLUDED: &str = "!exclu:localhost";
+/// Son texte : il ne doit jamais partir.
+const EXCLUDED_TEXT: &str = "Message du canal exclu";
+
+/// Ce qui exclut le second canal au moment de lire.
+#[derive(Clone, Copy, Debug)]
+enum Exclude {
+    /// Listé dans `m.direct` du compte.
+    MDirect,
+    /// Règle d'accès `direct`, relue sur le serveur.
+    RuleDirect,
+    /// Règle `unrestricted`, relue sur le serveur.
+    External,
+    /// Un espace.
+    Space,
+    /// Une règle que le moteur ne connaît pas, relue sur le serveur.
+    UnknownRule,
+    /// La relecture de la règle sur le serveur échoue.
+    ReadFails,
+}
+
+/// Le canal du banc, lisible, et le second canal, exclu par `how` ; les deux
+/// dans les réglages, comme la page les a rangés quand ils étaient admis. Le
+/// second canal a déjà un repère. « Lancer maintenant », puis : ce qui est
+/// parti vers iterion, l'état rendu, et le journal.
+async fn run_with_excluded(how: Exclude) -> (Bench, MatrixMockServer, Vec<String>, DigestState, String) {
+    let server = MatrixMockServer::new().await;
+    rules_on_server(&server).await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let mut created = json!({ "creator": OTHER, "room_version": "10" });
+    if matches!(how, Exclude::Space) {
+        created["type"] = json!("m.space");
+    }
+    let excluded = joined(
+        vec![
+            state("m.room.create", "", OTHER, "$creation-exclu", 1, created),
+            state("m.room.member", &me, &me, "$arrivee-exclu", 2, json!({ "membership": "join" })),
+            restricted("exclu"),
+        ],
+        vec![],
+    );
+    let mut response = json!({ "next_batch": "s1", "rooms": { "join": { ROOM: channel(), EXCLUDED: excluded } } });
+    if matches!(how, Exclude::MDirect) {
+        response["account_data"] = json!({ "events": [{ "type": "m.direct", "content": { OTHER: [EXCLUDED] } }] });
+    }
+    sync(&bench, &server, response).await;
+    match how {
+        Exclude::RuleDirect => server_rule(&server, "exclu", rule("direct")).await,
+        Exclude::External => server_rule(&server, "exclu", rule("unrestricted")).await,
+        Exclude::UnknownRule => server_rule(&server, "exclu", rule("inconnue")).await,
+        Exclude::ReadFails => {
+            let refused = ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "non" }));
+            server_rule(&server, "exclu", refused).await
+        }
+        Exclude::MDirect | Exclude::Space => {}
+    }
+    history(&server, two_messages()).await;
+    let mut elsewhere = text("$message-exclu", 1, EXCLUDED_TEXT);
+    elsewhere["room_id"] = json!(EXCLUDED);
+    let messages = format!("/_matrix/client/v3/rooms/{EXCLUDED}/messages");
+    Mock::given(method("GET")).and(path(messages)).respond_with(page(vec![elsewhere])).mount(server.server()).await;
+    // Rangés tels quels : les réglages refuseraient aujourd'hui le second canal.
+    let rooms = vec![ROOM.to_owned(), EXCLUDED.to_owned()];
+    put(&bench, CONFIG_KEY, &DigestConfig { scope: DigestScope::Selected { rooms }, ..config() }).await;
+    secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
+    let old = Cursor { event_id: "$repere-exclu".to_owned(), ts: 1 };
+    let last = DigestRun { ts: 1, error: None, found: false };
+    put(&bench, LAST_RUN_KEY, &Progress { run: last, cursors: Cursors::from([(EXCLUDED.to_owned(), old)]) }).await;
+    let dir = Dir::new();
+    let received = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &summary_output()));
+
+    let (done, journal) = with_journal(run(&bench)).await;
+    let done = done.expect("l'exécution rend l'état");
+    let recipe: Value = serde_json::from_slice(&fs::read(&received).expect("iterion a été lancé")).unwrap();
+    let texts = recipe["preset_vars"]["messages_json"]
+        .as_array()
+        .expect("des messages")
+        .iter()
+        .map(|message| message["text"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    (bench, server, texts, done, journal)
+}
+
+/// Les pages de messages demandées pour le second canal.
+async fn excluded_asked(server: &MatrixMockServer) -> usize {
+    let requests = server.server().received_requests().await.expect("le faux serveur garde ses requêtes");
+    let path = format!("/_matrix/client/v3/rooms/{EXCLUDED}/messages");
+    requests.iter().filter(|request| request.url.path() == path).count()
+}
+
+/// Ce qui vaut pour chaque exclusion : le canal n'est pas lu, rien de lui ne
+/// part, il ne compte pas comme lu, son repère n'avance pas, et le journal le
+/// compte sous `field`, sans identifiant ni texte.
+async fn assert_excluded(how: Exclude, field: &str) {
+    let (bench, server, texts, done, journal) = run_with_excluded(how).await;
+    assert_eq!(done.last_run.as_ref().and_then(|run| run.error.as_deref()), None, "{how:?} : {done:?}");
+    assert_eq!(excluded_asked(&server).await, 0, "{how:?} : le canal exclu a été lu");
+    assert!(!texts.iter().any(|text| text == EXCLUDED_TEXT), "{how:?} : parti vers iterion : {texts:?}");
+    assert_eq!(texts.len(), 2, "{how:?} : le canal du banc est lu : {texts:?}");
+    assert_eq!(done.entries.first().map(|entry| entry.rooms), Some(1), "{how:?} : compté comme lu");
+    let up_to = read_up_to(&bench).await;
+    assert!(up_to.contains(&(EXCLUDED.to_owned(), "$repere-exclu".to_owned())), "{how:?} : {up_to:?}");
+    assert!(up_to.contains(&(ROOM.to_owned(), "$m2".to_owned())), "{how:?} : {up_to:?}");
+    assert!(journal.contains("canaux exclus au moment de lire : 1"), "{how:?} : {journal}");
+    assert!(journal.contains(&format!("{field}=1")), "{how:?} : {journal}");
+    let ours: String = journal.lines().filter(|line| line.contains("synthèse")).collect();
+    assert_eq!(
+        leaks(&[("journal", ours.as_str())], &["exclu:localhost", "exclu%3A", EXCLUDED_TEXT]),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_direct_par_m_direct_n_est_pas_lu() {
+    assert_excluded(Exclude::MDirect, "direct").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_direct_par_la_regle_n_est_pas_lu() {
+    assert_excluded(Exclude::RuleDirect, "direct").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_salon_ouvert_aux_externes_n_est_pas_lu() {
+    assert_excluded(Exclude::External, "external").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_espace_n_est_pas_lu() {
+    assert_excluded(Exclude::Space, "space").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_regle_d_acces_inconnue_n_est_pas_lue() {
+    assert_excluded(Exclude::UnknownRule, "unknown_rule").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_echec_de_relecture_de_la_regle_saute_le_canal() {
+    assert_excluded(Exclude::ReadFails, "unknown_rule").await;
+}
+
+/// « Tous » ne lit que les canaux retenus par le moteur : ni un canal à
+/// confirmer (rejoint après le choix), ni un canal écarté, ni par une
+/// exécution, ni par un aperçu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_canal_a_confirmer_ou_ecarte_n_est_pas_lu() {
+    const PENDING: &str = "!a-confirmer:localhost";
+    const DISMISSED: &str = "!ecarte:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, DigestConfig { scope: all(), ..config() }).await;
+    let me = user_id();
+    let later = |tag: &str| {
+        joined(
+            vec![
+                state(
+                    "m.room.create",
+                    "",
+                    OTHER,
+                    &format!("$creation-{tag}"),
+                    1,
+                    json!({ "creator": OTHER, "room_version": "10" }),
+                ),
+                state("m.room.member", &me, &me, &format!("$arrivee-{tag}"), 2, json!({ "membership": "join" })),
+                restricted(tag),
+            ],
+            vec![],
+        )
+    };
+    let rooms = json!({ PENDING: later("a-confirmer"), DISMISSED: later("ecarte") });
+    sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": rooms } })).await;
+    let state = bench.service.clone().digest_room_dismiss(DISMISSED.to_owned()).await.expect("écarté");
+    assert_eq!(state.pending_rooms, [PENDING], "{state:?}");
+    for room in [PENDING, DISMISSED] {
+        let mut event = text(&format!("$message-{room}"), 1, &format!("Texte de {room}"));
+        event["room_id"] = json!(room);
+        let messages = format!("/_matrix/client/v3/rooms/{room}/messages");
+        Mock::given(method("GET")).and(path(messages)).respond_with(page(vec![event])).mount(server.server()).await;
+    }
+    let dir = Dir::new();
+    install(&bench, &dir, &finishing(recipe::NODE, &summary_output()));
+
+    let done = run(&bench).await.unwrap();
+    assert_eq!(done.entries.first().map(|entry| entry.rooms), Some(1), "{done:?}");
+    // L'aperçu de « Tous », comme la page le redonne : les listes du moteur.
+    let scope = done.config.clone().expect("réglages").scope;
+    bench.service.clone().digest_preview(DigestConfig { scope, ..config() }).await.unwrap();
+    let requests = server.server().received_requests().await.unwrap();
+    for room in [PENDING, DISMISSED] {
+        let path = format!("/_matrix/client/v3/rooms/{room}/messages");
+        assert!(!requests.iter().any(|request| request.url.path() == path), "{room} lu");
+    }
+}
+
+/// L'aperçu et la liste des modèles n'ont pas de clé à recevoir : ils
+/// emploient la clé rangée, pour l'adresse confirmée seulement, et la clé
+/// part vers iterion depuis la base, jamais depuis la page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn l_apercu_n_emploie_que_la_cle_rangee_pour_son_adresse() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    let dir = Dir::new();
+    let env = dir.0.join("environnement");
+    install(&bench, &dir, &format!("env > {}\n{}", quoted(&env), finishing(recipe::NODE, &nothing_output())));
+
+    // Sans clé rangée : refus, rien ne part.
+    let refused = refusal("aperçu sans clé rangée", bench.service.clone().digest_preview(config()).await);
+    assert_eq!(refused, NO_CONFIRMED_KEY);
+    assert!(!env.exists(), "iterion lancé sans clé");
+    // Une adresse en attente de confirmation n'a pas de clé non plus.
+    bench.service.clone().digest_configure(config()).await.unwrap();
+    let refused = refusal("aperçu d'une adresse en attente", bench.service.clone().digest_preview(config()).await);
+    assert_eq!(refused, NO_CONFIRMED_KEY);
+    assert_eq!(history_asked(&server).await, 0, "un aperçu refusé a lu le canal");
+
+    // Confirmée dans la fenêtre : la clé rangée part vers iterion.
+    confirm(&bench, KEY).await.unwrap();
+    bench.service.clone().digest_preview(config()).await.unwrap();
+    let env = fs::read_to_string(&env).expect("iterion lancé");
+    assert!(env.lines().any(|line| line == format!("OPENAI_COMPATIBLE_API_KEY={KEY}")), "la clé rangée");
+}
+
+/// L'aperçu passe chaque canal choisi par l'admission de l'enregistrement : un
+/// message direct choisi est refusé avant toute lecture.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn l_apercu_refuse_un_canal_choisi_exclu() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let direct = json!({ "events": [{ "type": "m.direct", "content": { OTHER: [ROOM] } }] });
+    sync(&bench, &server, json!({ "next_batch": "s2", "account_data": direct })).await;
+    let dir = Dir::new();
+    let launched = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
+
+    let refused = refusal("aperçu d'un message direct", bench.service.clone().digest_preview(config()).await);
+    assert!(refused.contains("c'est un message direct"), "{refused}");
+    assert_eq!(history_asked(&server).await, 0, "un aperçu refusé a lu le canal");
+    assert!(!launched.exists(), "un aperçu refusé a lancé iterion");
+}
+
+/// L'aperçu de « Tous » résout ses canaux par la même fonction que
+/// l'enregistrement : `{ "kind": "all" }` seul prend les canaux admis à
+/// l'instant, un canal écarté donné par la page est refusé au passage, et
+/// des réglages « Tous » déjà rangés gardent les listes du moteur.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn l_apercu_resout_tous_comme_l_enregistrement() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    install(&bench, &dir, &finishing(recipe::NODE, &summary_output()));
+
+    let preview = |scope: DigestScope| bench.service.clone().digest_preview(DigestConfig { scope, ..config() });
+    // `{ "kind": "all" }` seul : les canaux admis à l'instant, le canal du banc.
+    let entry = preview(all()).await.unwrap().expect("une synthèse du canal du banc");
+    assert_eq!(entry.rooms, 1);
+    // Au passage à « Tous », écarter un canal est refusé, comme à l'enregistrement.
+    let dismissing = DigestScope::All { rooms: Vec::new(), dismissed: vec![ROOM.to_owned()] };
+    let refused = refusal("aperçu au passage avec un canal écarté", preview(dismissing).await);
+    assert!(refused.contains("un canal ne s'écarte qu'une fois"), "{refused}");
+    // « Tous » rangé : les listes du moteur, quoi que la page donne.
+    configure(&bench, DigestConfig { scope: all(), ..config() }).await;
+    let asked = DigestScope::All { rooms: vec!["!autre:localhost".to_owned()], dismissed: vec![ROOM.to_owned()] };
+    let entry = preview(asked).await.unwrap().expect("les listes du moteur");
+    assert_eq!(entry.rooms, 1);
+}
+
+// ------------------------------------------------------------ les gestes qui arrêtent l'exécution (#1033)
+
+/// Une clé confirmée par la fenêtre, même pour l'adresse déjà confirmée :
+/// l'exécution en cours, qui tient l'ancienne clé, s'arrête.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_nouvelle_cle_confirmee_arrete_l_execution() {
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let pid = dir.0.join("pid");
+    install(&bench, &dir, &sleeping(&pid));
+
+    let hanging = start(&bench);
+    until("iterion lancé", || running(&pid)).await;
+    bench.service.clone().digest_request_key().await.unwrap();
+    confirm(&bench, "sk-FACTICE-nouvelle-cle-1021-essai").await.unwrap();
+    until("iterion arrêté par la nouvelle clé", || !running(&pid)).await;
+    assert_eq!(refusal("exécution sous l'ancienne clé", ended(hanging).await), "La synthèse a été arrêtée.");
+    assert!(rhythm(&bench).await.is_some_and(|task| !task.is_finished()), "le rythme repart");
+}
+
+/// En « Tous », ajouter ou écarter un canal change les canaux : l'exécution en
+/// cours s'arrête, et les titres déjà écrits ne repartent pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ajouter_ou_ecarter_un_canal_arrete_l_execution_et_les_titres() {
+    const LATER: &str = "!plus-tard:localhost";
+    let server = MatrixMockServer::new().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, DigestConfig { scope: all(), ..config() }).await;
+    let me = user_id();
+    let later = joined(
+        vec![
+            state("m.room.create", "", OTHER, "$creation-tard", 1, json!({ "creator": OTHER, "room_version": "10" })),
+            state("m.room.member", &me, &me, "$arrivee-tard", 2, json!({ "membership": "join" })),
+            restricted("tard"),
+        ],
+        vec![],
+    );
+    sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": { LATER: later } } })).await;
+    let messages = format!("/_matrix/client/v3/rooms/{LATER}/messages");
+    Mock::given(method("GET")).and(path(messages)).respond_with(page(Vec::new())).mount(server.server()).await;
+    let dir = Dir::new();
+    assert_eq!(titles_given(&bench, &dir, &summary_output()).await, json!([]));
+    assert_eq!(titles_given(&bench, &dir, &nothing_output()).await, json!(["Mise en production"]), "le témoin");
+
+    let pid = dir.0.join("pid");
+    install(&bench, &dir, &sleeping(&pid));
+    // Le canal se relit de zéro : iterion a des messages à recevoir.
+    put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: true }).await;
+    let hanging = start(&bench);
+    until("iterion lancé", || running(&pid)).await;
+    bench.service.clone().digest_room_include(LATER.to_owned()).await.unwrap();
+    until("iterion arrêté par l'ajout d'un canal", || !running(&pid)).await;
+    assert_eq!(refusal("exécution sous les anciens canaux", ended(hanging).await), "La synthèse a été arrêtée.");
+    assert_eq!(titles_given(&bench, &dir, &summary_output()).await, json!([]), "titre reparti après l'ajout");
+
+    assert_eq!(titles_given(&bench, &dir, &nothing_output()).await, json!(["Mise en production"]), "le témoin");
+    bench.service.clone().digest_room_dismiss(LATER.to_owned()).await.unwrap();
+    assert_eq!(titles_given(&bench, &dir, &nothing_output()).await, json!([]), "titre reparti après le retrait");
+}
+
+/// Aucune commande de l'app de la synthèse ne reçoit de clé : la clé ne se
+/// saisit que dans la fenêtre de confirmation (`digest_confirm.rs`, greffon à
+/// part). Une commande de l'app qui en recevrait une laisserait un script de
+/// la page choisir le compte qui reçoit les messages.
+#[test]
+fn aucune_commande_de_l_app_ne_recoit_de_cle() {
+    let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/matrix/digest.rs")).unwrap();
+    let commands: Vec<&str> = source
+        .split("#[tauri::command]")
+        .skip(1)
+        .map(|after| &after[..after.find(") ->").expect("la signature d'une commande")])
+        .collect();
+    // Témoin : les commandes de l'exécution sont bien lues.
+    assert!(commands.iter().any(|signature| signature.contains("fn digest_preview(")), "{commands:?}");
+    assert!(commands.len() >= 10, "{commands:?}");
+    for signature in commands {
+        let (head, params) = signature.split_once('(').expect("les paramètres d'une commande");
+        let names: Vec<&str> = params.split(',').filter_map(|param| param.split(':').next()).map(str::trim).collect();
+        assert!(
+            !names.iter().any(|name| name.to_lowercase().contains("key")),
+            "{} reçoit une clé : {names:?}",
+            head.trim()
+        );
+    }
 }

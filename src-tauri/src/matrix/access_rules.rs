@@ -268,7 +268,6 @@ impl MatrixService {
     /// La règle du salon lue sur le serveur à l'instant, retenue comme les
     /// autres ; `None` si la lecture échoue, refusée ou sans réponse. Ni la
     /// copie locale ni la règle gardée ne la remplacent : elles peuvent dater.
-    #[cfg_attr(not(test), expect(dead_code, reason = "la lecture de la synthèse (#1021) l'emploie"))]
     pub(super) async fn server_access_rule(&self, room: &Room) -> Option<AccessRule> {
         let Read::Rule(rule) = read_access_rule(room).await else { return None };
         self.retain_rule(room.room_id().to_string(), rule);

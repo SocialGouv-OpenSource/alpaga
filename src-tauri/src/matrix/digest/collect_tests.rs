@@ -179,9 +179,11 @@ fn sendable<T: Send>(future: T) -> T {
     future
 }
 
-/// Le lot collecté à `NOW`.
+/// Le lot collecté à `NOW`, sur les canaux de `scope` encore rejoints. Les
+/// exclusions se jugent dans l'exécution (`run.rs`) : la collecte lit les
+/// canaux qu'on lui donne.
 async fn collected(client: &Client, scope: &DigestScope, cursors: &Cursors) -> Batch {
-    sendable(collect(client, scope, cursors, NOW)).await.expect("la collecte rend un lot")
+    sendable(collect(rooms_in_scope(client, scope), cursors, NOW)).await.expect("la collecte rend un lot")
 }
 
 /// Le texte de chaque message du lot, dans son ordre.
@@ -1082,7 +1084,7 @@ async fn un_canal_en_echec_est_saute_et_les_autres_restent() {
 
     let scope = only(&[ROOM, SECOND_ROOM, THIRD_ROOM]);
     let cursors = Cursors::new();
-    let reading = async { sendable(collect(&client, &scope, &cursors, NOW)).await };
+    let reading = async { sendable(collect(rooms_in_scope(&client, &scope), &cursors, NOW)).await };
     let (batch, journal) = with_journal(reading).await;
     let batch = batch.expect("un canal en échec arrête toute la collecte");
     assert_eq!((batch.rooms, batch.skipped, batch.truncated), (1, 2, false));
@@ -1104,7 +1106,7 @@ async fn un_canal_plus_lent_que_son_delai_est_saute() {
 
     let scope = only(&[ROOM]);
     let cursors = Cursors::new();
-    let reading = collect_within(&client, &scope, &cursors, NOW, Duration::from_millis(200));
+    let reading = collect_within(rooms_in_scope(&client, &scope), &cursors, NOW, Duration::from_millis(200));
     let (batch, journal) = with_journal(reading).await;
     let batch = batch.expect("la collecte rend un lot");
     assert_eq!((batch.rooms, batch.skipped), (0, 1));

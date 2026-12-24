@@ -88,7 +88,7 @@ const SINCE_KEY: &[u8] = b"alpaga.digest.since";
 const DIGEST_CHANGED: &str = "digest";
 /// La synthèse lance un programme à part, qui n'existe que sur le bureau.
 const AVAILABLE: bool = cfg!(desktop);
-/// Le refus d'une synthèse sans clé pour son service.
+/// Le refus de la fenêtre de confirmation qui confirme sans clé.
 const NO_KEY: &str = "Saisissez la clé du service.";
 
 /// Assez pour l'adresse d'un service compatible OpenAI, passerelle et
@@ -379,39 +379,37 @@ pub async fn digest_run_now(service: tauri::State<'_, Arc<MatrixService>>) -> Re
 }
 
 /// Un aperçu de la synthèse que ces réglages donnent sur les dernières
-/// 24 heures, sans rien ranger. Sans `key`, la clé rangée pour cette adresse
-/// sert. Rien : rien à signaler.
+/// 24 heures, sans rien ranger. La page ne donne aucune clé : la clé rangée
+/// sert, si elle a été confirmée pour cette adresse. Rien : rien à signaler.
 #[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn digest_preview(
     service: tauri::State<'_, Arc<MatrixService>>,
     config: DigestConfig,
-    key: Option<String>,
 ) -> Result<Option<DigestEntry>, String> {
     #[cfg(desktop)]
-    let done = service.inner().clone().digest_preview(config, key).await;
+    let done = service.inner().clone().digest_preview(config).await;
     #[cfg(mobile)]
     let done: Result<Option<DigestEntry>> = {
-        let _ = (&service, config, key);
+        let _ = (&service, config);
         Err(off_desktop())
     };
     done.map_err(crate::fail)
 }
 
-/// Les modèles que le service de `base_url` annonce. Sans `key`, la clé
-/// rangée pour cette adresse sert.
+/// Les modèles que le service de `base_url` annonce. La page ne donne aucune
+/// clé : la clé rangée sert, si elle a été confirmée pour cette adresse.
 #[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn digest_models(
     service: tauri::State<'_, Arc<MatrixService>>,
     base_url: String,
-    key: Option<String>,
 ) -> Result<Vec<String>, String> {
     #[cfg(desktop)]
-    let done = service.inner().clone().digest_models(base_url, key).await;
+    let done = service.inner().clone().digest_models(base_url).await;
     #[cfg(mobile)]
     let done: Result<Vec<String>> = {
-        let _ = (&service, base_url, key);
+        let _ = (&service, base_url);
         Err(off_desktop())
     };
     done.map_err(crate::fail)
@@ -718,7 +716,7 @@ impl MatrixService {
             ));
         }
         match (confirm, key.as_deref()) {
-            (true, None) => return Err(anyhow::anyhow!("Saisissez la clé du service.")),
+            (true, None) => return Err(anyhow::anyhow!(NO_KEY)),
             (true, Some(key)) => {
                 let key = checked_key(key)?;
                 // Le nom du modèle va à la page, et en argument à iterion : il ne porte pas la clé.
@@ -766,7 +764,6 @@ impl MatrixService {
     /// sur le serveur, et retenue ; une lecture qui échoue refuse le salon
     /// (`UnknownRule`) : ni la copie locale ni la règle gardée ne la
     /// remplacent, elles peuvent dater.
-    #[cfg_attr(not(test), expect(dead_code, reason = "la lecture de la synthèse (#1021) l'emploie"))]
     pub(crate) async fn digest_read_exclusion(&self, client: &Client, room_id: &RoomId) -> Option<DigestExclusion> {
         let Some(room) = joined(client, room_id) else {
             return exclusion(RoomFacts::NOT_JOINED);
