@@ -21,6 +21,8 @@
 //       la page en plein écran, la souris menée au bord bas : le Dock vient-il (Mac) ;
 //   node outils/essai-source/parcours.mjs tardive <app> <sortie> <travail> <app|aucune>
 //       la session se ferme pendant qu'une page s'ouvre : reste-t-elle devant l'écran de connexion ;
+//   node outils/essai-source/parcours.mjs zoom <app> <sortie> <travail>
+//       la taille du texte, réglée d'un onglet puis du chat : la page suit, sous la barre (#1240) ;
 //   node outils/essai-source/parcours.mjs voix <app> <sortie> <travail>
 //       la coque coupe le micro, et la page dit pourquoi, même si elle met du temps à revenir (Windows).
 //
@@ -1139,6 +1141,113 @@ export async function tardive(poste, { barrieres, notes = carnet() }) {
   return notes;
 }
 
+/**
+ * La taille du texte (#1240) : un seul réglage, celui du chat, que la page d'un onglet suit, et la
+ * page reste juste sous la barre, qui grandit aussi. De vraies touches, l'app telle quelle.
+ *
+ * Pas de témoin sans correctif : c'est un contraste. La même mesure lit 100 %, puis 200 %, puis 100 %,
+ * et la barre doit avoir grandi, donc une page restée à sa place se verrait.
+ */
+export async function zoom(poste, { notes = carnet() }) {
+  const { voir, condition, observer, dire } = notes;
+  const { demo, reglages, ouvrir } = pas(poste);
+  const plus = poste.systeme === "mac" ? "⌘ +" : "Ctrl +";
+  const zero = poste.systeme === "mac" ? "⌘ 0" : "Ctrl+0";
+  const CHAMP = "Commande ou nom de produit";
+  const BOUTON = "Aide et exemples";
+  const lire = () => poste.mesures(ONGLET, BOUTON);
+  const image = (nom) => {
+    try {
+      poste.photo(`zoom-${nom}`);
+    } catch (erreur) {
+      dire(`Image impossible : ${erreur.message}`);
+    }
+  };
+  let depart;
+  /** Où en sont le chat, la page et sa place, face au départ. */
+  const etat = async () => {
+    const { chat, page } = await lire();
+    const [duChat, dePage] = [chat.taille / depart.chat.taille, page ? page.taille / depart.page.taille : null];
+    // Entre le bas de l'onglet et la page, la barre a une marge, qui grandit avec elle.
+    const ecart = page ? page.haut - (chat.bas + (depart.page.haut - depart.chat.bas) * duChat) : null;
+    return { duChat, dePage, ecart, enBas: page ? Math.abs(page.bas - depart.page.bas) <= 2 : null, deborde: page?.deborde, haut: page?.haut };
+  };
+  const proche = (lu, voulu) => lu !== null && Math.abs(lu - voulu) <= 0.03 * voulu;
+  const pourcent = (n) => (n === null ? "absente" : `${Math.round(n * 100)} %`);
+  const place = ({ ecart, enBas }) => ecart !== null && Math.abs(ecart) <= 2 && enBas;
+  /** Attend cette taille partout. `page` : la page est devant. Rend ce qui se lit à la fin. */
+  const suivre = async (voulu, { page = true } = {}) => {
+    const debut = Date.now();
+    const bon = (e) => proche(e.duChat, voulu) && (!page || (proche(e.dePage, voulu) && place(e)));
+    // WebKit annonce parfois la nouvelle taille avec quelques secondes de retard.
+    await attendre(async () => bon(await etat()), 20);
+    const lu = await etat();
+    observer(`${pourcent(voulu)} attendus : chat ${pourcent(lu.duChat)}${page ? `, page ${pourcent(lu.dePage)}, écart sous la barre ${lu.ecart?.toFixed(1)}` : ""}, après ${((Date.now() - debut) / 1000).toFixed(1)} s`);
+    return lu;
+  };
+  const verifierTout = (quand, lu, voulu) => {
+    voir(`${quand} : le chat est à ${pourcent(voulu)}`, proche(lu.duChat, voulu));
+    voir(`${quand} : la page aussi`, proche(lu.dePage, voulu));
+    voir(`${quand} : la page reste juste sous la barre, jusqu'en bas de la fenêtre`, place(lu));
+  };
+  const auClavier = async () => poste.pointer("onglet", CHAMP, (await lire()).page.haut);
+  dire("=== La taille du texte, d'un onglet et du chat");
+  try {
+    poserLeParcSeul(poste);
+    await poste.lancer("zoom");
+    await demo();
+    await reglages();
+    await ouvrir(PAGE_SEULE);
+    await dormir(2000);
+    depart = await lire();
+    const marge = depart.page.haut - depart.chat.bas;
+    if (!condition(`au départ, la page est juste sous la barre (${marge.toFixed(1)} points sous l'onglet)`, marge >= 0 && marge <= depart.chat.taille / 2)) throw new Error("la suite ne prouverait rien");
+    await auClavier();
+    poste.touche("x");
+    if (!condition("le clavier est dans la page de l'onglet : une lettre s'y écrit", await attendre(async () => (await poste.ecrit(CHAMP)) === "x", 5))) throw new Error("la suite ne prouverait rien");
+
+    poste.touche("agrandir");
+    verifierTout(`${plus} dans l'onglet`, await suivre(1.1), 1.1);
+    // 125, 150, 175, 200 % : les crans du menu du Mac et de WebView2.
+    for (const cran of [1.25, 1.5, 1.75, 2]) {
+      poste.touche("agrandir");
+      await suivre(cran);
+    }
+    const double = await etat();
+    condition(`la barre a grandi (la page commence à ${double.haut?.toFixed(0)}, au lieu de ${depart.page.haut.toFixed(0)})`, double.haut > depart.page.haut * 1.8);
+    verifierTout("quatre fois encore", double, 2);
+    voir("ces touches n'écrivent rien dans la page", (await poste.ecrit(CHAMP)) === "x");
+    voir("à 200 %, la page ne déborde pas en largeur", double.deborde === false);
+    for (const [nom, genre] of [["Plein écran"], [BOUTON], ["Valider"], [CHAMP, "champ"]]) voir(`à 200 %, « ${nom} » est là`, await poste.voit("onglet", nom, genre));
+    image("200");
+
+    await poste.cliquer("chat", FERMER);
+    if (!(await attendre(async () => !(await poste.voit("onglet", BOUTON).catch(() => false)), 15))) throw new Error("l'onglet ne se ferme pas");
+    await reglages();
+    await ouvrir(PAGE_SEULE);
+    verifierTout("une page qui s'ouvre à 200 %", await suivre(2), 2);
+
+    await poste.pointer("chat", CHAT);
+    poste.touche("reel");
+    voir(`${zero} dans le chat, qu'un onglet avait réglé : il revient à 100 %`, proche((await suivre(1, { page: false })).duChat, 1));
+    poste.touche("agrandir");
+    voir(`${plus} dans le chat : 110 %`, proche((await suivre(1.1, { page: false })).duChat, 1.1));
+    await poste.pointer("chat", ONGLET);
+    verifierTout("de retour dans l'onglet", await suivre(1.1), 1.1);
+    await auClavier();
+    poste.touche("reel");
+    verifierTout(`${zero} dans l'onglet`, await suivre(1), 1);
+    image("retour");
+    voir("l'app tourne toujours", poste.vit());
+  } catch (erreur) {
+    notes.casse("zoom", erreur);
+    image("echec");
+    await direOuOnEnEst(poste, notes);
+  }
+  poste.tuer();
+  return notes;
+}
+
 /** Le temps que met une page lente à finir de charger. La page, elle, n'attend que trois secondes. */
 const LENTEUR = 12_000;
 
@@ -1250,9 +1359,9 @@ if (process.argv[1] === import.meta.filename) {
   // Playwright ne sert qu'à Windows : le Mac ne le charge pas.
   const creer = process.platform === "darwin" ? (await import("./poste-mac.mjs")).posteMac : (await import("./poste-windows.mjs")).posteWindows;
   const [geste, ...reste] = process.argv.slice(2);
-  const usage = { nettoyer: 0, verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, dock: 4, tardive: 4, voix: 3 };
+  const usage = { nettoyer: 0, verifier: 1, jouer: 3, micro: 4, ecran: 4, onglet: 3, dock: 4, tardive: 4, zoom: 3, voix: 3 };
   if (reste.length !== usage[geste]) {
-    console.error("usage : parcours.mjs nettoyer | verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | dock <app> <sortie> <travail> <app|aucune> | tardive <app> <sortie> <travail> <app|aucune> | voix <app> <sortie> <travail>");
+    console.error("usage : parcours.mjs nettoyer | verifier <travail> | jouer <app> <sortie> <travail> | micro <app> <sortie> <travail> <fermee|ouverte> | ecran <app> <sortie> <travail> <app|filtre|aucune> | onglet <app> <sortie> <travail> | dock <app> <sortie> <travail> <app|aucune> | tardive <app> <sortie> <travail> <app|aucune> | zoom <app> <sortie> <travail> | voix <app> <sortie> <travail>");
     process.exit(2);
   }
   const sansApp = geste === "verifier" || geste === "nettoyer";
@@ -1278,6 +1387,7 @@ if (process.argv[1] === import.meta.filename) {
     onglet: () => onglet(poste, { notes }),
     dock: () => dock(poste, { barrieres: reste[3], notes }),
     tardive: () => tardive(poste, { barrieres: reste[3], notes }),
+    zoom: () => zoom(poste, { notes }),
     voix: () => voix(poste, { notes }),
   };
   // Même après une erreur que personne n'attendait, le journal de l'app sort : c'est lui qui l'explique.

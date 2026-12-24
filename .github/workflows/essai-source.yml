@@ -68,6 +68,12 @@ jobs:
           mkdir "$RUNNER_TEMP/telle-quelle"
           ditto src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Alpaga.app "$RUNNER_TEMP/telle-quelle/Alpaga.app"
 
+      # Avec l'app telle quelle : le correctif s'éprouve sans rien y changer.
+      - name: La taille du texte, d'un onglet et du chat
+        if: ${{ !cancelled() && steps.telle-quelle.outcome == 'success' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs zoom "$RUNNER_TEMP/telle-quelle/Alpaga.app" resultat "$RUNNER_TEMP/zoom"
+
       - name: Reconstruire, avec la sonde de l'écran dans la page
         id: sonde
         run: |
@@ -200,6 +206,11 @@ jobs:
         if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
         timeout-minutes: 8
         run: node outils/essai-source/parcours.mjs onglet src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/onglet"
+
+      - name: La taille du texte, d'un onglet et du chat
+        if: ${{ !cancelled() && hashFiles('src-tauri/target/release/alpaga.exe') != '' }}
+        timeout-minutes: 8
+        run: node outils/essai-source/parcours.mjs zoom src-tauri/target/release/alpaga.exe resultat "$RUNNER_TEMP/zoom"
 
       - name: Reconstruire, politique de la page ouverte et voix, pour l'essai
         id: ouverte

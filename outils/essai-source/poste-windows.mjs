@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { chromium } from "@playwright/test";
-import { ID, SERVICE, aLaMachine, attendre, commande, seulementSurGitHub } from "./commun.mjs";
+import { ID, SERVICE, aLaMachine, attendre, commande, dormir, seulementSurGitHub } from "./commun.mjs";
 import { gestes } from "./pages.mjs";
 
 const REGLAGES = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
@@ -119,6 +119,18 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     },
     // Playwright envoie de vraies touches et de vrais clics au moteur : il y voit une personne.
     cliquerPourDeVrai: (vue, nom) => poste.cliquer(vue, nom),
+    /**
+     * À la vraie souris : Playwright s'adresse au moteur de la page, sans passer par Windows, et ne
+     * déplace pas le clavier d'une page à l'autre. `haut` : où la page commence dans la fenêtre.
+     */
+    async pointer(vue, nom, haut = 0) {
+      if (!(await attendre(async () => (await poste.voit(vue, nom)) || (await poste.voit(vue, nom, "champ")), 25))) throw new Error(`rien à cliquer qui s'appelle « ${nom} »`);
+      const { x, y } = await poste.milieu(vue, nom);
+      ps("clic", `${processus.pid}|${Math.round(x)}|${Math.round(y + haut)}`);
+      await dormir(500);
+    },
+    /** Une vraie touche : la coque et WebView2 ne voient pas celles que Playwright envoie à la page. */
+    touche: (laquelle) => void ps("touche", `${processus.pid}|${laquelle}`),
     /** Toutes les fenêtres visibles : « numéro|programme ». */
     fenetres: () => ps("fenetres", "toutes").split(/\r?\n/).filter(Boolean),
     /** L'écran entier, point par point. */

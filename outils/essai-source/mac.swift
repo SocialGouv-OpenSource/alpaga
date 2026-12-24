@@ -6,13 +6,14 @@
 //   devant <pid> | quitter <pid>  la mettre devant ; la quitter, comme le Dock
 //   textes <pid>                  ce qui se lit, une ligne par texte
 //   voit <pid> <genre> <nom>      cet élément est-il là ? genre : commande, champ
+//   cadre <pid> <nom>             sa place à l'écran, celle de sa page, et ce que porte le champ
 //   presser <pid> <nom>           presser un bouton, un choix, une case, un onglet
 //   cliquer <pid> <nom>           cliquer dessus à la souris, comme une main
 //   ecran                         toutes les fenêtres à l'écran, une par ligne, et qui les dessine
 //   presentation                  ce que l'app devant demande au système : Dock et barre des menus
 //   dock                          le Dock est-il à l'écran, et où
 //   souris <bas|milieu>           mener la souris au bord bas de l'écran, ou l'en retirer
-//   touche <pid> <echap|ctrl-w>   une touche, l'app devant
+//   touche <pid> <nom>            une touche, l'app devant : echap, ctrl-w, agrandir, reel, x
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
 //
 // <nom> : le nom exact, ou une expression régulière précédée de « ~ ».
@@ -93,6 +94,19 @@ func cadre(_ element: AXUIElement) -> CGRect? {
   return CGRect(origin: place, size: taille)
 }
 
+/// La partie de la fenêtre où se montre la page de cet élément : ce qui la fait défiler, ou elle.
+func cadreDeSaPage(_ element: AXUIElement) -> CGRect? {
+  var (ici, page): (AXUIElement, AXUIElement?) = (element, nil)
+  for _ in 0..<60 {
+    guard let parent = lire(ici, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+    ici = parent as! AXUIElement
+    let role = texte(ici, kAXRoleAttribute)
+    if page != nil, role == kAXScrollAreaRole { return cadre(ici) }
+    if role == "AXWebArea" { page = ici }
+  }
+  return page.flatMap(cadre)
+}
+
 func fenetres() -> [[String: Any]] {
   CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
 }
@@ -124,6 +138,11 @@ case "textes":
   }
 case "voit":
   print(trouver(pid(), nom(3) == "champ" ? CHAMPS : COMMANDES, nom(4)) == nil ? "non" : "oui")
+case "cadre":
+  guard let element = trouver(pid(), COMMANDES.union(CHAMPS), nom(3)) else { finir("introuvable : \(nom(3))") }
+  guard let sien = cadre(element), let page = cadreDeSaPage(element) else { finir("sans place à l'écran : \(nom(3))") }
+  for place in [sien, page] { print([place.minX, place.minY, place.width, place.height].map { "\($0)" }.joined(separator: "|")) }
+  print(texte(element, kAXValueAttribute))
 case "presser":
   guard let element = trouver(pid(), COMMANDES, nom(3)) else { finir("introuvable : \(nom(3))") }
   let rendu = AXUIElementPerformAction(element, kAXPressAction as CFString)
@@ -133,7 +152,7 @@ case "cliquer":
   let app = NSRunningApplication(processIdentifier: pid())
   app?.activate()
   usleep(700_000)
-  guard let element = trouver(pid(), COMMANDES, nom(3)) else { finir("introuvable : \(nom(3))") }
+  guard let element = trouver(pid(), COMMANDES.union(CHAMPS), nom(3)) else { finir("introuvable : \(nom(3))") }
   guard let place = cadre(element) else { finir("sans place à l'écran : \(nom(3))") }
   let milieu = CGPoint(x: place.midX, y: place.midY)
   for genre in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
@@ -165,8 +184,11 @@ case "souris":
     usleep(25_000)
   }
 case "touche":
-  // La place de W sur le clavier de cette machine, qui est américain.
-  guard let (code, avec): (CGKeyCode, CGEventFlags) = ["echap": (53, []), "ctrl-w": (13, .maskControl)][nom(3)] else { finir("touche inconnue : \(nom(3))") }
+  // La place des lettres sur le clavier de cette machine, qui est américain.
+  let touches: [String: (CGKeyCode, CGEventFlags)] = [
+    "echap": (53, []), "ctrl-w": (13, .maskControl), "x": (7, []), "agrandir": (24, .maskCommand), "reel": (29, .maskCommand),
+  ]
+  guard let (code, avec) = touches[nom(3)] else { finir("touche inconnue : \(nom(3))") }
   NSRunningApplication(processIdentifier: pid())?.activate()
   usleep(300_000)
   for enfoncee in [true, false] {

@@ -67,6 +67,12 @@ export function posteMac({ app, sortie, travail }) {
     if (!nom) throw new Error("service réseau du Mac introuvable");
     return nom;
   };
+  /** Un élément : sa place, celle de la page qui le porte, sa valeur. */
+  const cadre = (nom) => {
+    const [sien, page, valeur = ""] = mac("cadre", pid, nom).split("\n");
+    const lu = (ligne) => Object.fromEntries(ligne.split("|").map((n, i) => ["xywh"[i], Number(n)]));
+    return { sien: lu(sien), page: lu(page), valeur };
+  };
   const poste = {
     systeme: "mac",
     config: donnees,
@@ -179,6 +185,31 @@ export function posteMac({ app, sortie, travail }) {
     async cliquerPourDeVrai(vue, nom) {
       if (!(await attendre(() => poste.voit(vue, nom), 25))) throw new Error(`rien à cliquer qui s'appelle « ${nom} »`);
       mac("cliquer", pid, nom);
+    },
+    /** Toujours la vraie souris : la même forme que sous Windows. */
+    pointer: async (vue, nom) => {
+      const la = async () => (await poste.voit(vue, nom)) || (await poste.voit(vue, nom, "champ"));
+      if (!(await attendre(la, 25))) throw new Error(`rien à cliquer qui s'appelle « ${nom} »`);
+      mac("cliquer", pid, nom);
+      await dormir(500);
+    },
+    /** Ce que porte ce champ de la page de l'onglet. */
+    ecrit: async (nom) => cadre(nom).valeur,
+    /**
+     * Les tailles et les places à l'écran, en points : l'onglet dans la barre, un bouton de sa page, et
+     * la page elle-même, si elle est devant.
+     */
+    async mesures(onglet, bouton) {
+      const [barre, dansLaPage] = [cadre(onglet), await poste.voit("onglet", bouton) ? cadre(bouton) : null];
+      return {
+        chat: { taille: barre.sien.h, bas: barre.sien.y + barre.sien.h - barre.page.y },
+        page: dansLaPage && {
+          taille: dansLaPage.sien.h,
+          haut: dansLaPage.page.y - barre.page.y,
+          bas: barre.page.y + barre.page.h - dansLaPage.page.y - dansLaPage.page.h,
+          deborde: dansLaPage.sien.x + dansLaPage.sien.w > dansLaPage.page.x + dansLaPage.page.w + 1,
+        },
+      };
     },
     /** Ce que l'app devant demande au système : 1 Dock masqué au repos, 2 Dock masqué, 4 menus au repos. */
     presentation: () => Number(mac("presentation")),

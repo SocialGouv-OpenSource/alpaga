@@ -2,6 +2,7 @@
 # Windows. « quitter » est repris d'essai-ouvertures-windows.ps1.
 #
 # Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png|.bmp> | droits <fichier> | approuve <certificat> | fenetres toutes
+#         | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reel|x>"
 param([Parameter(Mandatory)] [string] $Geste, [Parameter(Mandatory)] [string] $Quoi)
 $ErrorActionPreference = "Stop"
 
@@ -29,6 +30,53 @@ if ($Geste -eq "approuve") {
   $chaine = [Security.Cryptography.X509Certificates.X509Chain]::new()
   $chaine.ChainPolicy.RevocationMode = "NoCheck"
   Write-Output $chaine.Build([Security.Cryptography.X509Certificates.X509Certificate2]::new($Quoi))
+  exit 0
+}
+
+if ($Geste -in "clic", "touche") {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+public static class Mains {
+  [StructLayout(LayoutKind.Sequential)] struct Point { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr fenetre);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr fenetre, ref Point point);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint geste, uint x, uint y, uint donnee, UIntPtr plus);
+  [DllImport("user32.dll")] static extern void keybd_event(byte touche, byte place, uint geste, UIntPtr plus);
+  // Jamais un clic ni une touche ailleurs que dans l'app.
+  public static bool Devant(IntPtr fenetre) {
+    SetProcessDPIAware();
+    for (int essai = 0; essai < 10 && GetForegroundWindow() != fenetre; essai++) { SetForegroundWindow(fenetre); Thread.Sleep(200); }
+    return GetForegroundWindow() == fenetre;
+  }
+  public static void Cliquer(IntPtr fenetre, int x, int y) {
+    var point = new Point { X = x, Y = y };
+    ClientToScreen(fenetre, ref point);
+    SetCursorPos(point.X, point.Y); Thread.Sleep(150);
+    mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(80);
+    mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+  }
+  public static void Frapper(byte touche, bool ctrl) {
+    if (ctrl) keybd_event(0x11, 0, 0, UIntPtr.Zero);
+    keybd_event(touche, 0, 0, UIntPtr.Zero); Thread.Sleep(50);
+    keybd_event(touche, 0, 2, UIntPtr.Zero);
+    if (ctrl) keybd_event(0x11, 0, 2, UIntPtr.Zero);
+  }
+}
+"@
+  $morceaux = $Quoi.Split("|")
+  $fenetre = (Get-Process -Id ([int] $morceaux[0])).MainWindowHandle
+  if ($fenetre -eq [IntPtr]::Zero) { Write-Error "l'app n'a pas de fenêtre" }
+  if (-not [Mains]::Devant($fenetre)) { Write-Error "l'app ne vient pas devant : rien n'est cliqué ni tapé" }
+  if ($Geste -eq "clic") { [Mains]::Cliquer($fenetre, [int] $morceaux[1], [int] $morceaux[2]); exit 0 }
+  # Les touches virtuelles de Windows : « + », « 0 », « x ».
+  $touche = @{ agrandir = @(0xBB, $true); reel = @(0x30, $true); x = @(0x58, $false) }[$morceaux[1]]
+  if (-not $touche) { Write-Error "touche inconnue" }
+  [Mains]::Frapper([byte] $touche[0], $touche[1])
   exit 0
 }
 
