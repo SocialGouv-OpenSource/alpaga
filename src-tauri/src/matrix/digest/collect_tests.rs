@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use super::{
     super::super::{
         rooms_tests::{joined, open_session, state, sync},
-        session_tests::{Bench, user_id},
+        session_tests::{Bench, mock_server, user_id},
     },
     *,
 };
@@ -242,7 +242,7 @@ async fn le_perimetre_garde_les_salons_rejoints_des_reglages() {
     const LEFT: &str = "!quitte:localhost";
     const INVITED: &str = "!invitation:localhost";
     const SPACE: &str = "!espace:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let me = user_id();
     let space = {
@@ -325,7 +325,7 @@ async fn le_perimetre_garde_les_salons_rejoints_des_reglages() {
 /// vérification et position n'entrent pas dans le lot.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_lot_ne_garde_que_les_messages_lisibles() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let ts = NOW - MINUTE;
     let unreadable = json!({
@@ -389,7 +389,7 @@ async fn le_lot_ne_garde_que_les_messages_lisibles() {
 /// vidéo et audio sont écartés.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn image_et_fichier_sont_gardes_par_leur_nom_video_et_audio_ecartes() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let ts = NOW - MINUTE;
     let media = |id: &str, msgtype: &str, name: &str| {
@@ -422,7 +422,7 @@ async fn image_et_fichier_sont_gardes_par_leur_nom_video_et_audio_ecartes() {
 /// inverse sur deux pages. Un seul message à chaque fois, au texte modifié.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_modification_remplace_le_texte_de_son_message_sans_le_doubler() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (_bench, client) = session(&server, rooms).await;
     let same_page = vec![
@@ -448,7 +448,7 @@ async fn une_modification_remplace_le_texte_de_son_message_sans_le_doubler() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seule_la_modification_de_l_auteur_remplace_le_texte() {
     const INTRUDER: &str = "@intrus:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let events = vec![
         edit(OTHER, "$version-2", NOW - MINUTE, "$c", "Version 2"),
@@ -470,7 +470,7 @@ async fn seule_la_modification_de_l_auteur_remplace_le_texte() {
 /// est sous le repère, ou il a été supprimé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_modification_sans_son_message_est_ecartee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let mut redacted = typed(OTHER, "$supprime", NOW - 3 * MINUTE, json!({}));
     redacted["unsigned"] = json!({ "redacted_because": {
@@ -494,7 +494,7 @@ async fn une_modification_sans_son_message_est_ecartee() {
 /// Les messages de l'agent sont gardés et marqués ; ceux des autres ne le sont pas.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_messages_de_l_agent_sont_marques() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let me = user_id();
     let events = vec![
@@ -515,7 +515,7 @@ async fn les_messages_de_l_agent_sont_marques() {
 /// Une réponse dans un fil porte la racine de son fil.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_reponse_de_fil_porte_sa_racine() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let reply = typed(
         OTHER,
@@ -541,7 +541,7 @@ async fn une_reponse_de_fil_porte_sa_racine() {
 /// récent dans chaque canal, et nomme ses messages `m1`…`mN` d'un bout à l'autre.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_lot_suit_l_ordre_des_salons_et_nomme_ses_messages() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (_bench, client) = session(&server, rooms).await;
     let atlas =
@@ -578,7 +578,7 @@ async fn le_lot_suit_l_ordre_des_salons_et_nomme_ses_messages() {
 /// événement plus récent porte une heure plus ancienne que la sienne.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_remontee_s_arrete_a_l_evenement_du_repere_pas_a_son_heure() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let events = vec![
         text(OTHER, "$second", NOW - 40 * MINUTE, "Second, à l'heure en retard"),
@@ -603,7 +603,7 @@ async fn la_remontee_s_arrete_a_l_evenement_du_repere_pas_a_son_heure() {
 /// il n'arrête pas la lecture.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sans_repere_un_message_de_plus_d_un_jour_n_entre_pas() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let events = vec![
         text(OTHER, "$journee", NOW - 23 * HOUR, "Dans la journée"),
@@ -622,7 +622,7 @@ async fn sans_repere_un_message_de_plus_d_un_jour_n_entre_pas() {
 /// pas les autres, et le journal le dit sans rien des messages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_repere_introuvable_borne_la_lecture_a_sept_jours() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let recent = vec![
         text(OTHER, "$recent", NOW - HOUR, "Message récent"),
@@ -657,7 +657,7 @@ async fn un_repere_introuvable_borne_la_lecture_a_sept_jours() {
 /// nulle n'en a pas dans le lot, et le repère d'un événement sans heure vaut zéro.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_heure_nulle_ou_absente_ne_borne_rien() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     // Sans heure, un événement ne se lit pas comme un message : il n'entre pas, et n'arrête rien.
     let mut timeless = text(OTHER, "$sans-heure", 0, "Sans heure");
@@ -707,7 +707,7 @@ fn la_borne_tient_a_l_identifiant_du_repere_puis_a_l_heure() {
 /// même si ce n'est pas un message.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_repere_avance_au_dernier_evenement_du_canal_reaction_comprise() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let events =
         vec![reaction("$reaction", NOW - MINUTE, "$message"), text(OTHER, "$message", NOW - 2 * MINUTE, "Bonjour")];
@@ -721,7 +721,7 @@ async fn le_repere_avance_au_dernier_evenement_du_canal_reaction_comprise() {
 /// Une page vide suivie d'un jeton n'arrête pas la remontée.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_page_vide_suivie_d_un_jeton_n_arrete_pas_la_remontee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     page(&server, ROOM, None, vec![], Some("suite")).await;
     page(&server, ROOM, Some("suite"), vec![text(OTHER, "$message", NOW - MINUTE, "Après la page vide")], None).await;
@@ -735,7 +735,7 @@ async fn une_page_vide_suivie_d_un_jeton_n_arrete_pas_la_remontee() {
 /// de pages, le canal est lu, tronqué, et son repère avance.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_remontee_sans_fin_s_arrete_au_plafond_de_pages() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     page(&server, ROOM, None, vec![reaction("$reaction", NOW - MINUTE, "$message")], Some("encore")).await;
     // Passé ce nombre, le faux serveur refuse : une lecture sans plafond échoue au lieu de tourner.
@@ -754,7 +754,7 @@ async fn une_remontee_sans_fin_s_arrete_au_plafond_de_pages() {
 /// Un canal lu sans message gardé a quand même son repère dans le lot.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_sans_message_garde_avance_quand_meme_son_repere() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let events = vec![
         reaction("$reaction", NOW - MINUTE, "$ancien"),
@@ -798,7 +798,7 @@ fn sent_without_sender(batch: &Batch) -> String {
 /// locale de son identifiant ne paraît nulle part ailleurs que dans `sender`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_auteur_sans_fiche_de_membre_s_appelle_membre() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     page(&server, ROOM, None, vec![text(STRANGER, "$message", NOW - MINUTE, "Bonjour")], None).await;
 
@@ -812,7 +812,7 @@ async fn un_auteur_sans_fiche_de_membre_s_appelle_membre() {
 /// « Membre », pas d'après son identifiant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_auteur_sans_nom_affiche_s_appelle_membre() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let atlas = room_state("atlas", vec![named("atlas", "Projet Atlas"), member("atlas", STRANGER, None)]);
     let (_bench, client) = session(&server, json!({ ROOM: atlas })).await;
     page(&server, ROOM, None, vec![text(STRANGER, "$message", NOW - MINUTE, "Bonjour")], None).await;
@@ -826,7 +826,7 @@ async fn un_auteur_sans_nom_affiche_s_appelle_membre() {
 /// Un nom affiché fait de caractères invisibles ne vaut pas un nom.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_nom_affiche_invisible_devient_membre() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let hidden = member("atlas", STRANGER, Some("\u{202E}\u{200B}"));
     let atlas = room_state("atlas", vec![named("atlas", "Projet Atlas"), hidden]);
     let (_bench, client) = session(&server, json!({ ROOM: atlas })).await;
@@ -841,7 +841,7 @@ async fn un_nom_affiche_invisible_devient_membre() {
 /// nom que le SDK calcule d'après ses membres.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_salon_sans_nom_ne_prend_pas_le_nom_de_ses_membres() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let unnamed = room_state("atlas", vec![member("atlas", OTHER, Some("Nom Reconnaissable"))]);
     let hidden = room_state(
         "budget",
@@ -864,7 +864,7 @@ async fn un_salon_sans_nom_ne_prend_pas_le_nom_de_ses_membres() {
 /// nom de l'autre personne.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_conversation_privee_sans_nom_s_appelle_conversation() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let direct = room_state("direct", vec![member("direct", OTHER, Some("Nom Reconnaissable"))]);
     sync(
@@ -893,7 +893,7 @@ async fn une_conversation_privee_sans_nom_s_appelle_conversation() {
 /// modification.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_citation_de_repli_d_une_reponse_ne_part_pas() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let quoted = |body: &str| format!("> <{STRANGER}> Question citée\n\n{body}");
     let reply = |id: &str, ts: u64, body: &str| {
@@ -925,7 +925,7 @@ async fn la_citation_de_repli_d_une_reponse_ne_part_pas() {
 /// repère introuvable : il est peut-être plus loin.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_garde_ses_deux_cents_messages_les_plus_recents() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     // Le message `rank`, du plus récent (0) au plus ancien.
     let message = |rank: u64| text(OTHER, &format!("$message-{rank}"), NOW - MINUTE - rank * 1000, &format!("n{rank}"));
@@ -953,7 +953,7 @@ async fn un_canal_garde_ses_deux_cents_messages_les_plus_recents() {
 /// et non en octets ; les messages les plus anciens sortent, le lot est tronqué.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_texte_du_lot_tient_dans_soixante_mille_caracteres() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     // Mille caractères accentués, deux mille octets : le rang en tête, sur trois chiffres.
     let long = |rank: u64| format!("{rank:03}{}", "é".repeat(997));
@@ -976,7 +976,7 @@ async fn le_texte_du_lot_tient_dans_soixante_mille_caracteres() {
 /// avance, et ce sont les messages les plus anciens qui sortent, par l'heure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_bavard_n_empeche_pas_de_lire_les_suivants() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (_bench, client) = session(&server, rooms).await;
     let long = |rank: u64| format!("{rank:03}{}", "a".repeat(997));
@@ -1062,7 +1062,7 @@ fn les_messages_les_plus_anciens_sortent_les_premiers() {
 /// le serveur a rendu.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_en_echec_est_saute_et_les_autres_restent() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({
         ROOM: channel("atlas", "Projet Atlas"),
         SECOND_ROOM: channel("budget", "Budget"),
@@ -1099,7 +1099,7 @@ async fn un_canal_en_echec_est_saute_et_les_autres_restent() {
 /// Un canal plus lent que son délai est sauté et compté, sans attendre sa réponse.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_plus_lent_que_son_delai_est_saute() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let late = chunk(ROOM, vec![text(OTHER, "$tardif", NOW - MINUTE, "Trop tard")], None);
     asked(ROOM, None).respond_with(late.set_delay(Duration::from_secs(10))).mount(server.server()).await;
@@ -1119,7 +1119,7 @@ async fn un_canal_plus_lent_que_son_delai_est_saute() {
 /// message, sur une ou plusieurs lignes, ni dans celui d'une modification.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_citation_de_repli_d_une_reponse_a_une_action_ne_part_pas() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let quoted = |body: &str| format!("> * <{STRANGER}> applaudit la décision\n> et la salue\n\n{body}");
     let reply = typed(
@@ -1154,7 +1154,7 @@ fn names(batch: &Batch) -> Vec<(&str, &str)> {
 /// « Canal sans nom », la conversation privée « Conversation ».
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_nom_qui_porte_un_identifiant_matrix_prend_le_repli() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     let room = |tag: &str, name: &str, display: &str| {
         room_state(tag, vec![named(tag, name), member(tag, OTHER, Some(display))])
@@ -1199,7 +1199,7 @@ async fn un_nom_qui_porte_un_identifiant_matrix_prend_le_repli() {
 /// un deux-points suivi d'une espace, un deux-points juste après le signe.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_nom_qui_porte_un_signe_sans_identifiant_part_tel_quel() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let room = |tag: &str, name: &str, display: &str| {
         room_state(tag, vec![named(tag, name), member(tag, OTHER, Some(display))])
     };
@@ -1228,7 +1228,7 @@ async fn un_nom_qui_porte_un_signe_sans_identifiant_part_tel_quel() {
 /// Un nom de canal ou d'auteur part coupé à 200 caractères, entre deux caractères.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_nom_trop_long_part_coupe_a_deux_cents_caracteres() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (long_room, long_author) = ("é".repeat(300), "ü".repeat(300));
     let atlas = room_state("atlas", vec![named("atlas", &long_room), member("atlas", OTHER, Some(&long_author))]);
     let (_bench, client) = session(&server, json!({ ROOM: atlas })).await;
@@ -1243,7 +1243,7 @@ async fn un_nom_trop_long_part_coupe_a_deux_cents_caracteres() {
 /// canal ni d'un autre.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_message_trop_long_part_coupe_sans_vider_le_lot() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (_bench, client) = session(&server, rooms).await;
     let pasted = format!("Journal{}", "é".repeat(61_000));
@@ -1269,7 +1269,7 @@ async fn un_message_trop_long_part_coupe_sans_vider_le_lot() {
 /// Un message à la borne n'est pas coupé, et le lot n'est pas dit tronqué.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_message_a_sa_borne_part_entier() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     page(&server, ROOM, None, vec![text(OTHER, "$long", NOW - MINUTE, &"é".repeat(6_000))], None).await;
 
@@ -1283,7 +1283,7 @@ async fn un_message_a_sa_borne_part_entier() {
 /// que soit l'ordre des canaux.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_plus_anciens_sortent_d_abord_d_un_canal_a_l_autre() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (_bench, client) = session(&server, rooms).await;
     let sized = |tag: &str, chars: usize| format!("{tag}{}", "z".repeat(chars - tag.len()));
@@ -1324,7 +1324,7 @@ fn read_by_model(batch: &Batch) -> usize {
 /// messages les plus anciens.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn des_separateurs_de_ligne_comptent_pour_ce_qu_iterion_en_ecrit() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let events: Vec<Value> = (0..12)
         .map(|rank| {
@@ -1346,7 +1346,7 @@ async fn des_separateurs_de_ligne_comptent_pour_ce_qu_iterion_en_ecrit() {
 /// perd ses messages les plus anciens.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn des_chevrons_comptent_pour_ce_qu_iterion_en_ecrit() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     // Douze messages de 5 000 chevrons : 60 000 caractères de texte, le plafond du texte, pas plus.
     let events: Vec<Value> = (0..12)
@@ -1367,7 +1367,7 @@ async fn des_chevrons_comptent_pour_ce_qu_iterion_en_ecrit() {
 /// messages courts, aux noms longs, tiennent dans le plafond de ce qui part.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_noms_et_l_enveloppe_comptent_dans_ce_qui_part() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let all = [ROOM, SECOND_ROOM, THIRD_ROOM];
     let mut rooms = serde_json::Map::new();
     for (index, room) in all.iter().enumerate() {
@@ -1400,7 +1400,7 @@ async fn les_noms_et_l_enveloppe_comptent_dans_ce_qui_part() {
 /// 255 octets au plus : elle se range avec chaque source.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_racine_de_fil_qui_n_est_pas_un_identifiant_d_evenement_n_est_pas_gardee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let in_thread = |id: &str, root: &str| {
         let relation = json!({ "rel_type": "m.thread", "event_id": root });
@@ -1427,7 +1427,7 @@ async fn une_racine_de_fil_qui_n_est_pas_un_identifiant_d_evenement_n_est_pas_ga
 /// le nombre : les autres canaux choisis restent lus.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_canal_choisi_puis_quitte_se_dit_au_journal() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (bench, client) = session(&server, rooms).await;
     let me = user_id();
@@ -1458,7 +1458,7 @@ async fn un_canal_choisi_puis_quitte_se_dit_au_journal() {
 /// ceux qui le suivent sont lus, avec un repère comme à la première lecture.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_heure_trop_ancienne_sur_un_evenement_n_arrete_pas_la_remontee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (_bench, client) = session(&server, rooms).await;
     // Avec un repère : une réaction datée de huit jours, entre des messages d'il y a trois minutes.
@@ -1495,7 +1495,7 @@ async fn une_heure_trop_ancienne_sur_un_evenement_n_arrete_pas_la_remontee() {
 /// continue.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_page_entiere_au_dela_de_la_borne_arrete_la_remontee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
     let (_bench, client) = session(&server, rooms).await;
     let old = |rank: u64| text(OTHER, &format!("$vieux-{rank}"), NOW - 8 * DAY - rank * 1000, "Vieux message");
@@ -1528,7 +1528,7 @@ async fn une_page_entiere_au_dela_de_la_borne_arrete_la_remontee() {
 /// n'est pas tronqué.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sans_repere_une_page_ancienne_arrete_la_remontee_sans_tronquer() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let old = |rank: u64| text(OTHER, &format!("$vieux-{rank}"), NOW - 2 * DAY - rank * 1000, "Vieux message");
     page(&server, ROOM, None, vec![text(OTHER, "$recent", NOW - HOUR, "Message récent")], Some("p2")).await;
@@ -1548,7 +1548,7 @@ async fn un_texte_qui_n_est_pas_une_reponse_garde_ses_lignes_citees() {
     const TYPED: &str = "> * <https://www.service-public.fr/demarche> : la nouvelle procédure\n> * <https://www.service-public.fr/formulaire> : le formulaire\n\nÀ appliquer dès lundi.";
     const HEART: &str = "> * <3 pour toute l'équipe\n\nMerci à tous";
     const ARROW: &str = "> <3 aussi\n\nBravo";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let mut reply = text(OTHER, "$reponse", NOW - MINUTE, &format!("> * <{OTHER}> applaudit\n\nRéponse"));
     reply["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$action" } });
@@ -1569,7 +1569,7 @@ async fn un_texte_qui_n_est_pas_une_reponse_garde_ses_lignes_citees() {
 /// cette marque est lue comme un canal, et nommée comme lui.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_conversation_a_deux_sans_marque_privee_est_lue_comme_un_canal() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let pair = room_state("direct", vec![member("direct", OTHER, Some("Autre Membre"))]);
     let (_bench, client) = session(&server, json!({ DIRECT: pair })).await;
     page(&server, DIRECT, None, vec![text(OTHER, "$message", NOW - MINUTE, "Message à deux")], None).await;
@@ -1584,7 +1584,7 @@ async fn une_conversation_a_deux_sans_marque_privee_est_lue_comme_un_canal() {
 /// supprimé, il ne compte pas.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_message_indechiffrable_se_compte_sans_entrer_dans_le_lot() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
     let unreadable = |id: &str, ts: u64| {
         json!({

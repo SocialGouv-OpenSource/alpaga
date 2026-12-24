@@ -24,7 +24,7 @@ use super::{
     super::{
         super::{
             rooms_tests::{joined, open_session, state, sync},
-            session_tests::{Bench, open_for, user_id},
+            session_tests::{Bench, mock_server, open_for, user_id},
         },
         DigestAnswers, DigestItem, DigestScope, DigestService, DigestSource, SEEN_KEY,
         model::{Cursor, Kind, Message},
@@ -468,7 +468,7 @@ async fn history_asked(server: &MatrixMockServer) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_reperes_n_avancent_qu_apres_une_execution_reussie() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -501,7 +501,7 @@ async fn les_reperes_n_avancent_qu_apres_une_execution_reussie() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rien_a_signaler_avance_les_reperes_sans_ecrire_de_synthese() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -519,7 +519,7 @@ async fn rien_a_signaler_avance_les_reperes_sans_ecrire_de_synthese() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_sortie_refusee_note_l_echec_et_garde_les_reperes() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -542,7 +542,7 @@ async fn une_sortie_refusee_note_l_echec_et_garde_les_reperes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_derniere_execution_et_les_reperes_se_rangent_en_une_valeur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -568,7 +568,7 @@ async fn la_derniere_execution_et_les_reperes_se_rangent_en_une_valeur() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_lot_vide_ne_lance_pas_iterion_et_avance_les_reperes() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     // Le canal a été lu, et ne porte qu'une réaction : aucun message à garder.
     let reaction = json!({
@@ -592,7 +592,7 @@ async fn un_lot_vide_ne_lance_pas_iterion_et_avance_les_reperes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn si_aucun_canal_n_a_pu_etre_lu_l_echec_est_note_et_les_reperes_restent() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     // Le serveur refuse l'historique du canal : il est sauté.
     Mock::given(method("GET"))
@@ -619,7 +619,7 @@ async fn si_aucun_canal_n_a_pu_etre_lu_l_echec_est_note_et_les_reperes_restent()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn aucun_identifiant_matrix_ne_part_vers_iterion() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // Un salon sans nom, et un auteur sans fiche de membre.
     let bench = session_in(&server, room(Vec::new())).await;
     history(&server, vec![text_from(STRANGER, "$m1", 1, "La mise en production est jeudi.")]).await;
@@ -643,7 +643,7 @@ async fn aucun_identifiant_matrix_ne_part_vers_iterion() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_consigne_et_les_dix_derniers_titres_sont_donnes_au_modele() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -665,7 +665,7 @@ async fn la_consigne_et_les_dix_derniers_titres_sont_donnes_au_modele() {
 /// l'adresse rangée, le modèle et l'effort des réglages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn iterion_recoit_la_cle_rangee_pour_l_adresse_rangee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -696,7 +696,7 @@ async fn iterion_recoit_la_cle_rangee_pour_l_adresse_rangee() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_rangee_ne_sert_que_l_adresse_pour_laquelle_elle_a_ete_saisie() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     let store = bench.service.saved_store().await.unwrap();
     let served = |base_url: &'static str| {
@@ -718,7 +718,7 @@ async fn la_cle_rangee_ne_sert_que_l_adresse_pour_laquelle_elle_a_ete_saisie() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_autre_adresse_ne_recoit_pas_la_cle_rangee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -788,7 +788,7 @@ fn chaque_issue_a_sa_phrase() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_echec_d_iterion_ne_laisse_que_des_phrases_du_moteur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -811,7 +811,7 @@ async fn un_echec_d_iterion_ne_laisse_que_des_phrases_du_moteur() {
 /// dans l'état rendu, ni dans ce qu'elle annonce, ni dans le journal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_execution_ne_redit_ni_la_cle_ni_le_texte_du_service() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -830,7 +830,7 @@ async fn une_execution_ne_redit_ni_la_cle_ni_le_texte_du_service() {
 /// Le même service, pour un aperçu : son refus est une phrase du moteur.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_apercu_ne_redit_ni_la_cle_ni_le_texte_du_service() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     let dir = Dir::new();
@@ -896,7 +896,7 @@ async fn la_liste_des_modeles_ne_garde_que_ceux_que_les_reglages_acceptent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_liste_des_modeles_refuse_une_adresse_que_les_reglages_refusent() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
     let models = |base_url: &str| bench.service.clone().digest_models(base_url.to_owned());
@@ -911,7 +911,7 @@ async fn la_liste_des_modeles_refuse_une_adresse_que_les_reglages_refusent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lancer_maintenant_rend_l_etat_une_fois_l_execution_finie() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -939,7 +939,7 @@ async fn lancer_maintenant_rend_l_etat_une_fois_l_execution_finie() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_seule_execution_a_la_fois() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -969,7 +969,7 @@ async fn une_seule_execution_a_la_fois() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_echec_apres_la_prise_de_la_place_la_libere() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
 
@@ -1004,7 +1004,7 @@ async fn un_echec_apres_la_prise_de_la_place_la_libere() {
 /// sans sa cause, qui va au journal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_moteur_qui_ne_se_lance_pas_est_note_sans_sa_cause() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1025,7 +1025,7 @@ async fn un_moteur_qui_ne_se_lance_pas_est_note_sans_sa_cause() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sans_synthese_activee_lancer_maintenant_refuse_et_ne_note_rien() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     let refused = run(&bench).await;
@@ -1040,7 +1040,7 @@ async fn sans_synthese_activee_lancer_maintenant_refuse_et_ne_note_rien() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_apercu_n_ecrit_rien() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1082,7 +1082,7 @@ async fn un_apercu_n_ecrit_rien() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_ticket_d_une_autre_session_ne_range_rien() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     // Une exécution tient la place : celle du ticket n'y touche pas.
     bench.service.active.lock().await.as_mut().unwrap().digest.current = Some(Handle::new());
@@ -1099,7 +1099,7 @@ async fn un_ticket_d_une_autre_session_ne_range_rien() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_ticket_dont_la_poignee_est_arretee_ne_range_rien() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     bench.service.active.lock().await.as_mut().unwrap().digest.current = Some(Handle::new());
     let stopped = Handle::new();
@@ -1123,7 +1123,7 @@ async fn un_ticket_dont_la_poignee_est_arretee_ne_range_rien() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_desactivation_pendant_la_collecte_ne_lance_rien() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     // Le serveur met cinq secondes à rendre l'historique : la collecte attend.
     Mock::given(method("GET"))
@@ -1158,7 +1158,7 @@ async fn une_desactivation_pendant_la_collecte_ne_lance_rien() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cinquante_syntheses_sont_gardees_et_aucune_n_est_reecrite() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     let store_dir = store_dir(&bench).await;
     // La même synthèse, sous le même identifiant, rangée cinquante et une fois.
@@ -1192,7 +1192,7 @@ async fn cinquante_syntheses_sont_gardees_et_aucune_n_est_reecrite() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_restes_d_un_lancement_interrompu_s_effacent_a_l_ouverture_de_la_session() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
@@ -1233,7 +1233,7 @@ mv "$3.ecrit" "$3""#;
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_deconnexion_arrete_iterion_avant_d_effacer_la_base() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1259,7 +1259,7 @@ async fn la_deconnexion_arrete_iterion_avant_d_effacer_la_base() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desactiver_arrete_iterion_et_efface_tout() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1296,7 +1296,7 @@ async fn desactiver_arrete_iterion_et_efface_tout() {
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desactiver_arrete_iterion_avant_d_effacer_les_restes() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1317,7 +1317,7 @@ async fn desactiver_arrete_iterion_avant_d_effacer_les_restes() {
 /// Un reste qui ne s'efface pas : la désactivation le dit, une fois tout le reste effacé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desactiver_dit_quand_un_reste_ne_s_efface_pas() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     configure(&bench, config()).await;
     // À la place du dossier des lancements, un fichier : rien ne s'y efface.
@@ -1334,7 +1334,7 @@ async fn desactiver_dit_quand_un_reste_ne_s_efface_pas() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quitter_l_app_arrete_iterion() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1361,7 +1361,7 @@ async fn quitter_l_app_arrete_iterion() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn de_nouveaux_reglages_arretent_l_execution_en_cours() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1384,7 +1384,7 @@ async fn de_nouveaux_reglages_arretent_l_execution_en_cours() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // Une session sans salon : aucun salon n'y ajoute de tâche en cours de route.
     let mut bench = open_session(&server).await;
     let every = |hours| DigestConfig { scope: all(), ..every(hours) };
@@ -1425,7 +1425,7 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
 /// Un passage du rythme, fait à la main : le rythme est celui que l'essai donne.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_passage_du_rythme_lance_l_execution_due_et_elle_seule() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     let dir = Dir::new();
@@ -1518,7 +1518,7 @@ async fn un_corpus_hostile_ne_fait_partir_aucun_identifiant_matrix() {
     const DIRECT: &str = "!direct:localhost";
     /// L'identifiant qu'un membre tape lui-même : le témoin, qui part avec son texte.
     const TYPED: &str = "@collegue:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     rules_on_server(&server).await;
     let bench = open_session(&server).await;
     let me = user_id();
@@ -1675,7 +1675,7 @@ fn with_model(model: &str) -> DigestConfig {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_modele_qui_porte_la_cle_est_refuse_par_les_reglages() {
     const REFUSED: &str = "Modèle refusé\u{a0}: il contient la clé du service.";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     // La clé saisie dans la fenêtre, après les réglages.
     let given = configure_with(&bench, with_model(&format!("modele-{KEY}")), KEY).await;
@@ -1696,7 +1696,7 @@ async fn un_modele_qui_porte_la_cle_est_refuse_par_les_reglages() {
 /// est dans bien des noms. À seize, elle compte.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_cle_courte_ne_fait_refuser_aucun_modele() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     let on = &bench;
     let configured = |model: String, key: String| async move { configure_with(on, with_model(&model), &key).await };
@@ -1758,7 +1758,7 @@ async fn ce_qui_redit_la_cle_est_ecarte_sans_bloquer_le_lot() {
         ("nulle part : le témoin", None, false, &["Recette", "Jeudi"], "Mise en production"),
     ];
     for (what, field, posted, kept, title) in cases {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = session(&server).await;
         let latest = if posted { format!("Voici la clé : {KEY}") } else { "La recette est finie.".to_owned() };
         history(&server, vec![text("$m2", 1, &latest), text("$m1", 2, "La mise en production est jeudi.")]).await;
@@ -1821,7 +1821,7 @@ async fn un_titre_ecrit_avant_un_changement_de_service_ou_de_canaux_ne_repart_pa
         || DigestConfig { service: DigestService { base_url: ELSEWHERE.to_owned(), ..config().service }, ..config() };
     let all = || DigestConfig { scope: all(), ..config() };
     for (what, changed) in [("autre service", elsewhere()), ("autres canaux", all())] {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = session(&server).await;
         history(&server, two_messages()).await;
         configure(&bench, config()).await;
@@ -1845,7 +1845,7 @@ async fn un_titre_ecrit_avant_un_changement_de_service_ou_de_canaux_ne_repart_pa
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sans_aucun_canal_a_lire_l_execution_le_dit() {
     // Un canal choisi, puis quitté.
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -1865,7 +1865,7 @@ async fn sans_aucun_canal_a_lire_l_execution_le_dit() {
     assert!(!launched.exists(), "iterion lancé sans canal");
 
     // Tous les canaux, pour un compte sans aucun salon.
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = open_session(&server).await;
     kept_all(&bench, config()).await;
     install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
@@ -1881,7 +1881,7 @@ async fn sans_aucun_canal_a_lire_l_execution_le_dit() {
 /// et le repère du canal passe au-dessus de lui : le journal en dit le nombre.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_messages_indechiffrables_se_comptent_au_journal() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     let unreadable = json!({
         "type": "m.room.encrypted", "sender": OTHER, "event_id": "$cle-en-retard", "room_id": ROOM,
@@ -1919,7 +1919,7 @@ async fn since(bench: &Bench) -> Option<u64> {
 /// compte depuis les réglages rangés, pas depuis l'ouverture de l'app.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_rythme_quotidien_jamais_execute_part_quand_l_app_s_ouvre_apres_l_heure() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     let dir = Dir::new();
@@ -1954,7 +1954,7 @@ async fn un_rythme_quotidien_jamais_execute_part_quand_l_app_s_ouvre_apres_l_heu
 /// une exécution : elle ne compte plus depuis cette exécution.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn de_nouveaux_reglages_font_repartir_l_echeance_de_maintenant() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     put(&bench, LAST_RUN_KEY, &DigestRun { ts: 5, error: None, found: false }).await;
     let before = now_ms();
@@ -1979,7 +1979,7 @@ async fn un_rythme_range_invalide_se_dit_et_ne_lance_rien() {
         ("toutes les zéro heure", DigestSchedule::Every { hours: 0 }),
         ("une heure hors du cadran", DigestSchedule::Daily { at: "25:99".to_owned() }),
     ] {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         let bench = session(&server).await;
         history(&server, two_messages()).await;
         configure(&bench, config()).await;
@@ -2018,7 +2018,7 @@ async fn un_rythme_range_invalide_se_dit_et_ne_lance_rien() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quitter_pendant_une_deconnexion_lente_ne_retient_pas_la_sortie() {
     use matrix_sdk::test_utils::wiremock::matchers::path_regex;
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     Mock::given(method("POST"))
         .and(path_regex(r"/logout$"))
@@ -2052,7 +2052,7 @@ async fn quitter_pendant_une_deconnexion_lente_ne_retient_pas_la_sortie() {
 /// sortie : iterion est arrêté quand même, sans attendre la session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quitter_arrete_iterion_meme_quand_la_session_est_tenue() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -2089,7 +2089,7 @@ async fn quitter_arrete_iterion_meme_quand_la_session_est_tenue() {
 /// travail effacé, dans sa patience.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quitter_attend_l_arret_d_iterion_que_la_session_ne_suit_plus() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -2121,7 +2121,7 @@ async fn quitter_attend_l_arret_d_iterion_que_la_session_ne_suit_plus() {
 /// lire : refusés, il ne demande aucun canal et ne lance rien.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_apercu_aux_reglages_refuses_ne_lit_rien_et_ne_lance_rien() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     let dir = Dir::new();
@@ -2216,7 +2216,7 @@ enum Exclude {
 /// second canal a déjà un repère. « Lancer maintenant », puis : ce qui est
 /// parti vers iterion, l'état rendu, et le journal.
 async fn run_with_excluded(how: Exclude) -> (Bench, MatrixMockServer, Vec<String>, DigestState, String) {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     rules_on_server(&server).await;
     let bench = open_session(&server).await;
     let me = user_id();
@@ -2341,7 +2341,7 @@ async fn un_echec_de_relecture_de_la_regle_saute_le_canal() {
 async fn un_canal_a_confirmer_ou_ecarte_n_est_pas_lu() {
     const PENDING: &str = "!a-confirmer:localhost";
     const DISMISSED: &str = "!ecarte:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, DigestConfig { scope: all(), ..config() }).await;
@@ -2393,7 +2393,7 @@ async fn un_canal_a_confirmer_ou_ecarte_n_est_pas_lu() {
 /// part vers iterion depuis la base, jamais depuis la page.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn l_apercu_n_emploie_que_la_cle_rangee_pour_son_adresse() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     let dir = Dir::new();
@@ -2421,7 +2421,7 @@ async fn l_apercu_n_emploie_que_la_cle_rangee_pour_son_adresse() {
 /// message direct choisi est refusé avant toute lecture.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn l_apercu_refuse_un_canal_choisi_exclu() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -2443,7 +2443,7 @@ async fn l_apercu_refuse_un_canal_choisi_exclu() {
 /// des réglages « Tous » déjà rangés gardent les listes du moteur.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn l_apercu_resout_tous_comme_l_enregistrement() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -2471,7 +2471,7 @@ async fn l_apercu_resout_tous_comme_l_enregistrement() {
 /// l'exécution en cours, qui tient l'ancienne clé, s'arrête.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_nouvelle_cle_confirmee_arrete_l_execution() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
@@ -2493,7 +2493,7 @@ async fn une_nouvelle_cle_confirmee_arrete_l_execution() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ajouter_ou_ecarter_un_canal_arrete_l_execution_et_les_titres() {
     const LATER: &str = "!plus-tard:localhost";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, DigestConfig { scope: all(), ..config() }).await;
