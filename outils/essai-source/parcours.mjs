@@ -1237,6 +1237,17 @@ export async function zoom(poste, { notes = carnet() }) {
     await auClavier();
     poste.touche("reel");
     verifierTout(`${zero} dans l'onglet`, await suivre(1), 1);
+
+    // Une page large règle son texte sur sa largeur (#1256). À 50 %, celle-ci se croit deux fois plus
+    // large : le défaut d'une grande fenêtre se voit alors sur n'importe quel écran.
+    for (const cran of [0.9, 0.8, 0.75, 0.67, 0.5]) {
+      poste.touche("reduire");
+      await suivre(cran);
+    }
+    voir("à 50 %, le texte de la page a diminué de moitié, comme celui du chat", proche((await etat()).dePage, 0.5));
+    image("50");
+    poste.touche("reel");
+    verifierTout("de 50 à 100 %", await suivre(1), 1);
     image("retour");
     voir("l'app tourne toujours", poste.vit());
   } catch (erreur) {

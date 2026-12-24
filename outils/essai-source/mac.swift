@@ -13,7 +13,7 @@
 //   presentation                  ce que l'app devant demande au système : Dock et barre des menus
 //   dock                          le Dock est-il à l'écran, et où
 //   souris <bas|milieu>           mener la souris au bord bas de l'écran, ou l'en retirer
-//   touche <pid> <nom>            une touche, l'app devant : echap, ctrl-w, agrandir, reel, x
+//   touche <pid> <nom>            une touche, l'app devant : echap, ctrl-w, agrandir, reduire, reel, x
 //   saisir <pid> <nom>            taper au clavier dans un champ le texte reçu sur l'entrée
 //
 // <nom> : le nom exact, ou une expression régulière précédée de « ~ ».
@@ -186,7 +186,7 @@ case "souris":
 case "touche":
   // La place des lettres sur le clavier de cette machine, qui est américain.
   let touches: [String: (CGKeyCode, CGEventFlags)] = [
-    "echap": (53, []), "ctrl-w": (13, .maskControl), "x": (7, []), "agrandir": (24, .maskCommand), "reel": (29, .maskCommand),
+    "echap": (53, []), "ctrl-w": (13, .maskControl), "x": (7, []), "agrandir": (24, .maskCommand), "reduire": (27, .maskCommand), "reel": (29, .maskCommand),
   ]
   guard let (code, avec) = touches[nom(3)] else { finir("touche inconnue : \(nom(3))") }
   NSRunningApplication(processIdentifier: pid())?.activate()

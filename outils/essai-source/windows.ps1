@@ -2,7 +2,7 @@
 # Windows. « quitter » est repris d'essai-ouvertures-windows.ps1.
 #
 # Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png|.bmp> | droits <fichier> | approuve <certificat> | fenetres toutes
-#         | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reel|x>"
+#         | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reduire|reel|x>"
 param([Parameter(Mandatory)] [string] $Geste, [Parameter(Mandatory)] [string] $Quoi)
 $ErrorActionPreference = "Stop"
 
@@ -73,8 +73,8 @@ public static class Mains {
   if ($fenetre -eq [IntPtr]::Zero) { Write-Error "l'app n'a pas de fenêtre" }
   if (-not [Mains]::Devant($fenetre)) { Write-Error "l'app ne vient pas devant : rien n'est cliqué ni tapé" }
   if ($Geste -eq "clic") { [Mains]::Cliquer($fenetre, [int] $morceaux[1], [int] $morceaux[2]); exit 0 }
-  # Les touches virtuelles de Windows : « + », « 0 », « x ».
-  $touche = @{ agrandir = @(0xBB, $true); reel = @(0x30, $true); x = @(0x58, $false) }[$morceaux[1]]
+  # Les touches virtuelles de Windows : « + », « - », « 0 », « x ».
+  $touche = @{ agrandir = @(0xBB, $true); reduire = @(0xBD, $true); reel = @(0x30, $true); x = @(0x58, $false) }[$morceaux[1]]
   if (-not $touche) { Write-Error "touche inconnue" }
   [Mains]::Frapper([byte] $touche[0], $touche[1])
   exit 0
