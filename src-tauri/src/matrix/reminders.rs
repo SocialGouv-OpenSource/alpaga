@@ -128,7 +128,8 @@ impl MatrixService {
     }
 }
 
-fn now_ms() -> u64 {
+/// Maintenant, en millisecondes depuis 1970.
+pub(super) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 

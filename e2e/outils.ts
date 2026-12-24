@@ -271,11 +271,16 @@ const ZONES: [string, string][] = [
   ["fenêtre", '[aria-modal="true"]'],
 ];
 
+/** Temps laissé au navigateur pour amener à l'écran l'élément qui vient de recevoir le focus (ms). */
+const PATIENCE_DEFILEMENT = 2000;
+
 interface Releve {
   __arrets: HTMLElement[];
   __styles: string[];
   /** Aspect d'un élément et du cadre qui signale son focus (zone de saisie). */
   __aspect: (el: Element) => string;
+  /** L'élément se voit-il dans la fenêtre ? */
+  __visible: (el: Element) => boolean;
 }
 
 /**
@@ -294,6 +299,21 @@ export async function parcours(page: Page, touche: string, max = 250): Promise<{
       return [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow, s.borderColor, s.backgroundColor, s.color, s.textDecorationLine].join("|");
     };
     w.__aspect = (el) => `${un(el)}||${un(el.closest(".composer"))}`;
+    w.__visible = (el) => {
+      const r = el.getBoundingClientRect();
+      let opacite = 1;
+      for (let e: Element | null = el; e; e = e.parentElement) opacite *= Number(getComputedStyle(e).opacity);
+      return (
+        r.width > 0 &&
+        r.height > 0 &&
+        r.bottom > 0 &&
+        r.right > 0 &&
+        r.top < innerHeight &&
+        r.left < innerWidth &&
+        opacite > 0.1 &&
+        getComputedStyle(el).visibility === "visible"
+      );
+    };
   });
   const arrets: Arret[] = [];
   for (let i = 0; i < max; i++) {
@@ -305,24 +325,21 @@ export async function parcours(page: Page, touche: string, max = 250): Promise<{
       if (w.__arrets.includes(el)) return "boucle";
       w.__arrets.push(el);
       w.__styles.push(w.__aspect(el));
-      const r = el.getBoundingClientRect();
-      let opacite = 1;
-      for (let e: Element | null = el; e; e = e.parentElement) opacite *= Number(getComputedStyle(e).opacity);
-      const visible =
-        r.width > 0 &&
-        r.height > 0 &&
-        r.bottom > 0 &&
-        r.right > 0 &&
-        r.top < innerHeight &&
-        r.left < innerWidth &&
-        opacite > 0.1 &&
-        getComputedStyle(el).visibility === "visible";
+      const visible = w.__visible(el);
       const zone = zones.find(([, sel]) => el.closest(sel))?.[0] ?? "ailleurs";
       const nom = el.getAttribute("aria-label") || (el.textContent ?? "").trim().slice(0, 40);
       return { zone, quoi: `${el.tagName.toLowerCase()} « ${nom} »`, visible };
     }, ZONES);
     if (arret === null) return { arrets, boucle: false };
     if (arret === "boucle") return { arrets, boucle: true };
+    // WebKit amène à l'écran l'élément qui reçoit le focus un instant après le lui avoir donné :
+    // dans une longue liste, un arrêt mesuré avant ce défilement est relu jusqu'à se voir.
+    for (const fin = Date.now() + PATIENCE_DEFILEMENT; !arret.visible && Date.now() < fin; ) {
+      arret.visible = await page.evaluate(() => {
+        const el = document.activeElement;
+        return !!el && (window as unknown as Releve).__visible(el);
+      });
+    }
     arrets.push(arret);
   }
   return { arrets, boucle: true };

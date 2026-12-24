@@ -136,6 +136,12 @@ wry = { version = "=0.58.2", default-features = false }
 # la session en mémoire seulement. Accord de l'utilisateur du 2026-12-14 (#218).
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# Fenêtre au premier plan sous X11 (#1291, `raise_on_x11` dans lib.rs) : la
+# fenêtre GTK de Tauri et l'heure du serveur X. Déjà tirés par tao et wry, dans
+# la même version : rien de nouveau à télécharger. Accord de l'utilisateur du
+# 2026-12-24 (#1291).
+gtk = "0.19"
+gdkx11 = "0.19"
 
 # Mac : bannières par UNUserNotificationCenter (notifications.rs). Le greffon de
 # notification de Tauri passe par NSUserNotificationCenter, que macOS n'affiche plus.

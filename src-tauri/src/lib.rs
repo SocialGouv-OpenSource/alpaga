@@ -15,10 +15,14 @@ mod backup;
 mod browser;
 mod capture;
 mod coque;
+mod digest_confirm;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
 mod identite;
+mod iterion;
+#[cfg(test)]
+mod journal_tests;
 mod launches;
 #[cfg(desktop)]
 mod logs;
@@ -44,6 +48,7 @@ mod typographie_tests;
 mod updates;
 #[cfg(desktop)]
 mod window_state;
+mod zoom;
 
 use std::{sync::Arc, time::Duration};
 
@@ -737,15 +742,29 @@ fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
     alerts.set_active_room(room_id);
 }
 
-/// iPhone : la fenêtre suit le thème choisi dans Alpaga (`None` : celui du
-/// téléphone). Android règle sa barre d'état par son pont avec `MainActivity`.
+/// La fenêtre qui appelle suit le thème choisi dans Alpaga (`None` : celui
+/// du système) : barre de titre de Windows, menus et boîtes du système ; sur
+/// Mac, toute l'application ; sur iPhone, barre d'état et clavier. Android
+/// règle sa barre d'état par son pont avec `MainActivity`. Une commande de
+/// l'app, qui ne vise que l'appelant : la capacité de la fenêtre principale
+/// n'a pas `set_theme`, qui viserait aussi une autre fenêtre (#1033).
 #[tauri::command]
-fn set_window_theme(app: AppHandle, theme: Option<tauri::Theme>) {
+fn set_window_theme(window: tauri::Window, theme: Option<tauri::Theme>) -> Result<(), String> {
     #[cfg(target_os = "ios")]
-    appearance::apply(&app, theme);
-    #[cfg(not(target_os = "ios"))]
-    let _ = (app, theme);
+    appearance::apply(window.app_handle(), theme);
+    #[cfg(desktop)]
+    window.set_theme(theme).map_err(|e| format!("thème de la fenêtre inchangé\u{a0}: {e}"))?;
+    #[cfg(target_os = "android")]
+    let _ = (window, theme);
+    Ok(())
 }
+
+/// Windows et Linux : la taille du texte au clavier (Ctrl + = − 0) et à la
+/// molette, comme le script de Tauri (`zoomHotkeysEnabled`), mais par une
+/// commande de l'app qui ne règle que la fenêtre qui l'appelle
+/// ([`zoom::window_zoom`]) (#1033).
+#[cfg(all(desktop, not(target_os = "macos")))]
+const ZOOM_KEYS: &str = include_str!("zoom-clavier.js");
 
 /// Fenêtre principale, décrite dans tauri.conf.json avec `create: false` :
 /// créée ici comme Tauri l'aurait fait, pour lui ajouter un gestionnaire. Sur
@@ -763,9 +782,9 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Jamais hors de l'app (#364).
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     // Mac : la taille du texte passe par le menu Présentation (#636), qui a les
-    // mêmes raccourcis ; les deux ensemble l'agrandiraient deux fois.
-    #[cfg(target_os = "macos")]
-    let builder = builder.zoom_hotkeys_enabled(false);
+    // mêmes raccourcis. Windows et Linux : par `ZOOM_KEYS`.
+    #[cfg(all(desktop, not(target_os = "macos")))]
+    let builder = builder.initialization_script(ZOOM_KEYS);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
         if let Err(e) = window.set_title(&window_title(&title)) {
@@ -819,7 +838,54 @@ pub(crate) fn show_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        if let Err(e) = app.run_on_main_thread(move || raise_on_x11(&window)) {
+            tracing::warn!("fenêtre pas remise au premier plan : {e}");
+        }
     }
+}
+
+/// Linux, X11 : affiche la fenêtre et l'active avec l'heure du serveur X, sur
+/// le fil principal (#1291). Un gestionnaire de fenêtres qui empêche le vol
+/// de focus, comme Muffin sous Cinnamon, compare l'heure d'une fenêtre qui
+/// s'affiche ou demande le focus à celle du dernier geste dans une autre
+/// fenêtre : plus ancienne, elle reste dessous. Or `set_focus` (tao) passe
+/// l'horodatage 0, que GTK remplace par l'heure du dernier geste dans Alpaga ;
+/// un clic sur l'icône de la zone de notification arrive par D-Bus, sans
+/// événement GTK, et ne la rafraîchit pas. D'où, dans cet ordre :
+/// - l'heure du serveur posée comme heure du dernier geste sur la fenêtre,
+///   avant de l'afficher : Muffin la lit à l'affichage ;
+/// - la fenêtre affichée, puis activée et remontée : cachée,
+///   `present_with_time` ne fait que l'afficher, sans transmettre l'heure.
+///
+/// Sous Wayland, la fenêtre n'est pas une fenêtre X11 : `set_focus` fait ce
+/// que permet le compositeur.
+#[cfg(target_os = "linux")]
+fn raise_on_x11(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    let gtk_window = match window.gtk_window() {
+        Ok(gtk_window) => gtk_window,
+        Err(e) => {
+            tracing::warn!("fenêtre GTK introuvable, pas de premier plan : {e}");
+            return;
+        }
+    };
+    if gtk_window.window().is_none() {
+        gtk_window.realize();
+    }
+    let Some(surface) = gtk_window.window() else {
+        tracing::warn!("fenêtre GTK sans fenêtre GDK, pas de premier plan");
+        return;
+    };
+    let Ok(x11) = surface.downcast::<gdkx11::X11Window>() else { return };
+    let now = gdkx11::x11_get_server_time(&x11);
+    x11.set_user_time(now);
+    gtk_window.deiconify();
+    gtk_window.show_all();
+    gtk_window.present_with_time(now);
+    // Muffin active sans remonter quand « remonter au clic » est décoché :
+    // la fenêtre déjà à l'écran, derrière une autre, resterait dessous.
+    x11.upcast_ref::<gtk::gdk::Window>().raise();
 }
 
 /// Range la fenêtre sans quitter : Alpaga continue de prévenir des nouveaux
@@ -950,6 +1016,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        // La confirmation de l'adresse de la synthèse, réservée à sa fenêtre (#1033).
+        .plugin(digest_confirm::plugin())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::handle)
         .setup(move |app| {
             // Bureau : la sortie standard, et un fichier dans le dossier des
@@ -1175,16 +1243,29 @@ pub fn run() {
             test_notification,
             set_active_room,
             set_window_theme,
+            zoom::window_zoom,
             navigation::open_link,
             updates::update_check,
             updates::update_install,
             updates::update_mode,
+            iterion::iterion_state,
+            iterion::iterion_install,
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
             matrix::drafts::draft_save,
+            matrix::digest::digest_state,
+            matrix::digest::digest_configure,
+            matrix::digest::digest_request_key,
+            matrix::digest::digest_disable,
+            matrix::digest::digest_seen,
+            matrix::digest::digest_run_now,
+            matrix::digest::digest_preview,
+            matrix::digest::digest_models,
+            matrix::digest::digest_room_include,
+            matrix::digest::digest_room_dismiss,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
             matrix::edits::room_rights,
@@ -1214,6 +1295,10 @@ pub fn run() {
                 coque::on_exit(_app);
                 let service = _app.state::<Arc<MatrixService>>().inner().clone();
                 tauri::async_runtime::block_on(async move {
+                    // Bureau : iterion, s'il écrit une synthèse, est arrêté d'abord
+                    // (#1021). Il tient la clé du service dans son environnement.
+                    #[cfg(desktop)]
+                    service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
                 });
             }

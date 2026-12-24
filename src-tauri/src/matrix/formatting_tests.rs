@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::{
     messages_tests::{ROOM, session_with_room},
-    session_tests::{Bench, quiet_sliding_sync},
+    session_tests::Bench,
 };
 
 const OTHER: &str = "@autre:localhost";
@@ -77,7 +77,6 @@ async fn sent_to_page(bench: &Bench, moment: &str, id: &str, ready: impl Fn(&Val
 /// une citation. Rend le HTML des deux premiers et l'extrait cité.
 async fn through_the_conversation(html: &str) -> (String, String, String) {
     let server = mock_server().await;
-    quiet_sliding_sync(&server).await;
     let bench = session_with_room(&server).await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
     let html_of = |item: Value| item["html"].as_str().unwrap_or_default().to_owned();

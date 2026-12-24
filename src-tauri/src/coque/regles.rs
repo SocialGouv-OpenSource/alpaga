@@ -166,6 +166,10 @@ impl Rules {
     ///
     /// Un message n'est jamais une commande : il n'a que ces trois champs, et
     /// son contenu est un texte que seule l'intégration lit.
+    ///
+    /// Sa longueur est vérifiée en premier : trop long, il est refusé sans être lu. Il a pourtant
+    /// déjà coûté : la vue web l'a passé au moteur, et `wry` l'a copié en entier avant d'appeler
+    /// ceci, sur le fil principal. Le plafond épargne l'analyse, pas ces copies.
     pub fn message(&self, source: &str, body: &str) -> Option<Message> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -175,7 +179,8 @@ impl Rules {
             rang: u64,
             contenu: String,
         }
-        if !self.navigation(source) {
+        // En octets, comme `len` : une lettre accentuée en compte deux.
+        if body.len() > self.integration.longest_message || !self.navigation(source) {
             return None;
         }
         let raw: Raw = serde_json::from_str(body).ok()?;
@@ -247,7 +252,7 @@ impl Rules {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coque::declaration::Network;
+    use crate::coque::declaration::{Network, ORDINARY_MESSAGE};
 
     const FICHE: Integration = {
         let mut integration = Integration::new("essai", "alpaga-essai");
@@ -408,6 +413,66 @@ mod tests {
         ] {
             assert_eq!(rules.message(page, body), None, "{body}");
         }
+    }
+
+    /// Un message bien formé, long de `bytes` octets, dont le contenu répète `letter`.
+    fn long(letter: &str, bytes: usize) -> String {
+        let around = r#"{"genre":"fiche","rang":0,"contenu":""}"#.len();
+        let (times, rest) = ((bytes - around) / letter.len(), (bytes - around) % letter.len());
+        let contenu = format!("{}{}", letter.repeat(times), "a".repeat(rest));
+        let body = format!(r#"{{"genre":"fiche","rang":0,"contenu":"{contenu}"}}"#);
+        assert_eq!(body.len(), bytes);
+        body
+    }
+
+    /// Le plafond, en octets : juste dessus, le message passe ; un octet de plus, il est refusé.
+    /// Une déclaration qui demande plus a le sien, et lui seul.
+    #[test]
+    fn un_message_trop_long_est_refuse() {
+        const LONG: Integration = Integration { longest_message: 5000, ..FICHE };
+        for (integration, most) in [(&FICHE, ORDINARY_MESSAGE), (&LONG, 5000)] {
+            let rules = Rules::new(integration, Vec::new(), None, Vec::new()).unwrap();
+            let page = &format!("{}/index.html", integration.origin());
+            for letter in ["a", "é", "🦙"] {
+                assert!(rules.message(page, &long(letter, most)).is_some(), "{letter} {most}");
+                assert_eq!(rules.message(page, &long(letter, most + 1)), None, "{letter} {most}");
+            }
+            // Moins de caractères que le plafond, mais plus d'octets.
+            let accented = long("é", most + 1);
+            assert!(accented.chars().count() < most);
+            assert_eq!(rules.message(page, &accented), None);
+        }
+    }
+
+    /// Refusé sur sa seule longueur, avant toute analyse : énorme et mal formé, ou bien formé
+    /// et complété d'espaces, que l'analyse aurait accepté.
+    #[test]
+    fn un_message_enorme_est_refuse_sans_etre_lu() {
+        let rules = rules();
+        let page = &format!("{}/index.html", FICHE.origin());
+        let known = r#"{"genre":"fiche","rang":0,"contenu":"{}"}"#;
+        assert!(rules.message(page, &format!("{known}   ")).is_some());
+        let spaces = " ".repeat(ORDINARY_MESSAGE);
+        for body in ["[".repeat(8 * 1024 * 1024), format!("{known}{spaces}"), format!("{spaces}{known}")] {
+            assert_eq!(rules.message(page, &body), None, "{} octets", body.len());
+        }
+        let source = include_str!("regles.rs");
+        let message = &source[source.find("pub fn message(").unwrap()..];
+        assert!(message.find("body.len() >").unwrap() < message.find("self.navigation(source)").unwrap());
+        assert!(message.find("body.len() >").unwrap() < message.find("serde_json::from_str").unwrap());
+    }
+
+    /// Ce que les pages envoient aujourd'hui passe largement : les mots de la coque, avec le
+    /// plus grand rang qu'une page sache écrire, et la demande de relire.
+    #[test]
+    fn le_plafond_ordinaire_suffit_aux_messages_d_aujourd_hui() {
+        let sent = |genre, rang: u64, contenu| {
+            serde_json::json!({ "genre": genre, "rang": rang, "contenu": contenu }).to_string().len()
+        };
+        let words = [FOCUS_START, FOCUS_END, FULLSCREEN_ON, FULLSCREEN_OFF];
+        let longest = words.map(|word| sent(SHELL_GENRE, 0, word)).into_iter().max().unwrap();
+        assert_eq!(longest.max(sent(REFRESH_GENRE, 0, "")), 54);
+        assert!(sent(SHELL_GENRE, u64::MAX, FULLSCREEN_OFF) * 10 < ORDINARY_MESSAGE);
     }
 
     /// Le genre de la coque : rendre le focus à la barre, par l'un de ses deux

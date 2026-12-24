@@ -31,6 +31,14 @@ use super::source::{Configured, State};
 /// Temps le plus long laissé à une intégration pour finir quand on la ferme.
 pub const MAX_CLOSING: Duration = Duration::from_secs(2);
 
+/// Le plus long message, en octets, que la coque lit d'une page. Le plus long de ceux qu'elle
+/// attend aujourd'hui en fait 54 (`le_plafond_ordinaire_suffit_aux_messages_d_aujourd_hui`).
+pub const ORDINARY_MESSAGE: usize = 1024;
+
+/// Ce qu'une déclaration peut demander de plus ([`Integration::longest_message`]), sans jamais
+/// dépasser 1 Mio.
+pub const MAX_MESSAGE: usize = 1024 * 1024;
+
 /// Schémas que d'autres parties de l'app ou du système tiennent déjà.
 const RESERVED_SCHEMES: &[&str] = &[
     "http",
@@ -257,6 +265,9 @@ pub struct Integration {
     pub source: Option<Source>,
     /// Les genres de messages que la page peut envoyer à la coque.
     pub messages: &'static [&'static str],
+    /// Le plus long message accepté d'elle, en octets, tous genres confondus : le genre ne se
+    /// lit qu'après. Entre [`ORDINARY_MESSAGE`], la valeur par défaut, et [`MAX_MESSAGE`].
+    pub longest_message: usize,
     /// Elle peut demander tout l'écran : la barre d'onglets se retire, le temps
     /// que son onglet reste devant. La coque décide, et en sort d'elle-même. Mais elle ne
     /// vérifie aucun geste : le message de la page suffit. Accepté pour une page écrite par
@@ -311,6 +322,7 @@ impl Integration {
             network: Network::None,
             source: None,
             messages: &[],
+            longest_message: ORDINARY_MESSAGE,
             fullscreen: false,
             listens: false,
             profile: None,
@@ -377,6 +389,10 @@ impl Integration {
         check(self.messages.iter().all(|genre| word(genre)), "genre de message mal formé");
         check(!self.messages.contains(&SHELL_GENRE), "genre de message réservé à la coque");
         check(!self.messages.contains(&REFRESH_GENRE), "genre de message réservé à la source");
+        check(
+            (ORDINARY_MESSAGE..=MAX_MESSAGE).contains(&self.longest_message),
+            "plafond des messages hors des bornes de la coque",
+        );
         check(self.source.is_none_or(|source| !source.secret.trim().is_empty()), "source sans nom pour son secret");
         check(
             self.source.is_none_or(|source| self.generated.contains(&source.file)),

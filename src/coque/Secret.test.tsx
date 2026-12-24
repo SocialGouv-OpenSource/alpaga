@@ -48,6 +48,23 @@ it("sans clé : un champ masqué, nommé, qui dit où elle ira", async () => {
   expect(boite.querySelector("button")?.disabled).toBe(true);
 });
 
+it("gardée par le poste, sans compte : une phrase le dit avant la saisie, et le champ la porte", async () => {
+  const phrase = "Cette clé sera gardée par ce poste, sans compte. Toute personne qui ouvre cette session de l’ordinateur verra les données.";
+  const rendreAu = (etat: SecretAttendu["etat"], sansCompte: boolean) =>
+    act(async () => racine.render(<Secret cle="notes" secret={{ libelle: "Clé d’accès", pour: "marees.exemple.fr", etat, sansCompte }} garder={garder} />));
+  const decrit = () => (champ()?.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent);
+  await rendreAu("absent", true);
+  expect(decrit()[0]).toBe(phrase);
+  expect(boite.innerHTML.indexOf(phrase)).toBeLessThan(boite.innerHTML.indexOf("<input"));
+  await rendreAu("absent", false);
+  expect(boite.textContent).not.toContain(phrase);
+  // Déjà gardée, on ne saisit rien : la phrase revient avec le champ.
+  await rendreAu("garde", true);
+  expect(boite.textContent).not.toContain(phrase);
+  await cliquer("Remplacer la clé");
+  expect(decrit()[0]).toBe(phrase);
+});
+
 it("enregistrée : le champ se vide et disparaît, le focus reste dans le formulaire", async () => {
   // Comme dans l'app : l'état relu au moteur arrive avant la fin du geste.
   garder.mockImplementation(async () => poser("garde"));

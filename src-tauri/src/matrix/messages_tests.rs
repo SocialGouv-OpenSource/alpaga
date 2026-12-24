@@ -66,7 +66,13 @@ fn sync_response() -> Value {
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé et
 /// affiché comme à l'écran : ses deux messages sont dans la timeline.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : sur une machine lente, avant que la timeline
+/// montre les messages, qui ne reviendraient plus (#1298).
 pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;
@@ -294,7 +300,6 @@ async fn quote_when(bench: &Bench, moment: &str, id: &str, state: &str) -> Value
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_citation_revient_apres_un_saut_dans_le_canal() {
     let server = mock_server().await;
-    quiet_sliding_sync(&server).await;
     let bench = session_with_room(&server).await;
     let event = |id: &str| path_regex(format!(r"/rooms/.*/event/(%24|\$){id}$"));
     let old = |id: &str, content: Value| {

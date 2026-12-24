@@ -60,9 +60,31 @@ impl Query for Tides {
     }
 }
 
+/// Les mêmes, sur un poste qui garde la clé sans compte : une ligne de plus dans son fichier.
+struct Alone(Tides);
+
+impl Query for Alone {
+    fn server(&self) -> &str {
+        self.0.server()
+    }
+    fn address(&self) -> String {
+        self.0.address()
+    }
+    fn read(&self, body: &[u8]) -> Result<Rows, Refusal> {
+        self.0.read(body)
+    }
+    fn without_account(&self) -> bool {
+        true
+    }
+}
+
 fn query(dir: &Path) -> Configured {
     let Ok(text) = std::fs::read_to_string(dir.join("marees.txt")) else { return Ok(None) };
     let (server, path) = text.split_once('\n').ok_or("ligne 2 absente")?;
+    if let Some((path, last)) = path.split_once('\n') {
+        let tides = Tides { server: server.to_owned(), path: path.to_owned() };
+        return if last == "sans compte" { Ok(Some(Box::new(Alone(tides)))) } else { Err("ligne 3 inconnue".into()) };
+    }
     Ok(Some(Box::new(Tides { server: server.to_owned(), path: path.to_owned() })))
 }
 
@@ -98,6 +120,8 @@ struct Memory {
     read: AtomicUsize,
     mute: AtomicBool,
     refuse: Mutex<Option<Unwritten>>,
+    /// Ce qu'il portait quand la dernière écriture est arrivée.
+    replaced: Mutex<Option<String>>,
 }
 
 impl Vault for Memory {
@@ -118,7 +142,7 @@ impl Vault for Memory {
             }
             return Err(before);
         }
-        *self.content.lock().unwrap() = Some(content.to_owned());
+        *self.replaced.lock().unwrap() = self.content.lock().unwrap().replace(content.to_owned());
         Ok(())
     }
     fn erase(&self, _: &str) -> Result<(), ()> {
@@ -138,6 +162,8 @@ pub(crate) struct Bench {
     reader: Reader,
     vault: &'static Memory,
     account: Arc<Mutex<Option<String>>>,
+    /// Sans compte ouvert : on ne sait pas s'il y en a un.
+    unsure: Arc<AtomicBool>,
     open: Arc<AtomicBool>,
     given: mpsc::UnboundedReceiver<Value>,
     give: mpsc::UnboundedSender<Value>,
@@ -164,7 +190,8 @@ impl Bench {
         std::fs::create_dir_all(dir.join("config")).unwrap();
         let vault: &'static Memory = Box::leak(Box::default());
         let account = Arc::new(Mutex::new(Some(US.to_owned())));
-        let who = account.clone();
+        let unsure = Arc::new(AtomicBool::new(false));
+        let (who, doubt) = (account.clone(), unsure.clone());
         let (give, given) = mpsc::unbounded_channel();
         let reader = Reader {
             key: integration.key,
@@ -172,13 +199,18 @@ impl Bench {
             config: dir.join("config"),
             data: dir.join("garde"),
             vault,
-            account: Arc::new(move || who.lock().unwrap().clone()),
+            account: Arc::new(move || match who.lock().unwrap().clone() {
+                Some(account) => Chat::Open(account),
+                None if doubt.load(Ordering::SeqCst) => Chat::Unsure,
+                None => Chat::Nobody,
+            }),
             locks: Box::leak(Box::default()),
             reads: Box::leak(Box::default()),
             delay: Duration::from_secs(5),
             gap: Duration::ZERO,
+            retries: &[],
         };
-        Self { reader, vault, account, open: Arc::new(AtomicBool::new(true)), given, give, dir }
+        Self { reader, vault, account, unsure, open: Arc::new(AtomicBool::new(true)), given, give, dir }
     }
 
     /// Ce compte ouvre sa session, ou il n'y en a plus.
@@ -756,7 +788,7 @@ async fn la_cle_est_liee_a_son_serveur() {
     let mut bench = Bench::new("cle", &here.uri());
     let name = here.uri().replace("http://", "");
     let secret = bench.reader.secret(true).unwrap();
-    assert_eq!(secret, Secret { libelle: "Clé du port", pour: name, etat: SecretState::Kept });
+    assert_eq!(secret, Secret { libelle: "Clé du port", pour: name, etat: SecretState::Kept, sans_compte: false });
     assert!(!serde_json::to_string(&secret).unwrap().contains(KEY));
 
     // La configuration change de serveur : la clé reste ici.
@@ -1107,7 +1139,7 @@ fn eteinte_la_cle_qui_reste_s_efface() {
     bench.configure("https://marees.exemple.fr", "/releve");
     assert_eq!(bench.reader.secret(false), None);
     bench.keep(KEY);
-    let left = Secret { libelle: "Clé du port", pour: String::new(), etat: SecretState::Left };
+    let left = Secret { libelle: "Clé du port", pour: String::new(), etat: SecretState::Left, sans_compte: false };
     assert_eq!(bench.reader.secret(false), Some(left.clone()));
     std::fs::remove_file(bench.dir.join("config/marees.txt")).unwrap();
     assert_eq!(bench.reader.secret(true), Some(left));
@@ -1142,6 +1174,614 @@ fn sans_trace_la_deconnexion_efface_quand_meme() {
     bench.vault.mute.store(false, Ordering::SeqCst);
     clearing(vec![bench.reader.clone()], Turn::Opened)();
     assert!(bench.vault_is_empty() && bench.files().is_empty());
+}
+
+// ------------------------------------------------ la clé du poste, sans compte
+
+const ALONE: &str = "/releve?port=tous\nsans compte";
+
+impl Bench {
+    /// Aucun compte, et c'est sûr. Ce poste garde la clé sans compte, et l'a.
+    fn alone(name: &str, server: &str) -> Self {
+        let bench = Self::bare(name);
+        bench.configure(server, ALONE);
+        bench.signed_in(None);
+        bench.keep(KEY);
+        bench
+    }
+
+    /// La session du chat, dans cet état.
+    fn chat(&self, chat: Chat) {
+        self.unsure.store(chat == Chat::Unsure, Ordering::SeqCst);
+        self.signed_in(if let Chat::Open(account) = &chat { Some(account) } else { None });
+    }
+
+    fn wipe(&self) {
+        std::fs::remove_file(self.reader.trace()).unwrap();
+        *self.vault.content.lock().unwrap() = None;
+    }
+}
+
+/// À qui est la clé, dans chaque cas : la trace, la session du chat, et le réglage du poste.
+#[test]
+fn a_qui_est_la_cle_dans_chaque_cas() {
+    use Owner::{Asleep, Stale, Unknown, Us};
+    let server = "https://marees.exemple.fr";
+    let bench = Bench::bare("tableau");
+    let chats = [Chat::Open(US.into()), Chat::Nobody, Chat::Unsure];
+    let owners = || {
+        chats.clone().map(|chat| {
+            bench.chat(chat);
+            bench.reader.owner()
+        })
+    };
+    // À un compte : le réglage n'y change rien.
+    bench.configure(server, ALONE);
+    bench.keep(KEY);
+    for (path, name) in [(ALONE, "réglage vrai"), ("/releve", "réglage absent")] {
+        bench.configure(server, path);
+        assert_eq!(owners(), [Us, Unknown, Unknown], "{name}");
+        bench.signed_in(Some("@autre:exemple.fr"));
+        assert_eq!(bench.reader.owner(), Stale, "{name}");
+    }
+    // Au poste.
+    bench.wipe();
+    bench.configure(server, ALONE);
+    bench.chat(Chat::Nobody);
+    bench.keep(KEY);
+    assert_eq!(owners(), [Stale, Us, Asleep]);
+    for path in ["/releve", "/releve\nautre chose"] {
+        bench.configure(server, path);
+        assert_eq!(owners(), [Stale, Asleep, Asleep], "{path}");
+        // Rien ne sert, rien ne s'efface, et le bouton qui supprime reste.
+        for chat in [Chat::Nobody, Chat::Unsure] {
+            bench.chat(chat);
+            assert_eq!((bench.reader.clean(false), bench.holds(KEY)), (None, true), "{path}");
+            assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left, "{path}");
+        }
+    }
+    bench.typed("").unwrap();
+    assert!(bench.vault_is_empty() && bench.files().is_empty());
+}
+
+/// Aucun compte, et c'est sûr : une déconnexion voulue ou un poste sans session, rien d'autre.
+#[test]
+fn seule_une_absence_sure_vaut_aucun_compte() {
+    let out = |error: Option<&str>, kept, notice: Option<&str>| SessionState::LoggedOut {
+        error: error.map(str::to_owned),
+        kept,
+        notice: notice.map(str::to_owned),
+    };
+    assert_eq!(Chat::of(out(None, false, None)), Chat::Nobody);
+    assert_eq!(Chat::of(ready(US)), Chat::Open(US.into()));
+    let entering = SessionState::LoggingIn { homeserver: "exemple.fr".into(), url: None };
+    for state in [
+        SessionState::Loading,
+        SessionState::Rescue,
+        entering,
+        out(Some("Votre session a expiré."), false, None),
+        out(None, true, None),
+        out(None, false, Some("Pas de trousseau")),
+    ] {
+        assert_eq!(Chat::of(state.clone()), Chat::Unsure, "{state:?}");
+    }
+}
+
+/// Une clé saisie sans compte : il faut le réglage, et une absence sûre. Avec un compte ouvert,
+/// elle est à ce compte, et ne devient jamais celle du poste.
+#[test]
+fn une_cle_saisie_sans_compte_se_demande() {
+    let server = "https://marees.exemple.fr";
+    let bench = Bench::bare("saisie");
+    for (path, chat, said) in
+        [("/releve", Chat::Nobody, false), (ALONE, Chat::Unsure, false), (ALONE, Chat::Nobody, true)]
+    {
+        bench.configure(server, path);
+        bench.chat(chat);
+        // Ce que les réglages annoncent avant la saisie est ce qui se passe.
+        assert_eq!(bench.reader.secret(true).unwrap().sans_compte, said);
+        let kept = bench.typed(KEY);
+        assert_eq!((kept.is_ok(), bench.holds(KEY)), (said, said));
+        if !said {
+            assert!(kept.is_err() && bench.files().is_empty());
+        }
+    }
+    assert_eq!(std::fs::read_to_string(bench.reader.trace()).unwrap(), r#"{"poste":true}"#);
+    // Remplacée, elle reste au poste.
+    bench.typed("autre-cle").unwrap();
+    assert!(bench.holds("autre-cle") && bench.reader.owner() == Owner::Us);
+
+    // Un compte ouvert : celle du poste part, la nouvelle est à lui, même avec le réglage.
+    bench.signed_in(Some(US));
+    assert!(!bench.reader.secret(true).unwrap().sans_compte);
+    bench.keep(KEY);
+    bench.signed_in(None);
+    assert_eq!(bench.reader.owner(), Owner::Unknown);
+    let left = bench.reader.secret(true).unwrap();
+    assert_eq!((left.etat, left.sans_compte), (SecretState::Left, false));
+    assert!(bench.typed("autre-cle").unwrap_err().starts_with("Votre session n’est pas ouverte"));
+    assert!(bench.holds(KEY));
+}
+
+/// Se connecter efface la clé du poste : quand elle ne peut pas servir, rien ne le conseille.
+/// Chaque cas dit sa raison, à la page comme à la saisie. La clé d'un compte garde ses messages.
+#[tokio::test]
+async fn la_cle_du_poste_n_invite_pas_a_se_connecter() {
+    const UNSURE: &str = "la clé gardée par ce poste ne sert que si aucun compte n’est ouvert, et Alpaga n’en est pas sûr. Relancez Alpaga sans vous connecter";
+    const REMOVED: &str = "la configuration de ce poste ne permet plus de garder une clé sans compte";
+    let server = service(fine()).await;
+    let mut bench = Bench::alone("poste-messages", &server.uri());
+    let refused = |why: &str| format!("La clé n’a pas été gardée\u{a0}: {why}.");
+    let absent = ALONE.split('\n').next().unwrap();
+    for (path, chat, why) in
+        [(ALONE, Chat::Unsure, UNSURE), (absent, Chat::Nobody, REMOVED), (absent, Chat::Unsure, REMOVED)]
+    {
+        bench.configure(&server.uri(), path);
+        bench.chat(chat);
+        assert_eq!(bench.refresh().await["erreur"], why);
+        assert_eq!(bench.typed("autre-cle").unwrap_err(), refused(why));
+        assert!(bench.holds(KEY));
+    }
+    // Un fichier refusé : son erreur suffit.
+    bench.configure(&server.uri(), "/releve\nautre chose");
+    assert_eq!(bench.refresh().await["erreur"], "la configuration de ce poste est refusée (ligne 3 inconnue)");
+
+    // Rien n'est encore gardé, et on ne sait pas.
+    bench.wipe();
+    bench.configure(&server.uri(), ALONE);
+    bench.chat(Chat::Unsure);
+    assert_eq!(bench.typed(KEY).unwrap_err(), refused(UNSURE));
+    bench.configure(&server.uri(), absent);
+    assert!(bench.typed(KEY).unwrap_err().starts_with("Votre session n’est pas ouverte"));
+
+    // La clé d'un compte, même avec le réglage.
+    bench.signed_in(Some(US));
+    bench.keep(KEY);
+    for (path, chat) in [(ALONE, Chat::Unsure), (ALONE, Chat::Nobody), (absent, Chat::Unsure)] {
+        bench.configure(&server.uri(), path);
+        bench.chat(chat);
+        let said = bench.refresh().await;
+        assert!(said["erreur"].as_str().unwrap().starts_with("votre session n’est pas encore ouverte"), "{said}");
+        assert!(bench.typed("autre-cle").unwrap_err().starts_with("Votre session n’est pas ouverte"));
+    }
+    assert!(asked(&server).await.is_empty());
+}
+
+/// Le fichier de trace, réécrit à la main au nom d'un autre, ne lui donne pas la clé : l'entrée du
+/// trousseau dit à qui elle est. Rien ne part, et les réglages offrent d'effacer celle qui reste.
+#[tokio::test]
+async fn une_trace_reecrite_ne_donne_pas_la_cle() {
+    const OTHER: &str = "@autre:exemple.fr";
+    const MACHINE: &str = r#"{"poste":true}"#;
+    let of = |account| serde_json::to_string(&Trace::of(account).unwrap()).unwrap();
+    let cases = [
+        // La clé d'un compte, donnée au poste, puis à un autre compte.
+        (Chat::Open(US.into()), MACHINE.to_owned(), Chat::Nobody),
+        (Chat::Open(US.into()), of(OTHER), Chat::Open(OTHER.into())),
+        // Celle du poste, donnée à un compte.
+        (Chat::Nobody, of(US), Chat::Open(US.into())),
+    ];
+    for (owner, forged, thief) in cases {
+        let server = service(fine()).await;
+        let mut bench = Bench::bare("reecrite");
+        bench.configure(&server.uri(), ALONE);
+        bench.chat(owner.clone());
+        bench.keep(KEY);
+        let trace = std::fs::read(bench.reader.trace()).unwrap();
+
+        std::fs::write(bench.reader.trace(), &forged).unwrap();
+        bench.chat(thief.clone());
+        // Le fichier seul le dirait à nous.
+        assert_eq!(bench.reader.owner(), Owner::Us, "{thief:?}");
+        let page = bench.refresh().await;
+        assert!(page["erreur"].as_str().unwrap().starts_with("aucune clé"), "{thief:?} {page}");
+        assert!(page["marees"].is_null() && asked(&server).await.is_empty(), "{thief:?}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left, "{thief:?}");
+        assert!(bench.holds(KEY), "{thief:?}");
+
+        // À qui elle est vraiment, elle sert encore.
+        std::fs::write(bench.reader.trace(), trace).unwrap();
+        bench.chat(owner.clone());
+        assert!(bench.refresh().await["marees"].is_array(), "{owner:?}");
+        assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Kept, "{owner:?}");
+    }
+}
+
+/// Une entrée du trousseau qui ne dit pas à qui elle est ne sert pas. Elle s'efface, et une autre
+/// se saisit.
+#[tokio::test]
+async fn une_cle_sans_signature_ne_sert_pas() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("sans-signature", &server.uri());
+    let mut entry: Value = serde_json::from_str(bench.vault.content.lock().unwrap().as_ref().unwrap()).unwrap();
+    entry.as_object_mut().unwrap().remove("signe").unwrap();
+    *bench.vault.content.lock().unwrap() = Some(entry.to_string());
+    assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("aucune clé"));
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left);
+    assert!(asked(&server).await.is_empty());
+    bench.typed("").unwrap();
+    assert!(bench.vault_is_empty());
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Absent);
+    bench.keep(KEY);
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Kept);
+}
+
+/// La session se perd pendant que le trousseau répond : c'est elle que la page nomme, pas la clé.
+#[tokio::test]
+async fn une_session_perdue_pendant_que_le_trousseau_repond_se_dit() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("perdue-pendant", &server.uri());
+    bench.vault.slow.store(true, Ordering::SeqCst);
+    bench.ask();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while bench.vault.read.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("le trousseau n'est pas lu");
+    bench.chat(Chat::Unsure);
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    assert!(bench.next().await["erreur"].as_str().unwrap().starts_with("votre session n’est pas encore ouverte"));
+    assert!(asked(&server).await.is_empty());
+}
+
+/// Un compte remplace sa clé, et le fichier de trace passe « au poste » à cet instant, quel qu'il
+/// soit : la nouvelle clé reste à ce compte, ou n'est pas gardée. Jamais au poste.
+#[test]
+fn remplacer_une_cle_ne_la_donne_jamais_au_poste() {
+    const MACHINE: &str = r#"{"poste":true}"#;
+    let server = "https://marees.exemple.fr";
+    let (mut kept, mut moments) = (0, 0);
+    for moment in 0.. {
+        let mut bench = Bench::bare("remplacee");
+        bench.configure(server, ALONE);
+        bench.keep(KEY);
+        // Le fichier change à la énième fois que la saisie demande où en est la session.
+        let (trace, asked) = (bench.reader.trace(), Arc::new(AtomicUsize::new(0)));
+        let (path, count) = (trace.clone(), asked.clone());
+        let before = std::mem::replace(
+            &mut bench.reader.account,
+            Arc::new(move || {
+                if count.fetch_add(1, Ordering::SeqCst) == moment {
+                    std::fs::write(&path, MACHINE).unwrap();
+                }
+                Chat::Open(US.into())
+            }),
+        );
+        let typed = bench.typed("autre-cle");
+        if asked.load(Ordering::SeqCst) <= moment {
+            break;
+        }
+        moments += 1;
+        kept += usize::from(typed.is_ok());
+
+        // Le compte parti, le fichier dit la clé au poste.
+        bench.reader.account = before;
+        bench.chat(Chat::Nobody);
+        std::fs::write(&trace, MACHINE).unwrap();
+        assert_eq!(bench.reader.owner(), Owner::Us, "moment {moment}");
+        let left = bench.reader.secret(true).unwrap().etat;
+        assert_eq!(left, SecretState::Left, "moment {moment}, {typed:?}");
+    }
+    // Il y a bien eu des moments à essayer, dont un où la clé a été gardée.
+    assert!(moments >= 3 && kept >= 1, "{moments} moments, {kept} clés gardées");
+}
+
+/// La session change pendant la saisie, à n'importe quel moment avant que la clé soit signée : elle
+/// n'est gardée pour personne, surtout pas pour la session suivante.
+#[test]
+fn une_cle_saisie_n_est_pas_a_la_session_suivante() {
+    const OTHER: &str = "@autre:exemple.fr";
+    let (us, other) = (Chat::Open(US.into()), Chat::Open(OTHER.into()));
+    let cases = [(us.clone(), other.clone()), (us.clone(), Chat::Nobody), (us, Chat::Unsure), (Chat::Nobody, other)];
+    // Sans clé gardée avant, et avec une.
+    for ((typing, next), before) in cases.into_iter().flat_map(|case| [(case.clone(), false), (case, true)]) {
+        let mut moments = 0;
+        for moment in 1.. {
+            let mut bench = Bench::bare("suivante");
+            bench.configure("https://marees.exemple.fr", ALONE);
+            bench.chat(typing.clone());
+            if before {
+                bench.keep(KEY);
+            }
+            let asked = Arc::new(AtomicUsize::new(0));
+            let (count, first, then) = (asked.clone(), typing.clone(), next.clone());
+            bench.reader.account =
+                Arc::new(
+                    move || {
+                        if count.fetch_add(1, Ordering::SeqCst) < moment { first.clone() } else { then.clone() }
+                    },
+                );
+            let typed = bench.typed("autre-cle");
+            if asked.load(Ordering::SeqCst) <= moment {
+                break;
+            }
+            moments += 1;
+            let case = format!("{typing:?} puis {next:?}, moment {moment}, {typed:?}");
+            assert!(typed.is_err() && !bench.holds("autre-cle"), "{case}");
+        }
+        assert!(moments >= 2, "{typing:?} puis {next:?}");
+    }
+}
+
+/// Un autre enregistrement tient le verrou : la session de la saisie est celle d'avant l'attente.
+#[test]
+fn l_attente_ne_change_pas_a_qui_est_la_cle_saisie() {
+    let bench = Bench::bare("attente");
+    bench.configure("https://marees.exemple.fr", "/releve");
+    let (asked, mut reader) = (Arc::new(AtomicUsize::new(0)), bench.reader.clone());
+    let (count, now) = (asked.clone(), bench.reader.account.clone());
+    reader.account = Arc::new(move || {
+        let chat = now();
+        count.fetch_add(1, Ordering::SeqCst);
+        chat
+    });
+    let held = bench.reader.locks.vault.lock().unwrap();
+    let typing = std::thread::spawn(move || reader.keep(KEY, Some("marees.exemple.fr")));
+    let start = Instant::now();
+    while asked.load(Ordering::SeqCst) == 0 && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    bench.signed_in(Some("@autre:exemple.fr"));
+    drop(held);
+    assert!(typing.join().unwrap().unwrap_err().starts_with("Votre session a changé"));
+    assert!(bench.vault_is_empty() && bench.files().is_empty());
+}
+
+/// Le fichier de trace change sans arrêt pendant qu'un compte remplace sa clé : ce que le trousseau
+/// garde ne vient jamais de ce fichier.
+#[test]
+fn le_fichier_de_trace_n_entre_pas_au_trousseau() {
+    let bench = Bench::new("melangee", "https://marees.exemple.fr");
+    let (trace, over) = (bench.reader.trace(), AtomicBool::new(false));
+    let ours = std::fs::read(&trace).unwrap();
+    let ours_too = serde_json::from_slice::<Value>(&ours).unwrap();
+    // À la première saisie, les deux portent la même : elle est remplacée une fois, au calme.
+    bench.keep(KEY);
+    assert!(!bench.holds(ours_too["sel"].as_str().unwrap()));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let next = trace.with_extension("melange");
+            while !over.load(Ordering::SeqCst) {
+                for content in [br#"{"poste":true}"#.as_slice(), &ours] {
+                    let _ = std::fs::write(&next, content).and_then(|()| std::fs::rename(&next, &trace));
+                }
+            }
+        });
+        let start = Instant::now();
+        let mut copied = false;
+        while !copied && start.elapsed() < Duration::from_secs(1) {
+            let _ = bench.typed(KEY);
+            let content = bench.vault.content.lock().unwrap().clone();
+            let entry = content.map(|content| serde_json::from_str::<Value>(&content).unwrap()["signe"].clone());
+            copied = entry.is_some_and(|signed| signed["poste"] == true || signed == ours_too);
+        }
+        over.store(true, Ordering::SeqCst);
+        assert!(!copied, "la signature du trousseau vient du fichier");
+    });
+}
+
+/// Une version d'avant ce réglage lit la trace du poste comme une trace abîmée : elle efface.
+#[test]
+fn une_version_plus_ancienne_efface_la_cle_du_poste() {
+    #[derive(Deserialize)]
+    #[allow(dead_code)]
+    struct Before {
+        sel: String,
+        compte: String,
+    }
+    let bench = Bench::alone("ancienne", "https://marees.exemple.fr");
+    let machine = std::fs::read(bench.reader.trace()).unwrap();
+    assert!(serde_json::from_slice::<Before>(&machine).is_err());
+    // Celle d'un compte se lit des deux côtés.
+    let account = serde_json::to_vec(&Trace::of(US).unwrap()).unwrap();
+    assert!(serde_json::from_slice::<Before>(&account).is_ok());
+    // Un champ qui ne dit pas vrai est une trace abîmée ici aussi.
+    for broken in [r#"{"poste":false}"#, r#"{"poste":"oui"}"#, r#"{"poste":null}"#] {
+        std::fs::write(bench.reader.trace(), broken).unwrap();
+        assert_eq!(bench.reader.owner(), Owner::Stale, "{broken}");
+    }
+}
+
+/// Garde 1 : la clé du poste ne part qu'au serveur affiché à la saisie. Garde 2 : la page ne
+/// reçoit ni elle, ni l'adresse.
+#[tokio::test]
+async fn la_cle_du_poste_ne_part_qu_a_son_serveur() {
+    let (here, moved) = (service(fine()).await, service(fine()).await);
+    let mut bench = Bench::alone("poste-serveur", &here.uri());
+    let page = bench.refresh().await;
+    assert_eq!(page["marees"], json!([["Port-Neuf", "4,2"], ["La Crique", "1,1"]]));
+    assert_eq!(asked(&here).await[0].headers["authorization"], format!("Bearer {KEY}"));
+    let secret = serde_json::to_string(&bench.reader.secret(true).unwrap()).unwrap();
+    for hidden in [KEY, "127.0.0.1", "releve"] {
+        assert!(!page.to_string().contains(hidden) && !bench.opened().to_string().contains(hidden), "{hidden}");
+    }
+    assert!(!secret.contains(KEY));
+
+    let shown = bench.reader.secret(true).unwrap().pour;
+    bench.configure(&moved.uri(), ALONE);
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Other);
+    let page = bench.refresh().await;
+    assert!(page["erreur"].as_str().unwrap().contains("n’a pas été envoyée") && page["marees"].is_null(), "{page}");
+    assert!(bench.reader.keep("autre-cle", Some(&shown)).unwrap_err().contains("Le serveur a changé"));
+    assert!(bench.holds(KEY) && asked(&moved).await.is_empty());
+}
+
+/// Garde 3 : un compte s'ouvre. La clé, les données et la trace s'effacent, une lecture en cours
+/// n'écrit rien, et la page déjà ouverte reçoit de quoi ne plus montrer les produits.
+#[tokio::test]
+async fn un_compte_qui_s_ouvre_efface_la_cle_du_poste() {
+    let empty = |page: &Value| {
+        assert!(page["marees"].is_null() && page["erreur"].as_str().unwrap().starts_with("aucune clé"), "{page}");
+    };
+    // Le trousseau efface tout de suite, ou se fait attendre.
+    for waits in [false, true] {
+        let server = service(fine().set_delay(Duration::from_millis(300))).await;
+        let mut bench = Bench::alone("poste-compte", &server.uri());
+        assert!(bench.refresh().await["marees"].is_array());
+        bench.ask();
+        while asked(&server).await.len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // Une connexion commence : rien ne sert, rien ne s'efface encore.
+        bench.chat(Chat::Unsure);
+        assert!(bench.opened()["marees"].is_null() && bench.holds(KEY));
+        bench.chat(Chat::Open(US.into()));
+        let clear = clearing(vec![bench.reader.clone()], Turn::Opened);
+        if waits {
+            // La lecture en cours est arrêtée : relue, la page ne l'attend pas, et n'a plus rien à
+            // montrer.
+            assert!(bench.reader.reads.0.lock().unwrap()["marees"].running.is_none());
+            empty(&bench.refresh().await);
+            assert!(bench.silent().await);
+            assert!(bench.holds(KEY));
+        }
+        clear();
+        assert!(bench.vault_is_empty() && bench.files().is_empty());
+        empty(&bench.refresh().await);
+        assert!(bench.silent().await && bench.files().is_empty());
+        assert_eq!(asked(&server).await.len(), 2);
+        // Déconnecté ensuite : rien ne revient.
+        bench.chat(Chat::Nobody);
+        assert!(bench.refresh().await["marees"].is_null());
+    }
+    // Dans l'app, la page est relue avant l'effacement, et après.
+    let all = include_str!("../source.rs").split("fn clean_all(").nth(1).unwrap().split("\n}\n").next().unwrap();
+    let (before, after) = all.split_once("        clear();").unwrap();
+    assert!(before.contains("one.owner().hides()") && before.contains("refresh(app, integration.key);"));
+    assert!(after.contains("refresh(&app, integration.key);"));
+}
+
+/// Une lecture finie juste avant l'effacement, pas encore donnée à la page : elle ne la reçoit
+/// pas après.
+#[test]
+fn une_lecture_finie_ne_se_donne_pas_apres_l_effacement() {
+    let bench = Bench::alone("poste-tard", "https://marees.exemple.fr");
+    let given = |id| {
+        let mut given = false;
+        bench.reader.reads.give("marees", id, || given = true);
+        given
+    };
+    bench.reader.reads.0.lock().unwrap().insert("marees", Progress { last: 7, ..Progress::default() });
+    assert!(given(7));
+    bench.reader.forget(true).unwrap();
+    assert!(!given(7));
+}
+
+/// Garde 3, l'app quittée avant la fin : la clé du poste est marquée dans l'événement même. Elle
+/// ne sert plus, même si aucun compte n'est ouvert au lancement suivant, et tout s'efface.
+#[test]
+fn quittee_avant_la_fin_la_cle_du_poste_ne_revient_pas() {
+    let server = "https://marees.exemple.fr";
+    let left = |bench: &Bench| (bench.files(), bench.holds(KEY));
+    for after in [Chat::Nobody, Chat::Unsure, Chat::Open(US.into())] {
+        let bench = Bench::alone("poste-quittee", server);
+        // Aucun compte : le lancement n'y touche pas.
+        clearing(vec![bench.reader.clone()], Turn::Opened)();
+        assert_eq!(left(&bench), (vec!["trace-marees.json".to_owned()], true));
+        bench.chat(Chat::Open(US.into()));
+        // Quittée : l'effacement n'a pas lieu.
+        drop(clearing(vec![bench.reader.clone()], Turn::Opened));
+        assert_eq!(left(&bench), (vec!["trace-marees.effacer".to_owned()], true), "{after:?}");
+        bench.chat(after.clone());
+        assert_eq!(bench.reader.owner(), Owner::Stale);
+        clearing(vec![bench.reader.clone()], Turn::Opened)();
+        assert_eq!(left(&bench), (vec![], false), "{after:?}");
+    }
+    // Quittée avant même l'événement : le compte est ouvert au lancement suivant.
+    let bench = Bench::alone("poste-quittee", server);
+    bench.chat(Chat::Open(US.into()));
+    follow(|_| {}, || Some(ready(US)), {
+        let reader = bench.reader.clone();
+        move |turn| clearing(vec![reader.clone()], turn)()
+    });
+    assert_eq!(left(&bench), (vec![], false));
+}
+
+/// La trace ne se lit pas quand un compte s'ouvre, le temps d'un antivirus. Relue, elle se marque,
+/// même si la session s'est perdue entre-temps : la clé du poste ne revient pas. Tant qu'elle ne
+/// se lit pas, rien ne s'efface : ce peut être celle de ce compte.
+#[test]
+fn une_trace_illisible_se_relit_quand_un_compte_s_ouvre() {
+    let server = "https://marees.exemple.fr";
+    let us = || Chat::Open(US.into());
+    // La clé est au poste ou à ce compte ; la trace revient à la relecture `back` ; le chat en est
+    // alors là. La clé reste-t-elle ?
+    for (machine, back, then, stays) in [
+        (true, 2, us(), false),
+        (true, 2, Chat::Unsure, false),
+        // Quittée exprès, la déconnexion a déjà tout marqué : ce qui est là est venu depuis.
+        (true, 2, Chat::Nobody, true),
+        (true, 9, us(), true),
+        (false, 2, us(), true),
+        (false, 9, us(), true),
+    ] {
+        let case = format!("poste {machine}, relecture {back}, {then:?}");
+        let mut bench = if machine { Bench::alone("illisible", server) } else { Bench::new("illisible", server) };
+        bench.reader.retries = &[Duration::ZERO; 4];
+        let (trace, aside) = (bench.reader.trace(), bench.dir.join("a-cote"));
+        std::fs::rename(&trace, &aside).unwrap();
+        std::fs::create_dir(&trace).unwrap();
+        bench.chat(us());
+        assert_eq!(bench.reader.owner(), Owner::Unreadable, "{case}");
+
+        // La session est demandée une fois par relecture : c'est là que la trace revient.
+        let (asked, now, late) = (AtomicUsize::new(0), us(), then.clone());
+        let mut reader = bench.reader.clone();
+        reader.account = Arc::new(move || {
+            // La première est celle de l'ouverture.
+            let turn = asked.fetch_add(1, Ordering::SeqCst);
+            if turn == back {
+                std::fs::remove_dir(&trace).unwrap();
+                std::fs::rename(&aside, &trace).unwrap();
+            }
+            if turn < back { now.clone() } else { late.clone() }
+        });
+        clearing(vec![reader], Turn::Opened)();
+        assert_eq!(bench.holds(KEY), stays, "{case}");
+        // L'app relancée sans compte : la clé du poste ne sert que si elle devait rester.
+        bench.chat(Chat::Nobody);
+        assert_eq!(bench.reader.owner() == Owner::Us, machine && stays && back < 9, "{case}");
+        assert_eq!(bench.files().is_empty(), !stays, "{case}");
+    }
+}
+
+/// Le dossier de l'app a été vidé, et pas le trousseau : la clé qui y reste est à on ne sait qui.
+/// Elle part avant que la trace dise « au poste », ou nomme un compte : l'app arrêtée juste après
+/// la trace ne la trouve plus.
+#[test]
+fn une_cle_sans_trace_ne_devient_celle_de_personne() {
+    let server = "https://marees.exemple.fr";
+    let orphan = |name: &str| {
+        let bench = Bench::new(name, server);
+        std::fs::remove_dir_all(&bench.reader.data).unwrap();
+        bench.configure(server, ALONE);
+        bench
+    };
+    for chat in [Chat::Nobody, Chat::Open("@autre:exemple.fr".into())] {
+        // La trace ne peut pas s'écrire : la clé d'avant était déjà partie.
+        let bench = orphan("orpheline");
+        bench.chat(chat.clone());
+        let inside = bench.reader.trace().with_extension("nouveau").join("dedans");
+        std::fs::create_dir_all(&inside).unwrap();
+        assert_eq!(bench.typed("autre-cle").unwrap_err(), Reader::NOT_KEPT, "{chat:?}");
+        assert!(bench.vault_is_empty() && bench.reader.owner() == Owner::Nobody, "{chat:?}");
+        std::fs::remove_dir_all(inside.parent().unwrap()).unwrap();
+        // Puis elle s'écrit, et la nouvelle clé ne remplace rien.
+        bench.keep("autre-cle");
+        assert!(bench.holds("autre-cle") && bench.vault.replaced.lock().unwrap().is_none(), "{chat:?}");
+    }
+    // Le trousseau se tait : aucune trace, donc rien ne sert.
+    let bench = orphan("orpheline-muette");
+    bench.chat(Chat::Nobody);
+    bench.vault.mute.store(true, Ordering::SeqCst);
+    assert!(bench.typed("autre-cle").unwrap_err().starts_with("Le trousseau de ce poste a refusé la clé"));
+    assert!(bench.files().is_empty() && bench.holds(KEY));
+    // Rien n'allait être gardé : rien ne part.
+    bench.vault.mute.store(false, Ordering::SeqCst);
+    bench.chat(Chat::Unsure);
+    assert!(bench.typed("autre-cle").is_err() && bench.holds(KEY));
 }
 
 // ------------------------------------------------------- la session du chat

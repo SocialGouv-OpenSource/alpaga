@@ -3,7 +3,11 @@
 //! trousseau, ni navigateur) et l'écran dessiné sur un faux terminal. Sans
 //! réseau ni compte réel.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode};
 use alpaga_tui::{
@@ -54,15 +58,29 @@ impl Banc {
     }
 
     /// Passe les événements du moteur à l'écran jusqu'à l'état voulu.
+    /// En cas d'échec, dit aussi la dernière erreur reçue, et ce qu'il y avait alors sur le
+    /// disque : une base qui ne s'ouvre pas a-t-elle perdu son dossier (#1281) ?
     async fn attendre(&mut self, quoi: &str, voulu: impl Fn(&Session) -> bool) {
+        let mut erreur: Option<(String, String)> = None;
         let attente = async {
             while !voulu(&self.appli.session) {
                 let evenement = self.recus.recv().await.expect("moteur arrêté");
                 self.appli.recevoir(&evenement.nom, &evenement.json);
+                if let Session::LoggedOut { error: Some(recue), .. } = &self.appli.session
+                    && erreur.as_ref().is_none_or(|(connue, _)| connue != recue)
+                {
+                    erreur = Some((recue.clone(), sur_le_disque(&self.dossier)));
+                }
             }
         };
         if tokio::time::timeout(PATIENCE, attente).await.is_err() {
-            panic!("attente trop longue : {quoi} ; état : {:?}", self.appli.session);
+            let etat = &self.appli.session;
+            let (erreur, alors) = erreur.unwrap_or_else(|| ("aucune".into(), "sans objet".into()));
+            let fin = sur_le_disque(&self.dossier);
+            panic!(
+                "attente trop longue : {quoi} ; état : {etat:?}\n\
+                 dernière erreur : {erreur}\nsur le disque à cette erreur : {alors}\nà la fin : {fin}"
+            );
         }
     }
 
@@ -85,6 +103,21 @@ impl Drop for Banc {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dossier);
     }
+}
+
+/// Le dossier de l'essai existe-t-il encore, et que contient-il ? Des noms seulement.
+fn sur_le_disque(dossier: &Path) -> String {
+    fn noms(dossier: &Path, trouves: &mut Vec<PathBuf>) {
+        for chemin in std::fs::read_dir(dossier).into_iter().flatten().flatten().map(|entree| entree.path()) {
+            noms(&chemin, trouves);
+            trouves.push(chemin);
+        }
+    }
+    let mut trouves = Vec::new();
+    noms(dossier, &mut trouves);
+    trouves.sort();
+    let trouves: Vec<_> = trouves.iter().filter_map(|chemin| chemin.strip_prefix(dossier).ok()).collect();
+    format!("dossier {} {trouves:?}", if dossier.is_dir() { "présent" } else { "absent" })
 }
 
 /// Le lien de retour qu'enverrait le serveur : celui que la connexion a donné à

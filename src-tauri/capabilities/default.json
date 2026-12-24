@@ -1,14 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Fenêtre principale : déplacement par la barre de titre (Mac), thème de la fenêtre, zoom au clavier (⌘ + et ⌘ −, Ctrl sous Windows et Linux)",
+  "description": "Fenêtre principale : événements du moteur, déplacement et agrandissement par la barre de titre (Mac). Rien qui vise une autre fenêtre par son étiquette au-delà : le zoom et le thème passent par des commandes de l'app qui ne visent que l'appelant, et la fenêtre principale n'a ni menus ni zoom de Tauri (#1033, fenêtre de confirmation de l'adresse de la synthèse).",
   "windows": [
     "main"
   ],
   "permissions": [
-    "core:default",
+    "core:event:default",
     "core:window:allow-start-dragging",
-    "core:window:allow-set-theme",
-    "core:webview:allow-set-webview-zoom"
+    "core:window:allow-internal-toggle-maximize"
   ]
 }

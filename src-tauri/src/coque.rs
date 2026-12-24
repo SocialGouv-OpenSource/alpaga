@@ -747,8 +747,9 @@ impl Shell {
     /// Donne tout l'écran à cet onglet. Seulement si sa déclaration y a droit,
     /// et s'il est devant avec sa page chargée. Vrai si cela change quelque chose.
     fn enter_full(&self, key: &str) -> bool {
-        let front = self.front_view() == Some(key);
+        // Lu sous le verrou qui donne l'écran : l'onglet devant ne change pas entre les deux.
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view() == Some(key);
         let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else { return false };
         if !front || !tab.integration.fullscreen || tab.closing.is_some() || inner.full.is_some() {
             return false;
@@ -826,8 +827,8 @@ impl Shell {
     /// Sort du plein écran : `only_if_gone`, seulement si son onglet n'est plus
     /// devant avec sa page, ou se ferme. Rend l'onglet qui l'avait.
     fn leave_full(&self, only_if_gone: bool) -> Option<&'static str> {
-        let front = self.front_view();
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view();
         let key = inner.full?;
         let closing = inner.tabs.iter().any(|tab| tab.key() == key && tab.closing.is_some());
         if only_if_gone && front == Some(key) && !closing {
