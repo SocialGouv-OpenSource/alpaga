@@ -199,6 +199,9 @@ pub struct Source {
     pub query: fn(&Path) -> Configured,
     /// Ce que la page reçoit, à l'ouverture puis à chaque lecture.
     pub shown: fn(&Path, &State) -> serde_json::Value,
+    /// Le fichier écrit par le moteur où elle le lit en se chargeant. Chaque lecture le
+    /// refait : une page rechargée retrouve ce qu'elle a reçu en dernier.
+    pub file: &'static str,
 }
 
 /// Un fichier de la page, embarqué dans le binaire de l'app.
@@ -240,7 +243,7 @@ pub struct Integration {
     /// Les fichiers embarqués dans le binaire : pour une page de l'app, qui n'a
     /// alors ni dossier ni ressource à déclarer au paquet.
     pub embedded: &'static [Embedded],
-    /// Les fichiers que le moteur écrit lui-même à l'ouverture, par leur chemin.
+    /// Les fichiers que le moteur écrit lui-même, par leur chemin.
     pub generated: &'static [&'static str],
     pub page: Page,
     pub permissions: &'static [Permission],
@@ -368,6 +371,10 @@ impl Integration {
         check(!self.messages.contains(&SHELL_GENRE), "genre de message réservé à la coque");
         check(!self.messages.contains(&REFRESH_GENRE), "genre de message réservé à la source");
         check(self.source.is_none_or(|source| !source.secret.trim().is_empty()), "source sans nom pour son secret");
+        check(
+            self.source.is_none_or(|source| self.generated.contains(&source.file)),
+            "source sans le fichier où la page la lit",
+        );
         // Ce que le moteur lit pour elle ne doit pas pouvoir repartir d'elle.
         check(self.source.is_none() || self.network == Network::None, "source lue pour une page qui a son réseau");
         check(self.own_code || self.allows(Permission::Microphone), "code d'un autre éditeur, sans droit au micro");

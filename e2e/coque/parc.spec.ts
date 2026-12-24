@@ -545,7 +545,9 @@ test("la voix : ouverte par la coque, coupée par elle, et rien ne part sans ges
   expect(await recus(page)).toEqual(["ouvrir"]);
   await moteur({ etat: "refus", raison: "Un autre onglet se sert du micro." });
   await expect(etat(page)).toHaveText("Un autre onglet se sert du micro.");
-  await expect(micro).toHaveAttribute("aria-pressed", "false");
+  // Son nom dit ce qu'il fera : un état « enfoncé » en plus dirait le contraire.
+  await expect(micro).toHaveText("Parler");
+  await expect(micro).not.toHaveAttribute("aria-pressed");
   // Accordé : le signe se voit, fiche ouverte comprise.
   await micro.click();
   await moteur({ etat: "pret" });
@@ -595,6 +597,22 @@ test("dicté, le nom exact d'un produit passe avant un mot réservé ; le micro 
   await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
   await moteur({ etat: "texte", rang: 3, texte: "Stop micro." });
   await expect(page.locator("#micro")).toHaveText("Parler");
+});
+
+test("« coupe le micro », écrit : inconnu sans la voix, dit déjà fait si le micro est fermé, et coupe s'il est ouvert", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO });
+  await commander(page, "coupe le micro");
+  await expect(etat(page)).toHaveText(/^Aucun résultat\./);
+  await page.unrouteAll();
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  await commander(page, "coupe le micro");
+  await expect(etat(page)).toHaveText("Le micro est déjà coupé.");
+  await page.locator("#micro").click();
+  await moteurDe(page)({ etat: "pret" });
+  await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
+  await commander(page, "coupe le micro");
+  await expect(etat(page)).toHaveText("Micro coupé.");
 });
 
 test("la barre d'espace n'ouvre et ne coupe le micro que depuis son bouton", async ({ page }) => {
@@ -791,7 +809,9 @@ test("poste lent : la coupure d'avant, arrivée tard, ne ferme pas une écoute r
   await expect(etat(page)).toHaveText(/^Micro coupé\s?: trois minutes sans ordre\.$/);
 });
 
-test("le micro s'arrête seul, ou est refusé : la raison est dite, et survit au rechargement", async ({ page }) => {
+test("le micro s'arrête seul, ou est refusé : la raison est dite, et survit au rechargement", async ({ page, browserName }) => {
+  // Chromium se dit ici sous Windows, WebKit sur Mac : à chacun les mots de ses réglages.
+  const refuse = browserName === "chromium" ? /^Le micro est refusé\. .* dans Paramètres, / : /^Le micro est refusé\. .* dans Réglages Système, /;
   await simulerLeMicro(page);
   await page.addInitScript(() => {
     const ouvrir = navigator.mediaDevices.getUserMedia;
@@ -818,9 +838,9 @@ test("le micro s'arrête seul, ou est refusé : la raison est dite, et survit au
   await page.evaluate(() => sessionStorage.setItem("refuser", "oui"));
   await micro.click();
   await moteur({ etat: "pret" });
-  await expect(etat(page)).toHaveText(/^Le micro est refusé\./);
+  await expect(etat(page)).toHaveText(refuse);
   await recharger(page);
-  await expect(etat(page)).toHaveText(/^Le micro est refusé\./);
+  await expect(etat(page)).toHaveText(refuse);
   expect(await ecoutes(page)).toEqual([]);
 });
 

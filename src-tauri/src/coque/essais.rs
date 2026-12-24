@@ -1066,6 +1066,41 @@ fn fermer_une_page_abandonne_sa_lecture() {
     assert_eq!(own.matches("    refresh(app, key);").count(), 1);
 }
 
+/// Une page rechargée relit le fichier de sa source, et y trouve ce qu'elle a reçu en dernier.
+/// Un fichier qu'elle n'avait pas ne naît pas ainsi, et rien ne survit à sa vue.
+#[test]
+fn une_page_rechargee_retrouve_sa_derniere_lecture() {
+    const RELEVE: Integration = {
+        let mut integration = TABLEAU;
+        integration.key = "releve";
+        integration.scheme = "alpaga-releve";
+        integration.generated = &["releve.json", "autre.json"];
+        integration
+    };
+    let written = |body: &str| vec![Generated { path: "releve.json", body: body.into() }];
+    let shell = Shell::new();
+    shell.reserve(&RELEVE, notes()).unwrap();
+    let rules = Arc::new(Rules::new(&RELEVE, Vec::new(), None, written("inventé")).unwrap());
+    shell.ruled_by("releve", &rules);
+    shell.rewrite("releve", "releve.json", b"lu".to_vec());
+    shell.rewrite("releve", "autre.json", b"lu".to_vec());
+    shell.rewrite("absent", "releve.json", b"ailleurs".to_vec());
+    assert_eq!(rules.written("releve.json").as_deref(), Some(&b"lu"[..]));
+    assert_eq!(rules.written("autre.json"), None);
+    // L'onglet ne retient pas la vue : elle partie, ses produits aussi.
+    assert_eq!((Arc::strong_count(&rules), Arc::weak_count(&rules)), (1, 1));
+    drop(rules);
+    shell.rewrite("releve", "releve.json", b"lu".to_vec());
+
+    // Le fichier d'abord, la page ensuite. Lu dans le source : ce chemin demande l'app.
+    let own = include_str!("source.rs");
+    let body = own.split("pub fn refresh(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(body.find("SHELL.rewrite(key, file, detail").unwrap() < body.find("super::eval(").unwrap());
+    let shell = include_str!("../coque.rs");
+    let open = shell.split("pub fn open(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(open.find("SHELL.ruled_by(").unwrap() < open.find("vue::build(").unwrap());
+}
+
 /// Toute action qui peut ouvrir une page passe par `act`, qui la referme si la session du
 /// chat s'est fermée entre-temps. Lu dans le source : ce chemin demande l'app.
 #[test]

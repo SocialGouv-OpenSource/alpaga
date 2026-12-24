@@ -62,7 +62,7 @@ pub const PARC: Integration = {
         Embedded { path: "capture.js", body: include_bytes!("parc/capture.js") },
     ];
     parc.generated = &[DATA];
-    parc.source = Some(Source { secret: "Clé d’accès à Grist", query: grist::query, shown });
+    parc.source = Some(Source { secret: "Clé d’accès à Grist", query: grist::query, shown, file: DATA });
     parc.title = "Le PARC";
     parc.icon = Icon::Grid;
     parc.setting = Setting {

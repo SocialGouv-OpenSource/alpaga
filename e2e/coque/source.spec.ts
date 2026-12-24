@@ -235,3 +235,23 @@ test("micro coupé par un rechargement : la page relit ses produits, et un éche
   await rendre(page, lus(DEMO, { erreur: ERREUR }));
   await expect(etat(page)).toHaveText(`Produits non relus\u00a0: ${ERREUR}.`);
 });
+
+test("rechargée, la page retrouve ce qu'elle a reçu en dernier, avant toute réponse de la source", async ({ page }) => {
+  await simulerLeMicro(page);
+  // Ouverte sur le jeu inventé : rien n'avait encore été lu.
+  const inventes = AVANT.map((p) => ({ ...p, nom: `Faux ${p.nom}` }));
+  let fichier: object = { ...lus(inventes, { quand: null }), demonstration: "les produits de ce poste n’ont pas encore été lus", voix: true };
+  await ouvrirParc(page, () => fichier);
+  await expect(page.locator("#demonstration")).toBeVisible();
+  // Le moteur refait le fichier, puis le dit à la page (`source::refresh`).
+  fichier = { ...lus(DEMO), voix: true };
+  await rendre(page, fichier);
+  await tuile(page, "Bigorneau").click();
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await page.locator("#micro").click();
+  await moteurDe(page)({ etat: "pret" });
+  await recharger(page);
+  await expect(page.locator("#demonstration")).toBeHidden();
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await expect(page.locator("#mur .tuile")).toHaveCount(DEMO.length);
+});

@@ -6,7 +6,7 @@
 //! fichier) passe donc par ici, et la réponse ne dépend que de la déclaration
 //! de l'intégration. Ce que la déclaration ne dit pas est refusé.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Mutex};
 
 use serde::Deserialize;
 
@@ -41,7 +41,7 @@ pub const FOCUS_END: &str = "fin";
 pub const FULLSCREEN_ON: &str = "plein-ecran";
 pub const FULLSCREEN_OFF: &str = "fin-plein-ecran";
 
-/// Un fichier que le moteur a écrit pour la page, à l'ouverture.
+/// Un fichier que le moteur écrit pour la page.
 #[derive(Clone, Debug)]
 pub struct Generated {
     pub path: &'static str,
@@ -54,7 +54,8 @@ pub struct Rules {
     hosts: Vec<Host>,
     /// Le dossier servi, sur le disque.
     pub(super) root: Option<PathBuf>,
-    pub(super) generated: Vec<Generated>,
+    /// Écrits à l'ouverture. Celui de la source est refait à chaque lecture.
+    generated: Mutex<Vec<Generated>>,
 }
 
 impl Rules {
@@ -82,7 +83,19 @@ impl Rules {
         if let Some(file) = generated.iter().find(|file| !integration.generated.contains(&file.path)) {
             return Err(format!("fichier «\u{a0}{}\u{a0}» écrit sans être déclaré", file.path));
         }
-        Ok(Self { integration, hosts, root, generated })
+        Ok(Self { integration, hosts, root, generated: Mutex::new(generated) })
+    }
+
+    /// Le fichier que le moteur a écrit sous ce nom, dans son dernier état.
+    pub(super) fn written(&self, path: &str) -> Option<Vec<u8>> {
+        self.generated.lock().unwrap().iter().find(|file| file.path == path).map(|file| file.body.clone())
+    }
+
+    /// Refait un fichier écrit à l'ouverture. Aucun autre ne peut naître ici.
+    pub(super) fn rewrite(&self, path: &str, body: Vec<u8>) {
+        if let Some(file) = self.generated.lock().unwrap().iter_mut().find(|file| file.path == path) {
+            file.body = body;
+        }
     }
 
     /// La vue ne charge que sa propre origine. Tout le reste est refusé : le

@@ -7,6 +7,11 @@ import { Phrases } from "./phrases.js";
 /** Ce que dit la page quand c'est la personne qui a coupé. */
 export const MICRO_COUPE = "Micro coupé.";
 
+/** Le système refuse : où l'autoriser, avec les mots de ce système. */
+const REFUSE = navigator.userAgent.includes("Windows")
+  ? "Le micro est refusé. Autorisez-le pour les applications de bureau dans Paramètres, Confidentialité et sécurité, Microphone."
+  : "Le micro est refusé. Autorisez Alpaga dans Réglages Système, Confidentialité et sécurité, Microphone.";
+
 const envoyer = (genre, rang, contenu) => window.ipc.postMessage(JSON.stringify({ genre, rang, contenu }));
 
 /** Des échantillons de 16 bits, en base 64. */
@@ -132,7 +137,7 @@ export class Ecoute {
       envoyer("ecoute", 0, "fermer");
       this.quitter(
         e.name === "NotAllowedError"
-          ? "Le micro est refusé. Autorisez Alpaga dans Réglages Système, Confidentialité et sécurité, Microphone."
+          ? REFUSE
           : "Aucun micro utilisable. Vérifiez votre entrée audio.",
         "erreur",
       );

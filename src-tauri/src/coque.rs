@@ -60,7 +60,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::{
-        Arc, Mutex, Once,
+        Arc, Mutex, Once, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
@@ -227,6 +227,8 @@ struct Open {
     counting: bool,
     /// Sa page se recharge : ce que le moteur lui dit attend qu'elle soit revenue.
     reloading: Option<Vec<String>>,
+    /// Les règles de sa vue, tant qu'elle existe : elles portent les fichiers écrits pour elle.
+    rules: Weak<Rules>,
 }
 
 impl Open {
@@ -250,6 +252,7 @@ impl Open {
             refused: 0,
             counting: false,
             reloading: None,
+            rules: Weak::new(),
         }
     }
 
@@ -635,6 +638,21 @@ impl Shell {
         self.loaded()
     }
 
+    /// Les règles de la vue qui s'ouvre dans cet onglet.
+    fn ruled_by(&self, key: &str, rules: &Arc<Rules>) {
+        if let Some(tab) = self.0.lock().unwrap().tabs.iter_mut().find(|tab| tab.key() == key) {
+            tab.rules = Arc::downgrade(rules);
+        }
+    }
+
+    /// Refait un fichier écrit pour la page de cet onglet : rechargée, elle lira celui-là.
+    fn rewrite(&self, key: &str, file: &str, body: Vec<u8>) {
+        let rules = self.0.lock().unwrap().tabs.iter().find(|tab| tab.key() == key).and_then(|tab| tab.rules.upgrade());
+        if let Some(rules) = rules {
+            rules.rewrite(file, body);
+        }
+    }
+
     /// La page de cet onglet se recharge.
     fn reload(&self, key: &str) {
         let mut inner = self.0.lock().unwrap();
@@ -819,6 +837,7 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
     }
     restore(app);
     let page = SHELL.reserve(integration, behaviour.clone())?;
+    SHELL.ruled_by(integration.key, &rules);
 
     let key = integration.key;
     let spec = vue::Spec {

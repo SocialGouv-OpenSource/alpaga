@@ -458,6 +458,8 @@ function bouger(sens) {
   } else if (departements.length) ouvrirDepartement(sens > 0 ? departements[0] : departements.at(-1));
 }
 
+const INCONNUE = "Aucun résultat. Essayez un nom de produit, un département, ou «\u00a0retour au mur\u00a0».";
+
 /** Fait ce que dit un texte, écrit ou dicté. Rend vrai si l'ordre a eu un effet. */
 function lancer(texte, options) {
   const suite = interpreter(texte, options);
@@ -473,7 +475,10 @@ function lancer(texte, options) {
       bouger(suite.sens);
       return true;
     case "silence":
-      if (ecoute?.etat !== "ferme") ecoute?.basculer();
+      // Sans micro ici, c'est une commande comme une autre, inconnue.
+      if (!ecoute) return echouer(INCONNUE);
+      if (ecoute.etat === "ferme") dire("Le micro est déjà coupé.");
+      else ecoute.basculer();
       return true;
     case "choisir": {
       const i = groupe && choisi < 0 && suite.n >= 1 && suite.n <= PAR_PAGE ? groupe.ids[page * PAR_PAGE + suite.n - 1] : undefined;
@@ -491,7 +496,7 @@ function lancer(texte, options) {
     case "vide":
       return echouer("Précisez le nom du produit après la commande.");
     default:
-      return echouer("Aucun résultat. Essayez un nom de produit, un département, ou «\u00a0retour au mur\u00a0».");
+      return echouer(INCONNUE);
   }
 }
 
@@ -514,7 +519,6 @@ function preparerLaVoix() {
   ecoute = new Ecoute({
     dire,
     montrer(etat, niveau) {
-      micro.setAttribute("aria-pressed", String(etat !== "ferme"));
       micro.dataset.etat = etat;
       micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
       micro.style.setProperty("--niveau", niveau);
