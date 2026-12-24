@@ -2,7 +2,7 @@
 # Windows. « quitter » est repris d'essai-ouvertures-windows.ps1.
 #
 # Usage : pwsh windows.ps1 quitter <pid> | photo <fichier.png|.bmp> | droits <fichier> | approuve <certificat> | fenetres toutes
-#         | tenir <pid> | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reduire|reel|x>" | fenetre <fichier>
+#         | tenir <pid> | devant <pid> | clic "<pid>|<x>|<y>" | touche "<pid>|<agrandir|reduire|reel|x>" | fenetre <fichier>
 param([Parameter(Mandatory)] [string] $Geste, [Parameter(Mandatory)] [string] $Quoi)
 $ErrorActionPreference = "Stop"
 try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch { }
@@ -11,9 +11,27 @@ try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catc
 function Faute([string] $Mot) { [Console]::Error.WriteLine($Mot); exit 1 }
 
 # Une fenêtre pour éprouver les mains sans l'app (`eprouverLesMains`). Son champ du bas est hors de
-# l'écran, comme celui d'une app plus haute que lui. Elle écrit où il est, et ce qu'il contient.
+# l'écran, comme celui d'une app plus haute que lui. Elle écrit où il est, ce qu'il
+# contient, et si elle est devant.
 if ($Geste -eq "fenetre") {
   Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Devanture {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr fenetre, StringBuilder nom, int taille);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint geste, uint x, uint y, uint donnee, UIntPtr plus);
+  /// « oui » si cette fenêtre est devant ; sinon, la sorte de celle qui y est.
+  public static string Qui(IntPtr fenetre) {
+    IntPtr devant = GetForegroundWindow();
+    if (devant == fenetre) return "oui";
+    var nom = new StringBuilder(256); GetClassNameW(devant, nom, 256);
+    return devant == IntPtr.Zero ? "aucune" : nom.ToString();
+  }
+}
+"@
   $libre = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $essai = New-Object System.Windows.Forms.Form
   $essai.Text = "Essai des mains"
@@ -26,8 +44,23 @@ if ($Geste -eq "fenetre") {
   $champ = New-Object System.Windows.Forms.TextBox
   $champ.Dock = "Bottom"; $champ.TabIndex = 1
   $essai.Controls.Add($autre); $essai.Controls.Add($champ)
-  $dire = { [IO.File]::WriteAllText($Quoi, "$($champ.Left + 40)|$($champ.Top + 10)|$($champ.Text)") }
-  $essai.add_Shown({ $essai.Activate() }); $essai.add_Shown($dire); $essai.add_Resize($dire); $champ.add_TextChanged($dire)
+  $dire = { [IO.File]::WriteAllText($Quoi, "$($champ.Left + 40)|$($champ.Top + 10)|$($champ.Text)|$([Devanture]::Qui($essai.Handle))") }
+  # Windows refuse le premier plan à un programme lancé en fond, même s'il le demande. Un vrai clic le
+  # donne toujours : dans le vide de la fenêtre, entre ses deux champs. Le temps de l'obtenir, elle
+  # passe par-dessus tout. Les gestes sur l'app, plus bas, ne la forcent jamais devant.
+  $essai.add_Shown({
+    $essai.TopMost = $true
+    $vide = $essai.PointToScreen((New-Object System.Drawing.Point 450, 200))
+    for ($i = 0; $i -lt 20 -and [Devanture]::Qui($essai.Handle) -ne "oui"; $i++) {
+      [System.Windows.Forms.Cursor]::Position = $vide
+      [Devanture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+      [Devanture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+      for ($j = 0; $j -lt 10; $j++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
+    }
+    $essai.TopMost = $false
+    [void] $autre.Focus()
+  })
+  $essai.add_Shown($dire); $essai.add_Resize($dire); $champ.add_TextChanged($dire)
   [System.Windows.Forms.Application]::Run($essai)
   exit 0
 }
@@ -59,10 +92,11 @@ if ($Geste -eq "approuve") {
   exit 0
 }
 
-if ($Geste -in "tenir", "clic", "touche") {
+if ($Geste -in "tenir", "clic", "touche", "devant") {
   Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 public static class Mains {
   [StructLayout(LayoutKind.Sequential)] struct Point { public int X; public int Y; }
@@ -71,6 +105,7 @@ public static class Mains {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr fenetre, ref Point point);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
   [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr fenetre, uint quoi);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr fenetre, out uint pid);
@@ -80,6 +115,15 @@ public static class Mains {
   /// Le programme de cette fenêtre.
   static uint Programme(IntPtr fenetre) { uint pid = 0; GetWindowThreadProcessId(fenetre, out pid); return pid; }
   public static uint QuiEstDevant() { return Programme(GetForegroundWindow()); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr fenetre, StringBuilder nom, int taille);
+  /// Une fenêtre, en clair : son numéro, sa sorte, sa place.
+  static string Dire(IntPtr fenetre) {
+    if (fenetre == IntPtr.Zero) return "aucune";
+    var nom = new StringBuilder(256); GetClassNameW(fenetre, nom, 256);
+    Cadre c; GetWindowRect(fenetre, out c);
+    return fenetre.ToInt64() + " " + nom + " " + (c.Droite - c.Gauche) + "x" + (c.Bas - c.Haut) + " en " + c.Gauche + "," + c.Haut;
+  }
+  public static string Etat(IntPtr fenetre) { return "la sienne " + Dire(fenetre) + " ; devant " + Dire(GetForegroundWindow()); }
   public static void Points() { SetProcessDPIAware(); }
   /// Dans cette place, et pas plus grande qu'elle. Rend sa taille, ou rien si elle déborde encore.
   public static string Tenir(IntPtr fenetre, int x, int y, int large, int haut) {
@@ -99,14 +143,16 @@ public static class Mains {
     return GetForegroundWindow() == fenetre;
   }
   // Rend le programme qui recevrait le clic à sa place ; zéro si le clic est parti dans l'app.
-  // Un point hors de l'écran n'a pas de fenêtre : la souris serait ramenée au bord, sur une autre.
+  // Hors de l'écran, Windows dit quand même « l'app », mais ramène la souris au bord, sur la barre des
+  // tâches : on regarde donc où elle est vraiment arrivée.
   public static long Cliquer(IntPtr fenetre, int x, int y) {
     var point = new Point { X = x, Y = y };
     ClientToScreen(fenetre, ref point);
-    IntPtr dessous = WindowFromPoint(point);
-    if (dessous == IntPtr.Zero) return -1;
-    if (GetAncestor(dessous, 2) != fenetre) return Programme(dessous);
     SetCursorPos(point.X, point.Y); Thread.Sleep(150);
+    Point arrivee; GetCursorPos(out arrivee);
+    if (arrivee.X != point.X || arrivee.Y != point.Y) return -1;
+    IntPtr dessous = WindowFromPoint(point);
+    if (GetAncestor(dessous, 2) != fenetre) return Programme(dessous);
     mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(80);
     mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
     return 0;
@@ -123,6 +169,12 @@ public static class Mains {
   $fenetre = (Get-Process -Id ([int] $morceaux[0])).MainWindowHandle
   if ($fenetre -eq [IntPtr]::Zero) { Faute "l'app n'a pas de fenêtre" }
   function Nommer($numero) { (Get-Process -Id $numero -ErrorAction SilentlyContinue).ProcessName }
+  # Sans rien toucher : pour savoir quel geste a fait perdre le premier plan.
+  if ($Geste -eq "devant") {
+    [Mains]::Points()
+    Write-Output "$([Mains]::Etat($fenetre)), à « $(Nommer ([Mains]::QuiEstDevant())) »"
+    exit 0
+  }
   if ($Geste -eq "tenir") {
     [Mains]::Points()
     Add-Type -AssemblyName System.Windows.Forms

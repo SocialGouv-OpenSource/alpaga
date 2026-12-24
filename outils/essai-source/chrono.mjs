@@ -26,7 +26,7 @@ function gestes(poste, travail) {
     presentation: [SUIVI],
     dock: [SUIVI],
     fenetresDuDock: [SUIVI],
-    souris: [SUIVI, "milieu"],
+    souris: [LIMITE, "milieu"],
     bande: [2000],
     ecran: [LIMITE],
     clePresente: [LIMITE],
