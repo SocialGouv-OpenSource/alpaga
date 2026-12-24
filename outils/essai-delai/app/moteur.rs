@@ -1,0 +1,240 @@
+//! La reconnaissance de la parole, sur le poste : un modèle Whisper au format
+//! CTranslate2, lu tel quel par `ct2rs-sys`.
+//!
+//! Prototype pour mesurer. Le son entre en mono, 16 kHz, 16 bits, et ressort en
+//! texte. Rien n'est écrit nulle part. Le spectrogramme et les jetons sont faits
+//! ici : cela tient en deux pages, et évite plusieurs dépendances.
+
+use std::{collections::HashMap, f64::consts::PI, path::Path};
+
+use anyhow::{Context, Result, ensure};
+use ct2rs_sys::{ComputeType, Config, Device, StorageView, Whisper, WhisperOptions};
+
+pub const RATE: usize = 16_000;
+/// Ce qu'un segment peut durer : au-delà, il est refusé.
+pub const MAX_SECONDS: usize = 13;
+const FFT: usize = 400;
+const HOP: usize = 160;
+const MELS: usize = 80;
+/// Whisper lit toujours trente secondes ; ce qui manque est du silence.
+const FRAMES: usize = 3000;
+/// En dessous de ce niveau, il n'y a rien à entendre.
+const SILENCE: f32 = 0.006;
+/// Jetons d'indices au plus : chacun allonge le calcul.
+const MAX_HINTS: usize = 120;
+
+pub struct Engine {
+    model: Whisper,
+    tokens: Tokens,
+    mel: Mel,
+}
+
+impl Engine {
+    /// `threads` : fils de calcul.
+    pub fn load(folder: &Path, threads: usize) -> Result<Self> {
+        let config = Config {
+            device: Device::CPU,
+            compute_type: ComputeType::INT8,
+            num_threads_per_replica: threads,
+            ..Config::default()
+        };
+        Ok(Self {
+            tokens: Tokens::read(&folder.join("tokenizer.json"))?,
+            model: Whisper::new(folder, config).context("modèle illisible")?,
+            mel: Mel::new(),
+        })
+    }
+
+    /// Le texte entendu, en français ; vide s'il n'y a rien. `hints` : des mots
+    /// attendus, qui aident le modèle à les écrire.
+    pub fn transcribe(&self, sound: &[i16], hints: &str) -> Result<String> {
+        ensure!(sound.len() <= MAX_SECONDS * RATE, "segment trop long");
+        let sound: Vec<f32> = sound.iter().map(|value| f32::from(*value) / 32768.0).collect();
+        if sound.iter().all(|value| value.abs() < SILENCE) {
+            return Ok(String::new());
+        }
+        let mut features = self.mel.of(&sound);
+        let view = StorageView::new(&[1, MELS, FRAMES], &mut features, Device::CPU)?;
+        let mut prompt: Vec<String> = Vec::new();
+        let hints = self.tokens.split(hints);
+        if !hints.is_empty() {
+            prompt.push("<|startofprev|>".into());
+            prompt.extend(hints.into_iter().take(MAX_HINTS));
+        }
+        prompt.extend(["<|startoftranscript|>", "<|fr|>", "<|transcribe|>", "<|notimestamps|>"].map(String::from));
+        let options = WhisperOptions {
+            beam_size: 3,
+            max_length: prompt.len() + 52,
+            return_no_speech_prob: true,
+            ..WhisperOptions::default()
+        };
+        let results = self.model.generate(&view, &[prompt], &options)?;
+        let Some(result) = results.first().filter(|result| result.no_speech_prob < 0.85) else {
+            return Ok(String::new());
+        };
+        Ok(result.sequences.first().map(|sequence| self.tokens.join(sequence)).unwrap_or_default())
+    }
+}
+
+/// Les jetons du modèle : des octets, écrits avec un alphabet à eux (celui de GPT-2).
+struct Tokens {
+    known: HashMap<String, ()>,
+    longest: usize,
+}
+
+impl Tokens {
+    fn read(path: &Path) -> Result<Self> {
+        let file: serde_json::Value = serde_json::from_slice(&std::fs::read(path).context("jetons absents")?)?;
+        let vocabulary = file["model"]["vocab"].as_object().context("jetons illisibles")?;
+        let longest = vocabulary.keys().map(|token| token.chars().count()).max().unwrap_or(0);
+        Ok(Self { known: vocabulary.keys().map(|token| (token.clone(), ())).collect(), longest })
+    }
+
+    /// Le caractère qui écrit cet octet dans un jeton.
+    fn letter(byte: u8) -> char {
+        let printable = |b: u8| (33..=126).contains(&b) || (161..=172).contains(&b) || b >= 174;
+        if printable(byte) {
+            return char::from(byte);
+        }
+        let rank = (0..byte).filter(|b| !printable(*b)).count() as u32;
+        char::from_u32(256 + rank).unwrap_or('?')
+    }
+
+    /// Découpe un texte en jetons connus, le plus long d'abord : assez pour des indices.
+    fn split(&self, text: &str) -> Vec<String> {
+        if text.trim().is_empty() {
+            return Vec::new();
+        }
+        let letters: Vec<char> = format!(" {}", text.trim()).bytes().map(Self::letter).collect();
+        let (mut tokens, mut at) = (Vec::new(), 0);
+        while at < letters.len() {
+            let most = self.longest.min(letters.len() - at);
+            let token = (1..=most)
+                .rev()
+                .map(|length| letters[at..at + length].iter().collect::<String>())
+                .find(|token| self.known.contains_key(token));
+            at += token.as_ref().map_or(1, |token| token.chars().count());
+            tokens.extend(token);
+        }
+        tokens
+    }
+
+    fn join(&self, tokens: &[String]) -> String {
+        let bytes: HashMap<char, u8> = (0..=255).map(|byte| (Self::letter(byte), byte)).collect();
+        let text = tokens.iter().filter(|token| !token.starts_with("<|")).flat_map(|token| token.chars());
+        let raw: Vec<u8> = text.filter_map(|letter| bytes.get(&letter).copied()).collect();
+        String::from_utf8_lossy(&raw).trim().to_owned()
+    }
+}
+
+/// Le spectrogramme de Whisper : quatre-vingts bandes, dix millisecondes par image.
+struct Mel {
+    window: Vec<f64>,
+    /// Pour chaque bande, sa première fréquence et ses poids.
+    bands: Vec<(usize, Vec<f64>)>,
+}
+
+impl Mel {
+    fn new() -> Self {
+        // Échelle de Slaney : droite jusqu'à 1 000 Hz, logarithmique au-dessus.
+        let step = 6.4f64.ln() / 27.0;
+        let hertz = |mel: f64| if mel < 15.0 { mel * 200.0 / 3.0 } else { 1000.0 * (step * (mel - 15.0)).exp() };
+        let top = 15.0 + (RATE as f64 / 2.0 / 1000.0).ln() / step;
+        let edges: Vec<f64> = (0..MELS + 2).map(|i| hertz(top * i as f64 / (MELS + 1) as f64)).collect();
+        let bands = edges
+            .windows(3)
+            .map(|edge| {
+                let weight = |bin: usize| {
+                    let hz = (bin * RATE) as f64 / FFT as f64;
+                    let rise = (hz - edge[0]) / (edge[1] - edge[0]);
+                    let fall = (edge[2] - hz) / (edge[2] - edge[1]);
+                    rise.min(fall).max(0.0) * 2.0 / (edge[2] - edge[0])
+                };
+                let first = (0..=FFT / 2).find(|bin| weight(*bin) > 0.0).unwrap_or(0);
+                (first, (first..=FFT / 2).map(weight).take_while(|w| *w > 0.0).collect())
+            })
+            .collect();
+        let window = (0..FFT).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f64 / FFT as f64).cos()).collect();
+        Self { window, bands }
+    }
+
+    fn of(&self, sound: &[f32]) -> Vec<f32> {
+        // L'image est centrée sur son instant : le début se prolonge en miroir.
+        let half = FFT / 2;
+        let at = |i: isize| sound.get(i.unsigned_abs()).copied().map_or(0.0, f64::from);
+        // Au-delà du son, tout est silence : une seule valeur, inutile à calculer.
+        let used = (sound.len() / HOP + 3).min(FRAMES);
+        let mut out = vec![1e-10f64.log10(); MELS * FRAMES];
+        for frame in 0..used {
+            let start = (frame * HOP) as isize - half as isize;
+            let samples: Vec<(f64, f64)> = (0..FFT).map(|i| (at(start + i as isize) * self.window[i], 0.0)).collect();
+            let power: Vec<f64> = fft(&samples).iter().take(half + 1).map(|(re, im)| re * re + im * im).collect();
+            for (band, (first, weights)) in self.bands.iter().enumerate() {
+                let energy: f64 = weights.iter().zip(&power[*first..]).map(|(w, p)| w * p).sum();
+                out[band * FRAMES + frame] = energy.max(1e-10).log10();
+            }
+        }
+        let loudest = out.iter().copied().fold(f64::MIN, f64::max);
+        out.iter().map(|value| ((value.max(loudest - 8.0) + 4.0) / 4.0) as f32).collect()
+    }
+}
+
+/// Transformée de Fourier, par facteurs premiers (400 = 2⁴ × 5²).
+fn fft(input: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let n = input.len();
+    if n == 1 {
+        return input.to_vec();
+    }
+    let factor = (2..=n).find(|f| n.is_multiple_of(*f)).unwrap_or(n);
+    let size = n / factor;
+    let parts: Vec<Vec<(f64, f64)>> =
+        (0..factor).map(|r| fft(&input.iter().skip(r).step_by(factor).copied().collect::<Vec<_>>())).collect();
+    (0..n)
+        .map(|k| {
+            parts.iter().enumerate().fold((0.0, 0.0), |(re, im), (r, part)| {
+                let (sin, cos) = (-2.0 * PI * (r * k % n) as f64 / n as f64).sin_cos();
+                let (a, b) = part[k % size];
+                (re + a * cos - b * sin, im + a * sin + b * cos)
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une note pure tombe dans sa fréquence, et dans la bonne bande.
+    #[test]
+    fn une_note_tombe_dans_sa_bande() {
+        let note = |hz: f64| -> Vec<f32> {
+            (0..RATE).map(|i| (0.5 * (2.0 * PI * hz * i as f64 / RATE as f64).sin()) as f32).collect()
+        };
+        let wave: Vec<(f64, f64)> = note(1000.0).iter().take(FFT).map(|v| (f64::from(*v), 0.0)).collect();
+        let power: Vec<f64> = fft(&wave).iter().take(FFT / 2).map(|(re, im)| re * re + im * im).collect();
+        let peak = (0..power.len()).max_by(|a, b| power[*a].total_cmp(&power[*b])).unwrap();
+        assert_eq!(peak, 25);
+        let mel = Mel::new();
+        assert_eq!(mel.bands.len(), MELS);
+        let loudest = |sound: &[f32]| {
+            let out = mel.of(sound);
+            assert_eq!(out.len(), MELS * FRAMES);
+            // Le silence ajouté après le son est au plancher.
+            assert!(out[FRAMES - 1] <= out[50]);
+            (0..MELS).max_by(|a, b| out[a * FRAMES + 50].total_cmp(&out[b * FRAMES + 50])).unwrap()
+        };
+        let bands = [200.0, 1000.0, 4000.0].map(|hz| loudest(&note(hz)));
+        assert!(bands.is_sorted() && bands[0] < bands[1] && bands[1] < bands[2], "{bands:?}");
+    }
+
+    /// Les jetons écrivent des octets : les accents font l'aller-retour.
+    #[test]
+    fn les_jetons_font_l_aller_retour() {
+        let known = ["ĠGa", "let", "Ġ", "Ã", "©", "t"].map(|token| (token.to_owned(), ())).into();
+        let tokens = Tokens { known, longest: 3 };
+        assert_eq!(tokens.split("Galet été"), ["ĠGa", "let", "Ġ", "Ã", "©", "t", "Ã", "©"]);
+        assert_eq!(tokens.join(&tokens.split("Galet été")), "Galet été");
+        assert_eq!(tokens.join(&["<|fr|>".into(), "ĠGa".into(), "let".into()]), "Galet");
+        assert!(tokens.split("  ").is_empty());
+    }
+}

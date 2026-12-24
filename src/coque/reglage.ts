@@ -30,6 +30,8 @@ export interface SecretAttendu {
    * sert pas ou plus (intégration éteinte, configuration retirée), on ne peut que l'effacer.
    */
   etat: "absent" | "garde" | "autre" | "illisible" | "reste";
+  /** Saisi maintenant, il serait gardé par ce poste, sans compte : à dire avant la saisie. */
+  sansCompte?: boolean;
 }
 
 export interface MoteurDuReglage {

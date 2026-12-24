@@ -4,6 +4,8 @@
 
 /** Un nom a 80 lettres au plus (`parc.rs`), et trois fautes au plus : au-delà, rien à rapprocher. */
 const PLUS_LONG = 83;
+/** Un reste de deux lettres au plus est dans trop de noms pour en désigner un. */
+const RESTE = 2;
 
 /** Les listes que le fichier des produits désigne par leur rang (`parc.rs`). */
 export const PHASES = [
@@ -55,6 +57,7 @@ function distance(a, b) {
 const RETOUR = /^(dezoom(e|er|ez)?|retour|revenir|reviens|revenez|retourenarriere|(fermer?|fermez)lafiche|precedentniveau)$/;
 const MUR =
   /^((retour|revenir)?(au|surle|le)?mur|(retoural?)?accueil|(affiche[rz]?)?tout(afficher)?|(retourala)?vuedensemble|touslesproduits|dezoome[rz]?(tout|completement))$/;
+const SILENCE = /^(arrete[rz]?|coupe[rz]?|stop)(le)?micro(sil[tv](e|ous)plait|svp)?$/;
 const SUIVANT = /^(fiche|produit|page|choix|le|la)?(suivant|suivante|apres)$/;
 const PRECEDENT = /^(fiche|produit|page|choix|le|la)?(precedent|precedente|avant)$/;
 const ORDRE = [
@@ -104,7 +107,8 @@ export const departementsDe = (produits) => [...new Set(produits.map((p) => p.de
 
 /**
  * Prépare l'interprétation des commandes pour ces produits. La fonction rendue lit un texte
- * et dit quoi faire : `mur`, `retour`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
+ * et dit quoi faire : `mur`, `retour`, `silence`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
+ * `dicte` : le texte vient du micro.
  */
 export function creerCommandes(produits) {
   const departements = departementsDe(produits);
@@ -122,12 +126,15 @@ export function creerCommandes(produits) {
   const garder = (test) => tous.filter((i) => test(produits[i], i));
   const groupe = (ids, titre, plus = {}) => ({ action: "groupe", ids, titre, ...plus });
 
-  return function interpreter(texte) {
+  return function interpreter(texte, { dicte = false } = {}) {
     const commande = normaliser(texte);
     if (!commande) return { action: "mur" };
+    // Couper le micro à la voix passe avant tout, même avant un produit du même nom.
+    if (dicte && SILENCE.test(commande)) return { action: "silence" };
     // Le nom exact d'un produit passe avant tout mot réservé : « Accueil », « Veille »…
     if (!noms.includes(commande)) {
       if (MUR.test(commande)) return { action: "mur" };
+      if (SILENCE.test(commande)) return { action: "silence" };
       if (RETOUR.test(commande)) return { action: "retour" };
       if (SUIVANT.test(commande)) return { action: "bouger", sens: 1 };
       if (PRECEDENT.test(commande)) return { action: "bouger", sens: -1 };
@@ -154,7 +161,7 @@ export function creerCommandes(produits) {
       if (MUR.test(cle)) return { action: "mur" };
       if (/plusd(un|e1|1)(million|000000)/.test(cle))
         return groupe(garder((p) => p.audience === PLUS_D_UN_MILLION), "Plus d’un million d’utilisateurs par an");
-      if (cle.includes("plusde100000") || cle.includes("plusdecentmille"))
+      if (/plusde(100000|100mille|centmille)/.test(cle))
         return groupe(garder((p) => AU_DELA_DE_CENT_MILLE.includes(p.audience)), "Plus de 100 000 utilisateurs par an");
       const phase = PAR_PHASE.findIndex((forme) => forme.test(cle));
       if (phase !== -1) return groupe(garder((p) => p.phase === phase), PHASES[phase]);
@@ -165,7 +172,7 @@ export function creerCommandes(produits) {
     const ids =
       !nomme && alias.has(cle)
         ? alias.get(cle)
-        : garder((_, i) => noms[i].includes(cle)).sort((a, b) => Number(noms[b] === cle) - Number(noms[a] === cle));
+        : garder((_, i) => (nomme || cle.length > RESTE) && noms[i].includes(cle)).sort((a, b) => Number(noms[b] === cle) - Number(noms[a] === cle));
     if (ids.length) return groupe(ids, ids.length > 1 ? "Quel produit ouvrir\u00a0?" : "Fiche produit");
     // Une faute de frappe : le nom le plus proche, à confirmer.
     if (cle.length >= 4 && cle.length <= PLUS_LONG && noms.length) {

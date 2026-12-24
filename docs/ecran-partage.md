@@ -6,13 +6,15 @@ Tous les noms et toutes les valeurs des exemples sont inventés.
 
 ## Avant de commencer
 
-**Le compte Tchap du PC est sur l'écran.** Le PARC est un onglet d'Alpaga, à côté du chat. Les conversations du compte connecté sont donc à un clic, et ses notifications s'affichent par-dessus le mur. Prenez un compte réservé à cet écran, sans conversation. N'y connectez pas le compte d'une personne.
+**N'ouvrez pas de compte Tchap sur ce PC.** Le PARC est un onglet d'Alpaga, à côté du chat : les conversations d'un compte connecté seraient à un clic, et ses notifications s'afficheraient par-dessus le mur. `"sans_compte": true`, dans `grist.json`, permet au poste de garder lui-même la clé Grist, sans compte. Le mode démo d'Alpaga sert alors à la saisir.
 
-Il faut un compte connecté : sans lui, l'app ne lit pas Grist.
+- **Toute personne qui ouvre la session Windows voit les produits**, sans se connecter à Alpaga.
+- **Si un compte se connecte**, la clé et les données lues s'effacent. Il faut saisir la clé de nouveau.
+
+**S'il faut quand même un compte**, prenez-en un réservé à cet écran, sans conversation, jamais celui d'une personne. Laissez alors `sans_compte` à `false`. À l'étape 4, connectez-vous au lieu de choisir « Mode démo », et décochez « Me prévenir des messages qui me concernent » dans « Notifications ».
 
 À préparer :
 
-- **un compte Tchap réservé à l'écran** ;
 - **un compte Grist réservé**, qui a accès à ce seul document, en lecture seule. La clé d'un compte a tous les droits de ce compte ;
 - **l'accord de qui gère le PC.** L'app n'est pas signée pour Windows : SmartScreen avertit à l'installation. Elle s'installe sans droits d'administrateur ;
 - **les fichiers de réglages**, remplis à l'avance (voir plus bas).
@@ -20,9 +22,9 @@ Il faut un compte connecté : sans lui, l'app ne lit pas Grist.
 ## Les gestes, dans l'ordre
 
 1. **Installer Alpaga.** Si une règle du poste refuse l'app, s'arrêter là : ne pas la contourner.
-2. **Ouvrir Alpaga une fois** et se connecter avec le compte de l'écran. Dans « Notifications », décocher « Me prévenir des messages qui me concernent ». Puis choisir « Quitter Alpaga » : fermer la fenêtre ne suffit pas.
+2. **Ouvrir Alpaga une fois**, puis choisir « Quitter Alpaga » : fermer la fenêtre ne suffit pas.
 3. **Copier les fichiers de réglages** dans `%APPDATA%\fr.gouv.social.alpaga\`. Si `integrations.json` existe déjà, y ajouter seulement la clé `parc`.
-4. **Rouvrir Alpaga**, puis « Apparence » (Ctrl + ,). Sous la case « Le PARC (essai) », coller la clé dans « Clé d'accès à Grist », vérifier le nom du serveur affiché dessous, puis « Enregistrer la clé ».
+4. **Rouvrir Alpaga**, choisir « Mode démo », puis « Apparence » (Ctrl + ,). Sous la case « Le PARC (essai) », une phrase dit que la clé sera gardée par ce poste, sans compte. Coller la clé dans « Clé d'accès à Grist », vérifier le nom du serveur affiché dessous, puis « Enregistrer la clé ».
 5. Au même endroit, cocher **« Ouvrir Alpaga à l'ouverture de session »**.
 6. **« Ouvrir le PARC »**, épingler l'onglet, puis « Plein écran ».
 7. Dans les réglages d'alimentation de Windows, **empêcher la mise en veille** de l'écran et du PC.
@@ -33,9 +35,9 @@ Il faut un compte connecté : sans lui, l'app ne lit pas Grist.
 - aucun bandeau ne parle de démonstration ni de produits non relus ;
 - le nombre de « lignes non reprises » est celui attendu, ou absent.
 
-**Après un redémarrage**, Alpaga revient seul, mais pas le mur. Il faut trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ».
+**Après un redémarrage**, Alpaga revient seul, fenêtre fermée, et pas le mur. Il faut ouvrir sa fenêtre depuis son icône, dans la barre des tâches, puis trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ». L'onglet s'ouvre depuis l'écran de connexion, sans passer par le mode démo.
 
-**Les produits se relisent** à l'ouverture de l'onglet et par « Actualiser », pas d'eux-mêmes. Entre les deux, le mur garde la dernière lecture, avec sa date.
+**Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite.
 
 ## Les fichiers
 
@@ -60,6 +62,7 @@ Il dit où sont les produits, et ce que veulent dire les valeurs de la table. Il
   "serveur": "https://grist.exemple.invalid",
   "document": "documentInvente",
   "table": "Produits",
+  "sans_compte": true,
   "colonnes": {
     "nom": "Nom",
     "departement": "Departement",
@@ -100,6 +103,7 @@ Il dit où sont les produits, et ce que veulent dire les valeurs de la table. Il
 
 - **`serveur`** : l'adresse en `https`, avec le chemin de l'organisation s'il y en a un. La clé ne sera envoyée qu'à lui.
 - **`document` et `table`** : leurs identifiants dans Grist, pas leurs titres.
+- **`sans_compte`** : `true`, le poste garde la clé lui-même, et elle ne sert que si aucun compte n'est connecté. `false`, ou absent : la clé est au compte connecté, et sa déconnexion l'efface. Une version d'Alpaga qui ne connaît pas ce champ refuse le fichier.
 - **`colonnes`** : l'identifiant de chaque colonne. `alias` peut manquer ; sinon, une liste, ou un texte séparé par des « ; ».
 - **`phases` et `audiences`** : à gauche, le texte exact de la table ; à droite, le rang que la page affiche. Une ligne dont une des quatre premières colonnes est vide, ou dont la valeur n'est pas dans la liste, n'est pas reprise.
 - **`departements`** et **`alias`** peuvent manquer. Le premier donne un autre nom à un département, le second d'autres noms à un produit. Un sigle d'une ou deux lettres ne se retrouve que s'il est un nom ou un alias entier.
@@ -146,13 +150,15 @@ Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre c
 |---|---|
 | Aucune case « Le PARC (essai) » | `integrations.json` : son dossier, son nom (le Bloc-notes peut ajouter `.txt`), et son contenu. Alpaga doit avoir été quitté, pas seulement fermé |
 | Le bandeau « Données de démonstration » | La raison est écrite à côté : le plus souvent, la clé manque, ou rien n'a encore été lu |
+| La clé est refusée en mode démo | `sans_compte` n'est pas à `true` dans `grist.json` |
+| La clé ne sert plus après une connexion annulée ou refusée | Quitter Alpaga, puis le rouvrir. Si un compte s'est ouvert, la clé est effacée : la saisir de nouveau |
 | « Produits non relus » | La raison est écrite à côté. Les produits d'avant restent affichés, avec leur date |
-| Le chat se connecte, mais pas Grist | Le proxy : réglé par protocole ou par un script de configuration, il fait échouer la lecture. Un proxy unique (« hôte:port ») marche |
+| « Le serveur est injoignable », alors qu'internet marche | Le proxy : réglé par protocole ou par un script de configuration, il fait échouer la lecture. Un proxy unique (« hôte:port ») marche |
 | Des produits manquent | Le nombre de lignes non reprises, en bas de la page, puis `phases` et `audiences` dans `grist.json` |
 
 ## Retirer Le PARC de ce PC
 
-1. Dans « Apparence », « Supprimer la clé et les données lues », puis décocher la case « Le PARC (essai) ».
-2. Se déconnecter d'Alpaga, puis le quitter.
+1. En mode démo, ou avec le compte s'il y en a un, ouvrir « Apparence », choisir « Supprimer la clé et les données lues », puis décocher la case « Le PARC (essai) ».
+2. Se déconnecter s'il y a un compte, puis quitter Alpaga.
 3. Effacer `integrations.json`, `grist.json` et `voix.json` du dossier de réglages, et le dossier du modèle s'il y en a un.
 4. Révoquer la clé dans Grist.
