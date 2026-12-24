@@ -1,0 +1,71 @@
+# Branche jetable, jamais fusionnée : le mur s'ouvre-t-il seul au lancement, dans la vraie app
+# Windows (#1305) ? Les seuils sont dans `outils/essai-mur/seuils.mjs`, écrits avant le lancement.
+#
+# GitHub ne propose un lancement à la main que pour un workflow déjà dans `main`. Ici, le geste à la
+# main est donc la poussée de cette branche : une poussée, un lancement.
+#
+# Dépôt public : aucun secret, lecture du dépôt seulement, jeton non gardé, aucun artefact, aucune
+# image. Le cache de Rust est celui du job `windows` de build.yml, relu et jamais réécrit : ce job
+# porte donc le même nom et les mêmes variables, qui entrent dans la clé.
+name: Essai du mur au lancement (Windows)
+
+on:
+  push:
+    branches: [gary/coque-essai-mur-windows]
+
+permissions: {}
+
+concurrency:
+  group: essai-mur-windows
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Le mur au lancement (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    env:
+      # Comme build.yml.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # Avant de compiler : les seuils refusent ce qu'ils doivent refuser, et la machine a une barre
+      # des tâches à couvrir. Sinon, on s'arrête là.
+      - name: Ce que la machine permet
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          node --test outils/essai-mur/seuils.test.mjs
+          node outils/essai-mur/jouer.mjs machine
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: false
+
+      - run: npm ci
+
+      # L'app telle qu'elle est livrée, sans installateur.
+      - name: Construire l'app
+        shell: bash
+        run: npm run tauri build -- --no-bundle
+
+      - name: Le mur, avec puis sans la clé du lancement
+        timeout-minutes: 8
+        shell: bash
+        run: node outils/essai-mur/jouer.mjs app "$PWD/src-tauri/target/release/alpaga.exe"
