@@ -59,10 +59,47 @@ test("un département, un numéro, une fiche : Échap remonte d'un niveau à la 
   await expect(page.locator("#voile")).toBeHidden();
 });
 
+test("une touche seule n'agit que dans la liste ; les chiffres y marchent aussi sur un clavier français", async ({ page }) => {
+  await ouvrirParc(page);
+  // Ni « / » ni « ? » : la page n'en fait rien.
+  await tuile(page, "Clairière").focus();
+  for (const touche of ["/", "?", "Shift+Slash", "2"]) await page.keyboard.press(touche);
+  await expect(tuile(page, "Clairière")).toBeFocused();
+  await expect(page.locator("#guide, #voile").filter({ visible: true })).toHaveCount(0);
+  const liste = async () => {
+    await page.locator("#departements button", { hasText: "Rivière" }).click();
+    await expect(panneau(page)).toHaveAccessibleName("Rivière");
+    await expect(panneau(page)).toBeFocused();
+  };
+  /** Une touche telle que le clavier la donne : ce qu'elle écrit, et sa place. */
+  const touche = (key: string, code: string, shiftKey = false) =>
+    page.evaluate((e) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { ...e, bubbles: true, cancelable: true })), { key, code, shiftKey });
+  await liste();
+  // Hors de la liste, un chiffre ne fait rien, même si elle est ouverte.
+  await page.getByRole("button", { name: "Plein écran" }).focus();
+  await page.keyboard.press("2");
+  await expect(panneau(page)).toHaveAccessibleName("Rivière");
+  // Dedans, la liste elle-même ou l'une de ses tuiles. « ! » d'un clavier américain n'est pas un chiffre.
+  await panneau(page).focus();
+  await touche("!", "Digit1", true);
+  await touche("End", "Numpad1");
+  await expect(panneau(page)).toHaveAccessibleName("Rivière");
+  for (const [key, code, shift, nom] of [
+    ["é", "Digit2", false, "Méandre"], // AZERTY, sans Maj
+    ["2", "Digit2", true, "Méandre"], // AZERTY, avec Maj
+    ["2", "Digit2", false, "Méandre"], // QWERTY
+    ["1", "Numpad1", false, "Gué"],
+  ] as const) {
+    await panneau(page).locator(".option").last().focus();
+    await touche(key, code, shift);
+    await expect(panneau(page), `${key} ${code}`).toHaveAccessibleName(nom);
+    await page.keyboard.press("Escape");
+    await expect(panneau(page)).toHaveAccessibleName("Rivière");
+  }
+});
+
 test("le champ de commande garde le focus, et l'état dit le résultat", async ({ page }) => {
   await ouvrirParc(page);
-  await page.keyboard.press("/");
-  await expect(champ(page)).toBeFocused();
   await commander(page, "zoome sur le phare");
   await expect(panneau(page)).toHaveAccessibleName("Phare");
   await expect(etat(page)).toHaveText(/^Fiche ouverte\s?: Phare, département Littoral/);

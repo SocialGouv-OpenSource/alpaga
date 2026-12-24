@@ -96,7 +96,7 @@ function dire(texte, genre = "") {
   $("etat").textContent = texte;
   $("etat").dataset.genre = genre;
 }
-const repos = () => dire(tactile.matches ? "Touchez un produit ou un département  ·  balayez pour passer au suivant" : plein ? "Échap quitte le plein écran  ·  / pour écrire une commande  ·  ? pour l’aide" : "Échap remonte d’un niveau  ·  / pour écrire une commande  ·  ? pour l’aide");
+const repos = () => dire(tactile.matches ? "Touchez un produit ou un département  ·  balayez pour passer au suivant" : `Choisissez un produit ou un département, ou écrivez une commande  ·  Échap ${plein ? "quitte le plein écran" : "remonte d’un niveau"}`);
 
 function animer(noeud, images, duree, delai = 0) {
   if (immobile.matches) return null;
@@ -488,6 +488,9 @@ voile.onclick = (e) => {
   if (e.target === voile) remonter();
 };
 
+/** Le chiffre de cette touche, de 1 à 9. Sur un clavier français, la rangée du haut le donne sans Maj. */
+const chiffre = (e) => (/^[1-9]$/.test(e.key) ? e.key : e.shiftKey ? undefined : e.code.match(/^Digit([1-9])$/)?.[1]);
+
 window.addEventListener("keydown", (e) => {
   // 229 : WebKit dit ainsi la touche qui finit une composition.
   if (guide.open || e.metaKey || e.altKey || e.ctrlKey || e.isComposing || e.keyCode === 229) return;
@@ -510,12 +513,11 @@ window.addEventListener("keydown", (e) => {
   } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     e.preventDefault();
     bouger(e.key === "ArrowRight" ? 1 : -1);
-  } else if (e.key === "/") {
-    e.preventDefault();
-    champ.focus();
-    champ.select();
-  } else if (e.key === "?") $("aide").click();
-  else if (groupe && choisi < 0 && /^[1-9]$/.test(e.key)) lancer(e.key);
+  } else if (groupe && choisi < 0 && panneau.contains(e.target)) {
+    // Une touche seule n'agit que là où elle a un sens (RGAA 12.10) : la liste a le focus.
+    const n = chiffre(e);
+    if (n) lancer(n);
+  }
 });
 
 // Balayage au doigt, au stylet ou à la souris. Un balayage n'est pas un toucher : le clic qui
