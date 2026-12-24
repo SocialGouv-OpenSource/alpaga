@@ -198,6 +198,8 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
     let mut undecryptable = 0;
     // Événements de suite au-delà de la borne d'heure.
     let mut stale = 0;
+    // Arrêtée par une page entière de tels événements, avant le repère.
+    let mut stale_stop = false;
     let mut from: Option<String> = None;
     let mut pages = 0;
     'pages: loop {
@@ -223,7 +225,14 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
                 // quand toute une page de suite la porte : elle est déclarée par le
                 // serveur d'origine, et l'ordre des pages n'est pas celui des heures.
                 stale += 1;
-                if cursor_met || stale == PAGE {
+                if cursor_met {
+                    break 'pages;
+                }
+                if stale == PAGE {
+                    // Un repère attendu, pas atteint : ce qui suit ces événements
+                    // anciens reste hors du lot, et le lot le dit.
+                    stale_stop = cursor.is_some();
+                    truncated |= stale_stop;
                     break 'pages;
                 }
                 continue;
@@ -275,7 +284,12 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
             None => break,
         }
     }
-    if cursor.is_some() && !cursor_met && !truncated {
+    if stale_stop {
+        tracing::warn!(
+            room_id = %room.room_id(),
+            "synthèse : remontée arrêtée par une page d'événements anciens avant le repère, lot tronqué"
+        );
+    } else if cursor.is_some() && !cursor_met && !truncated {
         tracing::warn!(
             room_id = %room.room_id(),
             "synthèse : repère introuvable dans ce canal, lecture bornée à sept jours"
@@ -374,8 +388,10 @@ enum Sorted {
 }
 
 /// Range un événement d'après son genre (`threads::root_content`) et sa
-/// relation (`m.relates_to`). La citation de repli d'une réponse, qui porte
-/// l'identifiant de l'auteur cité, est ôtée du texte.
+/// relation (`m.relates_to`). La citation de repli d'une réponse
+/// (`m.in_reply_to`), qui porte l'identifiant de l'auteur cité, est ôtée du
+/// texte ; celle d'une modification aussi. Un autre message garde ses lignes
+/// citées.
 fn sorted(event: &TimelineEvent) -> Sorted {
     let raw = event.raw();
     let (genre, body) = root_content(raw);
@@ -395,7 +411,9 @@ fn sorted(event: &TimelineEvent) -> Sorted {
     if relation["rel_type"] == "m.replace" {
         return match (relation["event_id"].as_str(), content["m.new_content"]["body"].as_str()) {
             (Some(target), Some(text)) => {
-                Sorted::Edit { target: target.to_owned(), text: strip_reply_fallback(text).to_owned() }
+                // Le message modifié n'est pas encore connu : une modification
+                // perd sa citation de repli, comme celle d'une réponse.
+                Sorted::Edit { target: target.to_owned(), text: strip_reply_fallback(text, true).to_owned() }
             }
             _ => Sorted::Dropped,
         };
@@ -405,7 +423,8 @@ fn sorted(event: &TimelineEvent) -> Sorted {
         .then(|| relation["event_id"].as_str().filter(|id| id.len() <= EVENT_ID_BYTES && EventId::parse(id).is_ok()))
         .flatten()
         .map(str::to_owned);
-    Sorted::Message { kind, text: strip_reply_fallback(&body).to_owned(), thread_root }
+    let reply = relation["m.in_reply_to"].is_object();
+    Sorted::Message { kind, text: strip_reply_fallback(&body, reply).to_owned(), thread_root }
 }
 
 /// Le nom d'auteur envoyé au modèle : le nom affiché de sa fiche de membre

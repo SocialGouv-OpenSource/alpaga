@@ -4479,7 +4479,7 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
             MessageType::Video(_) => "Vidéo",
             MessageType::Audio(_) => "Message audio",
             MessageType::File(file) => file.filename(),
-            _ => strip_reply_fallback(message.body()),
+            _ => strip_reply_fallback(message.body(), msg.in_reply_to.is_some()),
         },
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
@@ -4505,8 +4505,10 @@ fn excerpt(text: &str) -> Option<String> {
 
 /// Corps d'une réponse sans la citation de repli que les anciens clients
 /// recopient en tête, sur une ou plusieurs lignes, puis une ligne vide.
-fn strip_reply_fallback(body: &str) -> &str {
-    if !starts_with_reply_fallback(body) {
+/// `reply` : l'événement est une réponse (`m.in_reply_to`). Un texte qui
+/// n'en est pas une est rendu tel quel : ses lignes citées ont été tapées.
+fn strip_reply_fallback(body: &str, reply: bool) -> &str {
+    if !reply || !starts_with_reply_fallback(body) {
         return body;
     }
     let mut rest = body;
@@ -4531,11 +4533,15 @@ mod tests {
     /// citation de repli que les anciens clients recopiaient en tête.
     #[test]
     fn extrait_du_message_cite() {
-        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse"), "Réponse");
-        assert_eq!(strip_reply_fallback("> une citation écrite à la main"), "> une citation écrite à la main");
+        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", true), "Réponse");
+        assert_eq!(strip_reply_fallback("> une citation écrite à la main", true), "> une citation écrite à la main");
         // La citation de repli d'une réponse à une action (`m.emote`) porte « * » devant l'auteur cité.
-        assert_eq!(strip_reply_fallback("> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse"), "Réponse");
-        assert_eq!(strip_reply_fallback("> * une liste citée à la main"), "> * une liste citée à la main");
+        assert_eq!(strip_reply_fallback("> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse", true), "Réponse");
+        assert_eq!(strip_reply_fallback("> * une liste citée à la main", true), "> * une liste citée à la main");
+        // Hors d'une réponse, rien n'est ôté : ces lignes ont été tapées.
+        let typed = "> * <https://exemple.fr/demarche> : la procédure\n\nÀ appliquer dès lundi.";
+        assert_eq!(strip_reply_fallback(typed, false), typed);
+        assert_eq!(strip_reply_fallback("> <3 merci\n\nÀ tous", false), "> <3 merci\n\nÀ tous");
         assert_eq!(
             excerpt("Bonjour,\n\n  la réunion   est à 10 h."),
             Some("Bonjour, la réunion est à 10 h.".to_owned())

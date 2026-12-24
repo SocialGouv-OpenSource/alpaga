@@ -65,7 +65,10 @@ fn version_of(event: &TimelineEvent, original: bool) -> Option<(OwnedUserId, Mes
         ))) => {
             let body = match (&message.content.relates_to, original) {
                 (Some(Relation::Replacement(edit)), false) => edit.new_content.msgtype.body().to_owned(),
-                (_, true) => strip_reply_fallback(message.content.body()).to_owned(),
+                (relation, true) => {
+                    let reply = matches!(relation, Some(Relation::Reply { .. }));
+                    strip_reply_fallback(message.content.body(), reply).to_owned()
+                }
                 // Une réponse ou un message de fil rendus parmi les modifications.
                 (_, false) => return None,
             };

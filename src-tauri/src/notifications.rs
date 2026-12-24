@@ -1377,14 +1377,15 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
             if matches!(message.content.relates_to, Some(Relation::Replacement(_))) {
                 return None;
             }
+            let reply = matches!(message.content.relates_to, Some(Relation::Reply { .. }));
             match &message.content.msgtype {
                 MessageType::Image(_) => What::Does("a envoyé une image".to_owned()),
                 MessageType::Video(_) => What::Does("a envoyé une vidéo".to_owned()),
                 MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
                 MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
                 MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                MessageType::Emote(emote) => What::Does(clean(&emote.body)),
-                other => What::Says(clean(other.body())),
+                MessageType::Emote(emote) => What::Does(clean(&emote.body, reply)),
+                other => What::Says(clean(other.body(), reply)),
             }
         }
         AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
@@ -1397,15 +1398,18 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
     })
 }
 
-/// Texte sur une ligne, sans la citation d'une réponse, coupé s'il est long.
+/// Texte sur une ligne, sans la citation de repli si c'est une réponse
+/// (`reply`), coupé s'il est long.
 /// Un message fait seulement de caractères de contrôle du sens d'écriture
 /// devient vide : la bannière n'en montre alors rien.
-fn clean(body: &str) -> String {
+fn clean(body: &str, reply: bool) -> String {
     let body = match body.split_once("\n\n") {
-        Some((quote, reply))
-            if crate::matrix::starts_with_reply_fallback(quote) && quote.lines().all(|line| line.starts_with('>')) =>
+        Some((quote, answer))
+            if reply
+                && crate::matrix::starts_with_reply_fallback(quote)
+                && quote.lines().all(|line| line.starts_with('>')) =>
         {
-            reply
+            answer
         }
         _ => body,
     };
@@ -2087,11 +2091,18 @@ mod tests {
 
     #[test]
     fn reply_quote_is_dropped() {
-        assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), "Oui, à 14 h");
-        assert_eq!(clean("> * <@julie:agent.tchap.gouv.fr> applaudit\n\nMoi aussi"), "Moi aussi");
-        assert_eq!(clean("> une vraie citation\n\nma réponse"), "> une vraie citation ma réponse");
-        assert_eq!(clean("  plusieurs\n lignes  "), "plusieurs lignes");
-        assert_eq!(clean(&"a".repeat(300)).chars().count(), 200);
+        assert_eq!(clean("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h", true), "Oui, à 14 h");
+        assert_eq!(clean("> * <@julie:agent.tchap.gouv.fr> applaudit\n\nMoi aussi", true), "Moi aussi");
+        assert_eq!(clean("> une vraie citation\n\nma réponse", true), "> une vraie citation ma réponse");
+        assert_eq!(clean("  plusieurs\n lignes  ", false), "plusieurs lignes");
+        assert_eq!(clean(&"a".repeat(300), false).chars().count(), 200);
+        // Hors d'une réponse, les lignes citées ont été tapées : elles restent.
+        let typed = "> * <https://www.service-public.fr/demarche> : la procédure\n\nÀ appliquer dès lundi.";
+        assert_eq!(
+            clean(typed, false),
+            "> * <https://www.service-public.fr/demarche> : la procédure À appliquer dès lundi."
+        );
+        assert_eq!(clean("> <3 pour l'équipe\n\nMerci", false), "> <3 pour l'équipe Merci");
     }
 
     #[test]
@@ -2132,7 +2143,7 @@ mod tests {
 
         // Forçage de droite à gauche (U+202E) dans le nom de l'auteur, isolat
         // (U+2067, U+2069) dans le salon, marque et plongement dans le texte.
-        let text = clean("rendez-vous \u{200F}à 14\u{202B}h\u{202C}");
+        let text = clean("rendez-vous \u{200F}à 14\u{202B}h\u{202C}", false);
         assert_eq!(text, "rendez-vous à 14h");
         assert_eq!(
             compose(What::Says(text.clone()), "Julie\u{202E}eilA", "\u{2067}DNU\u{2069}", false, false, true),
@@ -2146,7 +2157,7 @@ mod tests {
             ("צוות".into(), "سلمى\u{a0}: שלום".into())
         );
         // Un message fait seulement de contrôles : rien à montrer.
-        assert_eq!(clean(&controls), "");
+        assert_eq!(clean(&controls, false), "");
 
         // Invitations : au canal, à l'équipe, à une conversation privée.
         assert_eq!(

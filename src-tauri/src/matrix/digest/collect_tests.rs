@@ -1314,7 +1314,31 @@ async fn les_plus_anciens_sortent_d_abord_d_un_canal_a_l_autre() {
 fn read_by_model(batch: &Batch) -> usize {
     let recipe = super::super::recipe::recipe(batch, "", &[], "");
     let messages = serde_json::to_string(&recipe["preset_vars"]["messages_json"]).unwrap();
-    messages.chars().map(|c| if matches!(c, '<' | '>' | '&') { 6 } else { 1 }).sum()
+    messages.chars().map(|c| if matches!(c, '<' | '>' | '&' | '\u{2028}' | '\u{2029}') { 6 } else { 1 }).sum()
+}
+
+/// Les séparateurs de ligne et de paragraphe (U+2028, U+2029) comptent pour
+/// les six caractères qu'iterion en écrit (`\u2028`, mesuré sur le vrai
+/// binaire : `vrai_iterion_ecrit_un_lot_dans_ce_que_la_collecte_en_compte`).
+/// Un lot de séparateurs, que le plafond du texte laisse entier, perd ses
+/// messages les plus anciens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn des_separateurs_de_ligne_comptent_pour_ce_qu_iterion_en_ecrit() {
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let events: Vec<Value> = (0..12)
+        .map(|rank| {
+            let separators = if rank % 2 == 0 { "\u{2028}" } else { "\u{2029}" }.repeat(5_000);
+            text(OTHER, &format!("$separateurs-{rank}"), NOW - MINUTE - rank * 1000, &separators)
+        })
+        .collect();
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    let read = read_by_model(&batch);
+    assert!(read <= 240_000, "{read} caractères lus par le modèle, pour {} messages", batch.messages.len());
+    assert_eq!(batch.messages.len(), 7, "{read} caractères lus par le modèle");
+    assert!(batch.truncated);
 }
 
 /// Ce qui part tient dans son plafond de 240 000 caractères, compté comme le
@@ -1466,7 +1490,9 @@ async fn une_heure_trop_ancienne_sur_un_evenement_n_arrete_pas_la_remontee() {
 }
 
 /// Une page entière d'événements au-delà de la borne arrête la remontée : un
-/// repère perdu ne fait pas relire tout le canal. Un de moins, et elle continue.
+/// repère perdu ne fait pas relire tout le canal. Ce qui suit ces événements
+/// reste hors du lot, et le lot le dit (tronqué). Un de moins, et elle
+/// continue.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_page_entiere_au_dela_de_la_borne_arrete_la_remontee() {
     let server = MatrixMockServer::new().await;
@@ -1492,8 +1518,50 @@ async fn une_page_entiere_au_dela_de_la_borne_arrete_la_remontee() {
     let (batch, journal) = with_journal(collected(&client, &scope, &cursors)).await;
     assert_eq!(texts(&batch), ["Message récent", "Encore derrière", "Derrière les vieux", "Récent du budget"]);
     assert_eq!(pages_asked(&server, ROOM).await, 2, "la page d'après les cinquante est demandée");
-    assert!(!batch.truncated, "la borne d'heure n'est pas un plafond");
-    assert_eq!(journal.matches("repère introuvable").count(), 2, "{journal}");
+    assert!(batch.truncated, "« Trop loin » reste hors du lot sans que le lot le dise");
+    assert_eq!(journal.matches("lot tronqué").count(), 1, "{journal}");
+    assert_eq!(journal.matches("repère introuvable").count(), 1, "{journal}");
+}
+
+/// Sans repère, à la première lecture, une page entière d'événements
+/// au-delà de la borne d'heure est la fin attendue de la remontée : le lot
+/// n'est pas tronqué.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sans_repere_une_page_ancienne_arrete_la_remontee_sans_tronquer() {
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let old = |rank: u64| text(OTHER, &format!("$vieux-{rank}"), NOW - 2 * DAY - rank * 1000, "Vieux message");
+    page(&server, ROOM, None, vec![text(OTHER, "$recent", NOW - HOUR, "Message récent")], Some("p2")).await;
+    page(&server, ROOM, Some("p2"), (0..50).map(old).collect(), Some("p3")).await;
+
+    let (batch, journal) = with_journal(collected(&client, &only(&[ROOM]), &Cursors::new())).await;
+    assert_eq!(texts(&batch), ["Message récent"]);
+    assert!(!batch.truncated, "la borne de la première lecture n'est pas un plafond");
+    assert!(!journal.contains("lot tronqué"), "{journal}");
+}
+
+/// Un texte tapé qui commence comme une citation de repli (« > * < »,
+/// « > < ») n'en est pas une s'il n'est pas une réponse (`m.in_reply_to`) :
+/// il part entier. La citation de repli d'une vraie réponse, elle, est ôtée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_texte_qui_n_est_pas_une_reponse_garde_ses_lignes_citees() {
+    const TYPED: &str = "> * <https://www.service-public.fr/demarche> : la nouvelle procédure\n> * <https://www.service-public.fr/formulaire> : le formulaire\n\nÀ appliquer dès lundi.";
+    const HEART: &str = "> * <3 pour toute l'équipe\n\nMerci à tous";
+    const ARROW: &str = "> <3 aussi\n\nBravo";
+    let server = MatrixMockServer::new().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let mut reply = text(OTHER, "$reponse", NOW - MINUTE, &format!("> * <{OTHER}> applaudit\n\nRéponse"));
+    reply["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$action" } });
+    let events = vec![
+        reply,
+        text(OTHER, "$fleche", NOW - 2 * MINUTE, ARROW),
+        text(OTHER, "$coeur", NOW - 3 * MINUTE, HEART),
+        text(OTHER, "$tape", NOW - 4 * MINUTE, TYPED),
+    ];
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    assert_eq!(texts(&batch), [TYPED, HEART, ARROW, "Réponse"]);
 }
 
 /// La synthèse écarte les messages directs marqués comme tels (`m.direct`,

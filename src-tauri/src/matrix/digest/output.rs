@@ -36,7 +36,7 @@ const EXCERPT_CHARS: usize = 280;
 /// Sources d'un point.
 const SOURCES: usize = 10;
 /// Le titre d'une synthèse dont le modèle n'a rien rendu de lisible.
-const NO_TITLE: &str = "Synthèse";
+pub(super) const NO_TITLE: &str = "Synthèse";
 /// Débuts d'une adresse web ou d'un lien de messagerie, sans égard à la casse.
 const URL_STARTS: [&str; 4] = ["https://", "http://", "www.", "mailto:"];
 /// Ponctuation qui suit une adresse sans en faire partie.

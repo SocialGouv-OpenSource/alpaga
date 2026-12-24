@@ -33,13 +33,13 @@ use serde_json::Value;
 
 use super::{
     super::{Active, Arc, MatrixService, reminders::now_ms, saved::SavedStore},
-    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestExclusion, DigestRun, DigestSchedule, DigestScope,
-    DigestState, ENTRIES_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule, checked,
-    checked_url,
+    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestExclusion, DigestItem, DigestRun, DigestSchedule,
+    DigestScope, DigestState, ENTRIES_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule,
+    checked, checked_url,
     collect::{collect, rooms_in_scope},
     kept,
     model::{Batch, Cursors, Progress, RUN_DIR, Summary},
-    output::validated,
+    output::{NO_TITLE, validated},
     recipe, schedule, secret,
 };
 use crate::iterion::workflow::{self, Handle, Label, Launch, Outcome, Service};
@@ -524,11 +524,9 @@ impl MatrixService {
             .await
             .map_err(Failure::caused(NOT_LAUNCHED))?;
         let output = finished(outcome)?;
-        match validated(&output, &batch) {
-            Ok(Some(summary)) if echoes_key(&summary, &witness) => {
-                tracing::warn!("synthèse : sortie du service refusée, elle porte la clé du service");
-                Err(Failure::new(UNUSABLE))
-            }
+        // Ce qui porte la clé est écarté, pas refusé : un refus garderait les
+        // repères, et le même lot repartirait à chaque passage.
+        match validated(&output, &batch).map(|summary| summary.and_then(|summary| without_key(summary, &witness))) {
             Ok(Some(summary)) => {
                 let entry = drafted(summary, &batch, now_ms()).map_err(Failure::caused(NOT_LAUNCHED))?;
                 Ok(Verdict::Written(entry, batch.cursors))
@@ -679,11 +677,29 @@ fn finished(outcome: Outcome) -> Result<Value, Failure> {
     Err(failure)
 }
 
-/// Un texte écrit par le service porte sa clé : le titre de la synthèse, ou le
-/// titre ou le résumé d'un point, tels qu'ils seraient rangés.
-fn echoes_key(summary: &Summary, service: &Service) -> bool {
-    let written = summary.items.iter().flat_map(|item| [&item.title, &item.summary]).chain([&summary.title]);
-    written.into_iter().any(|text| service.names_key(text))
+/// La synthèse sans ce qui porte la clé du service, telle qu'elle serait
+/// rangée : un point qui la porte est écarté, un titre qui la porte devient
+/// le titre par défaut. Rien si aucun point ne reste : rien à signaler, et les
+/// repères avancent. Le journal dit ce qui est écarté, jamais la clé.
+fn without_key(mut summary: Summary, service: &Service) -> Option<Summary> {
+    let before = summary.items.len();
+    summary.items.retain(|item| !item_names_key(item, service));
+    let dropped = before - summary.items.len();
+    let title = service.names_key(&summary.title);
+    if title {
+        summary.title = NO_TITLE.to_owned();
+    }
+    if dropped > 0 || title {
+        tracing::warn!(points = dropped, title, "synthèse : ce qui porte la clé du service est écarté");
+    }
+    (!summary.items.is_empty()).then_some(summary)
+}
+
+/// Un point porte la clé du service : son titre, son résumé, ou une de ses
+/// sources (extrait, nom du canal, nom de l'auteur).
+fn item_names_key(item: &DigestItem, service: &Service) -> bool {
+    let sources = item.sources.iter().flat_map(|source| [&source.excerpt, &source.room_name, &source.sender_name]);
+    [&item.title, &item.summary].into_iter().chain(sources).any(|text| service.names_key(text))
 }
 
 /// La période qu'un lot couvre, à `now` (ms) : de la plus ancienne à la plus

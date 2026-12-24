@@ -406,14 +406,15 @@ async fn vrai_iterion_ne_lance_pas_le_serveur_mcp_pose_a_cote_du_workflow() {
 }
 
 /// Ce que le modèle lit d'un lot est ce que la collecte en compte : iterion
-/// écrit `<`, `>` et `&` en six caractères, et rien d'autre ne s'ajoute à un
+/// écrit `<`, `>`, `&` et les séparateurs U+2028 et U+2029 en six caractères,
+/// un contrôle comme serde (`\u0001`), et rien d'autre ne s'ajoute à un
 /// message.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
 async fn vrai_iterion_ecrit_un_lot_dans_ce_que_la_collecte_en_compte() {
     let dir = Dir::new();
     let server = serving(Answer::Digest(digest())).await;
-    let batch = batch("avant<apres&x>y \"cité\" \\ fin");
+    let batch = batch("avant<apres&x>y \"cité\" \\ ligne\u{2028}paragraphe\u{2029}controle\u{1} fin");
     let nonce = recipe::nonce().unwrap();
     let asked = asking(&dir, &server, &batch, &nonce).await;
     let outcome = launch(asked, Handle::new(), LIMIT).await.unwrap();
@@ -422,6 +423,7 @@ async fn vrai_iterion_ecrit_un_lot_dans_ce_que_la_collecte_en_compte() {
     let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
     let user = body["messages"][1]["content"].as_str().expect("un message `user`");
     assert!(user.contains(r"avant\u003capres\u0026x\u003ey"), "le modèle ne lit pas six caractères par chevron");
+    assert!(user.contains(r"ligne\u2028paragraphe\u2029"), "le modèle ne lit pas six caractères par séparateur");
     // Les messages tels que le modèle les lit, entre leurs clôtures.
     let (open, close) = (format!("<<<MESSAGES {nonce}>>>"), format!("<<<FIN_MESSAGES {nonce}>>>"));
     let start = user.find(&open).expect("la clôture des messages") + open.len();

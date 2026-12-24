@@ -1708,39 +1708,93 @@ async fn une_cle_courte_ne_fait_refuser_aucun_modele() {
     assert!(refused.contains("il contient la clé du service"), "{refused}");
 }
 
-/// Un service qui recopie la clé dans sa synthèse : la sortie est refusée, et
-/// rien n'en est rangé, annoncé ni journalisé. La clé coupée par un caractère
-/// invisible, que le moteur retire, compte aussi.
+/// Deux points : le premier cite `$m1`, le second `$m2`.
+fn two_points_output() -> Value {
+    json!({
+        "nothing": false,
+        "title": "Mise en production",
+        "points": [
+            { "title": "Recette", "summary": "La recette est finie.", "importance": "info", "sources": ["m2"] },
+            { "title": "Jeudi", "summary": "La mise en production est jeudi.", "importance": "act", "sources": ["m1"] },
+        ],
+    })
+}
+
+/// Ce qui redit la clé du service est écarté, jamais rangé, montré ni
+/// journalisé : un point qui la porte (titre, résumé, extrait d'une source),
+/// et le titre de la synthèse, qui redevient « Synthèse ». La synthèse n'est
+/// pas refusée pour autant : les repères avancent, et le même lot ne repart
+/// pas. La clé coupée par un caractère invisible, que le moteur retire,
+/// compte aussi.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn une_synthese_qui_redit_la_cle_est_refusee() {
-    const UNUSABLE: &str = "Le service a rendu une réponse inutilisable.";
+async fn ce_qui_redit_la_cle_est_ecarte_sans_bloquer_le_lot() {
     let cut = format!("{}\u{200b}{}", &KEY[..10], &KEY[10..]);
-    for (what, field, said) in [
-        ("dans le titre de la synthèse", "/title", format!("Clé {KEY}")),
-        ("dans le titre d'un point", "/points/0/title", KEY.to_owned()),
-        ("dans un résumé, coupée par un caractère invisible", "/points/0/summary", format!("Voir {cut}.")),
-    ] {
+    // (cas, champ modifié et son texte, message `$m2` qui porte la clé, titres des points gardés, titre gardé)
+    type Case<'a> = (&'a str, Option<(&'a str, String)>, bool, &'a [&'a str], &'a str);
+    let cases: [Case; 6] = [
+        (
+            "dans le titre de la synthèse",
+            Some(("/title", format!("Clé {KEY}"))),
+            false,
+            &["Recette", "Jeudi"],
+            "Synthèse",
+        ),
+        (
+            "dans le titre d'un point",
+            Some(("/points/0/title", KEY.to_owned())),
+            false,
+            &["Jeudi"],
+            "Mise en production",
+        ),
+        (
+            "dans un résumé, coupée",
+            Some(("/points/0/summary", format!("Voir {cut}."))),
+            false,
+            &["Jeudi"],
+            "Mise en production",
+        ),
+        ("dans l'extrait d'une source", None, true, &["Jeudi"], "Mise en production"),
+        ("dans chaque point", Some(("/points/1/summary", KEY.to_owned())), true, &[], ""),
+        ("nulle part : le témoin", None, false, &["Recette", "Jeudi"], "Mise en production"),
+    ];
+    for (what, field, posted, kept, title) in cases {
         let server = MatrixMockServer::new().await;
         let bench = session(&server).await;
-        history(&server, two_messages()).await;
+        let latest = if posted { format!("Voici la clé : {KEY}") } else { "La recette est finie.".to_owned() };
+        history(&server, vec![text("$m2", 1, &latest), text("$m1", 2, "La mise en production est jeudi.")]).await;
         configure(&bench, config()).await;
         let dir = Dir::new();
-        let mut output = summary_output();
-        *output.pointer_mut(field).expect("un champ de la sortie") = json!(said);
+        let mut output = two_points_output();
+        if let Some((field, said)) = field {
+            *output.pointer_mut(field).expect("un champ de la sortie") = json!(said);
+        }
         install(&bench, &dir, &finishing(recipe::NODE, &output));
 
         let (done, journal) = with_journal(run(&bench)).await;
         let done = done.unwrap();
-        assert_eq!(done.last_run.as_ref().and_then(|run| run.error.as_deref()), Some(UNUSABLE), "{what}");
-        assert!(done.entries.is_empty() && raw(&bench, ENTRIES_KEY).await.is_none(), "{what} : synthèse rangée");
-        assert!(read_up_to(&bench).await.is_empty(), "{what} : repère avancé");
+        assert_eq!(done.last_run.as_ref().and_then(|run| run.error.as_deref()), None, "{what} : refusée");
+        assert_eq!(read_up_to(&bench).await, up_to("$m2"), "{what} : le même lot repartirait");
+        let entry = done.entries.first();
+        let points: Vec<&str> =
+            entry.map(|entry| entry.items.iter().map(|item| item.title.as_str()).collect()).unwrap_or_default();
+        assert_eq!(points, kept, "{what}");
+        assert_eq!(entry.map_or("", |entry| entry.title.as_str()), title, "{what}");
+        let stored = serde_json::to_string(&read_state(&bench).await).unwrap();
         let (state, events) = (serde_json::to_string(&done).unwrap(), sent(&bench));
-        let places = [("état rendu", state.as_str()), ("annonce", events.as_str()), ("journal", journal.as_str())];
+        let places = [
+            ("état rendu", state.as_str()),
+            ("annonce", events.as_str()),
+            ("rangé", stored.as_str()),
+            ("journal", journal.as_str()),
+        ];
         assert_eq!(leaks(&places, &[KEY, &KEY[10..]]), Vec::<String>::new(), "{what}");
 
-        // Un aperçu de la même sortie est refusé par la même phrase.
-        let preview = bench.service.clone().digest_preview(config()).await;
-        assert_eq!(refusal("aperçu qui redit la clé", preview), UNUSABLE, "{what}");
+        // Un aperçu de la même sortie écarte la même chose.
+        let preview = bench.service.clone().digest_preview(config()).await.unwrap();
+        let points: Vec<&str> =
+            preview.iter().flat_map(|entry| entry.items.iter().map(|item| item.title.as_str())).collect();
+        assert_eq!(points, kept, "{what} : aperçu");
+        assert!(!serde_json::to_string(&preview).unwrap().contains(&KEY[10..]), "{what} : aperçu");
     }
 }
 

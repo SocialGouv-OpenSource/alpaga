@@ -73,10 +73,11 @@ fn sent(message: &Message) -> Value {
 
 /// Ce qu'un message pèse dans la recette, en caractères : ses six champs
 /// écrits en JSON, son nom dans le lot tel qu'il est posé, et la virgule qui
-/// le suit. `<`, `>` et `&` y comptent pour six : iterion les écrit ainsi au
-/// modèle (`\u003c`).
+/// le suit. `<`, `>`, `&` et les séparateurs de ligne et de paragraphe
+/// (U+2028, U+2029) y comptent pour six : iterion les écrit ainsi au modèle
+/// (`\u003c`, `\u2028`).
 pub(super) fn weight(message: &Message) -> usize {
-    let escaped = |c: char| if matches!(c, '<' | '>' | '&') { 6 } else { 1 };
+    let escaped = |c: char| if matches!(c, '<' | '>' | '&' | '\u{2028}' | '\u{2029}') { 6 } else { 1 };
     sent(message).to_string().chars().map(escaped).sum::<usize>() + 1
 }
 
