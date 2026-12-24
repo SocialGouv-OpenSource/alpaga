@@ -23,6 +23,15 @@ public static class Devanture {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr fenetre, StringBuilder nom, int taille);
   [DllImport("user32.dll")] public static extern void mouse_event(uint geste, uint x, uint y, uint donnee, UIntPtr plus);
+  [StructLayout(LayoutKind.Sequential)] struct Point { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr fenetre, uint quoi);
+  /// La souris est-elle, là où elle est arrivée, sur cette fenêtre ?
+  public static bool Dessus(IntPtr fenetre) {
+    Point point;
+    return GetCursorPos(out point) && GetAncestor(WindowFromPoint(point), 2) == fenetre;
+  }
   /// « oui » si cette fenêtre est devant ; sinon, la sorte de celle qui y est.
   public static string Qui(IntPtr fenetre) {
     IntPtr devant = GetForegroundWindow();
@@ -53,8 +62,11 @@ public static class Devanture {
     $vide = $essai.PointToScreen((New-Object System.Drawing.Point 450, 200))
     for ($i = 0; $i -lt 20 -and [Devanture]::Qui($essai.Handle) -ne "oui"; $i++) {
       [System.Windows.Forms.Cursor]::Position = $vide
-      [Devanture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-      [Devanture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+      # Jamais sur une autre fenêtre, ici non plus.
+      if ([Devanture]::Dessus($essai.Handle)) {
+        [Devanture]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+        [Devanture]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+      }
       for ($j = 0; $j -lt 10; $j++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
     }
     $essai.TopMost = $false
