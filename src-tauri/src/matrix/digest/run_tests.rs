@@ -1834,6 +1834,26 @@ async fn un_modele_qui_porte_la_cle_est_refuse_par_les_reglages() {
     assert_eq!(state.config.map(|config| config.service.model).as_deref(), Some("modele-essai"));
 }
 
+/// La clé rangée pour une adresse, tapée comme nom de modèle avec une autre
+/// adresse : refusée aussi. Acceptée, elle partirait à la page dans les
+/// réglages, puis en argument d'iterion vers l'autre service.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_rangee_pour_une_adresse_ne_devient_pas_le_modele_d_une_autre() {
+    const REFUSED: &str = "Modèle refusé\u{a0}: il contient la clé du service.";
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let elsewhere = DigestConfig {
+        service: DigestService { base_url: ELSEWHERE.to_owned(), model: format!("modele-{KEY}"), effort: None },
+        ..config()
+    };
+    let refused = bench.service.clone().digest_configure(elsewhere).await;
+    assert_eq!(refusal("la clé de l'adresse rangée en nom de modèle d'une autre", refused), REFUSED);
+    let state = read_state(&bench).await;
+    assert_eq!(state.config.map(|config| config.service.model).as_deref(), Some("modele-essai"));
+    assert!(!sent(&bench).contains(KEY), "la clé rangée part vers la page comme nom de modèle");
+}
+
 /// Une clé de moins de seize caractères ne fait refuser aucun modèle : « x »
 /// est dans bien des noms. À seize, elle compte.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -64,13 +64,17 @@ pub(super) fn names_key(base_url: &str, key: &str, model: &str) -> bool {
     Service::new(base_url.to_owned(), key.to_owned()).names_key(model)
 }
 
-/// Refuse un modèle dont le nom porte la clé rangée pour l'adresse de
-/// `service`. Sans clé pour cette adresse, rien à comparer : la fenêtre de
-/// confirmation le vérifie quand la clé arrive.
+/// Refuse un modèle dont le nom porte la clé rangée, quelle que soit
+/// l'adresse pour laquelle elle a été saisie : l'ancienne clé tapée comme nom
+/// de modèle en changeant d'adresse partirait sinon vers la nouvelle, et à la
+/// page. Sans clé rangée, rien à comparer : la fenêtre de confirmation le
+/// vérifie quand la clé arrive.
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) async fn check_model_name(store: &SavedStore<'_>, service: &super::DigestService) -> Result<()> {
-    match self::service(store, &service.base_url).await? {
-        Some(stored) if stored.names_key(&service.model) => Err(anyhow!(crate::iterion::workflow::MODEL_HOLDS_KEY)),
+    match read(store).await? {
+        Some(stored) if names_key(&stored.base_url, &stored.key, &service.model) => {
+            Err(anyhow!(crate::iterion::workflow::MODEL_HOLDS_KEY))
+        }
         _ => Ok(()),
     }
 }
