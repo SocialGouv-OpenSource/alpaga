@@ -700,6 +700,12 @@ export async function verifier(poste, { travail, notes = carnet(), ouvrir }) {
     }
     return pose && retire;
   });
+  // Windows : une session laissée par un sujet ouvrirait le suivant déjà connecté, et il échouerait.
+  if (poste.eprouverLeMenage) {
+    const { poses, restes, voisinLa } = poste.eprouverLeMenage();
+    if (!poses || restes || !voisinLa) throw new Error(`le ménage du Gestionnaire d'identification ne marche pas (posés et vus : ${poses ? "oui" : "non"} ; restent : ${restes} ; l'élément d'un autre est ${voisinLa ? "gardé" : "perdu"}) : rien n'est compilé`);
+    notes.dire("OK : le ménage retire une session et une clé posées exprès, et laisse l'élément d'un autre");
+  }
   // Windows : sans image de l'écran qui se compare, rien ne dirait qu'une fenêtre s'est ouverte.
   if (poste.ecran && !(await detecteur(poste, { seuil: FENETRE_DESSINEE, notes, ouvrir }))) throw new Error("le détecteur de fenêtres est aveugle : rien n'est compilé");
   notes.dire(manques.length ? `=== Pilotage possible ; ${manques.length} chose(s) manqueront à la source` : "=== La machine permet tout");
@@ -1278,7 +1284,12 @@ if (process.argv[1] === import.meta.filename) {
     if (!(await sansProxy(poste, { dire: console.log }))) console.log("::warning::Le proxy d'essai est resté posé : un téléchargement raté ensuite viendrait de là, pas de la coque.");
     process.exit(0);
   }
-  if (!sansApp) poste.menage();
+  try {
+    if (!sansApp) poste.menage();
+  } catch (erreur) {
+    console.log(`::error::ÉCHEC, l'essai : ${erreur.message}`);
+    process.exit(1);
+  }
   await poste.preparer();
   const notes = carnet();
   const gestes = {

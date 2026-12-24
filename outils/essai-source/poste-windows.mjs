@@ -27,6 +27,9 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
   let journal = null;
   const ps = (geste, quoi) => commande("pwsh", ["-NoProfile", "-File", join(import.meta.dirname, "windows.ps1"), geste, String(quoi)]);
 
+  /** Les éléments de l'app au Gestionnaire d'identification : sa session et la clé de la source. */
+  const auNomDeLApp = () => [...commande("cmdkey", ["/list"]).matchAll(/target=(\S+)/g)].map(([, nom]) => nom).filter((nom) => nom.includes(ID));
+
   /** Les ports où une page peut répondre : ceux que WebView2 note, et ceux que ses processus écoutent. */
   function candidats(vue) {
     const notes = [vue, "chat", "onglet"].filter((nom) => existsSync(ports[nom])).map((nom) => readFileSync(ports[nom], "utf8").split("\n")[0].trim());
@@ -79,7 +82,8 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
       // Ni session, ni réglage d'un sujet d'avant.
       for (const dossier of new Set([poste.config, poste.donnees])) rmSync(dossier, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
       // La session et la clé sont ailleurs : sans cela, le sujet d'après s'ouvrirait déjà connecté.
-      for (const [, nom] of commande("cmdkey", ["/list"]).matchAll(/target=(\S+)/g)) if (nom.includes(ID)) commande("cmdkey", [`/delete:${nom}`]);
+      const restes = poste.viderLeTrousseau();
+      if (restes.length) throw new Error(`le ménage laisse ${restes.length} élément(s) de l'app au Gestionnaire d'identification : le sujet s'ouvrirait connecté`);
     },
     async preparer() {
       mkdirSync(travail, { recursive: true });
@@ -145,6 +149,26 @@ export function posteWindows({ app, sortie, travail, enPlus = "" }) {
     },
     arreterUnMoteur: (lui) => commande("taskkill", ["/f", "/pid", String(lui)]),
     journal: () => (journal ? readFileSync(journal, "utf8") : ""),
+    /** Retire du Gestionnaire d'identification ce qui est au nom de l'app. Rend ce qui y reste. */
+    viderLeTrousseau() {
+      seulementSurGitHub();
+      for (const nom of auNomDeLApp()) commande("cmdkey", [`/delete:${nom}`]);
+      return auNomDeLApp();
+    },
+    /**
+     * Le ménage retire-t-il vraiment une session et une clé, et rien d'autre ? Trois faux éléments,
+     * rangés comme le fait l'app (`keyring` : « compte.service »), dont un qui n'est pas à elle.
+     */
+    eprouverLeMenage() {
+      seulementSurGitHub();
+      const [faux, voisin] = [[`session.${ID}`, `parc.${SERVICE}`], "voisin.parcours-essai"];
+      for (const nom of [...faux, voisin]) commande("cmdkey", [`/generic:${nom}`, "/user:essai", "/pass:rien"]);
+      const poses = auNomDeLApp();
+      const restes = poste.viderLeTrousseau();
+      const voisinLa = commande("cmdkey", ["/list"]).includes(voisin);
+      commande("cmdkey", [`/delete:${voisin}`]);
+      return { poses: faux.every((nom) => poses.includes(nom)), restes: restes.length, voisinLa };
+    },
     /** La clé est-elle au Gestionnaire d'identification ? Son nom seulement. */
     clePresente: () => commande("cmdkey", ["/list"]).includes(SERVICE),
     // Windows ne pose pas de question pour une clé rangée par la même personne.
