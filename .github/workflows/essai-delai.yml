@@ -1,0 +1,69 @@
+# Essai jetable : combien de temps met la voix du PARC à lire une phrase sur une machine Windows
+# bien plus lente qu'un Mac ? Le banc est dans outils/essai-delai. Seulement à la poussée de sa
+# branche ; ce fichier n'ira pas sur main. Aucun secret, rien n'est publié ni gardé.
+name: Essai du délai de la voix
+
+on:
+  push:
+    branches: [gary/coque-essai-delai]
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  delai:
+    name: Délai de la voix (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 75
+    env:
+      # Sans elle, le pont C++ de ct2rs-sys ne se lie pas à CTranslate2.
+      CXXFLAGS_x86_64_pc_windows_msvc: -MT
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Tout ce qui peut manquer se vérifie avant la compilation : la voix, les sons, les modèles.
+      - name: Dire les phrases dans des fichiers
+        timeout-minutes: 5
+        run: |
+          powershell -NoProfile -Command "Get-CimInstance Win32_Processor | ForEach-Object { '{0} : {1} coeurs, {2} fils, {3} MHz' -f \$_.Name.Trim(), \$_.NumberOfCores, \$_.NumberOfLogicalProcessors, \$_.MaxClockSpeed }" | tr -d '\r' | tee -a "$GITHUB_STEP_SUMMARY"
+          powershell -NoProfile -ExecutionPolicy Bypass -File outils/essai-delai/dire.ps1 outils/essai-delai/phrases.txt essai/sons
+
+      - name: Télécharger les modèles et vérifier leurs empreintes
+        timeout-minutes: 15
+        run: |
+          outils/essai-delai/modele.sh small essai/modeles
+          outils/essai-delai/modele.sh base essai/modeles
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - name: Compiler le banc
+        id: compiler
+        timeout-minutes: 25
+        run: cargo build --release --locked --manifest-path outils/essai-delai/Cargo.toml
+
+      - name: Mesurer « small », le modèle de l'app
+        timeout-minutes: 30
+        run: outils/essai-delai/mesurer.sh essai/modeles/small essai/sons
+
+      # Ruy prend AVX-512 si la machine l'a, et un PC modeste ne l'a pas toujours. 21 : AVX2 et
+      # le calcul ordinaire. Le même délai que plus haut dit qu'AVX2 servait déjà.
+      - name: Mesurer « small » sans AVX-512
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          RUY_PATHS: "21"
+        run: outils/essai-delai/mesurer.sh --bref essai/modeles/small essai/sons
+
+      - name: Mesurer « base », plus petit
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        timeout-minutes: 15
+        run: outils/essai-delai/mesurer.sh essai/modeles/base essai/sons
