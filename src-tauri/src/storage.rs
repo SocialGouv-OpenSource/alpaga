@@ -201,6 +201,11 @@ mod mac {
     }
 }
 
+/// La coque efface ainsi les clés de ses sources (`coque/source.rs`, #1248) : sans fenêtre, et
+/// en disant l'échec, que `keyring` tait.
+#[cfg(all(target_os = "macos", not(sans_tauri)))]
+pub(crate) use mac::delete as delete_from_keychain;
+
 /// iPhone : l'extension de notification lit la session pendant que le
 /// téléphone est verrouillé. `keyring` crée l'élément lisible seulement
 /// téléphone déverrouillé : il le devient dès le premier déverrouillage qui

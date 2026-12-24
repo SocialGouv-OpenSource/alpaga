@@ -18,11 +18,12 @@ use super::{
         Action, Closing, Empty, Icon, Integration, MAX_CLOSING, Network, OPEN_ACTION, Permission, SHELL_GENRE,
     },
     epingles::Pins,
+    once_loaded,
     registre::{self, Registered},
     reglage::Settings,
     regles::{Asked, FOCUS_END, FOCUS_START, FULLSCREEN_OFF, FULLSCREEN_ON, Generated, Message, Rules},
     reseau::Host,
-    suits,
+    suits, zoom_told,
 };
 
 /// Une intégration de test : un bloc-notes, sans micro ni réseau.
@@ -483,6 +484,89 @@ fn un_seul_exemplaire_par_integration() {
     assert_eq!(ids(&shell), [CHAT, "studio", "notes"]);
 }
 
+/// Une seule taille du texte, celle du chat : chaque page chargée la prend, celle
+/// qui s'ouvre après aussi. Sans page, rien n'est à régler.
+#[test]
+fn les_pages_prennent_la_taille_du_texte_du_chat() {
+    let shell = Shell::new();
+    assert_eq!(shell.0.lock().unwrap().zoom, 1.0);
+    // Aucun onglet, puis un onglet épinglé et vide : la valeur attend.
+    assert_eq!(shell.zoomed(1.25), Vec::<&str>::new());
+    assert!(shell.add_empty(&NOTES, notes(), true));
+    assert_eq!(shell.zoomed(1.5), Vec::<&str>::new());
+    assert_eq!(shell.0.lock().unwrap().zoom, 1.5);
+    // Deux pages, dont une derrière : les deux suivent.
+    shell.reserve(&NOTES, notes()).unwrap();
+    shell.reserve(&STUDIO, notes()).unwrap();
+    shell.bring(CHAT);
+    assert_eq!(shell.zoomed(2.0), ["notes", "studio"]);
+    // Une valeur absurde ne touche à rien.
+    for absurd in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(shell.zoomed(absurd), Vec::<&str>::new());
+    }
+    assert_eq!(shell.0.lock().unwrap().zoom, 2.0);
+}
+
+/// La page apprend la taille du texte par un événement qui ne porte qu'un nombre : une fois
+/// chargée, sur Mac comme sous Windows, puis à chaque changement, et après le réglage de sa vue.
+#[test]
+fn la_page_apprend_la_taille_du_texte() {
+    for (zoom, number) in [(1.0, "1"), (1.1, "1.1"), (2.0, "2")] {
+        assert_eq!(
+            zoom_told(zoom),
+            format!("window.dispatchEvent(new CustomEvent('alpaga-taille-du-texte', {{ detail: {number} }}))")
+        );
+    }
+    let shell = include_str!("../coque.rs");
+    let body = |name: &str| {
+        let from = shell.find(name).unwrap();
+        &shell[from..from + shell[from..].find("\n}\n").unwrap()]
+    };
+    assert!(body("pub fn page_ready(").contains("zoom_page(key, chat_zoom())"));
+    assert!(body("pub fn zoomed(").contains("zoom_page(key, zoom)"));
+    let page = body("fn zoom_page(");
+    assert!(page.find("vue::zoom(").unwrap() < page.find("run(key, ").unwrap());
+    // Une fois, dans ce que les deux vues partagent.
+    assert_eq!(include_str!("vue.rs").matches("page_ready(app, key)").count(), 1);
+    assert_eq!(include_str!("vue/webview2.rs").matches("page_ready").count(), 0);
+}
+
+/// Rien n'est dit à une page qui n'a pas fini de charger : elle n'écoute peut-être pas encore.
+/// Aucun script n'y va par un autre chemin, sinon il passerait devant ceux qui attendent.
+#[test]
+fn une_page_n_entend_la_coque_qu_une_fois_chargee() {
+    assert_eq!(
+        once_loaded("window.dire(1)"),
+        "(() => { const run = () => { window.dire(1) }; \
+         if (document.readyState === 'complete') run(); \
+         else window.addEventListener('load', run, { once: true }); })()"
+    );
+    let shell = include_str!("../coque.rs");
+    assert_eq!(shell.matches("vue::eval(").count(), 1);
+    assert!(shell.contains("    vue::eval(key, &once_loaded(script));\n"));
+    for (name, source) in [
+        ("commandes.rs", include_str!("commandes.rs")),
+        ("source.rs", include_str!("source.rs")),
+        ("vue.rs", include_str!("vue.rs")),
+        ("webview2.rs", include_str!("vue/webview2.rs")),
+    ] {
+        assert!(!source.contains("vue::eval("), "{name}");
+    }
+}
+
+/// Sous Windows, le chat n'est écouté que par la vue d'un onglet qui s'ouvre : ni au
+/// lancement, ni dans un réglage.
+#[test]
+fn sans_onglet_le_zoom_du_chat_n_est_pas_ecoute() {
+    let windows = include_str!("vue/webview2.rs");
+    let build = &windows[windows.find("pub fn build(").unwrap()..windows.find("unsafe fn close_doors(").unwrap()];
+    assert_eq!(windows.matches("follow_chat_zoom(").count(), 2, "sa définition et un appel");
+    assert_eq!(build.matches("follow_chat_zoom(").count(), 1);
+    for (name, source) in [("coque.rs", include_str!("../coque.rs")), ("lib.rs", include_str!("../lib.rs"))] {
+        assert!(!source.contains("ZoomFactor") && !source.contains("follow_chat_zoom"), "{name}");
+    }
+}
+
 /// Une page rouverte n'est plus celle qu'on fermait. Le délai de fermeture de la
 /// première, ou un rappel de sa vue arrivé en retard, ne ferme pas la seconde,
 /// onglet épinglé ou non.
@@ -861,9 +945,19 @@ fn le_trousseau_ne_retient_aucun_fil_du_chat() {
     assert!(body.find("Some(true)").unwrap() < body.find("source::secret(").unwrap());
     // C'est cet appel, au lancement, qui fait suivre la session du chat.
     assert!(body.find("source::watch(&app);").unwrap() < body.find("return").unwrap());
+    // Éteinte, une intégration ne reçoit pas de secret : elle ne peut qu'effacer le sien.
+    let body = source.split("pub async fn coque_regler(").nth(1).unwrap();
+    let refused =
+        body.find("if !secret.trim().is_empty() {\n            reglage::current(&app).require(&cle)?;").unwrap();
+    assert!(refused < body.find("source::keep(").unwrap());
     let own = include_str!("source.rs");
-    assert_eq!(own.matches("erase_all(").count(), 2);
-    assert!(own.contains("spawn_blocking(move || erase_all(&app))"));
+    let body = own.split("fn clean_all(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(own.contains("move |turn| clean_all(&handle, turn)"));
+    assert!(body.contains("let clear = clearing(readers.collect(), turn);"));
+    let after = body.split("spawn_blocking(move || {\n        clear();").nth(1).unwrap();
+    // Une page ouverte avant la session se relit, une fois ce qui est à un autre effacé.
+    assert!(after.contains("if turn == Turn::Opened {") && after.contains("refresh(&app, integration.key);"));
+    assert_eq!(own.matches(".clean(").count(), 1);
 }
 
 /// Une source ne se lit que sur le mot de sa page, ou après une clé changée ; tout ce
@@ -879,4 +973,18 @@ fn fermer_une_page_abandonne_sa_lecture() {
     assert!(source.contains("if message.genre == REFRESH_GENRE {\n                source::refresh(app, key);"));
     let own = include_str!("source.rs");
     assert_eq!(own.matches("    refresh(app, key);").count(), 1);
+}
+
+/// Toute action qui peut ouvrir une page passe par `act`, qui la referme si la session du
+/// chat s'est fermée entre-temps. Lu dans le source : ce chemin demande l'app.
+#[test]
+fn aucune_page_n_arrive_apres_la_session() {
+    let source = include_str!("../coque.rs");
+    assert_eq!(source.matches("behaviour.act(").count(), 1);
+    let body = source.split("async fn act(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    let order = ["listen(app);", "ENDED.load(", "behaviour.act(", "!= before {", "Close::Page"];
+    let places: Vec<_> = order.iter().map(|step| body.find(step).unwrap()).collect();
+    assert!(places.is_sorted(), "{places:?}");
+    let hears = source.split("app.listen_any(SESSION").nth(1).unwrap();
+    assert!(hears.find("ENDED.fetch_add(").unwrap() < hears.find("SHELL.loaded()").unwrap());
 }

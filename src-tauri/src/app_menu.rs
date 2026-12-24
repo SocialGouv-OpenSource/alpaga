@@ -144,6 +144,7 @@ fn zoom(app: &AppHandle, step: i32) {
     let next = next_zoom(*current, step);
     if window.set_zoom(next).is_ok() {
         *current = next;
+        crate::coque::zoomed(next);
     }
 }
 

@@ -7,6 +7,17 @@
 //! déclaration vide ([`Integration::new`]) n'a droit à rien : aucun fichier, aucune
 //! permission, aucun réseau, aucun message vers le moteur, aucune donnée gardée.
 //!
+//! La coque dit deux choses à toute page, par un événement sur `window`, à son `load` puis à
+//! chaque changement. La page écoute donc dès son premier script, sans rien attendre avant :
+//!
+//! - `alpaga-plein-ecran` : si elle a tout l'écran (`detail` : vrai ou faux) ;
+//! - `alpaga-taille-du-texte` : la taille du texte du chat, que sa vue a déjà prise (`detail` :
+//!   1 pour 100 %, 2 pour 200 %).
+//!
+//! La page ne peut ni les demander, ni changer la taille. Le navigateur lui signale aussi la
+//! taille à sa façon (`resize`), avant ou après l'événement : elle ne compte pas sur l'ordre.
+//! Tant qu'elle n'a rien reçu, elle se tient à 100 %, hors du plein écran.
+//!
 //! Une page d'un autre éditeur sans droit au micro n'ouvre pas d'onglet : voir [`Permission`].
 
 use std::{path::Path, time::Duration};
@@ -174,6 +185,10 @@ pub const REFRESH_GENRE: &str = "actualiser";
 
 /// Les données d'un service, que le moteur lit pour la page (`source.rs`). La page
 /// n'en connaît ni l'adresse ni le secret, et l'intégration ne voit pas le secret.
+///
+/// Retirer une intégration du registre laisse son secret et ses données sur les postes : la
+/// version qui la retire doit d'abord les effacer. Réservée et plus nommée dans le fichier du
+/// poste, elle n'a plus de case ni de bouton pour supprimer sa clé : se déconnecter l'efface.
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
     /// Le nom du secret, pour son champ dans les réglages : « Clé d'accès au service ».

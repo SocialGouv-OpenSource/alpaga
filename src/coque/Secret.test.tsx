@@ -5,19 +5,23 @@
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Secret } from "./CasesOnglets";
-import type { SecretAttendu } from "./reglage";
+import { Case, Secret } from "./CasesOnglets";
+import { type SecretAttendu, reglage } from "./reglage";
 
 let boite: HTMLDivElement;
 let racine: Root;
-let garder: ReturnType<typeof vi.fn<(cle: string, secret: string) => Promise<void>>>;
+let garder: ReturnType<typeof vi.fn<(cle: string, secret: string, pour: string) => Promise<void>>>;
 
-const poser = (etat: SecretAttendu["etat"]) =>
-  racine.render(<Secret cle="notes" secret={{ libelle: "Clé d’accès", pour: "marees.exemple.fr", etat }} garder={garder} />);
+const poser = (etat: SecretAttendu["etat"], pour = "marees.exemple.fr") =>
+  racine.render(<Secret cle="notes" secret={{ libelle: "Clé d’accès", pour, etat }} garder={garder} />);
 const rendre = (etat: SecretAttendu["etat"]) => act(async () => poser(etat));
 const champ = () => boite.querySelector("input");
 const boutons = () => [...boite.querySelectorAll("button")].map((b) => b.textContent);
 const cliquer = (nom: string) => act(async () => [...boite.querySelectorAll("button")].find((b) => b.textContent === nom)?.click());
+const supprimer = async () => {
+  await cliquer("Supprimer la clé et les données lues");
+  await cliquer("Confirmer la suppression");
+};
 const ecrire = (texte: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(champ(), texte);
@@ -50,7 +54,7 @@ it("enregistrée : le champ se vide et disparaît, le focus reste dans le formul
   await rendre("absent");
   await ecrire("cle-fictive");
   await act(async () => boite.querySelector("form")?.requestSubmit());
-  expect(garder.mock.calls).toEqual([["notes", "cle-fictive"]]);
+  expect(garder.mock.calls).toEqual([["notes", "cle-fictive", "marees.exemple.fr"]]);
   expect(document.activeElement?.textContent).toBe("Remplacer la clé");
   expect(champ()).toBeNull();
   expect(boite.innerHTML).not.toContain("cle-fictive");
@@ -68,11 +72,34 @@ it("remplacer ouvre un champ vide, qui prend le focus ; annuler le referme", asy
   expect(garder).not.toHaveBeenCalled();
 });
 
+it("remplacée : le champ dit que celle d'avant sert encore, puis l'état dit que c'est fait", async () => {
+  garder.mockImplementation(async () => poser("garde"));
+  await rendre("garde");
+  await cliquer("Remplacer la clé");
+  expect(champ()?.labels?.[0].textContent).toBe("Clé d’accès (nouvelle)");
+  expect(document.getElementById(champ()?.getAttribute("aria-describedby") ?? "")?.textContent).toContain("Celle d’avant sert tant que");
+  await ecrire("autre-cle");
+  await act(async () => boite.querySelector("form")?.requestSubmit());
+  expect(boite.querySelector('[role="status"]')?.textContent).toBe("La nouvelle clé est enregistrée.");
+});
+
+it("supprimer demande d'abord : la question est lue avec le bouton qui garde, et rien ne part", async () => {
+  await rendre("garde");
+  await cliquer("Supprimer la clé et les données lues");
+  expect(boutons()).toEqual(["Garder la clé", "Confirmer la suppression"]);
+  expect(document.activeElement?.textContent).toBe("Garder la clé");
+  expect(document.getElementById(document.activeElement?.getAttribute("aria-describedby") ?? "")?.textContent).toContain("seront effacées de ce poste");
+  await cliquer("Garder la clé");
+  expect(garder).not.toHaveBeenCalled();
+  expect(boutons()).toEqual(["Remplacer la clé", "Supprimer la clé et les données lues"]);
+  expect(document.activeElement?.textContent).toBe("Remplacer la clé");
+});
+
 it("supprimer confie une clé vide, et rend le champ", async () => {
   garder.mockImplementation(async () => poser("absent"));
   await rendre("garde");
-  await cliquer("Supprimer la clé et les données lues");
-  expect(garder.mock.calls).toEqual([["notes", ""]]);
+  await supprimer();
+  expect(garder.mock.calls).toEqual([["notes", "", "marees.exemple.fr"]]);
   expect(document.activeElement).toBe(champ());
 });
 
@@ -83,7 +110,7 @@ it("la clé effacée, pas les données : l'état change, l'erreur reste, le focu
   });
   await rendre("garde");
   await act(async () => boite.querySelector<HTMLElement>("button:last-of-type")?.focus());
-  await cliquer("Supprimer la clé et les données lues");
+  await supprimer();
   expect(boite.querySelector('[role="status"]')?.textContent).toBe("Aucune clé n’est enregistrée.");
   expect(boite.querySelector('[role="alert"]')?.textContent).toContain("mais pas les dernières données lues.");
   expect(document.activeElement).toBe(champ());
@@ -96,11 +123,58 @@ it("un refus se dit, et la saisie reste", async () => {
   await act(async () => boite.querySelector("form")?.requestSubmit());
   expect(boite.querySelector('[role="alert"]')?.textContent).toContain("Cette clé n’a pas la forme attendue.");
   expect(champ()?.value).toBe("deux mots");
+  // L'erreur est reliée au champ : elle se relit en y revenant.
+  expect(champ()?.getAttribute("aria-invalid")).toBe("true");
+  const decrit = champ()?.getAttribute("aria-describedby")?.split(" ") ?? [];
+  expect(decrit.map((id) => document.getElementById(id)?.textContent)[0]).toContain("pas la forme attendue");
 });
 
 it("clé d'un autre serveur, trousseau muet : chacun sa phrase", async () => {
   await rendre("autre");
   expect(boite.textContent).toContain("celle d’un autre serveur");
   await rendre("illisible");
-  expect(boite.textContent).toContain("Le trousseau de ce poste n’a pas répondu.");
+  expect(boite.textContent).toContain("Alpaga n’a pas pu lire la clé sur ce poste.");
+});
+
+it("le serveur a changé entre-temps : le nouveau s'affiche, et la clé ne part qu'une fois lui montré", async () => {
+  // Comme dans l'app : après un refus, l'état est relu au moteur.
+  garder.mockImplementationOnce(async () => {
+    poser("absent", "autre.exemple.fr");
+    throw new Error("Le serveur a changé dans la configuration de ce poste.");
+  });
+  await rendre("absent");
+  await ecrire("cle-fictive");
+  await act(async () => boite.querySelector("form")?.requestSubmit());
+  expect(boite.querySelector('[role="alert"]')?.textContent).toContain("Le serveur a changé");
+  expect(boite.textContent).toContain("envoyée à autre.exemple.fr seulement");
+  expect(champ()?.value).toBe("cle-fictive");
+  await act(async () => boite.querySelector("form")?.requestSubmit());
+  expect(garder.mock.calls.map(([, , pour]) => pour)).toEqual(["marees.exemple.fr", "autre.exemple.fr"]);
+});
+
+it("une clé qui reste : rien à saisir, on ne peut que l'effacer", async () => {
+  await rendre("reste");
+  expect(boite.querySelector('[role="status"]')?.textContent).toBe("Une clé est encore gardée sur ce poste.");
+  expect(champ()).toBeNull();
+  expect(boutons()).toEqual(["Supprimer la clé et les données lues"]);
+});
+
+it("éteinte, une intégration montre la clé qui reste ; effacée, le focus revient à la case", async () => {
+  const montrer = (etat?: SecretAttendu["etat"]) =>
+    racine.render(
+      <Case
+        c={{ cle: "notes", titre: "Notes", description: "", actif: false, secret: etat && { libelle: "Clé d’accès", pour: "", etat } }}
+      />,
+    );
+  const efface = vi.spyOn(reglage, "garder").mockImplementation(async () => montrer());
+  // Un moteur qui dirait autre chose d'une intégration éteinte n'ouvre pas de champ.
+  await act(async () => montrer("absent"));
+  expect(boite.querySelector("form")).toBeNull();
+  await act(async () => montrer("reste"));
+  await act(async () => boite.querySelector<HTMLElement>("form button")?.focus());
+  await supprimer();
+  expect(efface.mock.calls).toEqual([["notes", "", ""]]);
+  expect(boite.querySelector("form")).toBeNull();
+  expect(document.activeElement).toBe(boite.querySelector('input[type="checkbox"]'));
+  efface.mockRestore();
 });
