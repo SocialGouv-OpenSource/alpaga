@@ -618,7 +618,7 @@ fn la_page_apprend_la_taille_du_texte() {
     assert!(page.find("vue::zoom(").unwrap() < page.find("vue::eval(").unwrap());
     // Une fois, dans ce que les deux vues partagent.
     assert_eq!(include_str!("vue.rs").matches("page_ready(app, key)").count(), 1);
-    assert_eq!(include_str!("vue/webview2.rs").matches("page_ready").count(), 0);
+    assert_eq!(include_str!("vue/webview2.rs").matches("page_ready(").count(), 0);
 }
 
 /// Sous Windows, le chat n'est écouté que par la vue d'un onglet qui s'ouvre : ni au
