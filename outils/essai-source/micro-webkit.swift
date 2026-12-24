@@ -45,7 +45,7 @@ func regler(_ preferences: WKPreferences, _ nom: String, _ oui: Bool) {
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let fenetre = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
-// Montrée : WebKit garde sans réponse la demande d'une page cachée.
+// Montrée : la page doit se savoir visible.
 fenetre.orderFrontRegardless()
 
 /// Une page neuve, devant une app neuve : les accords d'un cas ne servent pas au suivant.
@@ -59,6 +59,12 @@ final class Cas {
     regler(reglages.preferences, "mockCaptureDevicesEnabled", true)
     vue = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: reglages)
     vue.uiDelegate = app
+    // Sans boucle d'événements d'app, macOS ne dit jamais à WebKit que la fenêtre se voit : la page se
+    // croirait cachée, et sa demande resterait sans réponse.
+    let suivre = Selector(("_setWindowOcclusionDetectionEnabled:"))
+    guard vue.responds(to: suivre) else { finir("WebKit n'a plus de quoi ignorer ce qui couvre la fenêtre : rien n'est demandé") }
+    typealias Suivre = @convention(c) (AnyObject, Selector, Bool) -> Void
+    unsafeBitCast(vue.method(for: suivre), to: Suivre.self)(vue, suivre, false)
     fenetre.contentView = vue
     vue.loadHTMLString("<!doctype html><title>essai</title>", baseURL: URL(string: "https://essai.invalid/")!)
     let limite = Date(timeIntervalSinceNow: 15)
