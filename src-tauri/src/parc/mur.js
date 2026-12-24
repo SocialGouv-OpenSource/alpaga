@@ -1,5 +1,6 @@
 // Le PARC : le mur, la liste d'un département, la fiche d'un produit. Trois niveaux, le même
-// geste pour remonter (Échap). La page ne joint que ses propres fichiers.
+// geste pour remonter (Échap). La page ne joint que ses propres fichiers ; elle peut seulement
+// demander au moteur de relire les produits, s'il a où les lire.
 
 import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
 
@@ -651,11 +652,23 @@ function exemples() {
   );
 }
 
-/** D'où viennent les produits ; s'ils sont inventés, la page le dit, avec la raison. */
-function direLaSource({ source, date, demonstration }) {
-  $("source").textContent = [source, date].filter(Boolean).join(" · ");
+const jour = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
+
+/** D'où viennent les produits, et de quand ; s'ils sont inventés, ou non relus, la page dit pourquoi. */
+function direLaSource({ source, date, demonstration, lecture }) {
+  const laissees = lecture?.ignorees;
+  $("source").textContent = [
+    source,
+    date,
+    lecture?.quand && `lu le ${jour.format(lecture.quand)}`,
+    laissees && `${laissees} ligne${laissees > 1 ? "s" : ""} non reprise${laissees > 1 ? "s" : ""}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   $("demonstration").hidden = !demonstration;
   $("raison").textContent = demonstration ? `\u00a0: ${demonstration}.` : "";
+  $("echec").hidden = !lecture?.erreur;
+  $("echec").querySelector("span").textContent = lecture?.erreur ? `\u00a0: ${lecture.erreur}.` : "";
 }
 
 /** Pose ces produits dans la page. */
@@ -676,6 +689,83 @@ function installer(donnees) {
   exemples();
 }
 
+/** Ce que montre la page, pour ne la refaire que si les produits ont changé. */
+const empreinte = ({ titre, entete, produits: liste }) => JSON.stringify([titre, entete, liste]);
+let montres = "";
+
+/**
+ * Demande au moteur de relire les produits : ce seul mot, lui seul sait où et avec quelle clé.
+ * `demandee` : la personne l'a voulu, et entend le résultat. À l'ouverture, seul un échec se dit.
+ */
+let relecture = null;
+function actualiser(demandee) {
+  if (relecture) return;
+  relecture = { demandee };
+  $("actualiser").setAttribute("aria-disabled", "true");
+  $("actualiser").textContent = "Lecture…";
+  if (demandee) dire("Lecture des produits…");
+  window.ipc.postMessage(JSON.stringify({ genre: "actualiser", rang: 0, contenu: "" }));
+}
+$("actualiser").onclick = () => actualiser(true);
+
+/**
+ * Remplace les produits. La personne garde sa place, si elle existe encore : fiche, liste, tuile, focus.
+ * Rend le nom du produit dont la fiche a dû se fermer.
+ */
+function remplacer(donnees) {
+  const avant = produits;
+  const retrouver = (p) => (p ? produits.findIndex((q) => q.nom === p.nom && q.departement === p.departement) : -1);
+  const ouvert = choisi >= 0 || groupe !== null;
+  const fiche = avant[choisi];
+  // Les tuiles et les départements sont refaits : ce qui rend le pareil de ce nœud, ou lui-même.
+  const suivre = (noeud) => {
+    const produit = avant[tuiles.indexOf(noeud)];
+    const departement = noeud?.dataset.departement;
+    return () => {
+      if (produit) return tuiles[retrouver(produit)];
+      if (departement) return [...$("departements").children].find((un) => un.dataset.departement === departement);
+      return noeud?.isConnected ? noeud : null;
+    };
+  };
+  const focus = document.activeElement;
+  const horsDuPanneau = focus !== document.body && !voile.contains(focus);
+  const [viser, revenir, arreter] = [suivre(focus), suivre(depart), suivre(arret)];
+  const hauteur = mur.scrollTop;
+  installer(donnees);
+  mur.scrollTop = hauteur;
+  // Tab ramène à la même tuile, même si son rang a changé.
+  arreterSur(arreter() ?? tuiles[0]);
+  choisi = retrouver(fiche);
+  depart = revenir() ?? null;
+  if (groupe) {
+    const siens = groupe.departement ? produits.map((_, i) => i).filter((i) => produits[i].departement === groupe.departement) : groupe.ids.map((i) => retrouver(avant[i])).filter((i) => i >= 0);
+    groupe = siens.length && (choisi < 0 || siens.includes(choisi)) ? { ...groupe, ids: siens } : null;
+    page = Math.min(page, groupe ? Math.ceil(siens.length / PAR_PAGE) - 1 : 0);
+  }
+  if (ouvert) montrer();
+  // `montrer` a pu prendre le focus : il revient où il était, ou au mur, là où Tab y entre.
+  if (horsDuPanneau) (viser() ?? arret).focus({ preventScroll: true });
+  return fiche && choisi < 0 ? fiche.nom : null;
+}
+
+/** Ce que le moteur a lu, ou pourquoi il n'a rien lu : les produits d'avant sont alors toujours là. */
+window.addEventListener("alpaga-source", ({ detail }) => {
+  const demandee = relecture?.demandee;
+  relecture = null;
+  $("actualiser").removeAttribute("aria-disabled");
+  $("actualiser").textContent = "Actualiser";
+  $("actualiser").hidden = !detail.lecture;
+  direLaSource(detail);
+  let partie = null;
+  if (empreinte(detail) !== montres) {
+    montres = empreinte(detail);
+    partie = remplacer(detail);
+  }
+  if (detail.lecture?.erreur) dire(`Produits non relus\u00a0: ${detail.lecture.erreur}.`, "erreur");
+  else if (partie) dire(`Produits à jour\u00a0: ${partie} n’y figure plus, sa fiche est fermée.`);
+  else if (demandee) dire(`Produits à jour\u00a0: ${pluriel(produits.length)}.`);
+});
+
 async function demarrer() {
   const reponse = await fetch("parc.json");
   if (!reponse.ok) throw new Error(`parc.json : ${reponse.status}`);
@@ -683,8 +773,14 @@ async function demarrer() {
   // Avant de bâtir le mur : ses tuiles se mesurent selon la place que le bandeau lui laisse.
   direLaSource(donnees);
   installer(donnees);
+  montres = empreinte(donnees);
   repos();
   document.documentElement.dataset.pret = "oui";
+  // Les derniers produits lus sont là ; on demande ceux du moment.
+  if (donnees.lecture) {
+    $("actualiser").hidden = false;
+    actualiser(false);
+  }
 }
 // La page tourne : la phrase qui dit le contraire s'en va avant d'avoir paru.
 $("panne").remove();

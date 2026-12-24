@@ -1351,26 +1351,26 @@ fn seul_un_poste_qui_nomme_une_source_est_suivi() {
     }
 }
 
-/// Aucune intégration de l'app n'a de source : quoi que dise le fichier du poste, même s'il les
-/// allume toutes, la session du chat n'est pas écoutée et rien n'atteint le trousseau ni un
-/// fichier. Sans leur clé, aucune case. Les derniers chemins sont lus dans le source : ils
-/// demandent l'app.
+/// Un poste qui ne nomme aucune intégration, et n'en porte aucune trace : la session du chat
+/// n'est pas écoutée, rien n'atteint le trousseau ni un fichier, et il n'y a aucune case. S'il
+/// en nomme une qui a une source, elle est suivie, même éteinte. Les derniers chemins sont lus
+/// dans le source : ils demandent l'app.
 #[test]
-fn sans_integration_rien_ne_change() {
+fn sur_un_poste_qui_ne_nomme_rien_aucune_source_n_est_suivie() {
     let registry = registre::all();
-    let all: serde_json::Map<String, Value> =
-        registry.iter().map(|(integration, _)| (integration.key.into(), true.into())).collect();
-    let lit = Settings::read(Value::Object(all).to_string().as_bytes());
-    assert_eq!(lit.boxes(registry.iter().map(|(integration, _)| *integration)).len(), registry.len());
-    assert!(!may_keep(&lit, &registry, |_| true));
     for file in ["", "{}", r#"{"marees":true,"notes":true}"#] {
         let settings = Settings::read(file.as_bytes());
-        assert!(!may_keep(&settings, &registry, |_| true), "{file}");
+        assert!(!may_keep(&settings, &registry, |_| false), "{file}");
         assert!(settings.boxes(registry.iter().map(|(integration, _)| *integration)).is_empty(), "{file}");
+    }
+    for (integration, _) in &registry {
+        let named = Settings::read(json!({ integration.key: false }).to_string().as_bytes());
+        assert_eq!(named.boxes(registry.iter().map(|(integration, _)| *integration)).len(), 1);
+        assert_eq!(may_keep(&named, &registry, |_| false), integration.source.is_some(), "{}", integration.key);
     }
     let own = include_str!("../source.rs");
     let body = |name: &str| own.split(name).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
-    // Sans source au registre, on sort avant d'écouter.
+    // Sans rien à suivre, on sort avant d'écouter.
     let watch = body("pub fn watch(");
     let out = watch.find("if !may_keep(&reglage::current(app), &registre::all(), traced) {\n        return;").unwrap();
     assert!(out < watch.find("listen_any(").unwrap());
