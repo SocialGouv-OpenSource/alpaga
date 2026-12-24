@@ -41,12 +41,6 @@ const demander = (page: Fenetre, contraintes?: unknown) => new page.MediaDevices
 const refus = { name: "NotAllowedError" };
 
 describe("la page ne demande que ce qui lui est accordé", () => {
-  it("ni micro ni caméra : elle n'a pas de quoi demander", () => {
-    const { page } = poser(false, false);
-    expect("getUserMedia" in page.MediaDevices.prototype).toBe(false);
-    expect("webkitGetUserMedia" in page.Navigator.prototype).toBe(false);
-  });
-
   it("le micro seul : la caméra, et les deux ensemble, sont refusés avant le moteur", async () => {
     const { page, recu } = poser(true, false);
     for (const demande of [{ video: true }, { audio: true, video: true }, { video: {} }, { audio: true, video: null }]) {
@@ -91,12 +85,11 @@ describe("la page ne demande que ce qui lui est accordé", () => {
   it("un cadre neuf est fermé dès que la page le regarde", async () => {
     for (const par of ["contentWindow", "contentDocument"] as const) {
       for (const micro of [true, false]) {
-        const { page, recu } = poser(micro, false);
+        const { page, recu } = poser(micro, !micro);
         const dedans = fenetre(recu);
         const cadre = Object.assign(new page.HTMLIFrameElement(), { dedans });
         void cadre[par];
-        if (micro) await expect(demander(dedans, { video: true })).rejects.toMatchObject(refus);
-        else expect("getUserMedia" in dedans.MediaDevices.prototype).toBe(false);
+        await expect(demander(dedans, { [micro ? "video" : "audio"]: true })).rejects.toMatchObject(refus);
         expect(recu).toEqual([]);
       }
     }

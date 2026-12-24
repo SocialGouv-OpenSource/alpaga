@@ -13,6 +13,12 @@ function moteur(depart: CaseReglage[], refuse = false) {
       garde = garde.map((c) => (c.cle === cle ? { ...c, actif } : c));
       return Promise.resolve();
     },
+    garder(cle: string, secret: string) {
+      if (refuse) return Promise.reject(new Error("refusé"));
+      const etat = secret ? ("garde" as const) : ("absent" as const);
+      garde = garde.map((c) => (c.cle === cle && c.secret ? { ...c, secret: { ...c.secret, etat } } : c));
+      return Promise.resolve();
+    },
   };
 }
 
@@ -45,6 +51,45 @@ describe("réglage des intégrations", () => {
     expect(vus).toBe(2);
     // Une clé que ce poste ne voit pas reste éteinte.
     expect(reglage.actif("absente")).toBe(false);
+  });
+
+  it("un secret est confié au moteur ; la page n'en connaît que l'état", async () => {
+    const secret = { libelle: "Clé", pour: "marees.exemple.fr", etat: "absent" as const };
+    const reglage = creerReglage(moteur([{ ...une("notes", true), secret }]));
+    await reglage.lire(true);
+    await reglage.garder("notes", "cle-fictive");
+    expect(reglage.cases()[0].secret?.etat).toBe("garde");
+    expect(JSON.stringify(reglage.cases())).not.toContain("cle-fictive");
+    await reglage.garder("notes", "");
+    expect(reglage.cases()[0].secret?.etat).toBe("absent");
+  });
+
+  it("un échec à moitié fait : l'état est relu, et l'erreur rendue", async () => {
+    const secret = (etat: "garde" | "absent") => ({ libelle: "Clé", pour: "marees.exemple.fr", etat });
+    let etat: "garde" | "absent" = "garde";
+    let muet = false;
+    const reglage = creerReglage({
+      lire: () => (muet ? Promise.reject(new Error("muet")) : Promise.resolve([{ ...une("notes", true), secret: secret(etat) }])),
+      regler: () => Promise.resolve(),
+      garder: () => ((etat = "absent"), Promise.reject(new Error("pas les données"))),
+    });
+    await reglage.lire(true);
+    await expect(reglage.garder("notes", "")).rejects.toThrow("pas les données");
+    expect(reglage.cases()[0].secret?.etat).toBe("absent");
+    // Sans réponse à la relecture non plus : c'est la première erreur qui se dit, et rien ne se vide.
+    muet = true;
+    await expect(reglage.garder("notes", "")).rejects.toThrow("pas les données");
+    expect(reglage.cases()).toHaveLength(1);
+  });
+
+  it("le secret n'est demandé que par les réglages, pas au lancement", async () => {
+    const demandes: boolean[] = [];
+    const simule = moteur([une("notes")]);
+    const reglage = creerReglage({ ...simule, lire: (secrets) => (demandes.push(secrets), simule.lire()) });
+    await reglage.lire();
+    await reglage.lire(true);
+    await reglage.regler("notes", true);
+    expect(demandes).toEqual([false, true, true]);
   });
 
   it("reste éteint si le moteur ne répond pas ou refuse", async () => {

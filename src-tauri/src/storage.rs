@@ -19,7 +19,8 @@ use keyring::Entry;
 use matrix_sdk::authentication::matrix::MatrixSession;
 use serde::{Deserialize, Serialize};
 
-const SERVICE: &str = "fr.gouv.social.alpaga";
+/// Une version d'essai a son entrée à elle (`identite.rs`).
+const SERVICE: &str = crate::identite::IDENTIFIER;
 const ACCOUNT: &str = "session";
 
 #[derive(Clone, Serialize, Deserialize)]

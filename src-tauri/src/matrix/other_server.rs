@@ -155,6 +155,15 @@ fn api_refusal(error: &ApiError) -> Refusal {
     }
 }
 
+/// Rien au journal, pour ce qui tourne avec cet abonné, et seulement pendant ce
+/// temps (#1227). `Dispatch::none()` ne suffit pas : il n'est pas inscrit auprès
+/// de `tracing`, qui garde alors muette, jusqu'à la relance de l'app, chaque
+/// ligne rencontrée ici pour la première fois. Un abonné inscrit, même sourd,
+/// lui fait reposer la question à chaque fois.
+fn silence() -> tracing::Dispatch {
+    tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new())
+}
+
 async fn password_login(client: &Client, user: &str, password: &str) -> Result<(), Refusal> {
     let types = client.send(LoginTypes::new()).with_request_config(RequestConfig::short_retry()).await;
     // Un refus d'ici n'a encore vu aucun mot de passe.
@@ -171,7 +180,7 @@ async fn password_login(client: &Client, user: &str, password: &str) -> Result<(
     let login = client.matrix_auth().login_username(user, password).initial_device_display_name(&device_name());
     // Sans journal : le SDK y met chaque réponse d'erreur, telle que le serveur
     // l'a écrite. Le refus y sera, dans nos mots (`login_password`).
-    match login.send().with_subscriber(tracing::Dispatch::none()).await {
+    match login.send().with_subscriber(silence()).await {
         Ok(_) => Ok(()),
         Err(matrix_sdk::Error::Http(error)) => Err(refusal(&error)),
         Err(_) => Err(Refusal::NotMatrix),
@@ -225,6 +234,21 @@ impl MatrixService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une ligne rencontrée pour la première fois pendant le silence n'y est pas
+    /// écrite, et l'est ensuite (#1227).
+    #[tokio::test]
+    async fn silence_le_temps_de_l_envoi() {
+        let journal = crate::matrix::other_server_tests::Journal::default();
+        let listening = journal.listen_alone();
+        let line = |when: &str| tracing::warn!("ligne du SDK, {when}");
+        async { line("pendant") }.with_subscriber(silence()).await;
+        line("après");
+        drop(listening);
+        let journal = journal.text();
+        assert!(!journal.contains("pendant"), "{journal}");
+        assert!(journal.contains("après"), "la ligne reste muette après le silence");
+    }
 
     #[test]
     fn adresses_saisies() {

@@ -220,6 +220,12 @@ fn ecran(appli: &Appli) -> String {
     cases.chunks(140).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
 }
 
+/// Les messages « suite n » à l'écran, de haut en bas.
+fn suites(appli: &Appli) -> Vec<usize> {
+    let ecran = ecran(appli);
+    ecran.split("suite ").skip(1).filter_map(|s| s.split_whitespace().next()?.parse().ok()).collect()
+}
+
 fn nom(quoi: &str) -> String {
     format!("{quoi} {}", random_hex(4).unwrap())
 }
@@ -677,7 +683,7 @@ async fn reel_repondre_en_citant() {
 }
 
 /// Une mention d'il y a longtemps (#1215) : le canal s'ouvre sur elle, PgSuiv
-/// charge la suite, et un message envoyé de là ramène aux derniers. Alice
+/// montre la suite, et un message envoyé de là ramène aux derniers. Alice
 /// n'était pas connectée : elle n'a reçu que la fin de la conversation. Sans
 /// chiffrement, sinon son appareil neuf ne lirait rien.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -721,16 +727,25 @@ async fn reel_message_trouve() {
         if tour == 1 {
             break;
         }
-        // Jusqu'au bout, puis les derniers messages.
-        for _ in 0..10 {
-            if autour(&tui.appli).is_some_and(|f| f.at_end) {
-                break;
-            }
-            let avant = dernier(&tui.appli);
+        // Jusqu'au bout, une page par pression, sans trou à l'écran (#1236).
+        let mut page = suites(&tui.appli);
+        while page.last() != Some(&APRES) {
+            let lu = *page.last().unwrap();
             tui.touche(KeyCode::PageDown);
-            tui.attendre("la suite", |a| dernier(a) != avant || autour(a).is_some_and(|f| f.at_end)).await;
+            tui.attendre("page suivante", |a| suites(a).last().is_some_and(|n| *n > lu)).await;
+            page = suites(&tui.appli);
+            assert!(page[0] <= lu + 1, "sauté entre {lu} et {} :\n{}", page[0], ecran(&tui.appli));
         }
         assert_eq!(dernier(&tui.appli).as_deref(), Some(fin.as_str()));
+        // Et retour, jusqu'à la mention.
+        while !ecran(&tui.appli).contains(&mention) {
+            let page = suites(&tui.appli);
+            tui.touche(KeyCode::PageUp);
+            let plus_haut = |a: &Appli| ecran(a).contains(&mention) || suites(a).first().is_some_and(|n| *n < page[0]);
+            tui.attendre("page précédente", plus_haut).await;
+            let suite = suites(&tui.appli);
+            assert!(suite[suite.len() - 1] + 1 >= page[0], "sauté entre {suite:?} et {page:?}");
+        }
         tui.ctrl('d');
         assert_eq!(autour(&tui.appli), None);
         tui.touche(KeyCode::Esc);

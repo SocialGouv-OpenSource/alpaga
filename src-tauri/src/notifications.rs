@@ -1136,7 +1136,7 @@ fn show_badge(app: &AppHandle, badge: Badge, previous: Option<Badge>) {
                 Badge::Count(count) => Some(count.to_string()),
                 Badge::Dot | Badge::Nothing => None,
             };
-            let _ = tray.set_title(title);
+            let _ = tray.set_title(crate::identite::menu_bar_title(crate::identite::TRIAL, title));
             if previous.is_none_or(|previous| (previous == Badge::Dot) != (badge == Badge::Dot)) {
                 let icon = if badge == Badge::Dot { icons::menu_bar_dot() } else { icons::menu_bar() };
                 let _ = tray.set_icon_templated(Some(icon));
@@ -1211,7 +1211,13 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     });
     #[cfg(target_os = "macos")]
-    let builder = builder.icon_templated(icons::menu_bar());
+    let builder = {
+        let builder = builder.icon_templated(icons::menu_bar());
+        match crate::identite::menu_bar_title(crate::identite::TRIAL, None) {
+            Some(title) => builder.title(title),
+            None => builder,
+        }
+    };
     #[cfg(not(target_os = "macos"))]
     let builder = {
         use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};

@@ -2,15 +2,15 @@
 // par intégration que ce poste peut voir. Sur le modèle de « Ouvrir Alpaga à l'ouverture de
 // session ». Titre et description viennent du moteur.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { errorText } from "../lib/format";
 import { closeModal } from "../lib/store";
-import { type CaseReglage, ouvrirOnglet, reglage, useCases } from "./reglage";
+import { type CaseReglage, type SecretAttendu, ouvrirOnglet, reglage, useCases } from "./reglage";
 
 export function CasesOnglets() {
   const cases = useCases();
   // Relues à chaque ouverture du dialogue.
-  useEffect(() => void reglage.lire(), []);
+  useEffect(() => void reglage.lire(true), []);
   return cases.map((c) => <Case key={c.cle} c={c} />);
 }
 
@@ -42,6 +42,7 @@ function Case({ c }: { c: CaseReglage }) {
           {error}
         </p>
       )}
+      {c.actif && c.secret && <Secret cle={c.cle} secret={c.secret} />}
       {c.actif && c.onglet && <Ouvrir c={c} />}
     </>
   );
@@ -60,5 +61,109 @@ export function Ouvrir({ c }: { c: CaseReglage }) {
         Ouvrir {c.onglet}
       </button>
     </div>
+  );
+}
+
+const ETATS: Record<SecretAttendu["etat"], string> = {
+  absent: "Aucune clé n’est enregistrée.",
+  garde: "Une clé est enregistrée.",
+  autre: "La clé enregistrée est celle d’un autre serveur. Elle ne sera pas envoyée à celui-ci\u00a0: saisissez-la de nouveau.",
+  illisible: "Le trousseau de ce poste n’a pas répondu. Déverrouillez-le, puis rouvrez les réglages.",
+};
+
+/** Le secret d'une intégration : on le saisit, on le remplace, on le supprime. On ne le relit pas. */
+export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; secret: SecretAttendu; garder?: typeof reglage.garder }) {
+  const id = useId();
+  const [saisie, setSaisie] = useState<string | null>(null);
+  const [occupe, setOccupe] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Le bouton ou le champ qui avait le focus peut partir avec ce qu'on vient de faire.
+  const formulaire = useRef<HTMLFormElement>(null);
+  const [geste, setGeste] = useState(0);
+  useEffect(() => {
+    // Après un échec, il ne bouge que s'il est perdu.
+    if (!geste || (error && formulaire.current?.contains(document.activeElement))) return;
+    formulaire.current?.querySelector<HTMLElement>("input, button")?.focus();
+  }, [geste]);
+  const present = secret.etat === "garde" || secret.etat === "autre";
+  const ouvert = saisie !== null || !present;
+  const changer = (valeur: string | null) => {
+    setError(null);
+    setSaisie(valeur);
+    setGeste((n) => n + 1);
+  };
+  const confier = async (valeur: string) => {
+    setError(null);
+    setOccupe(true);
+    try {
+      await garder(cle, valeur);
+      changer(null);
+    } catch (e) {
+      setError(errorText(e));
+      setGeste((n) => n + 1);
+    } finally {
+      setOccupe(false);
+    }
+  };
+  return (
+    <form
+      ref={formulaire}
+      className="coque-secret"
+      aria-label={secret.libelle}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!occupe && saisie?.trim()) void confier(saisie);
+      }}
+    >
+      <p className="field-hint" role="status">
+        {ETATS[secret.etat]}
+      </p>
+      {ouvert && (
+        <>
+          <label className="label" htmlFor={id}>
+            {secret.libelle}
+          </label>
+          <input
+            id={id}
+            className="field"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            value={saisie ?? ""}
+            aria-describedby={`${id}-aide`}
+            onChange={(e) => setSaisie(e.target.value)}
+          />
+          <p className="field-hint" id={`${id}-aide`}>
+            Rangée dans le trousseau de ce poste, et envoyée à {secret.pour} seulement.
+          </p>
+        </>
+      )}
+      {error && (
+        <p className="row-error" role="alert" style={{ margin: 0 }}>
+          {error}
+        </p>
+      )}
+      <div className="coque-gestes">
+        {ouvert ? (
+          <button type="submit" className="btn btn-primary" disabled={occupe || !saisie?.trim()}>
+            Enregistrer la clé
+          </button>
+        ) : (
+          <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer("")}>
+            Remplacer la clé
+          </button>
+        )}
+        {ouvert && present && (
+          <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => changer(null)}>
+            Annuler
+          </button>
+        )}
+        {present && !ouvert && (
+          <button type="button" className="btn btn-secondary" disabled={occupe} onClick={() => void confier("")}>
+            Supprimer la clé et les données lues
+          </button>
+        )}
+      </div>
+    </form>
   );
 }
