@@ -963,6 +963,8 @@ export interface Backend {
   setNotificationPrefs(prefs: NotificationPrefs): Promise<void>;
   /** Linux (#993) : les octets du son choisi pour les bannières. */
   notificationSound(): Promise<ArrayBuffer>;
+  /** Linux (#1293) : la page n’a pas pu jouer le son d’une bannière ; le journal du moteur le note, avec la raison. */
+  notificationSoundFailed(reason: string): Promise<void>;
   /** Retient ce son pour les bannières ; rend les réglages à jour. L’erreur dit pourquoi il est refusé. */
   setNotificationSound(bytes: ArrayBuffer, sound: ChosenSound): Promise<NotificationPrefs>;
   /** Revient au son d’Alpaga ; rend les réglages à jour. */
