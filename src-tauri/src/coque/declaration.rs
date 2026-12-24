@@ -110,7 +110,8 @@ pub enum Permission {
     Camera,
 }
 
-/// Les serveurs que la page peut joindre.
+/// Les serveurs que la page peut joindre. Sans serveur, elle n'a pas non plus WebRTC, que sa
+/// politique de contenu ne ferme pas ; avec un, elle le garde, et il peut joindre d'autres adresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
     /// Aucun : la page ne joint que ses propres fichiers.

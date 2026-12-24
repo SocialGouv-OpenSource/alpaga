@@ -1,5 +1,5 @@
-//! Ce qu'une page d'onglet a encore pour demander l'écran, le micro, la caméra et la dictée sur
-//! Mac, dans une vraie vue de `wry`, avec les réglages que la coque y pose
+//! Ce qu'une page d'onglet a encore pour demander l'écran, le micro, la caméra et la dictée, ou
+//! ouvrir une connexion WebRTC, sur Mac, dans une vraie vue de `wry`, avec les réglages que la coque y pose
 //! (`src/coque/vue/webkit.rs`). Et ce que garde une vue à côté, comme celle du chat : tout.
 //!
 //!     cargo run --manifest-path src-tauri/Cargo.toml --example captures_onglet
@@ -41,12 +41,13 @@ mod mac {
 
     use super::webkit;
 
-    /// Par endroit : `e` l'écran, `m` le micro et la caméra, `d` la dictée, `-` rien.
+    /// Par endroit : `e` l'écran, `m` le micro et la caméra, `d` la dictée, `r` WebRTC, `-` rien.
     const LOOK: &str = r#"(function () {
       function vu(f) {
         var m = f.navigator.mediaDevices, anciens = f.navigator.getUserMedia || f.navigator.webkitGetUserMedia;
         return ((m && m.getDisplayMedia ? "e" : "") + ((m && m.getUserMedia) || anciens ? "m" : "")
-          + (f.SpeechRecognition || f.webkitSpeechRecognition ? "d" : "")) || "-";
+          + (f.SpeechRecognition || f.webkitSpeechRecognition ? "d" : "")
+          + (f.RTCPeerConnection || f.webkitRTCPeerConnection ? "r" : "")) || "-";
       }
       var rendu = [vu(window)];
       [{}, { srcdoc: "<p>a" }, { src: "https://exemple.invalid/" }].forEach(function (quoi) {
@@ -134,21 +135,22 @@ mod mac {
     }
 
     pub fn main() {
-        let tab = |devices| {
+        let tab = |devices, network| {
             let page = open();
-            webkit::close_captures(&page.view, devices).expect("réglages");
+            webkit::close_doors(&page.view, devices, network).expect("réglages");
             look(&page)
         };
         let witness = open();
         let mut wrong = 0;
         // La page, puis un cadre vide, un cadre avec contenu, un cadre dont l'adresse est bloquée.
         for (what, found, expected) in [
-            ("témoin, sans les réglages", look(&witness), "emd emd emd emd"),
-            ("page avec micro ou caméra", tab(true), "m m m m"),
-            ("page sans micro ni caméra", tab(false), "- - - -"),
+            ("témoin, sans les réglages", look(&witness), "emdr emdr emdr emdr"),
+            ("page avec micro ou caméra, sans réseau", tab(true, false), "m m m m"),
+            ("page sans micro ni caméra ni réseau", tab(false, false), "- - - -"),
+            ("page sans micro ni caméra, avec un réseau", tab(false, true), "r r r r"),
             // Le chat garde son micro : fermer un onglet ne touche à aucune autre vue.
-            ("témoin déjà ouvert, rechargé après elles", look(&witness), "emd emd emd emd"),
-            ("témoin neuf, ouvert après elles", look(&open()), "emd emd emd emd"),
+            ("témoin déjà ouvert, rechargé après elles", look(&witness), "emdr emdr emdr emdr"),
+            ("témoin neuf, ouvert après elles", look(&open()), "emdr emdr emdr emdr"),
         ] {
             let good = found == expected;
             wrong += usize::from(!good);

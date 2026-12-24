@@ -128,6 +128,13 @@ impl Rules {
         self.permission(Asked::Microphone) || self.permission(Asked::Camera)
     }
 
+    /// La page peut-elle joindre un serveur ? Sinon, elle n'a pas non plus WebRTC, que sa politique
+    /// ne ferme pas : un réglage de WebKit sur Mac, `webrtc.js` sous Windows.
+    #[cfg(any(target_os = "macos", windows, test))]
+    pub fn has_network(&self) -> bool {
+        !self.hosts.is_empty()
+    }
+
     /// Le script qui ne laisse à la page que le type de capture déclaré, si elle n'en a qu'un.
     /// La barrière reste `permission`.
     #[cfg(any(target_os = "macos", test))]
@@ -227,6 +234,7 @@ impl Rules {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coque::declaration::Network;
 
     const FICHE: Integration = {
         let mut integration = Integration::new("essai", "alpaga-essai");
@@ -341,6 +349,22 @@ mod tests {
             assert_eq!(script.is_some(), end.is_some(), "{permissions:?}");
             assert!(end.is_none_or(|end| script.unwrap().trim_end().ends_with(end)), "{permissions:?}");
         }
+    }
+
+    /// WebRTC suit le réseau : la politique de la page ne le ferme pas. Une page qui n'a aucun
+    /// serveur à joindre ne l'a pas, même si sa déclaration permettait d'en nommer.
+    #[test]
+    fn sans_serveur_la_page_n_a_pas_webrtc() {
+        let mut integration = FICHE;
+        integration.network = Network::ReadBeforeOpening { max: 1 };
+        let integration: &'static Integration = Box::leak(Box::new(integration));
+        let rules = |hosts| Rules::new(integration, hosts, None, Vec::new()).unwrap();
+        assert!(!rules(Vec::new()).has_network());
+        assert!(rules(vec![Host::parse("https://exemple.fr").unwrap()]).has_network());
+        // Chaque système suit cette seule réponse.
+        assert!(include_str!("vue.rs").contains("(rules.media_devices(), rules.has_network());"));
+        let windows = include_str!("vue/webview2.rs");
+        assert!(windows.contains("false => builder.with_initialization_script_for_main_only(NO_WEBRTC, false),"));
     }
 
     /// Le canal vers le moteur : les genres déclarés, depuis l'origine de l'onglet.
