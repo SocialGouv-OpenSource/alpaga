@@ -199,7 +199,9 @@ button.head-members.on {
   border-radius: 10px;
   background: var(--surface);
 }
-.card:hover {
+/* Seule la carte qui se clique réagit au survol : celle d’une synthèse est un article. Une
+   carte « Nouvelles réponses » (`.fresh`) garde son bord, survolée ou non. */
+button.card:not(.fresh):hover {
   border-color: var(--accent-line);
 }
 .card.fresh {
