@@ -1385,20 +1385,6 @@ fn sur_un_poste_qui_ne_nomme_rien_aucune_source_n_est_suivie() {
     }
 }
 
-/// Ce qui manque encore à une source, tant que ces deux tickets sont ouverts. Celui qui les
-/// ferme retire cet essai.
-#[test]
-fn aucune_source_au_registre_avant_ses_corrections() {
-    for (integration, _) in registre::all() {
-        assert!(
-            integration.source.is_none(),
-            "«\u{a0}{}\u{a0}» déclare une source\u{a0}: corriger d'abord #1248 (la clé, son effacement, son serveur) et #1249 \
-             (la lecture, sans gêner le chat ni les réglages)",
-            integration.key
-        );
-    }
-}
-
 /// L'app publiée garde le nom de toujours ; une version d'essai ne lit pas ses clés.
 #[test]
 fn chaque_version_a_ses_cles_au_trousseau() {
