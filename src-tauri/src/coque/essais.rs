@@ -1058,6 +1058,70 @@ const EAR: Integration = {
     integration
 };
 
+/// Joue `round` 100 000 fois, ou pendant deux secondes sur une machine lente, et `beside` sans arrêt
+/// dans un autre fil.
+fn while_repeating(beside: impl Fn() + Sync, round: impl Fn(u32)) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let over = AtomicBool::new(false);
+    let result = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::Relaxed) {
+                beside();
+            }
+        });
+        let start = std::time::Instant::now();
+        let rounds = || (0..100_000).take_while(|_| start.elapsed() < Duration::from_secs(2)).for_each(&round);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(rounds));
+        over.store(true, Ordering::Relaxed);
+        result
+    });
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// L'onglet change pendant que l'écoute s'ouvre, comme quand la personne clique sur le chat juste
+/// après « Parler ». Quel que soit celui qui passe le premier, le micro ne reste pas ouvert
+/// derrière : l'écoute ne s'ouvre pas, ou la coupure qui suit le changement la trouve.
+#[test]
+fn l_ecoute_ne_s_ouvre_pas_derriere_un_onglet_qui_change() {
+    use super::Stop;
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    let speak = || {
+        let _ = shell.listen("tableau", false);
+    };
+    while_repeating(speak, |round| {
+        shell.bring("tableau");
+        shell.bring(CHAT);
+        shell.stop_listening(Stop::IfGone);
+        for _ in 0..5 {
+            assert_eq!(shell.listening(), None, "tour {round}");
+        }
+    });
+}
+
+/// Une coupure partie quand l'onglet était derrière ne coupe pas l'écoute ouverte une fois qu'il
+/// est revenu devant.
+#[test]
+fn une_coupure_ne_se_fie_pas_a_l_onglet_d_avant() {
+    use super::Stop;
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    let cut = || {
+        let _ = shell.stop_listening(Stop::IfGone);
+    };
+    while_repeating(cut, |round| {
+        shell.bring(CHAT);
+        shell.stop_listening(Stop::Now);
+        shell.bring("tableau");
+        let turn = shell.listen("tableau", false).unwrap();
+        for _ in 0..5 {
+            assert_eq!(shell.listening(), Some(("tableau", turn)), "tour {round}");
+        }
+    });
+}
+
 /// Chaque écoute a son numéro. Une minuterie ou une veille en retard ne coupe pas la suivante.
 #[test]
 fn une_coupure_en_retard_ne_coupe_pas_l_ecoute_suivante() {

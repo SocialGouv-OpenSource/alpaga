@@ -291,6 +291,13 @@ struct Inner {
     restored: bool,
 }
 
+impl Inner {
+    /// L'onglet devant, si sa page est une vue.
+    fn front_view(&self) -> Option<&'static str> {
+        self.active.filter(|key| self.tabs.iter().any(|tab| tab.key() == *key && tab.loaded))
+    }
+}
+
 pub struct Shell(Mutex<Inner>);
 
 static SHELL: Shell = Shell::new();
@@ -612,8 +619,7 @@ impl Shell {
 
     /// L'onglet devant, si sa page est une vue.
     fn front_view(&self) -> Option<&'static str> {
-        let inner = self.0.lock().unwrap();
-        inner.active.filter(|key| inner.tabs.iter().any(|tab| tab.key() == *key && tab.loaded))
+        self.0.lock().unwrap().front_view()
     }
 
     /// Ce que cette page, qui vient de se charger, doit savoir : est-elle devant ?
@@ -756,8 +762,10 @@ impl Shell {
     /// écoute : ce qui la suit ou la coupe le vérifie, et ne touche jamais la suivante.
     /// `recording` : un message vocal s'enregistre dans le chat. WebKit rendrait sa vue muette.
     fn listen(&self, key: &str, recording: bool) -> Result<u64, NotListening> {
-        let front = self.front_view() == Some(key);
+        // « Devant » se lit sous le verrou qui ouvre l'écoute. Un changement d'onglet passe avant, et
+        // elle ne s'ouvre pas ; ou après, et la coupure qui le suit la trouve.
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view() == Some(key);
         let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else { return Err(NotListening::NotFront) };
         if !tab.integration.listens || !front || tab.closing.is_some() {
             return Err(NotListening::NotFront);
@@ -795,8 +803,8 @@ impl Shell {
 
     /// Ferme l'écoute. Rend son onglet, son numéro, et de quoi prévenir l'intégration.
     fn stop_listening(&self, stop: Stop) -> Option<(&'static str, u64, Arc<dyn Behaviour>)> {
-        let front = self.front_view();
         let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view();
         let (key, turn) = inner.listening?;
         if matches!(stop, Stop::Turn(asked) if asked != turn) {
             return None;
