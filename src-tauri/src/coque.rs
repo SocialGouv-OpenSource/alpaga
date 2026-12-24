@@ -826,7 +826,8 @@ fn give_back(app: &AppHandle, key: &'static str, end: &str) {
     let _ = app.emit(FOCUS_EVENT, end);
 }
 
-/// La page de l'onglet devant demande tout l'écran, sur un geste de la personne.
+/// La page de l'onglet devant demande tout l'écran. La coque ne vérifie pas que la personne
+/// l'a voulu : voir `Integration::fullscreen`.
 fn enter_fullscreen(app: &AppHandle, key: &'static str) {
     if !SHELL.enter_full(key) {
         return;

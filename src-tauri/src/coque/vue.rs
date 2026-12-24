@@ -199,8 +199,8 @@ mod native {
             Some(script) => WebViewBuilder::new().with_initialization_script_for_main_only(script, false),
             None => WebViewBuilder::new(),
         };
-        let devices = rules.media_devices();
-        // Sans adresse : la page ne se charge qu'une fois les captures fermées.
+        let (devices, network) = (rules.media_devices(), rules.has_network());
+        // Sans adresse : la page ne se charge qu'une fois ces portes fermées.
         let builder = guard(builder, app, (x, y, width, height), spec)
             .with_permission_handler(move |kind| {
                 let asked = match kind {
@@ -229,10 +229,10 @@ mod native {
         // chaque demande) : celle où wry a posé le chat. La vue de l'onglet s'y
         // ajoute, par-dessus.
         let view = builder.build_as_child(&window).context("vue de l'onglet impossible à poser")?;
-        if let Err(error) = webkit::close_captures(&view, devices) {
-            tracing::error!("coque : captures non fermées dans WebKit (macOS {}) : {error:#}", macos_major());
+        if let Err(error) = webkit::close_doors(&view, devices, network) {
+            tracing::error!("coque : un refus n'a pas pu être posé dans WebKit (macOS {}) : {error:#}", macos_major());
             anyhow::bail!(
-                "sur cette version de macOS, Alpaga ne peut pas l'empêcher de demander l'écran, le micro ou la caméra"
+                "sur cette version de macOS, Alpaga ne peut pas lui fermer l'écran, le micro, la caméra ou le réseau"
             );
         }
         if view.zoom(chat_zoom()).is_err() {

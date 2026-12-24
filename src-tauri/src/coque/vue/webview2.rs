@@ -55,6 +55,8 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 
 /// Posé avant la page, dans tous ses cadres.
 const NO_DICTATION: &str = include_str!("../dictee.js");
+/// De même, pour une page sans réseau.
+const NO_WEBRTC: &str = include_str!("../webrtc.js");
 
 thread_local! {
     /// Les vues des onglets, par la clé de leur intégration : elles n'existent
@@ -210,6 +212,10 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
     // Sans adresse : la page ne se charge qu'une fois toutes les portes fermées.
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_initialization_script_for_main_only(NO_DICTATION, false);
+    let builder = match rules.has_network() {
+        true => builder,
+        false => builder.with_initialization_script_for_main_only(NO_WEBRTC, false),
+    };
     let view = guard(builder, app, place, spec)
         .with_https_scheme(true)
         .with_incognito(integration.profile.is_none())

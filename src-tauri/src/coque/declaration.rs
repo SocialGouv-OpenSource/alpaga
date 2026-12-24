@@ -110,7 +110,8 @@ pub enum Permission {
     Camera,
 }
 
-/// Les serveurs que la page peut joindre.
+/// Les serveurs que la page peut joindre. Sans serveur, elle n'a pas non plus WebRTC, que sa
+/// politique de contenu ne ferme pas ; avec un, elle le garde, et il peut joindre d'autres adresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Network {
     /// Aucun : la page ne joint que ses propres fichiers.
@@ -250,7 +251,9 @@ pub struct Integration {
     /// Les genres de messages que la page peut envoyer à la coque.
     pub messages: &'static [&'static str],
     /// Elle peut demander tout l'écran : la barre d'onglets se retire, le temps
-    /// que son onglet reste devant. La coque décide, et en sort d'elle-même.
+    /// que son onglet reste devant. La coque décide, et en sort d'elle-même. Mais elle ne
+    /// vérifie aucun geste : le message de la page suffit. Accepté pour une page écrite par
+    /// nous et livrée dans l'app ; à vérifier par le code avant toute page d'un autre éditeur.
     pub fullscreen: bool,
     /// Son profil de données, à part de celui du chat. Sans profil, rien n'est
     /// gardé d'une ouverture à l'autre.

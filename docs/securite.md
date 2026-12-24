@@ -105,6 +105,14 @@ Une page posée dans un onglet à côté du chat ne reçoit que ce que sa décla
 - **Windows.** La politique servie avec la page (`Permissions-Policy`) ferme l'écran, toujours, et le micro ou la caméra non déclarés. Pour l'écran, un essai vérifie qu'elle vaut aussi dans les cadres que la page se fabrique (`e2e/coque/ecran.spec.ts`, dans Chromium). WebView2 dit aussi chaque demande à l'app, qui la refuse. Pour l'écran, un WebView2 trop ancien ne le dit pas : la politique reste alors la seule barrière, et le journal le signale. L'option qui coupe la dictée est propre aux onglets : le chat a son propre dossier de WebView2, donc ses propres options. Un script posé avant la page les retire aussi (`coque/dictee.js`). Un essai montre que chacun des deux, seul, retire les deux noms de la dictée dans Chromium, cadres compris (`e2e/coque/dictee.spec.ts`).
 - **Limites.** Sous Windows, une version à venir de WebView2 pourrait ignorer l'option qui coupe la dictée (Microsoft prévient que ces options peuvent changer), d'où le second verrou. Ce que son script atteint dans un cadre neuf n'a été vu que dans Chromium, pas encore dans WebView2. Sur Mac, une page qui a le micro sans la caméra garde un détour vers la question de la caméra. L'app Mac ne déclare pas la caméra : WebKit la refuse sans poser de question.
 
+### Réseau d'une page d'onglet
+
+La politique servie avec la page (`Content-Security-Policy`) ne lui laisse joindre que les serveurs donnés à l'ouverture, et aucun si sa déclaration n'en demande pas. WebRTC n'y est pas soumis : une page sans réseau gardait donc une sortie. Elle n'a plus de quoi ouvrir une telle connexion (`RTCPeerConnection`, #1263).
+
+- **Mac.** Un réglage de WebKit, relu une fois posé, comme pour l'écran : s'il manque ou ne prend pas, l'onglet ne s'ouvre pas (`coque/vue/webkit.rs`). Il vaut aussi pour les cadres. Preuve : `examples/captures_onglet.rs`.
+- **Windows.** Un script posé avant la page, qui retire les deux noms à la page et à ses cadres (`coque/webrtc.js`). WebView2 n'a pas de réglage pour cela : c'est la seule barrière. Son effet a été vu dans Chromium (`e2e/coque/webrtc.spec.ts`), pas encore dans WebView2.
+- **Limites.** Une page à qui l'on donne un serveur garde WebRTC, qui peut joindre n'importe quelle adresse. Les demandes de noms (DNS) qu'une page peut provoquer n'ont pas été étudiées.
+
 ## Secrets (revue du 2026-12-13, #38)
 
 Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitignore` écarte les clés, les certificats, les profils Apple, les fichiers `.env` et `.dev.vars`, et le dossier `.wrangler/`.

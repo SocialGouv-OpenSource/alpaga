@@ -7,6 +7,8 @@
 //!   détour par un cadre ; ces réglages valent aussi pour les cadres.
 //! - **La dictée, toujours** (`webkitSpeechRecognition`) : elle écoute le micro sans passer par
 //!   `mediaDevices`.
+//! - **WebRTC** (`RTCPeerConnection`), si la page n'a aucun réseau : la politique servie avec elle
+//!   ferme le reste (`connect-src`), mais pas cela.
 //!
 //! Ce sont des réglages privés de WebKit : rien ne promet qu'ils existent dans toute version de
 //! macOS. Leur présence est donc vérifiée, puis leur valeur relue. S'il en manque un, ou s'il ne
@@ -29,8 +31,8 @@ use wry::{WebView, WebViewExtMacOS};
 
 /// Ferme ce que la page de cette vue ne doit pas demander. À faire avant tout chargement :
 /// aucun de ses scripts ne passe alors avant. `devices` : elle a droit au micro ou à la caméra.
-/// Sur le fil principal.
-pub fn close_captures(view: &WebView, devices: bool) -> anyhow::Result<()> {
+/// `network` : elle peut joindre un serveur. Sur le fil principal.
+pub fn close_doors(view: &WebView, devices: bool, network: bool) -> anyhow::Result<()> {
     // Relus de la vue à chaque fois : la configuration qu'elle rend est une copie, ses réglages non.
     let preferences = || {
         let native = view.webview();
@@ -41,20 +43,24 @@ pub fn close_captures(view: &WebView, devices: bool) -> anyhow::Result<()> {
             msg_send![&*configuration, preferences]
         }
     };
-    if !close(preferences, devices)? {
+    if !close(preferences, devices, network)? {
         tracing::warn!("coque : WebKit n'a pas de réglage pour la dictée ; il la refuse faute de texte d'explication");
     }
     Ok(())
 }
 
 /// Rend `false` si la dictée n'a pas de réglage : le seul qui puisse manquer.
-fn close(preferences: impl Fn() -> Retained<AnyObject> + Copy, devices: bool) -> anyhow::Result<bool> {
+fn close(preferences: impl Fn() -> Retained<AnyObject> + Copy, devices: bool, network: bool) -> anyhow::Result<bool> {
     let screen = turn_off(preferences, "écran", sel!(_setScreenCaptureEnabled:), sel!(_screenCaptureEnabled))?;
     ensure!(screen, "réglage absent (écran)");
     if !devices {
         let media =
             turn_off(preferences, "micro et caméra", sel!(_setMediaDevicesEnabled:), sel!(_mediaDevicesEnabled))?;
         ensure!(media, "réglage absent (micro et caméra)");
+    }
+    if !network {
+        let peers = turn_off(preferences, "WebRTC", sel!(_setPeerConnectionEnabled:), sel!(_peerConnectionEnabled))?;
+        ensure!(peers, "réglage absent (WebRTC)");
     }
     turn_off(preferences, "dictée", sel!(_setSpeechRecognitionEnabled:), sel!(_speechRecognitionEnabled))
 }
@@ -84,7 +90,7 @@ mod tests {
         // SAFETY : NSObject n'attend rien de ses sous-classes.
         #[unsafe(super(NSObject))]
         #[name = "AlpagaReglagesSansDictee"]
-        /// Un WebKit qui sait couper l'écran, le micro et la caméra, mais n'a rien pour la dictée.
+        /// Un WebKit qui sait tout couper, mais n'a rien pour la dictée.
         struct Old;
 
         impl Old {
@@ -98,6 +104,12 @@ mod tests {
             fn set_media(&self, _on: bool) {}
             #[unsafe(method(_mediaDevicesEnabled))]
             fn media(&self) -> bool {
+                false
+            }
+            #[unsafe(method(_setPeerConnectionEnabled:))]
+            fn set_peers(&self, _on: bool) {}
+            #[unsafe(method(_peerConnectionEnabled))]
+            fn peers(&self) -> bool {
                 false
             }
         }
@@ -135,6 +147,20 @@ mod tests {
     define_class!(
         // SAFETY : comme ci-dessus.
         #[unsafe(super(Old))]
+        #[name = "AlpagaReglageWebrtcSourd"]
+        struct DeafPeers;
+
+        impl DeafPeers {
+            #[unsafe(method(_peerConnectionEnabled))]
+            fn peers(&self) -> bool {
+                true
+            }
+        }
+    );
+
+    define_class!(
+        // SAFETY : comme ci-dessus.
+        #[unsafe(super(Old))]
         #[name = "AlpagaReglageDicteeSourd"]
         struct DeafSpeech;
 
@@ -148,26 +174,28 @@ mod tests {
         }
     );
 
-    fn closed<T: ClassType>(devices: bool) -> Result<bool, String> {
+    fn closed<T: ClassType>(devices: bool, network: bool) -> Result<bool, String> {
         // SAFETY : `new` rend un objet neuf.
-        close(|| unsafe { msg_send![T::class(), new] }, devices).map_err(|error| error.to_string())
+        close(|| unsafe { msg_send![T::class(), new] }, devices, network).map_err(|error| error.to_string())
     }
 
     /// Sans le réglage, ou s'il ne prend pas, la page ne s'ouvre pas.
     #[test]
     fn un_reglage_absent_ou_sans_effet_est_un_refus() {
-        assert_eq!(closed::<NSObject>(false), Err("réglage absent (écran)".into()));
-        assert_eq!(closed::<DeafScreen>(true), Err("réglage sans effet (écran)".into()));
-        assert_eq!(closed::<DeafMedia>(false), Err("réglage sans effet (micro et caméra)".into()));
-        assert_eq!(closed::<DeafMedia>(true), Ok(false), "une page qui a le micro ne coupe pas ce réglage");
+        assert_eq!(closed::<NSObject>(false, true), Err("réglage absent (écran)".into()));
+        assert_eq!(closed::<DeafScreen>(true, true), Err("réglage sans effet (écran)".into()));
+        assert_eq!(closed::<DeafMedia>(false, true), Err("réglage sans effet (micro et caméra)".into()));
+        assert_eq!(closed::<DeafMedia>(true, true), Ok(false), "une page qui a le micro ne coupe pas ce réglage");
+        assert_eq!(closed::<DeafPeers>(true, false), Err("réglage sans effet (WebRTC)".into()));
+        assert_eq!(closed::<DeafPeers>(true, true), Ok(false), "une page qui a un réseau garde WebRTC");
     }
 
     /// Le réglage de la dictée peut manquer, pas mentir. Il vaut avec ou sans micro.
     #[test]
     fn la_dictee_peut_manquer_mais_pas_rester() {
         for devices in [true, false] {
-            assert_eq!(closed::<Old>(devices), Ok(false));
-            assert_eq!(closed::<DeafSpeech>(devices), Err("réglage sans effet (dictée)".into()));
+            assert_eq!(closed::<Old>(devices, false), Ok(false));
+            assert_eq!(closed::<DeafSpeech>(devices, false), Err("réglage sans effet (dictée)".into()));
         }
     }
 
