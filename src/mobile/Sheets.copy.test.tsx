@@ -73,7 +73,7 @@ async function copiedFrom(body: string): Promise<string | undefined> {
 }
 
 it("copie le texte d’une réponse sans sa citation de repli (#1021)", async () => {
-  expect(await copiedFrom("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h")).toBe("Oui, à 14 h");
+  expect(await copiedFrom("> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h")).toBe("Oui, à 14 h");
 });
 
 it("copie une ligne citée tapée en tête (#1021)", async () => {
