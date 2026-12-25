@@ -28,12 +28,12 @@ Le rustup de devbox range Rust dans `~/.rustup` et `~/.cargo`, comme une install
 
 direnv redemande `direnv allow` à chaque changement de `.envrc`, mais rien quand une branche change `devbox.json` ou `devbox.lock` sans toucher `.envrc`. Or ces deux fichiers décident de ce qui se lance au chargement : les commandes de `init_hook`, les paquets mis dans le `PATH`.
 
-`.envrc` porte donc une garde, activée par défaut. L'environnement de devbox ne se charge que si `devbox.json` et `devbox.lock` sont ceux qu'on a validés sur ce poste. Sinon, rien ne se lance, et `.envrc` affiche deux commandes :
+`.envrc` porte donc une garde, activée par défaut. L'environnement de devbox ne se charge que si `devbox.json` et `devbox.lock` sont ceux qu'on a validés sur ce poste. Sinon, rien ne se lance, et `.envrc` affiche deux commandes, à copier telles quelles :
 
-- voir ce qui change : `diff -u .direnv/devbox-valide/devbox.json devbox.json` ;
-- valider : `mkdir -p .direnv/devbox-valide && cp devbox.json devbox.lock .direnv/devbox-valide/`. L'environnement se charge au retour à l'invite.
+- voir ce qui change : `diff -u <validation>/devbox.json devbox.json` ;
+- valider : `mkdir -p <validation> && cp devbox.json devbox.lock <validation>/`. L'environnement se charge au retour à l'invite.
 
-La validation vaut pour un dossier : chaque worktree a la sienne, dans son `.direnv/`, que git ignore. Ces commandes sont écrites dans `.envrc`, que direnv protège ; une branche ne peut pas les changer sans que direnv redemande `direnv allow`.
+`<validation>` est le dossier `alpaga-devbox-valide` du dossier de git (`git rev-parse --absolute-git-dir`) : `.git/` pour le clone, `.git/worktrees/<nom>/` pour une worktree. Chaque worktree a donc sa validation. Elle n'est pas dans l'arbre de travail, où une branche pourrait apporter ses propres copies « validées » : un checkout écrase sans rien dire un fichier ignoré par celui que la branche a commité de force. Les commandes sont écrites dans `.envrc`, que direnv protège ; une branche ne peut pas les changer sans que direnv redemande `direnv allow`.
 
 Pour se passer de la garde, mettre `export ALPAGA_DEVBOX_SANS_VALIDATION=1` dans son shell (`~/.bashrc`, `~/.zshrc`). L'environnement se charge alors sans question, y compris celui d'une branche qu'on n'a pas écrite soi-même : une telle branche se relit dans un autre clone, ou après `direnv deny` dans ce dossier.
 
