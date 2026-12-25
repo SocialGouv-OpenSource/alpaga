@@ -57,3 +57,6 @@ dist-ssr
 
 # Environnement de devbox (devbox.json), propre à chaque poste
 /.devbox/
+
+# État de direnv, propre à chaque poste : validation de devbox.json et devbox.lock (.envrc)
+/.direnv/
