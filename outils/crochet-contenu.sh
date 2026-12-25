@@ -21,7 +21,7 @@ for dossier in "$(git rev-parse --absolute-git-dir)" "$(cd "$(git rev-parse --gi
 done
 
 if [ "${1:-}" = installer ]; then
-  crochets="$(cd "$(git rev-parse --git-common-dir)" && pwd)/hooks"
+  crochets="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
   crochet="$crochets/pre-commit"
   marque='Posé par `outils/crochet-contenu.sh installer`'
   mkdir -p "$crochets"
@@ -64,9 +64,9 @@ fi
 # Les règles et le .gitleaksignore de référence : les copies posées avec le crochet, depuis main.
 # Rien n'est lu dans les références au moment du commit : une branche peut en écrire (un tag, ou
 # `gh pr checkout` d'une PR dont la branche s'appelle refs/remotes/origin/main).
-poses="$(cd "$(git rev-parse --git-common-dir)" && pwd)/hooks"
+poses="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 if [ ! -f "$poses/alpaga-gitleaks.toml" ] || [ ! -f "$poses/alpaga-gitleaksignore" ]; then
-  echo "Contenu interdit : règles du crochet absentes ($poses) ; lancer outils/crochet-contenu.sh installer depuis main." >&2
+  echo "Contenu interdit : règles du crochet absentes ($poses) ; le reposer depuis les fichiers de main : cd $(git rev-parse --show-toplevel) && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && { [ ! -e .gitleaksignore ] || cmp -s .gitleaksignore <(git show \"\$m:.gitleaksignore\"); } && outils/crochet-contenu.sh installer" >&2
   exit 1
 fi
 regles="$poses/alpaga-gitleaks.toml"
@@ -79,7 +79,7 @@ GIT_ATTR_SOURCE=$(git hash-object -t tree /dev/null)
 # être celui posé avec le crochet, à l'octet près.
 ignore_pose=$(cat "$poses/alpaga-gitleaksignore")
 ignore_arbre=$(cat .gitleaksignore 2>/dev/null || true)
-if [ -n "$ignore_arbre" ] && [ "$ignore_arbre" != "$ignore_pose" ]; then
+if [ -L .gitleaksignore ] || { [ -n "$ignore_arbre" ] && [ "$ignore_arbre" != "$ignore_pose" ]; }; then
   echo "Contenu interdit : le .gitleaksignore de cet arbre diffère de celui posé avec le crochet ; le commit est arrêté. Ce fichier se relit par une PR." >&2
   exit 1
 fi
