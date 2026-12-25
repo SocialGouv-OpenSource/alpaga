@@ -82,3 +82,47 @@ test("paquet .deb : « À propos » dit que l'app ne se met pas à jour seule, e
   const ouverts = await page.evaluate(() => (window as unknown as { liensOuverts: string[] }).liensOuverts);
   expect(ouverts).toEqual(["https://socialgouv-opensource.github.io/alpaga-website/"]);
 });
+
+test("« Nouveautés » : les versions sautées, lues avant d'installer, au clavier (#1340)", async ({ page, depart }) => {
+  await ouvrirDemo(page, avecMiseAJour(depart));
+  const bouton = bandeau(page).getByRole("button", { name: "Nouveautés" });
+  await bouton.focus();
+  await page.keyboard.press("Enter");
+
+  const fenetre = page.getByRole("dialog", { name: "Nouveautés" });
+  // La plus récente en tête ; ni la version non publiée, ni celle déjà installée.
+  await expect(fenetre.getByRole("heading", { level: 3 })).toHaveText([
+    /^Version 9\.9\.0\s*12 janvier 2027$/,
+    /^Version 9\.8\.0\s*5 janvier 2027$/,
+    /^Version 9\.7\.0\s*20 décembre 2026$/,
+  ]);
+  await expect(fenetre).not.toContainText("Déjà installée");
+  // Le focus est dans la fenêtre ; Tab mène aux notes, qui défilent au clavier.
+  await expect(fenetre.getByRole("button", { name: "Fermer" }).first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(fenetre.getByRole("region", { name: "Notes de version" })).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await expect(fenetre).toHaveCount(0);
+  await expect(bouton).toBeFocused();
+});
+
+test("« Nouveautés » depuis « À propos » : Échap y ramène, et l'installation part de la fenêtre (#1340)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, avecMiseAJour(depart));
+  const aPro = await aPropos(page);
+  await aPro.getByRole("button", { name: "Nouveautés" }).click();
+  const fenetre = page.getByRole("dialog", { name: "Nouveautés" });
+  await expect(fenetre).toBeVisible();
+  await expect(aPro).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await expect(aPro.getByRole("button", { name: "Nouveautés" })).toBeFocused();
+
+  await aPro.getByRole("button", { name: "Nouveautés" }).click();
+  await fenetre.getByRole("button", { name: "Installer et redémarrer" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(bandeau(page)).toContainText("Installation d’Alpaga 9.9.0");
+});

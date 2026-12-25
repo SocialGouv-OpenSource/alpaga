@@ -220,6 +220,33 @@ const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(lo
  */
 const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
+/** Ses notes (#1340), de la forme que `assembler-latest-json.sh` écrit. Inventées. */
+const DEMO_NOTES = `## 9.9.0 — 12 janvier 2027
+
+- **Canaux.** Vous rangez vos canaux en les glissant d’une section à l’autre.
+- **Recherche.** La recherche trouve aussi le nom des fichiers joints.
+
+## 9.8.1 — 8 janvier 2027 (non publiée)
+
+- Ses nouveautés sont dans la 9.9.0.
+
+## 9.8.0 — 5 janvier 2027
+
+Cette version améliore aussi la stabilité : installez-la dès que possible.
+
+- **Messages.** Un message programmé peut être modifié avant son envoi.
+- **Notifications.** Vous choisissez un son différent pour les mentions.
+- **Clavier.** « Échap » ferme le fil ouvert. La liste des raccourcis est sur le [site d’Alpaga](https://socialgouv-opensource.github.io/alpaga-website/).
+
+## 9.7.0 — 20 décembre 2026
+
+- **Images.** Une image reçue s’agrandit à la molette.
+- **Équipes.** L’ordre de vos équipes est gardé d’un lancement à l’autre.
+
+## 0.1.0 — 13 décembre 2026
+
+- Déjà installée : ces lignes ne se montrent pas.
+`;
 /**
  * `?secours` dans l'adresse (essais, maquettes) : la démo s'ouvre sur l'écran de secours, comme
  * après plusieurs fermetures de suite. « Ouvrir quand même » mène aux canaux.
@@ -1991,7 +2018,7 @@ export function createDemoBackend(): Backend {
       if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
       autostart = enabled;
     },
-    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: null } : null),
+    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: DEMO_NOTES } : null),
     updateInstall: () =>
       new Promise<void>((_, reject) => {
         const total = 40_000_000;

@@ -25,8 +25,41 @@ preparer() { # une version neuve, où tout est bon
     echo "contenu de $f" > "v/$f"
     signer "$f" "$(printf '\tversion:1.2.3')"
   done
-  "$ici/assembler-latest-json.sh" v1.2.3 "$base" v > latest.json
+  "$ici/assembler-latest-json.sh" v1.2.3 "$base" v journal.md > latest.json
   mv latest.json v/latest.json
+}
+# Un journal de la forme de CHANGELOG.md.
+cat > journal.md << 'FIN'
+# Notes de version
+
+<!--
+Pour les contributeurs : ce mot ne part pas.
+-->
+
+## À venir
+
+- Pas encore publié.
+
+## 1.2.3 — 3 janvier 2027
+
+- **Canaux.** La nouveauté de la 1.2.3. <!-- #123 -->
+
+## 1.2.2 — 2 janvier 2027 (non publiée)
+
+- Ses nouveautés sont dans la 1.2.3.
+
+## 1.2.1 — 1 janvier 2027
+
+Un paragraphe, avec des « guillemets » et un \ isolé.
+
+- **Messages.** La nouveauté de la 1.2.1.
+FIN
+assembler() { # assembler <version> [journal] : les notes écrites
+  "$ici/assembler-latest-json.sh" "v$1" "$base" v ${2+"$2"} | jq -r .notes
+}
+egal() { # egal <titre> <obtenu> <attendu>
+  if [ "$2" != "$3" ]; then echo "ÉCHEC ($1) : « $3 » attendu, obtenu :"; echo "$2"; exit 1; fi
+  echo "bon : $1"
 }
 changer() { jq "$1" v/latest.json > autre.json && mv autre.json v/latest.json; }
 accepte() { # accepte <titre>
@@ -55,8 +88,38 @@ attendre '.platforms["linux-x86_64"].url' "$base/$img"
 attendre '.platforms["linux-x86_64"].signature' "$(cat "v/$img.sig")"
 accepte "latest.json assemblé par le script"
 
+# Les notes (#1340).
+preparer
+egal "les sections publiées, sans « À venir » ni le mot aux contributeurs" "$(assembler 1.2.3 journal.md)" "## 1.2.3 — 3 janvier 2027
+
+- **Canaux.** La nouveauté de la 1.2.3.
+
+## 1.2.1 — 1 janvier 2027
+
+Un paragraphe, avec des « guillemets » et un \\ isolé.
+
+- **Messages.** La nouveauté de la 1.2.1."
+egal "rien de plus récent que la version publiée" "$(assembler 1.2.1 journal.md | head -1)" "## 1.2.1 — 1 janvier 2027"
+egal "section absente : la phrase seule" "$(assembler 1.2.4 journal.md)" "Version 1.2.4 d’Alpaga."
+egal "version dite non publiée : la phrase seule" "$(assembler 1.2.2 journal.md)" "Version 1.2.2 d’Alpaga."
+egal "pas de journal : la publication n'échoue pas" "$(assembler 1.2.3 absent.md 2> /dev/null)" "Version 1.2.3 d’Alpaga."
+# Deux mille versions : les plus récentes seulement, entières.
+for i in $(seq 2000 -1 1); do printf '## 1.0.%s — 1 janvier 2027\n\n- La nouveauté numéro %s, à répéter.\n\n' "$i" "$i"; done > long.md
+assembler 1.0.2000 long.md > notes.md
+taille=$(wc -c < notes.md)
+if [ "$taille" -gt 30001 ] || [ "$taille" -lt 29000 ]; then echo "ÉCHEC : $taille octets de notes"; exit 1; fi
+egal "notes bornées : la plus récente en tête" "$(head -1 notes.md)" "## 1.0.2000 — 1 janvier 2027"
+egal "notes bornées : la dernière section est entière" "$(tail -1 notes.md | sed 's/[0-9][0-9]*/N/')" "- La nouveauté numéro N, à répéter."
+{ printf '## 1.0.1 — 1 janvier 2027\n\n- '; head -c 40000 /dev/zero | tr '\0' a; printf '\n'; } > enorme.md
+egal "une section trop grosse à elle seule : la phrase seule" "$(assembler 1.0.1 enorme.md)" "Version 1.0.1 d’Alpaga."
+# Le vrai journal, à sa place par défaut.
+derniere=$(sed -n 's/^## \([0-9][0-9.]*\) — [^(]*$/\1/p' "$ici/../CHANGELOG.md" 2> /dev/null | head -1)
+if [ -n "$derniere" ]; then
+  egal "CHANGELOG.md, lu sans le nommer" "$(assembler "$derniere" | head -1 | cut -d' ' -f1,2)" "## $derniere"
+fi
+
 rm "v/$msi.sig"
-if "$ici/assembler-latest-json.sh" v1.2.3 "$base" v > /dev/null 2>&1; then echo "ÉCHEC : assemblé sans la signature du .msi"; exit 1; fi
+if "$ici/assembler-latest-json.sh" v1.2.3 "$base" v journal.md > /dev/null 2>&1; then echo "ÉCHEC : assemblé sans la signature du .msi"; exit 1; fi
 echo "bon : pas d'assemblage sans une signature"
 
 # Ce que le contrôle refuse.
