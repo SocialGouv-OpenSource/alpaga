@@ -94,9 +94,10 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, MsgLikeKind, PollState, Profile,
-        ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId,
-        TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking, VirtualTimelineItem,
+        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, Message as TimelineMessage, MsgLikeKind,
+        PollState, Profile, ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode,
+        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
+        VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
@@ -4567,7 +4568,7 @@ fn map_event(
                         }
                         _ => "text",
                     };
-                    (kind, message.body().to_owned())
+                    (kind, reply_body(event, message, kind, msg.in_reply_to.is_some(), edited))
                 }
                 MsgLikeKind::Redacted => ("redacted", "Message supprimé".to_owned()),
                 MsgLikeKind::UnableToDecrypt(_) => {
@@ -4776,6 +4777,20 @@ async fn team_invite(room: &Room) -> TeamInvite {
 #[cfg(desktop)]
 fn backfills(dir: &Path) -> bool {
     cfg!(not(test)) || dir.join("essai-remontee").exists()
+}
+
+/// Le texte d'un message pour la page. Celui d'une réponse jamais modifiée se
+/// relit dans le contenu brut, sans sa citation de repli
+/// ([`strip_reply_fallback`]) : le SDK ôte du corps d'une réponse toute ligne
+/// citée en tête qui commence par « > < » ou « > * < », tapée ou non. Une
+/// modification porte son propre texte, que le SDK laisse entier.
+fn reply_body(event: &EventTimelineItem, message: &TimelineMessage, kind: &str, reply: bool, edited: bool) -> String {
+    let raw = (reply && !edited && matches!(kind, "text" | "notice" | "emote"))
+        .then(|| event.original_json())
+        .flatten()
+        .and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten())
+        .and_then(|content| content["body"].as_str().map(|body| strip_reply_fallback(body).to_owned()));
+    raw.unwrap_or_else(|| message.body().to_owned())
 }
 
 /// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.

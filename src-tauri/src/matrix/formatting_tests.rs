@@ -118,3 +118,32 @@ async fn message_au_dela_des_limites() {
     }
     assert!(quoted.starts_with("Début"), "{quoted}");
 }
+
+/// Le texte d'une réponse arrive à la page sans sa citation de repli, mais
+/// avec les lignes citées tapées en tête, que le SDK ôte de son corps.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_reponse_garde_ses_lignes_citees_tapees() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    let reply = |id: &str, body: &str| {
+        json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": 6,
+            "content": { "msgtype": "m.text", "body": body, "m.relates_to": { "m.in_reply_to": { "event_id": "$cite" } } },
+        })
+    };
+    let typed = "> <3 merci\n\nÀ tous";
+    let quoted = format!("> <{OTHER}> On se voit ?\n\nOui, à 14 h");
+    let emote = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$action", "origin_server_ts": 6,
+        "content": { "msgtype": "m.emote", "body": "> * <https://exemple.gouv.fr> : lu\n\napplaudit", "m.relates_to": { "m.in_reply_to": { "event_id": "$cite" } } },
+    });
+    receive(&bench, &server, "s2", vec![reply("$tape", typed), reply("$repli", &quoted), emote]).await;
+    let body = |item: Value| item["body"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(body(sent_to_page(&bench, "tapée", "$tape", |_| true).await), typed);
+    assert_eq!(body(sent_to_page(&bench, "repli", "$repli", |_| true).await), "Oui, à 14 h");
+    assert_eq!(
+        body(sent_to_page(&bench, "action", "$action", |_| true).await),
+        "> * <https://exemple.gouv.fr> : lu\n\napplaudit"
+    );
+}

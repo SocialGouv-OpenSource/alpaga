@@ -110,12 +110,15 @@ fn une_adresse_web_absente_du_lot_est_retiree() {
 
 #[test]
 fn l_extrait_d_une_source_fait_280_caracteres_au_plus_sans_caractere_invisible() {
-    // Des lettres accentuées : deux octets chacune.
-    let long = format!("\u{202e}Début\u{200b} {}", "é".repeat(400));
+    // Des lettres accentuées : deux octets chacune. Sans blanc avant la borne, la coupe tombe
+    // entre deux caractères.
+    let long = format!("\u{202e}Début\u{200b}{}", "é".repeat(400));
     let excerpt = source(&message(1, &long, None)).excerpt;
     assert_eq!(excerpt.chars().count(), 280);
-    assert!(excerpt.starts_with("Début ééé"), "{excerpt}");
+    assert!(excerpt.starts_with("Débutééé"), "{excerpt}");
     assert!(!excerpt.contains('\u{202e}') && !excerpt.contains('\u{200b}'), "{excerpt:?}");
+    // Avec un blanc avant la borne : le mot qu'elle traverse sort entier.
+    assert_eq!(source(&message(1, &format!("Début {}", "é".repeat(400)), None)).excerpt, "Début");
     // Un texte court reste entier, sur une ligne.
     assert_eq!(source(&message(1, " Bonjour,\nà demain\u{a0}! ", None)).excerpt, "Bonjour, à demain\u{a0}!");
 }
@@ -425,4 +428,35 @@ fn des_points_tous_rejetes_refusent_la_sortie_en_entier() {
     // Un point valide suffit : les autres sont rejetés seuls.
     let kept = summary(&output(vec![point("Inconnu", json!(["m9"])), point("Valide", json!(["m1"]))]));
     assert_eq!(kept.items.len(), 1);
+}
+
+#[test]
+fn un_texte_trop_long_se_coupe_entre_deux_mots() {
+    assert_eq!(cut("un deux trois", 7), "un deux");
+    assert_eq!(cut("un deux trois", 9), "un deux");
+    assert_eq!(cut("un deux  trois", 8), "un deux");
+    assert_eq!(cut("court", 9), "court");
+    // Sans blanc avant la borne : entre deux caractères.
+    assert_eq!(cut("abcdefgh", 3), "abc");
+}
+
+/// Une clé à cheval sur la borne d'un titre, d'un résumé ou d'un extrait
+/// sort entière avec son mot : aucun de ses débuts ne reste, que le filtre de
+/// la clé ne reconnaîtrait pas.
+#[test]
+fn une_cle_a_cheval_sur_une_borne_sort_entiere() {
+    const KEY: &str = "sk-FACTICE-essai-1021-coupe-7d1e4b";
+    let padded = |max: usize| format!("{} {KEY} fin", "mot ".repeat((max - 10) / 4).trim_end());
+    let mut said = output(vec![json!({
+        "title": "Un point", "summary": padded(1000), "importance": "act", "sources": ["m4"],
+    })]);
+    said["title"] = json!(padded(200));
+    let mut batch = batch();
+    batch.messages.push(message(4, &padded(280), None));
+    let summary = validated(&said, &batch).expect("une sortie acceptée").expect("une synthèse");
+    let item = &summary.items[0];
+    for text in [&summary.title, &item.summary, &item.sources[0].excerpt] {
+        assert!(!text.contains("sk-"), "un début de la clé reste : {text:?}");
+        assert!(text.ends_with("mot"), "{text:?}");
+    }
 }

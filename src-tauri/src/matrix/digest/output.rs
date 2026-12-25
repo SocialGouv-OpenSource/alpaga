@@ -137,9 +137,20 @@ fn shown(text: &str, max: usize, batch: &Batch) -> String {
     without_foreign_urls(kept, batch).trim().to_owned()
 }
 
-/// Les `max` premiers caractères de `text` : la coupe tombe entre deux caractères.
+/// `text` coupé à `max` caractères au plus, entre deux mots : le mot que la
+/// borne traverse sort entier. Une clé, qui n'a pas de blanc, n'est ainsi
+/// jamais tranchée : son début ne resterait pas reconnu, faute d'être la clé
+/// entière. Sans blanc avant la borne, la coupe tombe entre deux caractères.
 fn cut(text: &str, max: usize) -> &str {
-    text.char_indices().nth(max).map_or(text, |(end, _)| &text[..end])
+    let Some((end, _)) = text.char_indices().nth(max) else { return text };
+    let kept = &text[..end];
+    if text[end..].starts_with(char::is_whitespace) {
+        return kept.trim_end();
+    }
+    match kept.rfind(char::is_whitespace) {
+        Some(space) => kept[..space].trim_end(),
+        None => kept,
+    }
 }
 
 /// Le texte montre quelque chose : au moins un caractère qui s'affiche.
