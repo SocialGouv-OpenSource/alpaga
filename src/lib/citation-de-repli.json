@@ -3,7 +3,7 @@
   "exemples": [
     ["> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", "Réponse"],
     ["> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse", "Réponse"],
-    ["> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h", "Oui, à 14 h"],
+    ["> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h", "Oui, à 14 h"],
     ["> <@a:exemple.fr:8448> Question ?\n\nRéponse", "Réponse"],
     ["> <@a:exemple.fr> Question ?", "> <@a:exemple.fr> Question ?"],
     ["> <@a:exemple.fr> Question ?\n", ""],

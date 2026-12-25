@@ -2286,11 +2286,11 @@ mod tests {
             )
         };
         assert_eq!(
-            banner(&reply("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            banner(&reply("> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
             "Julie\u{a0}: Oui, à 14 h"
         );
         assert_eq!(
-            banner(&reply("> * <@julie:agent.tchap.gouv.fr> applaudit\n\nMoi aussi"), true),
+            banner(&reply("> * <@julie:exemple.gouv.fr> applaudit\n\nMoi aussi"), true),
             "Julie\u{a0}: Moi aussi"
         );
         assert_eq!(
@@ -2300,7 +2300,7 @@ mod tests {
         // La citation de repli se reconnaît à sa première ligne, qui cite l'auteur par son
         // identifiant, quelle que soit la relation ; d'autres lignes citées ont été tapées.
         assert_eq!(
-            banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            banner(&text("> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
             "Julie\u{a0}: Oui, à 14 h"
         );
         assert_eq!(banner(&text("> <3 merci\n\nÀ tous"), true), "Julie\u{a0}: <3 merci À tous");

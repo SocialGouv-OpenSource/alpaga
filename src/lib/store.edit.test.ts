@@ -10,7 +10,7 @@ vi.mock("./demo", () => ({
 
 const { getState, startEdit } = await import("./store");
 
-const QUOTED = "> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h";
+const QUOTED = "> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h";
 
 function editedText(html: string | null): string | undefined {
   const m = { id: "e1", eventId: "$e1", own: true, kind: "text", body: QUOTED, html, sender: "@moi:exemple.org", senderName: "Moi", ts: 1 } as unknown as Message;
@@ -19,12 +19,12 @@ function editedText(html: string | null): string | undefined {
 }
 
 it("garde la citation tapée en tête quand le HTML la montre (#1021)", () => {
-  const typed = "<blockquote>\n<p>&lt;@julie:agent.tchap.gouv.fr&gt; On se voit ?</p>\n</blockquote>\n<p>Oui, à 14 h</p>";
+  const typed = "<blockquote>\n<p>&lt;@julie:exemple.gouv.fr&gt; On se voit ?</p>\n</blockquote>\n<p>Oui, à 14 h</p>";
   expect(editedText(typed)).toBe(QUOTED);
 });
 
 it("ôte la citation de repli d’une réponse, avec ou sans HTML (#1021)", () => {
-  const reply = "<mx-reply><blockquote>Dans une réponse à <a href=\"https://matrix.to/#/@julie:agent.tchap.gouv.fr\">@julie</a><br>On se voit ?</blockquote></mx-reply>Oui, à 14 h";
+  const reply = "<mx-reply><blockquote>Dans une réponse à <a href=\"https://matrix.to/#/@julie:exemple.gouv.fr\">@julie</a><br>On se voit ?</blockquote></mx-reply>Oui, à 14 h";
   expect(editedText(reply)).toBe("Oui, à 14 h");
   expect(editedText(null)).toBe("Oui, à 14 h");
 });
