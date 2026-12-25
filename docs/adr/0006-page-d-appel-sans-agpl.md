@@ -1,0 +1,42 @@
+# 0006. La page d'appel est écrite par nous, sans code sous AGPL
+
+- **Date** : 2026-12-24, consignée le 2026-12-25
+- **Statut** : proposé
+- **Équipe** : appels
+- **Équipes engagées** : appels, onglets, chat
+- **Tickets et PR** : #1158, #1161, #1225, #1317
+
+## Contexte
+
+Un appel de groupe de Tchap passe par MatrixRTC, pour les présences et les clés, et par un serveur LiveKit, pour le son et l'image. Alpaga veut le rejoindre dans un onglet (#1161). Il lui faut une page qui sache parler aux deux.
+
+Tchap web montre l'appel avec Element Call. Ce logiciel est sous AGPL-3.0 ou sous licence commerciale ; Alpaga est sous MIT.
+
+Deux contraintes : aucun code sous GPL ou AGPL dans l'app du téléphone, et une seule page d'appel pour toutes les plateformes.
+
+## Décision
+
+Alpaga a sa propre page d'appel. Elle s'écrit à partir de trois sources seulement :
+
+- les spécifications de MatrixRTC (les MSC) ;
+- des bibliothèques sous licence permissive, comme `matrix-js-sdk`, `matrix-widget-api` et `livekit-client`, toutes trois sous Apache 2.0 ;
+- ce qu'on voit à l'écran.
+
+Le code d'Element Call n'est ni repris, ni traduit, ni réécrit ligne à ligne. Une session qui écrit la page ne l'ouvre pas : ni son dépôt, ni son paquet npm, ni les fichiers que sert Tchap web, même minifiés.
+
+Toute bibliothèque ajoutée à la page a une licence permissive, vérifiée dans la PR qui l'ajoute. Son texte est joint à l'app.
+
+## Conséquences
+
+- L'app ne contient aucun code sous AGPL, et la même page peut servir partout. Elle n'a été essayée que sur Mac.
+- Sa version est la nôtre : figée, relue, livrée avec l'app.
+- Tout est à écrire : l'affichage des participants, le choix du micro et de la caméra, les erreurs, les reconnexions, l'accessibilité.
+- La page doit rester compatible avec celle de Tchap web. Les formats de MatrixRTC bougent encore, dont les clés et les présences. Un vrai appel avec Tchap web est donc à refaire à chaque mise à jour de ces bibliothèques, ou quand Tchap change de version.
+- Le chiffrement du son et de l'image tient à la jonction entre `matrix-js-sdk` et `livekit-client`, que nous écrivons. Elle demande une relecture de sécurité avant d'être ouverte aux agents.
+- La décision tient sous réserve de l'essai en cours (#1161). Un appel chiffré avec un participant sur Tchap web a réussi le 2026-12-24 ; l'appel à trois reste à faire. Si l'essai la renverse, un nouvel ADR la remplace.
+
+## Options écartées
+
+- **Embarquer Element Call dans l'app** : le plus rapide, avec un prototype qui marche, mais du code sous AGPL dans l'app, y compris celle du téléphone.
+- **Ouvrir la page que sert Tchap web** : rien à distribuer, mais un code qui change sans prévenir, avec accès au micro et à la caméra, que la coque ne peut pas limiter à ses serveurs. Il faudrait aussi l'accord de l'équipe Tchap.
+- **Repartir de la dernière version d'Element Call sous Apache 2.0** (0.6.4, septembre 2024) : plus de deux ans de retard sur les formats actuels.
