@@ -540,3 +540,58 @@ async fn canal_ouvert_sur_un_ancien_message() {
     wait_for_ids(&bench, &[MINE, THEIRS]).await;
     assert!(!bench.service.is_focused(&key), "le canal n'est plus centré");
 }
+
+/// Transférer un message n'envoie ni la citation de repli d'une réponse ni
+/// son HTML (`<mx-reply>`), qui citent un autre message et son auteur, même
+/// quand le SDK ne le voit pas comme une réponse (dans un fil, la réponse
+/// d'Element Android) ; les lignes citées tapées d'une réponse repartent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_transfert_n_envoie_pas_la_citation_de_repli() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$transfert")).mount().await;
+    let bench = session_with_room(&server).await;
+    let unseen = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$sans-relation", "origin_server_ts": 6,
+        "content": {
+            "msgtype": "m.text", "body": format!("> <{OTHER}> Le badge marche ?\n\nOui"),
+            "format": "org.matrix.custom.html",
+            "formatted_body": format!("<mx-reply><blockquote><a href=\"https://matrix.to/#/{ROOM}/$q\">En réponse à</a> <a href=\"https://matrix.to/#/{OTHER}\">{OTHER}</a><br>Le badge marche ?</blockquote></mx-reply>Oui"),
+        },
+    });
+    let typed = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$tapee", "origin_server_ts": 7,
+        "content": { "msgtype": "m.text", "body": "> <3 merci\n\nÀ tous", "m.relates_to": { "m.in_reply_to": { "event_id": THEIRS } } },
+    });
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s2",
+            "rooms": { "join": { ROOM: { "timeline": { "events": [unseen, typed], "limited": false } } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    bench.service.client().await.unwrap().sync_once(SyncSettings::default()).await.unwrap();
+    let timeline = bench.service.timeline(ROOM, None).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while timeline
+        .items()
+        .await
+        .iter()
+        .filter_map(|item| item.as_event()?.event_id().map(|id| id.to_string()))
+        .filter(|id| id == "$tapee" || id == "$sans-relation")
+        .count()
+        < 2
+    {
+        assert!(Instant::now() < deadline, "les messages ne sont pas arrivés");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    for id in ["$sans-relation", "$tapee"] {
+        bench.service.clone().forward_message(ROOM.into(), None, id.into(), ROOM.into()).await.unwrap();
+    }
+    let sent = received(&server, "/send/m.room.message/", 2).await;
+    let (first, second) = (&sent[0].1, &sent[1].1);
+    assert_eq!(first["body"], "Oui", "{first}");
+    assert!(!first.to_string().contains(OTHER) && !first.to_string().contains("mx-reply"), "{first}");
+    assert_eq!(second["body"], "> <3 merci\n\nÀ tous", "{second}");
+}

@@ -138,7 +138,13 @@ async fn une_reponse_garde_ses_lignes_citees_tapees() {
         "type": "m.room.message", "sender": OTHER, "event_id": "$action", "origin_server_ts": 6,
         "content": { "msgtype": "m.emote", "body": "> * <https://exemple.gouv.fr> : lu\n\napplaudit", "m.relates_to": { "m.in_reply_to": { "event_id": "$cite" } } },
     });
-    receive(&bench, &server, "s2", vec![reply("$tape", typed), reply("$repli", &quoted), emote]).await;
+    // Une citation tapée sous la forme d'un repli, que le HTML montre (sans `<mx-reply>`) : le corps reste entier.
+    let shown_typed = format!("> <{OTHER}> cité à la main\n\nSuite");
+    let mut html_typed = reply("$html", &shown_typed);
+    html_typed["content"]["format"] = json!("org.matrix.custom.html");
+    html_typed["content"]["formatted_body"] =
+        json!(format!("<blockquote><p>&lt;{OTHER}&gt; cité à la main</p></blockquote><p>Suite</p>"));
+    receive(&bench, &server, "s2", vec![reply("$tape", typed), reply("$repli", &quoted), emote, html_typed]).await;
     let body = |item: Value| item["body"].as_str().unwrap_or_default().to_owned();
     assert_eq!(body(sent_to_page(&bench, "tapée", "$tape", |_| true).await), typed);
     assert_eq!(body(sent_to_page(&bench, "repli", "$repli", |_| true).await), "Oui, à 14 h");
@@ -146,4 +152,5 @@ async fn une_reponse_garde_ses_lignes_citees_tapees() {
         body(sent_to_page(&bench, "action", "$action", |_| true).await),
         "> * <https://exemple.gouv.fr> : lu\n\napplaudit"
     );
+    assert_eq!(body(sent_to_page(&bench, "html", "$html", |_| true).await), shown_typed);
 }
