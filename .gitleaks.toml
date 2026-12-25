@@ -14,7 +14,7 @@
 #
 # Les serveurs fictifs, pour les essais et la documentation : example.com, example.org,
 # example.net, exemple.fr, exemple.org, exemple.com, exemple.gouv.fr, et tout nom qui finit par
-# .test, .invalid, .example, .exemple, .localhost ou .demo.
+# .test, .invalid, .example, .exemple, .localhost ou .demo. La casse ne compte pas.
 #
 # Une donnée fictive qui doit garder un vrai nom de serveur (un essai du format des identifiants
 # de Tchap, par exemple) porte le commentaire `gitleaks:allow` sur sa ligne. Le workflow compte
@@ -35,7 +35,7 @@ regex = '''@[a-zA-Z0-9._=/+-]+:(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'''
     description = "Serveurs fictifs"
     regexTarget = "match"
     regexes = [
-      ''':(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
+      '''(?i):(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
     ]
 
 [[rules]]
@@ -47,7 +47,7 @@ regex = '''[!#][a-zA-Z0-9._=-]+:(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'''
     description = "Serveurs fictifs"
     regexTarget = "match"
     regexes = [
-      ''':(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
+      '''(?i):(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
     ]
 
 [[rules]]
@@ -59,9 +59,9 @@ regex = '''[a-zA-Z0-9._%+-]+@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'''
     description = "Serveurs fictifs, adresse de git chez GitHub, et noms d'images comme icone@2x.png"
     regexTarget = "match"
     regexes = [
-      '''@(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
-      '''@github\.com$''',
-      '''\.(?:png|jpe?g|gif|svg|webp|icns|ico)$''',
+      '''(?i)@(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
+      '''(?i)@github\.com$''',
+      '''(?i)\.(?:png|jpe?g|gif|svg|webp|icns|ico)$''',
     ]
 
 [[rules]]

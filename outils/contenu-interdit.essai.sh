@@ -56,6 +56,7 @@ cat > "$dossier/permis.txt" <<'FIN'
 #general:example.com
 agent.fictif@exemple.gouv.fr
 quelquun@exemple.fr
+mailto:Contact@Exemple.fr?subject=Bonjour
 git@github.com:SocialGouv-OpenSource/alpaga.git
 AppIcon-20x20@2x.png
 127.0.0.1
@@ -102,4 +103,4 @@ fi
 if [ "$echecs" != 0 ]; then
   exit 1
 fi
-echo "Règles de .gitleaks.toml : 8 lignes refusées, 17 lignes permises, comme attendu."
+echo "Règles de .gitleaks.toml : 8 lignes refusées, 18 lignes permises, comme attendu."
