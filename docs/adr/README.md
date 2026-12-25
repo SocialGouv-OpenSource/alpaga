@@ -39,3 +39,5 @@ Le dépôt est public : ni nom de personne, ni adresse de serveur, ni secret, ni
 |---|---|---|---|
 | [0001](0001-consigner-les-decisions.md) | Consigner les décisions d'architecture dans le dépôt | accepté | toutes |
 | [0002](0002-integrations-eteintes-par-defaut.md) | Une intégration en onglet reste éteinte tant que le poste ne l'allume pas | accepté | onglets |
+| [0003](0003-iterion-dans-le-bac-du-systeme.md) | iterion tourne dans le bac de processus du système | accepté | synthèse |
+| [0004](0004-parite-par-contrat.md) | La parité entre le cloud et le poste tient par contrat | accepté | synthèse |
