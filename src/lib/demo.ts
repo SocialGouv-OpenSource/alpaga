@@ -790,7 +790,17 @@ function demoDigest(
   replies: Record<string, Message[]>,
 ): DigestState {
   if (!DIGEST) {
-    return { available: false, enabled: false, hasKey: false, config: null, entries: [], running: false, lastRun: null, seen: 0 };
+    return {
+      userId: ME,
+      available: false,
+      enabled: false,
+      hasKey: false,
+      config: null,
+      entries: [],
+      running: false,
+      lastRun: null,
+      seen: 0,
+    };
   }
   const from = (roomId: string, eventId: string) => demoSource(channels, messages[roomId] ?? [], roomId, eventId);
   const inThread = (roomId: string, root: string, eventId: string) =>
@@ -932,6 +942,7 @@ function demoDigest(
   ];
   const last = todayAt("11:45");
   return {
+    userId: ME,
     available: true,
     enabled: true,
     hasKey: true,

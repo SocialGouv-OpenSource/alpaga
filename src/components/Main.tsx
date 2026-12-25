@@ -521,30 +521,61 @@ function DigestView() {
    * bandeau fermé), sa fin remonte au-dessus de `placed` sans que personne n’ait rien lu d’ancien.
    */
   const following = useRef(true);
-  useEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    const onScroll = () => {
-      following.current =
-        placed.current === null || el.scrollTop >= Math.min(placed.current, el.scrollHeight - el.clientHeight) - 1;
-    };
-    el.addEventListener("scroll", onScroll);
-    return () => el.removeEventListener("scroll", onScroll);
-  }, []);
-  // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
-  // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux.
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    if (placed.current !== null && (!following.current || el.contains(document.activeElement))) return;
+  /**
+   * Date de la plus récente des synthèses qui sont venues à l’écran. Celles d’après sont arrivées
+   * pendant qu’on en lisait une ancienne : la vue ouverte, le repère de lecture les compte déjà
+   * lues, et « ↓ N nouvelles synthèses » y mène, comme « ↓ N nouveaux messages » dans un canal.
+   */
+  const [shown, setShown] = useState(latest);
+  const below = digest.entries.filter((entry) => entry.ts > shown).length;
+  const latestNow = useRef(latest);
+  latestNow.current = latest;
+  /** Le début de la plus récente est à l’écran : elle est vue, et celles d’avant aussi. */
+  const sawLatest = (el: HTMLElement) => {
+    const last = el.querySelector("article:last-of-type");
+    if (last && last.getBoundingClientRect().top < el.getBoundingClientRect().bottom) setShown(latestNow.current);
+  };
+  /** Le début de la plus récente en haut de la liste. `following` suit au défilement que cela provoque. */
+  const place = (el: HTMLElement) => {
     el.scrollTop = el.scrollHeight;
     const last = el.querySelector("article:last-of-type");
     // Plus haute que l’écran, la synthèse se lit depuis son titre, pas depuis sa fin.
     const hidden = last ? el.getBoundingClientRect().top - last.getBoundingClientRect().top : 0;
     if (hidden > 0) el.scrollTop -= hidden + 16;
     placed.current = el.scrollTop;
-    following.current = true;
+    setShown(latestNow.current);
+  };
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const onScroll = () => {
+      following.current =
+        placed.current === null || el.scrollTop >= Math.min(placed.current, el.scrollHeight - el.clientHeight) - 1;
+      sawLatest(el);
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+  // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
+  // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux,
+  // et la synthèse arrivée, si elle n’est pas déjà à l’écran, attend sous « ↓ ».
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (placed.current !== null && (!following.current || el.contains(document.activeElement))) {
+      sawLatest(el);
+      return;
+    }
+    place(el);
   }, [latest]);
+  /** « ↓ N nouvelles synthèses » : la plus récente à l’écran ; le focus du bouton, qui disparaît, passe à elle. */
+  const jump = (button: HTMLButtonElement) => {
+    const el = list.current;
+    if (!el) return;
+    const keyboard = button.matches(":focus-visible");
+    place(el);
+    if (keyboard) el.querySelector<HTMLElement>("article:last-of-type")?.focus({ preventScroll: true });
+  };
   return (
     <>
       <header className="head">
@@ -584,6 +615,7 @@ function DigestView() {
           <DigestCard key={entry.id} entry={entry} fresh={entry.ts > seenAtOpen} day={day} />
         ))}
       </div>
+      <NewBelow count={below} onJump={jump} one="nouvelle synthèse" many="nouvelles synthèses" />
     </>
   );
 }
@@ -597,7 +629,8 @@ const DigestCard = memo(
   function DigestCard({ entry, fresh }: { entry: DigestEntry; fresh: boolean; day: string }) {
     const titleId = `synthese-${useId()}`;
     return (
-      <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} style={{ flex: "none" }}>
+      // Focalisable sans être un arrêt du clavier : « ↓ N nouvelles synthèses » y mène le focus.
+      <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} tabIndex={-1} style={{ flex: "none" }}>
         <div className="card-where">
           <MessageTime ts={entry.ts}>
             {formatDay(entry.ts)} à {formatTime(entry.ts)}

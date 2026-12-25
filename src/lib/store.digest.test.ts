@@ -9,6 +9,8 @@ import type { Backend, BackendEvents, DigestEntry, DigestState } from "./types";
 const engine = vi.hoisted(() => ({
   /** Ce que le store a branché sur le faux moteur. */
   events: null as BackendEvents | null,
+  /** Le compte de la session que le faux moteur ouvre. */
+  userId: "@moi:exemple.org",
   /** Ce que `digestState` rend à l'ouverture de la session. */
   initial: undefined as unknown,
   /** `digestState` retenue : l'essai y répond quand il le décide. */
@@ -32,7 +34,7 @@ vi.mock("./demo", () => ({
           engine.events = next;
           return () => {};
         },
-        sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
+        sessionState: async () => ({ kind: "ready", userId: engine.userId, displayName: "Moi", avatar: null, verified: true }),
         roomsSnapshot: async () => ({ teams: [], channels: [], sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
         savedMessages: async () => [],
@@ -65,8 +67,10 @@ const entry = (id: string, ts: number): DigestEntry => ({
   truncated: false,
 });
 
+/** Un état du moteur, pour le compte de la session en cours sauf si `over` en dit un autre. */
 const digest = (over: Partial<DigestState> = {}): DigestState => ({
   ...NO_DIGEST,
+  userId: engine.userId,
   available: true,
   enabled: true,
   hasKey: true,
@@ -94,6 +98,7 @@ describe("Synthèse (#1022)", () => {
     vi.stubGlobal("document", { hasFocus: () => engine.focused });
     vi.spyOn(console, "warn").mockImplementation(() => {});
     engine.events = null;
+    engine.userId = "@moi:exemple.org";
     engine.holdState = false;
     engine.states.length = 0;
     engine.focused = true;
@@ -201,6 +206,18 @@ describe("Synthèse (#1022)", () => {
     expect(engine.seen).toEqual([200, 200]);
   });
 
+  it("le repère refusé : ni le retour du focus ni un événement ne le redemandent, une synthèse plus récente si", async () => {
+    await open();
+    showDigest();
+    engine.seenReplies.shift()?.reject("base verrouillée.");
+    await settle();
+    for (let i = 0; i < 3; i++) markCurrentRead();
+    engine.events?.digest(digest({ running: true }));
+    expect(engine.seen).toEqual([200]);
+    engine.events?.digest(digest({ entries: [entry("a", 100), entry("b", 200), entry("c", 300)] }));
+    expect(engine.seen).toEqual([200, 300]);
+  });
+
   it("une réponse illisible au repère est un refus, dit de la même façon", async () => {
     await open();
     showDigest();
@@ -302,6 +319,22 @@ describe("Synthèse (#1022)", () => {
     engine.events?.session({ kind: "loggedOut", error: null });
     engine.events?.digest(digest());
     expect(getState().digest).toBe(NO_DIGEST);
+  });
+
+  it("un événement d'un autre compte que celui de la session est laissé, et ne fait pas laisser la réponse d'ouverture", async () => {
+    await open(digest({ entries: [entry("a1", 100), entry("a2", 200)] }));
+    engine.events?.session({ kind: "loggedOut", error: null });
+    engine.userId = "@autre:exemple.org";
+    engine.holdState = true;
+    await open();
+    // Fin tardive d'une exécution du compte quitté, arrivée après le « prêt » du suivant.
+    engine.events?.digest(digest({ userId: "@moi:exemple.org", entries: [entry("a1", 100), entry("a2", 200), entry("a3", 300)] }));
+    expect(getState().digest).toBe(NO_DIGEST);
+    engine.states.shift()?.resolve(digest({ entries: [entry("b1", 50)], seen: 0 }));
+    await settle();
+    expect(getState().digest.entries.map((e) => e.id)).toEqual(["b1"]);
+    showDigest();
+    expect(engine.seen).toEqual([50]);
   });
 
   it("déconnexion pendant « Actualiser » : l'événement de fin d'exécution est laissé", async () => {
@@ -415,6 +448,43 @@ describe("Synthèse (#1022)", () => {
     expect(unread()).toBe(0);
   });
 
+  it("deux demandes d'ouverture, un événement laissé entre elles : la réponse la plus ancienne, arrivée en dernier, est laissée", async () => {
+    engine.holdState = true;
+    await open();
+    expect(engine.states).toHaveLength(1);
+    // La session passe par « à récupérer » : la synthèse que le moteur annonce entre-temps est laissée.
+    engine.events?.session({ kind: "needsRecovery", userId: "@moi:exemple.org" });
+    const three = [entry("a", 100), entry("b", 200), entry("c", 300)];
+    engine.events?.digest(digest({ entries: three }));
+    engine.events?.session({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true });
+    await settle();
+    expect(engine.states).toHaveLength(2);
+    const [first, second] = engine.states.splice(0, 2);
+    second.resolve(digest({ entries: three }));
+    await settle();
+    expect(getState().digest.entries.map((e) => e.id)).toEqual(["a", "b", "c"]);
+    // La réponse à la première demande, prise avant la troisième synthèse, arrive après.
+    first.resolve(digest());
+    await settle();
+    expect(getState().digest.entries.map((e) => e.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("deux demandes d'ouverture, leurs réponses dans l'ordre : chacune entre en mémoire", async () => {
+    engine.holdState = true;
+    await open();
+    engine.events?.session({ kind: "needsRecovery", userId: "@moi:exemple.org" });
+    engine.events?.session({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true });
+    await settle();
+    expect(engine.states).toHaveLength(2);
+    const [first, second] = engine.states.splice(0, 2);
+    first.resolve(digest());
+    await settle();
+    expect(getState().digest.entries.map((e) => e.id)).toEqual(["a", "b"]);
+    second.resolve(digest({ entries: [entry("a", 100), entry("b", 200), entry("c", 300)] }));
+    await settle();
+    expect(getState().digest.entries.map((e) => e.id)).toEqual(["a", "b", "c"]);
+  });
+
   it("un état pris avant l'écriture du repère, arrivé après, ne rallume pas le non-lu", async () => {
     await open();
     showDigest();
@@ -503,6 +573,20 @@ describe("Synthèse (#1022)", () => {
 
   // ------------------------------------------------------------ « Actualiser » et les événements
 
+  it("« Actualiser » : sa réponse, plus ancienne qu'un événement reçu pendant l'exécution, est laissée", async () => {
+    await open();
+    const run = runDigest();
+    const done = { entries: [entry("a", 100), entry("b", 200), entry("c", 300)], lastRun: { ts: 300, error: null, found: true } };
+    // L'état de fin de l'exécution, puis une exécution programmée qui part aussitôt.
+    engine.events?.digest(digest({ ...done, running: false }));
+    engine.events?.digest(digest({ ...done, running: true }));
+    // La réponse de la commande, prise à la fin de l'exécution, arrive après.
+    engine.runs.shift()?.resolve(digest({ ...done, running: false }));
+    await run;
+    expect(getState().digest.running).toBe(true);
+    expect(getState().digest.entries.map((e) => e.id)).toEqual(["a", "b", "c"]);
+  });
+
   it("« Actualiser » refusé alors que le moteur a annoncé une exécution : le bouton reste occupé", async () => {
     await open();
     const run = runDigest();
@@ -527,7 +611,7 @@ describe("Synthèse (#1022)", () => {
     await open();
     const run = runDigest();
     engine.events?.session({ kind: "syncing", userId: "@moi:exemple.org" });
-    engine.events?.digest(digest({ running: true }));
+    engine.events?.digest(digest({ entries: [entry("a", 100), entry("b", 200), entry("c", 300)], running: true }));
     expect(getState().digest.entries).toHaveLength(2);
     engine.runs.shift()?.reject("refus.");
     await run;

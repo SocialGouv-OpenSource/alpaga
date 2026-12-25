@@ -447,7 +447,7 @@ impl MatrixService {
         }
         let ticket =
             Ticket { store_dir: active.store_dir.clone(), client: active.client.clone(), handle: Handle::new() };
-        self.announce(&self.state_with(&ticket.client, kept, true).await)?;
+        self.announce(&self.state_with(&ticket.client, kept, true).await?)?;
         active.digest.current = Some(ticket.handle.clone());
         *self.digest_handle.lock().unwrap() = Some(ticket.handle.clone());
         tracing::info!("synthèse : exécution commencée");
@@ -619,7 +619,7 @@ impl MatrixService {
         // Libérée même si une écriture a échoué : sinon plus aucune exécution ne partirait.
         slot.current = None;
         // L'interface reçoit l'état réel, puis l'appelant l'erreur d'écriture s'il y en a une.
-        let state = self.state_with(&ticket.client, kept(&store).await?, false).await;
+        let state = self.state_with(&ticket.client, kept(&store).await?, false).await?;
         self.announce(&state)?;
         written.map(|()| Some(state))
     }

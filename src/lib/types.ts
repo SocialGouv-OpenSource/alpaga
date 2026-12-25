@@ -753,6 +753,8 @@ export interface DigestRun {
 
 /** La Synthèse (#1018), telle que le moteur la connaît. */
 export interface DigestState {
+  /** Le compte dont c’est l’état : un événement d’un autre compte que celui de la session est laissé. */
+  userId: string;
   available: boolean;
   enabled: boolean;
   hasKey: boolean;

@@ -160,6 +160,52 @@ test("une synthèse arrive pendant qu'on en lit une ancienne : la liste ne bouge
   await expect(syntheses).toHaveCount(4);
   expect(await defilement(page)).toBe(0);
   await expect(syntheses.nth(0).getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+
+  // Elle est lue, la vue étant ouverte : un bouton dit qu'elle attend plus bas, et y mène.
+  await expect(ligne(page)).toHaveAccessibleName("Synthèse");
+  const nouvelles = vue(page).getByRole("button", { name: "1 nouvelle synthèse" });
+  await expect(nouvelles).toBeVisible();
+  await nouvelles.click();
+  await expect(syntheses.nth(3).getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+  await expect(nouvelles).toHaveCount(0);
+  // À la souris, le focus reste hors de la liste : la synthèse suivante sera suivie.
+  await expect(syntheses.nth(3)).not.toBeFocused();
+});
+
+test("une synthèse arrivée plus bas : au clavier, « 1 nouvelle synthèse » y mène le focus", async ({ page, depart }) => {
+  await page.clock.install();
+  const syntheses = await ouvrirSynthese(page, depart, "synthese", 3);
+  await arreterLHorloge(page);
+  await vue(page).getByRole("button", { name: "Actualiser" }).click();
+  await liste(page).evaluate((el) => (el.scrollTop = 0));
+  await expect(syntheses.nth(0).getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+  await passer(page, 1000);
+  await expect(syntheses).toHaveCount(4);
+
+  const nouvelles = vue(page).getByRole("button", { name: "1 nouvelle synthèse" });
+  await nouvelles.focus();
+  await page.keyboard.press("Enter");
+  // Le bouton disparaît avec le saut : son focus passe à la synthèse, qui se lit depuis son titre.
+  await expect(nouvelles).toHaveCount(0);
+  await expect(syntheses.nth(3)).toBeFocused();
+  await expect(syntheses.nth(3).getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+});
+
+test("une synthèse arrivée plus bas : descendre jusqu'à elle retire le bouton", async ({ page, depart }) => {
+  await page.clock.install();
+  const syntheses = await ouvrirSynthese(page, depart, "synthese", 3);
+  await arreterLHorloge(page);
+  await vue(page).getByRole("button", { name: "Actualiser" }).click();
+  await liste(page).evaluate((el) => (el.scrollTop = 0));
+  await expect(syntheses.nth(0).getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+  await passer(page, 1000);
+  await expect(syntheses).toHaveCount(4);
+  const nouvelles = vue(page).getByRole("button", { name: "1 nouvelle synthèse" });
+  await expect(nouvelles).toBeVisible();
+
+  await liste(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(syntheses.nth(3).getByRole("heading", { level: 2 })).toBeInViewport();
+  await expect(nouvelles).toHaveCount(0);
 });
 
 test("une synthèse arrive, le focus sur une source : il reste à l'écran", async ({ page, depart }) => {
@@ -213,6 +259,37 @@ test("la fenêtre agrandie, la liste a grandi : la synthèse qui arrive est suiv
   await passer(page, 1000);
   await expect(syntheses).toHaveCount(4);
   await expect(syntheses.nth(3).getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+});
+
+test.describe("fenêtre de 1280 × 2400, où tout tient", () => {
+  test.use({ viewport: { width: 1280, height: 2400 } });
+
+  test("la synthèse qui arrive se voit déjà : pas de bouton, que la liste suive ou que le focus y soit", async ({
+    page,
+    depart,
+  }) => {
+    await page.clock.install();
+    const syntheses = await ouvrirSynthese(page, depart, "synthese", 3);
+    const actualiser = vue(page).getByRole("button", { name: "Actualiser" });
+    const nouvelles = vue(page).getByRole("button", { name: /nouvelles? synthèses?/ });
+    expect(await liste(page).evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+
+    // La liste suit, sans défilement possible : la vue la pose sans qu'elle bouge.
+    await arreterLHorloge(page);
+    await actualiser.click();
+    await passer(page, 1000);
+    await expect(syntheses).toHaveCount(4);
+    await expect(syntheses.nth(3)).toBeInViewport();
+    await expect(nouvelles).toHaveCount(0);
+
+    // Le focus sur une source : la liste ne suit pas, mais la synthèse arrivée est à l'écran.
+    await actualiser.click();
+    await syntheses.nth(0).getByRole("button").first().focus();
+    await passer(page, 1000);
+    await expect(syntheses).toHaveCount(5);
+    await expect(syntheses.nth(4)).toBeInViewport();
+    await expect(nouvelles).toHaveCount(0);
+  });
 });
 
 test.describe("fenêtre de 1280 × 480", () => {
