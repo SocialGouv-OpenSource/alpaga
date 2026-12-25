@@ -12,26 +12,33 @@ set -euo pipefail
 
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 cd "$(git rev-parse --show-toplevel)"
-# Le gitleaks de devbox (devbox.json), quand le commit part d'un terminal où direnv n'a
-# pas chargé l'environnement, depuis un éditeur par exemple.
-export PATH="$PATH:$PWD/.devbox/nix/profile/default/bin"
+# Le gitleaks de devbox, quand le commit part d'un terminal où direnv n'a pas chargé
+# l'environnement, depuis un éditeur par exemple : celui de la copie validée de devbox.json,
+# rangée dans le dossier de git (.envrc), de cette worktree puis du clone. Jamais celui de
+# .devbox/ dans l'arbre de travail, qu'une branche peut fournir.
+for dossier in "$(git rev-parse --absolute-git-dir)" "$(cd "$(git rev-parse --git-common-dir)" && pwd)"; do
+  export PATH="$PATH:$dossier/alpaga-devbox/.devbox/nix/profile/default/bin"
+done
 
 if [ "${1:-}" = installer ]; then
-  crochet="$(git rev-parse --git-common-dir)/hooks/pre-commit"
-  if [ -e "$crochet" ]; then
+  crochets="$(git rev-parse --git-common-dir)/hooks"
+  crochet="$crochets/pre-commit"
+  marque='Posé par `outils/crochet-contenu.sh installer`'
+  if [ -e "$crochet" ] && ! grep -qF "$marque" "$crochet"; then
     echo "Un crochet pre-commit existe déjà : $crochet" >&2
     echo "Il n'est pas remplacé. Pour y ajouter ce contrôle, appelez-y outils/crochet-contenu.sh." >&2
     exit 1
   fi
-  mkdir -p "$(dirname "$crochet")"
-  cat > "$crochet" <<'FIN'
-#!/bin/bash
-# Posé par `outils/crochet-contenu.sh installer` (#1332). Sur une branche qui n'a pas encore
-# le script, il ne fait rien.
-script="$(git rev-parse --show-toplevel)/outils/crochet-contenu.sh"
-[ -x "$script" ] || exit 0
-exec "$script"
-FIN
+  mkdir -p "$crochets"
+  # Une copie du script et des règles, pas un renvoi vers l'arbre de travail : sur une branche
+  # qu'on n'a pas écrite, ce serait le script de la branche qui tournerait au commit. Un crochet
+  # déjà posé par cet installateur est remplacé ; le reposer après une mise à jour du script.
+  {
+    echo '#!/bin/bash'
+    echo "# $marque (#1332, #1346) : une copie du script, à reposer après sa mise à jour."
+    tail -n +2 outils/crochet-contenu.sh
+  } > "$crochet"
+  cp .gitleaks.toml "$crochets/alpaga-gitleaks.toml"
   chmod +x "$crochet"
   echo "Crochet posé : $crochet"
   if ! command -v gitleaks >/dev/null; then
@@ -53,7 +60,16 @@ fi
 # Les règles de main quand elles y sont : celles que la CI appliquera à la PR.
 regles=$(mktemp)
 trap 'rm -f "$regles"' EXIT
-git show origin/main:.gitleaks.toml > "$regles" 2>/dev/null || cp .gitleaks.toml "$regles"
+# Sinon celles posées avec le crochet ; jamais celles de la branche, qui pourrait les vider.
+regles_posees="$(git rev-parse --git-common-dir)/hooks/alpaga-gitleaks.toml"
+if ! git show origin/main:.gitleaks.toml > "$regles" 2>/dev/null; then
+  if [ -f "$regles_posees" ]; then
+    cp "$regles_posees" "$regles"
+  else
+    echo "Contenu interdit : ni origin/main ni les règles du crochet ($regles_posees) ; lancer outils/crochet-contenu.sh installer depuis main." >&2
+    exit 1
+  fi
+fi
 
 code=0
 gitleaks git --pre-commit --staged --config "$regles" --no-banner --verbose --exit-code 3 || code=$?

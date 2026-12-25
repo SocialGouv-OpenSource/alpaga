@@ -13,29 +13,31 @@ devbox installe les outils du dépôt aux versions de la CI, et direnv les charg
 
 Les versions exactes sont dans `devbox.lock`, et la liste dans `devbox.json`.
 
-Le rustup de devbox range Rust dans `~/.rustup` et `~/.cargo`, comme une installation habituelle : la chaîne est partagée entre les worktrees. S'il n'y a pas encore de chaîne par défaut, le premier chargement pose Rust stable.
+`devbox.json` range Rust dans `~/.rustup` (`RUSTUP_HOME`), comme une installation habituelle : la chaîne est partagée entre les worktrees. Sans ce réglage, le plugin rustup de devbox en poserait une par copie de devbox, soit 1,6 Go par worktree. S'il n'y a pas encore de chaîne par défaut, le premier chargement pose Rust stable.
 
 ## Installer, une fois par poste
 
 1. devbox : https://www.jetify.com/docs/devbox/installing-devbox. Il installe Nix s'il manque ; sur Mac, cette installation demande les droits d'administrateur. Sous Windows, devbox ne tourne que dans WSL2, qui demande lui aussi ces droits.
 2. direnv : le paquet `direnv` du système, ou `brew install direnv` sur Mac, puis son crochet dans le shell (`eval "$(direnv hook bash)"` dans `~/.bashrc`, ou `zsh` à la place de `bash`).
-3. Dans le dossier du dépôt : `direnv allow`, puis valider `devbox.json` et `devbox.lock` comme le dit le message de `.envrc` (voir plus bas). Le premier chargement installe les paquets ; les suivants sont immédiats. direnv autorise un dossier à la fois : une nouvelle worktree demande aussi son `direnv allow` et sa validation.
-4. Le crochet avant commit : `devbox run crochet`. Il pose `outils/crochet-contenu.sh` dans les crochets du dépôt, pour toutes ses worktrees. Il trouve le gitleaks de devbox même quand le commit part d'un terminal sans direnv, depuis un éditeur par exemple.
+3. Dans le dossier du dépôt : `direnv allow`, puis valider `devbox.json` et `devbox.lock` comme le dit le message de `.envrc` (voir plus bas). Le premier chargement installe les paquets ; les suivants sont immédiats. direnv autorise un dossier à la fois : une nouvelle worktree demande aussi son `direnv allow` et sa validation. Sur une branche qu'on n'a pas écrite, `direnv allow` approuverait le `.envrc` de la branche : regarder d'abord `git diff origin/main -- .envrc devbox.json devbox.lock`.
+4. Le crochet avant commit, depuis `main` : `devbox run crochet`. Il pose une copie de `outils/crochet-contenu.sh` et des règles de gitleaks dans les crochets du dépôt, pour toutes ses worktrees : sur une branche qu'on n'a pas écrite, ce n'est pas le script de la branche qui tourne au commit. Le reposer après une mise à jour du script. Il trouve le gitleaks de la copie validée (voir plus bas), même quand le commit part d'un terminal sans direnv, depuis un éditeur par exemple.
 
-`devbox run verifier` lance `npm run verifier` avec ces outils, sans direnv.
+`devbox run verifier` lance `npm run verifier` avec ces outils, sans direnv. `devbox run` et `devbox shell` lisent le `devbox.json` de l'arbre de travail : ils se lancent exprès, sur une branche dont on connaît les outils.
 
 ## La garde de direnv
 
-direnv redemande `direnv allow` à chaque changement de `.envrc`, mais rien quand une branche change `devbox.json` ou `devbox.lock` sans toucher `.envrc`. Or ces deux fichiers décident de ce qui se lance au chargement : les commandes de `init_hook`, les paquets mis dans le `PATH`.
+direnv redemande `direnv allow` à chaque changement de `.envrc`, mais rien quand une branche change ce que devbox lit au chargement : `devbox.json` et `devbox.lock` (les commandes de `init_hook`, les paquets mis dans le `PATH`), et son dossier `.devbox/` (son état, son cache, le profil d'où vient le `PATH`). Une branche peut fournir tout cela, même les fichiers que git ignore : elle les commite de force, et un checkout écrase sans rien dire ceux du poste.
 
-`.envrc` porte donc une garde, activée par défaut. L'environnement de devbox ne se charge que si `devbox.json` et `devbox.lock` sont ceux qu'on a validés sur ce poste. Sinon, rien ne se lance, et `.envrc` affiche deux commandes, à copier telles quelles :
+`.envrc` porte donc une garde, activée par défaut : devbox ne tourne jamais sur l'arbre de travail, mais sur une copie validée de `devbox.json` et `devbox.lock`, rangée dans le dossier de git, où une branche n'écrit rien. La configuration, l'état et le cache de devbox vivent là. Une branche ne lance donc rien de neuf tant qu'on n'a pas validé ses fichiers.
 
-- voir ce qui change : `diff -u <validation>/devbox.json devbox.json` ;
-- valider : `mkdir -p <validation> && cp devbox.json devbox.lock <validation>/`. L'environnement se charge au retour à l'invite.
+- Sans copie validée, rien ne se charge, et `.envrc` dit comment valider : `mkdir -p <copie> && cp devbox.json devbox.lock <copie>/`. L'environnement se charge au retour à l'invite.
+- Quand la branche déclare un autre `devbox.json` ou `devbox.lock`, c'est la copie validée qui se charge, et `.envrc` le signale avec deux commandes : voir ce qui change, `diff -u <copie>/devbox.json devbox.json; diff -u <copie>/devbox.lock devbox.lock` ; adopter le nouveau, `cp devbox.json devbox.lock <copie>/`.
+- N'adopter que les fichiers de `origin/main` (`git diff origin/main -- devbox.json devbox.lock` vide). Dans `devbox.lock`, un `resolved` d'allure officielle ne prouve rien : GitHub sert sous `github:NixOS/nixpkgs/<sha>` un commit qui n'existe que dans un fork.
+- L'`init_hook` tourne depuis `/` : il ne lit aucun fichier de la branche, comme un `rust-toolchain.toml`.
 
-`<validation>` est le dossier `alpaga-devbox-valide` du dossier de git (`git rev-parse --absolute-git-dir`) : `.git/` pour le clone, `.git/worktrees/<nom>/` pour une worktree. Chaque worktree a donc sa validation. Elle n'est pas dans l'arbre de travail, où une branche pourrait apporter ses propres copies « validées » : un checkout écrase sans rien dire un fichier ignoré par celui que la branche a commité de force. Les commandes sont écrites dans `.envrc`, que direnv protège ; une branche ne peut pas les changer sans que direnv redemande `direnv allow`.
+`<copie>` est le dossier `alpaga-devbox` du dossier de git (`git rev-parse --absolute-git-dir`) : `.git/` pour le clone, `.git/worktrees/<nom>/` pour une worktree. Chaque worktree a donc sa copie. `.envrc` affiche les commandes avec le chemin complet ; elles y sont écrites, et direnv protège `.envrc` : une branche ne peut pas les changer sans que direnv redemande `direnv allow`.
 
-Pour se passer de la garde, mettre `export ALPAGA_DEVBOX_SANS_VALIDATION=1` dans son shell (`~/.bashrc`, `~/.zshrc`). L'environnement se charge alors sans question, y compris celui d'une branche qu'on n'a pas écrite soi-même : une telle branche se relit dans un autre clone, ou après `direnv deny` dans ce dossier.
+Pour se passer de la garde, mettre `export ALPAGA_DEVBOX_SANS_VALIDATION=1` dans son shell (`~/.bashrc`, `~/.zshrc`). devbox tourne alors sur l'arbre de travail, sans question, y compris pour une branche qu'on n'a pas écrite soi-même : une telle branche se relit dans un autre clone, ou après `direnv deny` dans ce dossier.
 
 `devbox generate direnv` écrirait un `.envrc` sans la garde : ne pas le relancer sur ce dépôt.
 
