@@ -4803,8 +4803,9 @@ fn backfills(dir: &Path) -> bool {
 /// ([`strip_reply_fallback`]), avec les lignes citées tapées. Un message
 /// jamais modifié se relit dans son contenu brut : quand le SDK le voit comme
 /// une réponse, il ôte de son corps, s'il a plus d'une ligne et commence par
-/// « > < » ou « > * < », toutes les lignes citées en tête, tapées ou non ;
-/// dans un fil, il ne le voit pas comme une réponse et n'ôte rien. Un HTML
+/// « > < » ou « > * < », les lignes de tête « > » suivi d'une espace, tapées
+/// ou non ; dans un fil, il ne le voit pas comme une réponse et n'ôte rien,
+/// pas plus que d'une modification, dont le corps vient du SDK. Un HTML
 /// sans `<mx-reply>` montre une citation tapée : le corps reste entier. Un
 /// écho local n'a pas de contenu brut : son corps est celui du SDK.
 fn message_text(event: &EventTimelineItem, message: &TimelineMessage, kind: &str, edited: bool) -> String {

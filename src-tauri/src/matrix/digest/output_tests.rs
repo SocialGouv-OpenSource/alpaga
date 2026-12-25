@@ -117,10 +117,8 @@ fn l_extrait_d_une_source_fait_280_caracteres_au_plus_sans_caractere_invisible()
     assert_eq!(excerpt.chars().count(), 280);
     assert!(excerpt.starts_with("Débutééé"), "{excerpt}");
     assert!(!excerpt.contains('\u{202e}') && !excerpt.contains('\u{200b}'), "{excerpt:?}");
-    // Un mot plus long que la moitié de la borne : la coupe tombe à la borne, pas avant lui.
-    let long_word = source(&message(1, &format!("Début {}", "é".repeat(400)), None)).excerpt;
-    assert_eq!(long_word.chars().count(), 280);
-    assert!(long_word.starts_with("Début é"), "{long_word}");
+    // Avec un blanc avant la borne : le mot qu'elle traverse sort entier.
+    assert_eq!(source(&message(1, &format!("Début {}", "é".repeat(400)), None)).excerpt, "Début");
     // Un texte court reste entier, sur une ligne.
     assert_eq!(source(&message(1, " Bonjour,\nà demain\u{a0}! ", None)).excerpt, "Bonjour, à demain\u{a0}!");
 }
@@ -485,12 +483,4 @@ fn une_cle_coupee_par_un_blanc_se_juge_avant_la_coupe() {
     assert!(blind.title.ends_with(head), "{}", blind.title);
     // Seuls des points qui la portent : rien à signaler, pas une sortie refusée.
     assert_eq!(validated(&output(vec![cut_point]), &batch(), &holds), Ok(None));
-}
-
-#[test]
-fn la_coupe_entre_deux_mots_garde_au_moins_la_moitie_de_la_borne() {
-    // Reculer jusqu'au dernier blanc ne garderait que « Alpaga 1.2 » : la coupe tombe à la borne.
-    let cjk = format!("Alpaga 1.2 {}", "測".repeat(50));
-    assert_eq!(cut(&cjk, 30).chars().count(), 30);
-    assert_eq!(cut("un deux trois quatre", 15), "un deux trois");
 }

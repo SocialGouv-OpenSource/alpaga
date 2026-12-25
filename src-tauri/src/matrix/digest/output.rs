@@ -167,19 +167,18 @@ fn shown(text: &str, max: usize, batch: &Batch) -> String {
 }
 
 /// `text` coupé à `max` caractères au plus, entre deux mots : le mot que la
-/// borne traverse sort entier, tant qu'il reste au moins la moitié de la
-/// borne. Sinon (texte sans blanc, très long mot), la coupe tombe entre deux
-/// caractères. Une clé collée dans un message, confirmée après coup, ne
-/// laisse ainsi pas son début, sauf si elle dépasse la moitié de la borne.
+/// borne traverse sort entier. Une clé collée dans un message cité, confirmée
+/// après coup, n'y laisse ainsi pas son début, sauf collée à un texte sans
+/// blanc. Sans blanc avant la borne, la coupe tombe entre deux caractères.
 fn cut(text: &str, max: usize) -> &str {
     let Some((end, _)) = text.char_indices().nth(max) else { return text };
     let kept = &text[..end];
     if text[end..].starts_with(char::is_whitespace) {
         return kept.trim_end();
     }
-    match kept.rfind(char::is_whitespace).map(|space| kept[..space].trim_end()) {
-        Some(words) if words.chars().count() >= max / 2 => words,
-        _ => kept,
+    match kept.rfind(char::is_whitespace) {
+        Some(space) => kept[..space].trim_end(),
+        None => kept,
     }
 }
 
