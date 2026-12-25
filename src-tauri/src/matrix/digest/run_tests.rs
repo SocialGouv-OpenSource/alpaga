@@ -2200,63 +2200,6 @@ async fn une_cle_confirmee_sort_des_syntheses_et_des_titres_deja_ecrits() {
     assert_eq!(recent, json!([format!("Rappel {}", workflow::KEY_MARK)]));
 }
 
-/// Le plus long début de la clé `key`, d'au moins douze caractères, que `text` contient ; 0 sinon.
-fn key_start_in(text: &str, key: &str) -> usize {
-    (12..=key.len()).rev().find(|&n| text.contains(&key[..n])).unwrap_or(0)
-}
-
-/// Une clé à cheval sur une coupe de la synthèse (titre à 200 caractères, résumé à 1 000,
-/// extrait à 280) : le début qui reste la porte. Rangée, elle écarte le point et le titre à
-/// l'écriture ; confirmée plus tard, à la revue des synthèses rangées.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn une_cle_a_cheval_sur_une_coupe_de_la_synthese_n_en_laisse_aucun_debut() {
-    const NEW_KEY: &str = "sk-FACTICE-nouvelle-cle-1021-9b7e3f";
-    let cut_output = |key: &str| {
-        json!({
-            "nothing": false,
-            "title": format!("{}{key}", "t".repeat(170)),
-            "points": [
-                { "title": "Annonce", "summary": "Une annonce du service.", "importance": "act", "sources": ["m2"] },
-                { "title": "Recette", "summary": format!("{}{key}", "r".repeat(970)), "importance": "info", "sources": ["m1"] },
-            ],
-        })
-    };
-    // La clé rangée, dans la sortie du modèle.
-    let server = mock_server().await;
-    let bench = session(&server).await;
-    history(&server, vec![text("$m2", 1, "Une annonce."), text("$m1", 2, "La recette est finie.")]).await;
-    configure(&bench, config()).await;
-    let dir = Dir::new();
-    install(&bench, &dir, &finishing(recipe::NODE, &cut_output(KEY)));
-    let done = run(&bench).await.unwrap();
-    assert_eq!(
-        key_start_in(&serde_json::to_string(&done).unwrap(), KEY),
-        0,
-        "un début de la clé rangée revient à la page"
-    );
-    let entry = &done.entries[0];
-    assert_eq!((entry.title.as_str(), entry.items.len(), entry.items[0].title.as_str()), ("Synthèse", 1, "Annonce"));
-
-    // Une nouvelle clé, annoncée dans un canal (l'extrait en garde trente caractères), puis confirmée.
-    let server = mock_server().await;
-    let bench = session(&server).await;
-    let announced = format!("Annonce : {}{NEW_KEY} fin", "x".repeat(240));
-    history(&server, vec![text("$m2", 1, &announced), text("$m1", 2, "La recette est finie.")]).await;
-    configure(&bench, config()).await;
-    install(&bench, &dir, &finishing(recipe::NODE, &cut_output(NEW_KEY)));
-    run(&bench).await.unwrap();
-    // Le témoin : avant sa confirmation, rien ne dit que c'est la clé.
-    assert!(key_start_in(&serde_json::to_string(&read_state(&bench).await).unwrap(), NEW_KEY) >= 30);
-    configure_with(&bench, config(), NEW_KEY).await.expect("nouvelle clé rangée");
-    let state = read_state(&bench).await;
-    assert_eq!(
-        key_start_in(&serde_json::to_string(&state).unwrap(), NEW_KEY),
-        0,
-        "la clé confirmée revient en partie à la page"
-    );
-    assert!(state.entries.is_empty(), "une synthèse dont chaque point portait la clé reste : {:?}", state.entries);
-}
-
 /// La clé rangée tapée dans la consigne ou une réponse de l'assistant : les
 /// réglages sont refusés, à l'enregistrement comme à la confirmation d'une
 /// nouvelle clé, et rien ne la rend à la page.

@@ -123,10 +123,9 @@ impl Service {
     /// caractères dans l'ordre, séparés ou non par des caractères qui ne
     /// s'affichent pas, ou seulement comme un blanc ([`hides_key`]). Coupée
     /// par l'un d'eux, un modèle la lirait encore. La clé se compare sans ces
-    /// caractères. Un texte qui finit par au moins `KEY_CHARS` de ses premiers
-    /// caractères la porte aussi : une coupe à sa borne l'a tranchée. Une clé
-    /// de moins de `KEY_CHARS` caractères ne compte pas : c'est une valeur de
-    /// remplissage (« x ») que bien des textes contiennent sans rien en dire.
+    /// caractères. Une clé de moins de `KEY_CHARS` caractères ne compte pas :
+    /// c'est une valeur de remplissage (« x ») que bien des textes contiennent
+    /// sans rien en dire.
     fn key_spans(&self, text: &str) -> Vec<Range<usize>> {
         let key: Vec<char> = self.key.chars().filter(|&c| !hides_key(c)).collect();
         if key.len() < KEY_CHARS {
@@ -157,9 +156,8 @@ fn hides_key(c: char) -> bool {
 }
 
 /// L'indice, dans `chars`, qui suit la clé `key` lue à partir de `start`, des
-/// caractères [`hides_key`] permis entre deux des siens ; la fin du texte s'il
-/// s'arrête sur au moins `KEY_CHARS` de ses premiers caractères. Rien si elle
-/// ne s'y lit pas.
+/// caractères [`hides_key`] permis entre deux des siens ; rien si elle ne s'y
+/// lit pas.
 fn key_end(chars: &[(usize, char)], start: usize, key: &[char]) -> Option<usize> {
     let mut at = start;
     for (rank, &wanted) in key.iter().enumerate() {
@@ -168,11 +166,10 @@ fn key_end(chars: &[(usize, char)], start: usize, key: &[char]) -> Option<usize>
                 at += 1;
             }
         }
-        match chars.get(at) {
-            Some(&(_, c)) if c == wanted => at += 1,
-            None if rank >= KEY_CHARS => return Some(at),
-            _ => return None,
+        if chars.get(at)?.1 != wanted {
+            return None;
         }
+        at += 1;
     }
     Some(at)
 }
