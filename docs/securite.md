@@ -235,6 +235,32 @@ Limites :
 - Une ligne qui porte `gitleaks:allow` n'est pas lue. Le workflow compte ces lignes dans chaque PR, pour qu'elles se relisent.
 - Ce n'est pas encore une vérification exigée pour fusionner (#1329).
 
+### Qualité du code : SonarQube Cloud (2026-12-25, #1334)
+
+SonarQube Cloud analyse `main` et chaque PR : défauts, failles, doublons, complexité. Il juge surtout le code nouveau. Le projet est public : https://sonarcloud.io/project/overview?id=SocialGouv-OpenSource_alpaga
+
+- **Analyse automatique** : Sonar lit le dépôt lui-même, par son application GitHub, installée pour ce seul dépôt. Ni workflow, ni jeton, ni minute de CI.
+- **Sur une PR**, il ajoute une vérification, « SonarCloud Code Analysis », et un commentaire. Elle n'est pas exigée pour fusionner : elle signale.
+- **Le code nouveau** est celui des 30 derniers jours. Le seuil de qualité est « Sonar way », le seul que l'offre gratuite permet.
+- **Ce que Sonar trouve est public**, comme le code.
+
+Les réglages sont dans Sonar, pas dans le dépôt (Administration, General settings, Analysis scope). Les voici, pour qu'un changement se relise ici :
+
+| Réglage | Valeur |
+|---|---|
+| Fichiers ignorés (`sonar.exclusions`) | `src-tauri/ruma-common/**`, `src-tauri/ruma-events/**`, `src-tauri/ruma-html/**` (copies de ruma), `e2e/captures/**`, `src-tauri/gen/android/buildSrc/**`, `src-tauri/gen/apple/Assets.xcassets/**` (code et images générés) |
+| Fichiers d'essai (`sonar.test.inclusions`) | `**/*_tests.rs`, `**/tests/**/*.rs`, `**/*.test.ts`, `**/*.test.tsx`, `e2e/**`, `**/*.essai.sh`, `**/*.essai.ps1` |
+| Couverture (`sonar.coverage.exclusions`) | `**/*` : l'analyse automatique ne lit pas la couverture des essais |
+| Règle ignorée partout | `shell:S7688` (« `[[` plutôt que `[` ») : 310 signalements de style sur les scripts |
+
+Limites :
+
+- Ni la couverture des essais ni le rapport de Clippy : il faudrait l'analyse par la CI, qui ne se cumule pas avec l'analyse automatique.
+- Sonar ne remplace ni le contrôle du contenu interdit (#1332) ni une recherche de failles par suivi des données (#1329).
+- Un signalement se vérifie avant de se corriger. Un faux positif s'écarte dans Sonar, avec sa raison.
+
+Première analyse de `main` (`f4614c2b`) : 162 000 lignes, 485 signalements, dont 340 de bruit, écartés par les réglages ci-dessus. Le reste est trié dans #1335, #1336, #1337 et #1338.
+
 ## Chemins sensibles (#820)
 
 Certains fichiers décident de la connexion, de la session, du chiffrement, des données gardées sur l'appareil, de la mise à jour automatique, du programme qu'Alpaga télécharge et lance, ou de ce que la synthèse envoie à un service de modèles. Leur liste est dans `outils/chemins-sensibles.txt`, par famille.
