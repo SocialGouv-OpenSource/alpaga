@@ -216,6 +216,25 @@ Cela ne ferme pas tout :
 
 Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitignore` écarte les clés, les certificats, les profils Apple, les fichiers `.env` et `.dev.vars`, et le dossier `.wrangler/`.
 
+### Contenu interdit dans les PR (2026-12-25, #1332)
+
+GitHub analyse les secrets du dépôt et bloque l'envoi d'un jeton d'un fournisseur qu'il connaît. Il ne sait rien de ce que ce dépôt public s'interdit en plus : un identifiant Matrix, un salon, une adresse e-mail.
+
+Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) lit donc avec gitleaks ce que chaque PR ajoute, commit par commit, sur la PR et dans la file de fusion.
+
+- **Les règles** sont dans `.gitleaks.toml` : celles de gitleaks pour les secrets, et quatre règles à nous (identifiant Matrix, salon, adresse e-mail, adresse IP d'un réseau privé), qui laissent passer les serveurs fictifs. `outils/contenu-interdit.essai.sh` les essaie à chaque PR.
+- **Une PR ne peut pas alléger les règles pour elle-même** : ses commits sont lus avec les règles de `main`.
+- **Le journal de la CI est public** : ce que gitleaks trouve n'y est jamais écrit, seulement la règle, le fichier, la ligne et le commit.
+- **Sur le poste**, `outils/crochet-contenu.sh installer` pose le même contrôle avant chaque commit. Il est facultatif, mais lui seul arrête un contenu avant qu'il soit public.
+
+Limites :
+
+- Le contrôle ne voit ni un nom de personne, ni un nom de salon, ni le nom d'un serveur interne.
+- Il lit une PR après son envoi : ce qu'il trouve est déjà public dans la branche.
+- Les commits de fusion ne sont pas lus.
+- Une ligne qui porte `gitleaks:allow` n'est pas lue. Le workflow compte ces lignes dans chaque PR, pour qu'elles se relisent.
+- Ce n'est pas encore une vérification exigée pour fusionner (#1329).
+
 ## Chemins sensibles (#820)
 
 Certains fichiers décident de la connexion, de la session, du chiffrement, des données gardées sur l'appareil, de la mise à jour automatique, du programme qu'Alpaga télécharge et lance, ou de ce que la synthèse envoie à un service de modèles. Leur liste est dans `outils/chemins-sensibles.txt`, par famille.

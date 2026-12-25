@@ -89,6 +89,14 @@ Les deux équipes se parlent par les tickets et les PR : une question, un recoup
 
 Aucune donnée personnelle dans le code, les commits, les tickets ni les captures : ni vrai nom, ni identifiant Matrix, ni nom de salon, ni adresse e-mail. Les captures se font avec le mode démo.
 
+Un contrôle lit ce que chaque PR ajoute (« Contenu interdit », règles dans `.gitleaks.toml`). Il refuse un secret, un identifiant Matrix, un identifiant de salon ou une adresse e-mail hors des serveurs fictifs, et une adresse IP d'un réseau privé.
+
+- Une donnée fictive s'écrit sur un serveur fictif : `exemple.fr`, `example.org`, ou un nom qui finit par `.test` ou `.invalid`.
+- Si elle doit garder un vrai nom de serveur, sa ligne porte le commentaire `gitleaks:allow`.
+- Le contrôle ne voit ni un nom de personne ni un nom de salon : cela reste à la relecture.
+- Ce qu'il trouve est déjà public dans la branche. Un secret se révoque ; une donnée personnelle se signale en privé à un responsable du dépôt (`SECURITY.md`).
+- `outils/crochet-contenu.sh installer` pose le même contrôle sur votre poste, avant chaque commit. Il lui faut gitleaks.
+
 ## Signaler un problème
 
 Un ticket par problème, avec la plateforme et la version, qui s'affiche dans « À propos ».
