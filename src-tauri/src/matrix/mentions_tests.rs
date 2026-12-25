@@ -138,6 +138,8 @@ async fn une_mention_dans_un_fil_ne_perd_que_la_citation_d_une_reponse() {
     room["timeline"]["events"] = json!([
         in_thread("$fil", 10, "> <3 merci\n\nTu peux relire ?", true),
         in_thread("$reponse", 11, "> <@julie:localhost> On relit ?\n\nOui, à 14 h", false),
+        // Une réponse montrée dans le fil (Element Android) : citation de repli sous le repli de fil.
+        in_thread("$android", 12, "> <@julie:localhost> Le badge marche ?\n\nOui", true),
     ]);
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: room } } })).await;
 
@@ -146,8 +148,11 @@ async fn une_mention_dans_un_fil_ne_perd_que_la_citation_d_une_reponse() {
         let list = bench.service.clone().mentions_list().await.unwrap();
         let mut bodies: Vec<(&str, &str)> = list.iter().map(|m| (m.key.as_str(), m.body.as_str())).collect();
         bodies.sort_unstable();
-        if bodies.len() == 2 {
-            assert_eq!(bodies, [("$fil", "> <3 merci\n\nTu peux relire ?"), ("$reponse", "Oui, à 14 h")]);
+        if bodies.len() == 3 {
+            assert_eq!(
+                bodies,
+                [("$android", "Oui"), ("$fil", "> <3 merci\n\nTu peux relire ?"), ("$reponse", "Oui, à 14 h")]
+            );
             return;
         }
         assert!(Instant::now() < deadline, "journal : {bodies:?}");

@@ -2,7 +2,7 @@
 // messages qui arrivent disent à l’œil (RGAA 1.1, 7.5 et 11).
 
 import { attachmentName } from "./attachments";
-import { isReply, plainPreview, plural } from "./format";
+import { plainPreview, plural } from "./format";
 import type { Channel, Message } from "./types";
 import { everyMessageCounts, mentionCount } from "./unread";
 
@@ -115,8 +115,8 @@ export function arrivals(seen: Seen, items: Message[]): Message[] {
 
 const PREVIEW = 140;
 
-function preview(m: Message): string {
-  const text = plainPreview(m.body, isReply(m)).replace(/\s+/g, " ").trim();
+function preview(body: string): string {
+  const text = plainPreview(body).replace(/\s+/g, " ").trim();
   if (text.length <= PREVIEW) return text;
   const cut = text.slice(0, PREVIEW);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), PREVIEW - 20))}…`;
@@ -150,11 +150,11 @@ export function arrivalText(m: Message, place: string): string {
     case "utd":
       return `${intro} : message chiffré, illisible pour l’instant`;
     case "poll":
-      return `${intro} : sondage, ${preview(m)}`;
+      return `${intro} : sondage, ${preview(m.body)}`;
     case "emote":
-      return `${who} ${preview(m)}${where ? ` (${place})` : ""}`;
+      return `${who} ${preview(m.body)}${where ? ` (${place})` : ""}`;
     default:
-      return `${intro} : ${preview(m)}`;
+      return `${intro} : ${preview(m.body)}`;
   }
 }
 

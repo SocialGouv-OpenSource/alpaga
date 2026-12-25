@@ -209,7 +209,7 @@ impl MatrixService {
             sender: event.sender().to_string(),
             sender_name,
             sender_avatar,
-            body: shortened(super::strip_reply_fallback(&body, super::is_raw_reply(relation))),
+            body: shortened(super::strip_reply_fallback(&body)),
             ts: u64::from(event.origin_server_ts().0),
         })
     }

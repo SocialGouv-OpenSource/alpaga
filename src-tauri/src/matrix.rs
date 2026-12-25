@@ -4740,7 +4740,7 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
             MessageType::Video(_) => "Vidéo",
             MessageType::Audio(_) => "Message audio",
             MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked::unmarked(other, msg.in_reply_to.is_some())),
+            other => return excerpt(&unmarked::unmarked(other)),
         },
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
@@ -4791,12 +4791,14 @@ fn excerpt(text: &str) -> Option<String> {
     })
 }
 
-/// Corps d'une réponse sans la citation de repli que les anciens clients
-/// recopient en tête, sur une ou plusieurs lignes, puis une ligne vide.
-/// `reply` : l'événement est une réponse (`m.in_reply_to`). Un texte qui
-/// n'en est pas une est rendu tel quel : ses lignes citées ont été tapées.
-fn strip_reply_fallback(body: &str, reply: bool) -> &str {
-    if !reply || !starts_with_reply_fallback(body) {
+/// Corps sans la citation de repli que les anciens clients recopient en tête
+/// d'une réponse ([`starts_with_reply_fallback`]) : sa première ligne, les
+/// lignes citées qui la suivent, puis les lignes vides. Un texte qui ne
+/// commence pas par elle est rendu tel quel : ses lignes citées ont été
+/// tapées. La page suit la même règle (`stripReplyFallback`) ; les deux
+/// essaient les exemples de `src/lib/citation-de-repli.json`.
+fn strip_reply_fallback(body: &str) -> &str {
+    if !starts_with_reply_fallback(body) {
         return body;
     }
     let mut rest = body;
@@ -4806,31 +4808,23 @@ fn strip_reply_fallback(body: &str, reply: bool) -> &str {
     rest.trim_start_matches('\n')
 }
 
-/// Le corps commence par la citation de repli d'une réponse : « > <@auteur>
-/// texte », ou « > * <@auteur> texte » quand le message cité est une action
-/// (`m.emote`).
+/// Le corps commence par la citation de repli d'une réponse : sa première
+/// ligne cite l'identifiant Matrix de l'auteur du message cité, « > <@auteur:serveur>
+/// texte », ou « > * <@auteur:serveur> texte » quand le message cité est une
+/// action (`m.emote`). Elle se reconnaît à sa forme, pas à la relation : une
+/// réponse montrée dans le fil (Element Android) la porte sous le repli d'un
+/// message de fil (`is_falling_back`), et un message de fil qui ne répond à
+/// personne n'en a pas. Une ligne citée tapée (« > <3 », « > * <https://… »)
+/// n'a pas cette forme.
 pub(crate) fn starts_with_reply_fallback(body: &str) -> bool {
-    body.starts_with("> <") || body.starts_with("> * <")
-}
-
-/// La relation brute d'un événement (`m.relates_to`) en fait une réponse :
-/// elle cite un message (`m.in_reply_to`), et ce n'est pas le repli que tout
-/// message de fil porte sans répondre à personne (`is_falling_back`). Le seul
-/// juge de « réponse » sur un événement brut ; [`is_reply`] est le même sur
-/// une relation lue.
-pub(crate) fn is_raw_reply(relation: &serde_json::Value) -> bool {
-    relation["m.in_reply_to"].is_object() && relation["is_falling_back"] != true
-}
-
-/// La relation lue d'un message en fait une réponse : une réponse, ou une
-/// vraie réponse dans un fil, qui cite un message sans être un repli.
-pub(crate) fn is_reply<C>(relation: Option<&matrix_sdk::ruma::events::room::message::Relation<C>>) -> bool {
-    use matrix_sdk::ruma::events::room::message::Relation;
-    match relation {
-        Some(Relation::Reply { .. }) => true,
-        Some(Relation::Thread(thread)) => thread.in_reply_to.is_some() && !thread.is_falling_back,
-        _ => false,
-    }
+    let first = body.split('\n').next().unwrap_or_default();
+    let Some(rest) = first.strip_prefix("> * <@").or_else(|| first.strip_prefix("> <@")) else { return false };
+    let Some((user, _)) = rest.split_once('>') else { return false };
+    let Some((name, server)) = user.split_once(':') else { return false };
+    // Les blancs de la page (`\s` en JavaScript) : ceux d'Unicode, et U+FEFF.
+    let plain =
+        |part: &str| !part.is_empty() && !part.chars().any(|c| c.is_whitespace() || c == '\u{feff}' || c == '<');
+    plain(name) && plain(server)
 }
 
 #[cfg(test)]
@@ -4841,15 +4835,6 @@ mod tests {
     /// citation de repli que les anciens clients recopiaient en tête.
     #[test]
     fn extrait_du_message_cite() {
-        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", true), "Réponse");
-        assert_eq!(strip_reply_fallback("> une citation écrite à la main", true), "> une citation écrite à la main");
-        // La citation de repli d'une réponse à une action (`m.emote`) porte « * » devant l'auteur cité.
-        assert_eq!(strip_reply_fallback("> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse", true), "Réponse");
-        assert_eq!(strip_reply_fallback("> * une liste citée à la main", true), "> * une liste citée à la main");
-        // Hors d'une réponse, rien n'est ôté : ces lignes ont été tapées.
-        let typed = "> * <https://exemple.fr/demarche> : la procédure\n\nÀ appliquer dès lundi.";
-        assert_eq!(strip_reply_fallback(typed, false), typed);
-        assert_eq!(strip_reply_fallback("> <3 merci\n\nÀ tous", false), "> <3 merci\n\nÀ tous");
         assert_eq!(
             excerpt("Bonjour,\n\n  la réunion   est à 10 h."),
             Some("Bonjour, la réunion est à 10 h.".to_owned())
@@ -4858,6 +4843,21 @@ mod tests {
         let long = "é".repeat(EXCERPT_CHARS + 5);
         assert_eq!(excerpt(&long), Some(format!("{}…", "é".repeat(EXCERPT_CHARS))));
         assert_eq!(excerpt(&"é".repeat(EXCERPT_CHARS)), Some("é".repeat(EXCERPT_CHARS)));
+    }
+
+    /// La citation de repli se reconnaît à sa première ligne, qui cite
+    /// l'identifiant de l'auteur : les mêmes exemples que la page
+    /// (`stripReplyFallback`).
+    #[test]
+    fn la_citation_de_repli_s_ote_comme_dans_la_page() {
+        let json: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/lib/citation-de-repli.json")).unwrap();
+        let examples = json["exemples"].as_array().unwrap();
+        assert!(examples.len() >= 10, "{examples:?}");
+        for example in examples {
+            let (body, kept) = (example[0].as_str().unwrap(), example[1].as_str().unwrap());
+            assert_eq!(strip_reply_fallback(body), kept, "{body:?}");
+        }
     }
 
     /// Messages d'état (#359) : le nom est isolé, sans ses propres contrôles

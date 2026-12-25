@@ -5,7 +5,7 @@ import { callCount, callText } from "../lib/a11y";
 import { clip, coverage, digestStatus, digestTitle, EXCERPT_MAX, groupItems, latestDigest, period } from "../lib/digest";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
-import { formatDay, formatRelative, formatTime, isReply, plainPreview, plural } from "../lib/format";
+import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
 import { openExternal } from "../lib/links";
 import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
@@ -473,7 +473,7 @@ function ThreadsView() {
                     <Avatar id={root.sender} name={root.senderName} size={28} avatar={root.senderAvatar} />
                     <span style={{ display: "block", minWidth: 0 }}>
                       <span style={{ display: "block", fontWeight: 700 }}>{root.senderName}</span>
-                      <span className="result-text">{plainPreview(root.body, isReply(root))}</span>
+                      <span className="result-text">{plainPreview(root.body)}</span>
                       <span className="card-meta">
                         {plural(root.thread.count, "réponse", "réponses")}
                         {root.thread.latestTs ? ` · dernière ${formatRelative(root.thread.latestTs)}` : ""}

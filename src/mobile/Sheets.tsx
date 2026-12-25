@@ -35,7 +35,7 @@ import { Avatar, channelName } from "../components/ui";
 import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
-import { errorText, isReply, plural, quotePreview } from "../lib/format";
+import { errorText, plural, quotePreview } from "../lib/format";
 import {
   channelById,
   askDelete,
@@ -144,7 +144,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   const preview = (
     <div className="m-sheet-preview">
       <strong>{m.senderName}</strong>
-      <span className="ellipsis">{quotePreview(m.body, isReply(m))}</span>
+      <span className="ellipsis">{quotePreview(m.body)}</span>
     </div>
   );
   // Supprimé pendant que la feuille est ouverte : plus rien à en faire (#995).
@@ -302,7 +302,7 @@ function ReactionsSheet({ sheet }: { sheet: Extract<Sheet, { kind: "reactions" }
         <strong>
           {r.key} {plural(r.count, "personne", "personnes")}
         </strong>
-        <span className="ellipsis">{quotePreview(found.m.body, isReply(found.m))}</span>
+        <span className="ellipsis">{quotePreview(found.m.body)}</span>
       </div>
       <ul className="m-sheet-people" aria-label={reactorsText(r, me)}>
         {others.map((p) => (

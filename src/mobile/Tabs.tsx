@@ -5,7 +5,7 @@ import { usePeopleSearch } from "../components/Dialogs";
 import { IconBell, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
-import { fold, formatRelative, isReply, plainPreview, plural } from "../lib/format";
+import { fold, formatRelative, plainPreview, plural } from "../lib/format";
 import { nameScore } from "../lib/search";
 import {
   channelById,
@@ -71,7 +71,7 @@ export function ThreadsTab() {
                         {root.senderName}
                         {fresh && <span className="m-card-new">Nouveau</span>}
                       </span>
-                      <span className="m-card-body">{plainPreview(root.body, isReply(root))}</span>
+                      <span className="m-card-body">{plainPreview(root.body)}</span>
                       <span className="m-card-meta">
                         {plural(root.thread.count, "réponse", "réponses")}
                         {root.thread.latestTs ? ` · ${formatRelative(root.thread.latestTs)}` : ""}

@@ -548,7 +548,9 @@ async fn une_sortie_refusee_repart_une_fois_puis_les_reperes_avancent() {
     assert_eq!(recipe_texts(&sent(1)), both);
     let kept = progress(&bench).await.expect("dernière exécution rangée");
     assert!(kept.cursors.is_empty(), "repères avancés au premier refus : {:?}", kept.cursors);
-    assert_eq!(kept.refused, Some(Cursors::new()), "le refus n'est pas noté");
+    let note = kept.refused.expect("le refus n'est pas noté");
+    assert_eq!((note.start, note.messages, note.truncated), (Cursors::new(), 2, false));
+    assert_eq!(note.read.keys().collect::<Vec<_>>(), [ROOM], "la note ne dit pas où le lot s'arrêtait");
 
     // Second refus du même lot : il est reparti une fois, puis les repères avancent.
     install(&bench, &dir, &keeping_recipe(&sent(2), recipe::NODE, &unusable_output()));
@@ -615,7 +617,8 @@ async fn un_echec_sans_sortie_garde_la_note_du_refus_une_synthese_l_efface() {
     install(&bench, &dir, &failing());
     let failed = run(&bench).await.unwrap().last_run.expect("exécution notée");
     assert_eq!(failed.error.as_deref(), Some("La synthèse a échoué (statut failed, code MODEL_UNAVAILABLE)."));
-    assert_eq!(progress(&bench).await.expect("rangée").refused, Some(Cursors::new()), "l'échec efface la note");
+    let note = progress(&bench).await.expect("rangée").refused;
+    assert_eq!(note.map(|note| note.start), Some(Cursors::new()), "l'échec efface la note");
     install(&bench, &dir, &finishing(recipe::NODE, &unusable_output()));
     run(&bench).await.unwrap();
     assert_eq!(read_up_to(&bench).await, up_to("$m2"), "le lot est reparti une troisième fois vers le modèle");
@@ -643,6 +646,91 @@ async fn un_apercu_refuse_dit_la_reponse_inutilisable_sans_rien_ranger() {
     let refused = bench.service.clone().digest_preview(config()).await.expect_err("un aperçu refusé");
     assert_eq!(format!("{refused:#}"), "Le service a rendu une réponse inutilisable.");
     assert_eq!(progress(&bench).await, None, "un aperçu a rangé quelque chose");
+}
+
+/// Des messages arrivés entre deux refus du même lot n'ont été envoyés qu'une
+/// fois : au second refus, les repères n'avancent que jusqu'à la fin du
+/// premier lot, la phrase compte ses messages, et les nouveaux repartent au
+/// passage suivant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn des_messages_arrives_entre_deux_refus_repartent_ensuite() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    Mock::given(method("GET"))
+        .and(path(messages_path()))
+        .respond_with(page(two_messages()))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let later = vec![
+        text("$m4", 0, "La démo est avancée à mardi."),
+        text("$m3", 0, "Merci de valider le budget avant ce soir."),
+        text("$m2", 1, "La recette est finie."),
+        text("$m1", 2, "La mise en production est jeudi."),
+    ];
+    history(&server, later).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let sent = |pass: u32| dir.0.join(format!("recette-{pass}.json"));
+    install(&bench, &dir, &keeping_recipe(&sent(1), recipe::NODE, &unusable_output()));
+    run(&bench).await.unwrap();
+    install(&bench, &dir, &keeping_recipe(&sent(2), recipe::NODE, &unusable_output()));
+    let second = run(&bench).await.unwrap().last_run.expect("exécution notée");
+    assert_eq!(recipe_texts(&sent(2)).len(), 4, "le second lot n'a pas les messages arrivés depuis");
+    assert_eq!(
+        second.error.as_deref(),
+        Some(
+            "Le service a rendu deux fois de suite une réponse inutilisable pour les mêmes messages\u{a0}: 2 messages n'ont pas pu être résumés."
+        )
+    );
+    assert_eq!(read_up_to(&bench).await, up_to("$m2"), "repères avancés au-delà du premier lot");
+    install(&bench, &dir, &keeping_recipe(&sent(3), recipe::NODE, &summary_output()));
+    run(&bench).await.unwrap();
+    assert_eq!(recipe_texts(&sent(3)), ["Merci de valider le budget avant ce soir.", "La démo est avancée à mardi."]);
+}
+
+/// D'autres réglages entre deux refus (ici, un autre modèle) font un autre
+/// lot : son premier refus garde les repères, et la note change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn d_autres_reglages_entre_deux_refus_font_un_premier_refus() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    install(&bench, &dir, &finishing(recipe::NODE, &unusable_output()));
+    run(&bench).await.unwrap();
+    let first = progress(&bench).await.and_then(|progress| progress.refused).expect("refus noté");
+    configure(&bench, with_model("autre-modele")).await;
+    let second = run(&bench).await.unwrap().last_run.expect("exécution notée");
+    assert_eq!(second.error.as_deref(), Some("Le service a rendu une réponse inutilisable."));
+    assert!(read_up_to(&bench).await.is_empty(), "repères avancés après un seul refus sous ces réglages");
+    let note = progress(&bench).await.and_then(|progress| progress.refused).expect("refus noté");
+    assert_ne!(note.settings, first.settings, "la note ne dit pas les nouveaux réglages");
+    run(&bench).await.unwrap();
+    assert_eq!(read_up_to(&bench).await, up_to("$m2"));
+}
+
+/// Une sortie dont tous les points sont mal formés est refusée en entier :
+/// elle suit le repli du refus, au lieu de passer pour « rien à signaler ».
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn des_points_tous_mal_formes_suivent_le_repli_du_refus() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let point = json!({
+        "title": "Jeudi", "summary": "La mise en production est jeudi.", "importance": "Important", "sources": ["m1"],
+    });
+    let output = json!({ "nothing": false, "title": "Mise en production", "points": [point] });
+    let dir = Dir::new();
+    install(&bench, &dir, &finishing(recipe::NODE, &output));
+    let done = run(&bench).await.unwrap();
+    let last = done.last_run.expect("exécution notée");
+    assert_eq!(last.error.as_deref(), Some("Le service a rendu une réponse inutilisable."));
+    assert!(done.entries.is_empty() && read_up_to(&bench).await.is_empty(), "le lot passe pour rien à signaler");
+    assert!(progress(&bench).await.and_then(|progress| progress.refused).is_some(), "le refus n'est pas noté");
 }
 
 /// Une remontée arrêtée avant le repère par une page d'événements anciens
@@ -1994,7 +2082,10 @@ async fn une_cle_collee_dans_un_message_ne_part_pas_au_modele() {
         ],
     )
     .await;
-    configure(&bench, DigestConfig { brief: format!("Retenir {KEY}"), ..config() }).await;
+    configure(&bench, config()).await;
+    // Une consigne qui porte la clé ne se range plus (`check_texts`) ; rangée avant ce contrôle,
+    // elle part sans la clé.
+    put(&bench, CONFIG_KEY, &DigestConfig { brief: format!("Retenir {KEY}"), ..config() }).await;
     let dir = Dir::new();
     let received = dir.0.join("recette-recue.json");
     install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &summary_output()));
@@ -2030,6 +2121,117 @@ async fn une_cle_collee_dans_un_message_ne_part_pas_au_modele() {
     assert_eq!(vars["instruction_json"]["consigne"], format!("Retenir {mark}"));
     // La source garde l'extrait tel qu'il est parti : avec la marque.
     assert!(serde_json::to_string(&done).unwrap().contains(mark), "{:?}", done.entries);
+}
+
+/// La clé à cheval sur une coupe de la collecte (6 000 caractères d'un
+/// message, 200 d'un nom), ou coupée par un saut de ligne : aucun morceau ne
+/// part. La collecte la retire avant de couper.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_coupee_ou_a_cheval_sur_une_coupe_ne_laisse_partir_aucun_morceau() {
+    let prefix = &KEY[..KEY.len() - 1];
+    let long = |c: &str| format!("{}{KEY}", c.repeat(200 - prefix.len()));
+    let server = mock_server().await;
+    let named = json!({ "membership": "join", "displayname": long("N") });
+    let bench = session_in(
+        &server,
+        room(vec![
+            state("m.room.name", "", OTHER, "$nom", 3, json!({ "name": long("S") })),
+            state("m.room.member", OTHER, OTHER, "$membre", 4, named),
+        ]),
+    )
+    .await;
+    let (head, tail) = KEY.split_at(19);
+    let padding = "a".repeat(6_000 - prefix.len());
+    history(
+        &server,
+        vec![text("$m2", 1, &format!("Coupée : {head}\n{tail}")), text("$m1", 2, &format!("{padding}{KEY} fin"))],
+    )
+    .await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let received = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &nothing_output()));
+    run(&bench).await.unwrap();
+    let sent_recipe = fs::read_to_string(&received).expect("iterion lancé");
+    let pieces: Vec<&str> =
+        (0..=KEY.len() - 12).map(|at| &KEY[at..at + 12]).filter(|piece| sent_recipe.contains(piece)).collect();
+    assert!(pieces.is_empty(), "des morceaux de la clé partent dans la recette : {pieces:?}");
+    let mark = workflow::KEY_MARK;
+    assert_eq!(recipe_texts(&received), [format!("{padding}{mark} fin"), format!("Coupée : {mark}")]);
+}
+
+/// Une clé confirmée sort des synthèses déjà rangées qui la citaient : la
+/// page ne la reçoit plus. Un titre déjà écrit qui la porte repart au modèle
+/// avec la marque.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_confirmee_sort_des_syntheses_et_des_titres_deja_ecrits() {
+    const NEW_KEY: &str = "sk-FACTICE-nouvelle-cle-1021-9b7e3f";
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let announced = format!("Nouvelle clé du service : {NEW_KEY}");
+    history(&server, vec![text("$m2", 1, &announced), text("$m1", 2, "La recette est finie.")]).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let output = json!({
+        "nothing": false,
+        "title": format!("Nouvelle clé {NEW_KEY}"),
+        "points": [
+            { "title": "Clé", "summary": format!("La clé devient {NEW_KEY}."), "importance": "act", "sources": ["m2"] },
+            { "title": "Recette", "summary": "La recette est finie.", "importance": "info", "sources": ["m1"] },
+        ],
+    });
+    install(&bench, &dir, &finishing(recipe::NODE, &output));
+    run(&bench).await.unwrap();
+    // Le témoin : avant sa confirmation, rien ne dit que c'est la clé.
+    assert!(serde_json::to_string(&read_state(&bench).await).unwrap().contains(NEW_KEY));
+    configure_with(&bench, config(), NEW_KEY).await.expect("nouvelle clé rangée");
+    let state = read_state(&bench).await;
+    assert!(!serde_json::to_string(&state).unwrap().contains(NEW_KEY), "la clé confirmée revient à la page");
+    let entry = &state.entries[0];
+    assert_eq!((entry.title.as_str(), entry.items.len(), entry.items[0].title.as_str()), ("Synthèse", 1, "Recette"));
+
+    // Un titre rangé qui porte la clé (rangé avant ce contrôle) repart avec la marque.
+    let store = bench.service.saved_store().await.unwrap();
+    let mut entries: Vec<DigestEntry> = store.read_value(ENTRIES_KEY).await.unwrap();
+    entries[0].title = format!("Rappel {NEW_KEY}");
+    store.write_value(ENTRIES_KEY, &entries).await.unwrap();
+    drop(store);
+    let recent = titles_given(&bench, &dir, &nothing_output()).await;
+    assert_eq!(recent, json!([format!("Rappel {}", workflow::KEY_MARK)]));
+}
+
+/// La clé rangée tapée dans la consigne ou une réponse de l'assistant : les
+/// réglages sont refusés, à l'enregistrement comme à la confirmation d'une
+/// nouvelle clé, et rien ne la rend à la page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_dans_la_consigne_ou_une_reponse_fait_refuser_les_reglages() {
+    const REFUSED: &str = "Réglages refusés\u{a0}: la consigne ou une réponse contient la clé du service.";
+    const NEW_KEY: &str = "sk-FACTICE-nouvelle-cle-1021-9b7e3f";
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let answers = |change: &dyn Fn(&mut DigestAnswers)| {
+        let mut answers = config().answers;
+        change(&mut answers);
+        DigestConfig { answers, ..config() }
+    };
+    for refused in [
+        DigestConfig { brief: format!("Retenir {KEY}"), ..config() },
+        answers(&|answers| answers.role = format!("Rôle {KEY}")),
+        answers(&|answers| answers.matters.push(format!("Retenir {KEY}"))),
+        answers(&|answers| answers.matters_more = format!("Plus {KEY}")),
+        answers(&|answers| answers.ignore.push(format!("Sauf {KEY}"))),
+        answers(&|answers| answers.ignore_more = format!("Moins {KEY}")),
+    ] {
+        let said = bench.service.clone().digest_configure(refused).await.expect_err("réglages acceptés");
+        assert_eq!(format!("{said:#}"), REFUSED);
+    }
+    // Une clé tapée avant d'être confirmée : la fenêtre refuse de la ranger.
+    let said = configure_with(&bench, DigestConfig { brief: format!("Retenir {NEW_KEY}"), ..config() }, NEW_KEY)
+        .await
+        .expect_err("clé rangée");
+    assert_eq!(format!("{said:#}"), REFUSED);
+    assert!(!sent(&bench).contains(KEY), "la clé rangée revient à la page");
 }
 
 // ------------------------------------------------------------ le périmètre
@@ -2571,6 +2773,43 @@ async fn une_regle_d_acces_inconnue_n_est_pas_lue() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_echec_de_relecture_de_la_regle_saute_le_canal() {
     assert_excluded(Exclude::ReadFails, "unknown_rule").await;
+}
+
+/// Une règle d'accès qui tarde au-delà de son délai exclut son canal, sans
+/// retenir la lecture des autres : la règle d'un canal lu ne date que de la
+/// relecture des règles, 20 secondes au plus par vague.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_regle_d_acces_trop_lente_exclut_son_canal() {
+    const ZETA: &str = "!zeta:localhost";
+    let server = mock_server().await;
+    let me = user_id();
+    let zeta = joined(
+        vec![
+            state("m.room.create", "", OTHER, "$creation-zeta", 1, json!({ "creator": OTHER, "room_version": "10" })),
+            state("m.room.member", &me, &me, "$arrivee-zeta", 2, json!({ "membership": "join" })),
+            restricted("zeta"),
+        ],
+        vec![],
+    );
+    server_rule(&server, "zeta", rule("restricted").set_delay(Duration::from_secs(60))).await;
+    rules_on_server(&server).await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: channel(), ZETA: zeta } } })).await;
+    history(&server, two_messages()).await;
+    let both =
+        DigestConfig { scope: DigestScope::Selected { rooms: vec![ROOM.to_owned(), ZETA.to_owned()] }, ..config() };
+    configure(&bench, both).await;
+    let dir = Dir::new();
+    let received = dir.0.join("recette-recue.json");
+    install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &nothing_output()));
+    let started = Instant::now();
+    let (done, journal) = with_journal(run(&bench)).await;
+    let took = started.elapsed();
+    assert_eq!(done.unwrap().last_run.and_then(|run| run.error), None);
+    assert_eq!(recipe_texts(&received), ["La mise en production est jeudi.", "La recette est finie."]);
+    assert!(journal.contains("règle d'accès pas relue"), "{journal}");
+    assert!(journal.contains("unknown_rule=1"), "{journal}");
+    assert!(took < Duration::from_secs(40), "la lecture a attendu la règle trop lente : {took:?}");
 }
 
 /// « Tous » ne lit que les canaux retenus par le moteur : ni un canal à

@@ -25,7 +25,7 @@ use serde::Serialize;
 
 #[cfg(not(sans_tauri))]
 use super::Arc;
-use super::{MatrixService, is_reply, strip_reply_fallback};
+use super::{MatrixService, strip_reply_fallback};
 
 /// Modifications demandées au serveur par requête.
 const PAGE: u32 = 50;
@@ -65,9 +65,7 @@ fn version_of(event: &TimelineEvent, original: bool) -> Option<(OwnedUserId, Mes
         ))) => {
             let body = match (&message.content.relates_to, original) {
                 (Some(Relation::Replacement(edit)), false) => edit.new_content.msgtype.body().to_owned(),
-                (relation, true) => {
-                    strip_reply_fallback(message.content.body(), is_reply(relation.as_ref())).to_owned()
-                }
+                (_, true) => strip_reply_fallback(message.content.body()).to_owned(),
                 // Une réponse ou un message de fil rendus parmi les modifications.
                 (_, false) => return None,
             };
@@ -246,6 +244,8 @@ mod tests {
         for (body, falling_back, expected) in [
             ("> <@julie:exemple.org> On se voit ?\n\nOui, à 14 h", false, "Oui, à 14 h"),
             ("> <3 merci\n\nÀ tous", true, "> <3 merci\n\nÀ tous"),
+            // Une réponse montrée dans le fil (Element Android) porte sa citation sous le repli de fil.
+            ("> <@julie:exemple.org> Le badge marche ?\n\nOui, à 14 h", true, "Oui, à 14 h"),
         ] {
             let server = mock_server().await;
             let mut original = message(OTHER, MESSAGE, 100, body);

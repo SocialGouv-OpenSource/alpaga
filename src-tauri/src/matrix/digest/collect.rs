@@ -20,6 +20,11 @@
 //! `MatrixService::person`, `person_name`, `room_label` et le nom calculé du
 //! SDK s'y rabattent tous, et ne servent donc pas ici. Un nom donné qui porte
 //! un identifiant ne part pas non plus ([`sendable_name`]).
+//!
+//! La clé du service ne part pas au modèle, même collée dans un message ou
+//! dans un nom : elle est remplacée par une marque ([`Service::redacted`])
+//! avant toute coupe, qui pourrait sinon la trancher et en laisser partir le
+//! début.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -34,12 +39,12 @@ use matrix_sdk::{
 use serde_json::Value;
 
 use super::{
-    super::{is_raw_reply, strip_reply_fallback, threads::root_content},
+    super::{strip_reply_fallback, threads::root_content},
     DigestScope,
     model::{Batch, Cursor, Cursors, Kind, Message},
     recipe,
 };
-use crate::notifications::readable;
+use crate::{iterion::workflow::Service, notifications::readable};
 
 /// Événements demandés par page.
 const PAGE: u32 = 50;
@@ -78,20 +83,27 @@ const NO_CHANNEL_NAME: &str = "Canal sans nom";
 /// Collecte le lot de `rooms`, les canaux admis par l'exécution
 /// (`run.rs`, `digest_readable`), chacun depuis son repère de `cursors` ;
 /// sans repère, depuis 24 h environ avant `now` (ms). Un canal en échec ou
-/// trop lent est sauté, compté, journalisé sans contenu. N'écrit rien.
-pub(super) async fn collect(rooms: Vec<Room>, cursors: &Cursors, now: u64) -> Result<Batch> {
-    collect_within(rooms, cursors, now, ROOM_TIMEOUT).await
+/// trop lent est sauté, compté, journalisé sans contenu. La clé de `service`
+/// est retirée du texte et des noms de chaque message. N'écrit rien.
+pub(super) async fn collect(rooms: Vec<Room>, cursors: &Cursors, now: u64, service: &Service) -> Result<Batch> {
+    collect_within(rooms, cursors, now, ROOM_TIMEOUT, service).await
 }
 
 /// [`collect`], avec le délai de lecture d'un canal en argument. Les canaux
 /// sont lus à plusieurs à la fois et rangés dans l'ordre de leur identifiant ;
 /// les plafonds du lot sont tenus une fois tous les canaux lus, et les
 /// messages gardés prennent leur nom dans le lot à la fin.
-async fn collect_within(rooms: Vec<Room>, cursors: &Cursors, now: u64, patience: Duration) -> Result<Batch> {
+async fn collect_within(
+    rooms: Vec<Room>,
+    cursors: &Cursors,
+    now: u64,
+    patience: Duration,
+    service: &Service,
+) -> Result<Batch> {
     // Chaque lecture possède son salon : le futur de la collecte traverse ainsi les fils.
     let reads = stream::iter(rooms)
         .map(|room| async move {
-            let read = read_or_skip(&room, cursors.get(room.room_id().as_str()), now, patience).await;
+            let read = read_or_skip(&room, cursors.get(room.room_id().as_str()), now, patience, service).await;
             (room, read)
         })
         .buffered(READS);
@@ -109,6 +121,7 @@ async fn collect_within(rooms: Vec<Room>, cursors: &Cursors, now: u64, patience:
         batch.messages.extend(read.messages);
         batch.truncated |= read.truncated;
         batch.undecryptable += read.undecryptable;
+        batch.key_removed += read.key_removed;
     }
     // Sur le lot entier : le plus ancien sort d'abord, quel que soit son canal.
     batch.truncated |= fit(&mut batch.messages, TOTAL_CHARS);
@@ -153,14 +166,22 @@ struct RoomRead {
     truncated: bool,
     /// Messages que l'appareil ne sait pas déchiffrer, restés sous le nouveau repère.
     undecryptable: u32,
+    /// Textes et noms dont la clé du service a été retirée.
+    key_removed: u32,
 }
 
 /// Lit un canal dans son délai. Rien s'il échoue ou tarde : il est sauté, et
 /// le journal le dit sans rien de ses messages. D'un échec, il n'écrit que
 /// l'étape manquée, une phrase fixe : la cause peut citer la réponse du
 /// serveur, et une requête refusée a déjà sa ligne (`journal_requetes.rs`).
-async fn read_or_skip(room: &Room, cursor: Option<&Cursor>, now: u64, patience: Duration) -> Option<RoomRead> {
-    match tokio::time::timeout(patience, read_room(room, cursor, now)).await {
+async fn read_or_skip(
+    room: &Room,
+    cursor: Option<&Cursor>,
+    now: u64,
+    patience: Duration,
+    service: &Service,
+) -> Option<RoomRead> {
+    match tokio::time::timeout(patience, read_room(room, cursor, now, service)).await {
         Ok(Ok(read)) => Some(read),
         Ok(Err(e)) => {
             tracing::warn!(room_id = %room.room_id(), "synthèse : canal sauté : {e}");
@@ -179,11 +200,13 @@ async fn read_or_skip(room: &Room, cursor: Option<&Cursor>, now: u64, patience: 
 /// pas, un événement isolé au-delà de la borne non plus : il n'entre pas dans
 /// le lot. Un message indéchiffrable est compté. Une modification ne remplace
 /// le texte d'un message que si elle vient de son auteur : celle d'un autre
-/// compte est écartée, comme celle dont le message n'est pas dans le lot. Un
-/// texte plus long que sa borne est coupé, entre deux caractères.
-async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<RoomRead> {
+/// compte est écartée, comme celle dont le message n'est pas dans le lot. La
+/// clé du service est retirée du texte, puis un texte plus long que sa borne
+/// est coupé, entre deux caractères.
+async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64, service: &Service) -> Result<RoomRead> {
     let room_id = room.room_id().to_string();
-    let room_name = channel_name(room);
+    let mut key_removed = 0;
+    let room_name = channel_name(room, service, &mut key_removed);
     let own = room.own_user_id();
     let mut names: HashMap<OwnedUserId, String> = HashMap::new();
     // Du plus récent au plus ancien, comme le serveur les rend.
@@ -258,7 +281,7 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
                     let sender_name = match names.get(&sender) {
                         Some(name) => name.clone(),
                         None => {
-                            let name = author_name(room, &sender).await?;
+                            let name = author_name(room, &sender, service, &mut key_removed).await?;
                             names.insert(sender.clone(), name.clone());
                             name
                         }
@@ -302,6 +325,11 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
         if let Some((_, text)) = by_author {
             message.text.clone_from(text);
         }
+        // Avant la coupe : coupée, la clé n'y serait plus entière, et son début partirait.
+        if let Some(clean) = service.redacted(&message.text) {
+            message.text = clean;
+            key_removed += 1;
+        }
         // Coupé après sa modification : à lui seul, un message ne vide pas le lot.
         if let Some((end, _)) = message.text.char_indices().nth(MESSAGE_CHARS) {
             message.text.truncate(end);
@@ -309,7 +337,7 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64) -> Result<Roo
         }
     }
     messages.reverse();
-    Ok(RoomRead { messages, cursor: newest, truncated, undecryptable })
+    Ok(RoomRead { messages, cursor: newest, truncated, undecryptable, key_removed })
 }
 
 /// L'heure que le serveur d'origine déclare, lue dans l'événement : rien pour
@@ -388,10 +416,9 @@ enum Sorted {
 }
 
 /// Range un événement d'après son genre (`threads::root_content`) et sa
-/// relation (`m.relates_to`). La citation de repli d'une réponse
-/// (`is_raw_reply`), qui porte l'identifiant de l'auteur cité, est ôtée du
-/// texte ; celle d'une modification aussi. Un autre message, message de fil
-/// compris, garde ses lignes citées.
+/// relation (`m.relates_to`). La citation de repli d'une réponse, qui porte
+/// l'identifiant de l'auteur cité, est ôtée du texte, et de celui d'une
+/// modification (`strip_reply_fallback`) ; les autres lignes citées restent.
 fn sorted(event: &TimelineEvent) -> Sorted {
     let raw = event.raw();
     let (genre, body) = root_content(raw);
@@ -411,9 +438,7 @@ fn sorted(event: &TimelineEvent) -> Sorted {
     if relation["rel_type"] == "m.replace" {
         return match (relation["event_id"].as_str(), content["m.new_content"]["body"].as_str()) {
             (Some(target), Some(text)) => {
-                // Le message modifié n'est pas encore connu : une modification
-                // perd sa citation de repli, comme celle d'une réponse.
-                Sorted::Edit { target: target.to_owned(), text: strip_reply_fallback(text, true).to_owned() }
+                Sorted::Edit { target: target.to_owned(), text: strip_reply_fallback(text).to_owned() }
             }
             _ => Sorted::Dropped,
         };
@@ -423,16 +448,19 @@ fn sorted(event: &TimelineEvent) -> Sorted {
         .then(|| relation["event_id"].as_str().filter(|id| id.len() <= EVENT_ID_BYTES && EventId::parse(id).is_ok()))
         .flatten()
         .map(str::to_owned);
-    Sorted::Message { kind, text: strip_reply_fallback(&body, is_raw_reply(relation)).to_owned(), thread_root }
+    Sorted::Message { kind, text: strip_reply_fallback(&body).to_owned(), thread_root }
 }
 
 /// Le nom d'auteur envoyé au modèle : le nom affiché de sa fiche de membre
 /// dans la base locale, s'il peut partir ([`sendable_name`]). Sans fiche, ou
 /// avec une fiche sans un tel nom : « Membre », jamais un nom tiré de
 /// l'identifiant.
-async fn author_name(room: &Room, user: &UserId) -> Result<String> {
+async fn author_name(room: &Room, user: &UserId, service: &Service, key_removed: &mut u32) -> Result<String> {
     let member = room.get_member_no_sync(user).await.context("fiche de membre illisible dans la base locale")?;
-    let name = member.as_ref().and_then(|member| member.display_name()).and_then(sendable_name);
+    let name = member
+        .as_ref()
+        .and_then(|member| member.display_name())
+        .and_then(|name| sendable_name(name, service, key_removed));
     Ok(name.unwrap_or_else(|| NO_AUTHOR.to_owned()))
 }
 
@@ -440,8 +468,8 @@ async fn author_name(room: &Room, user: &UserId) -> Result<String> {
 /// ([`sendable_name`]), sinon « Conversation » pour une conversation privée et
 /// « Canal sans nom » pour le reste. Jamais le nom que le SDK calcule d'après
 /// les membres.
-fn channel_name(room: &Room) -> String {
-    match room.name().as_deref().and_then(sendable_name) {
+fn channel_name(room: &Room, service: &Service, key_removed: &mut u32) -> String {
+    match room.name().as_deref().and_then(|name| sendable_name(name, service, key_removed)) {
         Some(name) => name,
         None if room.direct_targets().is_empty() => NO_CHANNEL_NAME.to_owned(),
         None => NO_DIRECT_NAME.to_owned(),
@@ -449,9 +477,13 @@ fn channel_name(room: &Room) -> String {
 }
 
 /// Un nom tel qu'il part vers le modèle et se range dans une source : ses
-/// `NAME_CHARS` premiers caractères. Rien s'il n'est pas lisible, ou s'il
-/// porte un identifiant Matrix. Le seul passage d'un nom vers le lot.
-fn sendable_name(name: &str) -> Option<String> {
+/// `NAME_CHARS` premiers caractères, la clé du service retirée avant la coupe
+/// (comptée dans `key_removed`). Rien s'il n'est pas lisible, ou s'il porte un
+/// identifiant Matrix. Le seul passage d'un nom vers le lot.
+fn sendable_name(name: &str, service: &Service, key_removed: &mut u32) -> Option<String> {
+    let clean = service.redacted(name);
+    *key_removed += u32::from(clean.is_some());
+    let name = clean.as_deref().unwrap_or(name);
     (readable(name) && !holds_identifier(name)).then(|| name.chars().take(NAME_CHARS).collect())
 }
 

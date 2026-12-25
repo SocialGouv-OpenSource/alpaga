@@ -144,18 +144,20 @@ export function frenchList(items: string[]): string {
 export const sameDay = (a: number, b: number) => startOfDay(new Date(a)) === startOfDay(new Date(b));
 
 /**
- * Le message est une réponse : le moteur lui a trouvé un message cité (`replyTo`). Un message de
- * fil n’en a pas : le repli de fil (`is_falling_back`) ne cite personne, comme pour le moteur.
+ * Première ligne de la citation de repli d’une réponse : elle cite l’identifiant Matrix de l’auteur
+ * du message cité, « > <@auteur:serveur> », ou « > * <@auteur:serveur> » pour une action citée.
+ * Les blancs sont ceux du moteur (Unicode, U+FEFF compris).
  */
-export const isReply = (m: { replyTo?: unknown }) => m.replyTo !== undefined;
+const REPLY_FALLBACK = /^> (?:\* )?<@[^\s\u0085<>:]+:[^\s\u0085<>]+>/;
 
 /**
- * Retire l’ancienne citation de réponse (« > <@x> … », ou « > * <@x> … » pour une action citée)
- * en tête d’une réponse (`reply`), comme le moteur (`strip_reply_fallback`). Un message qui n’est
- * pas une réponse garde ses lignes citées : elles ont été tapées.
+ * Retire l’ancienne citation de réponse en tête d’un message : sa première ligne (`REPLY_FALLBACK`),
+ * les lignes citées qui la suivent, puis les lignes vides. Elle se reconnaît à sa forme, quelle que
+ * soit la relation, comme dans le moteur (`strip_reply_fallback`) : les deux essaient les exemples
+ * de `citation-de-repli.json`. Toute autre ligne citée a été tapée, et reste.
  */
-export function stripReplyFallback(body: string, reply: boolean): string {
-  if (!reply || !(body.startsWith("> <") || body.startsWith("> * <"))) return body;
+export function stripReplyFallback(body: string): string {
+  if (!REPLY_FALLBACK.test(body)) return body;
   const lines = body.split("\n");
   let i = 0;
   while (i < lines.length && lines[i].startsWith(">")) i++;
@@ -176,9 +178,9 @@ export const fold = (text: string) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 
-/** Texte brut pour les aperçus (cartes, résultats) : sans balises Markdown. `reply` : voir `stripReplyFallback`. */
-export function plainPreview(body: string, reply: boolean): string {
-  return stripReplyFallback(body, reply)
+/** Texte brut pour les aperçus (cartes, résultats) : sans balises Markdown. */
+export function plainPreview(body: string): string {
+  return stripReplyFallback(body)
     .replace(/```[a-z]*\n?/gi, "")
     .replace(/^ {0,3}(?:#{1,6}|>)\s+/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -191,13 +193,9 @@ export function plainPreview(body: string, reply: boolean): string {
     .trim();
 }
 
-/**
- * Rappel d’un message (modification, suppression) : aperçu où « [texte](adresse) » devient
- * « texte ». `reply` : le message est une réponse, et sa citation de repli est ôtée ; un texte
- * déjà ôté par le moteur (versions, mentions, sources d’une synthèse) en passe `false`.
- */
-export function quotePreview(body: string, reply: boolean): string {
-  return plainPreview(body, reply).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
+/** Rappel d’un message (modification, suppression) : aperçu où « [texte](adresse) » devient « texte ». */
+export function quotePreview(body: string): string {
+  return plainPreview(body).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
 }
 
 /**

@@ -16,6 +16,7 @@ use std::{
     ffi::OsString,
     fmt, fs,
     io::Write,
+    ops::Range,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Condvar, Mutex, MutexGuard},
@@ -93,28 +94,84 @@ impl Service {
         Ok(api_root(&self.base_url))
     }
 
-    /// `text` porte la clé du service : il la contient, et elle fait au moins
-    /// `KEY_CHARS` caractères. Une clé plus courte est une valeur de
-    /// remplissage (« x ») que bien des noms contiennent sans rien en dire.
+    /// `text` porte la clé du service ([`Self::key_spans`]).
     pub(crate) fn names_key(&self, text: &str) -> bool {
-        self.key.chars().count() >= KEY_CHARS && text.contains(&self.key)
+        !self.key_spans(text).is_empty()
     }
 
-    /// `text` sans la clé du service, chaque occurrence remplacée par
-    /// [`KEY_MARK`] ; rien s'il ne la porte pas. La clé se cherche dans le
-    /// texte sans ses caractères qui ne s'affichent pas, hors blancs
-    /// (`texte::invisible`, `texte::is_format`) : coupée par l'un d'eux, un
-    /// modèle la lirait encore. Le texte rendu les a alors perdus. Une clé
-    /// de moins de `KEY_CHARS` caractères ne compte pas, comme pour
-    /// [`Self::names_key`].
+    /// `text` où chaque passage qui porte la clé du service
+    /// ([`Self::key_spans`]) est remplacé par [`KEY_MARK`] ; rien s'il ne la
+    /// porte pas. Le reste du texte ne change pas, caractères invisibles
+    /// compris.
     pub(crate) fn redacted(&self, text: &str) -> Option<String> {
-        if self.key.chars().count() < KEY_CHARS {
+        let spans = self.key_spans(text);
+        if spans.is_empty() {
             return None;
         }
-        let hidden = |c: char| !c.is_whitespace() && (crate::texte::invisible(c) || crate::texte::is_format(c));
-        let shown: String = text.chars().filter(|&c| !hidden(c)).collect();
-        shown.contains(&self.key).then(|| shown.replace(&self.key, KEY_MARK))
+        let mut kept = String::with_capacity(text.len());
+        let mut from = 0;
+        for span in spans {
+            kept.push_str(&text[from..span.start]);
+            kept.push_str(KEY_MARK);
+            from = span.end;
+        }
+        kept.push_str(&text[from..]);
+        Some(kept)
     }
+
+    /// Les passages de `text`, en octets, qui portent la clé du service : ses
+    /// caractères dans l'ordre, séparés ou non par des caractères qui ne
+    /// s'affichent pas, ou seulement comme un blanc ([`hides_key`]). Coupée
+    /// par l'un d'eux, un modèle la lirait encore. La clé se compare sans ces
+    /// caractères. Une clé de moins de `KEY_CHARS` caractères ne compte pas :
+    /// c'est une valeur de remplissage (« x ») que bien des textes contiennent
+    /// sans rien en dire.
+    fn key_spans(&self, text: &str) -> Vec<Range<usize>> {
+        let key: Vec<char> = self.key.chars().filter(|&c| !hides_key(c)).collect();
+        if key.len() < KEY_CHARS {
+            return Vec::new();
+        }
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut spans = Vec::new();
+        let mut start = 0;
+        while start < chars.len() {
+            match key_end(&chars, start, &key) {
+                Some(end) => {
+                    let end_byte = chars.get(end).map_or(text.len(), |&(byte, _)| byte);
+                    spans.push(chars[start].0..end_byte);
+                    start = end;
+                }
+                None => start += 1,
+            }
+        }
+        spans
+    }
+}
+
+/// Un caractère qui peut couper la clé sans la cacher à un modèle : il ne
+/// s'affiche pas, ou seulement comme un blanc (`texte::invisible`), ou c'est
+/// un caractère de mise en forme (`texte::is_format`).
+fn hides_key(c: char) -> bool {
+    crate::texte::invisible(c) || crate::texte::is_format(c)
+}
+
+/// L'indice, dans `chars`, qui suit la clé `key` lue à partir de `start`, des
+/// caractères [`hides_key`] permis entre deux des siens ; rien si elle ne s'y
+/// lit pas.
+fn key_end(chars: &[(usize, char)], start: usize, key: &[char]) -> Option<usize> {
+    let mut at = start;
+    for (rank, &wanted) in key.iter().enumerate() {
+        if rank > 0 {
+            while chars.get(at).is_some_and(|&(_, c)| hides_key(c)) {
+                at += 1;
+            }
+        }
+        if chars.get(at)?.1 != wanted {
+            return None;
+        }
+        at += 1;
+    }
+    Some(at)
 }
 
 /// Ce qu'un lancement demande. Ne s'affiche pas : la clé y est.

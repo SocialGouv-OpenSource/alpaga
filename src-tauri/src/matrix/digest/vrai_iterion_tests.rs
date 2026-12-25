@@ -509,10 +509,10 @@ async fn vrai_iterion_fait_corriger_un_champ_type_hors_schema_deux_fois_au_plus(
     }
 }
 
-/// Une clé du service collée dans un message du lot : retirée par le moteur
-/// avant la recette (`without_key_in`), elle n'est ni dans le corps de la
-/// demande, ni dans un fichier du dossier de travail. Le témoin : sans ce
-/// retrait, le vrai iterion l'envoie et l'écrit.
+/// Une clé du service collée dans un message du lot : remplacée par la
+/// marque comme le fait la collecte (`Service::redacted`), elle n'est ni dans
+/// le corps de la demande, ni dans un fichier du dossier de travail. Le
+/// témoin : sans ce retrait, le vrai iterion l'envoie et l'écrit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
 async fn vrai_iterion_n_envoie_pas_une_cle_collee_dans_un_message() {
@@ -522,7 +522,7 @@ async fn vrai_iterion_n_envoie_pas_une_cle_collee_dans_un_message() {
         let mut posted = batch(&format!("Voici la clé du service : {KEY}"));
         let service = Service::local(server.uri(), KEY.to_owned());
         if redact {
-            assert_eq!(super::run::without_key_in(&mut posted, &service), 1);
+            posted.messages[0].text = service.redacted(&posted.messages[0].text).expect("la clé est dans le message");
         }
         let asked = asking(&dir, &server, &posted, &recipe::nonce().unwrap()).await;
         let kept = tokio::task::block_in_place(|| launch_keeping(&asked, &Handle::new(), LIMIT, |_| {}));

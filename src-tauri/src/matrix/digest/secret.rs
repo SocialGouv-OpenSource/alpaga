@@ -57,25 +57,37 @@ pub(super) async fn service(store: &SavedStore<'_>, base_url: &str) -> Result<Op
     Ok(stored.map(|stored| Service::new(stored.base_url, stored.key)))
 }
 
-/// `model` porte la clé `key` du service de `base_url`. Le nom du modèle va à
-/// la page, et en argument à iterion : il ne doit pas la porter.
+/// Le refus de réglages dont un texte saisi porte une clé.
 #[cfg(all(desktop, not(sans_tauri)))]
-pub(super) fn names_key(base_url: &str, key: &str, model: &str) -> bool {
-    Service::new(base_url.to_owned(), key.to_owned()).names_key(model)
+pub(super) const SETTINGS_HOLD_KEY: &str =
+    "Réglages refusés\u{a0}: la consigne ou une réponse contient la clé du service.";
+
+/// Le refus de réglages dont un texte saisi porte la clé `key` du service de
+/// `base_url` ; rien sinon. Le nom du modèle va à la page, et en argument à
+/// iterion ; la consigne et les réponses de l'assistant vont à la page, à
+/// chaque état. Aucun ne doit la porter.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) fn key_refusal(base_url: &str, key: &str, config: &super::DigestConfig) -> Option<&'static str> {
+    let service = Service::new(base_url.to_owned(), key.to_owned());
+    if service.names_key(&config.service.model) {
+        return Some(crate::iterion::workflow::MODEL_HOLDS_KEY);
+    }
+    let answers = &config.answers;
+    let typed = [&config.brief, &answers.role, &answers.matters_more, &answers.ignore_more];
+    let mut texts = typed.into_iter().chain(&answers.matters).chain(&answers.ignore);
+    texts.any(|text| service.names_key(text)).then_some(SETTINGS_HOLD_KEY)
 }
 
-/// Refuse un modèle dont le nom porte la clé rangée, quelle que soit
-/// l'adresse pour laquelle elle a été saisie : l'ancienne clé tapée comme nom
-/// de modèle en changeant d'adresse partirait sinon vers la nouvelle, et à la
-/// page. Sans clé rangée, rien à comparer : la fenêtre de confirmation le
-/// vérifie quand la clé arrive.
+/// Refuse des réglages dont un texte saisi porte la clé rangée
+/// ([`key_refusal`]), quelle que soit l'adresse pour laquelle elle a été
+/// saisie : l'ancienne clé tapée comme nom de modèle en changeant d'adresse
+/// partirait sinon vers la nouvelle, et à la page. Sans clé rangée, rien à
+/// comparer : la fenêtre de confirmation le vérifie quand la clé arrive.
 #[cfg(all(desktop, not(sans_tauri)))]
-pub(super) async fn check_model_name(store: &SavedStore<'_>, service: &super::DigestService) -> Result<()> {
-    match read(store).await? {
-        Some(stored) if names_key(&stored.base_url, &stored.key, &service.model) => {
-            Err(anyhow!(crate::iterion::workflow::MODEL_HOLDS_KEY))
-        }
-        _ => Ok(()),
+pub(super) async fn check_texts(store: &SavedStore<'_>, config: &super::DigestConfig) -> Result<()> {
+    match read(store).await?.and_then(|stored| key_refusal(&stored.base_url, &stored.key, config)) {
+        Some(refusal) => Err(anyhow!(refusal)),
+        None => Ok(()),
     }
 }
 

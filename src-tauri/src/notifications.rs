@@ -1449,15 +1449,14 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
             if matches!(message.content.relates_to, Some(Relation::Replacement(_))) {
                 return None;
             }
-            let reply = crate::matrix::is_reply(message.content.relates_to.as_ref());
             match &message.content.msgtype {
                 MessageType::Image(_) => What::Does("a envoyé une image".to_owned()),
                 MessageType::Video(_) => What::Does("a envoyé une vidéo".to_owned()),
                 MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
                 MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
                 MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote, reply))),
-                other => What::Says(clean(&unmarked(other, reply))),
+                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote))),
+                other => What::Says(clean(&unmarked(other))),
             }
         }
         AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
@@ -1682,6 +1681,8 @@ mod tests {
         };
         assert_eq!(said("> <@julie:exemple.org> On se voit ?\n\nOui, à 14 h", false), "Oui, à 14 h");
         assert_eq!(said("> <3 merci\n\nÀ tous", true), "<3 merci À tous");
+        // Une réponse montrée dans le fil (Element Android) porte sa citation sous le repli de fil.
+        assert_eq!(said("> <@julie:exemple.org> Le badge marche ?\n\nOui, à 14 h", true), "Oui, à 14 h");
     }
 
     /// Le fil voyage dans l'identifiant de la bannière : elle reste dans le
@@ -2230,11 +2231,13 @@ mod tests {
             banner(&reply("> une vraie citation\n\nma réponse"), true),
             "Julie\u{a0}: une vraie citation ma réponse"
         );
-        // Hors d'une réponse, les lignes citées ont été tapées : elles restent.
+        // La citation de repli se reconnaît à sa première ligne, qui cite l'auteur par son
+        // identifiant, quelle que soit la relation ; d'autres lignes citées ont été tapées.
         assert_eq!(
             banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
-            "Julie\u{a0}: <@julie:agent.tchap.gouv.fr> On se voit ? Oui, à 14 h"
+            "Julie\u{a0}: Oui, à 14 h"
         );
+        assert_eq!(banner(&text("> <3 merci\n\nÀ tous"), true), "Julie\u{a0}: <3 merci À tous");
         let emote = serde_json::json!({ "msgtype": "m.emote", "body": "part en *réunion*" });
         assert_eq!(banner(&received("m.room.message", emote), true), "Julie part en réunion");
         // Un passage masqué par son auteur le reste.

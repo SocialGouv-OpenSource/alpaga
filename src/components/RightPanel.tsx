@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useDrawer } from "../lib/drawer";
 import { focusBeforeRemoval, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
-import { errorText, fold, formatDay, formatRelative, formatTime, hasVisibleText, isReply, plural, quotePreview } from "../lib/format";
+import { errorText, fold, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
   channelById,
@@ -136,8 +136,6 @@ interface ResultProps {
   senderAvatar?: string | null;
   ts: number;
   body: string;
-  /** Le message est une réponse, dont l’aperçu ôte la citation de repli (`stripReplyFallback`). */
-  reply?: boolean;
   query?: string;
   extra?: ReactNode;
   /** Précision après le canal : l’heure d’un rappel (#661). */
@@ -162,7 +160,6 @@ export function Result({
   senderAvatar,
   ts,
   body,
-  reply = false,
   query = "",
   extra,
   note,
@@ -200,7 +197,7 @@ export function Result({
             </MessageTime>
           </span>
           <span className="result-text">
-            <Marked text={quotePreview(body, reply)} query={query} />
+            <Marked text={quotePreview(body)} query={query} />
           </span>
         </span>
       </span>
@@ -405,7 +402,6 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
                 senderAvatar={h.m.senderAvatar}
                 ts={h.m.ts}
                 body={h.m.body}
-                reply={isReply(h.m)}
                 query={queryText(filters.text)}
                 onOpen={() => openHit(h)}
               />
@@ -506,7 +502,7 @@ function DraftsPanel() {
                       {d.threadRoot ? " · dans un fil" : ""}
                       {d.at ? ` · ${formatRelative(d.at)}` : ""}
                     </span>
-                    <span className="result-text">{quotePreview(d.text, false)}</span>
+                    <span className="result-text">{quotePreview(d.text)}</span>
                   </button>
                   <button
                     type="button"
@@ -936,7 +932,6 @@ function PinsPanel({ roomId }: { roomId: string }) {
                   senderAvatar={m.senderAvatar}
                   ts={m.ts}
                   body={m.body || m.attachment?.name || ""}
-                  reply={isReply(m)}
                   onOpen={eventId ? () => void goToMessage(roomId, eventId) : undefined}
                   sameChannel
                   extra={
