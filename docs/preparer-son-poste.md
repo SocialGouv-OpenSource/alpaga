@@ -25,7 +25,7 @@ Le rustup de devbox range Rust dans `~/.rustup` et `~/.cargo`, comme une install
 
 - direnv redemande `direnv allow` à chaque changement de `.envrc`. Tant qu'on ne l'a pas relancé, il ne charge rien.
 - Il ne redemande rien quand une branche change `devbox.json` ou `devbox.lock` sans toucher `.envrc`. Se placer sur cette branche, dans un dossier déjà autorisé, lance ce qu'elle déclare : les commandes de son `init_hook`, les paquets qu'elle met dans le `PATH`. C'est vérifié : un `init_hook` changé sur une branche tourne au retour à l'invite, sans question.
-- Relire la PR d'un compte extérieur se fait donc hors d'un dossier autorisé : dans un autre clone, ou après `direnv deny` dans ce dossier.
+- Une branche qu'on n'a pas écrite soi-même se relit donc hors d'un dossier autorisé, qu'elle vienne d'un compte extérieur ou d'une autre équipe : dans un autre clone, ou après `direnv deny` dans ce dossier.
 4. Le crochet avant commit : `devbox run crochet`. Il pose `outils/crochet-contenu.sh` dans les crochets du dépôt, pour toutes ses worktrees. Il trouve le gitleaks de devbox même quand le commit part d'un terminal sans direnv, depuis un éditeur par exemple.
 
 `devbox run verifier` lance `npm run verifier` avec ces outils, sans direnv.
