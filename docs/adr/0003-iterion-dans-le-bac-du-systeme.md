@@ -3,7 +3,7 @@
 - **Date** : 2026-12-23, consignée le 2026-12-25
 - **Statut** : proposé
 - **Équipe** : synthèse
-- **Équipes engagées** : synthèse
+- **Équipes engagées** : synthèse, onglets
 - **Tickets et PR** : #1018, #1310, #1315, #1316, #1323, #1325
 
 ## Contexte
@@ -16,14 +16,16 @@ L'app doit tourner sur les PC Windows sécurisés des ministères, sans droits d
 
 Alpaga lance iterion dans le bac de processus du système : AppContainer sous Windows, Seatbelt (`sandbox-exec`) sous macOS, Landlock sous Linux. Tout le processus iterion y est, lanceur compris. Si le bac ne peut pas être posé, Alpaga refuse de lancer iterion et le dit.
 
+Une exception : un workflow avec outils, sur un poste qui a un moteur de conteneurs, tourne dans son conteneur, et iterion est alors lancé hors du bac de processus ([0004](0004-parite-par-contrat.md)).
+
 ## Conséquences
 
 - Aucun droit d'administrateur, ni démon, ni image à télécharger : Docker et Podman ne sont plus exigés.
 - Trois implémentations, une par système, à tenir dans Alpaga.
 - L'isolation est plus faible qu'une machine virtuelle, car le noyau est partagé. Le réseau se règle par capacité sous Windows et par port sous macOS et Linux, pas par adresse.
+- Dans l'exception du conteneur, le lanceur d'iterion n'est pas confiné : la limite E5 reste vraie pour lui.
 - Apple déclare `sandbox-exec` déprécié : un essai dans la CI macOS doit rougir le jour où il disparaît (#1315).
 - La décision tient sous réserve des prototypes #1310, #1315 et #1316. Si l'un la renverse, un nouvel ADR la remplace.
-- Ce qu'un workflow peut exiger du poste est l'objet de l'ADR [0004](0004-parite-par-contrat.md).
 
 ## Options écartées
 
