@@ -143,9 +143,21 @@ export function frenchList(items: string[]): string {
 
 export const sameDay = (a: number, b: number) => startOfDay(new Date(a)) === startOfDay(new Date(b));
 
-/** Retire l'ancienne citation de réponse (« > <@x> … ») en tête de message. */
+/**
+ * Première ligne de la citation de repli d’une réponse : elle cite l’identifiant Matrix de l’auteur
+ * du message cité, « > <@auteur:serveur> », ou « > * <@auteur:serveur> » pour une action citée.
+ * Les blancs sont ceux du moteur (Unicode, U+FEFF compris).
+ */
+const REPLY_FALLBACK = /^> (?:\* )?<@[^\s\u0085<>:]+:[^\s\u0085<>]+>/;
+
+/**
+ * Retire l’ancienne citation de réponse en tête d’un message : sa première ligne (`REPLY_FALLBACK`),
+ * les lignes citées qui la suivent, puis les lignes vides. Elle se reconnaît à sa forme, quelle que
+ * soit la relation, comme dans le moteur (`strip_reply_fallback`) : les deux essaient les exemples
+ * de `citation-de-repli.json`. Toute autre ligne citée a été tapée, et reste.
+ */
 export function stripReplyFallback(body: string): string {
-  if (!body.startsWith("> <")) return body;
+  if (!REPLY_FALLBACK.test(body)) return body;
   const lines = body.split("\n");
   let i = 0;
   while (i < lines.length && lines[i].startsWith(">")) i++;

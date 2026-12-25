@@ -179,11 +179,17 @@ fn sendable<T: Send>(future: T) -> T {
     future
 }
 
+/// Le service de la synthèse. Sa clé n'est dans aucun message de ces essais :
+/// son retrait s'essaie dans `run_tests.rs`, par l'exécution.
+fn service() -> Service {
+    Service::new("https://modeles.exemple.invalid/v1".to_owned(), "sk-FACTICE-essai-1021-collecte-7c2e9a".to_owned())
+}
+
 /// Le lot collecté à `NOW`, sur les canaux de `scope` encore rejoints. Les
 /// exclusions se jugent dans l'exécution (`run.rs`) : la collecte lit les
 /// canaux qu'on lui donne.
 async fn collected(client: &Client, scope: &DigestScope, cursors: &Cursors) -> Batch {
-    sendable(collect(rooms_in_scope(client, scope), cursors, NOW)).await.expect("la collecte rend un lot")
+    sendable(collect(rooms_in_scope(client, scope), cursors, NOW, &service())).await.expect("la collecte rend un lot")
 }
 
 /// Le texte de chaque message du lot, dans son ordre.
@@ -1084,7 +1090,8 @@ async fn un_canal_en_echec_est_saute_et_les_autres_restent() {
 
     let scope = only(&[ROOM, SECOND_ROOM, THIRD_ROOM]);
     let cursors = Cursors::new();
-    let reading = async { sendable(collect(rooms_in_scope(&client, &scope), &cursors, NOW)).await };
+    let service = service();
+    let reading = async { sendable(collect(rooms_in_scope(&client, &scope), &cursors, NOW, &service)).await };
     let (batch, journal) = with_journal(reading).await;
     let batch = batch.expect("un canal en échec arrête toute la collecte");
     assert_eq!((batch.rooms, batch.skipped, batch.truncated), (1, 2, false));
@@ -1106,7 +1113,8 @@ async fn un_canal_plus_lent_que_son_delai_est_saute() {
 
     let scope = only(&[ROOM]);
     let cursors = Cursors::new();
-    let reading = collect_within(rooms_in_scope(&client, &scope), &cursors, NOW, Duration::from_millis(200));
+    let service = service();
+    let reading = collect_within(rooms_in_scope(&client, &scope), &cursors, NOW, Duration::from_millis(200), &service);
     let (batch, journal) = with_journal(reading).await;
     let batch = batch.expect("la collecte rend un lot");
     assert_eq!((batch.rooms, batch.skipped), (0, 1));
@@ -1562,6 +1570,40 @@ async fn un_texte_qui_n_est_pas_une_reponse_garde_ses_lignes_citees() {
 
     let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
     assert_eq!(texts(&batch), [TYPED, HEART, ARROW, "Réponse"]);
+}
+
+/// Un message de fil porte un `m.in_reply_to` de repli (`is_falling_back`)
+/// sans être une réponse : ses lignes citées tapées partent entières. Une
+/// vraie réponse dans un fil (`is_falling_back` faux, ou absent) perd sa
+/// citation de repli, qui porte l'identifiant de l'auteur cité.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_de_fil_garde_ses_lignes_citees_une_reponse_de_fil_les_perd() {
+    const TYPED: &str =
+        "> * <https://www.service-public.fr/demarche> : la nouvelle procédure\n\nÀ appliquer dès lundi.";
+    let server = mock_server().await;
+    let (_bench, client) = session(&server, json!({ ROOM: channel("atlas", "Projet Atlas") })).await;
+    let in_thread = |id: &str, minutes: u64, body: &str, falling_back: Option<bool>, quoted: &str| {
+        let mut event = text(OTHER, id, NOW - minutes * MINUTE, body);
+        let mut relation =
+            json!({ "rel_type": "m.thread", "event_id": "$racine", "m.in_reply_to": { "event_id": quoted } });
+        if let Some(falling_back) = falling_back {
+            relation["is_falling_back"] = json!(falling_back);
+        }
+        event["content"]["m.relates_to"] = relation;
+        event
+    };
+    let events = vec![
+        // Une réponse montrée dans le fil (Element Android) : citation de repli sous le repli de fil.
+        in_thread("$android", 0, &format!("> <{OTHER}> Le badge marche ?\n\nOui"), Some(true), "$question"),
+        in_thread("$sans-drapeau", 1, &format!("> <{OTHER}> Et vendredi ?\n\nAussi"), None, "$question"),
+        in_thread("$reponse", 2, &format!("> <{OTHER}> On se voit ?\n\nOui, à 14 h"), Some(false), "$question"),
+        in_thread("$fil", 3, TYPED, Some(true), "$racine"),
+        text(OTHER, "$racine", NOW - 4 * MINUTE, "Racine du fil"),
+    ];
+    page(&server, ROOM, None, events, None).await;
+
+    let batch = collected(&client, &only(&[ROOM]), &Cursors::new()).await;
+    assert_eq!(texts(&batch), ["Racine du fil", TYPED, "Oui, à 14 h", "Aussi", "Oui"]);
 }
 
 /// La synthèse écarte les messages directs marqués comme tels (`m.direct`,

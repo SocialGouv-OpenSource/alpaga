@@ -1,0 +1,25 @@
+{
+  "_": "Texte d'un message, puis ce qu'il en reste sans la citation de repli d'une réponse : une première ligne « > <@auteur:serveur> » ou « > * <@auteur:serveur> », les lignes citées qui la suivent, puis les lignes vides. Toute autre ligne citée a été tapée, et reste. Exemples communs au moteur (src-tauri/src/matrix.rs, strip_reply_fallback) et à la page (stripReplyFallback, src/lib/format.ts) : #1021.",
+  "exemples": [
+    ["> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", "Réponse"],
+    ["> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse", "Réponse"],
+    ["> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h", "Oui, à 14 h"],
+    ["> <@a:exemple.fr:8448> Question ?\n\nRéponse", "Réponse"],
+    ["> <@a:exemple.fr> Question ?", ""],
+    ["> <@a:exemple.fr> Question ?\n\n> <3 tapé ensuite\n\nRéponse", "> <3 tapé ensuite\n\nRéponse"],
+    ["> <3 merci\n\nÀ tous", "> <3 merci\n\nÀ tous"],
+    ["> * <https://exemple.gouv.fr/demarche> : la procédure\n\nDès lundi", "> * <https://exemple.gouv.fr/demarche> : la procédure\n\nDès lundi"],
+    ["> <https://exemple.gouv.fr/demarche> : la procédure\n\nÀ appliquer", "> <https://exemple.gouv.fr/demarche> : la procédure\n\nÀ appliquer"],
+    ["> une citation écrite à la main\n\nma réponse", "> une citation écrite à la main\n\nma réponse"],
+    ["> * une liste citée à la main", "> * une liste citée à la main"],
+    ["> <@sans-serveur> Question ?\n\nRéponse", "> <@sans-serveur> Question ?\n\nRéponse"],
+    ["> <@a b:exemple.fr> Question ?\n\nRéponse", "> <@a b:exemple.fr> Question ?\n\nRéponse"],
+    ["> <@:exemple.fr> Question ?\n\nRéponse", "> <@:exemple.fr> Question ?\n\nRéponse"],
+    ["> <@a:> Question ?\n\nRéponse", "> <@a:> Question ?\n\nRéponse"],
+    ["> <@a<b:exemple.fr> Question ?\n\nRéponse", "> <@a<b:exemple.fr> Question ?\n\nRéponse"],
+    ["> <@a\u0085b:exemple.fr> Question ?\n\nRéponse", "> <@a\u0085b:exemple.fr> Question ?\n\nRéponse"],
+    ["> <@a\ufeffb:exemple.fr> Question ?\n\nRéponse", "> <@a\ufeffb:exemple.fr> Question ?\n\nRéponse"],
+    [">  <@a:exemple.fr> Question ?\n\nRéponse", ">  <@a:exemple.fr> Question ?\n\nRéponse"],
+    ["Texte\n> <@a:exemple.fr> Question ?", "Texte\n> <@a:exemple.fr> Question ?"]
+  ]
+}

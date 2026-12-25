@@ -228,6 +228,13 @@ pub struct DigestRun {
     pub error: Option<String>,
     /// Elle a trouvé de quoi écrire une synthèse.
     pub found: bool,
+    /// Ses repères ont avancé au-dessus de messages lus restés hors du lot,
+    /// faute de place, ou d'une remontée arrêtée avant le repère par des
+    /// événements anciens ([`model::Batch::truncated`]) : avec ou sans
+    /// synthèse, ils ne seront pas résumés. Faux pour une valeur rangée sans
+    /// ce champ.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// Pourquoi la synthèse ne lit pas un salon.
@@ -459,9 +466,9 @@ impl MatrixService {
             let old = kept.config.as_ref().map(|kept| kept.scope.clone());
             config.scope = self.all_scope(&client, rooms, dismissed, old).await?;
         }
-        // Le nom du modèle va à la page, et en argument à iterion : il ne porte pas la clé.
+        // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la clé.
         #[cfg(all(desktop, not(sans_tauri)))]
-        secret::check_model_name(&store, &config.service).await?;
+        secret::check_texts(&store, &config).await?;
         let url = &config.service.base_url;
         let confirmed = kept.key_for.as_ref().is_some_and(|base_url| base_url == url);
         let pending = match kept.pending {
@@ -719,14 +726,24 @@ impl MatrixService {
             (true, None) => return Err(anyhow::anyhow!(NO_KEY)),
             (true, Some(key)) => {
                 let key = checked_key(key)?;
-                // Le nom du modèle va à la page, et en argument à iterion : il ne porte pas la clé.
+                // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la clé.
                 #[cfg(all(desktop, not(sans_tauri)))]
-                if let Some(config) = kept.config.as_ref().filter(|config| config.service.base_url == pending.base_url)
-                    && secret::names_key(&pending.base_url, key, &config.service.model)
+                if let Some(refusal) = kept
+                    .config
+                    .as_ref()
+                    .filter(|config| config.service.base_url == pending.base_url)
+                    .and_then(|config| secret::key_refusal(&pending.base_url, key, config))
                 {
-                    return Err(anyhow::anyhow!(crate::iterion::workflow::MODEL_HOLDS_KEY));
+                    return Err(anyhow::anyhow!(refusal));
                 }
                 secret::keep(&store, &pending.base_url, key).await?;
+                // Une synthèse écrite avant, qui citait cette clé, ne la rend plus à la page.
+                #[cfg(all(desktop, not(sans_tauri)))]
+                run::forget_key_in_entries(
+                    &store,
+                    &crate::iterion::workflow::Service::new(pending.base_url.clone(), key.to_owned()),
+                )
+                .await?;
             }
             (false, Some(_)) => {
                 return Err(anyhow::anyhow!("Une clé ne s'envoie qu'avec la confirmation de l'adresse."));

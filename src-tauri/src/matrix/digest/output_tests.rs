@@ -240,9 +240,8 @@ fn sans_rien_a_signaler_il_n_y_a_pas_de_synthese() {
     // Rien à signaler, même si des points suivent, ou si le reste est mal formé.
     assert_eq!(validated(&json!({ "nothing": true, "title": "x", "points": valid() }), &batch()), Ok(None));
     assert_eq!(validated(&json!({ "nothing": true, "title": "", "points": null }), &batch()), Ok(None));
-    // Aucun point valide : rien à signaler non plus.
+    // Aucun point : rien à signaler non plus.
     assert_eq!(validated(&output(vec![]), &batch()), Ok(None));
-    assert_eq!(validated(&output(vec![point("Inconnu", json!(["m9"]))]), &batch()), Ok(None));
 }
 
 #[test]
@@ -411,4 +410,19 @@ fn un_point_garde_ses_dix_premieres_sources() {
     assert_eq!(text.matches("sources coupées").count(), 1, "{text}");
     assert!(text.contains("30 citées, 10 gardées"), "{text}");
     assert!(!text.contains("reconnaissable"), "le journal cite le lot : {text}");
+}
+
+#[test]
+fn des_points_tous_rejetes_refusent_la_sortie_en_entier() {
+    let capitalised = json!({ "title": "Jeudi", "summary": "La mise en production est jeudi.", "importance": "Important", "sources": ["m1"] });
+    for points in [
+        vec![point("Inconnu", json!(["m9"]))],
+        vec![capitalised],
+        vec![point("En chaîne", json!("m1")), point("En nombres", json!([1]))],
+    ] {
+        assert_eq!(validated(&output(points.clone()), &batch()), Err(Invalid::NoValidPoint), "{points:?}");
+    }
+    // Un point valide suffit : les autres sont rejetés seuls.
+    let kept = summary(&output(vec![point("Inconnu", json!(["m9"])), point("Valide", json!(["m1"]))]));
+    assert_eq!(kept.items.len(), 1);
 }

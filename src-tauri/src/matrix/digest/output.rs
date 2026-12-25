@@ -43,14 +43,13 @@ const URL_STARTS: [&str; 4] = ["https://", "http://", "www.", "mailto:"];
 const AFTER_URL: [char; 14] = ['.', ',', ';', ':', '!', '?', '\'', '"', ')', ']', '}', '»', '…', '’'];
 
 /// Revalide la sortie du nœud contre le lot envoyé. Rien : `nothing` est
-/// vrai, ou aucun point n'est valide. Refusée en entier : ce n'est pas un
-/// objet, `nothing` n'est pas un booléen, `title` n'est pas une chaîne ou
-/// `points` n'est pas un tableau. Au-delà de leurs bornes, les points, les
-/// titres, les résumés et les sources d'un point sont coupés. Un point mal
-/// formé, sans titre ni résumé lisible, ou qui cite un message absent du lot,
-/// est rejeté seul ;
-/// les champs inconnus sont ignorés. Une synthèse sans titre lisible reçoit
-/// un titre fixe.
+/// vrai, ou `points` est vide. Refusée en entier : ce n'est pas un objet,
+/// `nothing` n'est pas un booléen, `title` n'est pas une chaîne, `points`
+/// n'est pas un tableau, ou aucun des points rendus n'est valide. Au-delà de
+/// leurs bornes, les points, les titres, les résumés et les sources d'un
+/// point sont coupés. Un point mal formé, sans titre ni résumé lisible, ou
+/// qui cite un message absent du lot, est rejeté seul ; les champs inconnus
+/// sont ignorés. Une synthèse sans titre lisible reçoit un titre fixe.
 pub(super) fn validated(output: &Value, batch: &Batch) -> Result<Option<Summary>, Invalid> {
     let output = output.as_object().ok_or(Invalid::NotObject)?;
     let nothing = output.get("nothing").and_then(Value::as_bool).ok_or(Invalid::Nothing)?;
@@ -70,8 +69,12 @@ pub(super) fn validated(output: &Value, batch: &Batch) -> Result<Option<Summary>
     if items.len() < read {
         tracing::warn!("synthèse : {} points rejetés sur {read}", read - items.len());
     }
-    if items.is_empty() {
+    if read == 0 {
         return Ok(None);
+    }
+    // Des points rendus, tous rejetés : la sortie est inutilisable, pas « rien à signaler ».
+    if items.is_empty() {
+        return Err(Invalid::NoValidPoint);
     }
     let title = Some(shown(title, TITLE_CHARS, batch)).filter(|title| readable(title));
     Ok(Some(Summary { title: title.unwrap_or_else(|| NO_TITLE.to_owned()), items }))
