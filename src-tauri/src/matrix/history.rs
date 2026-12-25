@@ -64,7 +64,10 @@ fn version_of(event: &TimelineEvent, original: bool) -> Option<(OwnedUserId, Mes
             message,
         ))) => {
             let body = match (&message.content.relates_to, original) {
-                (Some(Relation::Replacement(edit)), false) => edit.new_content.msgtype.body().to_owned(),
+                // Element Android recopie la citation de repli dans le nouveau texte d'une réponse modifiée.
+                (Some(Relation::Replacement(edit)), false) => {
+                    strip_reply_fallback(edit.new_content.msgtype.body()).to_owned()
+                }
                 (_, true) => strip_reply_fallback(message.content.body()).to_owned(),
                 // Une réponse ou un message de fil rendus parmi les modifications.
                 (_, false) => return None,
@@ -259,6 +262,22 @@ mod tests {
             let versions = bench.service.message_versions(ROOM.into(), MESSAGE.into()).await.unwrap();
             assert_eq!(bodies(&versions), [Some(expected)], "is_falling_back : {falling_back}");
         }
+    }
+
+    /// Element Android recopie la citation de repli dans le nouveau texte d'une réponse qu'on
+    /// modifie : la version modifiée se lit sans elle, comme le message d'origine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn la_version_modifiee_d_une_reponse_n_a_pas_sa_citation_de_repli() {
+        let server = mock_server().await;
+        let mut original = message(OTHER, MESSAGE, 100, "> <@julie:exemple.org> Le badge marche ?\n\nOui, à 14 h");
+        original["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$question" } });
+        let bench = bench_with(&server, original).await;
+        let changed = edit(OTHER, "$modif", 200, "> <@julie:exemple.org> Le badge marche ?\n\nOui, à 15 h");
+        server.mock_room_relations().ok(relations(vec![changed])).mount().await;
+        let versions = bench.service.message_versions(ROOM.into(), MESSAGE.into()).await.unwrap();
+        let mut seen = bodies(&versions);
+        seen.sort_unstable();
+        assert_eq!(seen, [Some("Oui, à 14 h"), Some("Oui, à 15 h")]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

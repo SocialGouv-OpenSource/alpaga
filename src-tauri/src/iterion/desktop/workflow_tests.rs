@@ -1266,3 +1266,19 @@ fn une_cle_qui_porte_un_caractere_de_mise_en_forme_se_cherche_sans_lui() {
     assert_eq!(short.redacted("abcdef"), None);
     assert!(!short.names_key("abcdef"));
 }
+
+#[test]
+fn un_texte_qui_finit_par_un_debut_de_la_cle_la_porte() {
+    let service = service();
+    // Une coupe à la borne d'un texte a tranché la clé : seize de ses premiers caractères suffisent.
+    for kept in [16, 30, KEY.len() - 1] {
+        let text = format!("Titre coupé {}", &KEY[..kept]);
+        assert_eq!(service.redacted(&text), Some(format!("Titre coupé {KEY_MARK}")), "{kept} caractères");
+        assert!(service.names_key(&text), "{kept} caractères");
+    }
+    let (head, tail) = KEY[..20].split_at(9);
+    assert_eq!(service.redacted(&format!("Fin {head}\u{200b}{tail}")), Some(format!("Fin {KEY_MARK}")));
+    // Moins de seize, ou pas en fin de texte : rien.
+    assert_eq!(service.redacted(&format!("Titre coupé {}", &KEY[..15])), None);
+    assert_eq!(service.redacted(&format!("{} puis la suite", &KEY[..30])), None);
+}

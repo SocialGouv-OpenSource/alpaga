@@ -3088,7 +3088,9 @@ export function startEdit(roomId: string, threadRoot: string | null, m: Message)
   if (!canEdit(m) || !m.eventId) return;
   const key = tlKey(roomId, threadRoot);
   // Les personnes citées par un lien redeviennent « @Nom » : leur lien reste à l’enregistrement.
-  const { text, refs } = editableMentions(stripReplyFallback(m.body), m.html);
+  // Un HTML sans `<mx-reply>` montre une citation tapée : elle reste dans ce qu’on modifie.
+  const typed = m.html != null && !m.html.includes("<mx-reply>");
+  const { text, refs } = editableMentions(typed ? m.body : stripReplyFallback(m.body), m.html);
   const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original: text, text, mentions: refs };
   setState((s) => ({ editing: { ...s.editing, [key]: editing } }));
 }
