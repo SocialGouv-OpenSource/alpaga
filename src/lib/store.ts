@@ -191,6 +191,8 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** Les notes de la version proposée (#1340). */
+  | "release-notes"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
   | "remind"
   /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */

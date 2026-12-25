@@ -68,6 +68,24 @@
   text-align: left;
 }
 
+/* Les notes de la mise à jour proposée (#1340). */
+.release-notes-body {
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  gap: 20px;
+  line-height: 1.5;
+}
+.release-notes-body h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.release-notes-body h3 span {
+  margin-left: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
 /* « Ne pas déranger » (#645) : les durées, l'une sous l'autre. */
 .quiet-choices {
   display: flex;

@@ -46,6 +46,7 @@ import {
   tlKey,
   useStore,
 } from "../lib/store";
+import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import { ReplacedBanner } from "./ReplacedBanner";
@@ -131,6 +132,11 @@ function UpdateBanner() {
     body = (
       <>
         <span className="grow">Alpaga {update.version} est disponible.</span>
+        {notesOf(update).length > 0 && (
+          <button type="button" className="btn-link" onClick={() => openModal("release-notes")}>
+            Nouveautés
+          </button>
+        )}
         <button type="button" className="btn-link" onClick={() => void installUpdate()}>
           Installer et redémarrer
         </button>
