@@ -530,10 +530,22 @@ function DigestView() {
   const below = digest.entries.filter((entry) => entry.ts > shown).length;
   const latestNow = useRef(latest);
   latestNow.current = latest;
-  /** Le début de la plus récente est à l’écran : elle est vue, et celles d’avant aussi. */
+  /**
+   * Le titre de la plus récente est entier à l’écran, ou déjà passé : elle est vue, et celles
+   * d’avant aussi. Son bord seul ne suffit pas : la liste au bas, une carte ajoutée en montre
+   * quelques pixels (la marge du bas de la liste dépasse l’écart entre deux cartes).
+   */
   const sawLatest = (el: HTMLElement) => {
-    const last = el.querySelector("article:last-of-type");
-    if (last && last.getBoundingClientRect().top < el.getBoundingClientRect().bottom) setShown(latestNow.current);
+    const title = el.querySelector("article:last-of-type h2");
+    if (title && title.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom) setShown(latestNow.current);
+  };
+  /**
+   * Le focus est-il dans la liste ? Une synthèse est focalisable pour que « ↓ » y mène le focus :
+   * un clic dans son texte la focalise aussi, sans qu’on y lise au clavier. Celle-là ne compte pas.
+   */
+  const focusIn = (el: HTMLElement) => {
+    const active = document.activeElement;
+    return !!active && el.contains(active) && !active.matches("article:not(:focus-visible)");
   };
   /** Le début de la plus récente en haut de la liste. `following` suit au défilement que cela provoque. */
   const place = (el: HTMLElement) => {
@@ -554,7 +566,13 @@ function DigestView() {
       sawLatest(el);
     };
     el.addEventListener("scroll", onScroll);
-    return () => el.removeEventListener("scroll", onScroll);
+    // La liste agrandie (fenêtre, bandeau fermé) peut découvrir la synthèse arrivée sans défilement.
+    const resized = new ResizeObserver(() => sawLatest(el));
+    resized.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      resized.disconnect();
+    };
   }, []);
   // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
   // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux,
@@ -562,7 +580,7 @@ function DigestView() {
   useLayoutEffect(() => {
     const el = list.current;
     if (!el) return;
-    if (placed.current !== null && (!following.current || el.contains(document.activeElement))) {
+    if (placed.current !== null && (!following.current || focusIn(el))) {
       sawLatest(el);
       return;
     }

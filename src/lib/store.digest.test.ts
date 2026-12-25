@@ -424,6 +424,21 @@ describe("Synthèse (#1022)", () => {
     expect(engine.seen).toEqual([300]);
   });
 
+  it("pendant « à récupérer », le retour du focus n'envoie pas le repère ; la session de nouveau prête, si", async () => {
+    await open();
+    engine.focused = false;
+    showDigest();
+    expect(engine.seen).toEqual([]);
+    // L'écran de récupération remplace la vue : la fenêtre revient au premier plan, rien ne part.
+    engine.events?.session({ kind: "needsRecovery", userId: "@moi:exemple.org" });
+    engine.focused = true;
+    markCurrentRead();
+    expect(engine.seen).toEqual([]);
+    engine.events?.session({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true });
+    await settle();
+    expect(engine.seen).toEqual([200]);
+  });
+
   it("le retour du focus n'envoie rien quand la vue n'est pas la Synthèse", async () => {
     await open();
     markCurrentRead();

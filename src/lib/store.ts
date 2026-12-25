@@ -1884,10 +1884,11 @@ export function showDigest() {
  * Repère de lecture : la vue ouverte et la fenêtre au premier plan, le moteur apprend que
  * l’agent a vu les synthèses jusqu’à la plus récente. Vue fermée ou fenêtre en arrière-plan,
  * rien ne part : une synthèse qui arrive reste non lue, jusqu’au retour du focus
- * (`markCurrentRead`), comme pour un canal.
+ * (`markCurrentRead`), comme pour un canal. Hors d’une session prête, un écran de session
+ * (récupération, synchronisation) remplace la vue : rien ne part non plus.
  */
 function markDigestSeen() {
-  if (state.view !== "digest" || !document.hasFocus()) return;
+  if (state.view !== "digest" || state.session.kind !== "ready" || !document.hasFocus()) return;
   const latest = latestDigest(state.digest);
   // Un événement reçu avant la réponse du moteur porte encore l’ancien repère : il ne repart pas.
   // Un repère refusé non plus, tant que la vue n’est pas rouverte.
