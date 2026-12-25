@@ -169,7 +169,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
     case "emote":
       return (
         <RichBody
-          body={m.body}
+          body={stripReplyFallback(m.body)}
           html={m.html}
           prefix={<em className="emote-who">* {isolated(m.senderName)} </em>}
           after={after}
@@ -178,7 +178,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
     case "notice":
       return (
         <div style={{ color: "var(--text-2)" }}>
-          <RichBody body={m.body} html={m.html} after={after} />
+          <RichBody body={stripReplyFallback(m.body)} html={m.html} after={after} />
         </div>
       );
     default: {

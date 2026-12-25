@@ -157,7 +157,8 @@ const REPLY_FALLBACK = /^> (?:\* )?<@[^\s\u0085<>:]+:[^\s\u0085<>]+>/;
  * de `citation-de-repli.json`. Toute autre ligne citée a été tapée, et reste.
  */
 export function stripReplyFallback(body: string): string {
-  if (!REPLY_FALLBACK.test(body)) return body;
+  // Une seule ligne : pas de citation de repli, toujours suivie de la réponse (règle de ruma).
+  if (!REPLY_FALLBACK.test(body) || !body.includes("\n")) return body;
   const lines = body.split("\n");
   let i = 0;
   while (i < lines.length && lines[i].startsWith(">")) i++;

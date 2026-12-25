@@ -568,7 +568,10 @@ impl MatrixService {
         let output = finished(outcome)?;
         // Ce qui porte la clé est écarté, pas refusé : un refus garderait les
         // repères, et le même lot repartirait à chaque passage.
-        match validated(&output, &batch).map(|summary| summary.and_then(|summary| without_key(summary, &witness))) {
+        let holds_key = |text: &str| witness.names_key(text);
+        match validated(&output, &batch, &holds_key)
+            .map(|summary| summary.and_then(|summary| without_key(summary, &witness)))
+        {
             Ok(Some(summary)) => {
                 let entry = drafted(summary, &batch, now_ms()).map_err(Failure::caused(NOT_LAUNCHED))?;
                 Ok(Verdict::Written(entry, batch.cursors))
