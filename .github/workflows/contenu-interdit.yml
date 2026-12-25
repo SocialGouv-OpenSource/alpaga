@@ -12,6 +12,8 @@
 #   reste dans la branche, qui est publique. Les commits de fusion ne sont pas lus.
 # - Le journal est public : ce que gitleaks trouve n'y est jamais écrit. Seuls la règle, le
 #   fichier, la ligne et le commit le sont.
+# - Aucun fichier suivi ne doit être écarté par `.gitignore` (#1348, `outils/fichiers-ignores.sh`) :
+#   c'est ainsi qu'une branche pose un programme dans le dossier d'un outil.
 # - Une ligne peut porter `gitleaks:allow`, pour une donnée fictive qui doit garder un vrai nom
 #   de serveur. Le workflow compte ces lignes dans la PR : elles se relisent.
 # Mêmes règles que checks.yml : aucun droit par défaut, la seule lecture du dépôt, jeton non
@@ -122,6 +124,22 @@ jobs:
             echo "tete=$tete"
             echo "tout=$tout"
           } >> "$GITHUB_OUTPUT"
+
+      # Un fichier suivi alors que `.gitignore` l'écarte a été ajouté de force (#1348) : git
+      # checkout le poserait sur chaque poste, dans le dossier d'un outil. Lu avec les
+      # `.gitignore` de la copie et avec ceux de main : retirer la règle ne couvre pas la PR.
+      - name: Aucun fichier suivi n'est écarté par .gitignore
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ steps.plage.outputs.base }}
+        run: |
+          set -euo pipefail
+          outils/fichiers-ignores.essai.sh
+          if [ -n "$BASE" ]; then
+            outils/fichiers-ignores.sh "$BASE"
+          else
+            outils/fichiers-ignores.sh
+          fi
 
       - name: Contenu interdit dans les commits de la PR
         if: ${{ steps.plage.outputs.base != '' }}
