@@ -178,6 +178,6 @@ jobs:
           echo "Tout le dépôt : $total ligne(s) que les règles de la copie refuseraient si une PR les ajoutait."
           echo "Par règle :"
           jq -r 'group_by(.RuleID)[] | "  \(length)  \(.[0].RuleID)"' "$rapport" | sort -rn
-          echo "Par fichier (les trente premiers) :"
-          jq -r 'group_by(.File)[] | "  \(length)  \(.[0].File)"' "$rapport" | sort -rn | head -30
+          echo "Ligne par ligne (règle, fichier, ligne ; jamais le contenu) :"
+          jq -r '.[] | "  \(.RuleID)  \(.File):\(.StartLine)"' "$rapport" | sort | head -300
           echo "::notice title=Tout le dépôt::$total ligne(s) du dépôt seraient refusées par ces règles. Le détail est dans le journal de l'étape."

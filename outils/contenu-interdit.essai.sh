@@ -64,6 +64,7 @@ Windows 10.0.19041.0
 uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 import { invoke } from "@tauri-apps/api/core";
 a:hover, #menu:focus { color: red; }
+"device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
 FIN
 
 # Les règles trouvées dans un fichier : « ligne règle », triées.
@@ -101,4 +102,4 @@ fi
 if [ "$echecs" != 0 ]; then
   exit 1
 fi
-echo "Règles de .gitleaks.toml : 8 lignes refusées, 16 lignes permises, comme attendu."
+echo "Règles de .gitleaks.toml : 8 lignes refusées, 17 lignes permises, comme attendu."
