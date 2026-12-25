@@ -1,0 +1,82 @@
+# Contenu interdit dans ce dépôt public (#1332) : les règles de gitleaks.
+#
+# Le workflow « Contenu interdit » (.github/workflows/contenu-interdit.yml) lit avec ces règles
+# ce que chaque PR ajoute. `outils/crochet-contenu.sh` fait de même avant un commit, sur le poste.
+# `outils/contenu-interdit.essai.sh` les essaie : toute règle changée ici s'essaie là.
+#
+# Ce que les règles refusent :
+# - un secret : les règles livrées avec gitleaks (`useDefault`) ;
+# - un identifiant Matrix, un identifiant ou un alias de salon, une adresse e-mail, hors des
+#   serveurs fictifs ;
+# - une adresse IP d'un réseau privé.
+# Ce qu'elles ne voient pas : un nom de personne, un nom de salon, le nom d'un serveur interne.
+# Cela reste à la relecture.
+#
+# Les serveurs fictifs, pour les essais et la documentation : example.com, example.org,
+# example.net, exemple.fr, exemple.org, exemple.com, exemple.gouv.fr, et tout nom qui finit par
+# .test, .invalid, .example, .exemple, .localhost ou .demo.
+#
+# Une donnée fictive qui doit garder un vrai nom de serveur (un essai du format des identifiants
+# de Tchap, par exemple) porte le commentaire `gitleaks:allow` sur sa ligne. Le workflow compte
+# ces lignes dans chaque PR : elles se relisent.
+#
+# Ces règles sont publiques : elles ne citent aucun vrai serveur interne, aucune vraie adresse.
+title = "Alpaga : contenu interdit dans un dépôt public"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "identifiant-matrix"
+description = "Identifiant Matrix d'une personne, hors des serveurs fictifs"
+regex = '''@[a-zA-Z0-9._=/+-]+:(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'''
+
+    [[rules.allowlists]]
+    description = "Serveurs fictifs"
+    regexTarget = "match"
+    regexes = [
+      ''':(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
+    ]
+
+[[rules]]
+id = "salon-matrix"
+description = "Identifiant ou alias d'un salon Matrix, hors des serveurs fictifs"
+regex = '''[!#][a-zA-Z0-9._=-]+:(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'''
+
+    [[rules.allowlists]]
+    description = "Serveurs fictifs"
+    regexTarget = "match"
+    regexes = [
+      ''':(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
+    ]
+
+[[rules]]
+id = "adresse-e-mail"
+description = "Adresse e-mail, hors des serveurs fictifs"
+regex = '''[a-zA-Z0-9._%+-]+@(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}'''
+
+    [[rules.allowlists]]
+    description = "Serveurs fictifs, adresse de git chez GitHub, et noms d'images comme icone@2x.png"
+    regexTarget = "match"
+    regexes = [
+      '''@(?:[a-zA-Z0-9-]+\.)*(?:example\.(?:com|org|net)|exemple\.(?:fr|org|com|gouv\.fr)|[a-zA-Z0-9-]+\.(?:test|invalid|example|exemple|localhost|demo))$''',
+      '''@github\.com$''',
+      '''\.(?:png|jpe?g|gif|svg|webp|icns|ico)$''',
+    ]
+
+[[rules]]
+id = "adresse-ip-privee"
+description = "Adresse IP d'un réseau privé"
+regex = '''\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b'''
+
+    [[rules.allowlists]]
+    description = "L'hôte vu depuis l'émulateur Android"
+    regexTarget = "match"
+    regexes = [ '''^10\.0\.2\.2$''' ]
+
+# Le code de ruma est copié dans le dépôt (outils/copies-ruma.sh) : ses exemples sont ceux de
+# ses auteurs. Nos quatre règles ne s'y appliquent pas ; celles des secrets, si.
+[[allowlists]]
+description = "Code tiers copié dans le dépôt"
+targetRules = ["identifiant-matrix", "salon-matrix", "adresse-e-mail", "adresse-ip-privee"]
+paths = [ '''(?:^|/)src-tauri/ruma-(?:common|events|html)/''' ]
