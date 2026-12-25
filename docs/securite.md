@@ -226,11 +226,13 @@ Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) li
 - **Une PR ne peut pas alléger les règles pour elle-même** : ses commits sont lus avec les règles de `main`.
 - **Le journal de la CI est public** : ce que gitleaks trouve n'y est jamais écrit, seulement la règle, le fichier, la ligne et le commit.
 - **Sur le poste**, `outils/crochet-contenu.sh installer` pose le même contrôle avant chaque commit. Il est facultatif, mais lui seul arrête un contenu avant qu'il soit public.
+- **Aucun fichier suivi ne doit être écarté par `.gitignore`** (#1348, `outils/fichiers-ignores.sh`). Un tel fichier a été ajouté de force. `git checkout` le poserait sur chaque poste, sans rien dire, à la place du fichier ou du lien qui s'y trouve ; or les dossiers ignorés sont ceux des outils (`.devbox/`, `.direnv/`, `node_modules/`). La PR est lue avec les `.gitignore` de `main` aussi : retirer la règle ne la couvre pas.
 
 Limites :
 
 - Le contrôle ne voit ni un nom de personne, ni un nom de salon, ni le nom d'un serveur interne.
 - Il lit une PR après son envoi : ce qu'il trouve est déjà public dans la branche.
+- De même, il rend rouge la PR qui apporte un fichier ignoré, mais n'empêche personne de se placer sur sa branche avant de l'avoir lu. Une branche qu'on n'a pas écrite soi-même se relit hors d'un dossier où ses outils se chargent tout seuls (`docs/preparer-son-poste.md`).
 - Les commits de fusion ne sont pas lus.
 - Une ligne qui porte `gitleaks:allow` n'est pas lue. Le workflow compte ces lignes dans chaque PR, pour qu'elles se relisent.
 - Ce n'est pas encore une vérification exigée pour fusionner (#1329).
