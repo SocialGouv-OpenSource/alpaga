@@ -14,6 +14,19 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 
+# gitleaks est épinglé deux fois : dans ce workflow pour la CI, dans devbox.json pour les postes
+# (docs/preparer-son-poste.md). Les deux versions restent égales.
+version_ci=$(sed -n 's/^ *GITLEAKS_VERSION: *"\([^"]*\)".*/\1/p' .github/workflows/contenu-interdit.yml)
+version_poste=$(sed -n 's/.*"gitleaks@\([^"]*\)".*/\1/p' devbox.json)
+if [ -z "$version_ci" ] || [ -z "$version_poste" ]; then
+  echo "Version de gitleaks introuvable : « $version_ci » dans contenu-interdit.yml, « $version_poste » dans devbox.json." >&2
+  exit 1
+fi
+if [ "$version_ci" != "$version_poste" ]; then
+  echo "gitleaks diffère : $version_ci dans contenu-interdit.yml, $version_poste dans devbox.json. Les aligner." >&2
+  exit 1
+fi
+
 if ! command -v gitleaks >/dev/null; then
   if [ -n "${CI:-}" ]; then
     echo "gitleaks manque : l'essai des règles ne peut pas tourner." >&2

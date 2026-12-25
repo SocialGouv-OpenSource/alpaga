@@ -12,6 +12,9 @@ set -euo pipefail
 
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 cd "$(git rev-parse --show-toplevel)"
+# Le gitleaks de devbox (devbox.json), quand le commit part d'un terminal où direnv n'a
+# pas chargé l'environnement, depuis un éditeur par exemple.
+export PATH="$PATH:$PWD/.devbox/nix/profile/default/bin"
 
 if [ "${1:-}" = installer ]; then
   crochet="$(git rev-parse --git-common-dir)/hooks/pre-commit"
