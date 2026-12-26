@@ -86,7 +86,7 @@ const cesures = (nom) =>
 function mesurer() {
   const regle = el("div", "mesure");
   const ajouter = (nom, classe) => {
-    for (const bout of nom.match(/[^\s-]*[\s-]|[^\s-]+/gu))
+    for (const bout of nom.match(/[^\s-]+[\s-]?|[\s-]/gu))
       bout.split("\u00ad").forEach((morceau, i, tous) => regle.append(el("span", classe, morceau.trim() + (i < tous.length - 1 ? "\u2010" : ""))));
   };
   produits.forEach((p) => ajouter(cesures(p.nom), "nom"));
@@ -178,7 +178,7 @@ function placeSansZoom() {
   // La mise en page étroite (`parc.css`).
   if (largeur <= 820) return [0.96 * largeur, Math.max(0.62 * hauteur, 280)];
   const corps = getComputedStyle(document.body);
-  const lire = (nom) => parseFloat(corps[nom]);
+  const lire = (nom) => Number.parseFloat(corps[nom]);
   const bandeau = $("demonstration").hidden ? 0 : 2.1 * lire("fontSize") + lire("rowGap");
   const tete = Math.max(...[...document.querySelectorAll(".marque,#accueil,#plein,#aide")].map((quoi) => quoi.offsetHeight));
   const pied = $("formulaire").offsetHeight + 1.85 * lire("fontSize");
@@ -195,9 +195,9 @@ function placeSansZoom() {
 function disposer(encore = true) {
   const cases = produits.length + departements.length;
   const style = getComputedStyle(mur);
-  const ecart = parseFloat(style.columnGap);
+  const ecart = Number.parseFloat(style.columnGap);
   const dedans = mur.clientWidth;
-  const [largeur, hauteur] = [dedans - 2 * parseFloat(style.paddingLeft), mur.clientHeight - 2 * parseFloat(style.paddingTop)];
+  const [largeur, hauteur] = [dedans - 2 * Number.parseFloat(style.paddingLeft), mur.clientHeight - 2 * Number.parseFloat(style.paddingTop)];
   if (!cases || largeur <= 0) return;
   const colonnes = (taille, large = largeur) => Math.max(1, Math.floor((large + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
   // En plein écran, ou sur un écran que l'on touche : 44 px de haut au moins (`parc.css`).
