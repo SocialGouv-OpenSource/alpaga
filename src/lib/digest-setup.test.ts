@@ -221,6 +221,11 @@ describe("brouillon de la Synthèse (#1023)", () => {
 
     // « Activer » n'attend aucune clé.
     expect(stepBlocker(5, draft(), ready)).toBeNull();
+    // Un canal quitté depuis l'étape des canaux a vidé le choix : « Activer » le dit, et où le refaire.
+    expect(stepBlocker(5, draft({ scope: "all", allRooms: [] }), ready)).toBe(
+      "Aucun canal ne peut être lu pour l’instant. Revenez à l’étape 3, «\u00a0Les canaux\u00a0».",
+    );
+    expect(stepBlocker(5, draft({ rooms: [] }), ready)).toBe("Cochez au moins un canal. Revenez à l’étape 3, «\u00a0Les canaux\u00a0».");
     expect(stepBlocker(5, draft(), NO_ENGINE)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
     const absent: DigestEngine = { ...NO_ENGINE, state: { supported: true, version: "1.0.0", size: 1, installed: false } };
     expect(stepBlocker(5, draft(), absent)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);

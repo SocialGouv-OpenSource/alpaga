@@ -2512,13 +2512,15 @@ export async function installEngine() {
     if (target !== backend || session !== digestSession) return;
     setState((s) => ({ digestEngine: { ...s.digestEngine, download: null, error: errorText(e) } }));
     // Le bloc du moteur le dit (role="alert") s’il est à l’écran : l’étape « Le service », ou les
-    // réglages. Ailleurs, rien ne le dirait avant « Activer » : un message, avec où réessayer.
+    // réglages. Ailleurs, rien ne le dirait avant « Activer » : un message, qui dit ce qui suit.
+    // Fenêtre fermée, sa réouverture relit l’état du moteur et relance le téléchargement.
     const setup = state.digestSetup;
-    const shown = state.modal === "digest" && !!setup && (setup.kind === "settings" || setup.draft.step === 1);
-    if (!shown) {
-      notify(
-        `Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué (${errorText(e)}). «\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0».`,
-      );
+    const open = state.modal === "digest" && !!setup;
+    if (!open || (setup.kind === "setup" && setup.draft.step !== 1)) {
+      const next = open
+        ? "«\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0»"
+        : "il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0»";
+      notify(`Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, ${next} (${errorText(e)})`);
     }
   }
 }

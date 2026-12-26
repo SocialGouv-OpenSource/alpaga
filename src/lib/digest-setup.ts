@@ -299,7 +299,12 @@ export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngi
   if (step === 1) return engine.state && !engine.state.supported ? NO_SUPPORT : serviceBlocker(draft);
   if (step === 2) return scopeBlocker(draft);
   if (step === 4) return briefBlocker(draft);
-  if (step === 5) return scheduleBlocker(draft) ?? (engine.state?.installed ? null : NOT_INSTALLED);
+  if (step === 5) {
+    // Un canal quitté depuis l’étape des canaux peut avoir vidé le choix : « Activer » le dit, et où le refaire.
+    const scope = scopeBlocker(draft);
+    if (scope !== null) return `${scope} Revenez à l’étape 3, «\u00a0Les canaux\u00a0».`;
+    return scheduleBlocker(draft) ?? (engine.state?.installed ? null : NOT_INSTALLED);
+  }
   return null;
 }
 
