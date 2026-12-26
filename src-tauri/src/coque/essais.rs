@@ -1419,11 +1419,11 @@ fn le_trousseau_ne_retient_aucun_fil_du_chat() {
     assert!(after.contains("if turn == Turn::Opened {") && after.contains("refresh(&app, integration.key);"));
     // Deux effacements en fond : celui d'un changement de session, et ses réessais.
     let clearing = own.split("fn clearing(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
-    assert!(clearing.split("    move || {").nth(1).unwrap().contains("reader.clean();"));
+    assert!(clearing.split("    move || {").nth(1).unwrap().contains("reader.clean("));
     let cleaned = own.split("fn cleaned(").nth(1).and_then(|rest| rest.split("\n    }\n").next()).unwrap();
-    assert!(cleaned.contains("self.clean_now();"));
-    assert_eq!((own.matches(".clean(").count(), own.matches(".clean_now(").count()), (1, 2));
-    assert!(own.contains("spawn_blocking(move || reader.cleaned(since))"));
+    assert!(cleaned.contains("self.clean("));
+    assert_eq!((own.matches(".clean(").count(), own.matches(".clean_now(").count()), (2, 1));
+    assert!(own.contains("spawn_blocking(move || reader.cleaned(since, &turn))"));
     assert_eq!(own.matches(".cleaned(").count(), 1);
 }
 

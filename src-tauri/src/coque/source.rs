@@ -26,7 +26,8 @@
 //!   faux par défaut). Il ne sert alors que s'il est sûr qu'aucun compte n'est ouvert, et
 //!   s'efface dès qu'un compte s'ouvre. Celui d'un compte ne devient jamais celui du poste ;
 //! - un effacement refusé est réessayé tant que l'app tourne, et reprend au lancement suivant s'il
-//!   a été interrompu. D'ici là rien ne sert, et les réglages le disent ;
+//!   a été interrompu. D'ici là rien ne sert, et les réglages le disent. Le trousseau qui refuse
+//!   n'est rappelé que dix minutes après, ou par le bouton ; la marque, elle, ne l'attend pas ;
 //! - une erreur de disque ne fait rien effacer : rien ne sert, et on relira plus tard ;
 //! - rien ne part sans page ouverte. La fermer abandonne la lecture en cours ;
 //! - une lecture à la fois, un `GET`, en https, sans suivre de renvoi, et un délai
@@ -42,7 +43,7 @@
 //! - la marque d'une déconnexion s'écrit une fois que le serveur du chat a répondu. Une app
 //!   quittée pendant cette attente n'a rien marqué ;
 //! - si ni la marque ne s'écrit ni le trousseau ne répond, seule l'app qui tourne sait qu'il faut
-//!   effacer. Quittée avant qu'un essai réussisse, elle l'oublie : le même compte retrouve sa clé,
+//!   effacer. Quittée avant que l'un des deux réussisse, elle l'oublie : le même compte retrouve sa clé,
 //!   et celle du poste peut servir de nouveau ;
 //! - depuis l'écran de connexion, « Ouvrir … », dans le menu, ouvre encore l'onglet : le moteur
 //!   ne distingue pas cet écran de la démo, où il doit s'ouvrir. Il n'y montre pas de données,
@@ -73,6 +74,7 @@ pub(crate) mod essais;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{Read as _, Write as _},
+    ops::ControlFlow,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Once},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -106,7 +108,8 @@ const RETRIES: &[Duration] = &[
     Duration::from_secs(30),
 ];
 /// Ensuite, ou dès que le trousseau a refusé, temps entre deux essais d'un effacement. Long : sur
-/// un trousseau verrouillé, chaque essai peut faire revenir la demande du système.
+/// un trousseau verrouillé, chaque essai peut faire revenir la demande du système. La marque, elle,
+/// n'attend pas ce délai ([`Reader::wait_long`]).
 const LATER: Duration = Duration::from_secs(600);
 /// Taille la plus grande d'une réponse, une fois décompressée.
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
@@ -535,8 +538,9 @@ struct Locks {
     /// Les sources à effacer dont la marque n'a pas pu s'écrire : elle vaut ici autant que sur le
     /// disque, tant que l'app tourne.
     unwritten: Mutex<BTreeSet<&'static str>>,
-    /// Celles dont l'effacement est réessayé en ce moment. Se prend avant le précédent.
-    retried: Mutex<BTreeSet<&'static str>>,
+    /// Celles dont l'effacement est réessayé en ce moment, et par quelle reprise : une autre s'arrête
+    /// à son réveil. Se prend avant le précédent.
+    retried: Mutex<BTreeMap<&'static str, Arc<()>>>,
     /// Celles dont le trousseau a refusé le dernier effacement, et quand.
     refused: Mutex<BTreeMap<&'static str, Instant>>,
 }
@@ -546,7 +550,7 @@ static LOCKS: Locks = Locks {
     trace: Mutex::new(()),
     data: Mutex::new(()),
     unwritten: Mutex::new(BTreeSet::new()),
-    retried: Mutex::new(BTreeSet::new()),
+    retried: Mutex::new(BTreeMap::new()),
     refused: Mutex::new(BTreeMap::new()),
 };
 
@@ -676,7 +680,7 @@ impl Reader {
 
     /// À qui est la trace, pour cette session.
     fn owner_in(&self, chat: &Chat) -> Owner {
-        if self.locks.unwritten.lock().unwrap().contains(self.key) {
+        if self.is_unwritten() {
             return Owner::Stale;
         }
         match self.doomed().try_exists() {
@@ -745,16 +749,34 @@ impl Reader {
         self.mark()
     }
 
-    /// Sous le verrou de la trace. Refusée par le disque, la marque est retenue ici.
+    /// Sous le verrou de la trace. Refusée par le disque, la marque est retenue ici jusqu'à ce qu'elle
+    /// s'écrive.
     fn mark(&self) -> std::io::Result<()> {
         let marked = match std::fs::rename(self.trace(), self.doomed()) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => put(&self.doomed(), &Value::Null),
             done => done,
         };
+        let mut unwritten = self.locks.unwritten.lock().unwrap();
         if marked.is_err() {
-            self.locks.unwritten.lock().unwrap().insert(self.key);
+            unwritten.insert(self.key);
+        } else {
+            unwritten.remove(self.key);
         }
         marked
+    }
+
+    /// La marque que le disque a refusée ne vaut encore qu'ici.
+    fn is_unwritten(&self) -> bool {
+        self.locks.unwritten.lock().unwrap().contains(self.key)
+    }
+
+    /// Écrit la marque que le disque a refusée, sans le trousseau. Rien si tout est effacé depuis :
+    /// une clé a pu être saisie. Bloquant.
+    fn mark_again(&self) {
+        let _short = self.locks.trace.lock().unwrap();
+        if self.is_unwritten() && self.mark().is_ok() {
+            tracing::info!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: effacement marqué", self.key);
+        }
     }
 
     /// Un compte est ouvert et le secret était au poste : marqué ici même, il ne revient pas si
@@ -1084,10 +1106,12 @@ impl Reader {
             .into()
     }
 
-    /// Efface ce qui n'est plus à garder, et dit ce qu'il en a été. Bloquant.
-    fn clean(&self) -> Option<Result<(), String>> {
+    /// Efface ce qui n'est plus à garder, et dit ce qu'il en a été. Si le trousseau a refusé le
+    /// dernier effacement, `again` dit d'après quand s'il faut le rappeler : regardé sous son verrou,
+    /// car il a pu refuser pendant qu'on l'attendait. Bloquant.
+    fn clean(&self, again: impl FnOnce(Instant) -> bool) -> Option<Result<(), String>> {
         let _one_at_a_time = self.locks.vault.lock().unwrap();
-        self.clean_now()
+        self.refused().is_none_or(again).then(|| self.clean_now()).flatten()
     }
 
     /// Sous le verrou du trousseau : un secret saisi entre-temps n'est pas à effacer.
@@ -1105,24 +1129,57 @@ impl Reader {
     /// qui ne se lit pas se relit de même. Vrai une fois fini ; faux, tout de suite, s'il n'y a rien
     /// à faire ou si c'est déjà en cours. Entre deux essais, aucun fil n'attend.
     ///
+    /// Une reprise qui dort alors qu'il n'y a plus rien à faire laisse sa place : le prochain échec a
+    /// la sienne, avec ses essais rapprochés. À son réveil, elle rend faux, sans rien toucher.
+    ///
     /// Les essais rapprochés sont pour le disque. Le trousseau, lui, a pu demander à la personne,
     /// qui a refusé : il ne redemande qu'après le long délai.
     async fn clean_later(self) -> bool {
-        if !self.owner().hides() || !self.locks.retried.lock().unwrap().insert(self.key) {
-            return false;
+        let turn = Arc::new(());
+        {
+            let mut retried = self.locks.retried.lock().unwrap();
+            if !self.owner().hides() {
+                retried.remove(self.key);
+                return false;
+            }
+            if retried.contains_key(self.key) {
+                return false;
+            }
+            retried.insert(self.key, turn.clone());
         }
         let mut soon = self.retries.iter().copied();
         loop {
             let since = Instant::now();
-            let short = if self.refused().is_some() { None } else { soon.next() };
-            tokio::time::sleep(short.unwrap_or(self.later)).await;
-            let reader = self.clone();
+            match if self.refused().is_some() { None } else { soon.next() } {
+                Some(short) => tokio::time::sleep(short).await,
+                None => self.wait_long().await,
+            }
+            let (reader, turn) = (self.clone(), turn.clone());
             // Le trousseau peut attendre une réponse de la personne : pas sur ce fil.
-            if tauri::async_runtime::spawn_blocking(move || reader.cleaned(since)).await.unwrap_or(true) {
-                break;
+            let step = tauri::async_runtime::spawn_blocking(move || reader.cleaned(since, &turn)).await;
+            if let ControlFlow::Break(done) = step.unwrap_or(ControlFlow::Break(true)) {
+                return done;
             }
         }
-        true
+    }
+
+    /// Attend le long délai. La marque refusée par le disque, elle, se réessaie seule pendant ce temps,
+    /// aux délais courts, puis au dernier d'entre eux : le trousseau n'y est pour rien, et sans elle
+    /// l'app quittée puis relancée se servirait encore du secret.
+    async fn wait_long(&self) {
+        let end = tokio::time::Instant::now() + self.later;
+        let (mut soon, mut pace) = (self.retries.iter().copied(), None);
+        loop {
+            pace = soon.next().or(pace);
+            let Some(wait) = pace.filter(|wait| tokio::time::Instant::now() + *wait < end) else { break };
+            tokio::time::sleep(wait).await;
+            // Regardé à chaque tour : elle peut être refusée pendant cette attente.
+            if self.is_unwritten() {
+                let reader = self.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || reader.mark_again()).await;
+            }
+        }
+        tokio::time::sleep_until(end).await;
     }
 
     /// Quand le trousseau a refusé le dernier effacement, s'il l'a refusé.
@@ -1131,22 +1188,25 @@ impl Reader {
     }
 
     /// Un essai de plus, sauf si le trousseau a refusé depuis `since` : par le bouton des réglages,
-    /// même pendant qu'on attendait son verrou. Vrai s'il ne reste rien à effacer : les essais
-    /// s'arrêtent. Bloquant.
-    fn cleaned(&self, since: Instant) -> bool {
-        {
-            let _one_at_a_time = self.locks.vault.lock().unwrap();
-            if self.refused().is_none_or(|refused| refused < since) {
-                self.clean_now();
-            }
+    /// même pendant qu'on attendait son verrou. S'arrête, avec vrai, s'il ne reste rien à effacer, et
+    /// avec faux si la reprise `turn` a laissé sa place. Bloquant.
+    fn cleaned(&self, since: Instant, turn: &Arc<()>) -> ControlFlow<bool> {
+        let ours = |retried: &BTreeMap<_, _>| retried.get(self.key).is_some_and(|one| Arc::ptr_eq(one, turn));
+        if !ours(&self.locks.retried.lock().unwrap()) {
+            return ControlFlow::Break(false);
         }
+        let tried = self.clean(|refused| refused < since).is_some();
         // Regardé sous le verrou : un effacement raté depuis relance les essais, ou les trouve ici.
         let mut retried = self.locks.retried.lock().unwrap();
-        let done = !self.owner().hides();
-        if done {
-            retried.remove(self.key);
+        if !ours(&retried) {
+            // Remplacée pendant son essai : la page a pu changer, elle se relit.
+            return ControlFlow::Break(tried);
         }
-        done
+        if self.owner().hides() {
+            return ControlFlow::Continue(());
+        }
+        retried.remove(self.key);
+        ControlFlow::Break(true)
     }
 
     /// Efface le secret et les données gardées, même sans configuration sur ce poste.
@@ -1168,6 +1228,9 @@ impl Reader {
         }
         match (erased, self.forget(true)) {
             (Ok(()), Ok(())) => {
+                // Sous le verrou de la trace : une marque réessayée au même moment vient avant, et part
+                // ici, ou après, et ne s'écrit plus.
+                let _short = self.locks.trace.lock().unwrap();
                 remove(&self.trace()).and_then(|()| remove(&self.doomed())).map_err(|_| {
                     "La clé et les données lues sont effacées, mais pas le fichier qui les signale. Réessayez dans un moment."
                 })?;
@@ -1373,7 +1436,8 @@ fn clean_later(app: &AppHandle, reader: Reader) {
 /// À la déconnexion, tout est à effacer, et ce qui était au poste l'est dès qu'un compte
 /// s'ouvre. La marque s'écrit ici même : l'app peut être quittée avant la fin. Une lecture en
 /// cours s'arrête : la page, relue ensuite, ne l'attend pas. Rend l'effacement, à faire hors du
-/// fil du chat : il attend le trousseau.
+/// fil du chat : il attend le trousseau. Si le trousseau vient de refuser, il n'est pas rappelé pour
+/// une session qui change : la reprise en cours le fera, après le long délai.
 fn clearing(readers: Vec<Reader>, turn: Turn) -> impl FnOnce() + Send + 'static {
     let marked = readers.into_iter().map(|reader| {
         let marking = match turn {
@@ -1394,7 +1458,7 @@ fn clearing(readers: Vec<Reader>, turn: Turn) -> impl FnOnce() + Send + 'static 
     move || {
         for (marking, reader) in marked {
             reader.insist(marking);
-            reader.clean();
+            reader.clean(|refused| refused.elapsed() >= reader.later);
         }
     }
 }
