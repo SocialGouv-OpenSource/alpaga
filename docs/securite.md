@@ -175,11 +175,18 @@ Une page posée dans un onglet à côté du chat ne reçoit que ce que sa décla
 
 **Une page qui doit demander l'écran, comme une page d'appel, exige une réponse de l'app à cette demande, éprouvée dans une vraie app.** D'ici là, aucune ne peut le déclarer.
 
-**Une page qui a le micro ne doit pas pouvoir le faire sortir par un service du système.** La dictée du navigateur en est un : elle peut envoyer le son à un serveur, sans passer par la politique de la page. Sur Mac, elle est coupée dans WebKit. Sous Windows, elle est coupée par une option de WebView2, dont l'effet a été mesuré dans l'app le 24 décembre 2026, et par un second verrou : un script posé avant la page, qui retire les deux noms de la dictée à la page et à ses cadres (#1260). Avant d'y accorder le micro à une page, il faut avoir vu ce script agir seul, sans l'option, dans une vraie app.
+**Une page qui a le micro ne doit pas pouvoir le faire sortir par un service du système.** La dictée du navigateur en est un : elle peut envoyer le son à un serveur, sans passer par la politique de la page. Sur Mac, elle est coupée dans WebKit. Sous Windows, elle est coupée par une option de WebView2, dont l'effet a été mesuré dans l'app le 24 décembre 2026, et par un second verrou : un script posé avant la page, qui retire les deux noms de la dictée à la page et à ses cadres (#1260). Ce script a été vu agir seul, sans l'option, dans une vraie app Windows, le 24 décembre 2026 ([lancement 51558597699](https://github.com/SocialGouv-OpenSource/alpaga/actions/runs/51558597699)).
 
 - **Mac.** Le filtre de la vue ne suffit pas : le système pose sa question sur le micro avant de le consulter, et WebKit ouvre son propre sélecteur d'écran sans jamais le consulter. Avant de charger la page, l'app coupe donc dans WebKit l'écran et la dictée (`webkitSpeechRecognition`), toujours, et tout `navigator.mediaDevices` si la page n'a droit ni au micro ni à la caméra (`coque/vue/webkit.rs`). Cela vaut aussi pour les cadres. Ces réglages sont privés : l'app vérifie qu'ils existent, puis relit leur valeur ; sinon l'onglet ne s'ouvre pas. Seul celui de la dictée peut manquer, avant macOS 12 : l'onglet s'ouvre, avec une ligne au journal, parce que WebKit la refuse tant que l'app ne déclare pas `NSSpeechRecognitionUsageDescription`. Si l'app le déclare un jour, cette exception est à retirer. Preuve, dans une vraie vue et sans rien demander au système : `cargo run --manifest-path src-tauri/Cargo.toml --example captures_onglet`, à lancer à la main, sur un Mac.
 - **Windows.** La politique servie avec la page (`Permissions-Policy`) ferme l'écran, toujours, et le micro ou la caméra non déclarés. Pour l'écran, un essai vérifie qu'elle vaut aussi dans les cadres que la page se fabrique (`e2e/coque/ecran.spec.ts`, dans Chromium). WebView2 dit aussi chaque demande à l'app, qui la refuse. Pour l'écran, un WebView2 trop ancien ne le dit pas : la politique reste alors la seule barrière, et le journal le signale. L'option qui coupe la dictée est propre aux onglets : le chat a son propre dossier de WebView2, donc ses propres options. Un script posé avant la page les retire aussi (`coque/dictee.js`). Un essai montre que chacun des deux, seul, retire les deux noms de la dictée dans Chromium, cadres compris (`e2e/coque/dictee.spec.ts`).
-- **Limites.** Sous Windows, une version à venir de WebView2 pourrait ignorer l'option qui coupe la dictée (Microsoft prévient que ces options peuvent changer), d'où le second verrou. Ce que son script atteint dans un cadre neuf n'a été vu que dans Chromium, pas encore dans WebView2. Sur Mac, une page qui a le micro sans la caméra garde un détour vers la question de la caméra. L'app Mac ne déclare pas la caméra : WebKit la refuse sans poser de question.
+- **Limites.** Sous Windows, une version à venir de WebView2 pourrait ignorer l'option qui coupe la dictée (Microsoft prévient que ces options peuvent changer), d'où le second verrou. Sur Mac, une page qui a le micro sans la caméra garde un détour vers la question de la caméra. L'app Mac ne déclare pas la caméra : WebKit la refuse sans poser de question.
+
+**Quand une page écoute.** Seule la voix du PARC s'en sert, derrière la fonction Cargo `voix`, éteinte.
+
+- **Fermer l'écoute ne suffit pas, il faut couper.** Sans coupure, WebKit rend le micro à la page sans reposer la question, même si l'app refuserait désormais. Après une coupure, il la repose, et l'app refuse. Vu dans une vue WebKit seule, avec un micro factice, pas dans l'app ([lancement 51572818049](https://github.com/SocialGouv-OpenSource/alpaga/actions/runs/51572818049)).
+- **La coupure se prouve.** Sur Mac, la coque relit l'état du micro toutes les 100 ms pendant 5 s, et recoupe tant qu'il se dit ouvert : une coupure tombée à l'instant de l'accord est perdue. Après 5 s ouvert, la page se ferme. Pas avant : WebKit dit le micro ouvert au moins 3 s depuis le début de la capture, même coupée entre-temps. Sous Windows, couper recharge la page ; si elle n'est pas revenue au bout de 10 s, elle se ferme.
+- **Personne devant le poste.** L'app regarde chaque seconde si la session est à l'écran et ouverte (`coque/presence.rs`). Session verrouillée, changement d'utilisateur, veille, fenêtre réduite ou masquée : le micro se coupe, avec une seconde de retard au plus. Dans le doute, il se coupe aussi.
+- **Limites.** Sur Mac, la clé qui dit l'écran verrouillé (`CGSSessionScreenIsLocked`) n'est pas documentée par Apple. Absente, elle veut dire « ouvert » : si Apple la renommait, le verrouillage ne couperait plus, et rien ne le dirait. Resteraient les trois minutes sans ordre compris, et les trente minutes au plus. Sous Windows, si les services Bureau à distance ne tournent pas, l'état de la session ne se lit pas et le micro se coupe en une seconde. La coque ne vérifie pas le geste : elle ouvre l'écoute sur le seul message de la page. C'est accepté pour une page écrite par nous et livrée dans l'app.
 
 ### Réseau d'une page d'onglet
 
@@ -274,6 +281,38 @@ Limites :
 - Un signalement se vérifie avant de se corriger. Un faux positif s'écarte dans Sonar, avec sa raison.
 
 Première analyse de `main` (`f4614c2b`) : 162 000 lignes, 485 signalements, dont 340 de bruit, écartés par les réglages ci-dessus. Le reste est trié dans #1335, #1336, #1337 et #1338.
+
+### Licences des dépendances (2026-12-26, #1373)
+
+Alpaga est sous licence MIT. Aucun code sous GPL, AGPL ou LGPL n'y entre par une dépendance, même une dépendance des essais ou du développement.
+
+Le job « Licences des dépendances » du workflow « Audit des dépendances » (`.github/workflows/audit.yml`) le vérifie chaque jour sur `main`, et sur une PR qui touche un fichier de verrouillage, un `Cargo.toml`, `deny.toml` ou `outils/licences-npm.*`. Il ne compile et n'installe rien.
+
+- **Rust** : `cargo deny check licenses`, sur `src-tauri/Cargo.toml` et sur `tui/Cargo.toml`, pour toutes les cibles. Seules passent les licences de la liste `allow` de `deny.toml` : MIT, Apache-2.0, BSD à deux ou trois clauses, ISC, Zlib, Unicode, CC0-1.0, 0BSD, BSL-1.0, et MPL-2.0, dont le copyleft s'arrête au fichier modifié. Toute autre licence fait échouer, connue ou non. Sous chaque refus, cargo-deny écrit par quel chemin le paquet entre.
+- **npm** : `outils/licences-npm.sh` lit `package-lock.json`. Il refuse GPL, AGPL et LGPL, signale sans échouer un paquet sans licence déclarée, et affiche les licences présentes avec leur nombre. `outils/licences-npm.essai.sh` l'essaie sur des cas fabriqués, chaque jour sur `main` et sur une PR qui touche à la règle.
+- **« OR » laisse le choix, « AND » non.** `r-efi` déclare `MIT OR Apache-2.0 OR LGPL-2.1-or-later` : il passe, pris sous MIT. `MIT AND GPL-3.0` serait refusé.
+- **Deux exceptions**, chacune pour un seul paquet, avec sa raison dans `deny.toml` : `ksni` (Unlicense, un abandon de droits au domaine public) et `webpki-root-certs` (CDLA-Permissive-2.0, une licence permissive pour des données).
+- **Une PR ne peut pas alléger la règle pour elle-même** (comme « Contenu interdit », #1357). Sur une PR, le verdict prend `deny.toml` et `outils/licences-npm.sh` dans `main`, posés hors de la copie. Une PR qui les change est donc jugée par ceux de `main`, et le lancement le dit. Tant que `main` ne les a pas, ceux de la PR servent, et le lancement le dit aussi.
+- **Le verdict ne lance aucun fichier de la PR.** cargo et rustup lisent leur configuration dans le dossier courant (`.cargo/config.toml`, `rust-toolchain.toml`) : cargo-deny tourne donc hors de la copie, appelé par son nom. De la copie, il ne lit que les manifestes et les fichiers de verrouillage. Un fichier `deny.exceptions.toml`, qu'il lirait tout seul à côté d'un manifeste, fait échouer.
+- **Le code de la PR tourne à part**, dans le job « Essais des licences », sur une autre machine : l'essai du script, puis, quand la PR change la règle, sa règle à elle sur ses dépendances.
+
+Quand le contrôle refuse une licence :
+
+- **Permissive et connue** : l'ajouter à `allow`, ou en exception pour le seul paquet qui la porte (`[[licenses.exceptions]]`), avec la raison en commentaire, et la citer dans la PR.
+- **Mal déclarée par le paquet** : la corriger par `[[licenses.clarify]]`, avec la preuve en commentaire.
+- **À copyleft** : ne pas l'ajouter. La dépendance se remplace, ou la question va dans un ticket.
+- **npm** : il n'y a pas d'exception. Un paquet refusé se remplace ; une licence mal déclarée se dit dans le ticket.
+- **La PR qui ajoute la licence ou l'exception reste rouge** : « Licences des dépendances » la juge par la règle de `main`. « Essais des licences » montre qu'elle passe avec la sienne. Le relecteur lit les deux, puis fusionne en connaissance de cause.
+
+Limites :
+
+- La licence est celle que le paquet déclare, dans son `Cargo.toml` ou son `package.json`. Le contrôle ne lit pas le code : un paquet qui embarque du code sous une autre licence sans le dire n'est pas vu.
+- Côté npm, seules GPL, AGPL et LGPL sont refusées. Une autre licence à copyleft fort passerait : la liste affichée se relit.
+- Les bibliothèques du système qu'Alpaga charge sans les embarquer, comme GTK et WebKitGTK sous Linux, ne sont des dépendances ni de cargo ni de npm : le contrôle ne les lit pas. Le programme iterion, téléchargé à la demande, non plus.
+- Le fichier du workflow reste celui de la PR, comme pour tout workflow lancé sur `pull_request` : une PR qui le change se voit dans son diff, et se relit pour cela.
+- Chaque jour sur `main` et à la demande, la règle est celle de la branche lancée.
+- Ce n'est pas une vérification exigée pour fusionner, et un échec sur `main` n'ouvre pas encore de ticket (#1329).
+- cargo-deny n'est pas dans devbox : sur un poste, il s'installe à part.
 
 ## Chemins sensibles (#820)
 

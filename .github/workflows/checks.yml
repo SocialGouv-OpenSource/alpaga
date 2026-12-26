@@ -165,6 +165,14 @@ jobs:
           if outils/dependances-changees.sh --main checks.yml; then changees=true; else changees=false; fi
           echo "changees=$changees" | tee -a "$GITHUB_OUTPUT"
 
+      # Les décisions d'architecture : deux au même numéro, ou une absente de la liste (#1321).
+      # En dernier, car un changement de docs/adr ne déclenche aucune partie de « npm run verifier »,
+      # qui fait le même contrôle en local (outils/verifier-adr.sh), et « npm run verifier » attend
+      # ce job (needs: changements) pour qu'un ADR en double arrête la fusion. Après « Dépendances
+      # changées », pour que les caches de Rust se refassent même si un ADR est en double sur main.
+      - name: Numéros d'ADR uniques
+        run: outils/verifier-adr.sh
+
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
   # compile aussi le code Swift des greffons de Tauri. Rien n'est signé ni construit.
@@ -722,7 +730,7 @@ jobs:
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, veille-mac, glisser-mac, tui]
+    needs: [changements, moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, veille-mac, glisser-mac, tui]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -730,6 +738,7 @@ jobs:
     steps:
       - name: Résultat des parties
         env:
+          CHANGEMENTS: ${{ needs.changements.result }}
           MOTEUR: ${{ needs.moteur.result }}
           NAVIGATEURS: ${{ needs.navigateurs.result }}
           ANDROID: ${{ needs.android.result }}
@@ -741,8 +750,8 @@ jobs:
           GLISSER_MAC: ${{ needs.glisser-mac.result }}
           TUI: ${{ needs.tui.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; les deux sur le Mac de l'utilisateur : $VEILLE_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$VEILLE_MAC" "$GLISSER_MAC" "$TUI"; do
+          echo "Fichiers changés (dont numéros d'ADR) : $CHANGEMENTS ; moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; les deux sur le Mac de l'utilisateur : $VEILLE_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
+          for resultat in "$CHANGEMENTS" "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$VEILLE_MAC" "$GLISSER_MAC" "$TUI"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;

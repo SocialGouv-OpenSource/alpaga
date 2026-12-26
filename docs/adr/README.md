@@ -25,7 +25,7 @@ Un choix qui se défait en une PR n'a pas besoin d'ADR : le ticket suffit.
 
 **Qui accepte.** Un ADR est accepté quand les équipes qu'il engage, nommées dans son en-tête, l'ont relu dans la PR sans objection. Une équipe qui n'a pas répondu après un jour ouvré ne bloque pas la fusion : l'auteur le note dans la PR. Elle peut toujours demander qu'un nouvel ADR remplace la décision.
 
-**Le numéro.** Deux équipes qui écrivent en même temps peuvent prendre le même. La PR qui trouve son numéro pris dans `main` le change avant sa fusion.
+**Le numéro.** Deux équipes qui écrivent en même temps peuvent prendre le même. La PR qui trouve son numéro pris dans `main` le change avant sa fusion. `npm run verifier` refuse deux décisions au même numéro, ou une décision absente de la liste ci-dessous, et dit laquelle (#1321).
 
 Une décision acceptée ne se réécrit pas. Si elle change, un nouvel ADR la remplace, et l'ancien le dit dans son statut. Seules les corrections de forme se font sur place.
 
