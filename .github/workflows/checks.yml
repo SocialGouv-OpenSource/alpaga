@@ -151,6 +151,12 @@ jobs:
             echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
+      # Les décisions d'architecture : deux au même numéro, ou une absente de la liste (#1321).
+      # Dans ce job, qui tourne toujours : un changement de docs/adr ne déclenche aucune partie de
+      # « npm run verifier », qui fait le même contrôle en local (outils/verifier-adr.sh).
+      - name: Numéros d'ADR uniques
+        run: outils/verifier-adr.sh
+
       # Sur main, le moteur, Windows et Android ne tournent que pour refaire leur cache de Rust
       # (#1223). La comparaison part du dernier lancement réussi sur main, pas du commit précédent :
       # la file fusionne parfois plusieurs PR d'un coup, et un échec laisse le cache à refaire.

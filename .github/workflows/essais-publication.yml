@@ -19,6 +19,7 @@ on:
       - outils/copies-ruma*
       - outils/menage-caches*
       - outils/dependances-changees.sh
+      - outils/verifier-adr*
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -58,6 +59,10 @@ jobs:
       # Dans un petit dépôt fabriqué, sans réseau.
       - name: Copies de ruma, cas fabriqués
         run: outils/copies-ruma.essai.sh
+
+      # Dans des dossiers d'ADR fabriqués : la logique du contrôle des numéros (#1321).
+      - name: Numéros d'ADR uniques, cas fabriqués
+        run: outils/verifier-adr.essai.sh
 
       # Avec un faux gh et un petit dépôt fabriqué : aucun cache n'est lu ni effacé.
       - name: Ménage des caches et dépendances changées, cas fabriqués
