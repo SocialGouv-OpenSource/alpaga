@@ -156,6 +156,21 @@ Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre c
 
 Trente secondes avant cette coupure, la page prévient, une fois, et montre le bouton « Continuer l'écoute ». Un ordre compris, un nom que la page fait relire ou ce bouton font repartir les trois minutes. Une conversation à côté du micro, non. Au bout de trente minutes, l'écoute se coupe dans tous les cas.
 
+#### Prévenir les personnes de la salle
+
+Ce micro entend des personnes qui n'ont rien demandé. Avant d'ouvrir la voix dans une salle, deux gestes :
+
+1. **Vérifier que le micro ouvert se voit.** Ouvrir le micro, puis aller au fond de la salle : « Micro ouvert, couper » doit se lire de là, sur le mur, sur une fiche et avec l'aide ouverte. Le bouton grandit avec la hauteur de la page ; ses capitales font environ 40 px sur un écran de 1080.
+2. **Poser une affiche à côté de l'écran**, avec ce texte. L'aide de la page le porte aussi.
+
+> Quand l'écran affiche « Micro ouvert », il écoute toute la salle pour suivre des ordres.
+>
+> Le son est lu sur cet ordinateur : il n'est ni enregistré ni envoyé. Seul un ordre compris peut s'afficher à l'écran.
+>
+> Pour couper, utilisez le bouton « Micro ouvert, couper ».
+
+**Ce texte est une proposition.** La personne qui répond de la salle le valide avant qu'il soit affiché. Ses limites sont dans `docs/securite.md`, « Quand une page écoute ».
+
 ## Si quelque chose ne marche pas
 
 | Ce qu'on voit | Ce qu'il faut regarder |
