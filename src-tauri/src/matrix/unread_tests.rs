@@ -19,14 +19,21 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, user_id};
+use super::session_tests::{Bench, open_for, quiet_sliding_sync, user_id};
 
 pub(super) const OTHER: &str = "@autre:localhost";
 /// Accusé `m.fully_read` : la dernière position lue qui avance.
 const FULLY_READ: &str = r"/receipt/m\.fully_read/";
 
 /// Une session ouverte sur le faux serveur, sans salon.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : les messages des salons disparaissent, la
+/// timeline ne les montre plus et les mentions recomptent à zéro (#1125,
+/// comme #1298).
 pub(super) async fn open_session(server: &MatrixMockServer) -> Bench {
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     // Salons non chiffrés : la timeline le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;

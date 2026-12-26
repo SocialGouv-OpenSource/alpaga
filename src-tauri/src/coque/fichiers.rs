@@ -84,8 +84,8 @@ pub fn serve(rules: &Rules, path: &str, nonce: Result<String, getrandom::Error>)
 /// Le contenu d'un fichier : écrit par le moteur, embarqué, ou lu dans le
 /// dossier déclaré. Pas les cartes de sources, qui ne servent pas à la page.
 fn read(rules: &Rules, relative: &str) -> Option<Vec<u8>> {
-    if let Some(file) = rules.generated.iter().find(|file| file.path == relative) {
-        return Some(file.body.clone());
+    if let Some(body) = rules.written(relative) {
+        return Some(body);
     }
     if let Some(file) = rules.integration.embedded.iter().find(|file| file.path == relative) {
         return Some(file.body.to_vec());

@@ -308,7 +308,6 @@ input[type="checkbox"]:disabled {
 @media (forced-colors: active) {
   input[type="radio"],
   input[type="checkbox"] {
-    -webkit-appearance: auto;
     appearance: auto;
   }
   input[type="radio"]::before,

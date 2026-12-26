@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode};
+use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode, storage::random_hex};
 use alpaga_tui::{
     alertes::ROOM_PERDU,
     etat::{AVIS, Action, Appli, Session, executer},
@@ -44,12 +44,9 @@ struct Banc {
 
 impl Banc {
     fn new() -> Self {
-        let nom = format!(
-            "alpaga-tui-essai-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        );
-        let dossier = std::env::temp_dir().join(nom);
+        // Un nom tiré au hasard, pas l'heure : deux essais lancés ensemble prenaient parfois le
+        // même dossier, et le premier fini effaçait la base de l'autre (#1281).
+        let dossier = std::env::temp_dir().join(format!("alpaga-tui-essai-{}", random_hex(8).unwrap()));
         std::fs::create_dir_all(&dossier).unwrap();
         let (hote, recus) = Hote::essai(dossier.clone());
         let retour = hote.emetteur();

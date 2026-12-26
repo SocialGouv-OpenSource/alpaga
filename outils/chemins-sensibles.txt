@@ -45,6 +45,7 @@ src-tauri/src/coque/source.rs
 src-tauri/src/identite.rs
 src-tauri/build.rs
 src-tauri/tauri.essai.conf.json
+src-tauri/tauri.essai-voix.conf.json
 src-tauri/src/app_group.rs
 src-tauri/gen/android/app/src/main/java/fr/gouv/social/alpaga/SessionCipher.kt
 src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements
@@ -92,6 +93,7 @@ src-tauri/capabilities/*
 src-tauri/src/digest_confirm.rs
 src-tauri/src/zoom.rs
 src-tauri/src/zoom-clavier.js
+src-tauri/src/zoom-clavier-mac.js
 confirmer-adresse.html
 src/confirmer-adresse.ts
 src/confirmer-adresse.css
@@ -108,6 +110,7 @@ outils/verifier-latest-json.sh
 outils/retirer-version.sh
 .github/workflows/retirer-version.yml
 outils/version-precedente.sh
+outils/version-du-profil.sh
 outils/apt-installer.sh
 outils/construire-apk.sh
 .github/workflows/cache-gradle.yml

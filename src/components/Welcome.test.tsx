@@ -13,6 +13,8 @@ const engine = vi.hoisted(() => ({
   /** La commande échoue, comme dans une app plus ancienne. */
   broken: false,
   sent: [] as string[][],
+  /** Les serveurs Tchap demandés. */
+  logins: [] as string[],
 }));
 
 vi.mock("../lib/links", async (original) => ({
@@ -28,6 +30,7 @@ vi.mock("../lib/tauri", () => ({
           if (engine.broken) throw new Error("commande inconnue");
           return engine.allowed;
         },
+        login: async (server: string) => void engine.logins.push(server),
         loginPassword: async (...args: string[]) => {
           engine.sent.push(args);
           throw "Identifiant ou mot de passe refusé par le serveur.";
@@ -39,6 +42,7 @@ vi.mock("../lib/tauri", () => ({
 
 const { LoginScreen } = await import("./Welcome");
 const { getState } = await import("../lib/store");
+const { DEFAULT_SERVER, TCHAP_SERVERS } = await import("../lib/servers");
 
 const PASSWORD = "mot-de-passe-fictif";
 let root: Root;
@@ -56,6 +60,35 @@ async function show() {
   root = createRoot(document.body.firstElementChild!);
   await act(async () => root.render(<LoginScreen />));
 }
+
+describe("serveur Tchap retenu (#1336)", () => {
+  beforeEach(() => {
+    engine.allowed = null;
+    engine.logins = [];
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    localStorage.clear();
+  });
+  const connect = () => act(async () => button("Se connecter")!.click());
+
+  it("la liste reprend le dernier serveur choisi, et la connexion y part", async () => {
+    localStorage.setItem("alpaga.server", TCHAP_SERVERS[3].url);
+    await show();
+    expect(field("server").value).toBe(TCHAP_SERVERS[3].url);
+    await connect();
+    expect(engine.logins).toEqual([TCHAP_SERVERS[3].url]);
+  });
+
+  it("un serveur absent de la liste ne sert pas : la connexion part vers celui qui est affiché", async () => {
+    localStorage.setItem("alpaga.server", "https://ancien.exemple.fr");
+    await show();
+    expect(field("server").value).toBe(DEFAULT_SERVER);
+    await connect();
+    expect(engine.logins).toEqual([DEFAULT_SERVER]);
+    expect(localStorage.getItem("alpaga.server")).toBe(DEFAULT_SERVER);
+  });
+});
 
 describe("autre serveur (#1179)", () => {
   beforeEach(() => {

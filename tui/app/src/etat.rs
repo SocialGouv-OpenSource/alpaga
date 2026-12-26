@@ -31,6 +31,7 @@ use crate::{
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
+    transferer::{Depuis, Destination, Transfert},
     trouve::Vise,
 };
 
@@ -196,6 +197,11 @@ pub enum Action {
     },
     /// Répond en citant un message (#1216).
     Repondre(ReponseCitee),
+    /// Transfère un message vers un autre canal (#1404).
+    Transferer {
+        depuis: Depuis,
+        vers: Destination,
+    },
     /// Ajoute ou retire sa réaction sur un message (#929).
     Reagir {
         room_id: String,
@@ -503,6 +509,25 @@ pub struct Aller {
     pub choisi: usize,
 }
 
+impl Aller {
+    /// Le nom se tape, ↑ ↓ choisissent parmi les `nombre` canaux affichés.
+    pub(crate) fn touche(&mut self, cle: KeyEvent, ctrl: bool, nombre: usize) {
+        match cle.code {
+            KeyCode::Up => self.choisi = self.choisi.saturating_sub(1),
+            KeyCode::Down if self.choisi + 1 < nombre => self.choisi += 1,
+            KeyCode::Backspace => {
+                self.texte.pop();
+                self.choisi = 0;
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.texte.push(c);
+                self.choisi = 0;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// La vue « Fils » : les fils où l'on participe, non lus d'abord (#930).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListeFils {
@@ -701,6 +726,8 @@ pub struct Appli {
     pub fils: Option<ListeFils>,
     /// « Aller à », ouvert par Ctrl+K.
     pub aller: Option<Aller>,
+    /// « Transférer le message », ouvert par « t » (#1404).
+    pub transfert: Option<Transfert>,
     /// La vue « Mentions », ouverte par « m » depuis la liste des canaux.
     pub mentions: Option<ListeMentions>,
     /// Une nouvelle conversation directe, ouverte par « n ».
@@ -774,6 +801,7 @@ impl Appli {
             recherche: None,
             fils: None,
             aller: None,
+            transfert: None,
             mentions: None,
             direct: None,
             quitter: false,
@@ -940,6 +968,7 @@ impl Appli {
                         self.cites.clear();
                         self.mentionnables = None;
                         self.suppression = None;
+                        self.transfert = None;
                         self.jointe = None;
                         self.position = None;
                         self.info = None;
@@ -1156,6 +1185,9 @@ impl Appli {
         // « Supprimer ce message ? » : « o » supprime, toute autre touche referme.
         if let Some(suppression) = self.suppression.take() {
             return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Supprimer(suppression));
+        }
+        if ouverte && self.transfert.is_some() {
+            return self.touche_transfert(cle, ctrl);
         }
         // Ctrl+K, de partout : aller à un canal par son nom (#950).
         if ouverte && ctrl && cle.code == KeyCode::Char('k') {
@@ -1429,7 +1461,11 @@ impl Appli {
     /// toutes les équipes : ceux dont le nom commence par lui d'abord, puis les
     /// plus récents. Sans texte, les plus récents.
     pub fn destinations(&self) -> Vec<&Canal> {
-        let texte = self.aller.as_ref().map(|a| plier(a.texte.trim())).unwrap_or_default();
+        self.canaux_nommes(self.aller.as_ref().map_or("", |a| &a.texte))
+    }
+
+    pub(crate) fn canaux_nommes(&self, texte: &str) -> Vec<&Canal> {
+        let texte = plier(texte.trim());
         let mut canaux: Vec<(bool, &Canal)> = self
             .salons
             .channels
@@ -1468,33 +1504,16 @@ impl Appli {
                 self.aller = None;
                 None
             }
-            KeyCode::Up => {
-                aller.choisi = aller.choisi.saturating_sub(1);
-                None
-            }
-            KeyCode::Down => {
-                if aller.choisi + 1 < nombre {
-                    aller.choisi += 1;
-                }
-                None
-            }
-            KeyCode::Backspace => {
-                aller.texte.pop();
-                aller.choisi = 0;
-                None
-            }
-            KeyCode::Char(c) if !ctrl => {
-                aller.texte.push(c);
-                aller.choisi = 0;
-                None
-            }
             KeyCode::Enter => {
                 let choisi = aller.choisi;
                 let room_id = self.destinations().get(choisi)?.id.clone();
                 self.fermer_les_fenetres();
                 self.ouvrir_resultat(Resultat { room_id, ..Default::default() })
             }
-            _ => None,
+            _ => {
+                aller.touche(cle, ctrl, nombre);
+                None
+            }
         }
     }
 
@@ -2018,6 +2037,10 @@ impl Appli {
                 self.citer();
                 None
             }
+            KeyCode::Char('t') if !ctrl && self.en_main().is_some_and(Message::transferable) => {
+                self.proposer_le_transfert();
+                None
+            }
             // Garder un message, ou se le faire rappeler (#944).
             KeyCode::Char('g') if !ctrl && self.en_main().is_some_and(Message::gardable) => self.garder_le_message(),
             KeyCode::Char('r') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
@@ -2212,6 +2235,14 @@ impl Appli {
             match direct.a {
                 Some(_) => direct.message.push_str(texte),
                 None => direct.texte.push_str(texte.trim()),
+            }
+            return None;
+        }
+        if let (Session::Ready { .. }, Some(transfert)) = (&self.session, self.transfert.as_mut()) {
+            // Pendant la confirmation, un collage ne change pas la destination.
+            if transfert.vers.is_none() {
+                transfert.aller.texte.push_str(texte.trim());
+                transfert.aller.choisi = 0;
             }
             return None;
         }
@@ -2827,6 +2858,22 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                     tracing::warn!("réponse : {e:#}");
                     let avis = format!("Réponse non envoyée : {e}");
                     prevenir(&retour, &Refus { avis, reponse: Some(reponse), ..Default::default() });
+                }
+            });
+        }
+        Action::Transferer { depuis: Depuis { room_id, thread_root, event_id }, vers } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let ou = vers.ou();
+                match service.forward_message(room_id, thread_root, event_id, vers.room_id).await {
+                    Ok(()) => informer(&retour, &format!("Message transféré {ou}.")),
+                    Err(e) => {
+                        tracing::warn!("transfert : {e:#}");
+                        prevenir(
+                            &retour,
+                            &Refus { avis: format!("Message non transféré : {e}"), ..Default::default() },
+                        );
+                    }
                 }
             });
         }
