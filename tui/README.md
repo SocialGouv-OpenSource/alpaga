@@ -93,6 +93,10 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
 
+### Qui a lu
+
+Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
+
 ### Message choisi avec ↑ ↓, saisie vide
 
 | Touche | Effet |

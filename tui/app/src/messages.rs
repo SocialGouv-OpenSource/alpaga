@@ -9,7 +9,7 @@ use ratatui::{
 };
 use serde::Deserialize;
 
-use crate::{sondages::Sondage, trouve::Autour};
+use crate::{lecteurs::Lecteur, sondages::Sondage, trouve::Autour};
 
 /// Les messages d'un canal (`thread_root` absent) ou d'un fil.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -50,6 +50,9 @@ pub struct Message {
     pub thread: Option<Fil>,
     /// `sending` ou `failed` tant que le message n'est pas parti.
     pub send_state: Option<String>,
+    /// Qui s'est arrêté de lire à ce message (#1430) : les premiers, et combien en tout.
+    pub readers: Vec<Lecteur>,
+    pub readers_count: usize,
     pub reply_to: Option<Citation>,
     pub poll: Option<Sondage>,
 }
@@ -176,7 +179,13 @@ pub fn couper(texte: &str, largeur: usize) -> Vec<String> {
 }
 
 /// Les lignes d'un message à l'écran, sur `largeur` colonnes.
-pub fn lignes(message: &Message, largeur: usize, maintenant: DateTime<Local>, dans_un_fil: bool) -> Vec<Line<'static>> {
+pub fn lignes(
+    message: &Message,
+    largeur: usize,
+    maintenant: DateTime<Local>,
+    dans_un_fil: bool,
+    choisi: bool,
+) -> Vec<Line<'static>> {
     let retrait = "  ";
     let texte_largeur = largeur.saturating_sub(retrait.len());
     let heure = heure(message.ts, maintenant);
@@ -197,7 +206,14 @@ pub fn lignes(message: &Message, largeur: usize, maintenant: DateTime<Local>, da
     if message.edited {
         tete.push(Span::raw("  (modifié)").dim());
     }
-    let mut sortie = vec![Line::from(tete)];
+    let mut tete = Line::from(tete);
+    // Les lecteurs (#1430) ; l'en-tête abrégé, le message choisi les nomme tous.
+    let mut abrege = false;
+    if let Some(lu) = message.lu_par(largeur.saturating_sub(tete.width() + 2)) {
+        abrege = lu.abrege;
+        tete.push_span(Span::raw(format!("  {}", lu.texte)).dim());
+    }
+    let mut sortie = vec![tete];
 
     if let Some(citation) = &message.reply_to {
         let qui = citation.sender_name.clone().unwrap_or_default();
@@ -258,6 +274,10 @@ pub fn lignes(message: &Message, largeur: usize, maintenant: DateTime<Local>, da
         Some("sending") => sortie.push(Line::from(format!("{retrait}Envoi…").dim())),
         _ => {}
     }
+    if choisi && abrege {
+        let tous = message.tous_les_lecteurs(texte_largeur);
+        sortie.extend(tous.into_iter().map(|t| Line::from(format!("{retrait}{t}").dim())));
+    }
     sortie
 }
 
@@ -292,8 +312,8 @@ mod tests {
                 reactions: vec![model::Reaction { key: "👍".into(), count: 2, mine: true, senders: Vec::new() }],
                 thread: Some(model::ThreadInfo { count: 3, latest_ts: None, latest_sender: None }),
                 send_state: Some("failed"),
-                readers: Vec::new(),
-                readers_count: 0,
+                readers: vec![model::Reader { user_id: "@lu:serveur".into(), name: "Sacha".into(), avatar: None }],
+                readers_count: 4,
                 reply_to: Some(model::ReplyTo {
                     event_id: "$cite".into(),
                     sender: None,
@@ -323,6 +343,7 @@ mod tests {
         assert_eq!(m.reactions, [Reaction { key: "👍".into(), count: 2, mine: true }]);
         assert_eq!(m.thread, Some(Fil { count: 3 }));
         assert_eq!(m.send_state.as_deref(), Some("failed"));
+        assert_eq!((m.readers.as_slice(), m.readers_count), ([Lecteur { name: "Sacha".into() }].as_slice(), 4));
         assert_eq!(
             m.reply_to,
             Some(Citation { sender_name: Some("Camille".into()), excerpt: Some("La réunion".into()) })
@@ -344,12 +365,12 @@ mod tests {
             ..Default::default()
         };
         let maintenant = Local::now();
-        let vu = texte(&lignes(&message, 24, maintenant, false));
+        let vu = texte(&lignes(&message, 24, maintenant, false, false));
         assert!(vu[0].ends_with("Camille"), "{vu:?}");
         assert_eq!(&vu[1..4], ["  Un message assez long", "  pour être coupé", "  👍 2"]);
         assert_eq!(vu[4], "  ↳ 2 réponses dans le fil");
         // Dans le fil, pas de renvoi vers lui-même.
-        assert_eq!(texte(&lignes(&message, 24, maintenant, true)).len(), 4);
+        assert_eq!(texte(&lignes(&message, 24, maintenant, true, false)).len(), 4);
     }
 
     /// Sa propre réaction est en gras, les autres en gris (#929).
@@ -365,7 +386,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let vu = lignes(&message, 40, Local::now(), false);
+        let vu = lignes(&message, 40, Local::now(), false, false);
         let ligne = vu.iter().find(|l| texte(std::slice::from_ref(l))[0].contains("👍")).unwrap();
         assert_eq!(texte(std::slice::from_ref(ligne))[0], "  👍 2   🎉 1");
         let style = |cle: &str| ligne.spans.iter().find(|s| s.content.contains(cle)).unwrap().style;
