@@ -727,9 +727,12 @@ function ChannelsFields({ setup }: FieldsProps) {
         <span>
           <span className="choice-title">Tous les canaux que la synthèse peut lire</span>
           <span className="choice-desc">
-            {kept
-              ? `${plural(read, "canal lu", "canaux lus")}. Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.`
-              : `${plural(offered.length, "canal aujourd’hui", "canaux aujourd’hui")}. Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.`}
+            {/* Le compte sur sa propre ligne : qu’il change à « Ajouter » ne change pas le nombre de
+                lignes du choix, et rien ne pousse les rangées à confirmer, dessous, sous le pointeur. */}
+            <span style={{ display: "block" }}>
+              {kept ? `${plural(read, "canal lu", "canaux lus")}.` : `${plural(offered.length, "canal aujourd’hui", "canaux aujourd’hui")}.`}
+            </span>
+            Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.
           </span>
         </span>
       </label>

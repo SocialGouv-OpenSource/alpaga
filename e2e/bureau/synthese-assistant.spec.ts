@@ -1201,13 +1201,40 @@ test.describe("canaux rejoints depuis, à confirmer (#1023)", () => {
     expect((await hauts(page)).slice(0, 1)).toEqual(avant.slice(0, 1));
   });
 
+  test("la hauteur du choix « Tous », au-dessus des rangées, ne dépend pas de son compte, à toute largeur", async ({ page }) => {
+    await ouvrir(page);
+    const choix = fenetre(page).locator("label").filter({ hasText: /^Tous les canaux que la synthèse peut lire/ });
+    const ecarts: string[] = [];
+    for (let largeur = 320; largeur <= 1100; largeur += 2) {
+      await page.setViewportSize({ width: largeur, height: 800 });
+      // Une copie du choix, posée à côté, au compte plus long : sa hauteur doit rester la même.
+      const [ici, plusLong] = await choix.evaluate((label) => {
+        const copie = label.cloneNode(true) as HTMLElement;
+        const textes = document.createTreeWalker(copie, NodeFilter.SHOW_TEXT);
+        for (let t = textes.nextNode(); t; t = textes.nextNode()) t.textContent = (t.textContent ?? "").replace(/\d+(?= can(?:al|aux) )/, "1000");
+        label.after(copie);
+        const hauteurs = [label.getBoundingClientRect().height, copie.getBoundingClientRect().height];
+        copie.remove();
+        return hauteurs;
+      });
+      if (ici !== plusLong) ecarts.push(`${largeur} px : ${ici} → ${plusLong}`);
+    }
+    expect(ecarts).toEqual([]);
+  });
+
   test("un double-clic sur « Ajouter » ne range que sa rangée", async ({ page }) => {
     await ouvrir(page);
     const cible = ajouter(page).nth(0);
     const nom = ((await cible.getAttribute("aria-label")) ?? "").replace(/^Ajouter /, "");
     const suivante = await ajouter(page).nth(1).getAttribute("aria-label");
-    await cible.dblclick();
+    await cible.scrollIntoViewIfNeeded();
+    const boite = await cible.boundingBox();
+    if (!boite) throw new Error("pas de bouton « Ajouter » à l'écran");
+    const [x, y] = [boite.x + boite.width / 2, boite.y + boite.height / 2];
+    // Le second appui du double-clic arrive après la réponse du moteur : le pire cas, au même endroit.
+    await page.mouse.click(x, y);
     await expect(fenetre(page).getByRole("button", { name: `${nom} ajouté aux canaux lus` })).toBeVisible();
+    await page.mouse.click(x, y, { clickCount: 2 });
     await expect(fenetre(page).getByRole("button", { name: suivante ?? "" })).not.toHaveAttribute("aria-disabled", "true");
     await expect(fenetre(page).getByRole("status").filter({ hasText: `${nom} ajouté aux canaux lus.` })).toHaveCount(1);
   });
