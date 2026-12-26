@@ -1,7 +1,7 @@
 # 0007. Les données d'un service sont lues par le moteur, pas par la page
 
 - **Date** : 2026-12-24, consignée le 2026-12-26
-- **Statut** : proposé
+- **Statut** : accepté
 - **Équipe** : onglets
 - **Équipes engagées** : onglets, chat
 - **Tickets et PR** : #1246, #1247, #1249, #1262, #1274, #1276, #1283, #1318

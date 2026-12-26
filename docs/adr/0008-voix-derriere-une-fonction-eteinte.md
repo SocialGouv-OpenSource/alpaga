@@ -1,7 +1,7 @@
 # 0008. La voix du PARC tourne sur le poste, derrière une fonction Cargo éteinte
 
 - **Date** : 2026-12-24, consignée le 2026-12-26
-- **Statut** : proposé
+- **Statut** : accepté
 - **Équipe** : onglets
 - **Équipes engagées** : onglets, chat
 - **Tickets et PR** : #1264, #1273, #1275, #1284, #1285, #1318
@@ -30,7 +30,9 @@ Reconnaître la parole demande un moteur de calcul en C++ et un modèle de plusi
 - L'équipe du chat a accepté `ct2rs-sys` dans ces termes : optionnelle, éteinte, version épinglée (#1284). Une montée de version se relit comme celle d'une dépendance native.
 - Les licences de la bibliothèque et du modèle sont permissives, et leurs textes se livrent avec le modèle. Changer de moteur de calcul demande de refaire cette vérification.
 - Sous Windows, la bibliothèque doit être compilée optimisée : sinon, une phrase attend plusieurs fois plus longtemps. Un build Windows avec `voix` doit le vérifier.
-- **Avant de l'allumer**, il reste à prouver dans une vraie app, sur Mac, qu'un micro coupé ne se rouvre pas (#1285).
+- **Avant de l'allumer**, il reste :
+  - à prouver dans une vraie app, sur Mac, qu'un micro coupé ne se rouvre pas (#1285) ;
+  - à prévenir les personnes présentes dans la salle, et à montrer sur l'écran quand le micro écoute. Le son ne quitte pas le poste, mais ce micro entend des gens qui n'ont rien demandé.
 
 ## Options écartées
 

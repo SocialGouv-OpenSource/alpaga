@@ -41,3 +41,5 @@ Le dépôt est public : ni nom de personne, ni adresse de serveur, ni secret, ni
 | [0002](0002-integrations-eteintes-par-defaut.md) | Une intégration en onglet reste éteinte tant que le poste ne l'allume pas | accepté | onglets |
 | [0003](0003-iterion-dans-le-bac-du-systeme.md) | iterion tourne dans le bac de processus du système | accepté | synthèse |
 | [0004](0004-parite-par-contrat.md) | La parité entre le cloud et le poste tient par contrat | accepté | synthèse |
+| [0007](0007-donnees-lues-par-le-moteur.md) | Les données d'un service sont lues par le moteur, pas par la page | accepté | onglets |
+| [0008](0008-voix-derriere-une-fonction-eteinte.md) | La voix du PARC tourne sur le poste, derrière une fonction Cargo éteinte | accepté | onglets |
