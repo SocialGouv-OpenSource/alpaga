@@ -277,12 +277,14 @@ CodeQL est l'analyse statique de GitHub. Elle suit une donnée depuis son entré
 - **Ce qui est écarté** (`.github/codeql/codeql-config.yml`) : les copies de ruma, le code généré pour Android et les captures, comme dans Sonar. Les essais restent analysés.
 - **Rust sans compilation** : c'est le mode `none`, le seul que CodeQL propose pour Rust. CodeQL télécharge quand même les dépendances, puis compile et lance leurs scripts de build et leurs macros. Le job n'a donc aucun secret, et son seul droit d'écriture est celui des alertes.
 - **Aucun cache** (`trap-caching: false`) : `main` en écrirait un à chaque commit, que seule l'analyse d'une PR relirait, dans les 10 Gio de caches du dépôt (#1223).
+- **Durées**, mesurées le 26/12 sur toute une branche : Rust 14 min, TypeScript et JavaScript 1 min 16 s, les workflows 32 s.
+- **Le journal de la CI est public** : il ne donne que le nom des requêtes lancées, la même ligne qu'une requête ait trouvé quelque chose ou non.
 
 Limites :
 
 - Une PR n'est pas analysée : une faille se voit après la fusion, sur `main`.
 - Sur la PR qui touche le workflow, CodeQL ne signale que les lignes que la PR change. C'est un essai du workflow, pas un inventaire. Pour analyser une branche entière : `gh workflow run codeql.yml --ref <branche>`.
-- Rust est analysé sous Linux. Les fichiers que Linux ne compile pas (ceux de l'iPhone, du Mac et de Windows) sont lus sans leurs types ni leurs macros : huit fichiers au premier essai.
+- Rust est analysé sous Linux. Les fichiers que Linux ne compile pas (ceux de l'iPhone, du Mac et de Windows) sont lus sans leurs types ni leurs macros : huit fichiers au premier essai. Sur 175 fichiers Rust, 5 sont lus avec des erreurs.
 - Ni le Kotlin de l'app Android, qui demanderait un build Gradle, ni les scripts shell, que CodeQL ne sait pas lire, ni le script Python ne sont analysés.
 - CodeQL lit notre code, pas celui des dépendances : leurs failles connues sont l'affaire de `audit.yml`.
 - Un signalement se vérifie avant de se corriger. Un faux positif s'écarte dans l'onglet Security, avec sa raison.
