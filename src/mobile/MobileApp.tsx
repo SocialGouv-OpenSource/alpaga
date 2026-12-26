@@ -36,6 +36,7 @@ import { useIncomingShare } from "./incoming";
 import { IncomingShareDialog, IncomingShareWaiting } from "./IncomingShare";
 import { closeSheet, closeTeams, getNav, openSheet, resetNav, setTab, useNav, type Tab } from "./nav";
 import { ActionSheet, findMessage } from "./Sheets";
+import { swipeToReply } from "./swipeReply";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
 
@@ -404,7 +405,7 @@ function RhsLayer() {
   const room = rhs.kind === "thread" ? rhs.roomId : "";
   const thread = rhs.kind === "thread" ? rhs.rootId : "";
   return (
-    <div className="m-layer m-rhs" data-room={room || undefined} data-thread={thread}>
+    <div ref={swipeToReply} className="m-layer m-rhs" data-room={room || undefined} data-thread={thread}>
       <RightPanel />
     </div>
   );

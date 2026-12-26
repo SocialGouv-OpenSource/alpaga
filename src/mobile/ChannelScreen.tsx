@@ -25,6 +25,7 @@ import type { Channel } from "../lib/types";
 import { RoomIcon, SyncBanner } from "./Home";
 import { IconBack } from "./icons";
 import { openSheet } from "./nav";
+import { swipeToReply } from "./swipeReply";
 
 function subtitle(c: Channel, external: boolean | null): string {
   if (c.kind === "dm") return c.encrypted ? "Message direct · chiffré" : "Message direct";
@@ -83,6 +84,7 @@ export function ChannelScreen({ c, covered }: { c: Channel; covered: boolean }) 
 
   return (
     <section
+      ref={swipeToReply}
       className="m-layer m-channel"
       aria-label={channelTitle(c)}
       data-room={c.id}
