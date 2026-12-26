@@ -648,6 +648,55 @@ html.mobile .msg.editing {
 html.mobile .msg.pressed {
   background: var(--hover);
 }
+/* Glissé vers la droite pour y répondre (#963, swipeReply.ts) : le message suit le doigt, et
+   le rond de la réponse arrive du bord. Il se remplit quand lever le doigt suffit. */
+html.mobile .msg[data-swipe] {
+  transform: translateX(var(--swipe));
+}
+html.mobile .msg[data-swipe]::before,
+html.mobile .msg[data-swipe]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -44px;
+  width: 36px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 50%;
+}
+html.mobile .msg[data-swipe]::before {
+  background: var(--hover);
+}
+/* Les guillemets de « Répondre en citant » (IconQuoteReply). */
+html.mobile .msg[data-swipe]::after {
+  background: var(--muted);
+  -webkit-mask: var(--quote-reply) center / 20px no-repeat;
+  mask: var(--quote-reply) center / 20px no-repeat;
+  --quote-reply: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0c0 4-2 7-5 8M19 9a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0c0 4-2 7-5 8'/%3E%3C/svg%3E");
+}
+html.mobile .msg[data-swipe="ready"]::before {
+  background: var(--btn);
+}
+html.mobile .msg[data-swipe="ready"]::after {
+  background: #fff;
+}
+html.mobile .msg[data-swipe="back"] {
+  transition: transform 0.15s ease-out;
+}
+/* Sans animation : le message ne bouge pas, le rond paraît sur place quand lever le doigt suffit. */
+@media (prefers-reduced-motion: reduce) {
+  html.mobile .msg[data-swipe] {
+    transform: none;
+  }
+  html.mobile .msg[data-swipe]::before,
+  html.mobile .msg[data-swipe]::after {
+    left: 12px;
+  }
+  html.mobile .msg[data-swipe]:not([data-swipe="ready"])::before,
+  html.mobile .msg[data-swipe]:not([data-swipe="ready"])::after {
+    content: none;
+  }
+}
 html.mobile .msg:hover .msg-gutter time {
   visibility: hidden;
 }
