@@ -333,3 +333,21 @@ describe("repli en texte brut", () => {
     expect(warn).toHaveBeenCalledOnce();
   });
 });
+
+describe("cellules d'un tableau", () => {
+  /** Le texte des cellules, ligne par ligne. */
+  const lignes = (markdown: string) =>
+    elements(parseMarkdown(markdown))
+      .filter((e) => e.tag === "tr")
+      .map((ligne) => ligne.children.map((cellule) => text([cellule])));
+
+  it.each([
+    ["a|b\n-|-\n1|2", [["a", "b"], ["1", "2"]]],
+    ["|a|b|\n|-|-|\n||2|", [["a", "b"], ["", "2"]]],
+    ["a\\|b|c\n-|-\n1|2\\|3", [["a|b", "c"], ["1", "2|3"]]],
+    ["a|b\n-|-\n\\|\\||\\|", [["a", "b"], ["||", "|"]]],
+    ["a|b\\|\n-|-", [["a", "b|"]]],
+  ])("%j", (markdown, attendu) => {
+    expect(lignes(markdown)).toEqual(attendu);
+  });
+});
