@@ -19,6 +19,7 @@ import {
   keptRooms,
   newDraft,
   NO_ENGINE,
+  sameAddress,
   scopeBlocker,
   shownRooms,
   trialInputs,
@@ -70,6 +71,7 @@ import type {
   BrowseItem,
   Channel,
   DigestConfig,
+  DigestConfigSent,
   DigestState,
   DoNotDisturb,
   EngineProgress,
@@ -2365,6 +2367,23 @@ export async function saveDigest() {
       showDigest();
     } else notify(done);
   } catch (e) {
+    // Le moteur range et annonce, puis ouvre la fenêtre de confirmation : rangés malgré l’échec de
+    // celle-ci, les réglages ne sont pas refusés. La fenêtre devient les réglages, et dit comment la rouvrir.
+    if (sameAccount() && savedDespite(events, sent)) {
+      if (wizard) digestActivating = true;
+      const said = `Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte (${errorText(e)})\u00a0: «\u00a0Rouvrir la fenêtre de confirmation\u00a0» la rouvre.`;
+      if (!live()) {
+        if (state.modal === "digest") openDigestSetup();
+        else setState({ digestSetup: null });
+        notify(said);
+        return;
+      }
+      setState({ digestSetup: null });
+      openDigestSetup();
+      patchSetup({ notice: said });
+      announce(said);
+      return;
+    }
     if (live()) patchSetup({ saving: false, error: errorText(e) });
     else if (sameAccount()) {
       const refused = `Synthèse\u00a0: réglages non enregistrés (${errorText(e)})`;
@@ -2374,6 +2393,25 @@ export async function saveDigest() {
   } finally {
     if (digestSaving === saving) digestSaving = null;
   }
+}
+
+/**
+ * Les réglages envoyés sont-ils rangés malgré l’échec de la commande ? Un état reçu depuis le clic
+ * (`events`) les montre activés, l’adresse en attente de sa fenêtre, et le service, la consigne et
+ * le rythme envoyés. Jugé sur l’état que le moteur a annoncé, jamais sur le texte de l’erreur.
+ */
+function savedDespite(events: number, sent: DigestConfigSent): boolean {
+  const d = state.digest;
+  return (
+    events !== digestEvents &&
+    d.enabled &&
+    d.pendingAddress !== null &&
+    !!d.config &&
+    sameAddress(d, sent.service.baseUrl) &&
+    d.config.service.model === sent.service.model &&
+    d.config.brief === sent.brief &&
+    JSON.stringify(d.config.schedule) === JSON.stringify(sent.schedule)
+  );
 }
 
 const SAVED_BEFORE_EDIT =

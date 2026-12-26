@@ -745,3 +745,16 @@ input[type="checkbox"]:disabled {
 .menu-item.menu-danger {
   color: var(--danger-text);
 }
+
+/* Un libellé qui garde la largeur du plus long (« Ajouté » et « Ajouter ») : la cale, cachée, n'est pas du texte. */
+.same-width {
+  display: inline-grid;
+}
+.same-width > span,
+.same-width::after {
+  grid-area: 1 / 1;
+}
+.same-width::after {
+  content: attr(data-widest);
+  visibility: hidden;
+}

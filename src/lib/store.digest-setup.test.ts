@@ -1849,6 +1849,75 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.");
   });
 
+  // -------------------------------------- rangés, mais la fenêtre de confirmation ne s'est pas ouverte
+
+  const NOT_OPENED = "fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.";
+  const SAVED_NOT_OPENED =
+    "Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte (fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.)\u00a0: «\u00a0Rouvrir la fenêtre de confirmation\u00a0» la rouvre.";
+  /** Ce que le moteur range de ce qui lui a été envoyé, et annonce, avant d'ouvrir la fenêtre. */
+  const stored = (sent: DigestConfig, over: Partial<DigestState> = {}) => waiting({ config: sent, pendingAddress: sent.service.baseUrl, ...over });
+
+  it("« Activer » rangé, la fenêtre de confirmation non ouverte : pas un refus ; les réglages prennent la place et disent comment la rouvrir", async () => {
+    await open();
+    await fill();
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().kind).toBe("settings");
+    expect(setup().error).toBeNull();
+    expect(setup().notice).toBe(SAVED_NOT_OPENED);
+    expect(getState().spoken).toBe(SAVED_NOT_OPENED);
+    // La clé confirmée ensuite : « Synthèse activée. » est dit, et la vue s'ouvre.
+    engine.events?.digest(stored(sent, { hasKey: true, pendingAddress: null }));
+    expect(getState().spoken).toBe("Synthèse activée.");
+    expect(getState()).toMatchObject({ modal: null, view: "digest", digestSetup: null });
+  });
+
+  it("« Enregistrer » vers une autre adresse, rangé mais la fenêtre non ouverte, la fenêtre fermée : un message le dit, pas un refus", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(getState().toast).toBe(SAVED_NOT_OPENED);
+    expect(getState().digestSetup).toBeNull();
+  });
+
+  it("la même erreur sans réglages rangés depuis le clic, ou avec d'autres : c'est un refus", async () => {
+    await open();
+    await fill();
+    void saveDigest();
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().error).toBe(NOT_OPENED);
+    expect(setup().notice).toBeNull();
+    // Un état reçu depuis le clic, mais pas ce qui a été envoyé (une autre consigne) : un refus aussi.
+    void saveDigest();
+    const sent = engine.configures[1].args[0] as DigestConfig;
+    engine.events?.digest(stored({ ...sent, brief: "Une autre consigne." }));
+    engine.configures[1].reject(NOT_OPENED);
+    await settle();
+    expect(setup().error).toBe(NOT_OPENED);
+  });
+
+  it("réglages déjà en attente de leur fenêtre, renvoyés tels quels et refusés sans état nouveau : c'est un refus", async () => {
+    await open(waiting());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-2" });
+    editDigestDraft({ model: "modele" });
+    void saveDigest();
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().error).toBe(NOT_OPENED);
+    expect(setup().notice).toBeNull();
+  });
+
   it("l'assistant rouvert pendant « Activer », une réponse changée, remplacé, puis l'activation refusée : le refus seul ; rouvert, la réponse est là", async () => {
     await open();
     await fill();

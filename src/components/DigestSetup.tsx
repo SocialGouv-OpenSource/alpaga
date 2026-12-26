@@ -560,6 +560,19 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
 }
 
 /**
+ * Un libellé qui garde la largeur du plus long : « Ajouté » plus étroit que « Ajouter » élargirait
+ * le nom de la rangée, qui pourrait perdre une ligne et faire remonter les rangées d’en dessous.
+ */
+function SameWidth({ text, widest }: { text: string; widest: string }) {
+  // La cale (`::after`, voir `.same-width`) n’est pas du texte : le bouton ne dit que `text`.
+  return (
+    <span className="same-width" data-widest={widest}>
+      <span>{text}</span>
+    </span>
+  );
+}
+
+/**
  * Une rangée à confirmer. Rangée, elle reste à sa place, ses deux boutons aussi, inertes
  * (`aria-disabled`) : le choisi dit « Ajouté » ou « Écarté ». Rien ne remonte ni ne disparaît sous
  * le pointeur ou le focus : un double-clic, ou la frappe suivante, ne range pas la rangée d’après.
@@ -595,7 +608,7 @@ function PendingRow({
         aria-disabled={inert || undefined}
         onClick={act(true)}
       >
-        {done ? "Ajouté" : "Ajouter"}
+        <SameWidth text={done ? "Ajouté" : "Ajouter"} widest="Ajouter" />
       </button>
       <button
         type="button"
@@ -604,7 +617,7 @@ function PendingRow({
         aria-disabled={inert || undefined}
         onClick={act(false)}
       >
-        {done === false ? "Écarté" : "Écarter"}
+        <SameWidth text={done === false ? "Écarté" : "Écarter"} widest="Écarter" />
       </button>
     </div>
   );
@@ -1278,7 +1291,16 @@ function DigestSettings({ setup }: FieldsProps) {
     const el = body.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let held = 0;
+    let width = 0;
     const grown = new ResizeObserver(() => {
+      // Une autre largeur (la fenêtre du système redimensionnée) : la hauteur repart de ce qu’elle
+      // est à cette largeur, au lieu de garder la place vide de la plus étroite.
+      const now = el.getBoundingClientRect().width;
+      if (now !== width) {
+        width = now;
+        held = 0;
+        el.style.minHeight = "";
+      }
       const h = el.getBoundingClientRect().height;
       if (h <= held) return;
       held = h;
