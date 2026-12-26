@@ -29,17 +29,20 @@ jobs:
           persist-credentials: false
 
       # Avant la demi-heure de construction : une faute dans un script se voit ici.
-      - name: Syntaxe des deux scripts
+      - name: Syntaxe des deux scripts, et de leur C#
         shell: pwsh
         run: |
           $fautes = 0
           foreach ($nom in "essai-onglets-windows.ps1", "essai-onglets-intruse.ps1") {
             $jetons = $null; $erreurs = $null
             $chemin = (Resolve-Path "outils/$nom").Path
-            [System.Management.Automation.Language.Parser]::ParseFile($chemin, [ref] $jetons, [ref] $erreurs) | Out-Null
+            $arbre = [System.Management.Automation.Language.Parser]::ParseFile($chemin, [ref] $jetons, [ref] $erreurs)
             foreach ($e in $erreurs) { Write-Host "::error file=outils/$nom,line=$($e.Extent.StartLineNumber)::$($e.Message)" }
             Write-Host "$nom : $($jetons.Count) jetons, $($erreurs.Count) erreurs"
             $fautes += $erreurs.Count
+            # Et le C# qu'ils portent.
+            $arbre.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Value -like "*public static class*" }, $true) |
+              ForEach-Object { Add-Type -TypeDefinition $_.Value -ErrorAction Stop; Write-Host "$nom : C# compilé" }
           }
           if ($fautes) { exit 1 }
 

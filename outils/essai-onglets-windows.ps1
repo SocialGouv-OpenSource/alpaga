@@ -66,16 +66,57 @@ public static class Poste {
   [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint quoi);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
-  // Un vrai clic, en bas au milieu de la fenêtre. Faux si ce point n'est pas à elle.
-  public static bool Cliquer(IntPtr h) {
-    var r = new int[4];
-    if (!GetWindowRect(h, r)) return false;
-    var p = new Point { X = (r[0] + r[2]) / 2, Y = r[3] - 90 };
-    if (GetAncestor(WindowFromPoint(p), 2) != h) return false;
-    SetCursorPos(p.X, p.Y);
-    System.Threading.Thread.Sleep(200);
-    mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(4, 0, 0, 0, UIntPtr.Zero);
-    return true;
+  delegate bool Visite(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Visite v, IntPtr p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  // La plus grande fenêtre visible du programme, ou zéro. Pas MainWindowHandle : l'app a aussi une
+  // fenêtre technique, dite visible et sans taille, qu'il rend parfois.
+  public static IntPtr Fenetre(int programme) {
+    IntPtr trouvee = IntPtr.Zero;
+    long plus = 100000;
+    EnumWindows((h, p) => {
+      uint pid;
+      GetWindowThreadProcessId(h, out pid);
+      var r = new int[4];
+      if (pid == (uint)programme && IsWindowVisible(h) && GetWindowRect(h, r)) {
+        long aire = (long)(r[2] - r[0]) * (r[3] - r[1]);
+        if (aire > plus) { plus = aire; trouvee = h; }
+      }
+      return true;
+    }, IntPtr.Zero);
+    return trouvee;
+  }
+  // Un vrai clic dans la fenêtre, au premier endroit où rien ne la couvre. Rend ce qui s'est passé.
+  public static string Cliquer(IntPtr h) {
+    // En pixels de l'écran, quelle que soit l'échelle.
+    IntPtr avant = SetThreadDpiAwarenessContext(new IntPtr(-4));
+    try {
+      var r = new int[4];
+      if (!GetWindowRect(h, r)) return "fenêtre sans place";
+      string vu = "fenêtre de " + (r[2] - r[0]) + " × " + (r[3] - r[1]) + " en " + r[0] + ", " + r[1];
+      foreach (int y in new[] { 85, 70, 55, 40 })
+        foreach (int x in new[] { 50, 25, 75 }) {
+          var p = new Point { X = r[0] + (r[2] - r[0]) * x / 100, Y = r[1] + (r[3] - r[1]) * y / 100 };
+          IntPtr dessus = GetAncestor(WindowFromPoint(p), 2);
+          if (dessus != h) {
+            var classe = new System.Text.StringBuilder(200);
+            GetClassNameW(dessus, classe, 200);
+            vu += " ; à " + p.X + ", " + p.Y + " : " + classe;
+            continue;
+          }
+          SetCursorPos(p.X, p.Y);
+          System.Threading.Thread.Sleep(200);
+          mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+          System.Threading.Thread.Sleep(80);
+          mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+          for (int i = 0; i < 10 && GetForegroundWindow() != h; i++) System.Threading.Thread.Sleep(100);
+          return (GetForegroundWindow() == h ? "devant" : "resté derrière") + " après un clic à " + p.X + ", " + p.Y + " ; " + vu;
+        }
+      return "couverte partout ; " + vu;
+    } finally { SetThreadDpiAwarenessContext(avant); }
   }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string d, int n, byte[] m);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(byte[] m, int f);
@@ -199,8 +240,8 @@ function Parcourir([string] $passage, [string] $Autre = "rien") {
   $env:ESSAI_ONGLETS_AUTO = "1"
   $app = Start-Process $exe -PassThru -RedirectStandardOutput (Join-Path $Sortie "sortie-$passage.log") -RedirectStandardError (Join-Path $Sortie "erreurs-$passage.log")
   Remove-Item Env:ESSAI_ONGLETS_AUTO
-  for ($i = 0; $i -lt 60 -and -not $app.HasExited -and $app.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $app.Refresh() }
-  if (-not $tenue) { Voir "$passage : la fenêtre est devant au départ" ([Poste]::Devant($app.MainWindowHandle)) }
+  for ($i = 0; $i -lt 60 -and -not $app.HasExited -and [Poste]::Fenetre($app.Id) -eq 0; $i++) { Start-Sleep -Milliseconds 500 }
+  if (-not $tenue) { Voir "$passage : la fenêtre est devant au départ" ([Poste]::Devant([Poste]::Fenetre($app.Id))) }
   $prises = 0
   $passee = $false
   $attente = $null
@@ -226,7 +267,8 @@ function Parcourir([string] $passage, [string] $Autre = "rien") {
       Voir "$passage : rien n'est parti pendant l'attente" ($texte -notmatch "auto \| (OK|ÉCHEC) \| (la page de l'onglet prend|Ctrl)")
       Remove-Item "$vu.garde"
       Start-Sleep -Milliseconds 400
-      Voir "$passage : un clic dans la fenêtre de l'app" ([Poste]::Cliquer($app.MainWindowHandle))
+      $dit = [Poste]::Cliquer([Poste]::Fenetre($app.Id))
+      Voir "$passage : un clic met la fenêtre de l'app devant ($dit)" ($dit -like "devant*")
     }
     while ($prises -lt $voulues.Count) {
       $prises++
