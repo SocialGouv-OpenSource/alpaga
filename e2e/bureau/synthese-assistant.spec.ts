@@ -1204,21 +1204,31 @@ test.describe("canaux rejoints depuis, à confirmer (#1023)", () => {
   test("la hauteur du choix « Tous », au-dessus des rangées, ne dépend pas de son compte, à toute largeur", async ({ page }) => {
     await ouvrir(page);
     const choix = fenetre(page).locator("label").filter({ hasText: /^Tous les canaux que la synthèse peut lire/ });
-    const ecarts: string[] = [];
-    for (let largeur = 320; largeur <= 1100; largeur += 2) {
-      await page.setViewportSize({ width: largeur, height: 800 });
-      // Une copie du choix, posée à côté, au compte plus long : sa hauteur doit rester la même.
-      const [ici, plusLong] = await choix.evaluate((label) => {
+    // La largeur du choix aux deux bouts : fenêtre de 320 px, puis de 1100 px.
+    await page.setViewportSize({ width: 320, height: 800 });
+    const etroit = await choix.evaluate((label) => label.getBoundingClientRect().width);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const large = await choix.evaluate((label) => label.getBoundingClientRect().width);
+    // Entre les deux, pixel par pixel, en une fois : le retour à la ligne ne dépend que de la largeur
+    // du choix. Une copie au compte plus long, posée à côté, doit garder la même hauteur.
+    const ecarts = await choix.evaluate(
+      (label, [min, max]) => {
         const copie = label.cloneNode(true) as HTMLElement;
         const textes = document.createTreeWalker(copie, NodeFilter.SHOW_TEXT);
         for (let t = textes.nextNode(); t; t = textes.nextNode()) t.textContent = (t.textContent ?? "").replace(/\d+(?= can(?:al|aux) )/, "1000");
         label.after(copie);
-        const hauteurs = [label.getBoundingClientRect().height, copie.getBoundingClientRect().height];
+        const trouves: string[] = [];
+        for (let largeur = Math.floor(min); largeur <= Math.ceil(max); largeur++) {
+          label.style.width = copie.style.width = `${largeur}px`;
+          const [ici, plusLong] = [label.getBoundingClientRect().height, copie.getBoundingClientRect().height];
+          if (ici !== plusLong) trouves.push(`${largeur} px : ${ici} → ${plusLong}`);
+        }
         copie.remove();
-        return hauteurs;
-      });
-      if (ici !== plusLong) ecarts.push(`${largeur} px : ${ici} → ${plusLong}`);
-    }
+        label.style.width = "";
+        return trouves;
+      },
+      [etroit, large],
+    );
     expect(ecarts).toEqual([]);
   });
 
