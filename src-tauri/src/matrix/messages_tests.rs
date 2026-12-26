@@ -3,6 +3,7 @@
 //! quand le serveur refuse ou ne répond plus (#158, #159). Sur le banc d'essai
 //! de `session_tests` : faux serveur Matrix, faux hôte, sans réseau.
 
+use crate::matrix::session_tests::mock_server;
 use std::time::{Duration, Instant};
 
 use matrix_sdk::{
@@ -13,7 +14,7 @@ use matrix_sdk::{
         mocks::{MatrixMockServer, RoomContextResponseTemplate},
         wiremock::{
             Mock, ResponseTemplate,
-            matchers::{method, path},
+            matchers::{method, path, path_regex},
         },
     },
 };
@@ -23,7 +24,7 @@ use serde_json::{Value, json};
 use super::{
     MatrixService,
     compose::OutgoingMentions,
-    session_tests::{Bench, open_for, user_id},
+    session_tests::{Bench, open_for, quiet_sliding_sync, user_id},
 };
 use crate::model::Focus;
 
@@ -65,7 +66,13 @@ fn sync_response() -> Value {
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé et
 /// affiché comme à l'écran : ses deux messages sont dans la timeline.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : sur une machine lente, avant que la timeline
+/// montre les messages, qui ne reviendraient plus (#1298).
 pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;
@@ -158,7 +165,7 @@ fn mention_link() -> String {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modification_d_un_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$modification")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -186,7 +193,7 @@ async fn modification_d_un_message() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modification_qui_ajoute_une_mention() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$modification")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -204,7 +211,7 @@ async fn modification_qui_ajoute_une_mention() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suppression_d_un_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_redact().ok(event_id!("$suppression")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -219,7 +226,7 @@ async fn suppression_d_un_message() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn envoi_avec_et_sans_mention() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$envoi")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -250,11 +257,127 @@ async fn envoi_avec_et_sans_mention() {
     assert_eq!(with["m.mentions"], json!({ "user_ids": [OTHER] }), "{with}");
 }
 
+/// Une réponse de l'autre membre à `quoted`, arrivée par la synchronisation.
+async fn receive_reply(bench: &Bench, server: &MatrixMockServer, id: &str, quoted: &str) {
+    let reply = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": 6,
+        "content": { "msgtype": "m.text", "body": "Je confirme",
+                     "m.relates_to": { "m.in_reply_to": { "event_id": quoted } } },
+    });
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": format!("apres-{id}"),
+            "rooms": { "join": { ROOM: { "timeline": { "events": [reply], "limited": false } } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    bench.service.client().await.unwrap().sync_once(SyncSettings::default()).await.unwrap();
+}
+
+/// Attend que le dernier envoi à la page donne la citation de `id` dans l'état
+/// `state`. Un état gardé sans fin est le défaut cherché : l'attente est courte.
+async fn quote_when(bench: &Bench, moment: &str, id: &str, state: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let last = bench.emitted("timeline").pop().unwrap_or_default();
+        let items = last["items"].as_array().cloned().unwrap_or_default();
+        let quote = items.iter().find(|item| item["eventId"] == id).map(|item| item["replyTo"].clone());
+        if let Some(quote) = &quote
+            && quote["state"] == state
+        {
+            return quote.clone();
+        }
+        assert!(Instant::now() < deadline, "{moment} : citation de {id}, {state} attendu, reçu {quote:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Une citation se retrouve quand le canal est reconstruit (#1093) : retour dans un
+/// canal quitté des yeux, ou saut à une date puis retour au direct. Elle restait sur « Recherche du message cité… »
+/// pour toute la session. Introuvable, elle le dit, sans être redemandée à
+/// chaque envoi de la liste.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_citation_revient_apres_un_saut_dans_le_canal() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let event = |id: &str| path_regex(format!(r"/rooms/.*/event/(%24|\$){id}$"));
+    let old = |id: &str, content: Value| {
+        json!({ "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": 1, "room_id": ROOM,
+                "content": content })
+    };
+    let found = old("$cite", json!({ "msgtype": "m.text", "body": "Réunion lundi ?" }));
+    Mock::given(method("GET"))
+        .and(event("cite"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(found))
+        .mount(server.server())
+        .await;
+    // Une réaction ne se cite pas : le SDK laisse alors la recherche « en cours ».
+    let reaction = json!({
+        "type": "m.reaction", "sender": OTHER, "event_id": "$reaction", "origin_server_ts": 1, "room_id": ROOM,
+        "content": { "m.relates_to": { "rel_type": "m.annotation", "event_id": "$ailleurs", "key": "👍" } },
+    });
+    Mock::given(method("GET"))
+        .and(event("reaction"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reaction))
+        .mount(server.server())
+        .await;
+    let asked = async |id: &str| {
+        let requests = server.server().received_requests().await.unwrap_or_default();
+        requests
+            .iter()
+            .filter(|request| {
+                request.url.path().ends_with(&format!("/event/${id}"))
+                    || request.url.path().ends_with(&format!("/event/%24{id}"))
+            })
+            .count()
+    };
+
+    bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    receive_reply(&bench, &server, "$reponse", "$cite").await;
+    assert_eq!(quote_when(&bench, "première ouverture", "$reponse", "ready").await["excerpt"], "Réunion lundi ?");
+
+    // Quitter le canal, puis y revenir : le cas de tous les jours.
+    bench.service.timeline_close(ROOM.into(), None).await;
+    let before = bench.emitted("timeline").len();
+    bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    // Le dernier envoi d'avant montrait déjà la citation : seuls comptent les suivants.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while bench.emitted("timeline").len() == before {
+        assert!(Instant::now() < deadline, "rien d'envoyé au retour dans le canal");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let quote = quote_when(&bench, "retour dans le canal", "$reponse", "ready").await;
+    assert_eq!(quote["excerpt"], "Réunion lundi ?");
+
+    // Le saut, puis le retour : la timeline est reconstruite deux fois.
+    let context =
+        RoomContextResponseTemplate::new(old_message("$ancien", 2, "Le compte rendu")).start("debut").end("fin");
+    server.mock_room_event_context().ok(context).mount().await;
+    bench.service.clone().timeline_focus(ROOM.into(), "$ancien".into()).await.unwrap();
+    wait_for_ids(&bench, &["$ancien"]).await;
+    bench.service.timeline_close(ROOM.into(), None).await;
+    bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    assert_eq!(quote_when(&bench, "retour au direct", "$reponse", "ready").await["excerpt"], "Réunion lundi ?");
+
+    // Un message effacé du serveur, puis une réaction : « Message introuvable ».
+    receive_reply(&bench, &server, "$sans-cite", "$perdu").await;
+    quote_when(&bench, "message effacé du serveur", "$sans-cite", "missing").await;
+    receive_reply(&bench, &server, "$cite-reaction", "$reaction").await;
+    quote_when(&bench, "réaction citée", "$cite-reaction", "missing").await;
+    let before = (asked("perdu").await, asked("reaction").await);
+    // D'autres messages arrivent : rien n'est redemandé.
+    receive_reply(&bench, &server, "$encore", MINE).await;
+    quote_when(&bench, "message suivant", "$encore", "ready").await;
+    quote_when(&bench, "message suivant", "$cite-reaction", "missing").await;
+    assert_eq!((asked("perdu").await, asked("reaction").await), before);
+}
+
 /// Répondre en citant (#603) : la réponse porte `m.in_reply_to`, comme dans
 /// Tchap, et l'auteur cité est mentionné, donc prévenu.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reponse_citee() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$reponse")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -273,7 +396,7 @@ async fn reponse_citee() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn suppression_refusee_par_le_serveur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_redact().respond_with_code_and_json(403, forbidden()).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -284,7 +407,7 @@ async fn suppression_refusee_par_le_serveur() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modification_refusee_par_le_serveur() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().respond_with_code_and_json(403, forbidden()).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -297,7 +420,7 @@ async fn modification_refusee_par_le_serveur() {
 /// ni mention, donc sans prévenir à nouveau personne.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn transfert_d_un_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     server.mock_room_send().ok(event_id!("$transfert")).mount().await;
     let bench = session_with_room(&server).await;
 
@@ -312,7 +435,7 @@ async fn transfert_d_un_message() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn envoi_apres_une_coupure() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     // Coupure : le serveur répond 503 aux trois essais du premier message.
     let unavailable = json!({ "errcode": "M_UNKNOWN", "error": "indisponible" });
     server.mock_room_send().respond_with_code_and_json(503, unavailable).up_to_n_times(3).mount().await;
@@ -388,7 +511,7 @@ async fn wait_for_ids(bench: &Bench, expected: &[&str]) {
 /// direct.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canal_ouvert_sur_un_ancien_message() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let context = RoomContextResponseTemplate::new(old_message("$ancien", 2, "Le compte rendu"))
         .events_before(vec![old_message("$avant", 1, "Avant")])
@@ -416,4 +539,59 @@ async fn canal_ouvert_sur_un_ancien_message() {
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
     wait_for_ids(&bench, &[MINE, THEIRS]).await;
     assert!(!bench.service.is_focused(&key), "le canal n'est plus centré");
+}
+
+/// Transférer un message n'envoie ni la citation de repli d'une réponse ni
+/// son HTML (`<mx-reply>`), qui citent un autre message et son auteur, même
+/// quand le SDK ne le voit pas comme une réponse (dans un fil, la réponse
+/// d'Element Android) ; les lignes citées tapées d'une réponse repartent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_transfert_n_envoie_pas_la_citation_de_repli() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$transfert")).mount().await;
+    let bench = session_with_room(&server).await;
+    let unseen = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$sans-relation", "origin_server_ts": 6,
+        "content": {
+            "msgtype": "m.text", "body": format!("> <{OTHER}> Le badge marche ?\n\nOui"),
+            "format": "org.matrix.custom.html",
+            "formatted_body": format!("<mx-reply><blockquote><a href=\"https://matrix.to/#/{ROOM}/$q\">En réponse à</a> <a href=\"https://matrix.to/#/{OTHER}\">{OTHER}</a><br>Le badge marche ?</blockquote></mx-reply>Oui"),
+        },
+    });
+    let typed = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$tapee", "origin_server_ts": 7,
+        "content": { "msgtype": "m.text", "body": "> <3 merci\n\nÀ tous", "m.relates_to": { "m.in_reply_to": { "event_id": THEIRS } } },
+    });
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s2",
+            "rooms": { "join": { ROOM: { "timeline": { "events": [unseen, typed], "limited": false } } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    bench.service.client().await.unwrap().sync_once(SyncSettings::default()).await.unwrap();
+    let timeline = bench.service.timeline(ROOM, None).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while timeline
+        .items()
+        .await
+        .iter()
+        .filter_map(|item| item.as_event()?.event_id().map(|id| id.to_string()))
+        .filter(|id| id == "$tapee" || id == "$sans-relation")
+        .count()
+        < 2
+    {
+        assert!(Instant::now() < deadline, "les messages ne sont pas arrivés");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    for id in ["$sans-relation", "$tapee"] {
+        bench.service.clone().forward_message(ROOM.into(), None, id.into(), ROOM.into()).await.unwrap();
+    }
+    let sent = received(&server, "/send/m.room.message/", 2).await;
+    let (first, second) = (&sent[0].1, &sent[1].1);
+    assert_eq!(first["body"], "Oui", "{first}");
+    assert!(!first.to_string().contains(OTHER) && !first.to_string().contains("mx-reply"), "{first}");
+    assert_eq!(second["body"], "> <3 merci\n\nÀ tous", "{second}");
 }

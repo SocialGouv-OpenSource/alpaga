@@ -15,6 +15,7 @@
 // Le moteur est écrit pour l'app : une partie ne sert pas à la TUI.
 #![allow(dead_code, unused_imports, unused_variables)]
 
+pub mod identite;
 #[cfg(desktop)]
 pub mod logs;
 pub mod matrix;

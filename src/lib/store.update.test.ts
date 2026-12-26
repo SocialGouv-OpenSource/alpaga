@@ -65,7 +65,7 @@ vi.mock("./tauri", () => {
   };
 });
 
-const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, loadUpdateMode, setDraft, setState, start, startUpdateChecks } =
+const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, loadUpdateMode, setDraft, setState, start, startUpdateChecks, updateNow } =
   await import("./store");
 
 const update = () => getState().update;
@@ -227,6 +227,45 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     void installUpdate();
     await answer(null);
     expect(update()).toEqual({ kind: "installing", version: "0.5.0", percent: null });
+  });
+
+  it("écran de secours : un clic cherche, puis installe la version trouvée", async () => {
+    void updateNow();
+    expect(update()).toEqual({ kind: "checking" });
+    await answer({ version: "0.5.0", notes: null });
+    expect(engine.calls).toEqual(["recherche", "installation"]);
+
+    // Un échec se réessaie sans nouvelle recherche.
+    engine.installs.shift()?.reject("téléchargement interrompu");
+    await settle();
+    expect(update()).toMatchObject({ kind: "failed", version: "0.5.0" });
+    void updateNow();
+    await settle();
+    expect(engine.calls).toEqual(["recherche", "installation", "installation"]);
+  });
+
+  it("écran de secours : l'échec d'une seconde recherche n'efface ni la version trouvée, ni l'installation", async () => {
+    // Celle du lancement et celle de l'écran partent ensemble.
+    void checkForUpdate();
+    void checkForUpdate(true);
+    void checkForUpdate();
+    expect(engine.calls).toEqual(["recherche", "recherche"]);
+    await answer({ version: "0.5.0", notes: null });
+    expect(update()).toMatchObject({ kind: "available", version: "0.5.0" });
+    void installUpdate();
+    await settle();
+    await refuse("hors ligne");
+    expect(update()).toMatchObject({ kind: "installing", version: "0.5.0" });
+  });
+
+  it("écran de secours : rien de plus récent, ou pas de réseau, n'installe rien", async () => {
+    void updateNow();
+    await answer(null);
+    expect(update()).toEqual({ kind: "current" });
+    void updateNow();
+    await refuse("hors ligne");
+    expect(update()).toMatchObject({ kind: "failed", version: null });
+    expect(engine.calls).toEqual(["recherche", "recherche"]);
   });
 
   it("range le brouillon en cours avant d'installer, pour le retrouver au redémarrage", async () => {

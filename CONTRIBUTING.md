@@ -34,8 +34,11 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
 
 - Une branche courte depuis `main`, et une PR par ticket, fusionnée en quelques heures plutôt qu'en quelques jours. Un gros ticket se découpe en plusieurs PR.
 - La vérification « npm run verifier » doit être verte. La fusion passe par la file de fusion : `gh pr merge N --squash --auto`. La file refait les vérifications complètes (WebKit, Windows, Mac) sur le `main` à jour. Si elle sort la PR après un échec, il faut l'y remettre.
+- Les outils du dépôt, aux versions de la CI, s'installent avec devbox et se chargent avec direnv : `docs/preparer-son-poste.md`. C'est facultatif.
 - Pour trouver le fichier à toucher et l'essai à lancer : `docs/carte-du-code.md`. Une PR qui renomme un fichier ou un essai y corrige sa ligne.
 - La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`.
+- Deux vérifications signalent sans bloquer : « Contenu interdit » et « SonarCloud Code Analysis ». Une PR qui les rend rouges s'explique ou se corrige ; `docs/securite.md` dit ce qu'elles regardent.
+- Une décision qui engage plusieurs équipes, ou qui coûterait cher à défaire, s'écrit dans un ADR : `docs/adr/README.md` dit quand et comment.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
 - Le README n'a qu'un rédacteur. Si une PR change ce qu'il doit dire, ajouter au corps du commit de fusion une ligne « Pour le README : … ».
 - Aucune dépendance nouvelle sans accord : la proposer d'abord dans le ticket.
@@ -87,6 +90,14 @@ Les deux équipes se parlent par les tickets et les PR : une question, un recoup
 ## Le dépôt est public
 
 Aucune donnée personnelle dans le code, les commits, les tickets ni les captures : ni vrai nom, ni identifiant Matrix, ni nom de salon, ni adresse e-mail. Les captures se font avec le mode démo.
+
+Un contrôle lit ce que chaque PR ajoute (« Contenu interdit », règles dans `.gitleaks.toml`). Il refuse un secret, un identifiant Matrix, un identifiant de salon ou une adresse e-mail hors des serveurs fictifs, et une adresse IP d'un réseau privé.
+
+- Une donnée fictive s'écrit sur un serveur fictif : `exemple.fr`, `example.org`, ou un nom qui finit par `.test` ou `.invalid`.
+- Si elle doit garder un vrai nom de serveur, sa ligne porte le commentaire `gitleaks:allow`.
+- Le contrôle ne voit ni un nom de personne ni un nom de salon : cela reste à la relecture.
+- Ce qu'il trouve est déjà public dans la branche. Un secret se révoque ; une donnée personnelle se signale en privé à un responsable du dépôt (`SECURITY.md`).
+- `outils/crochet-contenu.sh installer` pose le même contrôle sur votre poste, avant chaque commit. Il lui faut gitleaks.
 
 ## Signaler un problème
 

@@ -16,7 +16,7 @@ import {
   withoutTyped,
   type Hit,
 } from "../lib/search";
-import { getState, goToMessage, openChannel, openThread, refreshIndexState, useStore, type SearchFilters } from "../lib/store";
+import { channelById, getState, goToMessage, openChannel, openThread, refreshIndexState, useStore, type SearchFilters } from "../lib/store";
 import { IconAt, IconChevron, IconClose, IconLock } from "./icons";
 import { channelName, isolated } from "./ui";
 
@@ -241,7 +241,7 @@ export function SearchFilterBar({ filters, onChange }: FilterBarProps) {
   const groups = useMemo(() => roomGroups(getState()), [channels, teams]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const people = useMemo(() => senders(getState()), [timelines]);
-  const room = channels.find((c) => c.id === filters.room);
+  const room = channelById(getState(), filters.room);
   const sender = people.find((p) => p.id === filters.sender);
   const date = DATES.find((d) => d.value === filters.date);
   return (

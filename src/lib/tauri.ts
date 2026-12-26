@@ -83,15 +83,20 @@ export function createTauriBackend(): Backend {
     mediaReveal: (eventId) => invoke<void>("media_reveal", { eventId }),
     uploadLimit: () => invoke<number>("media_upload_limit"),
     // Les octets tels quels dans le corps de la requête ; la description dans un en-tête.
+    allowMicrophone: () => invoke("allow_microphone_once"),
+    microphoneDone: () => invoke("microphone_done"),
     sendFile: (file, bytes) => invoke<SendOutcome>("media_send", bytes, { headers: { "alpaga-upload": asciiJson(file) } }),
     mediaExport: (eventId) => invoke<string>("media_export", { eventId }),
     mediaShare: (eventId) => invoke<void>("media_share", { eventId }),
     sessionState: () => invoke<SessionState>("session_state"),
     roomsSnapshot: () => invoke<RoomsUpdate>("rooms_snapshot"),
     login: (homeserver) => invoke("login", { homeserver }),
+    otherServer: () => invoke<{ adresse: string } | null>("other_server"),
+    loginPassword: (address, user, password) => invoke("login_password", { address, user, password }),
     cancelLogin: () => invoke("cancel_login"),
     recover: (key) => invoke("recover", { key }),
     skipRecovery: () => invoke("skip_recovery"),
+    openAnyway: () => invoke("session_open_anyway"),
     verificationStart: () => invoke("verification_start"),
     verificationConfirm: () => invoke("verification_confirm"),
     verificationMismatch: () => invoke("verification_mismatch"),
@@ -102,6 +107,7 @@ export function createTauriBackend(): Backend {
     timelineClose: (roomId, threadRoot) => invoke("timeline_close", { roomId, threadRoot }),
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
     timelineFocus: (roomId, eventId) => invoke("timeline_focus", { roomId, eventId }),
+    eventAt: (roomId, ts) => invoke<string>("event_at", { roomId, ts }),
     timelinePaginateForward: (roomId) => invoke<boolean>("timeline_paginate_forward", { roomId }),
     sendEmote: (roomId, threadRoot, body) => invoke("send_emote", { roomId, threadRoot, body }),
     sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
@@ -120,6 +126,7 @@ export function createTauriBackend(): Backend {
       invoke("message_edit", { roomId, threadRoot, eventId, body, mentions: mentions ?? null }),
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
     reportMessage: (roomId, eventId, reason) => invoke("report_message", { roomId, eventId, reason }),
+    messageVersions: (roomId, eventId) => invoke("message_versions", { roomId, eventId }),
     forwardMessage: (roomId, threadRoot, eventId, toRoomId) =>
       invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
     pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
@@ -184,6 +191,7 @@ export function createTauriBackend(): Backend {
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     notificationSound: () => invoke<ArrayBuffer>("notification_sound"),
+    notificationSoundFailed: (reason) => invoke("notification_sound_failed", { reason }),
     // Les octets tels quels dans le corps de la requête ; le nom et le type dans un en-tête.
     setNotificationSound: (bytes, sound) =>
       invoke<NotificationPrefs>("set_notification_sound", bytes, { headers: { "alpaga-sound": asciiJson(sound) } }),

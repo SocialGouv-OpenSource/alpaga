@@ -2,6 +2,8 @@
 // qu'on retire d'une infobulle, qui ne sait pas isoler.
 
 import { describe, expect, it } from "vitest";
+import repli from "./citation-de-repli.json";
+import communs from "./sans-marques.json";
 import {
   doNotDisturbEnd,
   formatCoordinates,
@@ -11,7 +13,9 @@ import {
   hasVisibleText,
   mapLink,
   needsIsolation,
+  quotePreview,
   stripBidiControls,
+  stripReplyFallback,
   tomorrowAtNine,
 } from "./format";
 
@@ -120,5 +124,41 @@ describe("position partagée (#782)", () => {
 
   it("un lien vers OpenStreetMap, sur le point partagé", () => {
     expect(mapLink(48.8584, 2.2945)).toBe("https://www.openstreetmap.org/?mlat=48.8584&mlon=2.2945#map=16/48.8584/2.2945");
+  });
+});
+
+describe("quotePreview", () => {
+  it("rend les mêmes textes que le moteur (#1145)", () => {
+    for (const [body, expected] of communs.exemples) {
+      expect(quotePreview(body).replace(/\s+/g, " ").trim(), body).toBe(expected);
+    }
+  });
+
+  it("retire les marques de mise en forme (#1130)", () => {
+    expect(quotePreview("**Réunion** à _10 h_, *salle* `b_2`, ~~annulée~~")).toBe("Réunion à 10 h, salle b_2, annulée");
+    expect(quotePreview("# Ordre du jour\n> rappel\n- voir [le plan](https://example.org/plan)")).toBe(
+      "Ordre du jour\nrappel\n• voir le plan",
+    );
+  });
+
+  it("garde ce qui n’est pas une marque", () => {
+    for (const text of ["2 * 3 * 4", "mon_nom_de_fichier.txt", "#équipe-produit", "5 > 3", "a*b*c", "https://example.org/_a_b"]) {
+      expect(quotePreview(text)).toBe(text);
+    }
+  });
+});
+
+describe("stripReplyFallback", () => {
+  it("ôte la citation de repli comme le moteur, à sa forme et quelle que soit la relation (#1021)", () => {
+    expect(repli.exemples.length).toBeGreaterThanOrEqual(10);
+    for (const [body, kept] of repli.exemples) expect(stripReplyFallback(body), JSON.stringify(body)).toBe(kept);
+  });
+
+  it("garde dans l’aperçu les lignes citées tapées (#1021)", () => {
+    expect(quotePreview("> <3 merci\n\nÀ tous")).toBe("<3 merci\nÀ tous");
+    expect(quotePreview("> * <https://exemple.gouv.fr/demarche> : la procédure\n\nDès lundi")).toBe(
+      "• <https://exemple.gouv.fr/demarche> : la procédure\nDès lundi",
+    );
+    expect(quotePreview("> * <@a:exemple.fr> applaudit\n\nRéponse")).toBe("Réponse");
   });
 });

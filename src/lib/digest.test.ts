@@ -266,6 +266,13 @@ describe("réponse du moteur", () => {
     }
   });
 
+  it("un état sans le compte dont il est est une erreur de forme", () => {
+    expect(checkedDigest(state({ userId: "@a:exemple.fr" })).userId).toBe("@a:exemple.fr");
+    for (const userId of [undefined, null, 7]) {
+      expect(() => checkedDigest({ ...state(), userId })).toThrow("réponse du moteur illisible.");
+    }
+  });
+
   it("une réponse sans synthèses ni repère est une erreur, pas un état vide", () => {
     for (const reply of [undefined, null, "non", {}, { entries: [] }, { entries: "x", seen: 0 }, { seen: 0 }]) {
       expect(() => checkedDigest(reply)).toThrow("réponse du moteur illisible.");

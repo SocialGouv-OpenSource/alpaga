@@ -1,0 +1,196 @@
+// Barre de mise en forme de la zone de saisie (#988), en mode démo : chaque bouton pose son
+// Markdown autour de la sélection ou devant les lignes choisies, un second clic le retire, et
+// le message envoyé s'affiche mis en forme. Aucun essai de navigateur ne jouait ces boutons au
+// bureau ; au téléphone, `telephone/barre-saisie.spec.ts` ouvre la même rangée par « Aa ».
+import type { Page } from "@playwright/test";
+import { expect, ouvrirDemo, test } from "../outils";
+
+const saisie = (page: Page) => page.getByRole("textbox", { name: /^Message dans / });
+const barre = (page: Page) => page.getByRole("toolbar", { name: "Mise en forme" });
+const dernierMessage = (page: Page) => page.getByRole("main").locator(".msg[data-id]").last().locator(".md");
+
+/** Le texte de la zone de saisie et sa sélection : [texte, début, fin]. */
+const etat = (page: Page) =>
+  saisie(page).evaluate((el) => {
+    const zone = el as HTMLTextAreaElement;
+    return [zone.value, zone.selectionStart, zone.selectionEnd];
+  });
+
+/**
+ * Clique un bouton de la barre, puis attend l'image suivante : c'est là que la zone de saisie
+ * repose le curseur (`replace`, dans Composer.tsx). Une frappe partie avant irait à la fin du
+ * texte, et non entre les marques.
+ */
+async function appuyer(page: Page, bouton: string) {
+  await barre(page).getByRole("button", { name: bouton, exact: true }).click();
+  await page.evaluate(() => new Promise<void>((suite) => requestAnimationFrame(() => suite())));
+}
+
+/** Remplace le texte de la zone de saisie, tapé au clavier, et le sélectionne en entier. */
+async function ecrireEtChoisir(page: Page, lignes: string[]) {
+  await saisie(page).fill("");
+  await saisie(page).focus();
+  for (const [i, ligne] of lignes.entries()) {
+    if (i > 0) await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type(ligne);
+  }
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect.poll(() => etat(page)).toEqual([lignes.join("\n"), 0, lignes.join("\n").length]);
+}
+
+test("gras, italique, barré et code entourent la sélection ; un second clic les retire (#988)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  // Les neuf boutons de mise en forme, dans l'ordre, avant le trombone.
+  const boutons = await barre(page)
+    .getByRole("button")
+    .evaluateAll((tous) => tous.slice(0, 10).map((bouton) => bouton.getAttribute("aria-label")));
+  expect(boutons).toEqual([
+    "Gras",
+    "Italique",
+    "Barré",
+    "Titre",
+    "Lien",
+    "Code",
+    "Citation",
+    "Liste à puces",
+    "Liste numérotée",
+    "Joindre un fichier",
+  ]);
+  for (const [bouton, marque] of [
+    ["Gras", "**"],
+    ["Italique", "*"],
+    ["Barré", "~~"],
+    ["Code", "`"],
+  ]) {
+    await ecrireEtChoisir(page, ["compte rendu"]);
+    await appuyer(page, bouton);
+    // La sélection reste sur le texte, entre les marques, et le focus revient à la saisie.
+    await expect.poll(() => etat(page), bouton).toEqual([`${marque}compte rendu${marque}`, marque.length, marque.length + 12]);
+    await expect(saisie(page)).toBeFocused();
+    await appuyer(page, bouton);
+    await expect.poll(() => etat(page), `${bouton}, second clic`).toEqual(["compte rendu", 0, 12]);
+  }
+
+  // Sans sélection : les marques seules, le curseur entre elles, et la frappe y va.
+  await saisie(page).fill("");
+  await appuyer(page, "Gras");
+  await expect.poll(() => etat(page)).toEqual(["****", 2, 2]);
+  await page.keyboard.type("urgent");
+  await expect(saisie(page)).toHaveValue("**urgent**");
+
+  // Les raccourcis de Mattermost font comme les boutons.
+  await ecrireEtChoisir(page, ["à relire"]);
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(saisie(page)).toHaveValue("**à relire**");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("ControlOrMeta+i");
+  await expect(saisie(page)).toHaveValue("***à relire***");
+});
+
+test("titre, citation et listes se posent devant chaque ligne choisie ; le code de plusieurs lignes devient un bloc (#988)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  for (const [bouton, attendu] of [
+    ["Liste à puces", "- pommes\n- poires"],
+    ["Liste numérotée", "1. pommes\n2. poires"],
+    ["Citation", "> pommes\n> poires"],
+    ["Titre", "### pommes\n### poires"],
+  ]) {
+    await ecrireEtChoisir(page, ["pommes", "poires"]);
+    await appuyer(page, bouton);
+    await expect(saisie(page), bouton).toHaveValue(attendu);
+    await expect(saisie(page)).toBeFocused();
+    // Les lignes restent choisies : le même bouton retire ce qu'il a posé.
+    await appuyer(page, bouton);
+    await expect(saisie(page), `${bouton}, second clic`).toHaveValue("pommes\npoires");
+  }
+
+  await ecrireEtChoisir(page, ["let a = 1;", "let b = 2;"]);
+  await appuyer(page, "Code");
+  await expect(saisie(page)).toHaveValue("```\nlet a = 1;\nlet b = 2;\n```");
+});
+
+test("lien : le texte choisi devient l'intitulé, et l'adresse se tape à sa place (#988)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await ecrireEtChoisir(page, ["Guide d'Alpaga"]);
+  await appuyer(page, "Lien");
+  // « url » est sélectionné : la frappe le remplace.
+  await expect.poll(() => etat(page)).toEqual(["[Guide d'Alpaga](url)", 17, 20]);
+  await page.keyboard.type("https://exemple.fr/guide");
+  await expect(saisie(page)).toHaveValue("[Guide d'Alpaga](https://exemple.fr/guide)");
+
+  // Une adresse choisie : elle devient la cible, et l'intitulé reste à écrire.
+  await ecrireEtChoisir(page, ["https://exemple.fr/guide"]);
+  await appuyer(page, "Lien");
+  await expect.poll(() => etat(page)).toEqual(["[](https://exemple.fr/guide)", 1, 1]);
+  await page.keyboard.type("Guide");
+  await expect(saisie(page)).toHaveValue("[Guide](https://exemple.fr/guide)");
+  await saisie(page).press("Enter");
+  const lien = dernierMessage(page).getByRole("link", { name: "Guide" });
+  await expect(lien).toHaveAttribute("href", "https://exemple.fr/guide");
+});
+
+test("le message envoyé s'affiche mis en forme, sans ses marques (#988)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  // Chaque morceau est posé par son bouton, comme une personne le ferait.
+  await ecrireEtChoisir(page, ["important"]);
+  await appuyer(page, "Gras");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).locator("strong")).toHaveText("important");
+  await expect(dernierMessage(page)).toHaveText("important");
+
+  await ecrireEtChoisir(page, ["à confirmer"]);
+  await appuyer(page, "Italique");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).locator("em")).toHaveText("à confirmer");
+
+  await ecrireEtChoisir(page, ["annulé"]);
+  await appuyer(page, "Barré");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).locator("del")).toHaveText("annulé");
+
+  await ecrireEtChoisir(page, ["npm run verifier"]);
+  await appuyer(page, "Code");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).locator("code")).toHaveText("npm run verifier");
+
+  await ecrireEtChoisir(page, ["pommes", "poires"]);
+  await appuyer(page, "Liste à puces");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).locator("ul > li")).toHaveText(["pommes", "poires"]);
+
+  await ecrireEtChoisir(page, ["d'abord", "ensuite"]);
+  await appuyer(page, "Liste numérotée");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).locator("ol > li")).toHaveText(["d'abord", "ensuite"]);
+
+  await ecrireEtChoisir(page, ["Comme convenu hier"]);
+  await appuyer(page, "Citation");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).locator("blockquote")).toHaveText("Comme convenu hier");
+
+  await ecrireEtChoisir(page, ["Ordre du jour"]);
+  await appuyer(page, "Titre");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page).getByRole("heading")).toHaveText("Ordre du jour");
+  // Aucune marque ne reste à l'écran.
+  await expect(dernierMessage(page)).not.toContainText("#");
+});
+
+test("des lignes citées tapées « > < » restent dans un message qui n'est pas une réponse (#1021)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  // Le début d'une citation de repli (« > <@auteur> … ») n'est ôté que d'une réponse.
+  await ecrireEtChoisir(page, ["> <https://exemple.gouv.fr/demarche> : la procédure", "", "À appliquer dès lundi"]);
+  await saisie(page).press("End");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page)).toContainText("À appliquer dès lundi");
+  await expect(dernierMessage(page).locator("blockquote")).toHaveText("https://exemple.gouv.fr/demarche : la procédure");
+});

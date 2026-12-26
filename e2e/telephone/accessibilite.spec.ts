@@ -10,6 +10,7 @@ import {
   enAttente,
   expect,
   focusDans,
+  listeEmoji,
   listesMalFormees,
   ouvrirDemo,
   quiALeFocus,
@@ -347,7 +348,7 @@ test.describe("tiroir, barre du bas, emoji et réactions (#315)", () => {
     await expect(reactions.getByRole("button", { name: /^Réagir \S/u }).first()).toBeFocused();
     expect(await ciblesPetites(reactions, 44), "réactions de la feuille").toEqual([]);
     await reactions.getByRole("button", { name: "Plus de réactions" }).press("Enter");
-    await expect(feuille.getByRole("listbox", { name: "Emoji" })).toBeVisible();
+    await listeEmoji(feuille);
     expect(await focusDans(feuille), `le focus est sur ${await quiALeFocus(page)}`).toBe(true);
     await page.keyboard.press("Escape");
     await expect(feuille).toBeHidden();

@@ -1,9 +1,11 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
 // une réaction), canal, équipe, lien.
 
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { EmojiPicker } from "../components/EmojiPickerLazy";
 import {
   IconAlert,
+  IconHistory,
   IconAt,
   IconBell,
   IconBellOff,
@@ -30,17 +32,20 @@ import {
 } from "../components/icons";
 import { PersonDetails, usePersonEmail, type PersonRef } from "../components/PersonCard";
 import { Avatar, channelName } from "../components/ui";
-import { knownVerdict } from "../lib/attachments";
+import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
-import { errorText, plural, quotePreview } from "../lib/format";
+import { errorText, plural, quotePreview, stripReplyFallback } from "../lib/format";
 import {
+  channelById,
   askDelete,
   askForward,
   askReminder,
   askReport,
+  askVersions,
   canForward,
   canReport,
+  canSeeVersions,
   canCreateChannels,
   canDelete,
   canEdit,
@@ -53,6 +58,7 @@ import {
   NOTIFY_CHOICES,
   NOTIFY_SCOPE,
   notifyLevels,
+  notifyRefusal,
   notifySaved,
   notifyTitle,
   openFiles,
@@ -85,13 +91,11 @@ import {
   useQuickReactions,
 } from "../lib/reactions";
 import type { Channel, Message, NotificationPrefs, NotifyMode, Section } from "../lib/types";
-import { IconPhone } from "./icons";
+import { IconCamera, IconPhone, IconPhotos } from "./icons";
 import { closeSheet, useNav, type Sheet } from "./nav";
 import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachment } from "./keep";
 import { LinkSheet } from "./LinkSheet";
 import { SYSTEM_COPY_FEEDBACK } from "./platform";
-
-const EmojiPicker = lazy(() => import("../components/EmojiPicker"));
 
 function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
   return (
@@ -110,7 +114,7 @@ function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: stri
 }
 
 /** Le message visé, dans la timeline de la couche (fil) ou, à défaut, du canal. */
-function findMessage(roomId: string, threadRoot: string | null, id: string): { m: Message; threadRoot: string | null } | null {
+export function findMessage(roomId: string, threadRoot: string | null, id: string): { m: Message; threadRoot: string | null } | null {
   const s = getState();
   const inLayer = s.timelines[tlKey(roomId, threadRoot)]?.items.find((m) => m.id === id);
   if (inLayer) return { m: inLayer, threadRoot };
@@ -143,25 +147,25 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       <span className="ellipsis">{quotePreview(m.body)}</span>
     </div>
   );
+  // Supprimé pendant que la feuille est ouverte : plus rien à en faire (#995).
+  if (m.kind === "redacted") return preview;
   if (picking && canAct)
     return (
       <>
         {preview}
         <div ref={picker} className="m-sheet-picker" tabIndex={-1}>
-          <Suspense fallback={null}>
-            <EmojiPicker
-              label="Réagir avec un emoji"
-              // La feuille donne elle-même le focus au cadre du sélecteur.
-              focusOnOpen={false}
-              onPick={(unicode, byKeyboard) => {
-                // Au doigt après une recherche : le focus rendu (titre du canal) sans l’anneau du clavier.
-                if (!byKeyboard) returnFocusQuietly();
-                closeSheet();
-                addReaction(sheet.roomId, threadRoot, m, unicode);
-              }}
-              onClose={() => setPicking(false)}
-            />
-          </Suspense>
+          <EmojiPicker
+            label="Réagir avec un emoji"
+            // La feuille donne elle-même le focus au cadre du sélecteur.
+            focusOnOpen={false}
+            onPick={(unicode, byKeyboard) => {
+              // Au doigt après une recherche : le focus rendu (titre du canal) sans l’anneau du clavier.
+              if (!byKeyboard) returnFocusQuietly();
+              closeSheet();
+              addReaction(sheet.roomId, threadRoot, m, unicode);
+            }}
+            onClose={() => setPicking(false)}
+          />
         </div>
       </>
     );
@@ -223,12 +227,13 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           onClick={() => void shareAttachment(m.eventId as string)}
         />
       )}
-      {m.body && (
+      {/* Une pièce jointe sans légende n’a que son nom de fichier : rien à copier (#336). */}
+      {(m.attachment ? captionOf(m) : m.body) && (
         <Action
           icon={<IconCopy size={20} />}
           label="Copier le texte"
           onClick={() =>
-            copyText(m.body).then(
+            copyText(stripReplyFallback(m.body)).then(
               () => SYSTEM_COPY_FEEDBACK || notify("Texte copié."),
               (e) => notify(errorText(e)),
             )
@@ -251,6 +256,14 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       {/* La même fenêtre des heures qu’au bureau (#699) ; le rappel vaut pour ce téléphone. */}
       {canAct && (
         <Action icon={<IconClock size={20} />} label="Me le rappeler…" onClick={() => askReminder(sheet.roomId, threadRoot, m)} />
+      )}
+      {/* Les versions d’un message modifié (#965), comme « (modifié) » sur le message. */}
+      {canSeeVersions(m) && (
+        <Action
+          icon={<IconHistory size={20} />}
+          label="Historique des modifications"
+          onClick={() => askVersions(sheet.roomId, m)}
+        />
       )}
       {/* Signaler à la modération de Tchap (#825), comme sur ordinateur (#784). */}
       {canReport(m) && (
@@ -334,9 +347,6 @@ function placeChoices(c: Channel, sections: Section[], order: string[]) {
   return { current, choices: [{ id: "fav", label: "Favoris" }, ...middle, { id: "low", label: "Basse priorité" }] };
 }
 
-/** Le refus de Tchap, suivi de ce qu’il advient du choix : les mots de la fenêtre du bureau. */
-const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix précédent est conservé.`;
-
 /**
  * Notifications d’un canal (#500) : les quatre niveaux, « Ignorer les mentions @room » dans
  * un canal, puis l’état des notifications du téléphone. La feuille reste ouverte après un
@@ -344,7 +354,7 @@ const kept = (refusal: string) => `${refusal.replace(/\.$/, "")}. Votre choix pr
  * aussitôt. Libellés et annonces sont ceux du magasin, communs avec le bureau.
  */
 function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
-  const c = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const c = useStore((s) => channelById(s, roomId));
   const group = useRef<HTMLDivElement>(null);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   /** Le réglage enregistré, pour VoiceOver et TalkBack : à l’écran, la coche et l’interrupteur suffisent. */
@@ -383,7 +393,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
     const refusal = await send();
     // La feuille est fermée, ou ce même réglage est reparti depuis : c’est lui qui répondra.
     if (!open.current || lastChoice.current[setting] !== choice) return;
-    if (refusal) setErrors((shown) => ({ ...shown, [setting]: kept(refusal) }));
+    if (refusal) setErrors((shown) => ({ ...shown, [setting]: notifyRefusal(refusal) }));
     else setSaid(saved);
   };
   const choose = (mode: NotifyMode | null) => {
@@ -485,7 +495,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
 }
 
 function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList?: boolean; onNotify: () => void }) {
-  const c = useStore((s) => s.channels.find((x) => x.id === roomId));
+  const c = useStore((s) => channelById(s, roomId));
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
@@ -607,6 +617,17 @@ function TeamSheet({ teamId }: { teamId: string }) {
   );
 }
 
+/** Android : photos, appareil photo ou fichiers, au trombone (#336). iPhone a le menu d’iOS. */
+function AttachSheet({ pick }: { pick: Extract<Sheet, { kind: "attach" }>["pick"] }) {
+  return (
+    <>
+      <Action icon={<IconPhotos size={20} />} label="Choisir des photos" onClick={() => pick("photos")} />
+      <Action icon={<IconCamera size={20} />} label="Prendre une photo" onClick={() => pick("camera")} />
+      <Action icon={<IconFile size={20} />} label="Choisir des fichiers" onClick={() => pick("files")} />
+    </>
+  );
+}
+
 export function ActionSheet() {
   const sheet = useNav((n) => n.sheet);
   return sheet ? <SheetFrame sheet={sheet} /> : null;
@@ -619,6 +640,7 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
   team: "Options de l’équipe",
   link: "Adresse du lien",
   person: "Fiche de la personne",
+  attach: "Joindre un fichier",
 };
 
 /** Feuille ouverte : fenêtre modale, comme sur le bureau (focus gardé, Échap la ferme). */
@@ -658,6 +680,7 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
         {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         {sheet.kind === "person" && <PersonSheet person={sheet} />}
+        {sheet.kind === "attach" && <AttachSheet pick={sheet.pick} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
           {sheet.kind === "reactions" || sheet.kind === "person" || notifications ? "Fermer" : "Annuler"}
         </button>

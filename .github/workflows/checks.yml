@@ -10,7 +10,8 @@
 # - Partage des vérifications (#693) : la PR a le contrôle rapide pour son auteur (le moteur, et
 #   Chromium si l'interface change, plus WebKit si elle change l'aspect : sans clippy Windows) ; la file de fusion a le
 #   complet (WebKit, clippy Windows, Mac), qui seul protège main ; le push sur main ne refait pas
-#   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac. Le contrôle
+#   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac, sauf quand les
+#   dépendances changent : le moteur, Windows et Android refont alors leur cache. Le contrôle
 #   exigé s'appelle « npm run verifier » dans les trois cas.
 # - Dans la file aussi, une partie ne tourne que si l'entrée touche ce qu'elle vérifie : le reste
 #   est l'arbre de l'entrée précédente, déjà essayé. Une PR de version (version.yml), qui ne
@@ -21,6 +22,9 @@
 #   précédent (#367), et à la demande, branches comprises (« Run workflow »). « Navigateurs sur
 #   macOS » tourne dans la file de fusion, si l'entrée touche l'interface (#725), et à la demande. L'après-midi, GitHub manque de Mac
 #   arm64 : tous deux tournent donc sur un Mac Intel, un autre réservoir (#367, #417).
+# - Les jobs Mac (« Code du Mac », « Navigateurs sur macOS ») vont sur le Mac de l'utilisateur
+#   quand il est libre ou occupé (« choix-mac », outils/mac-local.sh), sinon chez GitHub. Une veille
+#   les renvoie chez GitHub s'il s'endort (« veille-mac », outils/veille-mac.sh).
 # - « Code du Mac (clippy) » (#647) : le code propre au Mac. Pas sur les PR (les 5 places Mac) :
 #   dans la file de fusion, si l'entrée touche le moteur, sur main et à la demande. Il compte
 #   dans la synthèse « npm run verifier » : une erreur arrête la fusion dans la file.
@@ -62,6 +66,12 @@ on:
     types: [checks_requested]
   workflow_dispatch:
 
+# Les limites de temps (`timeout-minutes`) des jobs que la file attend sont proches de leur pire
+# durée normale : une machine figée retient toute la file jusque-là (le 23/12, un clippy de 3 min,
+# limité à 45). Pire durée sur 550 lancements, jusqu'au 23/12 : Mac 9 min (sans cache de Rust),
+# Windows 12, moteur 24, navigateurs 24 à 26, Android 8 (jamais de cache). Windows et le moteur
+# n'ont pas été vus sans cache depuis le 14/12 : leur limite garde de la marge.
+
 # Aucun droit par défaut : chaque job demande les siens.
 permissions: {}
 
@@ -100,6 +110,7 @@ jobs:
       aspect: ${{ steps.liste.outputs.aspect }}
       version: ${{ steps.liste.outputs.version }}
       tui: ${{ steps.liste.outputs.tui }}
+      dependances: ${{ steps.dependances.outputs.changees }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,17 +138,31 @@ jobs:
           }
           {
             echo "version=$version"
-            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/bibliotheques-tauri\.sh$')"
-            echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$')"
+            # Un essai du moteur lit essai-mise-a-jour-windows.ps1 (autofill.rs, #1129).
+            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer|copies-ruma)\.sh$|^outils/essai-mise-a-jour-windows\.ps1$')"
+            echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
-            echo "android=$(touche '^src-tauri/gen/android/|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
+            echo "android=$(touche '^src-tauri/gen/android/|^outils/(construire-apk|cle-gradle)\.sh$|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
             # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
             echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
             # Les mêmes fichiers que les déclencheurs de tui.yml (#772).
-            echo "tui=$(touche '^tui/|^src-tauri/src/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
+            echo "tui=$(touche '^tui/|^src-tauri/(src|ruma-html|ruma-events|ruma-common)/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
             echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
+
+      # Sur main, le moteur, Windows et Android ne tournent que pour refaire leur cache de Rust
+      # (#1223). La comparaison part du dernier lancement réussi sur main, pas du commit précédent :
+      # la file fusionne parfois plusieurs PR d'un coup, et un échec laisse le cache à refaire.
+      - name: Dépendances changées
+        id: dependances
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AVANT_ENVOI: ${{ github.event.before }}
+        run: |
+          if outils/dependances-changees.sh --main checks.yml; then changees=true; else changees=false; fi
+          echo "changees=$changees" | tee -a "$GITHUB_OUTPUT"
 
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
@@ -188,6 +213,114 @@ jobs:
       - name: clippy pour l'iPhone, avertissements refusés
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --all-targets --locked -- -D warnings
 
+  # Le Mac de l'utilisateur ou ceux de GitHub, pour les jobs Mac (outils/mac-local.sh). Son Mac
+  # écrit toutes les 2 min dans la variable MAC_LOCAL l'heure et ses machines libres ; s'il l'a
+  # fait il y a moins de 10 min et qu'une machine est libre, les jobs Mac y vont, sinon chez
+  # GitHub (Mac Intel, #367). Occupé par un autre job, il est attendu, sauf pendant le build d'une
+  # version : du 22 au 23/12, 2 min 42 contre 14 min 34 chez GitHub pour « Navigateurs sur macOS »,
+  # attente comprise. 10 min, et non 5 : GitHub fige la variable à la création du lancement, et ce
+  # job attend parfois 3 min sa machine. Si le Mac s'endort, « veille-mac » s'en charge. Seulement là où la garde du Mac les laisse passer : file de fusion,
+  # et main (poussée, nuit, à la demande). Jamais une PR : son code ne tourne pas sur ce Mac.
+  # Aucun secret : la variable se lit dans le contexte `vars`.
+  choix-mac:
+    name: Mac de l'utilisateur ou de GitHub
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # une version est-elle en construction ?
+    timeout-minutes: 2
+    outputs:
+      local: ${{ steps.choix.outputs.local }}
+    steps:
+      - name: Choisir
+        id: choix
+        env:
+          MAC_LOCAL: ${{ vars.MAC_LOCAL }}
+          EVENEMENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+        run: |
+          local=non
+          case "$EVENEMENT:$REF" in
+            merge_group:refs/heads/gh-readonly-queue/main/* | push:refs/heads/main | schedule:refs/heads/main | workflow_dispatch:refs/heads/main) admis=oui ;;
+            *) admis=non ;;
+          esac
+          # MAC_LOCAL : « <heure> <machines libres> <raison> » (outils/mac-local.sh).
+          read -r heure libres raison <<< "${MAC_LOCAL:-0 0}"
+          [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
+          [[ "$libres" =~ ^[0-9]+$ ]] || libres=0
+          age=$(( $(date +%s) - heure ))
+          # La raison du choix, dans le résumé du lancement ; un avertissement si le Mac de
+          # l'utilisateur devait servir mais ne le peut pas (sinon rien ne le signale).
+          niveau=notice
+          if [ "$admis" != oui ]; then
+            pourquoi="$EVENEMENT sur $REF n'est pas admis sur le Mac de l'utilisateur"
+          elif [ -z "$MAC_LOCAL" ]; then
+            niveau=warning; pourquoi="pas de signal MAC_LOCAL (outils/mac-local.sh n'est pas installé)"
+          elif [ "$age" -lt 0 ] || [ "$age" -ge 600 ]; then
+            niveau=warning; pourquoi="signal du Mac périmé (il y a ${age} s) : le Mac dort ou son agent ne tourne pas"
+          elif [ "$libres" -lt 1 ]; then
+            case "$raison" in
+              occupé|pause) ;;
+              *) niveau=warning ;;
+            esac
+            pourquoi="aucune machine libre sur le Mac de l'utilisateur (${raison:-raison non donnée})"
+            if [ "$raison" = occupé ]; then
+              version=$(gh api "repos/$DEPOT/actions/workflows/build.yml/runs?per_page=20" \
+                -q '[.workflow_runs[] | select(.status != "completed" and ((.head_branch // "") | test("^v[0-9]")))][0].head_branch // empty') || version=""
+              if [ -n "$version" ]; then
+                pourquoi="il est occupé, et la $version se construit : elle passe d'abord"
+              else
+                local=oui; pourquoi="il est occupé : les jobs attendent leur tour"
+              fi
+            fi
+          else
+            local=oui
+            pourquoi="${libres} machine(s) libre(s), signal il y a ${age} s"
+          fi
+          if [ "$local" = oui ]; then lieu="Mac de l'utilisateur"; else lieu="Mac de GitHub"; fi
+          echo "::$niveau title=Choix du Mac::$lieu : $pourquoi"
+          echo "**Choix du Mac : $lieu.** $pourquoi (MAC_LOCAL « ${MAC_LOCAL:-absent} »)." >> "$GITHUB_STEP_SUMMARY"
+          echo "local=$local" >> "$GITHUB_OUTPUT"
+
+  # La veille des deux jobs confiés au Mac de l'utilisateur (« mac-local », « navigateurs-mac-
+  # local ») : elle les représente dans la synthèse, qui ne les attend pas elle-même. Un Mac qui
+  # s'endort ne bloque donc jamais la file. Un job sans machine depuis 10 min, ou commencé depuis
+  # 8 min et pas fini, repart chez GitHub, et sa copie sur le Mac est annulée (même groupe
+  # `concurrency`). D'habitude : 20 s et 1 min 40 de travail.
+  veille-mac:
+    name: Veille du Mac de l'utilisateur
+    needs: [changements, choix-mac]
+    if: >-
+      ${{ !cancelled() && needs.choix-mac.outputs.local == 'oui' && (github.event_name != 'merge_group' ||
+      needs.changements.outputs.moteur != 'false' || needs.changements.outputs.interface != 'false') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # l'état des jobs de ce lancement
+      contents: read # la copie du dépôt
+    timeout-minutes: 25
+    outputs:
+      clippy: ${{ steps.veille.outputs.clippy }}
+      navigateurs: ${{ steps.veille.outputs.navigateurs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+
+      - name: Suivre les jobs du Mac
+        id: veille
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPOT: ${{ github.repository }}
+          LANCEMENT: ${{ github.run_id }}
+          EVENEMENT: ${{ github.event_name }}
+        run: >-
+          outils/veille-mac.sh
+          "clippy=Code du Mac (clippy), Mac de l'utilisateur"
+          "navigateurs=Navigateurs sur macOS, Mac de l'utilisateur"
+
   # Le code réservé au Mac (`cfg(target_os = "macos")` : le menu, les réglages du bureau Mac) ne
   # se compile ni sous Linux, ni sous Windows, ni pour l'iPhone : clippy le vérifie ici, sur un
   # runner macOS (#647). Pas sur les PR, pour ne pas prendre les 5 places Mac de l'organisation
@@ -195,23 +328,23 @@ jobs:
   # tout passage sur main, sur main et à la demande. Il compte dans « npm run verifier » : une
   # erreur arrête la fusion dans la file. Mac Intel et cache de Rust relu seulement (comme
   # « Code de l'iPhone »), pour la même raison (#367).
-  mac:
-    name: Code du Mac (clippy)
-    needs: changements
+  mac-local:
+    name: Code du Mac (clippy), Mac de l'utilisateur
+    needs: [changements, choix-mac]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
+      ${{ !cancelled() && needs.choix-mac.outputs.local == 'oui' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
     concurrency:
       group: ${{ github.workflow }}-mac-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    runs-on: macos-26-intel
+    runs-on: [self-hosted, alpaga-mac]
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
-    steps:
+    steps: &clippy-mac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -221,16 +354,43 @@ jobs:
           toolchain: stable
           components: clippy
 
-      # Seul un lancement sur main enregistre le cache ; les autres le relisent.
+      # Seul un lancement sur main enregistre le cache ; les autres le relisent. Sur le Mac de
+      # l'utilisateur, pas de cache de GitHub : un dossier de compilation qui reste d'un job à
+      # l'autre, hors du dossier de travail, que la garde vide après chaque job.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Dossier de compilation du Mac de l'utilisateur
+        if: runner.environment == 'self-hosted'
+        run: echo "CARGO_TARGET_DIR=/Users/$(id -un)/cibles/clippy-mac" >> "$GITHUB_ENV"
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : ni npm ni le build de
       # Vite ne sont nécessaires.
       - name: clippy pour le Mac, avertissements refusés
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+  # Le même, chez GitHub : si le Mac de l'utilisateur n'est pas choisi, ou si sa veille y renonce.
+  # Il annule alors la copie restée sur ce Mac.
+  mac:
+    name: Code du Mac (clippy)
+    needs: [changements, choix-mac, veille-mac]
+    if: >-
+      ${{ !cancelled() && (needs.choix-mac.outputs.local != 'oui' || needs.veille-mac.outputs.clippy == 'oui') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
+      (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
+    concurrency:
+      group: ${{ github.workflow }}-mac-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: true
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 25
+    env:
+      # Sans informations de débogage : compilation plus rapide, cache plus petit.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps: *clippy-mac
 
   # Le code réservé à Windows (`cfg(windows)` : notifications, et les dépendances du bureau sous
   # Windows, comme le gestionnaire d'identifiants du trousseau) ne se compile ni sous Linux ni
@@ -242,11 +402,12 @@ jobs:
     needs: changements
     if: >-
       ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
       (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -264,9 +425,17 @@ jobs:
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: rm -rf src-tauri/target
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
       # embarquée, ni npm ni le build de Vite ne sont nécessaires.
@@ -290,12 +459,14 @@ jobs:
     name: Moteur (Linux)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.moteur != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
+      (github.event_name != 'push' && needs.changements.outputs.moteur != 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -315,9 +486,16 @@ jobs:
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf src-tauri/target
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : l'interface n'est pas
       # embarquée, ni npm ni le build de Vite ne sont nécessaires.
@@ -341,13 +519,15 @@ jobs:
         continue-on-error: true
         run: outils/synapse-essai.sh demarrer "$RUNNER_TEMP/essai.env"
 
+      # Les essais `reel_*`, et non tout le module `reel_tests` : ceux du profil de la version
+      # précédente (#910) ont besoin des deux moteurs, et ne tournent que dans bout-en-bout.yml.
       - name: Moteur contre un vrai Synapse
         id: reel
         if: steps.synapse.outcome == 'success'
         continue-on-error: true
         run: |
           source "$RUNNER_TEMP/essai.env"
-          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_ --test-threads=1
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored reel_tests::reel_ --test-threads=1
 
       - name: Signaler un échec contre Synapse
         if: >-
@@ -383,7 +563,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 30
+    # Playwright s'arrête seul à 25 min, avec un journal (#1100) ; l'installation passe devant.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -398,10 +579,11 @@ jobs:
 
       - run: npm ci
 
-      # Le navigateur, avec ses bibliothèques système. Les mêmes options que dans
-      # outils/verifier.sh, qui vérifie sa présence.
+      # Le navigateur, avec ses bibliothèques système : sous un délai, avec des reprises, pour ne
+      # pas retenir la file quand un miroir traîne (jusqu'à 23 min, le 23/12). outils/verifier.sh
+      # vérifie sa présence.
       - name: Navigateur de Playwright
-        run: npx playwright install --with-deps --only-shell ${{ matrix.navigateur }}
+        run: outils/navigateur-playwright.sh ${{ matrix.navigateur }}
 
       - name: Interface et navigateur
         run: outils/verifier.sh ${{ matrix.parties }}
@@ -434,12 +616,14 @@ jobs:
     name: Android (Kotlin)
     needs: changements
     if: >-
-      ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
-      (github.event_name == 'workflow_dispatch' || needs.changements.outputs.android != 'false') }}
+      ${{ !cancelled() && github.event_name != 'schedule' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
+      (github.event_name != 'push' && needs.changements.outputs.android != 'false')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 20
     env:
       NDK_VERSION: 29.0.14206865
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
@@ -461,9 +645,16 @@ jobs:
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         with:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Sur main, les dépendances viennent de changer : repartir de zéro. Sinon, le nouveau cache
+      # garderait aussi les anciennes compilations (#1223). Personne n'attend ce job.
+      - name: Cache neuf quand les dépendances changent
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        run: rm -rf src-tauri/target
 
       # Le JDK 17 et le SDK Android sont déjà sur le runner ; le NDK de la version voulue s'y
       # ajoute, comme dans build.yml.
@@ -475,19 +666,23 @@ jobs:
 
       - run: npm ci
 
+      # Les paquets de Gradle, écrits sur main seulement (cache-gradle.yml) : sans eux, Maven
+      # Central refuse parfois les téléchargements des runners de GitHub (#1162).
+      - name: Clé du cache de Gradle
+        id: gradle
+        run: echo "cle=$(outils/cle-gradle.sh)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle.outputs.cle }}
+          restore-keys: gradle-
+
+      # Un refus de téléchargement est réessayé, un vrai échec jamais (outils/construire-apk.sh).
       - name: APK de débogage (bibliothèque Rust, puis Kotlin)
-        run: |
-          # Maven Central refuse parfois les téléchargements de Gradle depuis les runners de
-          # GitHub (« 429 Too Many Requests ») : deux nouveaux essais, une minute plus tard,
-          # comme dans build.yml. Les dépendances déjà compilées ne le sont pas une seconde fois.
-          set -o pipefail
-          journal="$RUNNER_TEMP/build-android.log"
-          for essai in 1 2 3; do
-            if npm run tauri android build -- --debug --apk --target aarch64 2>&1 | tee "$journal"; then break; fi
-            if [ "$essai" -eq 3 ] || ! grep -q 'status code 429' "$journal"; then exit 1; fi
-            echo "::warning::Maven Central a refusé des téléchargements (429) : essai $((essai + 1)) sur 3 dans une minute."
-            sleep 60
-          done
+        run: outils/construire-apk.sh --debug
 
   # La syntaxe des réglages du projet de l'iPhone se vérifie sous Linux, sans Mac (#455) :
   # Info.plist et droits, options d'export, project.yml de XcodeGen, catalogues d'images, écran
@@ -527,7 +722,7 @@ jobs:
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   verifier:
     name: npm run verifier
-    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, tui]
+    needs: [moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, veille-mac, glisser-mac, tui]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -542,10 +737,12 @@ jobs:
           MAC: ${{ needs.mac.result }}
           WINDOWS: ${{ needs.windows.result }}
           NAVIGATEURS_MAC: ${{ needs.navigateurs-mac.result }}
+          VEILLE_MAC: ${{ needs.veille-mac.result }}
+          GLISSER_MAC: ${{ needs.glisser-mac.result }}
           TUI: ${{ needs.tui.result }}
         run: |
-          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; TUI : $TUI"
-          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$TUI"; do
+          echo "Moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; les deux sur le Mac de l'utilisateur : $VEILLE_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
+          for resultat in "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$VEILLE_MAC" "$GLISSER_MAC" "$TUI"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
@@ -559,20 +756,20 @@ jobs:
   # Pas sur les PR (les 5 places Mac). Dans la file de fusion, si l'entrée touche l'interface :
   # une régression propre au Mac y arrête la fusion, au lieu de rougir main en silence (#725).
   # Plus sur main : l'arbre y est celui que la file vient de valider. À la demande aussi.
-  navigateurs-mac:
-    name: Navigateurs sur macOS
-    needs: changements
+  navigateurs-mac-local:
+    name: Navigateurs sur macOS, Mac de l'utilisateur
+    needs: [changements, choix-mac]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && needs.choix-mac.outputs.local == 'oui' && (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && needs.changements.outputs.interface != 'false')) }}
     concurrency:
       group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}
       cancel-in-progress: false
-    runs-on: macos-26-intel
+    runs-on: [self-hosted, alpaga-mac]
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 30
-    steps:
+    steps: &navigateurs-mac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -591,5 +788,77 @@ jobs:
       # WebKit seulement, le moteur de l'app Mac et de l'iPhone. Chromium sur macOS ne
       # correspond à aucune app (Windows : WebView2, Android : la WebView d'Android) et Linux
       # l'essaie déjà : la moitié des 10 minutes de ce job, le plus long de la file.
+      # Sur le Mac de l'utilisateur, le compte du runner n'a jamais ouvert de session graphique :
+      # WebKit n'y finit pas un glisser-déposer. Cet essai y est sauté, et joué par « glisser-mac ».
       - name: npm run test:navigateurs (WebKit)
+        env:
+          ALPAGA_SANS_SESSION: ${{ runner.environment == 'self-hosted' && '1' || '' }}
         run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit
+
+  # Le même, chez GitHub : si le Mac de l'utilisateur n'est pas choisi, ou si sa veille y renonce.
+  # Il annule alors la copie restée sur ce Mac.
+  navigateurs-mac:
+    name: Navigateurs sur macOS
+    needs: [changements, choix-mac, veille-mac]
+    if: >-
+      ${{ !cancelled() && (needs.choix-mac.outputs.local != 'oui' || needs.veille-mac.outputs.navigateurs == 'oui') && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && needs.changements.outputs.interface != 'false')) }}
+    concurrency:
+      group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}
+      cancel-in-progress: true
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 30
+    steps: *navigateurs-mac
+
+  # Le glisser-déposer sous macOS, que « navigateurs-mac » saute sur le Mac de l'utilisateur :
+  # toujours sur un Mac de GitHub, à chaque arrivée sur main. La file, elle, l'a déjà joué sous
+  # WebKit Linux, et n'attend donc pas un Mac de GitHub. Il compte dans « npm run verifier ».
+  glisser-mac:
+    name: Glisser-déposer sur macOS
+    needs: changements
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.changements.outputs.interface != 'false')) }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: npm run build
+      - run: npx playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
+
+  # Un échec sur main ne se voit plus dans la file, et version.yml ne le regarde pas : un ticket
+  # le dit, comme pour l'audit (audit.yml).
+  glisser-ticket:
+    name: Ticket du glisser-déposer
+    needs: glisser-mac
+    if: ${{ !cancelled() && needs.glisser-mac.result == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write # ouvrir ou compléter le ticket
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+      LANCEMENT: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Ouvrir ou compléter le ticket
+        run: |
+          titre="P1 — Glisser-déposer cassé sur macOS (main)"
+          existant=$(gh issue list -R "$DEPOT" --state open --search "\"$titre\" in:title" --json number,title \
+            --jq ".[] | select(.title == \"$titre\") | .number" | head -1)
+          if [ -n "$existant" ]; then
+            gh issue comment "$existant" -R "$DEPOT" --body "Encore en échec sur $GITHUB_SHA : $LANCEMENT"
+          else
+            gh issue create -R "$DEPOT" --title "$titre" --label QUALITE --body "Le job « Glisser-déposer sur macOS » échoue sur main ($GITHUB_SHA) : $LANCEMENT
+
+          La file ne joue cet essai que sous WebKit Linux quand le Mac de l'utilisateur sert le job (checks.yml, « glisser-mac »). À corriger avant la prochaine version. Ticket ouvert par checks.yml."
+          fi

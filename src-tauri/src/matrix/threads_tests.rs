@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
     config::SyncSettings,
     test_utils::{
@@ -167,7 +168,7 @@ fn thread<'a>(update: &'a Value, root: &str) -> &'a Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mes_fils_lus_non_lus_puis_rafraichis() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let listed = threads_listed(
         &server,
@@ -234,7 +235,7 @@ fn sync_with_receipts(receipts: Value) -> Value {
 async fn fil_jamais_lu_a_lire_des_la_liste_du_serveur() {
     use super::unread_tests::{channel, message, reply, rooms_when, sync};
 
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let me = user_id();
     let me = me.as_str();
     let receipts = json!({ LATEST: { "m.read": { me: { "ts": 45, "thread_id": "main" } } } });
@@ -265,7 +266,7 @@ async fn fil_jamais_lu_a_lire_des_la_liste_du_serveur() {
 /// le salon depuis (accusé hors fil, plus récent que la réponse).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fil_sans_accuse_lu_par_sa_reponse_ou_par_un_accuse_hors_fil() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let me = user_id();
     let bench =
         session_synced(&server, sync_with_receipts(json!({ LATEST: { "m.read": { me.as_str(): { "ts": 45 } } } })))
@@ -288,7 +289,7 @@ async fn fil_sans_accuse_lu_par_sa_reponse_ou_par_un_accuse_hors_fil() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn accuse_de_lecture_du_canal() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     Mock::given(method("POST"))
         .and(path_regex(r"/receipt/m\.read/"))
@@ -433,7 +434,7 @@ async fn events_asked(server: &MatrixMockServer) -> Vec<String> {
 /// demandée au serveur, une seule fois (#288).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nombre_de_reponses_des_fils_d_un_canal() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_synced(&server, channel_sync()).await;
     let _listed = threads_listed(
         &server,
@@ -476,10 +477,18 @@ async fn nombre_de_reponses_des_fils_d_un_canal() {
         let shown = shown_counts(&bench);
         let roots: HashMap<String, Option<u64>> =
             shown.into_iter().filter(|(id, _)| expected.contains_key(id)).collect();
-        if roots == expected {
+        // La racine restée sans réponse n'affiche rien, avant comme après sa
+        // demande, et part après l'autre : la liste des fils, arrivée entre les
+        // deux, montrait déjà les nombres attendus. Sa demande s'attend donc
+        // aussi (#1026).
+        let asked = events_asked(&server).await;
+        if roots == expected && asked.iter().any(|id| id == ROOT_DEAD) {
             break;
         }
-        assert!(Instant::now() < deadline, "réponses affichées : {roots:?}, attendues : {expected:?}");
+        assert!(
+            Instant::now() < deadline,
+            "réponses affichées : {roots:?}, attendues : {expected:?}, demandées : {asked:?}"
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
@@ -515,7 +524,7 @@ async fn mes_fils_d_un_canal_en_sourdine() {
         }],
         "room": [], "content": [], "sender": [], "underride": [],
     } } }] });
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_synced(&server, sync).await;
     let mut mention = thread_root(ROOT_MENTION, "Avis demandé", 1, "$reponse-mention", OTHER, 32);
     mention["unsigned"]["m.relations"]["m.thread"]["latest_event"]["content"]["m.mentions"] =
@@ -585,7 +594,7 @@ async fn receipts_sent(server: &MatrixMockServer) -> Vec<(String, Value)> {
 async fn accuse_de_lecture_d_un_fil() {
     const ROOT_NEW: &str = "$racine-sans-fil";
     const ROOT_CUT: &str = "$racine-repondue";
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     Mock::given(method("POST"))
         .and(path_regex(r"/receipt/m\.read/"))
@@ -618,7 +627,7 @@ async fn accuse_de_lecture_d_un_fil() {
 async fn fil_plus_long_qu_une_page() {
     const ROOT_LONG: &str = "$racine-longue";
     const REPLIES: usize = 120;
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let reply = |i: usize| {
         json!({
@@ -711,7 +720,7 @@ async fn fil_troue_par_la_synchronisation() {
     let events = first["rooms"]["join"][ROOM]["timeline"]["events"].as_array_mut().unwrap();
     events.push(root);
     events.push(reply(1));
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_synced(&server, first).await;
 
     // Le serveur : toutes les réponses depuis la fin, et celles d'avant le trou.
@@ -780,7 +789,7 @@ async fn threads_page(server: &MatrixMockServer, chunk: Value, more: bool) -> Mo
 /// retire.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mes_fils_gardes_quand_le_serveur_ne_donne_qu_une_page() {
-    let server = MatrixMockServer::new().await;
+    let server = mock_server().await;
     let bench = session_with_room(&server).await;
     let unread = || thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30);
     let read = || thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);

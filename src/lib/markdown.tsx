@@ -18,6 +18,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { IconCheck, IconCopy } from "../components/icons";
 import { copyText } from "./clipboard";
 import { errorText } from "./format";
+import type { CodeToken } from "./highlight";
 import { openExternal, textShowsDestination } from "./links";
 import { isPermalinkTo, parsePermalink } from "./permalinks";
 import { avatarSrc, channelTitle, notify, openPermalink, personName, useStore } from "./store";
@@ -737,7 +738,7 @@ function Pill({
 }) {
   const label = useStore((s) => {
     if (kind === "user") return personName(s, id);
-    const known = s.channels.find((c) => isPermalinkTo(c, { kind, id }));
+    const known = [...s.channels, ...s.replaced].find((c) => isPermalinkTo(c, { kind, id }));
     return known ? channelTitle(known) : null;
   });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -793,11 +794,39 @@ function Spoiler({ reason, children }: { reason?: string; children: ReactNode })
 }
 
 /**
+ * Coloration d'un bloc qui annonce son langage (#969). Le coloriseur est chargé à part, au
+ * premier bloc qui en a besoin ; en attendant, et pour un langage qu'il ne connaît pas, le
+ * bloc s'affiche tel quel.
+ */
+function useHighlight(lang: string | undefined, text: string): CodeToken[] | null {
+  const [tokens, setTokens] = useState<CodeToken[] | null>(null);
+  useEffect(() => {
+    setTokens(null);
+    if (!lang) return;
+    let live = true;
+    let cancel = () => {};
+    import("./highlight").then(
+      (module) => {
+        // Un bloc à la fois, pour ne pas figer la page (voir `highlightLater`).
+        if (live) cancel = module.highlightLater(text, lang, (found) => live && setTokens(found));
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+      cancel();
+    };
+  }, [lang, text]);
+  return tokens;
+}
+
+/**
  * Bloc de code (#788) : sa langue, s'il en a une, et « Copier », comme dans Mattermost et
  * Element. Le bouton se montre au survol et au focus ; toujours au doigt. Une annonce dit
  * « Code copié. ».
  */
 function CodeBlock({ lang, text, children }: { lang?: string; text: string; children: ReactNode }) {
+  const tokens = useHighlight(lang, text);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -814,7 +843,23 @@ function CodeBlock({ lang, text, children }: { lang?: string; text: string; chil
     );
   return (
     <div className="md-code">
-      <pre>{children}</pre>
+      <pre>
+        {tokens ? (
+          <code>
+            {tokens.map((token, i) =>
+              token.kind ? (
+                <span key={i} className={token.kind}>
+                  {token.text}
+                </span>
+              ) : (
+                token.text
+              ),
+            )}
+          </code>
+        ) : (
+          children
+        )}
+      </pre>
       <div className="md-code-tools">
         {lang && <span className="md-code-lang">{lang}</span>}
         <button

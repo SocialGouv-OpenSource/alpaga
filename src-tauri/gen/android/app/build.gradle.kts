@@ -140,4 +140,13 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
+// Dans la CI (.github/workflows/build.yml), `tauri android build` vient de compiler le moteur et
+// de poser sa bibliothèque dans jniLibs quand il lance Gradle. Le second appel, fait d'ici pour
+// Android Studio, le recompilerait pour rien (#1148) : les scripts de build de tauri et de wry
+// surveillent des fichiers Kotlin qu'ils viennent d'écrire. Sans bibliothèque, l'APK n'aurait
+// pas d'architecture, et outils/verifier-apk.sh le refuserait.
+if (System.getenv("ALPAGA_RUST_DEJA_COMPILE") == "1") {
+    tasks.withType<BuildTask>().configureEach { enabled = false }
+}
+
 apply(from = file("tauri.build.gradle.kts"))

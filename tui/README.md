@@ -5,12 +5,17 @@
 Ce qu'il fait :
 - connexion à Tchap par le navigateur ;
 - liste des canaux par équipe, avec les non-lus et les mentions ;
-- lecture d'un canal et de ses fils, et envoi de messages ;
+- lecture d'un canal et de ses fils, envoi de messages, avec des mentions ;
 - clé de récupération, ou vérification par emojis depuis un autre appareil.
 
 ## L'installer
 
-Dans un terminal, sur un Mac Apple Silicon ou sous Linux x86-64 :
+Il faut :
+
+- un Mac Apple Silicon, sous macOS 11 ou plus récent ;
+- ou Linux x86-64, avec glibc 2.34 ou plus récente et `libdbus-1` : Ubuntu 22.04 ou Debian 12 au minimum. Si `libdbus-1.so.3` manque : `sudo apt install libdbus-1-3`.
+
+Dans un terminal, pour l'installer ou le mettre à jour (`alpaga-tui --version` donne le numéro installé) :
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/tui/installer.sh | sh
@@ -18,13 +23,16 @@ curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/t
 
 Le script prend le binaire de la dernière version publiée et le met dans `~/.local/bin`, ou dans le dossier donné par `ALPAGA_TUI_DOSSIER`. Le relancer met alpaga-tui à jour. Le binaire n'est pas signé, mais téléchargé ainsi, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
 
-Les binaires de `main`, plus récents que la dernière version, sont construits par le workflow « TUI » et gardés 30 jours :
+Pour un binaire de `main`, plus récent que la dernière version, lancez le workflow « TUI » à la demande. Une fois le lancement fini, téléchargez le binaire, gardé 30 jours :
 
 ```bash
-gh run list --workflow tui.yml --branch main --limit 1
+gh workflow run tui.yml --ref main
+gh run list --workflow tui.yml --branch main --event workflow_dispatch --limit 1
 gh run download <numéro du lancement> -n alpaga-tui-macos   # ou alpaga-tui-linux
 chmod +x alpaga-tui
 ```
+
+Celui du Mac n'est construit que si le Mac qui sert aux builds est libre ; le résumé du lancement le dit. Il est aussi construit chaque nuit : pour le prendre, remplacez `workflow_dispatch` par `schedule`.
 
 ## La première connexion
 
@@ -39,19 +47,83 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 
 ## Les touches
 
-| Où | Touches |
+### Liste des canaux
+
+| Touche | Effet |
 |---|---|
-| Liste des canaux | ↑ ↓ choisir, Entrée ouvrir, `f` les fils où vous participez, Tab changer d'équipe, `v` vérifier la session, `c` clé de récupération, `d` se déconnecter, `q` quitter |
-| Canal ouvert | taper puis Entrée pour envoyer ; ↑ ↓ choisir un message, puis Entrée pour ouvrir son fil, ou 1 à 6 pour réagir (👍 ❤️ 😂 🎉 👀 ✅) ; PgPréc plus anciens ; Échap retour |
-| Fil ouvert | taper puis Entrée pour répondre dans le fil ; Échap fermer le fil |
-| Partout | Ctrl+Q quitter |
+| ↑ ↓ | choisir un canal |
+| Entrée | l'ouvrir ; sur une invitation à un canal ou à une équipe, la prendre ou la refuser |
+| Tab | équipe suivante |
+| `/` | rechercher dans les messages ; le canal s'ouvre sur le message trouvé |
+| `p` | parcourir les canaux de l'équipe, en rejoindre un |
+| `n` | nouvelle conversation directe |
+| `m` | les messages qui vous mentionnent |
+| `f` | les fils où vous participez |
+| `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
+| `l` | les membres du canal ; Entrée écrit à la personne choisie |
+| `u` | marquer le canal comme non lu, ou comme lu |
+| `+` | mettre le canal en favori, ou l'en retirer |
+| `-` | mettre le canal en basse priorité, ou l'en retirer |
+| `x` | quitter le canal, après une confirmation qui dit comment y revenir |
+| `a` | ce qui notifie dans le canal, et vos mots-clés |
+| `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal |
+| `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
+| `v` | vérifier cette session |
+| `c` | donner la clé de récupération |
+| `d` | se déconnecter |
+| `?` | la liste de ces touches, et le numéro de version |
+| `q` | quitter |
+
+### Canal ou fil ouvert
+
+| Touche | Effet |
+|---|---|
+| Entrée | envoyer le message, ou répondre dans le fil |
+| `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
+| `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
+| `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
+| ↑ ↓ | choisir un message |
+| PgPréc | la page précédente ; les messages plus anciens se chargent s'il le faut |
+| PgSuiv | la page suivante, jusqu'aux derniers messages |
+| Ctrl+D | revenir de là aux derniers messages |
+| Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
+| Ctrl+P | créer un sondage, dans un canal |
+| Ctrl+L | les membres du canal |
+| Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
+| Ctrl+U | effacer la saisie |
+| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+
+### Message choisi avec ↑ ↓, saisie vide
+
+| Touche | Effet |
+|---|---|
+| Entrée | ouvrir son fil |
+| `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
+| `a` | répondre en citant le message ; Échap retire la citation |
+| `e` | modifier son propre message |
+| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| `v` | voter à un sondage |
+| `c` | clore son propre sondage, après confirmation |
+| `s` | télécharger la pièce jointe dans Téléchargements |
+| `g` | enregistrer le message |
+| `r` | se le faire rappeler plus tard |
+| Échap | ne plus choisir de message |
+
+### Partout
+
+| Touche | Effet |
+|---|---|
+| Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
+| Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
+| Ctrl+Q | quitter |
 
 ## Où sont ses données
 
 - Le dossier `alpaga-tui` : `~/Library/Application Support/alpaga-tui` sur Mac, `~/.local/share/alpaga-tui` sous Linux. Il contient :
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
-  - la socket `lien.sock`.
+  - la socket `lien.sock` ;
+  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
 - La déconnexion (`d`, puis `o`) efface la session et la base locale.
 
@@ -62,6 +134,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
   - Le moteur envoie du JSON, que la TUI lit dans ses propres structures. Des essais sérialisent le vrai modèle du moteur pour vérifier qu'elle le lit toujours.
 - `moteur/` : la crate `alpaga-moteur`. Elle compile les fichiers du moteur là où ils sont, dans `src-tauri/src`, depuis `src-tauri/src/moteur.rs`. Son `build.rs` pose `sans_tauri`, qui retire ce qui touche Tauri.
 - `tauri-tokio/` : `tauri::async_runtime` sur tokio, renommée `tauri` pour le seul moteur.
+- `numero.rs` : le numéro affiché est celui de l'app, lu dans `src-tauri/tauri.conf.json` à la compilation. Celui des `Cargo.toml` de ce dossier ne sert pas.
 - `Cargo.lock` suit les versions de `src-tauri/Cargo.lock`. Pour le réaligner : `./aligner-versions.sh`.
 - La vérification est le workflow `TUI` (`.github/workflows/tui.yml`). Les essais tournent sur le faux serveur Matrix de matrix-sdk, jamais sur un compte réel.
 

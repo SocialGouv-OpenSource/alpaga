@@ -35,6 +35,9 @@ for n in chromium webkit; do if partie "$n"; then NAVIGATEURS="${NAVIGATEURS:+$N
 etape() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
 if partie moteur; then
+  # Le code compilé est celui des dossiers relus dans le dépôt (#1177).
+  etape "Moteur : copies de ruma (outils/copies-ruma.sh)"
+  outils/copies-ruma.sh
   etape "Moteur : formatage (cargo fmt --check)"
   if ! cargo fmt --manifest-path "$MANIFESTE" --check; then
     echo "Le moteur n'est pas formaté : lancer « cargo fmt --manifest-path $MANIFESTE », puis recommencer." >&2
@@ -76,6 +79,10 @@ if [ -n "$NAVIGATEURS" ] && [ -n "$(npm pkg get scripts.test:navigateurs | tr -d
   npx tsc -p tsconfig.e2e.json
   # Les projets de playwright.config.ts finissent par le nom de leur navigateur.
   if [ "$NAVIGATEURS" = "chromium webkit" ]; then npx playwright test; else npx playwright test --project="*-$NAVIGATEURS"; fi
+
+  etape "Interface : barre d'onglets dans ${NAVIGATEURS/ / et } (Playwright)"
+  # Sa propre configuration (e2e/coque), sur le même build. Ses captures y restent sautées.
+  for n in $NAVIGATEURS; do npx playwright test -c e2e/coque/playwright.config.ts --project="coque-$n"; done
 fi
 
 if partie moteur; then

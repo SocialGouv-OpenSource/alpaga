@@ -22,6 +22,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  MessageVersion,
   NewChannel,
   NotificationPrefs,
   ParticipatedThread,
@@ -36,10 +37,11 @@ import type {
   SessionState,
   SharedLocation,
   Team,
+  TeamInvite,
   ThreadInfo,
   UpdateProgress,
 } from "./types";
-import { fold, hasInvisible, hasVisibleText } from "./format";
+import { fold, hasInvisible, hasVisibleText, quotePreview } from "./format";
 import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
 import { PREVIEWABLE } from "./uploads";
@@ -171,14 +173,35 @@ const REPORT_REFUSED =
  * `?refus-ouverture-session` dans l'adresse (essais, maquettes) : le système refuse de déclarer
  * Alpaga à l'ouverture de session, pour voir l'erreur sous la case d'« Apparence » (#895).
  */
+/**
+ * `?refus-historique` dans l'adresse (essais, maquettes) : Tchap ne rend pas les versions d'un
+ * message, pour voir l'erreur de la fenêtre « Historique des modifications » (#965).
+ */
+const VERSIONS_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-historique");
+
 const AUTOSTART_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-ouverture-session");
+
+/**
+ * `?son-disparu` dans l'adresse (essais) : le fichier d'un son choisi disparaît de l'ordinateur
+ * après sa première lecture. Comme le moteur, la démo l'oublie à la lecture suivante et à la
+ * réouverture des réglages, et revient au son d'Alpaga (#1027).
+ */
+const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(location.search).has("son-disparu");
 
 /**
  * `?marque-non-lu` dans l'adresse (essais, maquettes) : la conversation avec Karim Benali est
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
+
+/**
+ * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
+ * #général une minute après l'ouverture, avec une personne ; une deuxième entre à la deuxième
+ * minute ; il finit à la troisième (#1160).
+ */
+const PASSING_CALL = typeof location !== "undefined" && new URLSearchParams(location.search).has("appel-qui-passe");
 
 /**
  * `?session-a-verifier` dans l'adresse (essais, maquettes) : la démo s'ouvre sur « Vérifiez
@@ -201,6 +224,38 @@ const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(lo
  */
 const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
+/** Ses notes (#1340), de la forme que `assembler-latest-json.sh` écrit. Inventées. */
+const DEMO_NOTES = `## 9.9.0 — 12 janvier 2027
+
+- **Canaux.** Vous rangez vos canaux en les glissant d’une section à l’autre.
+- **Recherche.** La recherche trouve aussi le nom des fichiers joints.
+
+## 9.8.1 — 8 janvier 2027 (non publiée)
+
+- Ses nouveautés sont dans la 9.9.0.
+
+## 9.8.0 — 5 janvier 2027
+
+Cette version améliore aussi la stabilité : installez-la dès que possible.
+
+- **Messages.** Un message programmé peut être modifié avant son envoi.
+- **Notifications.** Vous choisissez un son différent pour les mentions.
+- **Clavier.** « Échap » ferme le fil ouvert. La liste des raccourcis est sur le [site d’Alpaga](https://socialgouv-opensource.github.io/alpaga-website/).
+
+## 9.7.0 — 20 décembre 2026
+
+- **Images.** Une image reçue s’agrandit à la molette.
+- **Équipes.** L’ordre de vos équipes est gardé d’un lancement à l’autre.
+
+## 0.1.0 — 13 décembre 2026
+
+- Déjà installée : ces lignes ne se montrent pas.
+`;
+/**
+ * `?secours` dans l'adresse (essais, maquettes) : la démo s'ouvre sur l'écran de secours, comme
+ * après plusieurs fermetures de suite. « Ouvrir quand même » mène aux canaux.
+ */
+const RESCUE = typeof location !== "undefined" && new URLSearchParams(location.search).has("secours");
 
 /**
  * `?synthese` dans l'adresse (essais, maquettes) : la Synthèse est activée (#1022), avec trois
@@ -314,7 +369,7 @@ const DEV = ["!dev:demo"];
 function joinedChannels(): Channel[] {
   return [
     channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, unreadThreads: ["$p1"], topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
-    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42 }),
+    channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42, callParticipants: 3 }),
     channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", section: MIGRATION, unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
     channel({ id: "general", teamIds: DN, name: "général", kind: "team", topic: "Informations de la direction", memberCount: 186, aliases: ["#general:demo"] }),
     channel({ id: "annonces", teamIds: DN, name: "annonces", kind: "team", unread: true, topic: "Annonces officielles", memberCount: 186 }),
@@ -344,6 +399,48 @@ function browseOnlyChannels(): Channel[] {
     channel({ id: "atlas-recette", teamIds: ATLAS, name: "atlas-recette", kind: "team", topic: "Campagnes de recette", memberCount: 15 }),
     channel({ id: "dev-rust", teamIds: DEV, name: "rust", kind: "team", topic: "Rust et SDK Matrix", memberCount: 17 }),
   ];
+}
+
+/**
+ * `?invitations` dans l'adresse (essais, maquettes) : deux invitations attendent, un canal et
+ * une conversation privée, pour voir la section « Invitations » de la liste et l'écran qui
+ * propose « Rejoindre » ou « Refuser » (#988).
+ */
+const INVITATIONS = typeof location !== "undefined" && new URLSearchParams(location.search).has("invitations");
+
+/**
+ * `?invitation-equipe` dans l'adresse (essais, maquettes) : une invitation à une équipe attend
+ * une réponse (#1080). Avec `?refus-invitation-equipe`, Tchap refuse la première réponse.
+ */
+const TEAM_INVITATION =
+  typeof location !== "undefined" && /[?&](refus-)?invitation-equipe\b/.test(location.search);
+const TEAM_INVITATION_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-invitation-equipe");
+const INVITED_TEAM: TeamInvite = {
+  id: "equipe-invitee",
+  name: "Transformation numérique",
+  avatar: null,
+  topic: "Les projets communs des directions",
+  inviter: "Thomas Girard",
+};
+
+function invitedChannels(): Channel[] {
+  return [
+    channel({ id: "inv-seminaire", teamIds: DN, name: "séminaire-direction", kind: "invite", invited: true, topic: "Préparation du séminaire de direction", memberCount: 7 }),
+    channel({ id: "inv-tg", peer: "@tg:demo", name: "Thomas Girard", kind: "dm", invited: true }),
+  ];
+}
+
+/**
+ * `?canal-remplace` dans l'adresse (essais, maquettes) : « refonte-site » est remplacé par une
+ * nouvelle version, pas encore rejointe (#1139).
+ */
+const REPLACED = typeof location !== "undefined" && new URLSearchParams(location.search).has("canal-remplace");
+
+/** L'ancien canal, et sa nouvelle version. */
+function replacedChannels(): [Channel, Channel] {
+  const seed = { teamIds: DN, name: "refonte-site", kind: "team" as const, topic: "Refonte du site", memberCount: 12 };
+  return [channel({ ...seed, id: "refonte-1", replacedBy: "refonte-2" }), channel({ ...seed, id: "refonte-2" })];
 }
 
 const escapeHtml = (text: string) =>
@@ -442,9 +539,11 @@ async function demoPlanJpeg(): Promise<ArrayBuffer> {
   canvas.width = 1200;
   canvas.height = 540;
   canvas.getContext("2d")?.drawImage(image, 0, 0, 1200, 540);
-  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
-  if (!jpeg) throw new Error("image illisible");
-  return jpeg.arrayBuffer();
+  // `toDataURL`, pas `toBlob`, que Chromium encode pendant les temps morts de la page : sur
+  // une machine chargée, l'essai attendait l'image plus longtemps que sa patience (#1034).
+  const [, encoded] = canvas.toDataURL("image/jpeg", 0.9).split(",");
+  if (!encoded) throw new Error("image illisible");
+  return Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)).buffer;
 }
 
 function demoPlan(): string {
@@ -533,8 +632,8 @@ function seedMessages(): Record<string, Message[]> {
     migration: [
       // Visio du canal, épinglée comme le fait Alpaga.
       {
-        ...message("m0", "jm", "08:40", "Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
-        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Visio du canal</a>',
+        ...message("m0", "jm", "08:40", "Réunion Visio du canal : https://visio.numerique.gouv.fr/mig-tcha-pdx"),
+        html: '<a href="https://visio.numerique.gouv.fr/mig-tcha-pdx">Réunion Visio du canal</a>',
       },
       message("m1", "jm", "09:12", "Bonjour à tous ! Les créations de canaux Mattermost sont gelées depuis ce matin. Les canaux actifs seront recréés dans l’espace de la direction d’ici vendredi.", [["👍", 12], ["✅", 5]]),
       message("m2", "kb", "09:20", "Pour les notifications GitLab et Sentry, on passe par un bot dédié. Elles arriveront toujours dans #incidents-prod."),
@@ -639,7 +738,8 @@ function seedMessages(): Record<string, Message[]> {
     // Deux positions partagées depuis Tchap (#782, #892) : celle d’un téléphone, avec sa
     // précision, puis un lieu choisi sur la carte, sans précision.
     "dm-nh": [
-      message("n1", "nh", "09:02", "Je suis arrivée au séminaire, je vous attends à l’entrée."),
+      // Modifié une fois (#965) : son historique est dans `demoVersions`.
+      { ...message("n1", "nh", "09:02", "Je suis arrivée au séminaire, je vous attends à l’entrée."), edited: true },
       located("n2", "nh", "09:03", { latitude: 48.8584, longitude: 2.2945, uncertainty: 30 }),
       message("n3", "nh", "09:05", "Et le déjeuner est ici, à dix minutes à pied."),
       located("n4", "nh", "09:05", { latitude: 48.85341, longitude: 2.3488, uncertainty: null }),
@@ -735,6 +835,7 @@ function demoDigest(
 ): DigestState {
   if (!DIGEST) {
     return demoDigestRooms(channels, {
+      userId: ME,
       available: DIGEST_FLAGS.setup,
       enabled: false,
       hasKey: false,
@@ -889,6 +990,7 @@ function demoDigest(
   ];
   const last = todayAt("11:45");
   return demoDigestRooms(channels, {
+    userId: ME,
     available: true,
     enabled: true,
     hasKey: true,
@@ -1099,12 +1201,18 @@ function demoAllScope(
 
 export function createDemoBackend(): Backend {
   let handlers: BackendEvents | null = null;
-  let session: SessionState = UNVERIFIED
-    ? { kind: "needsRecovery", userId: ME }
-    : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+  let session: SessionState = RESCUE
+    ? { kind: "rescue" }
+    : UNVERIFIED
+      ? { kind: "needsRecovery", userId: ME }
+      : { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
   const channels = joinedChannels();
+  if (INVITATIONS) channels.push(...invitedChannels());
+  const upgrade = REPLACED ? replacedChannels() : null;
+  if (upgrade) channels.push(upgrade[0]);
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
   const browseOnly = browseOnlyChannels();
+  if (upgrade) browseOnly.push(upgrade[1]);
   /** Personnes ignorées par le compte de démo (#783). */
   const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
@@ -1143,6 +1251,8 @@ export function createDemoBackend(): Backend {
   };
   /** Son choisi pour les bannières (#993), en mémoire. */
   let customSound: ArrayBuffer | null = null;
+  /** `?son-disparu` : le fichier du son choisi a disparu, après sa première lecture (#1027). */
+  let soundGone = false;
   /** Mots-clés de notification du compte de démo (#785). */
   let keywords = ["astreinte", "séminaire"];
   const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
@@ -1216,8 +1326,15 @@ export function createDemoBackend(): Backend {
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
-  const snapshot = () => ({
-    teams: TEAMS.map((t) => ({ ...t })),
+  const snapshot = () => {
+    const all = roomsNow();
+    // Comme le moteur (#1139) : l’ancien canal sort de la liste quand la suite est rejointe.
+    const old = (c: Channel) => !!c.replacedBy && all.channels.some((x) => x.id === c.replacedBy);
+    return { ...all, channels: all.channels.filter((c) => !old(c)), replaced: all.channels.filter(old) };
+  };
+  const roomsNow = () => ({
+    teams: [...TEAMS, ...joinedTeams].map((t) => ({ ...t })),
+    teamInvites: teamInvites.map((t) => ({ ...t })),
     channels: channels.map((c) => ({
       ...c,
       section: sections.some((x) => x.id === c.section) ? c.section : null,
@@ -1255,8 +1372,42 @@ export function createDemoBackend(): Backend {
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
 
+  if (PASSING_CALL) {
+    [1, 2, 0].forEach((participants, i) =>
+      window.setTimeout(() => {
+        const general = channels.find((c) => c.id === "general");
+        if (general) general.callParticipants = participants;
+        emitRooms();
+      }, (i + 1) * 60_000),
+    );
+  }
+
+  const teamInvites = TEAM_INVITATION ? [INVITED_TEAM] : [];
+  let teamAnswerRefused = false;
+  /** Répond à l'invitation à une équipe, si `id` en est une. */
+  const answerTeam = (id: string, accept: boolean) => {
+    const index = teamInvites.findIndex((t) => t.id === id);
+    if (index < 0) return false;
+    if (TEAM_INVITATION_REFUSED && !teamAnswerRefused) {
+      teamAnswerRefused = true;
+      throw new Error("Tchap ne répond pas.");
+    }
+    const [invite] = teamInvites.splice(index, 1);
+    if (accept) joinedTeams.push({ id: invite.id, name: invite.name, avatar: null, memberCount: 12, canAddChannels: false });
+    later(emitRooms);
+    return true;
+  };
+  const joinedTeams: Team[] = [];
   // `?refus-signalement` : seul le premier signalement est refusé.
   let reportRefused = false;
+  // Historique des modifications (#965) : les versions de chaque message modifié, la plus
+  // récente d'abord. Un vrai serveur les garde ; la démo retient celles faites ici.
+  const demoVersions: Record<string, MessageVersion[]> = {
+    $n1: [
+      { eventId: "$n1-v1", ts: todayAt("09:04"), body: "Je suis arrivée au séminaire, je vous attends à l’entrée.", original: false },
+      { eventId: "$n1", ts: todayAt("09:02"), body: "Je suis arrivée au séminaire.", original: true },
+    ],
+  };
   // « Ouvrir Alpaga à l’ouverture de session » : décochée au départ, comme dans l’app.
   let autostart = false;
   // `?mise-a-jour` : qui suit l'avancée, et combien d'installations ont commencé.
@@ -1379,6 +1530,8 @@ export function createDemoBackend(): Backend {
     sessionState: async () => session,
     roomsSnapshot: async () => snapshot(),
     login: async () => {},
+    otherServer: async () => null,
+    loginPassword: async () => {},
     cancelLogin: async () => {},
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
@@ -1392,6 +1545,11 @@ export function createDemoBackend(): Backend {
         handlers?.session(session);
         throw new Error("clé de récupération refusée");
       }
+      session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
+      handlers?.session(session);
+    },
+    // Écran de secours, « Ouvrir quand même ».
+    openAnyway: async () => {
       session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
       handlers?.session(session);
     },
@@ -1466,8 +1624,19 @@ export function createDemoBackend(): Backend {
     timelinePaginate: async () => true,
     // Tout l’historique de la démo est chargé : le message visé y est déjà (#614).
     timelineFocus: async () => {},
+    // Aller à une date (#968) : le premier message du canal à partir de cet instant.
+    eventAt: async (roomId, ts) => {
+      const first = (messages[roomId] ?? [])
+        .filter((m) => m.eventId && m.ts >= ts)
+        .sort((a, b) => a.ts - b.ts)[0];
+      if (!first?.eventId) throw new Error("aucun message à partir de cette date.");
+      return first.eventId;
+    },
     timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
+    // Dans un navigateur, c’est lui qui demande le micro (#964).
+    allowMicrophone: async () => {},
+    microphoneDone: async () => {},
     sendFile: (file, bytes) =>
       new Promise<SendOutcome>((resolve, reject) => {
         // Photo brute (DNG, TIFF, CR3) : comme le moteur, qui ne sait pas la nettoyer
@@ -1535,7 +1704,7 @@ export function createDemoBackend(): Backend {
                 eventId: replyTo,
                 sender: quoted.sender,
                 senderName: quoted.senderName,
-                excerpt: quoted.body.split(/\s+/).join(" ").slice(0, 200),
+                excerpt: quotePreview(quoted.body).split(/\s+/).join(" ").slice(0, 200),
                 state: "ready" as const,
               }
             : { eventId: replyTo, sender: null, senderName: null, excerpt: null, state: "missing" as const },
@@ -1583,6 +1752,13 @@ export function createDemoBackend(): Backend {
     editMessage: async (roomId, threadRoot, eventId, body, mentions) => {
       const target = findMessage(roomId, eventId);
       if (!target) throw new Error("message introuvable");
+      const versions = (demoVersions[eventId] ??= [{ eventId, ts: target.ts, body: target.body, original: true }]);
+      versions.unshift({
+        eventId: `${eventId}-v${versions.length}`,
+        ts: Date.now(),
+        body: mentions ? mentions.plain : body,
+        original: false,
+      });
       Object.assign(target, {
         body: mentions ? mentions.plain : body,
         html: mentions ? mentionHtml(body) : null,
@@ -1628,6 +1804,12 @@ export function createDemoBackend(): Backend {
         reportRefused = true;
         throw new Error("Tchap ne répond pas.");
       }
+    },
+    messageVersions: async (roomId, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      if (VERSIONS_REFUSED) throw new Error("Tchap ne répond pas.");
+      return demoVersions[eventId] ?? [{ eventId, ts: target.ts, body: target.body, original: true }];
     },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
@@ -1947,6 +2129,15 @@ export function createDemoBackend(): Backend {
           via: [],
         })),
     join: async (roomId) => {
+      if (answerTeam(roomId, true)) return;
+      // Une invitation acceptée : le canal est rejoint, à sa place dans la liste.
+      const invitation = channels.find((c) => c.id === roomId && c.invited);
+      if (invitation) {
+        invitation.invited = false;
+        invitation.memberCount += 1;
+        later(emitRooms);
+        return;
+      }
       const index = browseOnly.findIndex((c) => c.id === roomId);
       if (index >= 0) {
         channels.push({ ...browseOnly[index], memberCount: browseOnly[index].memberCount + 1 });
@@ -1971,6 +2162,7 @@ export function createDemoBackend(): Backend {
       return [...ignoredUsers].sort();
     },
     leave: async (roomId) => {
+      if (answerTeam(roomId, false)) return;
       const index = channels.findIndex((c) => c.id === roomId);
       if (index >= 0) {
         browseOnly.push(channels[index]);
@@ -2175,6 +2367,7 @@ export function createDemoBackend(): Backend {
       // Comme le moteur : le réglage de @room ne survit pas à une sourdine.
       if (mode === "mute") c.ignoreRoomMention = false;
       later(emitRooms);
+      return true;
     },
     setRoomMentionIgnored: async (roomId, ignored) => {
       await pause(300);
@@ -2185,7 +2378,14 @@ export function createDemoBackend(): Backend {
       c.ignoreRoomMention = ignored;
       later(emitRooms);
     },
-    notificationPrefs: async () => ({ ...notificationPrefs }),
+    notificationPrefs: async () => {
+      // Comme `prefs_view` du moteur : un son choisi disparu est oublié.
+      if (soundGone && customSound) {
+        customSound = null;
+        notificationPrefs = { ...notificationPrefs, customSound: null };
+      }
+      return { ...notificationPrefs };
+    },
     // La démo n’a pas de serveur : aucun abonnement push.
     pushers: async () => [],
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
@@ -2199,11 +2399,21 @@ export function createDemoBackend(): Backend {
       notificationPrefs = { ...prefs, volume, customSound: notificationPrefs.customSound, ownSound: true };
     },
     notificationSound: async () => {
-      if (!customSound) throw new Error("aucun son choisi");
+      // Les mêmes messages que le moteur (`custom_sound`, notifications.rs).
+      if (!customSound) throw new Error("Aucun son choisi\u00a0: les notifications jouent le son d’Alpaga.");
+      if (soundGone) {
+        customSound = null;
+        notificationPrefs = { ...notificationPrefs, customSound: null };
+        throw new Error("Le son choisi n’est plus là\u00a0: les notifications joueront le son d’Alpaga.");
+      }
+      soundGone = SOUND_GONE;
       return customSound.slice(0);
     },
+    // Pas de journal en démo.
+    notificationSoundFailed: async () => {},
     setNotificationSound: async (bytes, sound) => {
       customSound = bytes.slice(0);
+      soundGone = false;
       // Le nom arrive nettoyé par la page (`soundName`), comme le moteur le garde.
       notificationPrefs = { ...notificationPrefs, customSound: { ...sound } };
       return { ...notificationPrefs };
@@ -2218,7 +2428,7 @@ export function createDemoBackend(): Backend {
       if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
       autostart = enabled;
     },
-    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: null } : null),
+    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: DEMO_NOTES } : null),
     updateInstall: () =>
       new Promise<void>((_, reject) => {
         const total = 40_000_000;

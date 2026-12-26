@@ -1,12 +1,17 @@
 // Zone principale : un canal (en-tête, messages, saisie), la vue « Fils de discussion » ou la Synthèse.
 
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { callCount, callText } from "../lib/a11y";
 import { clip, coverage, digestStatus, digestTitle, EXCERPT_MAX, groupItems, latestDigest, period } from "../lib/digest";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
+import { openExternal } from "../lib/links";
+import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
+  announce,
+  channelById,
   channelTitle,
   copyChannelLink,
   declineInvite,
@@ -43,11 +48,14 @@ import {
   tlKey,
   useStore,
 } from "../lib/store";
+import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
 import { Composer } from "./Composer";
+import { ReplacedBanner } from "./ReplacedBanner";
 import {
   IconAlert,
   IconBell,
+  IconCall,
   IconCheck,
   IconFile,
   IconChevron,
@@ -126,6 +134,11 @@ function UpdateBanner() {
     body = (
       <>
         <span className="grow">Alpaga {update.version} est disponible.</span>
+        {notesOf(update).length > 0 && (
+          <button type="button" className="btn-link" onClick={() => openModal("release-notes")}>
+            Nouveautés
+          </button>
+        )}
         <button type="button" className="btn-link" onClick={() => void installUpdate()}>
           Installer et redémarrer
         </button>
@@ -197,6 +210,32 @@ function ChannelHeader({ c }: { c: Channel }) {
   );
 }
 
+/**
+ * Appel de groupe en cours dans le canal (#1160), sous l’en-tête. Tant qu’Alpaga n’a pas sa
+ * fenêtre d’appel (#1161), le bouton mène à Tchap web. L’appel est dit une fois, à l’ouverture
+ * du canal ou quand il y commence, pas à chaque arrivée.
+ */
+function CallBanner({ c }: { c: Channel }) {
+  const participants = c.callParticipants ?? 0;
+  const active = participants > 0;
+  // Le nombre ne relance pas l’annonce : il n’est pas parmi les dépendances.
+  useEffect(() => {
+    if (active) announce(callText(c, participants));
+  }, [c.id, active]);
+  if (!active) return null;
+  return (
+    <div className="banner banner-info" role="group" aria-label="Appel de groupe">
+      <IconCall />
+      <span className="grow">
+        <strong>Appel de groupe en cours</strong> · {callCount(participants)}
+      </span>
+      <button type="button" className="btn btn-sm btn-secondary" onClick={() => openExternal(tchapWebRoom(c.id))}>
+        Ouvrir dans Tchap web
+      </button>
+    </div>
+  );
+}
+
 function InviteView({ c }: { c: Channel }) {
   return (
     <div className="invite">
@@ -238,8 +277,10 @@ function ChannelView({ c }: { c: Channel }) {
   return (
     <>
       <ChannelHeader c={c} />
+      {!c.invited && <CallBanner c={c} />}
       {!c.invited && <Bookmarks c={c} />}
       <SessionBanner />
+      <ReplacedBanner c={c} />
       {c.invited ? (
         <InviteView c={c} />
       ) : (
@@ -257,9 +298,14 @@ function ChannelView({ c }: { c: Channel }) {
                 </div>
                 <p>{channelIntro(c, teamName, external)}</p>
               </div>
+            ) : timeline?.error ? (
+              // Un élément à part (`key`) : une alerte n’est dite que si elle apparaît (#1031).
+              <div key="erreur" className="history-status" role="alert">
+                Impossible de charger ce canal : {timeline.error}
+              </div>
             ) : (
-              <div className="history-status">
-                {timeline?.error ? `Impossible de charger ce canal : ${timeline.error}` : "Chargement de l’historique…"}
+              <div key="chargement" className="history-status">
+                Chargement de l’historique…
               </div>
             )}
             <MessageRows
@@ -415,7 +461,7 @@ function ThreadsView() {
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
           {threads.map(({ roomId, root, fresh }) => {
-            const c = channels.find((x) => x.id === roomId);
+            const c = channelById(getState(), roomId);
             if (!c || !root.thread || !root.eventId) return null;
             const rootId = root.eventId;
             return (
@@ -477,30 +523,79 @@ function DigestView() {
    * bandeau fermé), sa fin remonte au-dessus de `placed` sans que personne n’ait rien lu d’ancien.
    */
   const following = useRef(true);
-  useEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    const onScroll = () => {
-      following.current =
-        placed.current === null || el.scrollTop >= Math.min(placed.current, el.scrollHeight - el.clientHeight) - 1;
-    };
-    el.addEventListener("scroll", onScroll);
-    return () => el.removeEventListener("scroll", onScroll);
-  }, []);
-  // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
-  // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux.
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    if (placed.current !== null && (!following.current || el.contains(document.activeElement))) return;
+  /**
+   * Date de la plus récente des synthèses qui sont venues à l’écran. Celles d’après sont arrivées
+   * pendant qu’on en lisait une ancienne : la vue ouverte, le repère de lecture les compte déjà
+   * lues, et « ↓ N nouvelles synthèses » y mène, comme « ↓ N nouveaux messages » dans un canal.
+   */
+  const [shown, setShown] = useState(latest);
+  const below = digest.entries.filter((entry) => entry.ts > shown).length;
+  const latestNow = useRef(latest);
+  latestNow.current = latest;
+  /**
+   * Le titre de la plus récente est entier à l’écran, ou déjà passé : elle est vue, et celles
+   * d’avant aussi. Son bord seul ne suffit pas : la liste au bas, une carte ajoutée en montre
+   * quelques pixels (la marge du bas de la liste dépasse l’écart entre deux cartes).
+   */
+  const sawLatest = (el: HTMLElement) => {
+    const title = el.querySelector("article:last-of-type h2");
+    if (title && title.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom) setShown(latestNow.current);
+  };
+  /**
+   * Le focus est-il dans la liste ? Une synthèse est focalisable pour que « ↓ » y mène le focus :
+   * un clic dans son texte la focalise aussi, sans qu’on y lise au clavier. Celle-là ne compte pas.
+   */
+  const focusIn = (el: HTMLElement) => {
+    const active = document.activeElement;
+    return !!active && el.contains(active) && !active.matches("article:not(:focus-visible)");
+  };
+  /** Le début de la plus récente en haut de la liste. `following` suit au défilement que cela provoque. */
+  const place = (el: HTMLElement) => {
     el.scrollTop = el.scrollHeight;
     const last = el.querySelector("article:last-of-type");
     // Plus haute que l’écran, la synthèse se lit depuis son titre, pas depuis sa fin.
     const hidden = last ? el.getBoundingClientRect().top - last.getBoundingClientRect().top : 0;
     if (hidden > 0) el.scrollTop -= hidden + 16;
     placed.current = el.scrollTop;
-    following.current = true;
+    setShown(latestNow.current);
+  };
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const onScroll = () => {
+      following.current =
+        placed.current === null || el.scrollTop >= Math.min(placed.current, el.scrollHeight - el.clientHeight) - 1;
+      sawLatest(el);
+    };
+    el.addEventListener("scroll", onScroll);
+    // La liste agrandie (fenêtre, bandeau fermé) peut découvrir la synthèse arrivée sans défilement.
+    const resized = new ResizeObserver(() => sawLatest(el));
+    resized.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      resized.disconnect();
+    };
+  }, []);
+  // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
+  // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux,
+  // et la synthèse arrivée, si elle n’est pas déjà à l’écran, attend sous « ↓ ».
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (placed.current !== null && (!following.current || focusIn(el))) {
+      sawLatest(el);
+      return;
+    }
+    place(el);
   }, [latest]);
+  /** « ↓ N nouvelles synthèses » : la plus récente à l’écran ; le focus du bouton, qui disparaît, passe à elle. */
+  const jump = (button: HTMLButtonElement) => {
+    const el = list.current;
+    if (!el) return;
+    const keyboard = button.matches(":focus-visible");
+    place(el);
+    if (keyboard) el.querySelector<HTMLElement>("article:last-of-type")?.focus({ preventScroll: true });
+  };
   return (
     <>
       <header className="head">
@@ -550,6 +645,7 @@ function DigestView() {
           <DigestCard key={entry.id} entry={entry} fresh={entry.ts > seenAtOpen} day={day} />
         ))}
       </div>
+      <NewBelow count={below} onJump={jump} one="nouvelle synthèse" many="nouvelles synthèses" />
     </>
   );
 }
@@ -573,7 +669,8 @@ export const DigestCard = memo(
   }) {
     const titleId = `synthese-${useId()}`;
     return (
-      <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} style={{ flex: "none" }}>
+      // Focalisable sans être un arrêt du clavier : « ↓ N nouvelles synthèses » y mène le focus.
+      <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} tabIndex={-1} style={{ flex: "none" }}>
         <div className="card-where">
           <MessageTime ts={entry.ts}>
             {formatDay(entry.ts)} à {formatTime(entry.ts)}
@@ -722,7 +819,7 @@ function ChannelMenu({ c }: { c: Channel }) {
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("visio", c.id))}>
             <IconVideo />
-            Visio du canal…
+            Réunion Visio du canal…
           </button>
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("bookmark", c.id))}>
             <IconPin />
@@ -878,13 +975,15 @@ function DrawerToggle() {
 export function Main() {
   const drawer = useDrawer();
   const view = useStore((s) => s.view);
-  const channel = useStore((s) => s.channels.find((c) => c.id === s.channelId));
+  const channel = useStore((s) => channelById(s, s.channelId));
   const draft = useStore((s) => s.directDraft);
   const loaded = useStore((s) => s.channels.length > 0);
   // Nom du repère « contenu principal » : ce qui y est affiché, comme le titre de la fenêtre.
   const label = useStore(mainLabel);
+  // Conversation centrée (#1007) : messages et zone de saisie dans une colonne au milieu.
+  const centered = useStore((s) => s.centered);
   return (
-    <main className="main" aria-label={label} inert={drawer}>
+    <main className={centered ? "main centered" : "main"} aria-label={label} inert={drawer}>
       <DrawerToggle />
       {view === "threads" ? (
         <ThreadsView />

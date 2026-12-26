@@ -126,11 +126,14 @@ const JOINED: DigestState["joinedRooms"] = [
   { roomId: "a", exclusion: null },
   { roomId: "b", exclusion: null },
 ];
+/** Le compte de la session : le moteur laisse un état d’un autre compte. */
+const ME = "@moi:exemple.org";
 /** La Synthèse proposée, pas encore activée. */
-const offered = (): DigestState => ({ ...NO_DIGEST, available: true, joinedRooms: JOINED });
+const offered = (): DigestState => ({ ...NO_DIGEST, userId: ME, available: true, joinedRooms: JOINED });
 /** La Synthèse activée, sa clé confirmée pour `URL_A`. */
 const enabled = (over: Partial<DigestState> = {}): DigestState => ({
   ...NO_DIGEST,
+  userId: ME,
   available: true,
   enabled: true,
   hasKey: true,

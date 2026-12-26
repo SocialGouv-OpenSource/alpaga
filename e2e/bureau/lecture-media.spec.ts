@@ -31,6 +31,8 @@ test("un son envoyé s'écoute dans la conversation", async ({ page, depart }) =
     champ.files = transfert.files;
     champ.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  // Entrée n'envoie que ce qui est déjà joint (#1034) : attendre le fichier dans la zone de saisie.
+  await expect(zone.getByRole("button", { name: "Retirer note-vocale.wav" })).toBeVisible();
   await zone.getByRole("textbox", { name: /^Message dans / }).press("Enter");
 
   const ecouter = zone.getByRole("button", { name: "Écouter note-vocale.wav" });

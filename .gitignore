@@ -51,3 +51,9 @@ dist-ssr
 # Essais dans les navigateurs (Playwright)
 /test-results/
 /playwright-report/
+
+# Binaires du Mac, un par architecture (outils/binaires-mac.sh)
+/binaires-mac/
+
+# Environnement de devbox (devbox.json), propre à chaque poste
+/.devbox/

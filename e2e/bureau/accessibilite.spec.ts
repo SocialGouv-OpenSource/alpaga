@@ -10,6 +10,8 @@ import {
   focusAuClavier,
   focusDans,
   focusSansIndication,
+  guetter,
+  listeEmoji,
   listesMalFormees,
   ouvrirDemo,
   parcours,
@@ -310,7 +312,7 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     ["Parcourir les canaux", (page) => page.getByRole("button", { name: "Parcourir les canaux", exact: true })],
     ["Nouveau canal", (page) => page.getByRole("button", { name: "Nouveau canal", exact: true })],
     ["Nouveau message", (page) => page.getByRole("button", { name: "Nouveau message", exact: true })],
-    ["Visio du canal", (page) => page.getByRole("button", { name: "Visio", exact: true })],
+    ["Réunion Visio du canal", (page) => page.getByRole("button", { name: "Réunion Visio", exact: true })],
   ];
 
   for (const [nom, ouvreur] of FENETRES) {
@@ -536,10 +538,12 @@ test.describe("recherche", () => {
     await page.keyboard.type("zzz");
     await expect(annonce).toHaveText("Aucun message");
     // Une autre recherche, le même nombre : la région se vide à la frappe, puis le
-    // redit. Sans cela, rien ne changerait, et rien ne serait annoncé.
+    // redit. Sans cela, rien ne changerait, et rien ne serait annoncé. Elle n'est vide qu'une
+    // seconde : la page le note.
+    const dits = await guetter(annonce);
     await page.keyboard.type("q");
-    await expect(annonce).toHaveText("");
-    await expect(annonce).toHaveText("Aucun message");
+    await expect(panneau.getByRole("searchbox")).toHaveValue("mzzzq");
+    await expect.poll(dits).toEqual(["", "Aucun message"]);
   });
 });
 
@@ -690,13 +694,14 @@ test.describe("emoji et réactions (#315)", () => {
     const selecteur = page.getByRole("dialog", { name: "Emoji" });
     const recherche = selecteur.getByRole("combobox", { name: "Rechercher un emoji" });
     await expect(recherche).toBeFocused();
-    await expect(selecteur.getByRole("option").first()).toBeVisible();
+    await listeEmoji(selecteur);
     expect(await sansNom(selecteur)).toEqual([]);
     // L'emoji actif est dit par aria-activedescendant ; les flèches le déplacent.
     const actif = () =>
       recherche.evaluate((r) => document.getElementById(r.getAttribute("aria-activedescendant") ?? "")?.getAttribute("aria-label") ?? null);
+    // Dit une fois toute la grille posée (#1106).
+    await expect.poll(actif).not.toBeNull();
     const premier = await actif();
-    expect(premier).not.toBeNull();
     await page.keyboard.press("ArrowRight");
     await expect.poll(actif).not.toBe(premier);
     await page.keyboard.type("pouce");
@@ -746,7 +751,7 @@ test.describe("emoji et réactions (#315)", () => {
         await page.getByRole("button", { name: "Insérer un emoji" }).click();
         const selecteur = page.getByRole("dialog", { name: "Emoji" });
         await expect(selecteur.getByRole("combobox", { name: "Rechercher un emoji" })).toBeFocused();
-        await expect(selecteur.getByRole("option").first()).toBeVisible();
+        await listeEmoji(selecteur);
         expect(await contrastesFaibles(page, ".emoji-picker"), "sélecteur").toEqual([]);
         const { arrets } = await parcours(page, suivant, 9);
         expect(arrets.every((a) => a.zone === "saisie" || a.visible), "catégories visibles").toBe(true);

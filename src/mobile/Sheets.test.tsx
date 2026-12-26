@@ -12,7 +12,7 @@ import { enterDemo, getState } from "../lib/store";
 import { closeSheet, openSheet } from "./nav";
 import { ActionSheet } from "./Sheets";
 
-const serveur = vi.hoisted(() => ({ refuse: false }));
+const serveur = vi.hoisted(() => ({ refuse: false, perdRoom: false }));
 
 vi.mock("../lib/demo", async (original) => {
   const demo = await original<typeof import("../lib/demo")>();
@@ -24,8 +24,13 @@ vi.mock("../lib/demo", async (original) => {
       // Le refus arrive après un délai, comme une réponse du serveur.
       const refus = () =>
         new Promise<never>((_, refuser) => window.setTimeout(() => refuser(new Error("le serveur ne répond pas.")), 300));
-      backend.setNotifyMode = (roomId, mode) => (serveur.refuse ? refus() : accepte(roomId, mode));
       const accepteRoom = backend.setRoomMentionIgnored;
+      backend.setNotifyMode = async (roomId, mode) => {
+        if (serveur.refuse) return refus();
+        await accepte(roomId, mode);
+        if (serveur.perdRoom) await accepteRoom(roomId, false);
+        return !serveur.perdRoom;
+      };
       backend.setRoomMentionIgnored = (roomId, ignored) => (serveur.refuse ? refus() : accepteRoom(roomId, ignored));
       return backend;
     },
@@ -57,6 +62,7 @@ describe("feuille « Notifications » d'un canal", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
     serveur.refuse = false;
+    serveur.perdRoom = false;
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -147,6 +153,32 @@ describe("feuille « Notifications » d'un canal", () => {
     expect(alerte()).toBe("Réglage de @room impossible : le serveur ne répond pas. Votre choix précédent est conservé.");
     expect(getState().toast).toBeNull();
     expect(annonce()).toBe("");
+  });
+
+  it("niveau enregistré sans le réglage de @room (#1194) : la feuille le dit, l'interrupteur s'éteint", async () => {
+    await toucher("Ignorer les mentions @room");
+    // Aussitôt après : le choix de @room attend encore d'être rapporté par la synchronisation.
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    serveur.perdRoom = true;
+    await toucher("Tous les messages");
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(coche()).toBe("Tous les messages");
+    expect(interrupteur().getAttribute("aria-checked")).toBe("false");
+    // Pas de « choix précédent conservé » : le niveau, lui, a bien changé.
+    expect(alertes()).toEqual([
+      "Le niveau est enregistré, mais Tchap n’a pas gardé le réglage qui ignore @room. Vérifiez-le dans les notifications du canal.",
+    ]);
+    expect(annonce()).toBe("");
+    expect(getState().toast).toBeNull();
+    await attendre();
+    expect(canal()).toMatchObject({ notify: "all", ignoreRoomMention: false });
+
+    // Rallumé, il tient, et l'erreur s'en va.
+    serveur.perdRoom = false;
+    await toucher("Ignorer les mentions @room");
+    await attendre();
+    expect(canal()?.ignoreRoomMention).toBe(true);
+    expect(alertes()).toEqual([]);
   });
 
   it("en sourdine : l'interrupteur est sans objet, le dit, et ne règle rien", async () => {

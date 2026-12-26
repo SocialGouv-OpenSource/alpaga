@@ -1,0 +1,871 @@
+// Le PARC : le mur, la liste d'un département, la fiche d'un produit. Trois niveaux, le même
+// geste pour remonter (Échap). La page ne joint que ses propres fichiers ; elle peut seulement
+// demander au moteur de relire les produits, s'il a où les lire.
+
+import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
+import { creerRelecture } from "./relecture.js";
+
+const $ = (id) => document.getElementById(id);
+const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "panneau", "commande", "guide", "scene", "cible"].map($);
+const immobile = matchMedia("(prefers-reduced-motion: reduce)");
+/** Un écran que l'on touche, sans souris. */
+const tactile = matchMedia("(pointer: coarse)");
+/** Un écran que l'on touche, souris ou non : pour la taille des cibles, et rien d'autre (`parc.css`). */
+const touchable = matchMedia("(any-pointer: coarse)");
+const PAR_PAGE = 12;
+/** Couleurs prévues pour les départements (`parc.css`). Au-delà, elles se répètent : le nom reste écrit. */
+const TONS = 8;
+
+let produits = [];
+let departements = [];
+/** La page a tout l'écran : la coque l'a accordé (`alpaga-plein-ecran`). */
+let plein = false;
+let interpreter = () => ({ action: "inconnu" });
+let tuiles = [];
+/** La dernière tuile atteinte : le seul arrêt de tabulation du mur, d'où les flèches repartent. */
+let arret = null;
+/** La liste ouverte, le produit ouvert, la page de la liste. */
+let groupe = null;
+let choisi = -1;
+let page = 0;
+/** D'où l'on est parti, dans le mur ou autour : là où le focus revient. */
+let depart = null;
+
+function el(balise, classe = "", texte) {
+  const noeud = document.createElement(balise);
+  if (classe) noeud.className = classe;
+  if (texte !== undefined) noeud.textContent = texte;
+  return noeud;
+}
+function bouton(classe, texte, faire, nom) {
+  const noeud = el("button", classe, texte);
+  noeud.type = "button";
+  if (nom) {
+    noeud.setAttribute("aria-label", nom);
+    noeud.title = nom;
+  }
+  noeud.onclick = faire;
+  return noeud;
+}
+const pluriel = (n) => `${n} produit${n > 1 ? "s" : ""}`;
+const ton = (departement) => departements.indexOf(departement) % TONS;
+const decrire = (p) => `${p.nom}, département ${p.departement}, ${PHASES[p.phase]}`;
+
+const VOYELLE = "[aeiouyàâäéèêëîïôöùûüœæ]";
+const CONSONNE = "(?![aeiouyàâäéèêëîïôöùûüœæ])\\p{L}";
+/**
+ * Où un mot long peut se couper, trois lettres au moins de chaque côté : avant une syllabe
+ * (« écu|reuils », « champi|gnon »), ou entre deux consonnes qui ne vont pas ensemble
+ * (« champignon|nière »). La forme se lit sur les trois lettres d'avant, la barre et les quatre
+ * d'après. Pas d'assertion arrière : un Mac d'avant macOS 13.3 ne lirait pas le fichier.
+ */
+const SYLLABE = new RegExp(
+  `^(?:\\p{L}{2}${VOYELLE}\\|(?:gn|${CONSONNE}[rlh]?)${VOYELLE}\\p{L}` +
+    `|\\p{L}${VOYELLE}(?!g\\|n|[bcdfgkptv]\\|[rl])${CONSONNE}\\|(?!h)${CONSONNE}${VOYELLE}\\p{L})`,
+  "iu",
+);
+function couper(mot) {
+  const lettres = [...mot];
+  const coupe = (i) => i > 2 && SYLLABE.test(`${lettres.slice(i - 3, i).join("")}|${lettres.slice(i, i + 4).join("")}`);
+  return lettres.map((lettre, i) => (coupe(i) ? "\u00ad" : "") + lettre).join("");
+}
+/**
+ * Un nom à écrire dans une tuile, avec ses traits d'union possibles. Le navigateur n'en trouve
+ * pas dans les sigles ni les capitales. Ce qui n'a pas de syllabe, un code par exemple, en
+ * reçoit de dix en dix. Le nom dit, lui, reste entier.
+ */
+const cesures = (nom) =>
+  nom.replace(/\p{L}{9,}/gu, couper).replace(/[^\s\u00ad-]{15,}/gu, (bloc) => bloc.replace(/.{10}(?=.{3})/gu, "$&\u00ad"));
+
+/**
+ * La largeur du plus long morceau qui ne se coupe pas, en tailles de texte, avec la vraie police.
+ * Mesuré à la plus petite taille du mur : une police y est souvent plus large, en proportion.
+ */
+function mesurer() {
+  const regle = el("div", "mesure");
+  const ajouter = (nom, classe) => {
+    for (const bout of nom.match(/[^\s-]*[\s-]|[^\s-]+/gu))
+      bout.split("\u00ad").forEach((morceau, i, tous) => regle.append(el("span", classe, morceau.trim() + (i < tous.length - 1 ? "\u2010" : ""))));
+  };
+  produits.forEach((p) => ajouter(cesures(p.nom), "nom"));
+  departements.forEach((d) => ajouter(cesures(d), "departement"));
+  scene.append(regle);
+  // Le trait d'union est celui du navigateur, plus large que le tiret dans certaines polices.
+  const large = (classe) => Math.max(0, ...[...regle.getElementsByClassName(classe)].map((bout) => bout.getBoundingClientRect().width)) / PETIT;
+  // Le département a son nombre de produits à côté de lui.
+  const vu = Math.max(large("nom"), large("departement") + 0.4 + 0.65 * String(produits.length).length);
+  regle.remove();
+  return vu;
+}
+
+function dire(texte, genre = "") {
+  $("etat").textContent = texte;
+  $("etat").dataset.genre = genre;
+}
+const repos = () => dire(tactile.matches ? "Touchez un produit ou un département  ·  balayez pour passer au suivant" : `Choisissez un produit ou un département, ou écrivez une commande  ·  Échap ${plein ? "quitte le plein écran" : "remonte d’un niveau"}`);
+
+function animer(noeud, images, duree, delai = 0) {
+  if (immobile.matches) return null;
+  return noeud.animate(images, { duration: duree, delay: delai, easing: "cubic-bezier(.2,.8,.26,1)", fill: "backwards" });
+}
+
+// ------------------------------------------------------------------ le mur
+
+function arreterSur(tuile) {
+  if (arret) arret.tabIndex = -1;
+  arret = tuile ?? null;
+  if (arret) arret.tabIndex = 0;
+}
+// Au clavier, au doigt ou par un lecteur d'écran : c'est le focus qui dit où l'on en est.
+mur.addEventListener("focusin", (e) => tuiles.includes(e.target) && arreterSur(e.target));
+
+function batirLeMur() {
+  mur.replaceChildren();
+  $("departements").replaceChildren();
+  tuiles = [];
+  departements.forEach((departement) => {
+    const siens = produits.map((_, i) => i).filter((i) => produits[i].departement === departement);
+    // La couleur ne dit jamais seule le département : son nom ouvre son groupe de tuiles.
+    const rang = el("div", "groupe");
+    rang.setAttribute("role", "group");
+    rang.setAttribute("aria-label", `${departement}, ${pluriel(siens.length)}`);
+    const repere = el("div", "repere");
+    repere.setAttribute("aria-hidden", "true");
+    repere.append(el("span", "", cesures(departement)), el("b", "", siens.length));
+    rang.dataset.ton = ton(departement);
+    rang.append(repere);
+    for (const i of siens) {
+      const tuile = bouton("tuile", undefined, () => ouvrir(i), decrire(produits[i]));
+      tuile.tabIndex = -1;
+      tuile.append(el("span", "", cesures(produits[i].nom)));
+      tuiles[i] = tuile;
+      rang.append(tuile);
+    }
+    mur.append(rang);
+
+    const filtre = bouton("etiquette", departement, () => ouvrirDepartement(departement), `${departement}, ${pluriel(siens.length)}`);
+    filtre.dataset.ton = ton(departement);
+    filtre.dataset.departement = departement;
+    filtre.setAttribute("aria-pressed", "false");
+    filtre.append(el("b", "", siens.length));
+    $("departements").append(filtre);
+  });
+  arreterSur(tuiles[0]);
+  morceau = mesurer();
+  disposer();
+}
+
+/** Taille d'une tuile, en tailles de texte : deux lignes de treize lettres environ. */
+const [LARGE, HAUTE] = [7.6, 2.75];
+const [PETIT, GRAND] = [14, 48];
+/** Le plus long morceau de nom, en tailles de texte (`mesurer`), et le bord de sa tuile en pixels. */
+let morceau = 0;
+const BORD = 9;
+/** La taille du texte de la page, 1 pour 100 % : la coque la dit (`alpaga-taille-du-texte`). */
+let zoom = 1;
+
+/**
+ * La place qu'aurait le mur à 100 % : la page y serait plus grande, l'en-tête et le pied
+ * tiendraient chacun sur une ligne. Plutôt trop grande : le texte ne doit pas rétrécir.
+ */
+function placeSansZoom() {
+  const [largeur, hauteur] = [innerWidth * zoom, innerHeight * zoom];
+  // La mise en page étroite (`parc.css`).
+  if (largeur <= 820) return [0.96 * largeur, Math.max(0.62 * hauteur, 280)];
+  const corps = getComputedStyle(document.body);
+  const lire = (nom) => parseFloat(corps[nom]);
+  const bandeau = $("demonstration").hidden ? 0 : 2.1 * lire("fontSize") + lire("rowGap");
+  const tete = Math.max(...[...document.querySelectorAll(".marque,#accueil,#plein,#aide")].map((quoi) => quoi.offsetHeight));
+  const pied = $("formulaire").offsetHeight + 1.85 * lire("fontSize");
+  const autour = lire("paddingTop") + lire("paddingBottom") + 2 * lire("rowGap");
+  return [0.96 * largeur, hauteur - bandeau - tete - pied - autour];
+}
+
+/**
+ * Le texte du mur suit la fenêtre : le plus grand où tout tient, et jamais moins de 14 px.
+ * Si tout ne tient pas à 14 px, le mur défile ; il ne rétrécit plus. Agrandi, il garde la taille
+ * qu'il aurait à 100 % : il grandit donc d'autant, et défile. Les colonnes sont assez larges pour
+ * que rien ne se coupe sans trait d'union.
+ */
+function disposer(encore = true) {
+  const cases = produits.length + departements.length;
+  const style = getComputedStyle(mur);
+  const [ecart, marge] = [parseFloat(style.columnGap), 2 * parseFloat(style.paddingTop)];
+  const dedans = mur.clientWidth;
+  const [largeur, hauteur] = [dedans - marge, scene.clientHeight - marge];
+  if (!cases || largeur <= 0) return;
+  const colonnes = (taille, large = largeur) => Math.max(1, Math.floor((large + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
+  // En plein écran, ou sur un écran que l'on touche : 44 px de haut au moins (`parc.css`).
+  const haute = (taille) => Math.max(HAUTE * taille, plein || touchable.matches ? 44 : 0);
+  const [large, place] = zoom === 1 ? [largeur, hauteur] : placeSansZoom();
+  const tient = (taille) => Math.ceil(cases / colonnes(taille, large)) * (haute(taille) + ecart) - ecart <= place;
+  let taille = GRAND;
+  while (taille > PETIT && !tient(taille)) taille -= 0.5;
+  // Agrandi, une seule colonne, et un mot plus long qu'elle : là seulement, le texte cède.
+  while (zoom !== 1 && taille > PETIT && morceau * taille + BORD > largeur) taille -= 0.5;
+  mur.style.fontSize = `${taille}px`;
+  mur.style.setProperty("--colonnes", Math.min(colonnes(taille), cases));
+  // Sous Windows, une barre de défilement qui paraît prend sa place sur les tuiles.
+  if (encore === true && mur.clientWidth !== dedans) disposer(false);
+}
+new ResizeObserver(() => {
+  poserLeBas(null);
+  disposer();
+}).observe(scene);
+touchable.addEventListener("change", () => disposer());
+
+/** Dernier pas vers le haut ou le bas : la tuile atteinte, et la colonne que l'on suit. */
+let colonneSuivie = { tuile: null, x: 0 };
+
+/** De tuile en tuile, avec les flèches : à côté, ou la plus proche au-dessus ou au-dessous. */
+function voisine(tuile, touche) {
+  const liste = tuiles;
+  const ici = liste.indexOf(tuile);
+  if (touche === "ArrowRight") return liste[(ici + 1) % liste.length];
+  if (touche === "ArrowLeft") return liste[(ici - 1 + liste.length) % liste.length];
+  const sens = touche === "ArrowDown" ? 1 : -1;
+  const a = tuile.getBoundingClientRect();
+  const x = colonneSuivie.tuile === tuile ? colonneSuivie.x : a.left + a.width / 2;
+  let choix = null;
+  let moindre = Infinity;
+  for (const autre of liste) {
+    const b = autre.getBoundingClientRect();
+    const dy = (b.top - a.top) * sens;
+    if (dy < a.height / 2) continue;
+    const ecart = dy * 4 + Math.abs(b.left + b.width / 2 - x);
+    if (ecart < moindre) [moindre, choix] = [ecart, autre];
+  }
+  colonneSuivie = { tuile: choix ?? tuile, x };
+  return colonneSuivie.tuile;
+}
+
+// -------------------------------------------------------------- le panneau
+
+const ids = () => groupe?.ids ?? produits.map((_, i) => i);
+
+function pagination(place, total, nom) {
+  if (total < 2) return;
+  const rang = el("div", "pages");
+  const vers = (texte, sens) => {
+    const noeud = bouton("", texte, () => bouger(sens));
+    noeud.dataset.sens = sens;
+    return noeud;
+  };
+  rang.append(vers("‹  Précédent", -1), el("span", "", `${nom} ${place + 1} sur ${total}`), vers("Suivant  ›", 1));
+  panneau.append(rang);
+}
+
+// Le panneau se refait à chaque pas : ce qui rend le pareil d'un de ses boutons, s'il y est encore.
+const optionDe = (i) => panneau.querySelector(`[data-produit="${i}"]`);
+const versOu = (sens) => panneau.querySelector(`[data-sens="${sens}"]`);
+
+function remplirLePanneau() {
+  panneau.replaceChildren();
+  panneau.classList.toggle("fiche", choisi >= 0);
+  const fermer = bouton("carre fermer", "×", remonter, "Remonter d’un niveau (Échap)");
+  const entete = el("div", "rang");
+  const titre = el("h2", "");
+  titre.id = "panneau-titre";
+  panneau.setAttribute("aria-labelledby", titre.id);
+  panneau.removeAttribute("aria-describedby");
+  if (choisi >= 0) {
+    const p = produits[choisi];
+    panneau.dataset.ton = ton(p.departement);
+    titre.textContent = p.nom;
+    entete.append(el("span", "etiquette", p.departement), el("span", "discret", "Fiche produit"), fermer);
+    const faits = el("dl", "faits");
+    faits.id = "panneau-faits";
+    for (const [nom, valeur] of [
+      ["Département", p.departement],
+      ["Cycle de vie", PHASES[p.phase]],
+      ["Utilisateurs par an", AUDIENCES[p.audience]],
+    ]) {
+      const fait = el("div");
+      fait.append(el("dt", "", nom), el("dd", "", valeur));
+      faits.append(fait);
+    }
+    // La fiche se lit en entier quand elle reçoit le focus : son nom, puis ses faits.
+    panneau.setAttribute("aria-describedby", faits.id);
+    panneau.append(entete, titre, faits);
+    pagination(ids().indexOf(choisi), ids().length, "Produit");
+    return;
+  }
+  delete panneau.dataset.ton;
+  titre.textContent = groupe.titre;
+  entete.append(titre, el("span", "discret", pluriel(groupe.ids.length)), fermer);
+  const visibles = groupe.ids.slice(page * PAR_PAGE, (page + 1) * PAR_PAGE);
+  const liste = el("ol", `resultats${visibles.length <= 2 ? " paire" : ""}`);
+  visibles.forEach((i, n) => {
+    const p = produits[i];
+    const option = bouton("option", undefined, () => ouvrir(i), `${n + 1}. ${decrire(p)}`);
+    option.dataset.ton = ton(p.departement);
+    option.dataset.produit = i;
+    const etiquette = el("span", "etiquette numero", p.departement);
+    etiquette.dataset.numero = n + 1;
+    option.append(etiquette, el("strong", "", cesures(p.nom)), el("small", "", PHASES[p.phase]));
+    const ligne = el("li");
+    ligne.append(option);
+    liste.append(ligne);
+  });
+  panneau.append(entete, liste);
+  pagination(page, Math.ceil(groupe.ids.length / PAR_PAGE), "Page");
+}
+
+/**
+ * Montre le niveau courant. `source` : la tuile d'où part, ou revient, l'agrandissement.
+ * `viser` : ce qui prend le focus dans le panneau refait, au lieu du panneau lui-même.
+ * `hauteur` : son défilement à garder ; sinon, il repart du haut.
+ */
+function montrer(source = -1, { viser, hauteur } = {}) {
+  const ouvert = choisi >= 0 || groupe !== null;
+  const etaitOuvert = !voile.hidden && !voile.inert;
+  const dansLeChamp = document.activeElement === champ;
+  const etaitFiche = panneau.classList.contains("fiche");
+  // Une fiche en remplace une autre, ou une page de liste : le panneau est déjà là.
+  const enPlace = ouvert && etaitOuvert && etaitFiche === choisi >= 0;
+  for (const noeud of [voile, panneau, cible]) noeud.getAnimations().forEach((a) => a.cancel());
+  laisserLesAppuis();
+  cible.hidden = true;
+  const gardes = new Set(choisi >= 0 ? [choisi] : ids());
+  tuiles.forEach((tuile, i) => {
+    tuile.classList.toggle("choisie", i === choisi);
+    tuile.classList.toggle("estompee", !gardes.has(i));
+  });
+  for (const filtre of $("departements").children)
+    filtre.setAttribute("aria-pressed", String(groupe?.departement === filtre.dataset.departement));
+  // Sur un écran que l'on touche, revenir au champ rouvrirait le clavier par-dessus le mur.
+  const ici = document.activeElement;
+  if (ouvert && ici !== document.body && !panneau.contains(ici) && !(dansLeChamp && tactile.matches)) depart = ici;
+  // « Précédent » et « Suivant » se pressent plusieurs fois : le focus y reste.
+  const { sens } = ici.dataset;
+  if (enPlace && sens) viser ??= () => versOu(sens);
+  mur.inert = ouvert;
+  voile.inert = !ouvert;
+  if (ouvert) {
+    voile.hidden = false;
+    const bas = enPlace ? panneau.getBoundingClientRect().bottom : null;
+    remplirLePanneau();
+    panneau.scrollTop = hauteur ?? 0;
+    poserLeBas(bas);
+    // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
+    if (!dansLeChamp && !guide.open) {
+      const vise = viser?.();
+      (vise ?? panneau).focus({ preventScroll: true });
+      if (hauteur === undefined) vise?.scrollIntoView({ block: "nearest" });
+    }
+  } else {
+    if (etaitOuvert && !dansLeChamp && !guide.open) (depart?.isConnected ? depart : (tuiles[source] ?? arret))?.focus();
+    depart = null;
+    if (!etaitOuvert) {
+      voile.hidden = true;
+      return;
+    }
+  }
+  if (enPlace) animer(panneau, [{ opacity: 0.4 }, { opacity: 1 }], 200);
+  else agrandir(tuiles[source], !ouvert);
+}
+
+/**
+ * Garde le bas du panneau, donc ses boutons « Précédent » et « Suivant », là où il était : le
+ * contenu change de hauteur, et le doigt appuie plusieurs fois au même endroit.
+ */
+function poserLeBas(bas) {
+  panneau.style.translate = "";
+  if (bas === null) return;
+  const [p, v] = [panneau, voile].map((noeud) => noeud.getBoundingClientRect());
+  panneau.style.translate = `0 ${Math.max(bas - p.bottom, v.top - p.top)}px`;
+}
+
+/**
+ * Entre le mur, une liste et une fiche, tout change de place : un second appui trop rapide
+ * tomberait sur autre chose. Il ne touche rien, avec ou sans animation.
+ */
+let attente;
+function retenirLesAppuis(duree) {
+  scene.classList.add("bouge");
+  attente = setTimeout(laisserLesAppuis, duree);
+}
+function laisserLesAppuis() {
+  clearTimeout(attente);
+  scene.classList.remove("bouge");
+}
+
+function agrandir(tuile, fermeture) {
+  let origine = "scale(.94)";
+  if (tuile && !immobile.matches) {
+    const [p, r, s] = [panneau, tuile, scene].map((noeud) => noeud.getBoundingClientRect());
+    const [dx, dy] = [r.left + r.width / 2 - p.left - p.width / 2, r.top + r.height / 2 - p.top - p.height / 2];
+    origine = `translate(${dx}px,${dy}px) scale(${Math.min(r.width / p.width, r.height / p.height)})`;
+    Object.assign(cible.style, {
+      left: `${r.left - s.left - 3}px`,
+      top: `${r.top - s.top - 3}px`,
+      width: `${r.width + 6}px`,
+      height: `${r.height + 6}px`,
+    });
+    cible.hidden = false;
+    const images = [{ opacity: 0, transform: "scale(1.6)" }, { opacity: 1, transform: "none", offset: 0.45 }, { opacity: 0 }];
+    animer(cible, images, 420, fermeture ? 140 : 0).onfinish = () => (cible.hidden = true);
+  }
+  const route = [
+    { opacity: 0, transform: origine },
+    { opacity: 1, transform: "none" },
+  ];
+  retenirLesAppuis(tuile && !fermeture ? 500 : 300);
+  if (fermeture) {
+    const fin = animer(panneau, route.reverse(), 240);
+    animer(voile, [{ opacity: 1 }, { opacity: 0 }], 240);
+    if (fin) fin.onfinish = () => (voile.hidden = voile.inert);
+    else voile.hidden = true;
+  } else {
+    animer(panneau, route, tuile ? 380 : 200, tuile ? 120 : 0);
+    animer(voile, [{ opacity: 0 }, { opacity: 1 }], 200, tuile ? 120 : 0);
+  }
+}
+
+// --------------------------------------------------------------- les gestes
+
+function ouvrir(i) {
+  if (!produits[i]) return;
+  choisi = i;
+  if (groupe) page = Math.floor(groupe.ids.indexOf(i) / PAR_PAGE);
+  montrer(i);
+  dire(`Fiche ouverte\u00a0: ${decrire(produits[i])}, utilisateurs par an\u00a0: ${AUDIENCES[produits[i].audience]}`);
+}
+function ouvrirGroupe(suite) {
+  choisi = -1;
+  groupe = suite;
+  page = 0;
+  montrer();
+  dire(`${suite.titre}\u00a0: ${pluriel(suite.ids.length)}. Choisissez une tuile, ou écrivez son numéro.`);
+}
+function ouvrirDepartement(departement) {
+  const siens = produits.map((_, i) => i).filter((i) => produits[i].departement === departement);
+  ouvrirGroupe({ ids: siens, titre: departement, departement });
+}
+function allerAuMur() {
+  const source = choisi;
+  choisi = -1;
+  groupe = null;
+  page = 0;
+  montrer(source);
+  repos();
+}
+function remonter() {
+  if (choisi >= 0 && groupe && groupe.ids.length > 1) {
+    const quitte = choisi;
+    choisi = -1;
+    montrer(-1, { viser: () => optionDe(quitte) });
+    dire(`${groupe.titre}\u00a0: ${pluriel(groupe.ids.length)}.`);
+  } else allerAuMur();
+}
+function bouger(sens) {
+  if (choisi >= 0) {
+    const liste = ids();
+    ouvrir(liste[(liste.indexOf(choisi) + sens + liste.length) % liste.length]);
+  } else if (groupe) {
+    const total = Math.ceil(groupe.ids.length / PAR_PAGE);
+    if (total < 2) return;
+    page = (page + sens + total) % total;
+    montrer();
+    dire(`${groupe.titre}\u00a0: page ${page + 1} sur ${total}`);
+  } else if (departements.length) ouvrirDepartement(sens > 0 ? departements[0] : departements.at(-1));
+}
+
+/** Fait ce que dit une commande. */
+function lancer(texte) {
+  const suite = interpreter(texte);
+  switch (suite.action) {
+    case "mur":
+      champ.value = "";
+      allerAuMur();
+      return;
+    case "retour":
+      remonter();
+      return;
+    case "bouger":
+      bouger(suite.sens);
+      return;
+    case "choisir": {
+      const i = groupe && choisi < 0 && suite.n >= 1 && suite.n <= PAR_PAGE ? groupe.ids[page * PAR_PAGE + suite.n - 1] : undefined;
+      if (i === undefined) return echouer("Choisissez un numéro affiché, ou un nom de produit.");
+      ouvrir(i);
+      return;
+    }
+    case "groupe":
+      if (!suite.ids.length) return echouer(`${suite.titre}\u00a0: aucun produit.`);
+      if (suite.ids.length === 1 && !suite.confirmer) {
+        groupe = null;
+        ouvrir(suite.ids[0]);
+      } else ouvrirGroupe(suite);
+      return;
+    case "vide":
+      return echouer("Précisez le nom du produit après la commande.");
+    default:
+      return echouer("Aucun résultat. Essayez un nom de produit, un département, ou «\u00a0retour au mur\u00a0».");
+  }
+}
+
+function echouer(texte) {
+  dire(texte, "erreur");
+}
+
+// ---------------------------------------------------------- le plein écran
+
+/** Demande tout l'écran à la coque, ou le rend. C'est elle qui décide, et qui le dit ensuite. */
+function demanderLePleinEcran(oui) {
+  try {
+    window.ipc.postMessage(JSON.stringify({ genre: "coque", rang: 0, contenu: oui ? "plein-ecran" : "fin-plein-ecran" }));
+  } catch {
+    dire("Le plein écran n’est pas disponible ici.", "erreur");
+  }
+}
+window.addEventListener("alpaga-plein-ecran", (e) => {
+  if ((e.detail === true) === plein) return;
+  plein = !plein;
+  document.documentElement.toggleAttribute("data-plein", plein);
+  $("plein").querySelector("span").textContent = plein ? "Quitter le plein écran" : "Plein écran";
+  disposer();
+  if (choisi < 0 && !groupe) repos();
+});
+/** Le centième de la largeur que la page aurait à 100 %, pour ses tailles de texte (`parc.css`). */
+function suivreLaLargeur() {
+  const { style } = document.documentElement;
+  if (zoom === 1) style.removeProperty("--centieme");
+  else style.setProperty("--centieme", `${(innerWidth * zoom) / 100}px`);
+  disposer();
+}
+// La page change de largeur avant ou après ce message : elle se remesure les deux fois.
+window.addEventListener("alpaga-taille-du-texte", ({ detail }) => {
+  if (!(Number.isFinite(detail) && detail > 0)) return;
+  zoom = Math.abs(detail - 1) < 0.001 ? 1 : detail;
+  suivreLaLargeur();
+});
+addEventListener("resize", () => zoom !== 1 && suivreLaLargeur());
+$("plein").onclick = () => demanderLePleinEcran(!plein);
+// Un écran touché de tous côtés : ni menu, ni agrandissement de la page par pincement.
+for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
+  window.addEventListener(geste, (e) => e.target !== champ && e.preventDefault());
+
+// ------------------------------------------------------------ les commandes
+
+$("accueil").onclick = allerAuMur;
+$("aide").onclick = () => guide.showModal();
+guide.querySelector(".fermer").onclick = () => guide.close();
+// Ni `submit`, ni bouton d'envoi : sous Windows, la page n'a pas le droit d'envoyer un formulaire
+// (`sandbox`, `coque/reseau.rs`), et le moteur ne prévient même pas la page.
+function valider() {
+  lancer(champ.value);
+  champ.focus();
+  champ.select();
+}
+$("valider").onclick = valider;
+voile.onclick = (e) => {
+  if (e.target === voile) remonter();
+};
+
+/** Le chiffre de cette touche, de 1 à 9. Sur un clavier français, la rangée du haut le donne sans Maj. */
+const chiffre = (e) => (/^[1-9]$/.test(e.key) ? e.key : e.shiftKey ? undefined : e.code.match(/^Digit([1-9])$/)?.[1]);
+
+window.addEventListener("keydown", (e) => {
+  // 229 : WebKit dit ainsi la touche qui finit une composition.
+  if (guide.open || e.metaKey || e.altKey || e.ctrlKey || e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    if (choisi >= 0 || groupe) remonter();
+    else if (document.activeElement === champ) arret?.focus();
+    else if (plein) demanderLePleinEcran(false);
+    return;
+  }
+  if (e.target === champ) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    if (!e.repeat) valider();
+    return;
+  }
+  if (e.key.startsWith("Arrow") && e.target.classList?.contains("tuile")) {
+    e.preventDefault();
+    voisine(e.target, e.key).focus();
+  } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    bouger(e.key === "ArrowRight" ? 1 : -1);
+  } else if (groupe && choisi < 0 && panneau.contains(e.target)) {
+    // Une touche seule n'agit que là où elle a un sens (RGAA 12.10) : la liste a le focus.
+    const n = chiffre(e);
+    if (n) lancer(n);
+  }
+});
+
+// Balayage au doigt, au stylet ou à la souris. Un balayage n'est pas un toucher : le clic qui
+// le suit est retenu.
+let geste = null;
+let retenu = 0;
+// Un doigt qui se repose commence un autre geste : son clic compte.
+window.addEventListener("pointerdown", () => (retenu = 0), true);
+scene.addEventListener("pointerdown", (e) => {
+  if (e.isPrimary) geste = { x: e.clientX, y: e.clientY, id: e.pointerId };
+});
+window.addEventListener("pointercancel", () => (geste = null));
+// Un doigt qui glisse de côté ne fait rien défiler, mais Chromium garde son élan : l'appui suivant ne
+// servirait qu'à l'arrêter, et son clic se perdrait. De haut en bas, le défilement reste au moteur.
+scene.addEventListener(
+  "touchmove",
+  (e) => {
+    if (!geste || !e.cancelable || e.touches.length > 1) return;
+    const [{ clientX, clientY }] = e.touches;
+    if (Math.abs(clientX - geste.x) > Math.abs(clientY - geste.y)) e.preventDefault();
+  },
+  { passive: false },
+);
+window.addEventListener("pointerup", (e) => {
+  if (geste?.id !== e.pointerId) return;
+  const [dx, dy] = [e.clientX - geste.x, e.clientY - geste.y];
+  geste = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 1.65 * Math.abs(dy)) {
+    retenu = performance.now() + 350;
+    bouger(dx < 0 ? 1 : -1);
+  }
+});
+scene.addEventListener(
+  "click",
+  (e) => {
+    if (!e.detail || performance.now() >= retenu) return;
+    e.stopPropagation();
+    e.preventDefault();
+  },
+  true,
+);
+
+// Balayage à deux doigts du pavé tactile : des coups de molette horizontaux. Un seul pas par
+// geste : l'élan qui suit ne compte pas, tant que la molette ne s'est pas tue. Le silence se juge à
+// l'heure des coups : ceux qui attendent une page occupée ne sont pas un nouveau geste.
+let elan = 0;
+let fait = false;
+let dernierCoup = 0;
+scene.addEventListener(
+  "wheel",
+  (e) => {
+    // ctrlKey : un pincement du pavé tactile, qui agrandirait la page.
+    if (e.ctrlKey) return e.preventDefault();
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    if (e.timeStamp - dernierCoup > 160) [elan, fait] = [0, false];
+    dernierCoup = e.timeStamp;
+    elan += e.deltaX;
+    if (fait || Math.abs(elan) < 60) return;
+    fait = true;
+    bouger(elan > 0 ? 1 : -1);
+  },
+  { passive: false },
+);
+
+// ------------------------------------------------------------- l'ouverture
+
+function exemples() {
+  const premier = produits[0].nom;
+  const autre = produits[Math.floor(produits.length / 2)].nom;
+  const phrases = [`Zoome sur ${premier}`, autre, departements.at(-1), "En cadrage", "Plus d’un million d’utilisateurs", "Fiche suivante", "Dézoome", "Retour au mur"];
+  $("exemples").replaceChildren(
+    ...phrases.map((phrase) =>
+      bouton("", phrase, () => {
+        guide.close();
+        lancer(phrase);
+      }),
+    ),
+  );
+}
+
+const jour = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
+
+/** D'où viennent les produits, et de quand ; s'ils sont inventés, ou non relus, la page dit pourquoi. */
+function direLaSource({ source, date, demonstration, lecture }) {
+  const laissees = lecture?.ignorees;
+  $("source").textContent = [
+    source,
+    date,
+    lecture?.quand && `lu le ${jour.format(lecture.quand)}`,
+    laissees && `${laissees} ligne${laissees > 1 ? "s" : ""} non reprise${laissees > 1 ? "s" : ""}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  $("demonstration").hidden = !demonstration;
+  $("raison").textContent = demonstration ? `\u00a0: ${demonstration}.` : "";
+  direLEchec(lecture?.erreur);
+}
+function direLEchec(raison) {
+  $("echec").hidden = !raison;
+  $("echec").querySelector("span").textContent = raison ? `\u00a0: ${raison}.` : "";
+}
+
+/** Pose ces produits dans la page. */
+function installer(donnees) {
+  departements = departementsDe(donnees.produits);
+  // Par département, dans l'ordre du fichier.
+  produits = departements.flatMap((d) => donnees.produits.filter((p) => p.departement === d));
+  interpreter = creerCommandes(produits);
+  document.title = donnees.titre;
+  $("titre").textContent = donnees.titre;
+  $("entete").textContent = donnees.entete;
+  const [nombre, mot] = pluriel(produits.length).split(" ");
+  $("total").textContent = nombre;
+  $("accueil").querySelector("span").textContent = mot;
+  $("accueil").setAttribute("aria-label", `${nombre} ${mot}, revenir au mur`);
+  $("accueil").title = "Revenir au mur";
+  batirLeMur();
+  exemples();
+}
+
+/** Ce que montre la page, pour ne la refaire que si les produits ont changé. */
+const empreinte = ({ titre, entete, produits: liste }) => JSON.stringify([titre, entete, liste]);
+let montres = "";
+
+/**
+ * Demande au moteur de relire les produits : ce seul mot, lui seul sait où et avec quelle clé.
+ * `demandee` : la personne l'a voulu, et entend le résultat. Sinon, seul le premier échec se dit :
+ * les suivants restent écrits dans le bandeau.
+ */
+let relecture = null;
+/** La lecture restée sans réponse : comptée comme un échec, mais sa réponse peut encore venir. */
+let perdue = null;
+/** Le moteur se tait dans quelques cas : une lecture abandonnée, un trousseau qui attend quelqu'un. */
+const SANS_REPONSE = 60_000;
+function actualiser(demandee) {
+  if (relecture) return;
+  relecture = { demandee, delai: setTimeout(perdre, SANS_REPONSE) };
+  perdue = null;
+  rythme.partie(demandee);
+  $("actualiser").setAttribute("aria-disabled", "true");
+  $("actualiser").textContent = "Lecture…";
+  if (demandee) dire("Lecture des produits…");
+  window.ipc.postMessage(JSON.stringify({ genre: "actualiser", rang: 0, contenu: "" }));
+}
+$("actualiser").onclick = () => actualiser(true);
+
+/** La lecture est finie, ou perdue : on peut en demander une autre. */
+function rendreLaMain() {
+  clearTimeout(relecture?.delai);
+  relecture = null;
+  $("actualiser").removeAttribute("aria-disabled");
+  $("actualiser").textContent = "Actualiser";
+}
+function perdre() {
+  const raison = "la réponse n’est pas venue";
+  perdue = relecture;
+  rendreLaMain();
+  direLEchec(raison);
+  if (rythme.finie(false) || perdue.demandee) dire(`Produits non relus\u00a0: ${raison}.`, "erreur");
+}
+
+const rythme = creerRelecture(() => actualiser(false));
+/** Son onglet est-il devant ? Hors champ, la page reste « visible » pour WebKit : la coque le lui dit. */
+let devant = false;
+const regarder = () => rythme.regarder(devant && document.visibilityState === "visible");
+window.addEventListener("alpaga-devant", ({ detail }) => {
+  devant = detail === true;
+  regarder();
+});
+document.addEventListener("visibilitychange", regarder);
+
+/**
+ * Remplace les produits. La personne garde sa place, si elle existe encore : fiche, liste, tuile, focus.
+ * Rend le nom du produit dont la fiche a dû se fermer.
+ */
+function remplacer(donnees) {
+  const avant = produits;
+  // Le même nom dans le même département ; à défaut, le seul à porter ce nom, qui a changé de département.
+  const retrouver = (p) => {
+    if (!p) return -1;
+    const exact = produits.findIndex((q) => q.nom === p.nom && q.departement === p.departement);
+    const seul = (liste) => liste.filter((q) => q.nom === p.nom).length === 1;
+    return exact < 0 && seul(avant) && seul(produits) ? produits.findIndex((q) => q.nom === p.nom) : exact;
+  };
+  const ouvert = choisi >= 0 || groupe !== null;
+  const fiche = avant[choisi];
+  // Les tuiles et les départements sont refaits : ce qui rend le pareil de ce nœud, ou lui-même.
+  const suivre = (noeud) => {
+    const produit = avant[tuiles.indexOf(noeud)];
+    const departement = noeud?.dataset.departement;
+    return () => {
+      if (produit) return tuiles[retrouver(produit)];
+      if (departement) return [...$("departements").children].find((un) => un.dataset.departement === departement);
+      return noeud?.isConnected ? noeud : null;
+    };
+  };
+  const focus = document.activeElement;
+  const horsDuPanneau = focus !== document.body && !voile.contains(focus);
+  const { produit: rangVise, sens } = focus.dataset;
+  const fermait = panneau.contains(focus) && focus.classList.contains("fermer");
+  const defile = panneau.scrollTop;
+  const [viser, revenir, arreter] = [suivre(focus), suivre(depart), suivre(arret)];
+  const hauteur = mur.scrollTop;
+  installer(donnees);
+  mur.scrollTop = hauteur;
+  // Tab ramène à la même tuile, même si son rang a changé.
+  arreterSur(arreter() ?? tuiles[0]);
+  choisi = retrouver(fiche);
+  depart = revenir() ?? null;
+  if (groupe) {
+    const siens = groupe.departement ? produits.map((_, i) => i).filter((i) => produits[i].departement === groupe.departement) : groupe.ids.map((i) => retrouver(avant[i])).filter((i) => i >= 0);
+    groupe = siens.length && (choisi < 0 || siens.includes(choisi)) ? { ...groupe, ids: siens } : null;
+    page = Math.min(page, groupe ? Math.ceil(siens.length / PAR_PAGE) - 1 : 0);
+  }
+  if (ouvert) {
+    // Le produit atteint dans la liste a pu passer à une autre page : elle le suit.
+    const vise = rangVise === undefined ? -1 : retrouver(avant[rangVise]);
+    const place = choisi < 0 && groupe ? groupe.ids.indexOf(vise) : -1;
+    const laMeme = place < 0 || Math.floor(place / PAR_PAGE) === page;
+    if (!laMeme) page = Math.floor(place / PAR_PAGE);
+    const atteint = () => (sens ? versOu(sens) : fermait ? panneau.querySelector(".fermer") : optionDe(vise));
+    // Une fiche fermée faute de produit laisse sa place à la liste : on y arrive par le haut.
+    if (fiche && choisi < 0) montrer();
+    else montrer(-1, { viser: atteint, hauteur: laMeme ? defile : undefined });
+  }
+  // `montrer` a pu prendre le focus : il revient où il était, ou au mur, là où Tab y entre.
+  if (horsDuPanneau) (viser() ?? arret).focus({ preventScroll: true });
+  return fiche && choisi < 0 ? fiche.nom : null;
+}
+
+/** Ce que le moteur a lu, ou pourquoi il n'a rien lu : les produits d'avant sont alors toujours là. */
+window.addEventListener("alpaga-source", ({ detail }) => {
+  // En retard, une réussite compte ; un échec l'est déjà, et s'est déjà dit.
+  const tardive = perdue !== null;
+  const { demandee } = relecture ?? perdue ?? {};
+  perdue = null;
+  rendreLaMain();
+  $("actualiser").hidden = !detail.lecture;
+  direLaSource(detail);
+  let partie = null;
+  if (empreinte(detail) !== montres) {
+    montres = empreinte(detail);
+    partie = remplacer(detail);
+  }
+  const erreur = detail.lecture?.erreur;
+  const compte = detail.lecture && !(tardive && erreur);
+  const premier = compte && rythme.finie(!erreur);
+  if (erreur) compte && (premier || demandee) && dire(`Produits non relus\u00a0: ${erreur}.`, "erreur");
+  else if (partie) dire(`Produits à jour\u00a0: ${partie} n’y figure plus, sa fiche est fermée.`);
+  else if (demandee) dire(`Produits à jour\u00a0: ${pluriel(produits.length)}.`);
+});
+
+async function demarrer() {
+  const reponse = await fetch("parc.json");
+  if (!reponse.ok) throw new Error(`parc.json : ${reponse.status}`);
+  const donnees = await reponse.json();
+  // Avant de bâtir le mur : ses tuiles se mesurent selon la place que le bandeau lui laisse.
+  direLaSource(donnees);
+  installer(donnees);
+  montres = empreinte(donnees);
+  repos();
+  document.documentElement.dataset.pret = "oui";
+  // Les derniers produits lus sont là ; on demande ceux du moment.
+  if (donnees.lecture) {
+    $("actualiser").hidden = false;
+    actualiser(false);
+  }
+}
+// La page tourne : la phrase qui dit le contraire s'en va avant d'avoir paru.
+$("panne").remove();
+const prete = demarrer();
+prete.catch(() => dire("Les produits n’ont pas pu être lus. Fermez l’onglet, puis ouvrez-le de nouveau.", "erreur"));
+// Le poste ouvre cette page au lancement, sans personne pour cliquer : la coque propose l'écran.
+// Sans mur à montrer, la page reste dans la fenêtre.
+window.addEventListener("alpaga-au-lancement", () => void prete.then(() => demanderLePleinEcran(true), () => {}));

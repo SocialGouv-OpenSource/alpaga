@@ -140,8 +140,8 @@ const CONFIG: DigestConfig = {
   banner: false,
 };
 /** Activée, une clé confirmée pour A. */
-const ENABLED: DigestState = { ...NO_DIGEST, available: true, enabled: true, hasKey: true, config: CONFIG, joinedRooms: JOINED };
-const OFFERED: DigestState = { ...NO_DIGEST, available: true, joinedRooms: JOINED };
+const ENABLED: DigestState = { ...NO_DIGEST, userId: "@moi:exemple.org", available: true, enabled: true, hasKey: true, config: CONFIG, joinedRooms: JOINED };
+const OFFERED: DigestState = { ...NO_DIGEST, userId: "@moi:exemple.org", available: true, joinedRooms: JOINED };
 const INSTALLED: Engine = { supported: true, version: "1.0.0", size: 96_000_000, installed: true };
 const ABSENT: Engine = { ...INSTALLED, installed: false };
 
@@ -512,6 +512,11 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     remind: [() => store.askReminder("r", null, message), (s) => s.remindTarget],
     "do-not-disturb": [() => store.openModal("do-not-disturb")],
     viewer: [() => store.openViewer(message), (s) => s.viewing],
+    "message-versions": [() => store.askVersions("r", message), (s) => s.versionsOf],
+    "incoming-share": [() => store.openModal("incoming-share")],
+    "team-invite": [() => store.openModal("team-invite", "r"), (s) => s.modalRoom],
+    "release-notes": [() => store.openModal("release-notes")],
+    "go-to-date": [() => store.openModal("go-to-date", "r"), (s) => s.modalRoom],
   };
   const LOST = "Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.";
 

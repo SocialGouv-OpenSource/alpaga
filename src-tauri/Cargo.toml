@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.15"
+version = "0.4.26"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -16,6 +16,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 # linux-ksni : l'icône de la zone de notification parle StatusNotifierItem
@@ -49,6 +50,24 @@ matrix-sdk = { version = "0.20.1", features = ["testing"] }
 # Essais de la mise à jour (#912) : l'app factice de Tauri, sans fenêtre. Une
 # option de Tauri, sans paquet nouveau, et hors de l'app livrée comme ci-dessus.
 tauri = { version = "2", features = ["test"] }
+
+# La mise en forme des messages reçus, lue avec des limites : une copie de
+# ruma-html, que le SDK prend aussi. Origine, changements et mise à jour :
+# ruma-html/COPIE.md. `matrix/formatting_tests.rs` échoue si elle n'est plus prise.
+# Les trois copies sont prises par git, à un commit fixe de ce dépôt, et non dans leur
+# dossier : cargo recompilait sinon le SDK à chaque lancement de la CI (#1177).
+# `outils/copies-ruma.sh` vérifie que ce commit porte les dossiers d'ici. Pour changer
+# une copie : ruma-common/COPIE.md.
+[patch.crates-io]
+ruma-html = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
+# Appels : une durée hors limites compte comme terminée. Une copie de ruma-events,
+# avec ce seul changement (ruma-events/COPIE.md). `matrix/expired_calls_tests.rs`
+# échoue si elle n'est plus prise.
+ruma-events = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
+# Notifications : un événement illisible ne déclenche rien. Une copie de ruma-common,
+# avec ce seul changement (ruma-common/COPIE.md). `matrix/unreadable_events_tests.rs`
+# échoue si elle n'est plus prise.
+ruma-common = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "f251cb0faecd69f99245356b89c4c9cd24c64d9a" }
 
 # Compilations de développement et d'essai, sur le bureau et le téléphone : sans
 # informations de débogage (#348). Avec elles, sur Mac et iPhone, rustc garde les
@@ -87,17 +106,40 @@ tauri-plugin-autostart = "2"
 # même version et les mêmes options que tauri-winrt-notification, qui l'apporte
 # déjà : rien de nouveau n'est compilé. Accord d'ALPAGA du 2026-12-20.
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    # La vue d'un onglet et son plein écran : les touches, la fenêtre devant, la veille.
+    "Win32_System_Power",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Effacer la saisie automatique de WebView2, et elle seule (#1129, `autofill.rs`).
+# C'est la version de wry, qui l'apporte déjà : à monter en même temps que lui. Un
+# essai refuse deux versions dans Cargo.lock. Accord d'ALPAGA du 2026-12-23.
+# La coque d'onglets ferme aussi par lui ce que wry laisse ouvert (coque/vue/webview2.rs).
+webview2-com = "0.39"
+# La vue d'un onglet, comme sur Mac (voir plus bas).
+wry = { version = "=0.58.2", default-features = false }
 
 # Linux : la session va dans le trousseau du bureau par Secret Service (GNOME
 # Keyring, KWallet), échange chiffré en Rust. Sans ces options, keyring garderait
 # la session en mémoire seulement. Accord de l'utilisateur du 2026-12-14 (#218).
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# Fenêtre au premier plan sous X11 (#1291, `raise_on_x11` dans lib.rs) : la
+# fenêtre GTK de Tauri et l'heure du serveur X. Déjà tirés par tao et wry, dans
+# la même version : rien de nouveau à télécharger. Accord de l'utilisateur du
+# 2026-12-24 (#1291).
+gtk = "0.19"
+gdkx11 = "0.19"
 
 # Mac : bannières par UNUserNotificationCenter (notifications.rs). Le greffon de
 # notification de Tauri passe par NSUserNotificationCenter, que macOS n'affiche plus.
 [target.'cfg(target_os = "macos")'.dependencies]
+# La vue d'un onglet est posée avec wry directement, sans la feature `unstable` de
+# Tauri. La version est exactement celle de Tauri : un seul wry dans l'app.
+wry = { version = "=0.58.2", default-features = false }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-user-notifications = "0.3"

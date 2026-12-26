@@ -1,12 +1,13 @@
 // Barre des équipes (espaces Tchap) et barre latérale des canaux.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { channelRowLabel, teamRowLabel } from "../lib/a11y";
+import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { unreadDigests } from "../lib/digest";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
 import {
+  channelById,
   announce,
   byName,
   byRecency,
@@ -45,7 +46,7 @@ import {
   unreadThreadCount,
   useStore,
 } from "../lib/store";
-import type { Channel, Placement, Section, Team } from "../lib/types";
+import type { Channel, Placement, Section, Team, TeamInvite } from "../lib/types";
 import { mentionCount } from "../lib/unread";
 import {
   IconArrowDown,
@@ -55,6 +56,7 @@ import {
   IconBellOff,
   IconContrast,
   IconBookmark,
+  IconCall,
   IconClock,
   IconCheck,
   IconChevron,
@@ -82,7 +84,7 @@ import {
   IconUsers,
 } from "./icons";
 import { SuiteMenu } from "./Suite";
-import { Avatar, AvatarImage, ChannelIcon, useMenu } from "./ui";
+import { Avatar, AvatarImage, ChannelIcon, isolated, useMenu } from "./ui";
 
 /** Nombre d'une pastille : « 99+ » au-delà, pour qu'elle garde sa taille. */
 const capped = (count: number) => (count > 99 ? "99+" : count);
@@ -405,6 +407,8 @@ export interface SidebarSection {
   custom?: boolean;
   /** Son tri se choisit dans son menu « … » (#743) : par nom ou par activité récente. */
   sortable?: boolean;
+  /** Vide, montrée seulement le temps d’un glisser, pour y déposer un canal (#870). */
+  zone?: boolean;
 }
 
 /**
@@ -525,6 +529,22 @@ export function dropPlacement(
   return target && target !== placementOf(c, sections) ? target : null;
 }
 
+/** La section « Invitations », même sans canal, quand une équipe attend une réponse (#1080). */
+export const withTeamInvites = (shown: SidebarSection[], teams: number): SidebarSection[] =>
+  teams && !shown.some((x) => x.id === "invites") ? [{ id: "invites", label: "Invitations", items: [] }, ...shown] : shown;
+
+/**
+ * Pendant un glisser, Favoris et Basse priorité se montrent même vides (#870), pour y déposer le
+ * canal : à leur place habituelle, et seulement si elles le prennent.
+ */
+export function withDropZones(shown: SidebarSection[], dragged: Channel, custom: Section[]): SidebarSection[] {
+  const missing = (id: "fav" | "low", label: string): SidebarSection[] =>
+    shown.some((x) => x.id === id) || !dropPlacement({ id }, dragged, custom) ? [] : [{ id, label, items: [], zone: true }];
+  // Favoris vient après Invitations et Non lus, Basse priorité à la fin.
+  const head = shown.filter((x) => x.id === "invites" || x.id === "unread");
+  return [...head, ...missing("fav", "Favoris"), ...shown.slice(head.length), ...missing("low", "Basse priorité")];
+}
+
 /**
  * Canal précédent ou suivant de la liste affichée (#648), comme ⌥↑ / ⌥↓ dans Mattermost ;
  * `unreadOnly` : le non-lu précédent ou suivant (⌥⇧). Mêmes lignes qu’à l’écran : une
@@ -617,6 +637,8 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
   // reste celle d'un canal réglé sur « Tous les messages ».
   const mentions = c.invited ? c.mentions : mentionCount(c);
   const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
+  // Appel de groupe en cours (#1160) : visible même en sourdine, et jamais un non-lu.
+  const call = c.invited ? 0 : (c.callParticipants ?? 0);
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
   const classes = [
     "srow",
@@ -645,7 +667,7 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         type="button"
         className={classes}
         aria-current={active ? "page" : undefined}
-        aria-label={channelRowLabel(c, external, draft)}
+        aria-label={channelRowLabel(c, external, draft, call)}
         onClick={() => openChannel(c.id, true)}
         // Glisser vers une section (#743), comme dans Mattermost. Au clavier : « Ranger dans »,
         // dans le menu « … » de la rangée.
@@ -677,6 +699,12 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         {external && (
           <span className="ext-tag" title="Externes autorisés">
             EXT
+          </span>
+        )}
+        {call > 0 && (
+          <span className="srow-call" title={`Appel de groupe en cours, ${callCount(call)}`}>
+            <IconCall size={13} />
+            {capped(call)}
           </span>
         )}
         {mentions > 0 ? (
@@ -714,7 +742,7 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
 
 /** Où ranger un canal : Favoris, une section, Canaux, Basse priorité. Une seule place à la fois. */
 function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
-  const c = useStore((s) => s.channels.find((x) => x.id === menu.channelId));
+  const c = useStore((s) => channelById(s, menu.channelId));
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const ref = useRef<HTMLDivElement>(null);
@@ -1106,6 +1134,27 @@ function NewMenu() {
   );
 }
 
+/** Invitation à une équipe (#1080) : sa réponse se donne dans une fenêtre, pas dans une conversation. */
+function TeamInviteRow({ invite }: { invite: TeamInvite }) {
+  return (
+    <div className="srow-wrap" role="listitem">
+      <button
+        type="button"
+        className="srow unread"
+        aria-label={`Équipe ${invite.name}, invitation à rejoindre`}
+        title={invite.topic || invite.name}
+        onClick={() => openModal("team-invite", invite.id)}
+      >
+        <IconUsers />
+        <span className="ellipsis" style={{ flex: 1 }}>
+          Équipe {isolated(invite.name)}
+        </span>
+        <span className="srow-dot" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export function Sidebar() {
   // Sélection champ par champ : la saisie d'un message ne redessine pas la barre.
   const teams = useStore((st) => st.teams);
@@ -1132,6 +1181,33 @@ export function Sidebar() {
     },
     [],
   );
+  // Favoris et Basse priorité vides s’ouvrent au dépôt une image après le début du geste (#870) :
+  // Chromium annule le glisser si la page change à l’instant du `dragstart`.
+  const [zones, setZones] = useState(false);
+  useEffect(() => {
+    if (!dragged) return;
+    const frame = requestAnimationFrame(() => setZones(true));
+    return () => {
+      cancelAnimationFrame(frame);
+      setZones(false);
+    };
+  }, [dragged]);
+  // La zone Favoris s’ouvre au-dessus des autres sections : la liste défile d’autant, pour que la
+  // section visée ne glisse pas sous le pointeur, puis revient.
+  const scroller = useRef<HTMLDivElement>(null);
+  const zonesOpen = !!dragged && zones;
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    const zone = zonesOpen ? box?.querySelector('[data-zone="fav"]') : null;
+    const below = zone?.nextElementSibling;
+    if (!box || !zone || !below) return;
+    const before = box.scrollTop;
+    box.scrollTop += below.getBoundingClientRect().top - zone.getBoundingClientRect().top;
+    const moved = box.scrollTop - before;
+    return () => {
+      box.scrollTop -= moved;
+    };
+  }, [zonesOpen]);
   const closeRowMenu = useMemo(() => () => setRowMenu(null), []);
   const openRowMenu = useMemo(
     () => (menu: RowMenu) => setRowMenu((cur) => (menu.toggle && cur?.channelId === menu.channelId ? null : menu)),
@@ -1148,6 +1224,9 @@ export function Sidebar() {
     () => buildSections(channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts),
     [channels, teamId, customSections, sectionOrder, teams, unreadFirst, sorts],
   );
+  // Invitations à une équipe (#1080) : dans la section « Invitations » de toutes les équipes,
+  // puisqu’elles ne sont d’aucune. Sans autre invitation, la section s’ouvre pour elles.
+  const teamInvites = useStore((s) => s.teamInvites);
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
   const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
@@ -1253,7 +1332,8 @@ export function Sidebar() {
           <kbd>{IS_MAC ? "⌘ K" : "Ctrl K"}</kbd>
         </button>
       </div>
-      <div className="side-scroll">
+      {/* Pendant le geste, pas d’ancrage du défilement par le navigateur : il compterait double. */}
+      <div className="side-scroll" ref={scroller} style={zones ? { overflowAnchor: "none" } : undefined}>
         <div role="list">
           {quick.map((q) => (
             <div key={q.key} role="listitem">
@@ -1273,7 +1353,11 @@ export function Sidebar() {
             </div>
           ))}
         </div>
-        {sections.map((section) => {
+        {withTeamInvites(
+          dragged && zonesOpen ? withDropZones(sections, dragged, customSections) : sections,
+          teamInvites.length,
+        ).map((section) => {
+          const invitedTeams = section.id === "invites" ? teamInvites : [];
           const open = !s.collapsed[section.id];
           const items = open
             ? section.items
@@ -1285,6 +1369,7 @@ export function Sidebar() {
             <div
               className={`section${dropOver === section.id ? " drop-over" : ""}`}
               key={section.id}
+              data-zone={section.zone ? section.id : undefined}
               onDragOver={(e) => {
                 if (!accepts(e)) return;
                 e.preventDefault();
@@ -1337,8 +1422,11 @@ export function Sidebar() {
                   <SectionMenu id={section.id} name={section.label} shown={shown} custom={!!section.custom} />
                 )}
               </div>
-              {items.length > 0 && (
+              {items.length + invitedTeams.length > 0 && (
                 <div role="list">
+                  {invitedTeams.map((t) => (
+                    <TeamInviteRow key={t.id} invite={t} />
+                  ))}
                   {items.map((c) => (
                     <ChannelRow
                       key={c.id}
@@ -1352,9 +1440,11 @@ export function Sidebar() {
                   ))}
                 </div>
               )}
-              {open && section.items.length === 0 && (
+              {(open || section.zone) && section.items.length + invitedTeams.length === 0 && (
                 <div className="side-empty">
-                  {section.custom
+                  {section.zone
+                    ? "Déposez un canal ici."
+                    : section.custom
                     ? "Section vide : glissez-y un canal, ou rangez-le avec son bouton « … »."
                     : !s.channels.length
                       ? "Chargement des salons…"

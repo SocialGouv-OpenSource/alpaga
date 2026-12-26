@@ -93,6 +93,38 @@ pub fn dossier_de_donnees() -> Result<PathBuf> {
     Ok(dirs::data_dir().context("dossier de données introuvable")?.join("alpaga-tui"))
 }
 
+/// Les réglages de la TUI, gardés d'un lancement à l'autre : un fichier vide du
+/// dossier de données quand le réglage est actif. Ceux du bureau restent dans
+/// l'app de bureau.
+#[derive(Clone, Copy, Debug)]
+pub enum Reglage {
+    /// « Ne pas déranger » (#949).
+    Silence,
+    /// Signaler aux autres qu'on écrit (#1076).
+    SignalerLaSaisie,
+}
+
+impl Reglage {
+    fn fichier(self, dossier: &Path) -> PathBuf {
+        dossier.join(match self {
+            Self::Silence => "ne-pas-deranger",
+            Self::SignalerLaSaisie => "signaler-la-saisie",
+        })
+    }
+
+    pub fn lire(self, dossier: &Path) -> bool {
+        self.fichier(dossier).exists()
+    }
+
+    pub fn garder(self, dossier: &Path, actif: bool) {
+        let fichier = self.fichier(dossier);
+        let fait = if actif { std::fs::write(fichier, b"") } else { std::fs::remove_file(fichier) };
+        if let Err(e) = fait {
+            tracing::warn!("réglage {self:?} non gardé : {e}");
+        }
+    }
+}
+
 /// Ouvre une adresse ou un dossier avec le programme du système, sans attendre.
 /// L'adresse est un argument, jamais passée à un shell.
 fn ouvrir(cible: &str) -> Result<()> {

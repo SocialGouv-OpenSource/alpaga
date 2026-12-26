@@ -1,9 +1,10 @@
 # Chemins sensibles d'Alpaga (#820).
 #
 # Une version qui touche l'un d'eux change la connexion, la session, le chiffrement, les
-# données gardées sur l'appareil ou la mise à jour automatique. `outils/chemins-sensibles.sh`
-# lit cette liste et dit ce qui a changé depuis le dernier tag ; le workflow « Chemins
-# sensibles » l'écrit dans la PR de version.
+# données gardées sur l'appareil, la mise à jour automatique, le programme qu'Alpaga
+# télécharge et lance, ou ce que la synthèse envoie à un service de modèles.
+# `outils/chemins-sensibles.sh` lit cette liste et dit ce qui a changé depuis le dernier
+# tag ; le workflow « Chemins sensibles » l'écrit dans la PR de version.
 #
 # Une ligne par règle, sous le titre de sa famille, entre crochets. Cinq formes :
 #
@@ -27,6 +28,8 @@
 [Connexion et SSO]
 src-tauri/src/matrix/sso.rs
 src-tauri/src/matrix/host.rs
+src-tauri/src/matrix/other_server.rs
+src-tauri/src/autre_serveur.rs
 src-tauri/src/matrix/http.rs
 src-tauri/src/navigation.rs
 src/lib/servers.ts
@@ -36,6 +39,12 @@ src-tauri/src/lib.rs fn login|logout|sso
 
 [Session et trousseau]
 src-tauri/src/storage.rs
+# Les clés des services lus pour une page d'onglet, et ce qui les efface.
+src-tauri/src/coque/source.rs
+# L'identifiant de l'app : le nom de son entrée dans le trousseau.
+src-tauri/src/identite.rs
+src-tauri/build.rs
+src-tauri/tauri.essai.conf.json
 src-tauri/src/app_group.rs
 src-tauri/gen/android/app/src/main/java/fr/gouv/social/alpaga/SessionCipher.kt
 src-tauri/gen/apple/alpaga_iOS/alpaga_iOS.entitlements
@@ -48,11 +57,17 @@ src/lib/sas.ts
 src-tauri/src/matrix.rs fn recover|verification|check_keys|^key$|pins_key
 src-tauri/src/matrix.rs ~ cross_signing|secret_storage|recovery_key
 src-tauri/src/lib.rs fn recover|verification
-src-tauri/Cargo.toml ~ matrix-sdk|keyring
+src-tauri/Cargo.toml ~ matrix-sdk|keyring|ruma-
 src-tauri/Cargo.lock @ ^(matrix-sdk|vodozemac|ruma|keyring|rustls|ring$|aws-lc|security-framework)
+# Les copies de ruma-events et ruma-common : leur version ne change pas dans Cargo.lock quand leur code change.
+# Le commit que cargo compile est dans src-tauri/Cargo.toml (outils/copies-ruma.sh).
+src-tauri/ruma-events/*
+src-tauri/ruma-common/*
+outils/copies-ruma.sh
 
 [Stockage et migrations]
 src-tauri/src/backup.rs
+src-tauri/src/autofill.rs
 src-tauri/gen/android/app/src/main/res/xml/backup_rules.xml
 src-tauri/gen/android/app/src/main/res/xml/data_extraction_rules.xml
 src-tauri/src/matrix.rs fn stores_root|cleanup_stores|cleanup_unsaved_stores|share_stores
@@ -60,7 +75,13 @@ src-tauri/src/matrix.rs ~ passphrase|sqlite_store
 src-tauri/src/matrix/search.rs ~ passphrase|store_key|keyring|sqlite
 src-tauri/src/matrix/saved.rs ~ passphrase|store_key|keyring
 src-tauri/src/matrix/drafts.rs ~ passphrase|store_key|keyring
+src-tauri/src/matrix/digest.rs
+src-tauri/src/matrix/access_rules.rs
 src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
+
+[Contenu reçu]
+# La copie de ruma-html : prise dans un dossier, elle n'a pas de version suivie dans Cargo.lock.
+src-tauri/ruma-html/*
 
 [Mise à jour automatique et droits de la page]
 src-tauri/src/updates.rs
@@ -68,12 +89,45 @@ src-tauri/src/capture.rs
 src-tauri/Entitlements.plist
 src-tauri/Info.plist
 src-tauri/capabilities/*
-src-tauri/tauri.conf.json ~ csp|pubkey|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
+src-tauri/src/digest_confirm.rs
+src-tauri/src/zoom.rs
+src-tauri/src/zoom-clavier.js
+confirmer-adresse.html
+src/confirmer-adresse.ts
+src/confirmer-adresse.css
+src-tauri/src/lib.rs fn ^(set_window_theme|main_window|run)$
+src-tauri/tauri.conf.json ~ csp|pubkey|requireSigned|endpoints|latest\.json|updater|installMode|capabilit|dangerous|assetProtocol|schemes|identifier
 src-tauri/tauri.ios.conf.json ! "(version|bundleVersion)":
 src-tauri/tauri.android.conf.json ! "version":
 src-tauri/Cargo.toml ~ updater
 src-tauri/Cargo.lock @ ^(tauri-plugin-updater|minisign-verify)
 outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
+outils/verifier-signatures.sh
+outils/verifier-latest-json.sh
+outils/retirer-version.sh
+.github/workflows/retirer-version.yml
+outils/version-precedente.sh
+outils/apt-installer.sh
+outils/construire-apk.sh
+.github/workflows/cache-gradle.yml
 .github/workflows/version.yml
+.github/workflows/essai-mise-a-jour.yml
+.github/workflows/bout-en-bout.yml
+outils/essai-mise-a-jour-*
+.github/workflows/tui-version.yml ~ gh release|contents: write
 .github/workflows/build.yml ~ sign|secrets\.|latest\.json|gh release|prerelease|notar
+
+[Moteur d'IA téléchargé]
+src-tauri/src/iterion.rs
+src-tauri/src/iterion/pin.rs
+src-tauri/src/iterion/desktop/workflow.rs
+src-tauri/src/logs.rs fn create_private_dir
+outils/epingler-iterion.sh
+
+[Synthèse envoyée à un service de modèles]
+src-tauri/src/matrix/digest/secret.rs
+src-tauri/src/matrix/digest/run.rs
+src-tauri/src/matrix/digest/collect.rs
+src-tauri/src/matrix/digest/recipe.rs
+src-tauri/src/matrix/digest/digest.bot

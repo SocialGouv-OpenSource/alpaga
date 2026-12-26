@@ -883,6 +883,27 @@ html.mobile .dialog-wide {
 html.mobile .dialog-foot {
   flex-wrap: wrap;
 }
+/* La fenêtre suit la hauteur visible (--app-h), comme .m-sheet-backdrop : sur l’iPhone,
+   le clavier ne rétrécit que la zone visible et cachait le bas de la fenêtre (#701). */
+html.mobile .overlay {
+  bottom: auto;
+  height: var(--app-h, 100%);
+}
+/* Créer un sondage (#701) : « Créer le sondage » reste au-dessus du clavier, la liste
+   des réponses défile dessous ; « Ajouter une réponse » a la taille d’un doigt. */
+html.mobile .poll-form .dialog-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--raised);
+  padding-bottom: calc(12px + var(--sab)) !important;
+}
+html.keyboard .poll-form .dialog-foot {
+  padding-bottom: 12px !important;
+}
+html.mobile .poll-form-answers .btn-link {
+  min-height: 44px;
+}
 /* « Me le rappeler » (#699) : à 375 px, le champ de l’heure poussait « Programmer » hors de
    l’écran. Le champ prend toute la largeur, le bouton passe dessous. */
 html.mobile .remind-custom {
@@ -958,6 +979,73 @@ html.mobile .welcome-card {
   text-align: center;
 }
 
+/* Partage reçu d'une autre app (#962) : ses fichiers, puis le choix du canal. */
+.m-incoming {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 25vh;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--msg-hover);
+}
+.m-incoming li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.m-incoming-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.m-incoming small {
+  color: var(--muted);
+}
+.m-incoming-note {
+  margin: 0;
+}
+/* Avant la connexion : le partage attend sous l'écran, qui rétrécit et défile, sans rien couvrir. */
+.m-session {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+html.mobile .m-session > .welcome {
+  position: static;
+  flex: 1;
+  min-height: 0;
+}
+.m-incoming-wait {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px calc(var(--sar) + 16px) calc(var(--sab) + 12px) calc(var(--sal) + 16px);
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--text);
+}
+.m-incoming-wait p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.m-incoming-wait strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Clavier ouvert : le champ d'abord. */
+html.keyboard .m-incoming-wait {
+  display: none;
+}
 html.mobile .toast {
   bottom: calc(var(--sab) + 72px);
 }
@@ -1509,8 +1597,8 @@ html.mobile .attachment {
   gap: 8px;
 }
 
-/* Taille du texte du système (#953) : sur iPhone, textsize.ts fait suivre à tout le texte le
-   réglage Dynamic Type, jusqu'à 200 %. Ce qui est dessiné dans une case de taille fixe garde
+/* Taille du texte du système (#953, #1003) : textsize.ts fait suivre à tout le texte le
+   réglage du téléphone, iPhone ou Android, jusqu'à 200 %. Ce qui est dessiné dans une case de taille fixe garde
    sa taille, comme dans les apps d'iOS : initiales des avatars, avatars de lecture, « Aa »
    de la zone de saisie, emojis des réactions proposées et du sélecteur, et la barre
    d'onglets, qu'iOS ne grossit pas non plus. */

@@ -41,9 +41,13 @@ function timeline(room: string, count: number): TimelineState {
 /** L’environnement de Node, sans ses types, absents de l’interface. */
 const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env ?? {};
 
-/** Une ligne de mesure, seule sur sa ligne : en annotation « Mesure » dans la CI. */
+/**
+ * Une ligne de mesure, seule sur sa ligne : en annotation « Mesure » dans la CI. Vitest met ses
+ * codes de couleur juste avant ce qu'un essai écrit, et GitHub ne reconnaît une annotation qu'en
+ * début de ligne : la ligne vide les prend pour elle (#748).
+ */
 function report(line: string) {
-  console.log(`${env.GITHUB_ACTIONS ? "::notice title=Mesure::" : ""}${line}`);
+  console.log(`${env.GITHUB_ACTIONS ? "\n::notice title=Mesure::" : ""}${line}`);
 }
 
 describe("fils raccourcis (#703)", () => {

@@ -205,6 +205,21 @@ export const IconBell = ({ size }: P) => (
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
   </Icon>
 );
+/** Micro : enregistrer un message vocal (#964). */
+export const IconMic = ({ size }: P) => (
+  <Icon size={size}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+  </Icon>
+);
+/** Horloge remontée : l’historique des modifications d’un message (#965). */
+export const IconHistory = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M3 12a9 9 0 1 0 3-6.7" />
+    <path d="M3 4v4h4" />
+    <path d="M12 7v5l3 2" />
+  </Icon>
+);
 /** Horloge : un rappel (#661). */
 export const IconClock = ({ size }: P) => (
   <Icon size={size}>
@@ -391,6 +406,12 @@ export const IconTrash = ({ size }: P) => (
 export const IconMessage = ({ size }: P) => (
   <Icon size={size}>
     <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z" />
+  </Icon>
+);
+/** Le combiné : l’appel de groupe (#1160). La caméra reste à la réunion Visio (#840). */
+export const IconCall = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z" />
   </Icon>
 );
 export const IconVideo = ({ size }: P) => (

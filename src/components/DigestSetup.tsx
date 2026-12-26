@@ -759,6 +759,7 @@ function QuestionsFields({ setup }: FieldsProps) {
           type="text"
           maxLength={500}
           placeholder="Autre chose qui compte"
+          autoComplete="off"
           value={answers.mattersMore}
           onChange={(e) => answer({ mattersMore: e.target.value })}
         />
@@ -778,6 +779,7 @@ function QuestionsFields({ setup }: FieldsProps) {
           type="text"
           maxLength={500}
           placeholder="Autre chose qui ne compte pas"
+          autoComplete="off"
           value={answers.ignoreMore}
           onChange={(e) => answer({ ignoreMore: e.target.value })}
         />
@@ -854,15 +856,21 @@ function BriefFields({ setup, rebuild }: FieldsProps & { rebuild: boolean }) {
           rows={10}
           value={draft.brief}
           aria-invalid={over || undefined}
-          aria-describedby={`${id}-brief-hint ${id}-brief-count`}
+          aria-describedby={`${id}-brief-hint ${id}-brief-count${over ? ` ${id}-brief-over` : ""}`}
           onChange={(e) => editDigestDraft({ brief: e.target.value, briefEdited: true })}
         />
         <p className="field-hint" id={`${id}-brief-hint`}>
           Ce que le modèle doit retenir et laisser de côté. Elle part vers le service avec les messages.
         </p>
-        <p className={over ? "row-error" : "field-hint"} id={`${id}-brief-count`}>
-          {length} sur {BRIEF_MAX} caractères{over ? "\u00a0: la consigne est trop longue" : ""}
+        <p className="field-hint" id={`${id}-brief-count`}>
+          {length} sur {BRIEF_MAX} caractères
         </p>
+        {/* À part du compteur : annoncée une fois, au passage de la borne, pas à chaque touche. */}
+        {over && (
+          <p className="row-error" role="alert" id={`${id}-brief-over`}>
+            La consigne est trop longue.
+          </p>
+        )}
         {rebuild && draft.briefEdited && buildBrief(draft.answers) !== draft.brief && (
           <p className="field-hint">
             {"Modifiée à la main, la consigne ne suit plus vos réponses\u00a0; «\u00a0Reconstruire depuis mes réponses\u00a0» la refait."}
@@ -957,6 +965,7 @@ function ScheduleFields({ setup }: FieldsProps) {
             className="field"
             type="time"
             required
+            autoComplete="off"
             style={{ width: "auto" }}
             value={schedule.at}
             onChange={(e) => editDigestDraft({ schedule: { kind: "daily", at: e.target.value } })}
