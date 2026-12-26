@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::{
     AccessRule,
-    session_tests::{Bench, PATIENCE, open_for, user_id},
+    session_tests::{Bench, PATIENCE, open_for, quiet_sliding_sync, user_id},
 };
 
 /// L'équipe : un espace, et le canal qu'il contient.
@@ -151,7 +151,13 @@ fn second_sync() -> Value {
 }
 
 /// Une session ouverte sur le faux serveur, sans salon.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : les messages des salons disparaissent, et
+/// les listes lues après coup restent vides (#1425).
 pub(super) async fn open_session(server: &MatrixMockServer) -> Bench {
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
