@@ -225,7 +225,7 @@ jobs:
         run: |
           set +e
           # Sans la durée limite de la CI (playwright.config.ts) : beaucoup de passages la dépassent.
-          npx playwright test "$ESSAI" --project="*-$NAVIGATEUR" --repeat-each="$FOIS" --retries=0 --global-timeout=0 --reporter=line,json
+          npx playwright test -c e2e/coque/playwright.config.ts e2e/coque/acces.spec.ts -g "$ESSAI" --project="*-$NAVIGATEUR" --repeat-each="$FOIS" --retries=0 --global-timeout=0 --reporter=line,json
           code=$?
           set -e
           resume=$(node -e '
@@ -233,6 +233,16 @@ jobs:
             const s = r.stats || {};
             const total = (s.expected || 0) + (s.unexpected || 0) + (s.flaky || 0);
             console.log(`${s.unexpected || 0} échecs sur ${total} passages (${s.skipped || 0} sautés)`);
+            const joues = {};
+            const lire = (suite) => {
+              for (const essai of suite.specs || []) for (const t of essai.tests) for (const x of t.results) {
+                const c = (joues[essai.title] ??= {});
+                c[x.status] = (c[x.status] || 0) + 1;
+              }
+              (suite.suites || []).forEach(lire);
+            };
+            (r.suites || []).forEach(lire);
+            for (const [titre, c] of Object.entries(joues)) console.log(`- ${titre} : ${JSON.stringify(c)}`);
           ' "$PLAYWRIGHT_JSON_OUTPUT_FILE" 2>/dev/null || echo "résultats illisibles (code $code)")
           {
             echo "## Essai répété : $ESSAI"
