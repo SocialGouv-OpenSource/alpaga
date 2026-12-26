@@ -922,11 +922,12 @@ function demoDigest(
       ts: todayAt("11:45"),
       title: "Point sur la migration et fin de l’incident",
       items: [
+        // Un canal d’équipe : le moteur ne lit jamais un message direct.
         item(
-          "act",
-          "Répondre à Marie Lefèvre",
-          "Elle vous propose un point de cinq minutes sur la migration.",
-          [from("dm-ml", "$d1")],
+          "info",
+          "Lecteur d’écran : la nouvelle barre latérale passe le test",
+          "Avec VoiceOver, ses sections sont bien annoncées.",
+          [inThread("dev-front", "$f2", "$f2r1")],
         ),
         item(
           "info",
@@ -1946,8 +1947,9 @@ export function createDemoBackend(): Backend {
       const url = checked.config.service.baseUrl;
       // De nouveaux réglages arrêtent ce qui tourne : un aperçu en cours est refusé.
       digestHalted();
-      // Une adresse autre que la confirmée attend la fenêtre ; déjà en attente, elle garde son attente.
-      const waits = digestKeyFor !== url;
+      // Une adresse autre que la confirmée attend la fenêtre ; déjà en attente (une nouvelle clé
+      // demandée pour l’adresse confirmée), elle garde son attente, comme le moteur.
+      const waits = digestKeyFor !== url || digest.pendingAddress === url;
       const pendingAddress = waits ? url : null;
       const opens = waits && digest.pendingAddress !== url;
       const next = digestChanged({ ...digest, available: true, enabled: true, pendingAddress, config: checked.config });

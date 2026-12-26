@@ -1848,6 +1848,37 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.");
   });
 
+  it("l'assistant rouvert pendant « Activer », une réponse changée, remplacé, puis l'activation refusée : le refus seul ; rouvert, la réponse est là", async () => {
+    await open();
+    await fill();
+    void saveDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } });
+    openModal("about");
+    digestWindowGone();
+    engine.configures[0].reject(new Error("le service a refusé."));
+    await vi.waitFor(() => expect(getState().toast).toBe("Synthèse\u00a0: réglages non enregistrés (le service a refusé.)"));
+    openDigestSetup();
+    expect(setup().draft.answers.role).toBe("Juriste");
+  });
+
+  it("des réglages rouverts pendant « Enregistrer », changés, remplacés, puis refusés : le refus, et ce qui s'est perdu", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-2" });
+    void saveDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-3" });
+    openModal("about");
+    digestWindowGone();
+    engine.configures[0].reject(new Error("le service a refusé."));
+    await vi.waitFor(() => expect(getState().toast).toMatch(/^Synthèse\u00a0: réglages non enregistrés \(le service a refusé\.\) Les réglages de la Synthèse se sont fermés/));
+  });
+
   it("l'assistant rouvert pendant « Activer » sans rien y changer, puis remplacé : rien n'est dit ; une réponse changée seule : dit", async () => {
     for (const [change, said] of [
       [() => {}, null],

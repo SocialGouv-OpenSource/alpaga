@@ -2361,7 +2361,11 @@ export async function saveDigest() {
     } else notify(done);
   } catch (e) {
     if (live()) patchSetup({ saving: false, error: errorText(e) });
-    else if (sameAccount()) notify(withLoss(`Synthèse\u00a0: réglages non enregistrés (${errorText(e)})`));
+    else if (sameAccount()) {
+      const refused = `Synthèse\u00a0: réglages non enregistrés (${errorText(e)})`;
+      // L’assistant garde ses réponses dans la session : refusé, rien de ce qui y a été changé ne s’est perdu.
+      notify(wizard ? refused : withLoss(refused));
+    }
   } finally {
     if (digestSaving === saving) digestSaving = null;
   }

@@ -181,6 +181,21 @@ describe("démo ?synthese-assistant (#1023)", () => {
     await expect(reply(backend.digestRoomDismiss("atlas-dev"))).rejects.toThrow(/ne lit pas «\u00a0Tous les canaux\u00a0»/);
   });
 
+  it("« Changer la clé… » puis « Enregistrer » à la même adresse : l'attente de la fenêtre reste, comme dans le moteur", async () => {
+    const backend = createDemoBackend();
+    await confirmed(backend, { scope: { kind: "selected", rooms: ["atlas-dev"] } });
+    expect(await backend.digestState()).toMatchObject({ hasKey: true, pendingAddress: null });
+    const url = (await backend.digestState()).config?.service.baseUrl;
+    // « Changer la clé… » : la fenêtre s'ouvre pour l'adresse confirmée.
+    const asked = backend.digestRequestKey();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(await asked).toMatchObject({ pendingAddress: url });
+    // Avant sa décision, un « Enregistrer » d'autre chose, à la même adresse.
+    const saved = backend.digestConfigure(config({ scope: { kind: "selected", rooms: ["atlas-dev", "dev-front"] } }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect((await saved).pendingAddress).toBe(url);
+  });
+
   it("« Tous » au passage, des canaux à écarter : refusé comme le moteur", async () => {
     const backend = createDemoBackend();
     await expect(reply(backend.digestConfigure(config({ scope: { kind: "all", rooms: [], dismissed: ["atlas-dev"] } })))).rejects.toThrow(
