@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { focusAfter } from "../lib/focus";
-import { colorFor, formatFullDate, formatTime, initials, needsIsolation } from "../lib/format";
+import { colorFor, formatFullDate, formatTime, initials, needsIsolation, trimEndOf } from "../lib/format";
 import { avatarSrc, channelTitle, isDirect } from "../lib/store";
 import type { Channel } from "../lib/types";
 import { IconGlobe, IconHash, IconLock, IconUsers } from "./icons";
@@ -255,7 +255,7 @@ export function channelIntro(c: Channel, teamName: string, external: boolean | n
       : c.kind === "forum"
         ? "Forum ouvert à tous les agents de Tchap."
         : "Seules les personnes invitées voient ce canal.";
-  const topic = c.topic ? sentence`${c.topic.replace(/[.\s]+$/, "")}. ` : "";
+  const topic = c.topic ? sentence`${trimEndOf(c.topic, /[.\s]/)}. ` : "";
   const more = external ? " Des externes y sont invités nommément." : "";
   if (typeof topic === "string" && typeof base === "string") return topic + base + more;
   return (

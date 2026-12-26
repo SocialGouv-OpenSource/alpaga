@@ -1413,11 +1413,18 @@ fn le_trousseau_ne_retient_aucun_fil_du_chat() {
     let own = include_str!("source.rs");
     let body = own.split("fn clean_all(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
     assert!(own.contains("move |turn| clean_all(&handle, turn)"));
-    assert!(body.contains("let clear = clearing(readers.collect(), turn);"));
+    assert!(body.contains("let clear = clearing(readers.clone(), turn);"));
     let after = body.split("spawn_blocking(move || {\n        clear();").nth(1).unwrap();
     // Une page ouverte avant la session se relit, une fois ce qui est à un autre effacé.
     assert!(after.contains("if turn == Turn::Opened {") && after.contains("refresh(&app, integration.key);"));
-    assert_eq!(own.matches(".clean(").count(), 1);
+    // Deux effacements en fond : celui d'un changement de session, et ses réessais.
+    let clearing = own.split("fn clearing(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(clearing.split("    move || {").nth(1).unwrap().contains("reader.clean();"));
+    let cleaned = own.split("fn cleaned(").nth(1).and_then(|rest| rest.split("\n    }\n").next()).unwrap();
+    assert!(cleaned.contains("self.clean_now();"));
+    assert_eq!((own.matches(".clean(").count(), own.matches(".clean_now(").count()), (1, 2));
+    assert!(own.contains("spawn_blocking(move || reader.cleaned(since))"));
+    assert_eq!(own.matches(".cleaned(").count(), 1);
 }
 
 /// Une source ne se lit que sur le mot de sa page, ou après une clé changée ; tout ce

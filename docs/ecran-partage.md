@@ -164,19 +164,22 @@ Trente secondes avant cette coupure, la page prévient, une fois, et montre le b
 | Le mur ne revient pas après un redémarrage | `parc_au_lancement` dans `integrations.json`, la case « Ouvrir Alpaga à l'ouverture de session », et qu'aucun compte n'est connecté |
 | Le bandeau « Données de démonstration » | La raison est écrite à côté : le plus souvent, la clé manque, ou rien n'a encore été lu |
 | La clé est refusée en mode démo | Le plus souvent, `sans_compte` n'est pas à `true` dans `grist.json`. Si une connexion vient d'être annulée ou refusée : quitter Alpaga, le rouvrir, puis la saisir de nouveau |
-| Pas de champ pour la clé, seulement « Supprimer la clé et les données lues » | Ne pas supprimer la clé tout de suite : elle est peut-être bonne. Suivre la liste sous ce tableau |
+| Pas de champ pour la clé, seulement « Supprimer la clé et les données lues » | Si les réglages disent que tout n'est pas encore effacé, voir la ligne plus bas. Sinon, ne pas supprimer la clé tout de suite : elle est peut-être bonne. Suivre la liste sous ce tableau |
 | La clé ne sert plus après une connexion annulée ou refusée | Quitter Alpaga, puis le rouvrir. Si un compte s'est ouvert, la clé est effacée : la saisir de nouveau |
+| « Une clé est encore gardée sur ce poste, mais elle ne peut pas servir » | Dans les réglages, choisir « Supprimer la clé et les données lues », puis saisir la clé de nouveau |
+| « Ce que ce poste gardait n'a pas encore pu être effacé en entier », dans les réglages, ou « n'est pas encore effacé en entier », sur la page | Ne pas quitter Alpaga. Déverrouiller le trousseau s'il ne l'est pas, puis choisir « Supprimer la clé et les données lues » dans les réglages. Saisir ensuite la clé de nouveau |
 | « Produits non relus » | La raison est écrite à côté. Les produits d'avant restent affichés, avec leur date |
 | « Le serveur est injoignable », alors qu'internet marche | Le proxy : réglé par protocole ou par un script de configuration, il fait échouer la lecture. Un proxy unique (« hôte:port ») marche |
 | Des produits manquent | Le nombre de lignes non reprises, en bas de la page, puis `phases` et `audiences` dans `grist.json` |
 
 **Pas de champ pour la clé** : une faute de réglage montre le même écran qu'une clé à remplacer. Regarder dans l'ordre :
 
-1. La case « Le PARC (essai) » est cochée.
-2. Le fichier s'appelle bien `grist.json` : le Bloc-notes peut ajouter `.txt`, et la page ne le signale pas.
-3. La page ne signale de défaut ni dans la configuration de ce poste, ni dans l'adresse du serveur.
-4. `sans_compte` est à `true` dans `grist.json`.
-5. Quitter Alpaga, puis le rouvrir : une connexion annulée suffit à montrer cet écran.
+1. Les réglages ne disent pas que tout n'est pas encore effacé. S'ils le disent, ne pas quitter Alpaga, et suivre la ligne du tableau.
+2. La case « Le PARC (essai) » est cochée.
+3. Le fichier s'appelle bien `grist.json` : le Bloc-notes peut ajouter `.txt`, et la page ne le signale pas.
+4. La page ne signale de défaut ni dans la configuration de ce poste, ni dans l'adresse du serveur.
+5. `sans_compte` est à `true` dans `grist.json`.
+6. Quitter Alpaga, puis le rouvrir : une connexion annulée suffit à montrer cet écran.
 
 Si le champ manque encore, choisir « Supprimer la clé et les données lues », puis saisir la clé de nouveau.
 

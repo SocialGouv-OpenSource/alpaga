@@ -17,7 +17,7 @@ import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconCheck, IconCopy } from "../components/icons";
 import { copyText } from "./clipboard";
-import { errorText } from "./format";
+import { errorText, trimEndOf, withoutOrganisation } from "./format";
 import type { CodeToken } from "./highlight";
 import { openExternal, textShowsDestination } from "./links";
 import { isPermalinkTo, parsePermalink } from "./permalinks";
@@ -238,13 +238,16 @@ function element(el: Element, raw: boolean): RichNode[] {
 
 // ------------------------------------------------------------ Markdown : blocs
 
-const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+// Ces expressions lisent des lignes reçues. Chacune n'a qu'une façon de découper une ligne, pour
+// que son temps de calcul reste proportionnel à la longueur (#1336) : deux répétitions voisines ne
+// se disputent jamais les mêmes caractères.
+export const FENCE = /^( {0,3})(`{3,}(?!`)|~{3,}(?!~))(?=[^`]*$)[ \t]*([^\s`]*)/;
+export const ATX = /^ {0,3}(#{1,6})(?:[ \t](.*))?$/;
 const RULE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const QUOTE = /^ {0,3}> ?/;
-const ITEM = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)(.*))?$/;
+export const ITEM = /^( {0,3})([-+*]|\d{1,9}[.)])(?:([ \t]+)(?![ \t])(.*))?$/;
 const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
-const DELIMITER_ROW = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+export const DELIMITER_ROW = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/;
 const INDENTED = /^ {4}/;
 
 /**
@@ -279,6 +282,13 @@ function unformatted(text: string): RichNode[] {
     out.push(...linkify(line));
   });
   return [node("p", out)];
+}
+
+/** Texte d'un titre : sans les blancs autour, ni les « # » de fermeture qu'un blanc précède. */
+export function headingText(rest: string): string {
+  const text = trimEndOf(rest.replace(/^[ \t]+/, ""), /[ \t]/);
+  const open = trimEndOf(text, /#/);
+  return open.length < text.length && /[ \t]$/.test(open) ? trimEndOf(open, /[ \t]/) : text;
 }
 
 const leading = (line: string) => line.length - line.trimStart().length;
@@ -316,7 +326,7 @@ function blocks(lines: string[], depth: number): RichNode[] {
     }
     const heading = ATX.exec(line);
     if (heading) {
-      out.push(node(`h${heading[1].length}`, inline(heading[2] ?? "")));
+      out.push(node(`h${heading[1].length}`, inline(headingText(heading[2] ?? ""))));
       i++;
       continue;
     }
@@ -547,6 +557,25 @@ function emphasisAt(
   return null;
 }
 
+/**
+ * Ce que contiennent les parenthèses d'un lien : une adresse, et un titre facultatif. Un titre
+ * seul, avec des blancs devant, est un lien sans adresse.
+ */
+const TARGET =
+  /^(?:\s*(?!\s)(?:<([^<>\n]*)>|(\S*))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?|\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))\s*$/;
+
+/** Adresse lue entre les parenthèses d'un lien ; `null` si ce n'en est pas une. */
+export function linkTarget(inside: string): string | null {
+  const target = TARGET.exec(inside);
+  return target && (target[1] ?? target[2] ?? "");
+}
+
+/** Code en ligne, sans l'espace qui l'entoure des deux côtés ; un code fait de blancs reste entier. */
+export function codeText(code: string): string {
+  const padded = code.startsWith(" ") && code.endsWith(" ") && /\S/.test(code) && !/[\n\r\u2028\u2029]/.test(code);
+  return padded ? code.slice(1, -1) : code;
+}
+
 /** `[texte](adresse "titre")` qui commence en `i` (sur le crochet ouvrant). */
 function linkAt(text: string, i: number): { label: string; href: string; end: number } | null {
   let depth = 0;
@@ -568,9 +597,8 @@ function linkAt(text: string, i: number): { label: string; href: string; end: nu
     else if (ch === ")" && --parens === 0) break;
   }
   if (k >= text.length) return null;
-  const target = /^\s*(?:<([^<>\n]*)>|(\S*))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/.exec(text.slice(j + 2, k));
-  if (!target) return null;
-  return { label: text.slice(i + 1, j), href: target[1] ?? target[2] ?? "", end: k + 1 };
+  const href = linkTarget(text.slice(j + 2, k));
+  return href === null ? null : { label: text.slice(i + 1, j), href, end: k + 1 };
 }
 
 /** Mise en forme dans une ligne : code, liens, gras, italique, barré, adresses web. */
@@ -610,9 +638,7 @@ function inline(text: string, inLink = false): RichNode[] {
         i += run;
         continue;
       }
-      let code = text.slice(i + run, close).replace(/\n/g, " ");
-      if (/^ .*\S.* $/.test(code)) code = code.slice(1, -1);
-      push(node("code", [code]));
+      push(node("code", [codeText(text.slice(i + run, close).replace(/\n/g, " "))]));
       i = close + run;
       continue;
     }
@@ -889,7 +915,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function mentionMatcher(name: string): RegExp {
   const parts = ["@room"];
   // Sans le « [Organisation] » que Tchap ajoute au nom affiché.
-  const full = name.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
+  const full = withoutOrganisation(name);
   if (full) {
     parts.push(`@${escapeRe(full)}`, `@${escapeRe(full.split(/\s+/)[0])}`);
     if (/\s/.test(full)) parts.push(escapeRe(full));
