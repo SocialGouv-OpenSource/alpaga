@@ -702,6 +702,8 @@ async fn reel_transferer() {
         tui.touche(KeyCode::Char('o'));
         tui.attendre("canal ouvert", |a| a.zone == Zone::Canal && !canal(a, &id).is_some_and(|c| c.invited)).await;
     }
+    // Bob apprend le nom de ses canaux, et qu'alice y est.
+    synchroniser(&bob).await;
     let texte = nom("Réunion à 14 h");
     let contenu = RoomMessageEventContent::text_plain(texte.as_str())
         .add_mentions(Mentions::with_user_ids([bob.user_id().unwrap().to_owned()]));
