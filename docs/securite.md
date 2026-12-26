@@ -26,7 +26,7 @@ Deux permissions ont été retirées :
 - `opener:allow-reveal-item-in-dir`, comprise dans `opener:default` et jamais utilisée ;
 - `core:window:allow-set-badge-count` : le moteur pose la pastille lui-même, sans passer par la page.
 
-Depuis #1033, la fenêtre principale n'a plus `core:default` : ses menus, son icône de la barre des menus, le zoom (`set_webview_zoom`) et le thème (`set_theme`) de Tauri visaient aussi une autre fenêtre par son étiquette, car la résolution d'accès ne juge que la fenêtre qui appelle. Le thème passe par la commande de l'app `set_window_theme` et la taille du texte par `window_zoom` (`zoom.rs`, raccourcis Ctrl de Windows et Linux injectés par `lib.rs`, menu Présentation du Mac) : chacune ne règle que la fenêtre qui l'appelle.
+Depuis #1033, la fenêtre principale n'a plus `core:default` : ses menus, son icône de la barre des menus, le zoom (`set_webview_zoom`) et le thème (`set_theme`) de Tauri visaient aussi une autre fenêtre par son étiquette, car la résolution d'accès ne juge que la fenêtre qui appelle. Le thème passe par la commande de l'app `set_window_theme` et la taille du texte par `window_zoom` (`zoom.rs`, raccourcis Ctrl de Windows et Linux et ⌘ + du Mac injectés par `lib.rs`, menu Présentation du Mac) : chacune ne règle que la fenêtre qui l'appelle.
 
 **Risque accepté.** `start_dragging` et `internal_toggle_maximize` visent aussi une fenêtre par son étiquette : la fenêtre principale peut déplacer la fenêtre de confirmation, et l'agrandir sous Linux, où tao ignore `maximizable(false)`. Sous X11, la fenêtre déplacée suit le pointeur sans bouton appuyé. Aucune décision n'en sort : confirmer exige la clé, saisie dans la fenêtre, et chaque changement de taille réarme le délai du bouton.
 
@@ -175,11 +175,18 @@ Une page posée dans un onglet à côté du chat ne reçoit que ce que sa décla
 
 **Une page qui doit demander l'écran, comme une page d'appel, exige une réponse de l'app à cette demande, éprouvée dans une vraie app.** D'ici là, aucune ne peut le déclarer.
 
-**Une page qui a le micro ne doit pas pouvoir le faire sortir par un service du système.** La dictée du navigateur en est un : elle peut envoyer le son à un serveur, sans passer par la politique de la page. Sur Mac, elle est coupée dans WebKit. Sous Windows, elle est coupée par une option de WebView2, dont l'effet a été mesuré dans l'app le 24 décembre 2026, et par un second verrou : un script posé avant la page, qui retire les deux noms de la dictée à la page et à ses cadres (#1260). Avant d'y accorder le micro à une page, il faut avoir vu ce script agir seul, sans l'option, dans une vraie app.
+**Une page qui a le micro ne doit pas pouvoir le faire sortir par un service du système.** La dictée du navigateur en est un : elle peut envoyer le son à un serveur, sans passer par la politique de la page. Sur Mac, elle est coupée dans WebKit. Sous Windows, elle est coupée par une option de WebView2, dont l'effet a été mesuré dans l'app le 24 décembre 2026, et par un second verrou : un script posé avant la page, qui retire les deux noms de la dictée à la page et à ses cadres (#1260). Ce script a été vu agir seul, sans l'option, dans une vraie app Windows, le 24 décembre 2026 ([lancement 51558597699](https://github.com/SocialGouv-OpenSource/alpaga/actions/runs/51558597699)).
 
 - **Mac.** Le filtre de la vue ne suffit pas : le système pose sa question sur le micro avant de le consulter, et WebKit ouvre son propre sélecteur d'écran sans jamais le consulter. Avant de charger la page, l'app coupe donc dans WebKit l'écran et la dictée (`webkitSpeechRecognition`), toujours, et tout `navigator.mediaDevices` si la page n'a droit ni au micro ni à la caméra (`coque/vue/webkit.rs`). Cela vaut aussi pour les cadres. Ces réglages sont privés : l'app vérifie qu'ils existent, puis relit leur valeur ; sinon l'onglet ne s'ouvre pas. Seul celui de la dictée peut manquer, avant macOS 12 : l'onglet s'ouvre, avec une ligne au journal, parce que WebKit la refuse tant que l'app ne déclare pas `NSSpeechRecognitionUsageDescription`. Si l'app le déclare un jour, cette exception est à retirer. Preuve, dans une vraie vue et sans rien demander au système : `cargo run --manifest-path src-tauri/Cargo.toml --example captures_onglet`, à lancer à la main, sur un Mac.
 - **Windows.** La politique servie avec la page (`Permissions-Policy`) ferme l'écran, toujours, et le micro ou la caméra non déclarés. Pour l'écran, un essai vérifie qu'elle vaut aussi dans les cadres que la page se fabrique (`e2e/coque/ecran.spec.ts`, dans Chromium). WebView2 dit aussi chaque demande à l'app, qui la refuse. Pour l'écran, un WebView2 trop ancien ne le dit pas : la politique reste alors la seule barrière, et le journal le signale. L'option qui coupe la dictée est propre aux onglets : le chat a son propre dossier de WebView2, donc ses propres options. Un script posé avant la page les retire aussi (`coque/dictee.js`). Un essai montre que chacun des deux, seul, retire les deux noms de la dictée dans Chromium, cadres compris (`e2e/coque/dictee.spec.ts`).
-- **Limites.** Sous Windows, une version à venir de WebView2 pourrait ignorer l'option qui coupe la dictée (Microsoft prévient que ces options peuvent changer), d'où le second verrou. Ce que son script atteint dans un cadre neuf n'a été vu que dans Chromium, pas encore dans WebView2. Sur Mac, une page qui a le micro sans la caméra garde un détour vers la question de la caméra. L'app Mac ne déclare pas la caméra : WebKit la refuse sans poser de question.
+- **Limites.** Sous Windows, une version à venir de WebView2 pourrait ignorer l'option qui coupe la dictée (Microsoft prévient que ces options peuvent changer), d'où le second verrou. Sur Mac, une page qui a le micro sans la caméra garde un détour vers la question de la caméra. L'app Mac ne déclare pas la caméra : WebKit la refuse sans poser de question.
+
+**Quand une page écoute.** Seule la voix du PARC s'en sert, derrière la fonction Cargo `voix`, éteinte.
+
+- **Fermer l'écoute ne suffit pas, il faut couper.** Sans coupure, WebKit rend le micro à la page sans reposer la question, même si l'app refuserait désormais. Après une coupure, il la repose, et l'app refuse. Vu dans une vue WebKit seule, avec un micro factice, pas dans l'app ([lancement 51572818049](https://github.com/SocialGouv-OpenSource/alpaga/actions/runs/51572818049)).
+- **La coupure se prouve.** Sur Mac, la coque relit l'état du micro toutes les 100 ms pendant 5 s, et recoupe tant qu'il se dit ouvert : une coupure tombée à l'instant de l'accord est perdue. Après 5 s ouvert, la page se ferme. Pas avant : WebKit dit le micro ouvert au moins 3 s depuis le début de la capture, même coupée entre-temps. Sous Windows, couper recharge la page ; si elle n'est pas revenue au bout de 10 s, elle se ferme.
+- **Personne devant le poste.** L'app regarde chaque seconde si la session est à l'écran et ouverte (`coque/presence.rs`). Session verrouillée, changement d'utilisateur, veille, fenêtre réduite ou masquée : le micro se coupe, avec une seconde de retard au plus. Dans le doute, il se coupe aussi.
+- **Limites.** Sur Mac, la clé qui dit l'écran verrouillé (`CGSSessionScreenIsLocked`) n'est pas documentée par Apple. Absente, elle veut dire « ouvert » : si Apple la renommait, le verrouillage ne couperait plus, et rien ne le dirait. Resteraient les trois minutes sans ordre compris, et les trente minutes au plus. Sous Windows, si les services Bureau à distance ne tournent pas, l'état de la session ne se lit pas et le micro se coupe en une seconde. La coque ne vérifie pas le geste : elle ouvre l'écoute sur le seul message de la page. C'est accepté pour une page écrite par nous et livrée dans l'app.
 
 ### Réseau d'une page d'onglet
 
@@ -205,12 +212,12 @@ Cela ne ferme pas tout :
 **Un poste peut demander à garder la clé lui-même, sans compte** : `"sans_compte": true` dans la configuration de la source, par exemple `grist.json`. C'est fait pour un écran partagé, où aucun compte n'est ouvert. Avant la saisie, les réglages le disent.
 
 - **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion par le navigateur, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne s'efface, et une page qui s'ouvre ne montre rien. Une page déjà ouverte garde ce qu'elle montrait jusqu'à sa prochaine lecture. Une connexion par mot de passe, à un autre serveur, ne se voit qu'une fois le compte ouvert : jusque-là, la clé sert encore.
-- **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer, et une lecture en cours s'arrête. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant. Si le fichier qui dit à qui est la clé ne se lit pas à ce moment-là, un antivirus le tient par exemple, Alpaga ne montre rien, le relit pendant une minute environ, et le note au journal.
+- **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer, et une lecture en cours s'arrête. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant. Si le fichier qui dit à qui est la clé ne se lit pas à ce moment-là, un antivirus le tient par exemple, Alpaga ne montre rien, le relit pendant une minute environ, puis toutes les dix minutes, et le note au journal.
 - **Ce qu'on perd** : plus aucune déconnexion ne l'efface. Toute personne qui ouvre cette session de l'ordinateur voit les données, sans se connecter à Alpaga : « Ouvrir … », dans le menu, les montre même sur l'écran de connexion.
 - **Ce qui protège encore** : la session de l'ordinateur, le bouton « Supprimer la clé et les données lues », et la clé elle-même. Elle doit être celle d'un compte du service réservé à ce poste, en lecture seule, sur ce seul document.
 - **Si le réglage est retiré**, la clé ne sert plus, mais elle reste au trousseau : le bouton l'efface.
-- **Limites** : une connexion par le navigateur, annulée ou refusée, laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga. Et si ce fichier reste illisible plus d'une minute, puis que la session se perd avant un autre lancement, la clé du poste sert de nouveau.
-- **Un effacement raté des deux côtés** : si, quand un compte s'ouvre, Alpaga ne peut ni écrire dans son dossier ni joindre le trousseau, rien ne s'efface, et rien ne reprend avant un lancement ou un changement de session. Seul le journal le dit, et la fin de session efface le journal. La clé du poste peut donc servir de nouveau, une fois ce compte parti.
+- **Limites** : une connexion par le navigateur, annulée ou refusée, laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga. Et si ce fichier reste illisible plus d'une minute, puis que la session se perd avant qu'il se relise, la clé du poste sert de nouveau.
+- **Un effacement raté** : si le trousseau ne répond pas, ou si Alpaga ne peut pas écrire dans son dossier, il réessaie tant qu'il tourne. Si c'est le trousseau, toutes les dix minutes : sur un Mac au trousseau verrouillé, chaque essai peut faire revenir la demande du système. Si c'est le disque, cinq fois en une minute environ, puis toutes les dix minutes. D'ici là la clé ne sert plus, les réglages disent que tout n'est pas effacé, et le bouton « Supprimer la clé et les données lues » réessaie tout de suite. Si les deux manquent à la fois et qu'Alpaga est quitté avant d'avoir réussi, il ne sait plus, au lancement suivant, qu'il fallait l'effacer : cette clé peut servir de nouveau. Si seul le disque refuse, la clé est partie. Mais, Alpaga relancé sans compte, les dernières données lues par ce poste peuvent se montrer de nouveau.
 
 ## Secrets (revue du 2026-12-13, #38)
 
@@ -220,10 +227,16 @@ Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitig
 
 GitHub analyse les secrets du dépôt et bloque l'envoi d'un jeton d'un fournisseur qu'il connaît. Il ne sait rien de ce que ce dépôt public s'interdit en plus : un identifiant Matrix, un salon, une adresse e-mail.
 
-Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) lit donc avec gitleaks ce que chaque PR ajoute, commit par commit, sur la PR et dans la file de fusion.
+Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) lit donc avec gitleaks ce que chaque PR ajoute, sur la PR et dans la file de fusion.
 
 - **Les règles** sont dans `.gitleaks.toml` : celles de gitleaks pour les secrets, et quatre règles à nous (identifiant Matrix, salon, adresse e-mail, adresse IP d'un réseau privé), qui laissent passer les serveurs fictifs. `outils/contenu-interdit.essai.sh` les essaie à chaque PR.
 - **Une PR ne peut pas alléger les règles pour elle-même** : ses commits sont lus avec les règles de `main`.
+- **L'état final fait échouer, l'historique avertit** (#1362). Une PR est lue deux fois.
+  - Son état final : son diff net, lu comme un seul commit. C'est ce que la fusion ferait entrer dans `main`, puisque la file écrase les commits. Un relevé fait échouer la PR, avec le fichier et la ligne.
+  - Son historique, commit par commit. Ce qu'un ancien commit contenait et que l'état final n'a plus devient un avertissement sur la PR. Il nomme le commit, la règle, le fichier et la ligne, et dit quoi faire : un vrai secret se révoque, une vraie donnée personnelle se signale en privé. Il est posé sur ce fichier, à la ligne qu'avait le relevé dans l'ancien commit : dans l'état final, cette ligne peut porter autre chose.
+  - Pourquoi : aucun commit de plus n'efface un ancien commit. Une fausse alerte y laissait la PR rouge pour toujours, et un rouge sans issue apprend à ne plus regarder le contrôle.
+  - Dans la file de fusion, chaque commit est lu et fait échouer : il entre tel quel dans `main`.
+  - `outils/contenu-interdit-historique.essai.sh` joue cette étape, telle qu'elle est écrite dans le workflow, sur des PR d'essai.
 - **Le verdict ne lance aucun fichier de la PR** (#1357). Le job « Contenu interdit » prend gitleaks chez son projet, et les scripts des contrôles dans `main`. Le code de la PR, ses essais, tourne dans un autre job, « Essais des contrôles », sur une autre machine.
 - **Le journal de la CI est public** : ce que gitleaks trouve n'y est jamais écrit, seulement la règle, le fichier, la ligne et le commit.
 - **Sur le poste**, `outils/crochet-contenu.sh installer`, lancé sur main, pose le même contrôle avant chaque commit (`docs/preparer-son-poste.md`). Il est facultatif, mais lui seul arrête un contenu avant qu'il soit public.
@@ -235,7 +248,10 @@ Limites :
 - Le contrôle ne voit ni un nom de personne, ni un nom de salon, ni le nom d'un serveur interne.
 - Il lit une PR après son envoi : ce qu'il trouve est déjà public dans la branche.
 - De même, il rend rouge la PR qui apporte un fichier ignoré, un lien ou un sous-module, mais n'empêche personne de se placer sur sa branche avant de l'avoir lu. Une branche qu'on n'a pas écrite soi-même se relit hors d'un dossier où ses outils se chargent tout seuls (`docs/preparer-son-poste.md`).
-- Les commits de fusion ne sont pas lus.
+- **Un vrai secret ajouté puis retiré dans la même PR ne la rend plus rouge** (#1362) : elle est seulement avertie. Le secret reste public dans la branche, et rien n'oblige à lire un avertissement. C'est à l'auteur et au relecteur de le voir, et de révoquer le secret.
+- GitHub n'affiche que dix avertissements par étape : les suivants sont dans le journal du job. Une ligne de synthèse en donne le nombre.
+- Un ancien relevé n'a pas son avertissement quand l'état final a un relevé de la même règle dans le même fichier : la PR est alors rouge pour ce fichier, et l'avertissement paraît quand elle ne l'est plus.
+- Dans l'historique, les commits de fusion ne sont pas lus. Ce qu'un commit de fusion apporte et qui reste est dans l'état final ; ce qu'il apporte et qu'un autre commit retire n'est ni refusé ni averti.
 - Le fichier du workflow reste celui de la PR, comme pour tout workflow lancé sur `pull_request` : une PR qui le change se voit dans son diff, et se relit pour cela.
 - Une ligne qui porte `gitleaks:allow` n'est pas lue. Le workflow compte ces lignes dans chaque PR, pour qu'elles se relisent.
 - Ce n'est pas encore une vérification exigée pour fusionner (#1329).
@@ -265,6 +281,38 @@ Limites :
 - Un signalement se vérifie avant de se corriger. Un faux positif s'écarte dans Sonar, avec sa raison.
 
 Première analyse de `main` (`f4614c2b`) : 162 000 lignes, 485 signalements, dont 340 de bruit, écartés par les réglages ci-dessus. Le reste est trié dans #1335, #1336, #1337 et #1338.
+
+### Licences des dépendances (2026-12-26, #1373)
+
+Alpaga est sous licence MIT. Aucun code sous GPL, AGPL ou LGPL n'y entre par une dépendance, même une dépendance des essais ou du développement.
+
+Le job « Licences des dépendances » du workflow « Audit des dépendances » (`.github/workflows/audit.yml`) le vérifie chaque jour sur `main`, et sur une PR qui touche un fichier de verrouillage, un `Cargo.toml`, `deny.toml` ou `outils/licences-npm.*`. Il ne compile et n'installe rien.
+
+- **Rust** : `cargo deny check licenses`, sur `src-tauri/Cargo.toml` et sur `tui/Cargo.toml`, pour toutes les cibles. Seules passent les licences de la liste `allow` de `deny.toml` : MIT, Apache-2.0, BSD à deux ou trois clauses, ISC, Zlib, Unicode, CC0-1.0, 0BSD, BSL-1.0, et MPL-2.0, dont le copyleft s'arrête au fichier modifié. Toute autre licence fait échouer, connue ou non. Sous chaque refus, cargo-deny écrit par quel chemin le paquet entre.
+- **npm** : `outils/licences-npm.sh` lit `package-lock.json`. Il refuse GPL, AGPL et LGPL, signale sans échouer un paquet sans licence déclarée, et affiche les licences présentes avec leur nombre. `outils/licences-npm.essai.sh` l'essaie sur des cas fabriqués, chaque jour sur `main` et sur une PR qui touche à la règle.
+- **« OR » laisse le choix, « AND » non.** `r-efi` déclare `MIT OR Apache-2.0 OR LGPL-2.1-or-later` : il passe, pris sous MIT. `MIT AND GPL-3.0` serait refusé.
+- **Deux exceptions**, chacune pour un seul paquet, avec sa raison dans `deny.toml` : `ksni` (Unlicense, un abandon de droits au domaine public) et `webpki-root-certs` (CDLA-Permissive-2.0, une licence permissive pour des données).
+- **Une PR ne peut pas alléger la règle pour elle-même** (comme « Contenu interdit », #1357). Sur une PR, le verdict prend `deny.toml` et `outils/licences-npm.sh` dans `main`, posés hors de la copie. Une PR qui les change est donc jugée par ceux de `main`, et le lancement le dit. Tant que `main` ne les a pas, ceux de la PR servent, et le lancement le dit aussi.
+- **Le verdict ne lance aucun fichier de la PR.** cargo et rustup lisent leur configuration dans le dossier courant (`.cargo/config.toml`, `rust-toolchain.toml`) : cargo-deny tourne donc hors de la copie, appelé par son nom. De la copie, il ne lit que les manifestes et les fichiers de verrouillage. Un fichier `deny.exceptions.toml`, qu'il lirait tout seul à côté d'un manifeste, fait échouer.
+- **Le code de la PR tourne à part**, dans le job « Essais des licences », sur une autre machine : l'essai du script, puis, quand la PR change la règle, sa règle à elle sur ses dépendances.
+
+Quand le contrôle refuse une licence :
+
+- **Permissive et connue** : l'ajouter à `allow`, ou en exception pour le seul paquet qui la porte (`[[licenses.exceptions]]`), avec la raison en commentaire, et la citer dans la PR.
+- **Mal déclarée par le paquet** : la corriger par `[[licenses.clarify]]`, avec la preuve en commentaire.
+- **À copyleft** : ne pas l'ajouter. La dépendance se remplace, ou la question va dans un ticket.
+- **npm** : il n'y a pas d'exception. Un paquet refusé se remplace ; une licence mal déclarée se dit dans le ticket.
+- **La PR qui ajoute la licence ou l'exception reste rouge** : « Licences des dépendances » la juge par la règle de `main`. « Essais des licences » montre qu'elle passe avec la sienne. Le relecteur lit les deux, puis fusionne en connaissance de cause.
+
+Limites :
+
+- La licence est celle que le paquet déclare, dans son `Cargo.toml` ou son `package.json`. Le contrôle ne lit pas le code : un paquet qui embarque du code sous une autre licence sans le dire n'est pas vu.
+- Côté npm, seules GPL, AGPL et LGPL sont refusées. Une autre licence à copyleft fort passerait : la liste affichée se relit.
+- Les bibliothèques du système qu'Alpaga charge sans les embarquer, comme GTK et WebKitGTK sous Linux, ne sont des dépendances ni de cargo ni de npm : le contrôle ne les lit pas. Le programme iterion, téléchargé à la demande, non plus.
+- Le fichier du workflow reste celui de la PR, comme pour tout workflow lancé sur `pull_request` : une PR qui le change se voit dans son diff, et se relit pour cela.
+- Chaque jour sur `main` et à la demande, la règle est celle de la branche lancée.
+- Ce n'est pas une vérification exigée pour fusionner, et un échec sur `main` n'ouvre pas encore de ticket (#1329).
+- cargo-deny n'est pas dans devbox : sur un poste, il s'installe à part.
 
 ## Chemins sensibles (#820)
 

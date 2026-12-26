@@ -74,22 +74,30 @@ if ! command -v gitleaks >/dev/null; then
 fi
 
 # Les règles et le .gitleaksignore de référence : les copies posées avec le crochet, depuis main.
-# Rien n'est lu dans les références au moment du commit : une branche peut en écrire (un tag, ou
+# Le verdict ne prend ni les règles ni le .gitleaksignore dans une référence au moment du commit
+# (le signal plus bas y lit main, seulement pour comparer) : une branche peut en écrire (un tag, ou
 # `gh pr checkout` d'une PR dont la branche s'appelle refs/remotes/origin/main).
 poses="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 # Reposer le crochet, par une commande qui vérifie d'abord le script et les règles contre main.
-reposer="cd $(printf %q "$(git rev-parse --show-toplevel)") && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && cmp -s <(cat .gitleaksignore 2>/dev/null) <(git show \"\$m:.gitleaksignore\" 2>/dev/null) && outils/crochet-contenu.sh installer"
+reposer="cd $(printf %q "$(git rev-parse --show-toplevel)") && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && cmp -s <(cat .gitleaksignore 2>/dev/null) <(git show \"\$m:.gitleaksignore\" 2>/dev/null) || { echo 'Crochet non reposé : le script, les règles ou le .gitleaksignore de cet arbre diffèrent de ceux de main, ou le fetch a échoué. Le poser depuis main à jour, sans commit ni modification à soi, dans cet arbre ou une autre worktree de ce dépôt : git switch main && git pull --ff-only && outils/crochet-contenu.sh installer' >&2; false; } && outils/crochet-contenu.sh installer"
 if [ ! -f "$poses/alpaga-gitleaks.toml" ] || [ ! -f "$poses/alpaga-gitleaksignore" ]; then
   echo "Contenu interdit : règles du crochet absentes ($poses) ; le reposer depuis les fichiers de main : $reposer" >&2
   exit 1
 fi
 regles="$poses/alpaga-gitleaks.toml"
-# Le script et les règles posés ne suivent pas l'arbre : le dire quand ils en diffèrent, sans
-# arrêter le commit. Sur une branche qui les change, c'est attendu ; sur main, il faut le reposer.
 fichier_ordinaire() { [ -f "$1" ] && [ ! -L "$1" ]; }
-if ! { fichier_ordinaire .gitleaks.toml && cmp -s "$regles" .gitleaks.toml; } ||
-  ! { fichier_ordinaire outils/crochet-contenu.sh && cmp -s <(tail -n +3 "$poses/alpaga-contenu" 2>/dev/null) <(tail -n +2 outils/crochet-contenu.sh); }; then
-  echo "Contenu interdit : le crochet posé (script ou règles) diffère de celui de cet arbre, c'est lui qui contrôle ce commit. Si main l'a changé, le reposer depuis les fichiers de main : $reposer" >&2
+# Le script et les règles posés vieillissent quand main les change : le dire, sans arrêter le
+# commit. La comparaison se fait avec main (la référence du dépôt distant, à jour au dernier
+# fetch), pas avec l'arbre : une branche en retard sur main ne fait pas parler le crochet. Pour un
+# avis, une référence forgée ne ferait que taire ou déclencher ce message.
+# `GIT_NO_LAZY_FETCH=1 git cat-file blob` : ni fichier homonyme de l'arbre, ni textconv, ni
+# téléchargement en clone partiel (git 2.45, ou une version de sécurité de mai 2024 ; un git plus
+# ancien télécharge).
+main_distant=refs/remotes/origin/main
+if git rev-parse -q --verify "$main_distant^{commit}" >/dev/null &&
+  { ! cmp -s "$regles" <(GIT_NO_LAZY_FETCH=1 git cat-file blob "$main_distant:.gitleaks.toml" 2>/dev/null) ||
+    ! cmp -s <(tail -n +3 "$poses/alpaga-contenu" 2>/dev/null) <(GIT_NO_LAZY_FETCH=1 git cat-file blob "$main_distant:outils/crochet-contenu.sh" 2>/dev/null | tail -n +2); }; then
+  echo "Contenu interdit : le crochet posé (script ou règles) n'est plus celui de main, c'est lui qui contrôle ce commit. Le reposer depuis les fichiers de main : $reposer" >&2
 fi
 
 # Ni les .gitattributes de la branche : « * -diff » cacherait le contenu à gitleaks (git 2.40

@@ -433,7 +433,16 @@ function cells(line: string): string[] {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
   if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
-  return row.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  // Sans assertion arrière, que les moteurs anciens refusent (#1243) : une barre échappée est
+  // recollée à la cellule qu'elle coupait.
+  const out: string[] = [];
+  let escaped = false;
+  for (const part of row.split("|")) {
+    if (escaped) out[out.length - 1] += `|${part}`;
+    else out.push(part);
+    escaped = part.endsWith("\\");
+  }
+  return out.map((cell) => cell.trim().replace(/\\\|/g, "|"));
 }
 
 function isTableStart(lines: string[], i: number): boolean {

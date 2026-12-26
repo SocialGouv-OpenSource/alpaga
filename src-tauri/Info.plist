@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Alpaga utilise le micro pour enregistrer les messages vocaux que vous envoyez, et seulement quand vous le demandez.</string>
+	<string>Alpaga utilise le micro seulement quand vous le demandez, par exemple pour enregistrer un message vocal.</string>
 </dict>
 </plist>

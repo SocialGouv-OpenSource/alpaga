@@ -98,6 +98,12 @@ pub fn microphone_done() {
     MICRO.lock().unwrap().done();
 }
 
+/// Un message vocal s'enregistre-t-il ? Un onglet n'ouvre pas le micro pendant ce temps.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
+pub fn is_recording() -> bool {
+    MICRO.lock().unwrap().recording(Instant::now())
+}
+
 /// Ce que reçoit une demande d'accès de la page. Les autres permissions
 /// gardent le comportement de la WebView.
 pub fn decide(kind: PermissionKind) -> PermissionResponse {
@@ -247,6 +253,18 @@ mod tests {
         // Une seconde demande, sans nouveau clic : refusée.
         assert_eq!(decide_for(PermissionKind::Microphone, now, true), PermissionResponse::Deny);
         microphone_done();
+    }
+
+    /// Un onglet n'écoute pas pendant un message vocal, et le peut dès qu'il est fini.
+    #[test]
+    fn un_enregistrement_se_sait_jusqu_a_sa_fin() {
+        let _serial = SERIAL.lock().unwrap();
+        microphone_done();
+        assert!(!is_recording());
+        allow_microphone_once();
+        assert!(is_recording());
+        microphone_done();
+        assert!(!is_recording());
     }
 
     #[test]

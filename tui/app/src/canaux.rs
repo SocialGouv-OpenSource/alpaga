@@ -62,6 +62,7 @@ pub struct Canal {
     pub unread: bool,
     pub unread_count: u64,
     pub mentions: u64,
+    pub encrypted: bool,
     /// Fils qui ont des réponses non lues.
     pub unread_threads: Vec<String>,
     pub favourite: bool,
