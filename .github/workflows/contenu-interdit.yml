@@ -5,9 +5,9 @@
 # - Sur chaque PR, et dans la file de fusion. Ce n'est pas encore une vérification exigée :
 #   elle le deviendra quand ses faux positifs seront connus (#1329).
 # - Les règles appliquées à une PR sont celles de main, pas les siennes : une PR ne peut pas
-#   alléger les règles pour elle-même. Quand elle les change, ou change ce workflow, tout le
-#   dépôt est relu avec ses règles à elle, pour montrer ce qu'elles trouvent, sans faire échouer.
-# - À la demande (onglet Actions, « Run workflow ») : tout le dépôt, sans faire échouer.
+#   alléger les règles pour elle-même.
+# - À la demande (onglet Actions, « Run workflow ») : les contrôles sur la branche choisie, avec
+#   ses propres scripts, et tout le dépôt lu avec ses règles, sans faire échouer.
 # - Chaque commit de la PR est lu, pas seulement son état final : un secret ajouté puis retiré
 #   reste dans la branche, qui est publique. Les commits de fusion ne sont pas lus.
 # - Le journal est public : ce que gitleaks trouve n'y est jamais écrit. Seuls la règle, le
@@ -18,6 +18,16 @@
 #   fait exécuter un autre fichier que celui qu'un outil a vérifié.
 # - Une ligne peut porter `gitleaks:allow`, pour une donnée fictive qui doit garder un vrai nom
 #   de serveur. Le workflow compte ces lignes dans la PR : elles se relisent.
+# Deux jobs, sur deux machines (#1357) :
+# - « Contenu interdit » rend le verdict. Il ne lance aucun fichier de la PR : gitleaks vient de
+#   son projet, les règles et les scripts des contrôles sont ceux de main, lus par `git show`.
+#   Une PR ne fausse donc pas son verdict en changeant un script, ni en touchant à la machine
+#   avant lui. Un contrôle que main n'a pas encore ne juge pas la PR qui le crée : il le dit.
+# - « Essais des contrôles » lance le code de la PR, à part : les essais des règles et des
+#   scripts, puis tout le dépôt lu avec les règles de la PR, sans faire échouer. Seulement quand
+#   la PR touche aux règles, aux scripts ou à ce workflow.
+# Ce qui reste : ce fichier est celui de la PR, comme pour tout workflow lancé sur
+# `pull_request`. Une PR qui le change se voit dans son diff.
 # Mêmes règles que checks.yml : aucun droit par défaut, la seule lecture du dépôt, jeton non
 # gardé dans la copie, aucun secret, action épinglée par SHA, et les valeurs de l'événement
 # passent par des variables, jamais par le texte d'une commande. gitleaks est le binaire publié
@@ -51,12 +61,15 @@ jobs:
     timeout-minutes: 10
     steps:
       # Tout l'historique : il faut les commits de la PR, et l'état de main d'où elle part.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # La copie est celle de la PR : ce job en lit les fichiers, il n'en lance aucun.
+      - &copie
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: gitleaks, épinglé par son empreinte
+      - &gitleaks
+        name: gitleaks, épinglé par son empreinte
         run: |
           set -euo pipefail
           archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
@@ -67,13 +80,10 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
           echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
 
-      # Les règles de la copie : celles de la PR. Une règle cassée s'arrête ici.
-      - name: Essai des règles
-        run: outils/contenu-interdit.essai.sh
-
       # La copie d'une PR est le commit de fusion que prépare GitHub : son premier parent est
       # main, le second la tête de la PR. Entre les deux, les commits que la PR ajoute.
-      - name: Ce que la PR ajoute, et les règles de main
+      # Les règles et les scripts des contrôles sont posés ici, hors de la copie, depuis main.
+      - name: Ce que la PR ajoute, les règles et les scripts de main
         id: plage
         env:
           EVENEMENT: ${{ github.event_name }}
@@ -91,30 +101,39 @@ jobs:
             tete=$TETE_FILE
           fi
 
-          # Les règles de main ; à défaut (la PR qui les crée), celles de la copie. De même
-          # pour `.gitleaksignore` : la PR ne peut pas s'en écrire un.
-          mkdir -p "$RUNNER_TEMP/regles"
-          if [ -n "$base" ] && git cat-file -e "$base:.gitleaks.toml" 2>/dev/null; then
-            git show "$base:.gitleaks.toml" > "$RUNNER_TEMP/regles/.gitleaks.toml"
-            echo "Règles : celles de main ($base)."
+          # Sans base (lancement à la demande), la branche choisie se juge avec ses propres
+          # règles et ses propres scripts : c'est celui qui la lance qui la choisit.
+          origine=${base:-HEAD}
+          mkdir -p "$RUNNER_TEMP/regles" "$RUNNER_TEMP/controles"
+
+          # Les règles de main ; à défaut (la PR qui les crée), celles de la copie : un fichier
+          # de règles se lit, il ne se lance pas. De même pour `.gitleaksignore` : la PR ne
+          # peut pas s'en écrire un.
+          if git cat-file -e "$origine:.gitleaks.toml" 2>/dev/null; then
+            git show "$origine:.gitleaks.toml" > "$RUNNER_TEMP/regles/.gitleaks.toml"
+            echo "Règles : celles de $origine."
           else
             cp .gitleaks.toml "$RUNNER_TEMP/regles/.gitleaks.toml"
-            echo "Règles : celles de la copie."
+            echo "Règles : celles de la copie, main n'en a pas encore."
           fi
-          if [ -n "$base" ] && git cat-file -e "$base:.gitleaksignore" 2>/dev/null; then
-            git show "$base:.gitleaksignore" > "$RUNNER_TEMP/regles/.gitleaksignore"
+          if git cat-file -e "$origine:.gitleaksignore" 2>/dev/null; then
+            git show "$origine:.gitleaksignore" > "$RUNNER_TEMP/regles/.gitleaksignore"
           fi
 
-          tout=non
-          if [ -z "$base" ]; then
-            tout=oui
-          elif ! git diff --quiet "$base...$tete" -- .gitleaks.toml .gitleaksignore \
-            .github/workflows/contenu-interdit.yml outils/contenu-interdit.essai.sh; then
-            tout=oui
-            echo "::notice title=Règles changées::Cette PR change les règles du contenu interdit ou leur workflow. Ses commits sont lus avec les règles de main ; tout le dépôt est relu avec les siennes, plus bas."
-          fi
+          # Les scripts des contrôles : ceux de main, jamais ceux de la copie d'une PR.
+          for script in fichiers-ignores.sh liens-et-sous-modules.sh; do
+            if git cat-file -e "$origine:outils/$script" 2>/dev/null; then
+              git show "$origine:outils/$script" > "$RUNNER_TEMP/controles/$script"
+            else
+              echo "::notice title=Contrôle absent de main::outils/$script n'est pas encore dans main : ce contrôle ne juge pas cette PR, il vaudra après sa fusion."
+            fi
+          done
 
           if [ -n "$base" ]; then
+            if ! git diff --quiet "$base...$tete" -- .gitleaks.toml .gitleaksignore \
+              .github/workflows/contenu-interdit.yml outils/fichiers-ignores.sh outils/liens-et-sous-modules.sh; then
+              echo "::notice title=Contrôles changés::Cette PR change les règles du contenu interdit, un script de contrôle ou ce workflow. Elle est jugée par les règles et les scripts de main ; les siens sont essayés à part, dans « Essais des contrôles »."
+            fi
             exceptions=$(git diff "$base...$tete" | grep -c -E '^\+.*gitleaks:allow' || true)
             if [ "$exceptions" != 0 ]; then
               echo "::notice title=Exceptions::Cette PR ajoute $exceptions ligne(s) qui portent gitleaks:allow : à relire, ce ne doit être que des données fictives ou le mode d'emploi."
@@ -124,7 +143,6 @@ jobs:
           {
             echo "base=$base"
             echo "tete=$tete"
-            echo "tout=$tout"
           } >> "$GITHUB_OUTPUT"
 
       # Un fichier suivi alors que `.gitignore` l'écarte a été ajouté de force (#1348) : git
@@ -136,38 +154,34 @@ jobs:
           BASE: ${{ steps.plage.outputs.base }}
         run: |
           set -euo pipefail
-          outils/fichiers-ignores.essai.sh
-          if [ -n "$BASE" ]; then
-            outils/fichiers-ignores.sh "$BASE"
+          script="$RUNNER_TEMP/controles/fichiers-ignores.sh"
+          if [ ! -f "$script" ]; then
+            echo "Contrôle absent de main : non joué."
+          elif [ -n "$BASE" ]; then
+            bash "$script" "$BASE"
           else
-            outils/fichiers-ignores.sh
+            bash "$script"
           fi
 
       # Un lien symbolique ou un sous-module suivi (#1354) : un lien fait exécuter un autre fichier
       # que celui qu'un outil a vérifié (un `.envrc` en lien passe la garde de direnv), un
       # sous-module échappe à la configuration git que pose cette garde. Le dépôt n'en suit aucun.
-      # Le script est celui de main (à défaut, pour la PR qui le crée, celui de la copie), et l'arbre
-      # jugé celui du commit que l'événement désigne, pas l'index : une PR ne change pas ce contrôle
-      # en changeant son script. Le code de la PR lancé plus haut dans le job (ses essais) peut
-      # encore fausser ce verdict, comme ceux des autres étapes : il signale, il ne garantit pas
-      # (#1329). L'essai, code de la PR, vient après.
+      # L'arbre jugé est celui du commit que l'événement désigne, pas l'index.
       - name: Ni lien symbolique ni sous-module
         if: ${{ !cancelled() }}
         env:
-          BASE: ${{ steps.plage.outputs.base }}
           ARBRE: ${{ github.sha }}
         run: |
           set -euo pipefail
-          script=outils/liens-et-sous-modules.sh
-          if [ -n "$BASE" ] && git cat-file -e "$BASE:$script" 2>/dev/null; then
-            git show "$BASE:$script" > "$RUNNER_TEMP/liens-et-sous-modules.sh"
-            script="$RUNNER_TEMP/liens-et-sous-modules.sh"
+          script="$RUNNER_TEMP/controles/liens-et-sous-modules.sh"
+          if [ ! -f "$script" ]; then
+            echo "Contrôle absent de main : non joué."
+          else
+            bash "$script" "$ARBRE"
           fi
-          bash "$script" "$ARBRE"
-          outils/liens-et-sous-modules.essai.sh
 
       - name: Contenu interdit dans les commits de la PR
-        if: ${{ steps.plage.outputs.base != '' }}
+        if: ${{ !cancelled() && steps.plage.outputs.base != '' }}
         env:
           BASE: ${{ steps.plage.outputs.base }}
           TETE: ${{ steps.plage.outputs.tete }}
@@ -203,14 +217,68 @@ jobs:
           FIN
           exit 1
 
+  # Le code de la PR, sur une autre machine que le verdict : il ne peut pas le fausser.
+  essais:
+    name: Essais des contrôles
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 10
+    steps:
+      - *copie
+
+      # Rien à essayer quand la PR ne touche ni aux règles, ni aux scripts, ni à ce workflow :
+      # ce sont alors ceux de main, déjà essayés.
+      - name: La PR touche-t-elle aux contrôles ?
+        id: concerne
+        env:
+          EVENEMENT: ${{ github.event_name }}
+          BASE_FILE: ${{ github.event.merge_group.base_sha }}
+          TETE_FILE: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          base=""
+          tete=""
+          if [ "$EVENEMENT" = pull_request ] && git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+            base=$(git rev-parse 'HEAD^1')
+            tete=$(git rev-parse 'HEAD^2')
+          elif [ "$EVENEMENT" = merge_group ]; then
+            base=$BASE_FILE
+            tete=$TETE_FILE
+          fi
+          concerne=oui
+          if [ -n "$base" ] && git diff --quiet "$base...$tete" -- .gitleaks.toml .gitleaksignore \
+            .github/workflows/contenu-interdit.yml devbox.json \
+            outils/contenu-interdit.essai.sh outils/fichiers-ignores.sh outils/fichiers-ignores.essai.sh \
+            outils/liens-et-sous-modules.sh outils/liens-et-sous-modules.essai.sh; then
+            concerne=non
+            echo "Cette PR ne touche pas aux contrôles : rien à essayer."
+          fi
+          echo "concerne=$concerne" >> "$GITHUB_OUTPUT"
+
+      # Toujours posé : une ancre YAML se reprend telle quelle, sans condition de plus.
+      - *gitleaks
+
+      # Les règles de la copie : celles de la PR. Une règle cassée s'arrête ici.
+      - name: Essai des règles
+        if: ${{ steps.concerne.outputs.concerne == 'oui' }}
+        run: outils/contenu-interdit.essai.sh
+
+      - name: Essai du contrôle des fichiers ignorés
+        if: ${{ !cancelled() && steps.concerne.outputs.concerne == 'oui' }}
+        run: outils/fichiers-ignores.essai.sh
+
+      - name: Essai du contrôle des liens et des sous-modules
+        if: ${{ !cancelled() && steps.concerne.outputs.concerne == 'oui' }}
+        run: outils/liens-et-sous-modules.essai.sh
+
       # Sans faire échouer : c'est un état des lieux, avec les règles de la copie.
       - name: Tout le dépôt, avec les règles de la copie
-        if: ${{ !cancelled() && steps.plage.outputs.tout == 'oui' }}
+        if: ${{ !cancelled() && steps.concerne.outputs.concerne == 'oui' }}
         run: |
           set -euo pipefail
           rapport="$RUNNER_TEMP/tout.json"
           code=0
-          git checkout -q HEAD -- .gitleaksignore 2>/dev/null || true
           gitleaks dir . --config .gitleaks.toml --redact --no-banner --log-level warn \
             --report-format json --report-path "$rapport" --exit-code 3 || code=$?
           if [ "$code" != 0 ] && [ "$code" != 3 ]; then
