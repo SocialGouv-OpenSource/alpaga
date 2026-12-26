@@ -388,7 +388,7 @@ impl Behaviour for Parc {
     fn message(&self, app: &AppHandle, message: Message) {
         match message.genre {
             PHRASE => voix::phrase(app, message.rang, &message.contenu),
-            AGAIN => voix::again(message.rang, &message.contenu, &SHOWN.lock().unwrap()),
+            AGAIN => voix::again(app, message.rang, &message.contenu, &SHOWN.lock().unwrap()),
             LISTEN => voix::listen(app, message.rang, &message.contenu),
             _ => {}
         }
@@ -439,7 +439,7 @@ mod tests {
         fichiers,
         regles::{Asked, Rules},
         reseau,
-        source::essais::Bench,
+        source::essais::{Bench, asked},
     };
     use matrix_sdk::test_utils::wiremock::{
         Mock, MockServer, ResponseTemplate,
@@ -828,7 +828,7 @@ mod tests {
         for hidden in ["SECRET", "127.0.0.1", "docFictif", "cle-fictive"] {
             assert!(!failed.to_string().contains(hidden) && !read.to_string().contains(hidden), "{hidden}");
         }
-        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+        asked(&server).await.exactly(2);
 
         // La clé effacée : plus un produit de la table, et le bandeau revient avec les inventés.
         bench.keep("");

@@ -306,8 +306,45 @@ fn fine() -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_string(LINES)
 }
 
-async fn asked(server: &MockServer) -> Vec<Request> {
-    server.received_requests().await.unwrap()
+/// Ce que `matrix-sdk` écrit dans son `user-agent`, et rien d'autre.
+const MATRIX: &str = "matrix-rust-sdk";
+
+/// Les demandes qu'un faux serveur a reçues, moins celles d'un client Matrix.
+///
+/// Des essais du chat laissent derrière eux un client qui redemande encore à un port refermé.
+/// Le système peut redonner ce port à un serveur d'ici. Seul ce nom exact est écarté : une
+/// demande sans nom, ou d'un programme inconnu, compte.
+pub(crate) struct Received {
+    counted: Vec<Request>,
+    all: Vec<String>,
+}
+
+impl std::ops::Deref for Received {
+    type Target = [Request];
+    fn deref(&self) -> &[Request] {
+        &self.counted
+    }
+}
+
+impl Received {
+    /// Ce compte, ni plus ni moins. Sinon, dit tout ce qui est arrivé, sans les autres en-têtes :
+    /// l'un d'eux porte la clé.
+    #[track_caller]
+    pub(crate) fn exactly(&self, count: usize) {
+        let all = self.all.join("\n  ");
+        assert_eq!(self.counted.len(), count, "demandes reçues, client Matrix compris\u{a0}:\n  {all}");
+    }
+}
+
+pub(crate) async fn asked(server: &MockServer) -> Received {
+    let agent =
+        |one: &Request| one.headers.get("user-agent").map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned());
+    let received = server.received_requests().await.unwrap();
+    let all = received
+        .iter()
+        .map(|one| format!("{} {} ({})", one.method, one.url.path(), agent(one).unwrap_or("sans nom".into())))
+        .collect();
+    Received { counted: received.into_iter().filter(|one| agent(one).as_deref() != Some(MATRIX)).collect(), all }
 }
 
 /// Un serveur qui répond ces octets, puis raccroche ou se tait.
@@ -410,7 +447,7 @@ async fn les_donnees_sont_lues_montrees_et_gardees() {
     assert!(!text.contains(KEY) && !text.contains("127.0.0.1") && !text.contains("releve"), "{text}");
 
     let requests = asked(&server).await;
-    assert_eq!(requests.len(), 1);
+    requests.exactly(1);
     let request = &requests[0];
     assert_eq!(
         (request.method.as_str(), request.url.path(), request.url.query()),
@@ -421,7 +458,7 @@ async fn les_donnees_sont_lues_montrees_et_gardees() {
 
     // À la prochaine ouverture : les mêmes, tout de suite, sans rien demander.
     assert_eq!(bench.opened(), page);
-    assert_eq!(asked(&server).await.len(), 1);
+    asked(&server).await.exactly(1);
     let file = bench.reader.file();
     assert!(!std::fs::read_to_string(&file).unwrap().contains(KEY));
     #[cfg(unix)]
@@ -455,7 +492,7 @@ async fn sans_configuration_rien_ne_part() {
     std::fs::write(bench.dir.join("config/marees.txt"), server.uri()).unwrap();
     assert_eq!(bench.refresh().await["erreur"], "la configuration de ce poste est refusée (ligne 2 absente)");
     assert_eq!((bench.reader.secret(true), bench.vault.read.load(Ordering::SeqCst)), (None, 0));
-    assert!(asked(&server).await.is_empty());
+    asked(&server).await.exactly(0);
 }
 
 /// Sans page ouverte, rien ne part. La fermer abandonne la lecture : rien n'est
@@ -466,7 +503,8 @@ async fn sans_page_ouverte_rien_ne_part() {
     let mut bench = Bench::new("fermee", &server.uri());
     bench.open.store(false, Ordering::SeqCst);
     bench.ask();
-    assert!(bench.silent().await && asked(&server).await.is_empty());
+    assert!(bench.silent().await);
+    asked(&server).await.exactly(0);
 
     bench.open.store(true, Ordering::SeqCst);
     bench.ask();
@@ -477,7 +515,7 @@ async fn sans_page_ouverte_rien_ne_part() {
     bench.reader.reads.abandon("marees");
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(bench.silent().await && bench.reader.state(None).kept.is_none());
-    assert_eq!(asked(&server).await.len(), 1);
+    asked(&server).await.exactly(1);
     // Rouverte, elle se lit de nouveau.
     bench.open.store(true, Ordering::SeqCst);
     assert!(bench.refresh().await["marees"].is_array());
@@ -519,7 +557,8 @@ async fn le_trousseau_repond_apres_la_fermeture() {
             bench.reader.reads.abandon("marees");
         }
         bench.vault.slow.store(false, Ordering::SeqCst);
-        assert!(bench.silent().await && asked(&server).await.is_empty(), "{logs_out}");
+        assert!(bench.silent().await, "{logs_out}");
+        asked(&server).await.exactly(0);
         assert_eq!(bench.files(), if logs_out { vec![] } else { vec!["trace-marees.json"] });
     }
 }
@@ -537,7 +576,7 @@ async fn redonner_ne_retient_pas_le_fil_du_chat() {
     let (shown, thread) = given.await.unwrap();
     assert_eq!(shown, first);
     assert_ne!(thread, std::thread::current().id());
-    assert_eq!(asked(&server).await.len(), 1);
+    asked(&server).await.exactly(1);
     // Abandonnée pendant qu'elle se relit : elle n'a plus rien à donner.
     let reading = bench.account.lock().unwrap();
     bench.ask();
@@ -617,7 +656,7 @@ async fn une_page_ouverte_avant_la_session_se_relit_ensuite() {
     *bench.account.lock().unwrap() = Some(US.into());
     let then = bench.refresh().await;
     assert!(then["marees"].is_array() && then["erreur"].is_null());
-    assert_eq!(asked(&server).await.len(), 2);
+    asked(&server).await.exactly(2);
 }
 
 /// Deux demandes de suite, une seule au serveur : pendant la lecture, puis juste
@@ -638,11 +677,11 @@ async fn deux_demandes_de_suite_n_en_font_qu_une() {
         let first = bench.next().await;
         assert!(bench.silent().await);
         assert_eq!(bench.refresh().await, first);
-        assert_eq!(asked(&server).await.len(), 1);
+        asked(&server).await.exactly(1);
         // Le délai passé, elle repart.
         bench.reader.gap = Duration::from_millis(1);
         bench.refresh().await;
-        assert_eq!(asked(&server).await.len(), 2);
+        asked(&server).await.exactly(2);
     }
 }
 
@@ -663,7 +702,7 @@ async fn rouvrir_ne_passe_pas_outre_le_delai() {
     }
     assert!(bench.next().await["marees"].is_array());
     assert!(started.elapsed() >= Duration::from_millis(900));
-    assert_eq!(asked(&server).await.len(), 2);
+    asked(&server).await.exactly(2);
 }
 
 // ----------------------------------------------------------------- les échecs
@@ -721,8 +760,41 @@ async fn chaque_echec_se_dit_et_laisse_les_donnees_d_avant() {
     // Trop lent se dit pareil, que la réponse tarde ou n'en finisse pas.
     assert_eq!(texts.len(), all.len() - 1);
     for server in servers {
-        assert_eq!(asked(&server).await.len(), 1, "aucun renvoi suivi, aucune relance");
+        // Aucun renvoi suivi, aucune relance.
+        asked(&server).await.exactly(1);
     }
+}
+
+/// Un client Matrix oublié par un autre essai écrit au serveur d'ici : il ne change pas le
+/// compte, et l'échec le nomme. Tout autre programme compte, même sans nom.
+#[tokio::test]
+async fn un_client_matrix_oublie_ne_change_pas_le_compte() {
+    let server = service(fine()).await;
+    let ask = |name: Option<&str>, path: &str| {
+        let request = reqwest::Client::new().get(format!("{}{path}", server.uri())).bearer_auth(KEY);
+        name.map_or(request.try_clone().unwrap(), |name| request.header("user-agent", name)).send()
+    };
+    ask(Some(MATRIX), "/_matrix/client/versions").await.unwrap();
+    let mut bench = Bench::new("oublie", &server.uri());
+    assert!(bench.refresh().await["marees"].is_array());
+    ask(Some(MATRIX), "/_matrix/client/versions").await.unwrap();
+    asked(&server).await.exactly(1);
+
+    ask(None, "/sans-nom").await.unwrap();
+    ask(Some("matrix-rust-sdk/2"), "/presque").await.unwrap();
+    let received = asked(&server).await;
+    received.exactly(3);
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| received.exactly(1))).unwrap_err();
+    let said = failure.downcast_ref::<String>().unwrap();
+    for line in [
+        "GET /_matrix/client/versions (matrix-rust-sdk)",
+        "GET /releve (Alpaga)",
+        "GET /sans-nom (sans nom)",
+        "GET /presque (matrix-rust-sdk/2)",
+    ] {
+        assert!(said.contains(line), "{line}\u{a0}: {said}");
+    }
+    assert!(!said.contains(KEY) && !said.contains("Bearer") && !said.contains("port=tous"), "{said}");
 }
 
 /// Le serveur renvoie vers un autre : l'autre ne reçoit rien, donc pas la clé.
@@ -733,9 +805,9 @@ async fn un_renvoi_vers_un_autre_serveur_n_est_pas_suivi() {
         let server = service(ResponseTemplate::new(status).insert_header("location", elsewhere.uri().as_str())).await;
         let mut bench = Bench::new(&format!("renvoi-{status}"), &server.uri());
         assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("le serveur renvoie"));
-        assert_eq!(asked(&server).await.len(), 1);
+        asked(&server).await.exactly(1);
     }
-    assert!(asked(&elsewhere).await.is_empty());
+    asked(&elsewhere).await.exactly(0);
 }
 
 /// Une intégration qui donne une adresse d'un autre serveur que celui de sa
@@ -762,7 +834,8 @@ async fn une_adresse_d_un_autre_serveur_est_refusee() {
     // La clé d'avant ne sert plus : on ne peut que l'effacer, sans ouvrir le trousseau.
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left);
     assert_eq!(bench.vault.read.load(Ordering::SeqCst), read);
-    assert!(asked(&server).await.is_empty() && asked(&elsewhere).await.is_empty());
+    asked(&server).await.exactly(0);
+    asked(&elsewhere).await.exactly(0);
 }
 
 /// Le serveur d'une configuration : en https, et rien de plus qu'un serveur.
@@ -805,7 +878,7 @@ async fn la_cle_est_liee_a_son_serveur() {
     bench.configure(&moved.uri(), "/releve?port=tous");
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Other);
     assert!(bench.refresh().await["erreur"].as_str().unwrap().contains("n’a pas été envoyée"));
-    assert!(asked(&moved).await.is_empty());
+    asked(&moved).await.exactly(0);
 
     // Saisie de nouveau, pour celui-là.
     bench.typed(&format!("  {KEY}\n")).unwrap();
@@ -884,7 +957,7 @@ async fn la_cle_effacee_emporte_les_donnees() {
     let page = bench.refresh().await;
     assert_eq!(page["marees"], Value::Null);
     assert!(page["erreur"].as_str().unwrap().starts_with("aucune clé n’est enregistrée"));
-    assert_eq!(asked(&server).await.len(), 2);
+    asked(&server).await.exactly(2);
     // Une clé changée, elle, laisse les données : ce sont toujours celles de cette adresse.
     bench.typed(KEY).unwrap();
     bench.refresh().await;
@@ -979,7 +1052,8 @@ async fn un_autre_compte_n_herite_de_rien() {
         "{said}"
     );
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Doomed);
-    assert_eq!((asked(&server).await.len(), bench.vault.read.load(Ordering::SeqCst)), (1, read));
+    asked(&server).await.exactly(1);
+    assert_eq!(bench.vault.read.load(Ordering::SeqCst), read);
     assert_eq!(bench.reader.clean(|_| true), Some(Ok(())));
     assert!(bench.vault_is_empty() && bench.files().is_empty());
 
@@ -1045,7 +1119,7 @@ async fn une_erreur_de_disque_n_efface_rien() {
         std::fs::rename(&aside, &place).unwrap();
         assert_eq!((bench.reader.owner(), bench.opened()), (Owner::Us, page.clone()));
     }
-    assert_eq!(asked(&server).await.len(), 1);
+    asked(&server).await.exactly(1);
 }
 
 /// Le trousseau refuse d'écrire : l'état dit ce qui est vraiment là, et la personne apprend
@@ -1099,7 +1173,7 @@ async fn un_effacement_interrompu_reprend() {
     // Rien n'est encore effacé, et rien ne sert plus.
     assert!(!bench.vault_is_empty() && bench.opened()["marees"].is_null());
     assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("ce que ce poste gardait"));
-    assert_eq!(asked(&server).await.len(), 1);
+    asked(&server).await.exactly(1);
 
     // Au lancement suivant, avant toute session, le trousseau ne répond toujours pas.
     bench.signed_in(None);
@@ -1681,7 +1755,7 @@ async fn la_cle_du_poste_n_invite_pas_a_se_connecter() {
         assert!(said["erreur"].as_str().unwrap().starts_with("votre session n’est pas encore ouverte"), "{said}");
         assert!(bench.typed("autre-cle").unwrap_err().starts_with("Votre session n’est pas ouverte"));
     }
-    assert!(asked(&server).await.is_empty());
+    asked(&server).await.exactly(0);
 }
 
 /// Le fichier de trace, réécrit à la main au nom d'un autre, ne lui donne pas la clé : l'entrée du
@@ -1712,7 +1786,8 @@ async fn une_trace_reecrite_ne_donne_pas_la_cle() {
         assert_eq!(bench.reader.owner(), Owner::Us, "{thief:?}");
         let page = bench.refresh().await;
         assert!(page["erreur"].as_str().unwrap().starts_with("une clé est encore gardée"), "{thief:?} {page}");
-        assert!(page["marees"].is_null() && asked(&server).await.is_empty(), "{thief:?}");
+        assert!(page["marees"].is_null(), "{thief:?}");
+        asked(&server).await.exactly(0);
         assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left, "{thief:?}");
         assert!(bench.holds(KEY), "{thief:?}");
 
@@ -1735,7 +1810,7 @@ async fn une_cle_sans_signature_ne_sert_pas() {
     *bench.vault.content.lock().unwrap() = Some(entry.to_string());
     assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("une clé est encore gardée"));
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Left);
-    assert!(asked(&server).await.is_empty());
+    asked(&server).await.exactly(0);
     bench.typed("").unwrap();
     assert!(bench.vault_is_empty());
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Absent);
@@ -1760,7 +1835,7 @@ async fn une_session_perdue_pendant_que_le_trousseau_repond_se_dit() {
     bench.chat(Chat::Unsure);
     bench.vault.slow.store(false, Ordering::SeqCst);
     assert!(bench.next().await["erreur"].as_str().unwrap().starts_with("votre session n’est pas encore ouverte"));
-    assert!(asked(&server).await.is_empty());
+    asked(&server).await.exactly(0);
 }
 
 /// Un compte remplace sa clé, et le fichier de trace passe « au poste » à cet instant, quel qu'il
@@ -1942,7 +2017,8 @@ async fn la_cle_du_poste_ne_part_qu_a_son_serveur() {
     let page = bench.refresh().await;
     assert!(page["erreur"].as_str().unwrap().contains("n’a pas été envoyée") && page["marees"].is_null(), "{page}");
     assert!(bench.reader.keep("autre-cle", Some(&shown)).unwrap_err().contains("Le serveur a changé"));
-    assert!(bench.holds(KEY) && asked(&moved).await.is_empty());
+    assert!(bench.holds(KEY));
+    asked(&moved).await.exactly(0);
 }
 
 /// Garde 3 : un compte s'ouvre. La clé, les données et la trace s'effacent, une lecture en cours
@@ -1978,7 +2054,7 @@ async fn un_compte_qui_s_ouvre_efface_la_cle_du_poste() {
         assert!(bench.vault_is_empty() && bench.files().is_empty());
         empty(&bench.refresh().await, "aucune clé");
         assert!(bench.silent().await && bench.files().is_empty());
-        assert_eq!(asked(&server).await.len(), 2);
+        asked(&server).await.exactly(2);
         // Déconnecté ensuite : rien ne revient.
         bench.chat(Chat::Nobody);
         assert!(bench.refresh().await["marees"].is_null());

@@ -54,26 +54,45 @@ jobs:
       contents: read # la copie du dépôt
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # npm audit lit package-lock.json : inutile d'installer les paquets.
-      - name: npm audit
-        run: npm audit
-
-      # Binaire publié par le projet RustSec, vérifié par l'action : pas de compilation.
+      # Avant la copie du dépôt : l'installation ne voit aucun fichier de la PR. Binaire publié
+      # par le projet RustSec, vérifié par l'action : pas de compilation.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-audit
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Les outils tournent hors de la copie (#1413) : cargo, rustup, cargo-audit et npm lisent
+      # leur configuration dans le dossier courant (`.cargo/config.toml`, `.cargo/audit.toml`,
+      # `rust-toolchain.toml`, `.npmrc`), et une PR y changerait le verdict. De la copie, seuls
+      # comptent les fichiers de verrouillage, et package.json, que npm demande à côté du sien.
+      # npm audit n'installe rien. Il préfère npm-shrinkwrap.json à package-lock.json : refusé.
+      - name: npm audit
+        run: |
+          set -euo pipefail
+          if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ]; then
+            echo "::error title=npm-shrinkwrap.json::npm le lirait à la place de package-lock.json, le seul fichier contrôlé ici."
+            exit 1
+          fi
+          la="$RUNNER_TEMP/audit-npm"
+          mkdir -p "$la"
+          cp package.json package-lock.json "$la/"
+          cd "$la"
+          npm audit
+
+      # `cargo-audit audit`, par le nom du binaire : `cargo audit` passerait par un alias ou par
+      # le cargo que la PR choisit.
       - name: cargo audit (app)
         if: ${{ !cancelled() }}
-        run: cargo audit --file src-tauri/Cargo.lock
+        working-directory: ${{ runner.temp }}
+        run: cargo-audit audit --file "$GITHUB_WORKSPACE/src-tauri/Cargo.lock"
 
       - name: cargo audit (TUI)
         if: ${{ !cancelled() && hashFiles('tui/Cargo.lock') != '' }}
-        run: cargo audit --file tui/Cargo.lock
+        working-directory: ${{ runner.temp }}
+        run: cargo-audit audit --file "$GITHUB_WORKSPACE/tui/Cargo.lock"
 
   # Les licences des dépendances (#1373) : aucune sous GPL, AGPL ou LGPL. Rien n'est compilé ni
   # installé : npm se lit dans package-lock.json, et cargo-deny lit le Cargo.toml de chaque

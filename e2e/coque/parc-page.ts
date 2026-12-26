@@ -54,6 +54,8 @@ export const tuile = (page: Page, nom: string) => page.locator("#mur").getByRole
 export const panneau = (page: Page) => page.locator("#panneau");
 export const champ = (page: Page) => page.getByRole("textbox", { name: "Commande ou nom de produit" });
 export const etat = (page: Page) => page.getByRole("status");
+/** Ce qui se lit à la place de l'état, annoncé ou non. */
+export const phrase = (page: Page) => page.locator("#phrase");
 export const commander = async (page: Page, texte: string) => {
   await champ(page).fill(texte);
   await page.keyboard.press("Enter");
@@ -112,11 +114,11 @@ export async function simulerLeMicro(page: Page) {
     Object.defineProperty(navigator, "mediaDevices", {
       value: { getUserMedia: async () => new AudioContext().createMediaStreamDestination().stream },
     });
-    // Ce qu'un lecteur d'écran annoncerait : chaque texte posé dans l'état.
+    // Ce qu'un lecteur d'écran annoncerait : chaque texte posé dans l'état. Vidé, il ne dit rien.
     const dits: string[] = [];
     Object.assign(window, { dits });
     document.addEventListener("DOMContentLoaded", () =>
-      new MutationObserver(() => dits.push(document.getElementById("etat")!.textContent!)).observe(document.getElementById("etat")!, { childList: true, characterData: true, subtree: true }),
+      new MutationObserver(() => dits.push(...[document.getElementById("etat")!.textContent!].filter(Boolean))).observe(document.getElementById("etat")!, { childList: true, characterData: true, subtree: true }),
     );
   });
 }
