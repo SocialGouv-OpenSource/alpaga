@@ -2,7 +2,14 @@
 // (Ctrl + = − 0) et à la molette (Ctrl). Injecté par `lib.rs` ; la commande
 // `window_zoom` (`zoom.rs`) ne règle que la fenêtre qui l'appelle.
 (() => {
-  const regler = (step) => window.__TAURI_INTERNALS__.invoke("window_zoom", { step });
+  // WebView2 divise les mouvements de la molette par la taille du texte, que la
+  // commande rend. WebKitGTK les laisse entiers (mesuré dans les deux, #1395).
+  const divise = navigator.userAgent.includes("Windows");
+  let taille = 1;
+  const regler = async (step) => {
+    const posee = await window.__TAURI_INTERNALS__.invoke("window_zoom", { step });
+    if (divise) taille = posee;
+  };
 
   // La touche « 0 » se lit aussi à sa place sur le clavier : sur un AZERTY, elle
   // donne « à » sans Maj (#1395). Jamais avec Alt : sous Windows, AltGr compte
@@ -39,12 +46,17 @@
   window.addEventListener("wheel", (event) => {
     if (!event.ctrlKey) return;
     event.preventDefault();
-    const pince = Math.abs(event.wheelDeltaY) >= CRAN && Math.abs(event.deltaY) < PETIT;
-    const part = pince ? -event.deltaY / CRAN_PINCE : event.wheelDeltaY / CRAN;
+    const crans = (event.wheelDeltaY * taille) / CRAN;
+    // Un cran entier à peu de chose près : le moteur arrondit, et la taille vient
+    // peut-être de changer.
+    const plein = Math.abs(crans) > 0.7;
+    const deltaY = event.deltaY * taille;
+    const pince = plein && Math.abs(deltaY) < PETIT;
+    const part = pince ? -deltaY / CRAN_PINCE : plein ? Math.round(crans) : crans;
     if (part * cumul < 0 || event.timeStamp - dernier > PAUSE) cumul = 0;
     dernier = event.timeStamp;
     cumul += part;
-    // Au millième près : douze douzièmes font un cran.
-    for (; Math.abs(cumul) > 0.999; cumul -= Math.sign(cumul)) regler(Math.sign(cumul));
+    // À un vingtième près, pour ces mêmes arrondis : douze douzièmes font un cran.
+    for (; Math.abs(cumul) > 0.95; cumul -= Math.sign(cumul)) regler(Math.sign(cumul));
   }, { passive: false });
 })();

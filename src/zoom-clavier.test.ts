@@ -7,18 +7,24 @@ import ailleurs from "../src-tauri/src/zoom-clavier.js?raw";
 
 type Evenement = Record<string, unknown>;
 
-/** Le script posé dans une fenêtre neuve ; `crans` note ce qu'il demande au moteur. */
-function poser(script: string) {
+const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15";
+const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+
+/** Le script posé dans une fenêtre neuve ; `crans` note ce qu'il demande au moteur, qui répond
+    par la taille `taille.posee`. */
+function poser(script: string, moteur = LINUX) {
+  const taille = { posee: 1 };
   const ecoutes = new Map<string, (event: Evenement) => void>();
   const crans: number[] = [];
   const invoke = (commande: string, { step }: { step: number }) => {
     expect(commande).toBe("window_zoom");
     crans.push(step);
+    return Promise.resolve(taille.posee);
   };
-  new Function("window", script)({
+  new Function("window", "navigator", script)({
     __TAURI_INTERNALS__: { invoke },
     addEventListener: (type: string, suite: (event: Evenement) => void) => ecoutes.set(type, suite),
-  });
+  }, { userAgent: moteur });
   let heure = 1000;
   const envoyer = (type: string, event: Evenement) => ecoutes.get(type)?.(event);
   const touche = (key: string, code: string, avec: Evenement = { ctrlKey: true }) => {
@@ -32,7 +38,15 @@ function poser(script: string) {
     envoyer("wheel", { wheelDeltaY, deltaY, ctrlKey, timeStamp: heure, preventDefault: () => (retenu = true) });
     return retenu;
   };
-  return { crans, envoyer, touche, molette };
+  /** Une taille posée au clavier, que le script apprend ; `crans` repart de zéro. */
+  const agrandir = async (posee: number) => {
+    taille.posee = posee;
+    touche("=", "Equal");
+    await Promise.resolve();
+    await Promise.resolve();
+    crans.length = 0;
+  };
+  return { crans, envoyer, touche, molette, agrandir };
 }
 
 describe("au clavier, sous Windows et Linux", () => {
@@ -103,9 +117,10 @@ describe("à la molette, sous Windows et Linux", () => {
 
   it("un changement de sens ou une pause repart de zéro", () => {
     const { crans, molette } = poser(ailleurs);
-    molette(110);
-    molette(-20);
-    molette(-90);
+    molette(50);
+    molette(50);
+    molette(-60);
+    molette(-50);
     expect(crans).toEqual([]);
     molette(-20, undefined, 2000);
     expect(crans).toEqual([]);
@@ -116,6 +131,45 @@ describe("à la molette, sous Windows et Linux", () => {
     const { crans, molette } = poser(ailleurs);
     for (const deltaY of [-3.71, -3.11, -2.91, -2.68, -6.13, -5.52, -4.6, -4.2, -4.1, -3.58]) molette(120, deltaY);
     expect(crans).toEqual([1, 1, 1]);
+  });
+
+  // Relevé dans Edge : un cran y vaut 120 à 100 %, 109 à 110 %, 80 à 150 %, 40 à 300 %.
+  it.each([
+    [0.5, 240, -200],
+    [1.1, 109, -90.9],
+    [1.5, 80, -66.7],
+    [1.75, 68, -57.1],
+    [3, 40, -33.3],
+  ])("Windows, texte à %f : un cran de souris vaut toujours un cran", async (posee, wheelDeltaY, deltaY) => {
+    const { crans, molette, agrandir } = poser(ailleurs, WINDOWS);
+    await agrandir(posee);
+    molette(wheelDeltaY, deltaY);
+    molette(-wheelDeltaY, -deltaY);
+    molette(-wheelDeltaY, -deltaY);
+    expect(crans).toEqual([1, -1, -1]);
+  });
+
+  it("Windows, texte à 110 % : douze douzièmes de cran, arrondis par le moteur, font un cran", async () => {
+    const { crans, molette, agrandir } = poser(ailleurs, WINDOWS);
+    await agrandir(1.1);
+    for (let i = 0; i < 11; i++) molette(9, -7.6);
+    expect(crans).toEqual([]);
+    molette(9, -7.6);
+    expect(crans).toEqual([1]);
+  });
+
+  it("Windows, texte à 200 % : un pincement suit encore les doigts", async () => {
+    const { crans, molette, agrandir } = poser(ailleurs, WINDOWS);
+    await agrandir(2);
+    for (let i = 0; i < 10; i++) molette(60, -2);
+    expect(crans).toEqual([1, 1, 1]);
+  });
+
+  it("Linux, texte agrandi : le moteur ne divise rien, un cran reste un cran", async () => {
+    const { crans, molette, agrandir } = poser(ailleurs);
+    await agrandir(3);
+    molette(-120, 40);
+    expect(crans).toEqual([-1]);
   });
 
   it("sans Ctrl, la page défile", () => {
