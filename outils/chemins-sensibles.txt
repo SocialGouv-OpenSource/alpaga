@@ -92,6 +92,7 @@ src-tauri/capabilities/*
 src-tauri/src/digest_confirm.rs
 src-tauri/src/zoom.rs
 src-tauri/src/zoom-clavier.js
+src-tauri/src/zoom-clavier-mac.js
 confirmer-adresse.html
 src/confirmer-adresse.ts
 src/confirmer-adresse.css

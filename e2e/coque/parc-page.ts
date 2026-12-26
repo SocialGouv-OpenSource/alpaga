@@ -10,8 +10,10 @@ const DOSSIER = "src-tauri/src/parc";
 /**
  * Les en-têtes de la coque, écrits par elle (`politiques.json`, tenu par un essai de `parc.rs`).
  * Chaque moteur joue ceux de son système : Chromium est celui de Windows, WebKit celui du Mac.
+ * Avec la voix, la page a le droit d'ouvrir le micro ; sans elle, non.
  */
-const enTetes = (page: Page) => politiques[page.context().browser()!.browserType().name() === "webkit" ? "mac" : "windows"];
+const enTetes = (page: Page, voix: boolean) =>
+  politiques[voix ? "voix" : "sans"][page.context().browser()!.browserType().name() === "webkit" ? "mac" : "windows"];
 const TYPES: Record<string, string> = { html: "text/html", css: "text/css", js: "text/javascript" };
 
 /** Ouvre la page du PARC ; rend ce qu'elle a demandé hors d'elle, et ses erreurs. */
@@ -32,14 +34,15 @@ export async function ouvrirParc(page: Page, donnees?: unknown) {
       return route.abort();
     }
     const nom = url.pathname.slice(1) || "index.html";
-    if (nom === "parc.json" && donnees) return route.fulfill({ json: typeof donnees === "function" ? donnees() : donnees });
+    const servies = typeof donnees === "function" ? donnees() : donnees;
+    if (nom === "parc.json" && servies) return route.fulfill({ json: servies });
     if (nom === "parc.json") return route.fulfill({ path: `${DOSSIER}/demonstration.json`, contentType: "application/json" });
     const type = TYPES[nom.split(".").pop() ?? ""];
     if (!type || nom === "favicon.ico") return route.fulfill({ status: 404 });
     return route.fulfill({
       path: `${DOSSIER}/${nom}`,
       contentType: `${type}; charset=utf-8`,
-      headers: nom === "index.html" ? enTetes(page) : {},
+      headers: nom === "index.html" ? enTetes(page, !!servies?.voix) : {},
     });
   });
   await page.goto("http://parc.localhost/index.html");
@@ -98,3 +101,37 @@ export async function viser(page: Page, nom: string | RegExp) {
 }
 /** Un département de 40 produits : trois pages pleines, et une dernière plus courte. */
 export const QUATRE_PAGES = { ...GRAND_MUR, produits: GRAND_MUR.produits.slice(0, 40) };
+
+/** Un micro simulé, et la liste de ce qu'un lecteur d'écran annoncerait. */
+export async function simulerLeMicro(page: Page) {
+  await page.addInitScript(() => {
+    // Le processeur de son n'est pas le sujet, et Playwright ne sert pas son module dans
+    // Chromium, le moteur de Windows : un nœud ordinaire tient sa place.
+    AudioWorklet.prototype.addModule = async () => {};
+    Object.assign(window, { AudioWorkletNode: function (son: AudioContext) { return Object.assign(window, { noeud: Object.assign(son.createGain(), { port: {} }) }).noeud; } });
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => new AudioContext().createMediaStreamDestination().stream },
+    });
+    // Ce qu'un lecteur d'écran annoncerait : chaque texte posé dans l'état.
+    const dits: string[] = [];
+    Object.assign(window, { dits });
+    document.addEventListener("DOMContentLoaded", () =>
+      new MutationObserver(() => dits.push(document.getElementById("etat")!.textContent!)).observe(document.getElementById("etat")!, { childList: true, characterData: true, subtree: true }),
+    );
+  });
+}
+/** Une phrase dite dans ce micro : une demi-seconde de son, puis le silence qui la finit. */
+export const dicter = (page: Page) =>
+  page.evaluate(() => {
+    const { port } = (window as unknown as { noeud: { port: { onmessage(e: { data: Float32Array }): void } } }).noeud;
+    for (let i = 0; i < 80; i++) port.onmessage({ data: new Float32Array(1024).fill(i < 25 ? 0.2 : 0) });
+  });
+/** Ce que la coque dit à la page. Elle rend à chaque coupure le numéro de l'écoute coupée. */
+export const moteurDe = (page: Page) => (detail: object) =>
+  page.evaluate((d) => window.dispatchEvent(new CustomEvent("alpaga-voix", { detail: d })), detail);
+
+/** Recharge la page, comme la coque le fait sous Windows pour couper le micro. */
+export async function recharger(page: Page) {
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-pret", "oui");
+}

@@ -115,6 +115,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
 
     if let Some(etape) = &appli.verification {
         fenetre_verification(frame, etape);
+    } else if let (Some(transfert), Session::Ready { .. }) = (&appli.transfert, &appli.session) {
+        crate::transferer::dessiner(frame, appli, transfert);
     } else if let (Some(aller), Session::Ready { .. }) = (&appli.aller, &appli.session) {
         fenetre_aller(frame, appli, aller);
     } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
@@ -327,18 +329,31 @@ fn fenetre_aide(frame: &mut Frame) {
     fenetre(frame, titre, lignes, Line::from("Une touche pour fermer".dim()));
 }
 
-/// « Aller à » (Ctrl+K, #950) : le nom tapé, puis dix canaux au plus autour
-/// du choisi, avec leur équipe.
+/// « Aller à » (Ctrl+K, #950).
 fn fenetre_aller(frame: &mut Frame, appli: &Appli, aller: &Aller) {
+    let lignes = liste_de_canaux(appli, aller, &appli.destinations(), |_| None);
+    let consigne = Line::from(groupes(&["Entrée : ouvrir", "↑ ↓ : choisir", "Échap : fermer"]).dim());
+    fenetre(frame, "Aller à un canal", lignes, consigne);
+}
+
+/// Le nom tapé, puis dix canaux au plus autour du choisi, avec leur équipe, ou
+/// `refus` : pourquoi celui-ci ne peut pas être pris.
+pub(crate) fn liste_de_canaux(
+    appli: &Appli,
+    aller: &Aller,
+    canaux: &[&Canal],
+    refus: impl Fn(&Canal) -> Option<&'static str>,
+) -> Vec<Line<'static>> {
     let mut lignes =
         vec![Line::from(vec![Span::raw("› "), Span::raw(aller.texte.clone()), Span::raw("▏")]), Line::from("")];
-    let destinations = appli.destinations();
-    if destinations.is_empty() {
+    if canaux.is_empty() {
         lignes.push(Line::from("Aucun canal ne porte ce nom.".dim()));
     }
     let debut = aller.choisi.saturating_sub(9);
-    for (i, canal) in destinations.iter().enumerate().skip(debut).take(10) {
-        let ou = if canal.direct() {
+    for (i, canal) in canaux.iter().enumerate().skip(debut).take(10) {
+        let ou = if let Some(refus) = refus(canal) {
+            refus.to_owned()
+        } else if canal.direct() {
             "message direct".to_owned()
         } else {
             canal
@@ -355,8 +370,7 @@ fn fenetre_aller(frame: &mut Frame, appli: &Appli, aller: &Aller) {
         }
         lignes.push(ligne);
     }
-    let consigne = Line::from(groupes(&["Entrée : ouvrir", "↑ ↓ : choisir", "Échap : fermer"]).dim());
-    fenetre(frame, "Aller à un canal", lignes, consigne);
+    lignes
 }
 
 /// Une nouvelle conversation directe (#934) : la personne cherchée, puis le
@@ -789,6 +803,9 @@ fn aide_du_message(appli: &Appli) -> String {
     }
     if message.gardable() {
         touches.push("a : répondre");
+    }
+    if message.transferable() {
+        touches.push("t : transférer");
     }
     if message.votable() {
         touches.push("v : voter");

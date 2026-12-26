@@ -447,6 +447,32 @@ pub fn set_accessible(key: &str, accessible: bool) -> Option<bool> {
     .flatten()
 }
 
+/// Recharger une page suffit toujours à couper son micro.
+pub fn can_mute() -> bool {
+    true
+}
+
+/// WebView2 ne dit pas si le micro est ouvert : c'est le retour de la page rechargée qui
+/// montre qu'il est coupé.
+pub fn captures(_key: &str) -> bool {
+    false
+}
+
+/// Coupe le micro. WebView2 n'a pas de quoi l'arrêter dans une page : on la
+/// recharge, et la capture meurt avec elle, quoi qu'elle fasse. À la page de
+/// retrouver sa place ; la coque lui redit le reste. Faux s'il peut être resté ouvert ;
+/// sans vue, il ne l'est pas.
+pub fn mute(key: &str) -> bool {
+    with(key, |view| match view.reload() {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!("coque : page de l'onglet non rechargée : {error}");
+            false
+        }
+    })
+    .unwrap_or(true)
+}
+
 pub fn destroy(key: &str) {
     // Sortie de la table d'abord : la détruire peut faire tourner des rappels.
     let view = VIEWS.with(|views| views.borrow_mut().remove(key));
