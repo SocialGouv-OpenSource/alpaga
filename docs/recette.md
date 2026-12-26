@@ -241,6 +241,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Téléphone
 
+- [ ] Très grand texte (#1469), sur l’iPhone et sur Android, taille du texte du téléphone au maximum : les lignes des feuilles (titre d’un canal, titre de l’équipe, appui long sur un message) ne se touchent pas, et « Ranger dans… » montre la section en entier. Sous un message, « 4 réponses » et « Dernière réponse… » se lisent en entier.
 - [ ] Aperçus de liens (#582) : un message envoyé depuis Element ou Tchap web avec un lien qui a un aperçu montre sa carte sous le texte : titre et description sur deux lignes au plus, puis le site. Le bouton de la carte, assez grand pour le doigt, ouvre le lien dans le navigateur ; un appui long sur la carte ouvre les actions du message.
 - [ ] Aperçu retiré (#628) : écrire un lien, attendre sa carte, cliquer le × (bulle « Retirer l’aperçu : il ne partira pas avec le message »). « Remettre l’aperçu de … » prend sa place et la fait revenir ; effacer le lien le fait disparaître. Envoyé sans carte, le message part sans aperçu.
 - [ ] Connexion perdue (#572) : Alpaga ouvert, passer en mode avion. Au bout d’environ 15 s, un bandeau jaune « Connexion au serveur Tchap perdue… » apparaît en haut de la liste des canaux, et sous l’en-tête d’un canal ouvert. VoiceOver et TalkBack l’annoncent. Le réseau revenu, il disparaît.

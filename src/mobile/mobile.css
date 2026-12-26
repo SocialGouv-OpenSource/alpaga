@@ -1361,8 +1361,9 @@ html.mobile .m-sheet-picker .emoji-picker {
   align-items: center;
   gap: 14px;
   width: 100%;
-  height: 50px;
-  padding: 0 12px;
+  /* La ligne grandit avec son texte : sur deux lignes, il débordait sur ses voisines (#1469). */
+  min-height: 50px;
+  padding: 7px 12px;
   border: none;
   border-radius: 10px;
   background: none;
@@ -1394,7 +1395,7 @@ html.mobile .m-sheet-picker .emoji-picker {
 }
 .m-sheet-cancel {
   width: 100%;
-  height: 48px;
+  min-height: 48px;
   margin-top: 6px;
   border: none;
   border-radius: 12px;
@@ -1434,11 +1435,6 @@ html.mobile .m-sheet-picker .emoji-picker {
 }
 /* Feuille « Notifications » d’un canal (#500) : un choix et son explication sur deux
    lignes, un trait entre les réglages du canal et ceux du téléphone. */
-.m-sheet-item.two-lines {
-  height: auto;
-  min-height: 50px;
-  padding-block: 7px;
-}
 .m-sheet-sub {
   display: block;
   color: var(--muted);
@@ -1669,4 +1665,20 @@ html.mobile .m-jump {
 /* Grand texte : les trois thèmes d'« Apparence », côte à côte, sortaient de l'écran. */
 html.mobile[data-text-scale="large"] .theme-options {
   grid-template-columns: 1fr;
+}
+/* Le réglage en cours, à droite d’une action, se lit en entier (#1469). */
+html.mobile[data-text-scale="large"] .m-sheet-value {
+  overflow-wrap: anywhere;
+  text-align: right;
+  white-space: normal;
+}
+/* « N réponses » prend la hauteur de son texte, et « Dernière réponse » passe dessous (#1469). */
+html.mobile[data-text-scale="large"] .thread-link {
+  height: auto;
+  min-height: 30px;
+  gap: 2px 8px;
+  white-space: normal;
+}
+html.mobile[data-text-scale="large"] .thread-link > .thread-last {
+  flex-basis: 100%;
 }
