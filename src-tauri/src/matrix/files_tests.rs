@@ -21,8 +21,8 @@ const OTHER: &str = "@autre:localhost";
 async fn fichiers_du_canal_sans_les_messages() {
     let server = mock_server().await;
     // La synchronisation glissante de l'app reçoit une réponse sans rien de
-    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s,
-    // et les messages du canal disparaîtraient (#1425).
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425).
     quiet_sliding_sync(&server).await;
     server.mock_versions().ok().mount().await;
     server.mock_room_state_encryption().plain().mount().await;

@@ -97,8 +97,8 @@ async fn session_with_rooms(server: &MatrixMockServer) -> Bench {
 
 async fn open_with_rooms(server: &MatrixMockServer, bench: Bench) -> Bench {
     // La synchronisation glissante de l'app reçoit une réponse sans rien de
-    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s,
-    // et les non-lus recompteraient à zéro (#1425).
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425).
     quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     bench.store_session(&server.uri(), "base");

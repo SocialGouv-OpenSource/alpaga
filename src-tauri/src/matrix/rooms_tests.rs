@@ -154,8 +154,7 @@ fn second_sync() -> Value {
 ///
 /// La synchronisation glissante de l'app y reçoit une réponse sans rien de
 /// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
-/// d'événements au bout de 5 s : les messages des salons disparaissent, et
-/// les listes lues après coup restent vides (#1425).
+/// d'événements au bout de 5 s (#1425).
 pub(super) async fn open_session(server: &MatrixMockServer) -> Bench {
     quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;

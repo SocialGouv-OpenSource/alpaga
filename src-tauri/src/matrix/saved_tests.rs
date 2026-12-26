@@ -37,8 +37,7 @@ const LIST_PATH: &str = r"^/_matrix/client/v3/user/[^/]+/account_data/fr\.gouv\.
 ///
 /// La synchronisation glissante de l'app y reçoit une réponse sans rien de
 /// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
-/// d'événements au bout de 5 s, et les messages relus dans leur salon
-/// disparaîtraient (#1425).
+/// d'événements au bout de 5 s (#1425).
 async fn open_session(server: &MatrixMockServer) -> Bench {
     quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
