@@ -361,14 +361,27 @@ mod desktop {
         let prefix = format!("{}.partiel-", asset.name);
         let Ok(entries) = fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
-            if !entry.file_name().to_string_lossy().starts_with(&prefix) {
-                continue;
-            }
-            let Ok(file) = fs::File::open(entry.path()) else { continue };
-            if file.try_lock().is_ok() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) && !held(&entry) {
                 let _ = fs::remove_file(entry.path());
             }
         }
+    }
+
+    /// Un téléchargement qu'un autre Alpaga écrit encore : il en tient le
+    /// verrou. Ce qui n'est pas un fichier ordinaire (lien, tube) n'en est pas
+    /// un, et ne s'ouvre pas : un tube bloquerait l'ouverture. Ouvert en
+    /// lecture : ouvert en écriture, il ferait refuser le lancement du binaire
+    /// qu'un autre Alpaga vient d'y mettre en place (« Text file busy »). Sur
+    /// NFS, un verrou exclusif sur un fichier ouvert en lecture échoue : un
+    /// téléchargement y est pris pour abandonné. Un fichier qu'on ne peut ni
+    /// ouvrir ni verrouiller, pour une autre raison qu'un verrou tenu, n'est
+    /// tenu par personne.
+    fn held(entry: &fs::DirEntry) -> bool {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            return false;
+        }
+        let Ok(file) = fs::File::open(entry.path()) else { return false };
+        matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
     }
 
     /// Télécharge `asset` dans `file`, et le refuse s'il n'est pas tel qu'épinglé.
@@ -481,6 +494,12 @@ mod desktop {
                 let name = name.to_string_lossy();
                 // `file_type` ne suit pas un lien : seul un vrai dossier part.
                 name.starts_with("iterion-") && name != keep && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            })
+            // Le téléchargement en cours d'un Alpaga d'une autre version y reste, avec son dossier.
+            .filter(|entry| {
+                !fs::read_dir(entry.path()).is_ok_and(|inner| {
+                    inner.flatten().any(|file| file.file_name().to_string_lossy().contains(".partiel-") && held(&file))
+                })
             })
             .filter(|entry| fs::remove_dir_all(entry.path()).is_ok())
             .count()
@@ -664,7 +683,9 @@ mod desktop {
                 // SAFETY : kill(2) n'a pas d'autre effet que d'envoyer SIGKILL (9) au
                 // groupe `group`, celui qu'iterion dirige depuis `process_group(0)`.
                 // iterion n'est relevé qu'ici ou par `wait`, après cet appel ([`exited`]
-                // ne le relève pas) : le numéro du groupe n'a pas pu être repris.
+                // ne le relève pas) : le numéro du groupe n'a pas pu être repris. Limite :
+                // un Alpaga lancé avec SIGCHLD ignoré laisse le système relever iterion
+                // seul, et ce numéro peut alors avoir été repris.
                 unsafe { kill(-group, 9) };
             }
         }
@@ -1300,6 +1321,69 @@ mod desktop {
             drop(held);
             remove_partials(&dir.0, &ESSAI);
             assert!(!theirs.exists());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_tube_au_nom_d_un_telechargement_ne_bloque_pas_le_menage() {
+            let dir = Dir::new("tube");
+            let tube = partial(&dir.0, &ESSAI, std::process::id().wrapping_add(1));
+            assert!(std::process::Command::new("mkfifo").arg(&tube).status().unwrap().success());
+            let (done, finished) = std::sync::mpsc::channel();
+            let path = dir.0.clone();
+            std::thread::spawn(move || {
+                remove_partials(&path, &ESSAI);
+                let _ = done.send(());
+            });
+            // Ouvrir un tube sans lecteur bloquerait : il n'est pas ouvert, seulement retiré.
+            assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok(), "le ménage reste bloqué sur un tube");
+            assert!(fs::symlink_metadata(&tube).is_err());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_telechargement_qu_on_ne_peut_pas_ouvrir_n_est_tenu_par_personne() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = Dir::new("sans-droit");
+            let left = partial(&dir.0, &ESSAI, std::process::id().wrapping_add(1));
+            fs::write(&left, b"reste").unwrap();
+            // Ni lisible ni modifiable : il ne s'ouvre pas, donc personne n'en tient le verrou.
+            fs::set_permissions(&left, fs::Permissions::from_mode(0o000)).unwrap();
+            remove_partials(&dir.0, &ESSAI);
+            assert!(!left.exists());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_telechargement_tenu_en_lecture_seule_reste() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = Dir::new("lecture-seule");
+            let theirs = partial(&dir.0, &ESSAI, std::process::id().wrapping_add(1));
+            fs::write(&theirs, b"en cours").unwrap();
+            let held = fs::File::open(&theirs).unwrap();
+            held.lock().unwrap();
+            // Le ménage l'ouvre en lecture : un fichier qu'il ne pourrait pas ouvrir en écriture se juge quand même.
+            fs::set_permissions(&theirs, fs::Permissions::from_mode(0o400)).unwrap();
+            remove_partials(&dir.0, &ESSAI);
+            assert!(theirs.exists(), "un téléchargement tenu reste, même en lecture seule");
+        }
+
+        #[test]
+        fn le_dossier_d_une_autre_version_qui_telecharge_encore_reste() {
+            let dir = Dir::new("autre-version");
+            let engines = dir.0.join("moteurs");
+            let other = engines.join("iterion-v0.0.0-autre");
+            fs::create_dir_all(&other).unwrap();
+            let theirs = partial(&other, &ESSAI, std::process::id().wrapping_add(1));
+            fs::write(&theirs, b"en cours").unwrap();
+            let held = fs::File::open(&theirs).unwrap();
+            held.lock().unwrap();
+            assert_eq!(remove_other_versions(&engines, "iterion-v9.9.9"), 0);
+            assert!(theirs.exists(), "le téléchargement en cours d'une autre version reste");
+            // Abandonné : le dossier part.
+            drop(held);
+            assert_eq!(remove_other_versions(&engines, "iterion-v9.9.9"), 1);
+            assert!(!other.exists());
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
