@@ -1,7 +1,7 @@
 // Le PARC au clavier, agrandi, et sur un écran que l'on touche aussi (#1307) : la place gardée quand
 // le panneau se refait, un seul ordre, l'intitulé du champ, et la taille des cibles.
 
-import { type Page } from "@playwright/test";
+import { type Locator, type Page } from "@playwright/test";
 import { expect, focus, test } from "./outils";
 import { DEMO, GRAND_MUR, accorder, champ, etat, lus, ouvrirParc, panneau, rendre, tuile } from "./parc-page";
 
@@ -15,6 +15,8 @@ const departement = async (page: Page, nom: string) => {
   await page.locator("#departements").getByRole("button", { name: new RegExp(`^${nom},`) }).focus();
   await page.keyboard.press("Enter");
 };
+/** Donne le focus sans défiler. WebKit défile après coup : il effacerait le défilement posé ensuite (#1399). */
+const atteindre = (bouton: Locator) => bouton.evaluate((el: HTMLElement) => el.focus({ preventScroll: true }));
 const defilement = (page: Page) => panneau(page).evaluate((el) => el.scrollTop);
 
 test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: "reduce" }));
@@ -24,7 +26,7 @@ test("la relecture refait la liste ouverte : le même produit garde le focus, et
   await ouvrirParc(page, lus(DEMO));
   await departement(page, "Forêt");
   const dernier = FORET.at(-1)!;
-  await option(page, dernier).focus();
+  await atteindre(option(page, dernier));
   await panneau(page).evaluate((el) => (el.scrollTop = 60));
   expect(await defilement(page)).toBe(60);
   await rendre(page, plus(1));
@@ -49,7 +51,7 @@ test("la relecture refait la fiche ouverte : le bouton atteint garde le focus, e
   await page.keyboard.press("Enter");
   let n = 0;
   for (const nom of [/Suivant/, /Précédent/, /Remonter d’un niveau/]) {
-    await dansLePanneau(page, nom).focus();
+    await atteindre(dansLePanneau(page, nom));
     await panneau(page).evaluate((el) => (el.scrollTop = 40));
     expect(await defilement(page)).toBe(40);
     await rendre(page, plus(++n));

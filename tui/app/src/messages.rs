@@ -112,6 +112,12 @@ impl Message {
         lisible && self.event_id.is_some() && self.send_state.is_none()
     }
 
+    /// Un message qui se transfère (#1404), comme au bureau (`canForward`).
+    pub fn transferable(&self) -> bool {
+        let genre = matches!(self.kind.as_str(), "text" | "notice" | "emote" | "image" | "file" | "video" | "audio");
+        genre && self.event_id.is_some() && self.send_state.is_none()
+    }
+
     /// Un message dont la pièce jointe s'enregistre (#937).
     pub fn enregistrable(&self) -> bool {
         self.attachment.is_some() && self.event_id.is_some() && self.send_state.is_none()

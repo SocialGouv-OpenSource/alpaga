@@ -34,6 +34,11 @@ for n in chromium webkit; do if partie "$n"; then NAVIGATEURS="${NAVIGATEURS:+$N
 
 etape() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 
+# Les décisions d'architecture : numéros uniques, chacune dans la liste (#1321). Rapide et sans
+# dépendance, donc toujours, quelles que soient les parties.
+etape "ADR : numéros uniques (outils/verifier-adr.sh)"
+outils/verifier-adr.sh
+
 if partie moteur; then
   # Le code compilé est celui des dossiers relus dans le dépôt (#1177).
   etape "Moteur : copies de ruma (outils/copies-ruma.sh)"

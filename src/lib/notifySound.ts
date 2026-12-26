@@ -82,7 +82,7 @@ export function audioVolume(volume: number): number {
 export function soundName(name: string): string {
   const clean = stripBidiControls(name)
     .replace(/\p{Cc}/gu, "")
-    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD")
+    .replace(/\p{Cs}/gu, "\uFFFD")
     .split(/\s+/)
     .filter(Boolean)
     .join(" ");
