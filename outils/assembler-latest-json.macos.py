@@ -3,7 +3,8 @@
 
 Usage : assembler-latest-json.macos.py <Alpaga-macOS.app.tar.gz>
 Le job « publication » n'a que `outils/`, pas `tauri.conf.json`. L'app a la même valeur :
-`verifier-dmg.sh` les compare après chaque build. Un échec dit quel fichier et quelle clé.
+`verifier-dmg.sh` les compare après chaque build. Un échec dit quel fichier et quelle clé, sur la
+sortie d'erreur : la sortie standard ne porte que la valeur.
 """
 import plistlib
 import re
@@ -15,7 +16,7 @@ archive = sys.argv[1]
 
 
 def echec(raison):
-    sys.exit(f"{archive} : {raison}")
+    sys.exit(f"::error::latest.json, macOS minimal : {archive} : {raison}")
 
 
 try:

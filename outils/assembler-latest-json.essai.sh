@@ -148,6 +148,17 @@ sans_macos "clé absente de l'app" "vaut « None »"
 preparer && app_mac "$(plist "macOS 13")"
 sans_macos "numéro illisible dans l'app" "vaut « macOS 13 »"
 
+# Un avertissement de Python, sur sa sortie d'erreur, n'entre pas dans la valeur et n'arrête rien.
+mkdir faux
+printf '#!/bin/sh\necho "DeprecationWarning: essai" >&2\nexec "%s" "$@"\n' "$(command -v python3)" > faux/python3
+chmod +x faux/python3
+avant=$PATH; PATH=$D/faux:$PATH
+preparer 2> avertissements
+grep -q DeprecationWarning avertissements || { echo "ÉCHEC : le faux python3 n'a pas servi"; exit 1; }
+attendre .minimumMacOS 13.0
+accepte "avertissement de Python : la valeur reste juste"
+PATH=$avant
+
 preparer
 rm "v/$msi.sig"
 if "$ici/assembler-latest-json.sh" v1.2.3 "$base" v journal.md > /dev/null 2>&1; then echo "ÉCHEC : assemblé sans la signature du .msi"; exit 1; fi

@@ -38,10 +38,9 @@ for f in "$mac" "$exe" "$msi" "$img"; do
   fi
 done
 
-if ! macos=$("$(dirname "$0")/assembler-latest-json.macos.py" "$dossier/$mac" 2>&1); then
-  echo "::error::latest.json ne s'assemble pas, macOS minimal introuvable. $macos" >&2
-  exit 1
-fi
+# Un échec s'explique lui-même sur la sortie d'erreur, qui n'est pas mêlée à la valeur : un
+# avertissement de Python n'y entre pas.
+macos=$("$(dirname "$0")/assembler-latest-json.macos.py" "$dossier/$mac") || exit 1
 
 jq -n \
   --arg macos "$macos" \

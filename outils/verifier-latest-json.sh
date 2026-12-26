@@ -40,8 +40,8 @@ if [ -z "$minimum" ]; then
 elif ! [[ "$minimum" =~ ^[0-9]{1,4}(\.[0-9]{1,4}){0,2}$ ]]; then
   erreur "la clé minimumMacOS vaut « $minimum », un numéro comme « 13.0 » est attendu."
 elif [ "$archives" -eq 1 ]; then
-  if ! app=$("$(dirname "$0")/assembler-latest-json.macos.py" "$dossier/Alpaga-macOS.app.tar.gz" 2>&1); then
-    erreur "la clé minimumMacOS n'a pas pu être comparée à l'app. $app"
+  if ! app=$("$(dirname "$0")/assembler-latest-json.macos.py" "$dossier/Alpaga-macOS.app.tar.gz"); then
+    erreur "la clé minimumMacOS n'a pas pu être comparée à l'app (raison ci-dessus)."
   elif [ "$app" != "$minimum" ]; then
     erreur "la clé minimumMacOS vaut « $minimum », l'app Mac jointe demande « $app »."
   fi
