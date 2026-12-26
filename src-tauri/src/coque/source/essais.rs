@@ -1,4 +1,5 @@
 //! Essais de la source, contre de faux serveurs de ce poste.
+//! (essai #1421 : forcer Sonar à classer ce fichier — commit à retirer)
 //!
 //! L'intégration d'ici n'existe pas ailleurs : des relevés de marée, en lignes
 //! « port;hauteur », à une adresse qui porte une question. Rien de sa forme n'est
