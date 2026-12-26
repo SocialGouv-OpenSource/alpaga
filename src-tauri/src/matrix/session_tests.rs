@@ -368,6 +368,20 @@ impl Drop for Bench {
         if self.kept {
             return;
         }
+        // Les tâches de fond tournent sur le runtime global de Tauri, qui
+        // survit à l'essai : sans arrêt, l'app d'un banc libéré continue
+        // d'interroger son serveur et lui prend les réponses de l'essai
+        // suivant (#1428). Elles s'arrêtent comme à la fermeture de l'app,
+        // avant d'effacer le dossier ; un banc gardé (`kept`) continue de
+        // marcher. Le Drop est synchrone et l'essai vit dans son runtime : le
+        // blocage passe par un fil, hors de tout runtime.
+        //
+        // Un Drop ne panique jamais : pendant le déroulement d'une autre
+        // panique, ce serait l'arrêt brutal du binaire d'essais. Un fil qui
+        // aurait paniqué laisse les tâches vivre, et
+        // `liberer_le_banc_arrete_les_taches_de_fond` le voit alors.
+        let service = self.service.clone();
+        let _ = std::thread::spawn(move || tauri::async_runtime::block_on(service.close_for_relaunch())).join();
         // Une tâche de fond du moteur peut encore écrire dans une base pendant
         // la suppression, et y recréer un fichier : on recommence jusqu'à ce
         // que le dossier ait disparu.
@@ -440,6 +454,78 @@ fn aucun_serveur_du_lot_partage() {
         "Ces essais ramènent le serveur d'un essai fini, d'où des essais instables : {fautifs:?}. \
          Utiliser le serveur partagé « crate::matrix::session_tests::mock_server() » à la place."
     );
+}
+
+/// Preuve de #1428 : libérer un banc arrête ses tâches de fond, avant
+/// d'effacer son dossier. Elles tournent sur le runtime global de Tauri, qui
+/// survit à l'essai : sans cet arrêt, l'app d'un essai fini continue
+/// d'interroger son serveur et lui prend les réponses que l'essai suivant
+/// attend (#1124, #1125, #1126). L'état observable du moteur le dit sans
+/// délai ni hasard : une session vivante garde ses tâches de fond, un banc
+/// libéré n'en a plus aucune.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn liberer_le_banc_arrete_les_taches_de_fond() {
+    let server = mock_server().await;
+    server.mock_versions().ok().mount().await;
+    quiet_sliding_sync(&server).await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    assert!(bench.service.session_tasks().await > 0, "une session relancée a des tâches de fond");
+
+    // Le banc est libéré, mais son service reste observable : l'essai garde
+    // sa propre référence.
+    let service = bench.service.clone();
+    drop(bench);
+    assert_eq!(service.session_tasks().await, 0, "l'app libérée garde ses tâches de fond");
+}
+
+/// Un banc gardé pour une relance (`Bench::sur`, #910) ne s'arrête pas à sa
+/// libération : c'est l'essai lui-même qui ferme l'app (`close_app`) avant de
+/// rouvrir le profil. La preuve est côté serveur, sans délai ni hasard : après
+/// la libération, la réponse différée de la synchronisation est suivie d'une
+/// nouvelle requête — un fait qui ne peut arriver que si une tâche de fond
+/// vit encore.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_banc_garde_continue_de_marcher_apres_sa_liberation() {
+    let server = mock_server().await;
+    server.mock_versions().ok().mount().await;
+    quiet_sliding_sync(&server).await;
+    let root = std::env::temp_dir().join(format!("alpaga-essai-{}", random_hex(8).unwrap()));
+    let bench = Bench::sur(root.clone());
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let vivantes = bench.service.session_tasks().await;
+    assert!(vivantes > 0, "une session relancée a des tâches de fond");
+    let service = bench.service.clone();
+
+    let vues = server.server().received_requests().await.unwrap_or_default().len();
+    drop(bench);
+    assert_eq!(service.session_tasks().await, vivantes, "le banc gardé a perdu ses tâches de fond");
+    // L'app gardée vit encore : deux requêtes de plus qu'avant la libération.
+    // La première réponse n'arrive qu'au bout de 300 ms, la seconde requête ne
+    // part donc qu'une fois la libération faite.
+    let attendues = vues + 2;
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let recues = server.server().received_requests().await.unwrap_or_default().len();
+        if recues >= attendues {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "l'app gardée n'interroge plus son serveur : {recues} requêtes, attendues {attendues}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Un banc gardé se range lui-même : l'app se ferme, puis le dossier part.
+    service.close_for_relaunch().await;
+    assert!(fs::remove_dir_all(&root).is_ok() || !root.exists(), "dossier gardé : {}", root.display());
 }
 
 fn link(url: &str) -> Url {
