@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Cas fabriqués pour le choix de la machine du Mac : l'étape « Choisir » de build.yml et de
-# tui-version.yml, prise dans les workflows eux-mêmes. Les binaires Mac d'une version se
-# construisent sur une machine neuve, quel que soit le signal du Mac de l'utilisateur.
+# Qui va sur le Mac de l'utilisateur, et comment se construit une version : lu dans les workflows
+# eux-mêmes.
+# - Seule la file de fusion va sur ce Mac : deux jobs de checks.yml, et l'étape « Choisir ».
+# - Une version se construit sur des machines neuves, sans cache de Rust.
 #
 # Usage : outils/choix-mac.essai.sh
 set -euo pipefail
@@ -11,46 +12,66 @@ trap 'rm -rf "$tmp"' EXIT
 rate=0
 maintenant=$(date +%s)
 
-# Le script de l'étape « Choisir » : les lignes sous son « run: | », sans leur retrait.
-extraire() {
-  awk '/^      - name: Choisir$/ { etape = 1 }
-       etape && /^        run: \|$/ { script = 1; next }
-       script && /[^ ]/ && !/^          / { exit }
-       script { print substr($0, 11) }' ".github/workflows/$1" > "$tmp/$1.sh"
-  [ -s "$tmp/$1.sh" ] || { echo "RATÉ  $1 : étape « Choisir » introuvable" >&2; exit 1; }
-}
-
-cas() { # workflow, nom, signal MAC_LOCAL, événement, ref, machine attendue
-  : > "$tmp/sortie"
-  MAC_LOCAL="$3" EVENEMENT="$4" REF="$5" GITHUB_STEP_SUMMARY=/dev/null GITHUB_OUTPUT="$tmp/sortie" \
-    bash -e "$tmp/$1.sh" > /dev/null
-  local obtenu
-  obtenu=$(sed -n 's/^machine=//p' "$tmp/sortie")
-  if [ "$obtenu" = "$6" ]; then
-    echo "ok    $1, $2"
+verifier() { # nom, obtenu, attendu
+  if [ "$2" = "$3" ]; then
+    echo "ok    $1"
   else
-    echo "RATÉ  $1, $2 : « $obtenu », attendu « $6 »"
+    echo "RATÉ  $1 : « $2 », attendu « $3 »"
     rate=1
   fi
 }
 
-local='["self-hosted","alpaga-mac"]'
-intel='"macos-26-intel"'
-arm='"macos-latest"'
-tag=refs/tags/v0.4.27
+# --- Les jobs du Mac de l'utilisateur, dans tous les workflows, commentaires exclus.
+jobs=$(grep -nE 'self-hosted|alpaga-mac([^o]|$)' .github/workflows/*.yml | grep -vE '^[^:]+:[0-9]+: *#|runner\.environment' |
+  sed -E 's|^\.github/workflows/([^:]+):[0-9]+: *|\1 |')
+verifier "deux jobs sur ce Mac, dans checks.yml" "$jobs" \
+  "$(printf 'checks.yml runs-on: [self-hosted, alpaga-mac]\nchecks.yml runs-on: [self-hosted, alpaga-mac]')"
 
-for w in build.yml tui-version.yml; do
-  extraire "$w"
-  for signal in "$maintenant 1 libre" "$maintenant 2 libre" "$maintenant 0 occupé" "$maintenant 0 pause" "$((maintenant - 900)) 1 libre" ""; do
-    cas "$w" "version, signal « ${signal#* } »" "$signal" workflow_dispatch "$tag" "$intel"
-  done
-  cas "$w" "main à la demande, libre" "$maintenant 1 libre" workflow_dispatch refs/heads/main "$local"
-  cas "$w" "main à la demande, occupé" "$maintenant 0 occupé" workflow_dispatch refs/heads/main "$local"
+# La condition d'un job de checks.yml, sur une ligne.
+condition() {
+  awk -v job="  $1:" '$0 == job { dedans = 1; next }
+       dedans && /^  [^ ]/ { exit }
+       dedans && /^    if:/ { si = 1; print; next }
+       si && /^    [^ ]/ { exit }
+       si { print }' .github/workflows/checks.yml | tr -s ' \n' ' '
+}
+for job in choix-mac veille-mac mac-local navigateurs-mac-local; do
+  evenements=$(condition "$job" | grep -oE "event_name [!=]= '[a-z_]+'" || true)
+  verifier "$job : la file de fusion seulement" "$evenements" "event_name == 'merge_group'"
 done
-cas build.yml "tag poussé" "$maintenant 1 libre" push "$tag" "$intel"
-cas build.yml "main, en pause" "$maintenant 0 pause" workflow_dispatch refs/heads/main "$arm"
-cas build.yml "une branche" "$maintenant 1 libre" workflow_dispatch refs/heads/essai "$arm"
-cas tui-version.yml "une branche" "$maintenant 1 libre" workflow_dispatch refs/heads/essai "$intel"
+
+# --- L'étape « Choisir » : les lignes sous son « run: | », sans leur retrait.
+awk '/^      - name: Choisir$/ { etape = 1 }
+     etape && /^        run: \|$/ { script = 1; next }
+     script && /[^ ]/ && !/^          / { exit }
+     script { print substr($0, 11) }' .github/workflows/checks.yml > "$tmp/choisir.sh"
+[ -s "$tmp/choisir.sh" ] || { echo "RATÉ  étape « Choisir » introuvable" >&2; exit 1; }
+
+cas() { # nom, signal MAC_LOCAL, événement, ref, attendu
+  : > "$tmp/sortie"
+  MAC_LOCAL="$2" EVENEMENT="$3" REF="$4" GITHUB_STEP_SUMMARY=/dev/null GITHUB_OUTPUT="$tmp/sortie" \
+    bash -e "$tmp/choisir.sh" > /dev/null
+  verifier "choix, $1" "$(sed -n 's/^local=//p' "$tmp/sortie")" "$5"
+}
+file=refs/heads/gh-readonly-queue/main/pr-1-abc
+libre="$maintenant 1 libre"
+cas "file, libre" "$libre" merge_group "$file" oui
+cas "file, occupé" "$maintenant 0 occupé" merge_group "$file" oui
+cas "file, en pause" "$maintenant 0 pause" merge_group "$file" non
+cas "file, signal périmé" "$((maintenant - 900)) 1 libre" merge_group "$file" non
+cas "file, sans signal" "" merge_group "$file" non
+cas "main, poussée" "$libre" push refs/heads/main non
+cas "main, la nuit" "$libre" schedule refs/heads/main non
+cas "main, à la demande" "$libre" workflow_dispatch refs/heads/main non
+cas "tag" "$libre" workflow_dispatch refs/tags/v0.4.27 non
+cas "PR" "$libre" pull_request refs/pull/1/merge non
+
+# --- Une version sans cache de Rust : chaque étape rust-cache de build.yml est sautée sur un tag,
+# et tui-version.yml n'en a pas.
+sans_garde=$(awk '/uses: swatinem\/rust-cache@/ { getline suite
+       if (suite !~ /if: \$\{\{ !startsWith\(github\.ref, .refs\/tags\/v.\) \}\}/) print NR }' .github/workflows/build.yml)
+verifier "build.yml : aucun cache de Rust sur un tag" "$sans_garde" ""
+verifier "tui-version.yml : aucun cache" "$(grep -cE 'rust-cache@|actions/cache' .github/workflows/tui-version.yml || true)" 0
 
 [ "$rate" -eq 0 ] || exit 1
-echo "Choix de la machine du Mac : tout est bon."
+echo "Mac de l'utilisateur et versions : tout est bon."

@@ -109,6 +109,7 @@ outils/verifier-latest-json.sh
 outils/retirer-version.sh
 .github/workflows/retirer-version.yml
 outils/version-precedente.sh
+outils/version-du-profil.sh
 outils/apt-installer.sh
 outils/construire-apk.sh
 .github/workflows/cache-gradle.yml
