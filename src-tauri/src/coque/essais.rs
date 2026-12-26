@@ -7,13 +7,15 @@
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use serde_json::json;
 use tauri::AppHandle;
 
 use super::{
-    Behaviour, CHAT, EmptyState, Followup, OpenError, Pending, Phase, SHELL, Shell, Status, commandes,
+    Behaviour, CHAT, EmptyState, Followup, MAX_WAITING, OpenError, Pending, Phase, SHELL, Shell, Status, can_listen,
+    commandes,
     declaration::{
         Action, Closing, Empty, Icon, Integration, MAX_CLOSING, MAX_MESSAGE, Network, OPEN_ACTION, ORDINARY_MESSAGE,
         Permission, SHELL_GENRE,
@@ -184,8 +186,8 @@ fn ce_qu_une_declaration_doit() {
     };
     assert_eq!(faulty(|i| i.title = "  "), ["titre absent"]);
     assert_eq!(faulty(|i| i.empty.phrase = ""), ["état vide sans phrase"]);
-    assert_eq!(faulty(|i| i.closing = std::time::Duration::from_secs(3)), ["fermeture non bornée à 2 s"]);
-    assert_eq!(faulty(|i| i.closing = std::time::Duration::ZERO), ["fermeture non bornée à 2 s"]);
+    assert_eq!(faulty(|i| i.closing = Duration::from_secs(3)), ["fermeture non bornée à 2 s"]);
+    assert_eq!(faulty(|i| i.closing = Duration::ZERO), ["fermeture non bornée à 2 s"]);
     assert_eq!(
         faulty(|i| i.scheme = "tauri"),
         ["le schéma ne commence pas par «\u{a0}alpaga-\u{a0}»", "schéma déjà tenu par l'app ou le système"]
@@ -208,7 +210,7 @@ fn ce_qu_une_declaration_doit() {
         faulty(|i| i.empty.actions = &[Action { id: "", label: "Sans identifiant" }]),
         ["action de l'état vide sans identifiant ou sans libellé"]
     );
-    assert_eq!(MAX_CLOSING, std::time::Duration::from_secs(2));
+    assert_eq!(MAX_CLOSING, Duration::from_secs(2));
 }
 
 /// Le code d'un autre éditeur n'ouvre pas d'onglet sans droit au micro : sur Mac, il lui
@@ -392,6 +394,97 @@ fn le_plein_ecran_se_declare() {
     assert_eq!(asks(&TABLEAU, &format!("{}/index.html", TABLEAU.origin())), [true, true]);
     assert_eq!(asks(&TABLEAU, "https://exemple.org/"), [false, false]);
     assert_eq!(asks(&NOTES, &page()), [false, false]);
+}
+
+/// L'écoute d'ordres : ouverte sur demande pour l'onglet devant, et coupée par
+/// la coque dès qu'il n'y est plus. La page n'a pas voix au chapitre.
+#[test]
+fn l_ecoute_ne_tient_que_devant() {
+    use super::{NotListening, Stop};
+    const EAR: Integration = {
+        let mut integration = NOTES;
+        integration.key = "oreille";
+        integration.scheme = "alpaga-oreille";
+        integration.permissions = &[Permission::Microphone];
+        integration.listens = true;
+        integration
+    };
+    assert_eq!(EAR.faults(), Vec::<String>::new());
+    let mut deaf = NOTES;
+    deaf.listens = true;
+    assert_eq!(deaf.faults(), ["écoute sans la permission du micro"]);
+
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    shell.reserve(&NOTES, notes()).unwrap();
+    // Le chat devant, un onglet qui ne le déclare pas : non.
+    assert_eq!(shell.listen("oreille", false), Err(NotListening::NotFront));
+    shell.bring("notes");
+    assert_eq!(shell.listen("notes", false), Err(NotListening::NotFront));
+    shell.bring("oreille");
+    assert!(shell.listening().is_none() && shell.listen("oreille", false).is_ok());
+    assert_eq!(shell.listening(), Some(("oreille", 1)));
+    // Devant, rien ne le coupe sans le demander.
+    assert!(shell.stop_listening(Stop::IfGone).is_none());
+    // Demandé (bouton, trois minutes sans ordre, fenêtre réduite) : coupé, une fois.
+    assert!(shell.stop_listening(Stop::Now).is_some() && shell.stop_listening(Stop::Now).is_none());
+
+    // Tout ce qui le retire de devant le coupe : le chat (notification, lien,
+    // ⌘1), un autre onglet, la fermeture demandée (croix, fenêtre fermée,
+    // session finie, case décochée), un onglet qui prend le micro.
+    let cutting: [fn(&Shell); 4] = [
+        |shell| assert!(shell.bring(CHAT)),
+        |shell| assert!(shell.bring("notes")),
+        |shell| shell.0.lock().unwrap().tabs[0].closing = Some(false),
+        |shell| assert!(shell.reserve(&STUDIO, notes()).is_ok()),
+    ];
+    for cut in cutting {
+        shell.0.lock().unwrap().tabs[0].closing = None;
+        shell.bring("oreille");
+        shell.listen("oreille", false).unwrap();
+        cut(&shell);
+        assert_eq!(shell.stop_listening(Stop::IfGone).map(|(key, ..)| key), Some("oreille"));
+        assert!(shell.listening().is_none());
+    }
+    // Un seul onglet à la fois tient le micro : il ne s'ouvre pas, même devant.
+    shell.0.lock().unwrap().tabs[0].closing = None;
+    shell.bring("oreille");
+    assert_eq!(shell.listen("oreille", false), Err(NotListening::MicrophoneTaken));
+    shell.finish("studio");
+    assert!(shell.listen("oreille", false).is_ok());
+    // Sa page finie, l'écoute l'est aussi.
+    shell.finish("oreille");
+    let _ = shell.stop_listening(Stop::IfGone);
+    assert!(shell.listening().is_none());
+}
+
+/// Une page qui se recharge ne perd rien de ce que le moteur lui dit : c'est gardé,
+/// puis rendu dans l'ordre, une fois. Une page refaite ne reçoit rien d'une autre.
+#[test]
+fn ce_qui_est_dit_a_une_page_qui_se_recharge_attend_son_retour() {
+    let shell = Shell::new();
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert_eq!(shell.hold("notes", "un".into()), Some("un".into()));
+    shell.reload("notes");
+    // Une seconde coupure n'efface pas ce qui attend déjà.
+    assert_eq!(shell.hold("notes", "deux".into()), None);
+    shell.reload("notes");
+    assert_eq!(shell.hold("notes", "trois".into()), None);
+    assert_eq!(shell.reloaded("notes"), ["deux", "trois"]);
+    assert!(shell.reloaded("notes").is_empty());
+    assert_eq!(shell.hold("notes", "quatre".into()), Some("quatre".into()));
+    // Bornée : une page qui ne revient pas ne fait pas grossir la liste sans fin.
+    shell.reload("notes");
+    for _ in 0..100 {
+        shell.hold("notes", "encore".into());
+    }
+    assert_eq!(shell.reloaded("notes").len(), MAX_WAITING);
+    // Fermée pendant le rechargement, puis rouverte : page neuve, rien n'attend.
+    shell.reload("notes");
+    shell.hold("notes", "perdu".into());
+    shell.finish("notes");
+    shell.reserve(&NOTES, notes()).unwrap();
+    assert!(shell.reloaded("notes").is_empty());
 }
 
 /// S'ouvrir seule demande une action qui ouvre, dans l'état vide.
@@ -1069,9 +1162,185 @@ fn sans_moyen_de_refuser_le_micro_pas_d_onglet_qui_le_demande() {
         integration
     };
     for asking in [&STUDIO, &CAMERA] {
-        assert!(suits(asking, true).is_ok() && suits(asking, false).is_err(), "{}", asking.key);
+        assert!(suits(asking, true, true).is_ok() && suits(asking, false, true).is_err(), "{}", asking.key);
+        // Rien à couper pour elles : la coque ne les écoute pas.
+        assert!(suits(asking, true, false).is_ok(), "{}", asking.key);
     }
-    assert!(suits(&NOTES, false).is_ok() && suits(&TABLEAU, false).is_ok());
+    assert!(suits(&NOTES, false, false).is_ok() && suits(&TABLEAU, false, false).is_ok());
+    let mut ear = STUDIO;
+    ear.listens = true;
+    assert!(suits(&ear, true, true).is_ok() && suits(&ear, true, false).is_err());
+    // Ce Mac sait refuser le micro et le couper ; les systèmes sans onglet, non.
+    assert_eq!(can_listen(), cfg!(any(target_os = "macos", windows)));
+}
+
+/// L'onglet d'essai, avec le droit d'écouter au micro.
+const EAR: Integration = {
+    let mut integration = TABLEAU;
+    integration.permissions = &[Permission::Microphone];
+    integration.listens = true;
+    integration
+};
+
+/// L'onglet change pendant que l'écoute s'ouvre, comme quand la personne clique sur le chat juste
+/// après « Parler ». Quel que soit celui qui passe le premier, le micro ne reste pas ouvert
+/// derrière : l'écoute ne s'ouvre pas, ou la coupure qui suit le changement la trouve.
+#[test]
+fn l_ecoute_ne_s_ouvre_pas_derriere_un_onglet_qui_change() {
+    use super::Stop;
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    let speak = || {
+        let _ = shell.listen("tableau", false);
+    };
+    while_repeating(speak, |round| {
+        shell.bring("tableau");
+        shell.bring(CHAT);
+        shell.stop_listening(Stop::IfGone);
+        for _ in 0..5 {
+            assert_eq!(shell.listening(), None, "tour {round}");
+        }
+    });
+}
+
+/// Une coupure partie quand l'onglet était derrière ne coupe pas l'écoute ouverte une fois qu'il
+/// est revenu devant.
+#[test]
+fn une_coupure_ne_se_fie_pas_a_l_onglet_d_avant() {
+    use super::Stop;
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    let cut = || {
+        let _ = shell.stop_listening(Stop::IfGone);
+    };
+    while_repeating(cut, |round| {
+        shell.bring(CHAT);
+        shell.stop_listening(Stop::Now);
+        shell.bring("tableau");
+        let turn = shell.listen("tableau", false).unwrap();
+        for _ in 0..5 {
+            assert_eq!(shell.listening(), Some(("tableau", turn)), "tour {round}");
+        }
+    });
+}
+
+/// Chaque écoute a son numéro. Une minuterie ou une veille en retard ne coupe pas la suivante.
+#[test]
+fn une_coupure_en_retard_ne_coupe_pas_l_ecoute_suivante() {
+    use super::Stop;
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    shell.bring("tableau");
+    let first = shell.listen("tableau", false).unwrap();
+    assert_eq!(shell.stop_listening(Stop::Turn(first)).map(|(_, turn, _)| turn), Some(first));
+    let second = shell.listen("tableau", false).unwrap();
+    assert!(second != first && shell.stop_listening(Stop::Turn(first)).is_none());
+    assert_eq!(shell.listening(), Some(("tableau", second)));
+}
+
+/// Pas d'écoute pendant un message vocal du chat ; elle s'ouvre dès qu'il est fini.
+#[test]
+fn un_message_vocal_du_chat_passe_avant_l_ecoute() {
+    use super::NotListening;
+    let shell = Shell::new();
+    shell.reserve(&EAR, notes()).unwrap();
+    shell.bring("tableau");
+    assert_eq!(shell.listen("tableau", true), Err(NotListening::Recording));
+    assert!(shell.listening().is_none() && shell.listen("tableau", false).is_ok());
+}
+
+/// Personne ne l'a fermée : poste en veille, session verrouillée, fenêtre réduite ou masquée,
+/// ou au bout de trente minutes, l'écoute se coupe.
+#[test]
+fn une_ecoute_ne_dure_pas_sans_personne() {
+    use super::{MAX_LISTENING, Seen, must_stop};
+    let second = Duration::from_secs(1);
+    let good = Seen { gap: second, attended: true, hidden: false, since: MAX_LISTENING - second };
+    assert_eq!(must_stop(good), None);
+    assert_eq!(must_stop(Seen { gap: 5 * second, ..good }), None);
+    assert_eq!(must_stop(Seen { gap: 6 * second, ..good }), Some("poste mis en veille"));
+    assert_eq!(must_stop(Seen { attended: false, ..good }), Some("session verrouillée ou quittée"));
+    assert_eq!(must_stop(Seen { hidden: true, ..good }), Some("fenêtre réduite ou masquée"));
+    assert_eq!(must_stop(Seen { since: MAX_LISTENING, ..good }), Some("trente minutes d’écoute"));
+    assert_eq!(MAX_LISTENING, 1800 * second);
+}
+
+/// Un micro coupé se prouve : sans preuve, la page se ferme, et l'onglet dit pourquoi. Une
+/// page rouverte ou un micro rouvert entre-temps ne paient pas pour la précédente.
+#[test]
+fn un_micro_qui_ne_se_coupe_pas_ferme_la_page() {
+    use super::Stop;
+    let shell = Shell::new();
+    let page = shell.reserve(&EAR, notes()).unwrap();
+    assert_eq!(shell.page("tableau"), Some(page));
+    shell.bring("tableau");
+    shell.listen("tableau", false).unwrap();
+    // Le micro est ouvert parce que la personne écoute : rien à prouver.
+    assert_eq!(shell.still_captures("tableau", page, true), None);
+    shell.stop_listening(Stop::Now).unwrap();
+    for captures in [true, false] {
+        assert_eq!(shell.still_captures("tableau", page, captures), Some(captures));
+    }
+    // Rechargée pour couper : la preuve est son retour.
+    shell.reload("tableau");
+    assert_eq!(shell.still_captures("tableau", page, false), Some(true));
+    shell.reloaded("tableau");
+    assert_eq!(shell.still_captures("tableau", page, false), Some(false));
+
+    assert_eq!(shell.still_captures("tableau", page + 1, true), None);
+    assert!(shell.fail_page("tableau", page + 1, "non".into()).is_none());
+    assert!(shell.fail_page("tableau", page, "micro".into()).is_some());
+    assert_eq!((shell.page("tableau"), shell.listening()), (None, None));
+    assert_eq!(shell.0.lock().unwrap().tabs[0].failure.as_deref(), Some("micro"));
+    let next = shell.reserve(&EAR, notes()).unwrap();
+    assert!(next != page && shell.still_captures("tableau", page, true).is_none());
+}
+
+/// Une coupure lente mais réussie ne ferme pas la page. Une coupure qui ne prend jamais la
+/// ferme, au bout du temps laissé et pas avant.
+#[test]
+fn une_coupure_lente_ne_ferme_pas_la_page() {
+    use super::{BY_RELOADING, IN_PLACE, Muting, Patience, Step};
+    // Relu toutes les 100 ms, avec un micro ouvert aux instants que dit `open` : le dernier
+    // pas, son heure, et le nombre de fois où la coupure est refaite.
+    let play = |patience: Patience, open: fn(u64) -> bool| {
+        let start = std::time::Instant::now();
+        let (mut muting, mut again) = (Muting::new(start), 0);
+        for at in (0..).step_by(100) {
+            match muting.next(Some(open(at)), start + Duration::from_millis(at), patience) {
+                Step::Wait => {}
+                Step::Again => again += 1,
+                end => return (end, at, again),
+            }
+        }
+        unreachable!()
+    };
+    // Sous Windows, la page rechargée revient en 9,9 s ; ou jamais.
+    assert_eq!(play(BY_RELOADING, |at| at < 9_900), (Step::Done, 9_900, 99));
+    assert_eq!(play(BY_RELOADING, |_| true), (Step::Close, 10_000, 100));
+    // Sur Mac, WebKit dit le micro ouvert 3 s de trop ; ou il ne se coupe jamais.
+    assert_eq!(play(IN_PLACE, |at| at < 3_000), (Step::Done, 5_000, 30));
+    assert_eq!(play(IN_PLACE, |_| true), (Step::Close, 5_000, 50));
+    // Le micro s'ouvre après la coupure : recoupé. S'il y reste, la page se ferme.
+    assert_eq!(play(IN_PLACE, |at| (300..500).contains(&at)), (Step::Done, 5_000, 2));
+    assert_eq!(play(IN_PLACE, |at| at >= 4_900), (Step::Close, 9_900, 50));
+    // La personne a rouvert, ou la page a fini : plus rien à prouver.
+    let now = std::time::Instant::now();
+    assert_eq!(Muting::new(now).next(None, now, IN_PLACE), Step::Done);
+}
+
+/// Un rechargement refusé par WebView2, ou une vue sans moyen de couper, ferme la page tout de
+/// suite. Lu dans le source : ces chemins demandent l'app.
+#[test]
+fn une_coupure_refusee_ferme_la_page() {
+    let shell = include_str!("../coque.rs");
+    let body = |name: &str| shell.split(name).nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(body("\nfn cut(").contains("} else {\n                still_open(&handle, key, page);"));
+    assert!(body("\nfn prove_muted(").contains("!vue::mute(key) => return still_open(app, key, page),"));
+    assert!(body("\nfn still_open(").contains("vue::destroy(key)"));
+    let windows = include_str!("vue/webview2.rs").split("pub fn mute(").nth(1).unwrap();
+    let error = windows.split("Err(error) => {").nth(1).and_then(|rest| rest.split("\n        }").next()).unwrap();
+    assert!(error.trim_end().ends_with("\n            false"), "{error}");
 }
 
 /// Les intégrations de l'app sont toutes réservées : tant que le fichier du poste n'en allume
@@ -1171,6 +1440,41 @@ fn fermer_une_page_abandonne_sa_lecture() {
     assert!(source.contains("if message.genre == REFRESH_GENRE {\n                source::refresh(app, key);"));
     let own = include_str!("source.rs");
     assert_eq!(own.matches("    refresh(app, key);").count(), 1);
+}
+
+/// Une page rechargée relit le fichier de sa source, et y trouve ce qu'elle a reçu en dernier.
+/// Un fichier qu'elle n'avait pas ne naît pas ainsi, et rien ne survit à sa vue.
+#[test]
+fn une_page_rechargee_retrouve_sa_derniere_lecture() {
+    const RELEVE: Integration = {
+        let mut integration = TABLEAU;
+        integration.key = "releve";
+        integration.scheme = "alpaga-releve";
+        integration.generated = &["releve.json", "autre.json"];
+        integration
+    };
+    let written = |body: &str| vec![Generated { path: "releve.json", body: body.into() }];
+    let shell = Shell::new();
+    shell.reserve(&RELEVE, notes()).unwrap();
+    let rules = Arc::new(Rules::new(&RELEVE, Vec::new(), None, written("inventé")).unwrap());
+    shell.ruled_by("releve", &rules);
+    shell.rewrite("releve", "releve.json", b"lu".to_vec());
+    shell.rewrite("releve", "autre.json", b"lu".to_vec());
+    shell.rewrite("absent", "releve.json", b"ailleurs".to_vec());
+    assert_eq!(rules.written("releve.json").as_deref(), Some(&b"lu"[..]));
+    assert_eq!(rules.written("autre.json"), None);
+    // L'onglet ne retient pas la vue : elle partie, ses produits aussi.
+    assert_eq!((Arc::strong_count(&rules), Arc::weak_count(&rules)), (1, 1));
+    drop(rules);
+    shell.rewrite("releve", "releve.json", b"lu".to_vec());
+
+    // Le fichier d'abord, la page ensuite. Lu dans le source : ce chemin demande l'app.
+    let own = include_str!("source.rs");
+    let body = own.split("pub fn refresh(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(body.find("SHELL.rewrite(key, file, detail").unwrap() < body.find("super::eval(").unwrap());
+    let shell = include_str!("../coque.rs");
+    let open = shell.split("pub fn open(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap();
+    assert!(open.find("SHELL.ruled_by(").unwrap() < open.find("vue::build(").unwrap());
 }
 
 /// Toute action qui peut ouvrir une page passe par `act`, qui la referme si la session du

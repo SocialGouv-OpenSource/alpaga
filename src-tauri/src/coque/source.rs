@@ -1456,10 +1456,12 @@ pub fn opening(app: &AppHandle, integration: &'static Integration) -> State {
 /// Relit la source de cette intégration, si sa page est ouverte.
 pub fn refresh(app: &AppHandle, key: &str) {
     let Some(reader) = known(app, key) else { return };
-    let (app, key) = (app.clone(), reader.key);
+    let (app, key, file) = (app.clone(), reader.key, reader.source.file);
     reader.refresh(
         || super::SHELL.has_page(key),
         move |detail| {
+            // D'abord le fichier : une page qui se recharge à cet instant le relit déjà refait.
+            super::SHELL.rewrite(key, file, detail.to_string().into_bytes());
             super::eval(&app, key, format!("window.dispatchEvent(new CustomEvent('{EVENT}', {{ detail: {detail} }}))"));
         },
     );
