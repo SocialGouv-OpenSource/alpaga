@@ -1478,7 +1478,11 @@ mod desktop {
             // Trois octets conformes à l'épinglage de l'essai, mais qui ne sont pas un programme.
             let (_server, source) = serving(b"abc", 200, 1).await;
             let refused = ready(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap_err();
-            assert!(format!("{refused:#}").contains("lancement d'iterion"), "{refused:#}");
+            // Linux et Windows refusent de lancer un fichier qui n'est pas un programme. Le Mac le
+            // confie à /bin/sh, qui ne le comprend pas : c'est sa réponse qui est refusée.
+            let expected =
+                if cfg!(target_os = "macos") { "ne répond pas comme la version" } else { "lancement d'iterion" };
+            assert!(format!("{refused:#}").contains(expected), "{refused:#}");
             assert_eq!(files(&dir.0), [".env", "iterion-essai"]);
         }
 
