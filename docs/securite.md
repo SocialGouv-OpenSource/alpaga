@@ -265,7 +265,7 @@ SonarQube Cloud analyse `main` et chaque PR : défauts, failles, doublons, compl
 - **Le code nouveau** est celui des 30 derniers jours. Le seuil de qualité est « Sonar way », le seul que l'offre gratuite permet.
 - **Ce que Sonar trouve est public**, comme le code.
 
-Les réglages de portée sont dans `.sonarcloud.properties`, à la racine, pour se relire comme le reste (#1421) ; l'analyse automatique le lit. La règle ignorée partout reste dans Sonar (Administration, General settings, Analysis scope), car une exclusion de règle ne se met pas dans ce fichier. Les voici :
+Les réglages de portée sont mis dans `.sonarcloud.properties`, à la racine, pour se relire comme le reste (#1421). Reste à confirmer que l'analyse automatique lit bien ce fichier ; sinon, ils restent à poser dans l'UI Sonar. La règle ignorée partout reste dans Sonar (Administration, General settings, Analysis scope), car une exclusion de règle ne se met pas dans ce fichier. Les voici :
 
 | Réglage | Où | Valeur |
 |---|---|---|
