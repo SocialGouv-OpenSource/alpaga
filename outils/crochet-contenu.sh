@@ -40,11 +40,12 @@ if [ "${1:-}" = installer ]; then
   # Le dossier dont git lance les crochets (core.hooksPath compris) : si ce n'est pas celui-ci,
   # le crochet posé ne tourne pas ; s'il est dans l'arbre de travail, une branche y pose les siens.
   if ! dossier_crochets=$(git rev-parse --path-format=absolute --git-path hooks 2>/dev/null); then
-    echo "core.hooksPath ne désigne pas un dossier pour cet arbre : git n'y lance aucun crochet avant commit. Le corriger, puis y appeler $crochets/alpaga-contenu depuis un crochet pre-commit." >&2
+    echo "git ne résout pas core.hooksPath pour cet arbre : l'installateur ne sait pas quels crochets git lance. Vérifier qu'il désigne un dossier, puis y appeler $crochets/alpaga-contenu depuis un crochet pre-commit." >&2
   elif [ "$dossier_crochets" != "$crochets" ]; then
     case "$dossier_crochets/" in
-      "$(git rev-parse --absolute-git-dir)"/* | "${crochets%/hooks}"/*) echo "git lance les crochets de $dossier_crochets (core.hooksPath), pas ceux de $crochets : appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2 ;;
+      "$(git rev-parse --absolute-git-dir)"/*) echo "git lance les crochets de $dossier_crochets (core.hooksPath), pas ceux de $crochets : appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2 ;;
       "$(pwd -P)"/*) echo "core.hooksPath désigne un dossier de l'arbre de travail ($dossier_crochets) : une branche y pose les crochets que git lance au commit. Le mettre hors de l'arbre, puis y appeler $crochets/alpaga-contenu depuis un crochet pre-commit." >&2 ;;
+      "${crochets%/hooks}"/*) echo "git lance les crochets de $dossier_crochets (core.hooksPath), pas ceux de $crochets : appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2 ;;
       *) echo "git lance les crochets de $dossier_crochets (core.hooksPath), pas ceux de $crochets : appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2 ;;
     esac
   fi
