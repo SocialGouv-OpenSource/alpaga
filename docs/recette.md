@@ -275,6 +275,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Dans Tchap web, l’appareil d’Alpaga a disparu de la liste des appareils connectés.
 - [ ] Session d’Alpaga fermée depuis Tchap web (liste des appareils connectés) : Alpaga revient à l’écran de connexion, avec « Votre session a été fermée ». Après une relance, aucune session n’est reprise.
 - [ ] Bureau : le journal (Mac : `~/Library/Logs/fr.gouv.social.alpaga/alpaga.log`) note « synchronisation : en marche » après la connexion. Après la déconnexion, il ne contient plus que la ligne de fin de session, et `alpaga.1.log` n’existe plus.
+- Deux erreurs connues du journal, sans conséquence (#1418) : au lancement, des lignes ERROR de `matrix_sdk::latest_events::latest_event::builder`, « Failed to deserialize the event when looking for a suitable latest event », avec « missing field `display_name` ». C’est sans doute une invitation par e-mail annulée. Pour un autre champ, ou un autre message, ouvrir un ticket.
 
 ## Sans compte : le mode démo
 
