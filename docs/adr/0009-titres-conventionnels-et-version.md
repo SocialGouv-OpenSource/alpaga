@@ -18,7 +18,7 @@
    - Les types : `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `revert`.
    - La zone est libre, en minuscules, sans accent.
    - La phrase est en français.
-   - Une rupture s'écrit `type(zone)!:`, ou avec un pied de message `BREAKING CHANGE:`. Pour une app, une rupture veut dire : une donnée gardée sur l'appareil qui ne se relit plus, un système qui n'est plus pris en charge, ou un réglage que l'utilisateur doit refaire.
+   - Une rupture s'écrit `type(zone)!:`, ou avec un pied de message `BREAKING CHANGE:`. Pour une app, une rupture veut dire : une donnée gardée sur l'appareil qui ne se relit plus, un fichier posé à la main sur le poste dont le format change (`integrations.json`, `parc.json`, `grist.json`, `voix.json`), un système qui n'est plus pris en charge, ou un réglage que l'utilisateur doit refaire.
    - Les types restent les mots de Conventional Commits malgré la règle « tout en français » : ils sont lus par les outils et connus de tous, et la phrase, qui est le texte du titre, reste en français.
 2. **Le contrôle du titre** :
    - c'est un script du dépôt, sans action tierce ;
@@ -32,6 +32,7 @@
    - la majeure, donc le passage à la 1.0, ne se propose jamais seule : publier la 1.0 aux agents est une décision de RELEASE ;
    - RELEASE peut toujours forcer le numéro ;
    - le script ajoute au CHANGELOG une section technique, tirée des titres, et garde telles quelles les notes pour les utilisateurs ;
+   - un `feat` livré éteint (fonction Cargo ou réglage éteints) n'écrit pas de ligne « Pour les agents » : la nouveauté paraît avec la PR qui l'allume, et RELEASE y veille à la PR de version ;
    - aucun outil tiers de release.
 
 ## Conséquences
