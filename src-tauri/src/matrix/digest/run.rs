@@ -38,7 +38,7 @@ use super::{
     checked, checked_url,
     collect::{collect, rooms_in_scope},
     kept,
-    model::{Batch, Cursors, Progress, RUN_DIR, Summary},
+    model::{Batch, Cursors, Progress, RUN_DIR, Refused, Summary},
     output::{NO_TITLE, validated},
     recipe, schedule, secret,
 };
@@ -56,6 +56,10 @@ const KEPT_ENTRIES: usize = 50;
 const RECENT_TITLES: usize = 10;
 /// Règles d'accès relues sur le serveur en même temps, avant la collecte.
 const RULE_READS: usize = 8;
+/// Délai de relecture de la règle d'accès d'un canal : au-delà, le canal n'est
+/// pas lu. Il borne aussi les relances du SDK, qui insiste 15 min sur une
+/// erreur 5xx, et donc l'âge de la règle d'un canal à sa lecture.
+const RULE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Noms de modèles rendus à la page, au plus : les premiers, dans l'ordre du service.
 const MODELS: usize = 1_000;
 /// Intervalle entre deux regards sur le rythme.
@@ -72,6 +76,8 @@ const STOPPED: &str = "La synthèse a été arrêtée.";
 /// Une faute de l'appareil : dossier de travail, lancement, lecture de la base.
 const NOT_LAUNCHED: &str = "La synthèse n'a pas pu être lancée sur cet appareil.";
 const UNUSABLE: &str = "Le service a rendu une réponse inutilisable.";
+/// Le même lot refusé deux fois de suite : ses repères avancent sans synthèse.
+const UNUSABLE_TWICE: &str = "Le service a rendu deux fois de suite une réponse inutilisable pour les mêmes messages";
 const NO_ROOM_READ: &str = "Aucun canal n'a pu être lu.";
 const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
 /// Aucune clé confirmée pour l'adresse demandée : la clé ne se saisit que
@@ -144,10 +150,17 @@ impl Ticket {
 enum Verdict {
     /// Une synthèse à ranger, avec les repères du lot.
     Written(DigestEntry, Cursors),
-    /// Rien à signaler : les repères du lot avancent.
-    Nothing(Cursors),
+    /// Rien à signaler : les repères du lot avancent. `truncated` : des
+    /// messages lus sont restés hors du lot ([`Batch::truncated`]).
+    Nothing { cursors: Cursors, truncated: bool },
     /// Un échec : la phrase de `lastRun.error`. Les repères ne bougent pas.
     Failed(String),
+    /// La sortie du service refusée en entier, pour ce lot : la première fois,
+    /// les repères restent et le même lot repart au passage suivant ; au
+    /// second refus de suite du même lot ([`Refused`]), ils avancent jusqu'à
+    /// la fin du premier, et la dernière exécution dit combien de ses messages
+    /// n'ont pas pu être résumés.
+    Refused(Refused),
     /// La synthèse n'est pas activée : rien n'est noté.
     Disabled,
     /// Un aperçu : rien n'est écrit.
@@ -159,8 +172,9 @@ impl Verdict {
     fn label(&self) -> &'static str {
         match self {
             Self::Written(..) => "synthèse écrite",
-            Self::Nothing(_) => "rien à signaler",
+            Self::Nothing { .. } => "rien à signaler",
             Self::Failed(_) => "échec",
+            Self::Refused(_) => "sortie du service refusée",
             Self::Disabled => "synthèse désactivée",
             Self::Preview => "aperçu",
         }
@@ -232,8 +246,18 @@ impl MatrixService {
                 config.scope = self.all_scope(&client, rooms, dismissed, kept).await?;
             }
         }
-        let service = self.digest_service(&config.service.base_url).await?;
+        // Sans clé confirmée pour l'adresse, refusé avant de prendre la place : rien n'est annoncé.
+        self.digest_service(&config.service.base_url).await?;
         let ticket = self.digest_begin().await?;
+        // Relue sous la place : un « Désactiver et effacer » passé entre-temps a retiré la clé, et
+        // l'aperçu ne part pas avec celle qu'une lecture plus ancienne aurait gardée.
+        let service = match self.digest_service(&config.service.base_url).await {
+            Ok(service) => service,
+            Err(e) => {
+                self.digest_settle(&ticket, Verdict::Preview).await?;
+                return Err(e);
+            }
+        };
         let plan = Plan { service, config, cursors: Cursors::new(), recent: Vec::new() };
         let tried = self.digest_attempt(&ticket, plan).await;
         // Rien n'est rangé : la place se libère, et l'issue ne va qu'à qui a demandé l'aperçu.
@@ -242,6 +266,10 @@ impl MatrixService {
         }
         match tried {
             Ok(Verdict::Written(entry, _)) => Ok(Some(entry)),
+            Ok(Verdict::Refused(_)) => {
+                tracing::info!("synthèse : aperçu en échec : {UNUSABLE}");
+                Err(anyhow!(UNUSABLE))
+            }
             Ok(_) => Ok(None),
             Err(Failure(phrase)) => {
                 tracing::info!("synthèse : aperçu en échec : {phrase}");
@@ -429,7 +457,7 @@ impl MatrixService {
         }
         let ticket =
             Ticket { store_dir: active.store_dir.clone(), client: active.client.clone(), handle: Handle::new() };
-        self.announce(&self.state_with(&ticket.client, kept, true).await)?;
+        self.announce(&self.state_with(&ticket.client, kept, true).await?)?;
         active.digest.current = Some(ticket.handle.clone());
         *self.digest_handle.lock().unwrap() = Some(ticket.handle.clone());
         tracing::info!("synthèse : exécution commencée");
@@ -484,8 +512,32 @@ impl MatrixService {
         let Plan { service, config, cursors, recent } = plan;
         // Gardé pour juger la sortie : le lancement prend le sien.
         let witness = service.clone();
+        let settings = settings_print(&config).map_err(Failure::caused(NOT_LAUNCHED))?;
         let (rooms, excluded) = self.digest_readable(&ticket.client, &config.scope).await;
-        let batch = collect(rooms, &cursors, now_ms()).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        // La clé du service ne part pas au modèle, même collée dans un message, un nom, la
+        // consigne ou un titre déjà écrit : la collecte la retire des messages et des noms.
+        let batch = collect(rooms, &cursors, now_ms(), &witness).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        let brief = witness.redacted(&config.brief);
+        let mut titles = 0;
+        let recent: Vec<String> = recent
+            .into_iter()
+            .map(|title| match witness.redacted(&title) {
+                Some(clean) => {
+                    titles += 1;
+                    clean
+                }
+                None => title,
+            })
+            .collect();
+        if batch.key_removed > 0 || brief.is_some() || titles > 0 {
+            tracing::warn!(
+                texts = batch.key_removed,
+                brief = brief.is_some(),
+                titles,
+                "synthèse : clé du service retirée de ce qui part"
+            );
+        }
+        let brief = brief.unwrap_or(config.brief);
         tracing::info!(
             rooms = batch.rooms,
             skipped = batch.skipped,
@@ -501,7 +553,7 @@ impl MatrixService {
         }
         // Rien de neuf : iterion n'est pas lancé, les canaux lus sont à jour.
         if batch.messages.is_empty() {
-            return Ok(Verdict::Nothing(batch.cursors));
+            return Ok(Verdict::Nothing { cursors: batch.cursors, truncated: batch.truncated });
         }
         let host = self.clone();
         let binary = tauri::async_runtime::spawn_blocking(move || host.app.engine())
@@ -514,7 +566,7 @@ impl MatrixService {
             binary,
             parent: ticket.store_dir.join(RUN_DIR),
             bot: recipe::bot(),
-            recipe: recipe::recipe(&batch, &config.brief, &recent, &nonce),
+            recipe: recipe::recipe(&batch, &brief, &recent, &nonce),
             node: recipe::NODE,
             service,
             model: config.service.model,
@@ -526,15 +578,24 @@ impl MatrixService {
         let output = finished(outcome)?;
         // Ce qui porte la clé est écarté, pas refusé : un refus garderait les
         // repères, et le même lot repartirait à chaque passage.
-        match validated(&output, &batch).map(|summary| summary.and_then(|summary| without_key(summary, &witness))) {
+        let holds_key = |text: &str| witness.names_key(text);
+        match validated(&output, &batch, &holds_key)
+            .map(|summary| summary.and_then(|summary| without_key(summary, &witness)))
+        {
             Ok(Some(summary)) => {
                 let entry = drafted(summary, &batch, now_ms()).map_err(Failure::caused(NOT_LAUNCHED))?;
                 Ok(Verdict::Written(entry, batch.cursors))
             }
-            Ok(None) => Ok(Verdict::Nothing(batch.cursors)),
+            Ok(None) => Ok(Verdict::Nothing { cursors: batch.cursors, truncated: batch.truncated }),
             Err(invalid) => {
                 tracing::warn!("synthèse : sortie du service refusée ({invalid:?})");
-                Err(Failure::new(UNUSABLE))
+                Ok(Verdict::Refused(Refused {
+                    start: cursors,
+                    read: batch.cursors,
+                    messages: batch.messages.len(),
+                    truncated: batch.truncated,
+                    settings,
+                }))
             }
         }
     }
@@ -568,9 +629,13 @@ impl MatrixService {
         // Libérée même si une écriture a échoué : sinon plus aucune exécution ne partirait.
         slot.current = None;
         // L'interface reçoit l'état réel, puis l'appelant l'erreur d'écriture s'il y en a une.
-        let state = self.state_with(&ticket.client, kept(&store).await?, false).await;
-        self.announce(&state)?;
-        written.map(|()| Some(state))
+        let announced = async {
+            let state = self.state_with(&ticket.client, kept(&store).await?, false).await?;
+            self.announce(&state)?;
+            Ok(state)
+        }
+        .await;
+        super::after_writes(announced, written.err()).map(Some)
     }
 
     /// Le service de `base_url`, l'adresse normalisée, avec la clé rangée si
@@ -585,12 +650,17 @@ impl MatrixService {
     /// l'ordre de leur identifiant, et le nombre des exclus. Chacun passe juste
     /// avant la collecte par [`MatrixService::digest_read_exclusion`], qui
     /// relit sa règle d'accès sur le serveur : un canal exclu, ou dont la
-    /// règle n'a pas pu être relue, n'est pas lu. Le journal donne le nombre
-    /// des exclus par raison, sans identifiant.
+    /// règle n'a pas pu être relue en `RULE_TIMEOUT`, n'est pas lu. Le journal
+    /// donne le nombre des exclus par raison, sans identifiant.
     async fn digest_readable(&self, client: &Client, scope: &DigestScope) -> (Vec<Room>, u32) {
         let judged: Vec<(Room, Option<DigestExclusion>)> = stream::iter(rooms_in_scope(client, scope))
             .map(|room| async move {
-                let why = self.digest_read_exclusion(client, room.room_id()).await;
+                let why = tokio::time::timeout(RULE_TIMEOUT, self.digest_read_exclusion(client, room.room_id()))
+                    .await
+                    .unwrap_or_else(|_| {
+                        tracing::warn!(room_id = %room.room_id(), "synthèse : règle d'accès pas relue en {RULE_TIMEOUT:?}");
+                        Some(DigestExclusion::UnknownRule)
+                    });
                 (room, why)
             })
             .buffered(RULE_READS)
@@ -624,17 +694,43 @@ impl MatrixService {
 /// d'abord, puis la dernière exécution et les repères se rangent en une
 /// valeur : si cette seconde écriture échoue, les repères n'ont pas avancé,
 /// et le même lot repart au passage suivant.
+///
+/// Une sortie refusée en entier est notée (`Progress::refused`) : ses
+/// repères de départ et l'empreinte des réglages reconnaissent « le même
+/// lot » au passage suivant, sans garder aucun message. Au second refus du
+/// même lot, les repères avancent jusqu'à la fin du premier ; un autre lot
+/// remplace la note. Un échec qui n'a pas eu de sortie à juger (service
+/// saturé, canal illisible…) garde cette note ; une synthèse écrite, ou rien
+/// à signaler, l'efface.
 async fn write(store: &SavedStore<'_>, verdict: Verdict) -> Result<()> {
-    let (error, entry, read) = match verdict {
-        Verdict::Written(entry, cursors) => (None, Some(entry), cursors),
-        Verdict::Nothing(cursors) => (None, None, cursors),
-        Verdict::Failed(phrase) => (Some(phrase), None, Cursors::new()),
-        Verdict::Disabled | Verdict::Preview => return Ok(()),
-    };
+    if matches!(verdict, Verdict::Disabled | Verdict::Preview) {
+        return Ok(());
+    }
     // Lus avant toute écriture : une valeur illisible n'est pas remplacée.
     let progress: Option<Progress> =
         store.read_value(LAST_RUN_KEY).await.context("dernière exécution de la synthèse illisible")?;
-    let mut cursors = progress.map(|progress| progress.cursors).unwrap_or_default();
+    let (mut cursors, refused_before) =
+        progress.map(|progress| (progress.cursors, progress.refused)).unwrap_or_default();
+    // `truncated` : les repères avancent au-dessus de messages lus restés hors du lot.
+    let (error, entry, read, refused, truncated) = match verdict {
+        Verdict::Written(entry, cursors) => {
+            let truncated = entry.truncated;
+            (None, Some(entry), cursors, None, truncated)
+        }
+        Verdict::Nothing { cursors, truncated } => (None, None, cursors, None, truncated),
+        Verdict::Failed(phrase) => (Some(phrase), None, Cursors::new(), refused_before, false),
+        Verdict::Refused(lot) => match refused_before {
+            Some(first) if first.start == lot.start && first.settings == lot.settings => {
+                tracing::warn!(
+                    "synthèse : même lot refusé deux fois de suite, repères avancés, {} messages non résumés",
+                    first.messages
+                );
+                (Some(unsummarized(first.messages)), None, first.read, None, first.truncated)
+            }
+            _ => (Some(UNUSABLE.to_owned()), None, Cursors::new(), Some(lot), false),
+        },
+        Verdict::Disabled | Verdict::Preview => return Ok(()),
+    };
     cursors.extend(read);
     let found = entry.is_some();
     if let Some(entry) = entry {
@@ -643,8 +739,27 @@ async fn write(store: &SavedStore<'_>, verdict: Verdict) -> Result<()> {
         add(&mut entries, entry)?;
         store.write_value(ENTRIES_KEY, &entries).await?;
     }
-    let run = DigestRun { ts: now_ms(), error, found };
-    store.write_value(LAST_RUN_KEY, &Progress { run, cursors }).await
+    let run = DigestRun { ts: now_ms(), error, found, truncated };
+    store.write_value(LAST_RUN_KEY, &Progress { run, cursors, refused }).await
+}
+
+/// L'empreinte, en SHA-384, des réglages qui décident d'un lot et de ce qu'en
+/// fait le service : le service (adresse, modèle, effort), les canaux et la
+/// consigne. Deux refus ne comptent ensemble que sous les mêmes réglages.
+fn settings_print(config: &DigestConfig) -> Result<String> {
+    use sha2::{Digest, Sha384};
+    let said = serde_json::to_vec(&(&config.service, &config.scope, &config.brief))
+        .context("réglages de la synthèse illisibles pour leur empreinte")?;
+    Ok(Sha384::digest(said).iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// La phrase d'un lot refusé deux fois de suite, avec le nombre de ses
+/// messages : rien du service n'y entre.
+fn unsummarized(messages: usize) -> String {
+    match messages {
+        1 => format!("{UNUSABLE_TWICE}\u{a0}: 1 message n'a pas pu être résumé."),
+        n => format!("{UNUSABLE_TWICE}\u{a0}: {n} messages n'ont pas pu être résumés."),
+    }
 }
 
 /// Ajoute une synthèse aux synthèses rangées, qui ne changent pas : elle
@@ -693,6 +808,33 @@ fn without_key(mut summary: Summary, service: &Service) -> Option<Summary> {
         tracing::warn!(points = dropped, title, "synthèse : ce qui porte la clé du service est écarté");
     }
     (!summary.items.is_empty()).then_some(summary)
+}
+
+/// Repasse les synthèses rangées par le filtre de la clé de `service`, comme
+/// [`without_key`] les aurait écrites : une synthèse écrite avant que cette
+/// clé soit confirmée, et qui la citait, ne la rend plus à la page. Une
+/// synthèse sans point restant sort. N'écrit rien si aucune ne la porte.
+pub(super) async fn forget_key_in_entries(store: &SavedStore<'_>, service: &Service) -> Result<()> {
+    let entries: Vec<DigestEntry> = store.read_value(ENTRIES_KEY).await.context("synthèses rangées illisibles")?;
+    let mut changed = 0;
+    let kept: Vec<DigestEntry> = entries
+        .into_iter()
+        .filter_map(|mut entry| {
+            let before = entry.items.len();
+            entry.items.retain(|item| !item_names_key(item, service));
+            let title = service.names_key(&entry.title);
+            if title {
+                entry.title = NO_TITLE.to_owned();
+            }
+            changed += usize::from(title || entry.items.len() < before);
+            (!entry.items.is_empty()).then_some(entry)
+        })
+        .collect();
+    if changed > 0 {
+        tracing::warn!(entries = changed, "synthèse : clé saisie retirée des synthèses rangées");
+        store.write_value(ENTRIES_KEY, &kept).await?;
+    }
+    Ok(())
 }
 
 /// Un point porte la clé du service : son titre, son résumé, ou une de ses

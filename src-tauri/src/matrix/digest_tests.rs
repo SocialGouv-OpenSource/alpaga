@@ -228,6 +228,7 @@ fn room_admitted() -> JoinedRoom {
 /// L'état sans synthèse, sur le banc de [`digest_bench`].
 fn nothing() -> DigestState {
     DigestState {
+        user_id: user_id(),
         available: true,
         enabled: false,
         has_key: false,
@@ -795,9 +796,10 @@ async fn a_la_limite_tout_passe_et_chaque_valeur_permise_aussi() {
     let configured = configure(&bench, limits.clone()).await.unwrap();
     assert_eq!(configured.pending_address.as_ref(), Some(&limits.service.base_url));
     assert_eq!(configured.config, Some(limits.clone()), "rangés tels quels");
-    // La clé, saisie dans la fenêtre, à sa limite.
-    assert!(decide(&bench, true, Some(&"é".repeat(512))).await.unwrap().has_key);
-    assert_eq!(stored_key(&bench).await, Some(("é".repeat(512), limits.service.base_url)));
+    // La clé, saisie dans la fenêtre, à sa limite. Elle n'est dans aucun texte des réglages :
+    // sinon, elle les ferait refuser.
+    assert!(decide(&bench, true, Some(&"ê".repeat(512))).await.unwrap().has_key);
+    assert_eq!(stored_key(&bench).await, Some(("ê".repeat(512), limits.service.base_url)));
 
     type Change = fn(&mut DigestConfig);
     let allowed: Vec<(&str, Change)> = vec![
@@ -844,7 +846,7 @@ async fn desactiver_efface_tout() {
     configure(&bench, config_at("https://collecte.exemple.net/v1")).await.unwrap();
     // Ce que les exécutions écrivent : synthèses, dernière exécution.
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
-    put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true }).await;
+    put(&bench, b"alpaga.digest.last_run", &DigestRun { ts: 5, error: None, found: true, truncated: false }).await;
     service.clone().digest_seen(1_800_000_000_000).await.unwrap();
     for key in STORED {
         assert!(raw(&bench, key).await.is_some(), "{} absent avant l'effacement", String::from_utf8_lossy(key));
@@ -864,6 +866,95 @@ async fn desactiver_efface_tout() {
     // Un repère demandé ensuite ne recrée rien.
     assert_eq!(service.clone().digest_seen(5).await.unwrap(), nothing());
     assert_eq!(raw(&bench, b"alpaga.digest.seen").await, None, "repère recréé après l'effacement");
+}
+
+/// Une panne de la base pendant « Désactiver et effacer » : la clé part la
+/// première, les autres valeurs sont tentées, et l'interface reçoit l'état
+/// réel avant l'erreur.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn effacer_en_panne_retire_la_cle_d_abord_et_annonce_l_etat_reel() {
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    let service = &bench.service;
+    activate(&bench, config(), KEY).await;
+    put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
+    let before = bench.emitted("digest").len();
+
+    // Les réglages ne s'effacent pas.
+    let failure = super::super::saved::failure::on(service, b"alpaga.digest.config");
+    super::super::saved::failure::removals(service);
+    let error = service.clone().digest_disable().await.unwrap_err();
+    assert!(format!("{error:#}").contains("panne injectée sur alpaga.digest.config"), "{error:#}");
+    // La clé d'abord, puis chaque valeur, même après la panne.
+    let removed = super::super::saved::failure::removals(service);
+    assert_eq!(
+        removed.first().map(Vec::as_slice),
+        Some(&b"alpaga.digest.key"[..]),
+        "la clé n'est pas retirée la première"
+    );
+    for key in STORED {
+        assert!(removed.iter().any(|done| done == key), "{} jamais tentée", String::from_utf8_lossy(key));
+    }
+    assert_eq!(stored_key(&bench).await, None, "clé restée après un effacement en panne");
+    assert_eq!(raw(&bench, b"alpaga.digest.entries").await, None, "synthèses restées après la panne");
+    let events = bench.emitted("digest");
+    assert_eq!(events.len(), before + 1, "l'état réel après la panne n'est pas annoncé");
+    let announced = DigestState { enabled: true, config: Some(config()), ..nothing() };
+    assert_eq!(events.last(), Some(&serde_json::to_value(&announced).unwrap()));
+
+    // La panne passée, l'effacement se refait en entier.
+    drop(failure);
+    assert_eq!(service.clone().digest_disable().await.unwrap(), nothing());
+}
+
+/// Deux pannes : l'appelant reçoit la première, dans l'ordre de l'effacement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deux_pannes_a_l_effacement_rendent_la_premiere() {
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    let service = &bench.service;
+    activate(&bench, config(), KEY).await;
+    let _config = super::super::saved::failure::on(service, b"alpaga.digest.config");
+    let _seen = super::super::saved::failure::on(service, b"alpaga.digest.seen");
+    let error = service.clone().digest_disable().await.unwrap_err();
+    let said = format!("{error:#}");
+    assert!(said.contains("alpaga.digest.config") && !said.contains("alpaga.digest.seen"), "{said}");
+}
+
+/// La clé elle-même ne s'efface pas : le reste part quand même, et l'erreur est dite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_qui_ne_s_efface_pas_n_empeche_pas_d_effacer_le_reste() {
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    let service = &bench.service;
+    activate(&bench, config(), KEY).await;
+    put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
+    let before = bench.emitted("digest").len();
+
+    let _failure = super::super::saved::failure::on(service, b"alpaga.digest.key");
+    let error = service.clone().digest_disable().await.unwrap_err();
+    assert!(format!("{error:#}").contains("panne injectée"), "{error:#}");
+    for key in STORED.iter().filter(|key| **key != b"alpaga.digest.key") {
+        assert_eq!(raw(&bench, key).await, None, "{} reste dans la base", String::from_utf8_lossy(key));
+    }
+    assert_eq!(bench.emitted("digest").len(), before + 1, "l'état réel après la panne n'est pas annoncé");
+}
+
+/// La seconde écriture de l'enregistrement en panne : l'adresse en attente a
+/// changé, et l'interface le sait avant l'erreur.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_panne_de_l_ecriture_des_reglages_est_annoncee() {
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    let service = &bench.service;
+    let before = bench.emitted("digest").len();
+    let _failure = super::super::saved::failure::on(service, b"alpaga.digest.config");
+    let error = configure(&bench, config()).await.unwrap_err();
+    assert!(format!("{error:#}").contains("panne injectée"), "{error:#}");
+    let events = bench.emitted("digest");
+    assert_eq!(events.len(), before + 1, "panne de la seconde écriture non annoncée");
+    assert_eq!(pending_url(&bench).await.as_deref(), Some(SERVICE), "l'adresse en attente est rangée");
+    assert_eq!(raw(&bench, b"alpaga.digest.config").await, None);
 }
 
 /// Une valeur rangée que le moteur ne sait pas relire : chaque commande le
@@ -966,6 +1057,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
     let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let empty = json!({
+        "userId": user_id(),
         "available": true,
         "enabled": false,
         "hasKey": false,
@@ -983,11 +1075,12 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
 
     activate(&bench, config(), KEY).await;
     put(&bench, b"alpaga.digest.entries", &vec![entry(1_800_000_000_000)]).await;
-    let failed = DigestRun { ts: 9, error: Some("Service injoignable".to_owned()), found: false };
+    let failed = DigestRun { ts: 9, error: Some("Service injoignable".to_owned()), found: false, truncated: false };
     put(&bench, b"alpaga.digest.last_run", &failed).await;
     bench.service.clone().digest_seen(7).await.unwrap();
 
     let expected = json!({
+        "userId": user_id(),
         "available": true,
         "enabled": true,
         "hasKey": true,
@@ -1037,7 +1130,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
             "truncated": true,
         }],
         "running": false,
-        "lastRun": { "ts": 9, "error": "Service injoignable", "found": false },
+        "lastRun": { "ts": 9, "error": "Service injoignable", "found": false, "truncated": false },
         "seen": 7,
     });
     assert_eq!(serde_json::to_value(read_state(&bench).await).unwrap(), expected);

@@ -15,8 +15,10 @@
 #
 # Il faut gh, avec GH_TOKEN ou GITHUB_TOKEN, cosign, sha256sum, sha384sum et od.
 #
-# Après un épinglage, lancer à la main l'essai du vrai binaire : il prouve, pour cette version,
-# qu'iterion se lance et ne lit aucun `.env` du poste.
+# Après un épinglage, lancer à la main l'essai du vrai binaire, sur chaque système : il prouve,
+# pour cette version et ce système, qu'iterion se lance et ne lit pas le `.env` posé plus haut.
+# Il ne voit une lecture qu'à l'avertissement d'iterion sur le mandataire que ce `.env` déclare ;
+# son témoin, lancé sans la barrière, montre que cet avertissement existe encore.
 #   cargo test --manifest-path src-tauri/Cargo.toml --locked --lib vrai_iterion -- --ignored
 set -euo pipefail
 unset CDPATH
@@ -80,7 +82,8 @@ octets() {
 pour_la_cible() {
   local debut
   case "$1 $2" in
-    "linux x86_64") [ "$(octets "$3" 4 0)" = 7f454c46 ] && [ "$(octets "$3" 2 18)" = 3e00 ] ;;
+    # ELF, système System V (EI_OSABI à 0, celui du vrai binaire Linux), processeur x86-64.
+    "linux x86_64") [ "$(octets "$3" 4 0)" = 7f454c46 ] && [ "$(octets "$3" 1 7)" = 00 ] && [ "$(octets "$3" 2 18)" = 3e00 ] ;;
     "macos aarch64") [ "$(octets "$3" 8 0)" = cffaedfe0c000001 ] ;;
     "macos x86_64") [ "$(octets "$3" 8 0)" = cffaedfe07000001 ] ;;
     "windows x86_64")
