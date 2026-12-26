@@ -25,7 +25,8 @@
 //! - un poste peut demander à garder lui-même le secret, sans compte ([`Query::without_account`],
 //!   faux par défaut). Il ne sert alors que s'il est sûr qu'aucun compte n'est ouvert, et
 //!   s'efface dès qu'un compte s'ouvre. Celui d'un compte ne devient jamais celui du poste ;
-//! - un effacement interrompu ou refusé reprend au lancement suivant ;
+//! - un effacement refusé est réessayé tant que l'app tourne, et reprend au lancement suivant s'il
+//!   a été interrompu. D'ici là rien ne sert, et les réglages le disent ;
 //! - une erreur de disque ne fait rien effacer : rien ne sert, et on relira plus tard ;
 //! - rien ne part sans page ouverte. La fermer abandonne la lecture en cours ;
 //! - une lecture à la fois, un `GET`, en https, sans suivre de renvoi, et un délai
@@ -40,9 +41,9 @@
 //!   jusqu'à ce qu'un compte s'ouvre ;
 //! - la marque d'une déconnexion s'écrit une fois que le serveur du chat a répondu. Une app
 //!   quittée pendant cette attente n'a rien marqué ;
-//! - si ni la marque ne s'écrit ni le trousseau ne répond, rien n'est effacé, et rien ne reprend
-//!   avant un lancement ou un changement de session. Le même compte retrouve sa clé, et celle du
-//!   poste peut servir de nouveau. Seul le journal le dit, et la fin de session l'efface ;
+//! - si ni la marque ne s'écrit ni le trousseau ne répond, seule l'app qui tourne sait qu'il faut
+//!   effacer. Quittée avant qu'un essai réussisse, elle l'oublie : le même compte retrouve sa clé,
+//!   et celle du poste peut servir de nouveau ;
 //! - depuis l'écran de connexion, « Ouvrir … », dans le menu, ouvre encore l'onglet : le moteur
 //!   ne distingue pas cet écran de la démo, où il doit s'ouvrir. Il n'y montre pas de données,
 //!   sauf si ce poste garde le secret sans compte ;
@@ -70,7 +71,7 @@
 pub(crate) mod essais;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{Read as _, Write as _},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Once},
@@ -95,7 +96,8 @@ use crate::{identite::IDENTIFIER, matrix::MatrixService, model::SessionState, st
 const DELAY: Duration = Duration::from_secs(10);
 /// Temps entre deux demandes. Relire plus tôt redonne ce qui vient d'être lu.
 const GAP: Duration = Duration::from_secs(5);
-/// Attentes avant de relire une trace illisible : un antivirus peut la tenir un moment.
+/// Attentes avant de relire une trace illisible, ou de réessayer un effacement : un antivirus peut
+/// tenir le fichier un moment.
 const RETRIES: &[Duration] = &[
     Duration::from_millis(200),
     Duration::from_secs(1),
@@ -103,6 +105,9 @@ const RETRIES: &[Duration] = &[
     Duration::from_secs(15),
     Duration::from_secs(30),
 ];
+/// Ensuite, ou dès que le trousseau a refusé, temps entre deux essais d'un effacement. Long : sur
+/// un trousseau verrouillé, chaque essai peut faire revenir la demande du système.
+const LATER: Duration = Duration::from_secs(600);
 /// Taille la plus grande d'une réponse, une fois décompressée.
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
 /// Le fichier des données gardées : la réponse triée, avec sa date et son adresse.
@@ -187,6 +192,8 @@ enum Failure {
     NoKey,
     /// Le trousseau garde une clé qui n'est pas à nous, ou qui ne dit pas à qui elle est.
     NotOurs,
+    /// À effacer, et pas encore parti en entier : peut-être seulement les données ou la trace.
+    NotErased,
     OtherServer,
     NoSession,
     /// La clé est au poste, et on ne sait pas si un compte est ouvert.
@@ -212,7 +219,13 @@ impl std::fmt::Display for Failure {
         f.write_str(match self {
             Self::Nothing => "rien n’a été demandé",
             Self::Config(why) => return write!(f, "la configuration de ce poste est refusée ({why})"),
-            Self::NoKey | Self::NotOurs => "aucune clé n’est enregistrée. Ajoutez-la dans les réglages d’Alpaga",
+            Self::NoKey => "aucune clé n’est enregistrée. Ajoutez-la dans les réglages d’Alpaga",
+            Self::NotOurs => {
+                "une clé est encore gardée sur ce poste, mais elle ne peut pas servir. Supprimez-la dans les réglages d’Alpaga, puis saisissez la vôtre"
+            }
+            Self::NotErased => {
+                "ce que ce poste gardait n’est pas encore effacé en entier. Supprimez-le dans les réglages d’Alpaga, puis saisissez votre clé"
+            }
             Self::OtherServer => {
                 "la clé enregistrée est celle d’un autre serveur, elle n’a pas été envoyée. Saisissez-la de nouveau dans les réglages d’Alpaga"
             }
@@ -321,6 +334,10 @@ pub enum SecretState {
     /// Il ne sert pas ou plus, mais il est encore là : on ne peut que l'effacer.
     #[serde(rename = "reste")]
     Left,
+    /// À effacer, et pas encore parti en entier, la clé, les données ou la trace : le trousseau ou
+    /// le disque a pu refuser. On réessaie.
+    #[serde(rename = "a-effacer")]
+    Doomed,
 }
 
 /// Là où les secrets sont gardés, un par intégration. Les essais ont le leur, en mémoire.
@@ -501,13 +518,11 @@ impl Owner {
 enum Marking {
     /// Marquée, ou rien à marquer.
     Done,
-    /// À marquer, et la marque n'a pas pu s'écrire.
-    Unwritten,
     /// La trace est là, et ne se lit pas : à qui est la clé, on ne sait pas.
     Unreadable,
 }
 
-/// Les deux verrous d'une source. Celui de la trace ne se tient que le temps de quelques
+/// Les verrous d'une source. Celui de la trace ne se tient que le temps de quelques
 /// appels de fichiers : la déconnexion l'attend.
 #[derive(Default)]
 struct Locks {
@@ -517,9 +532,23 @@ struct Locks {
     /// Écrire et effacer les données lues. Elles peuvent être longues à écrire : le fil du
     /// chat ne prend jamais ce verrou. Se prend avant celui des lectures.
     data: Mutex<()>,
+    /// Les sources à effacer dont la marque n'a pas pu s'écrire : elle vaut ici autant que sur le
+    /// disque, tant que l'app tourne.
+    unwritten: Mutex<BTreeSet<&'static str>>,
+    /// Celles dont l'effacement est réessayé en ce moment. Se prend avant le précédent.
+    retried: Mutex<BTreeSet<&'static str>>,
+    /// Celles dont le trousseau a refusé le dernier effacement, et quand.
+    refused: Mutex<BTreeMap<&'static str, Instant>>,
 }
 
-static LOCKS: Locks = Locks { vault: Mutex::new(()), trace: Mutex::new(()), data: Mutex::new(()) };
+static LOCKS: Locks = Locks {
+    vault: Mutex::new(()),
+    trace: Mutex::new(()),
+    data: Mutex::new(()),
+    unwritten: Mutex::new(BTreeSet::new()),
+    retried: Mutex::new(BTreeSet::new()),
+    refused: Mutex::new(BTreeMap::new()),
+};
 
 /// Écrit un fichier par son voisin : une coupure n'abîme pas celui d'avant.
 fn put(path: &Path, content: &impl Serialize) -> std::io::Result<()> {
@@ -622,6 +651,7 @@ struct Reader {
     delay: Duration,
     gap: Duration,
     retries: &'static [Duration],
+    later: Duration,
 }
 
 impl Reader {
@@ -646,6 +676,9 @@ impl Reader {
 
     /// À qui est la trace, pour cette session.
     fn owner_in(&self, chat: &Chat) -> Owner {
+        if self.locks.unwritten.lock().unwrap().contains(self.key) {
+            return Owner::Stale;
+        }
         match self.doomed().try_exists() {
             Ok(false) => {}
             Ok(true) => return Owner::Stale,
@@ -687,7 +720,8 @@ impl Reader {
             Owner::Unknown => Err(Failure::NoSession),
             Owner::Asleep => Err(self.asleep()),
             Owner::Unreadable => Err(Failure::NoDisk),
-            Owner::Nobody | Owner::Stale => Err(Failure::NoKey),
+            Owner::Nobody => Err(Failure::NoKey),
+            Owner::Stale => Err(Failure::NotErased),
         }
     }
 
@@ -711,12 +745,16 @@ impl Reader {
         self.mark()
     }
 
-    /// Sous le verrou de la trace.
+    /// Sous le verrou de la trace. Refusée par le disque, la marque est retenue ici.
     fn mark(&self) -> std::io::Result<()> {
-        match std::fs::rename(self.trace(), self.doomed()) {
+        let marked = match std::fs::rename(self.trace(), self.doomed()) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => put(&self.doomed(), &Value::Null),
             done => done,
+        };
+        if marked.is_err() {
+            self.locks.unwritten.lock().unwrap().insert(self.key);
         }
+        marked
     }
 
     /// Un compte est ouvert et le secret était au poste : marqué ici même, il ne revient pas si
@@ -736,27 +774,32 @@ impl Reader {
             Err(_) => return Marking::Unreadable,
         };
         let machine = matches!(serde_json::from_slice(&bytes), Ok(Signed::Machine { .. }));
-        if !machine || self.mark().is_ok() { Marking::Done } else { Marking::Unwritten }
+        if machine && self.mark().is_err() {
+            self.unmarked();
+        }
+        Marking::Done
+    }
+
+    fn unmarked(&self) {
+        tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: effacement non marqué", self.key);
     }
 
     /// Relit une trace qui ne se lisait pas quand un compte s'est ouvert, jusqu'à savoir. Jamais
     /// marquée à l'aveugle : ce peut être celle de ce compte. Bloquant.
-    fn insist(&self, mut marking: Marking) -> Marking {
+    fn insist(&self, marking: Marking) {
         if marking != Marking::Unreadable {
-            return marking;
+            return;
         }
         tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: trace illisible, relue dans un moment", self.key);
         for wait in self.retries {
             std::thread::sleep(*wait);
             // La session a pu se perdre depuis : le compte s'est ouvert quand même. Quittée
             // exprès, elle a déjà tout marqué.
-            marking = self.doom_machine_if(|chat| chat != Chat::Nobody);
-            if marking != Marking::Unreadable {
-                return marking;
+            if self.doom_machine_if(|chat| chat != Chat::Nobody) != Marking::Unreadable {
+                return;
             }
         }
         tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: trace toujours illisible, rien d'effacé", self.key);
-        marking
     }
 
     /// Trace le secret qui va être gardé, au nom du compte ouvert ou du poste. `typed` : la session
@@ -972,9 +1015,12 @@ impl Reader {
                 // Une clé est là, et n'est pas à nous.
                 Err(_) => (String::new(), SecretState::Left),
             },
+            (Owner::Stale, _) => (String::new(), SecretState::Doomed),
             _ => (String::new(), SecretState::Left),
         };
-        Some(Secret { libelle: self.source.secret, pour, etat, sans_compte: sans_compte && etat != SecretState::Left })
+        // Sans serveur à nommer, il n'y a rien à saisir.
+        let sans_compte = sans_compte && !pour.is_empty();
+        Some(Secret { libelle: self.source.secret, pour, etat, sans_compte })
     }
 
     /// Garde le secret saisi, pour le serveur de la configuration. `shown` : celui que la
@@ -1038,12 +1084,69 @@ impl Reader {
             .into()
     }
 
-    /// Efface ce qui n'est plus à garder, et dit ce qu'il en a été. `sure` : même si la
-    /// trace ne le dit pas. Bloquant.
-    fn clean(&self, sure: bool) -> Option<Result<(), String>> {
+    /// Efface ce qui n'est plus à garder, et dit ce qu'il en a été. Bloquant.
+    fn clean(&self) -> Option<Result<(), String>> {
         let _one_at_a_time = self.locks.vault.lock().unwrap();
-        // Regardé sous le verrou : un secret saisi entre-temps n'est pas à effacer.
-        (sure || self.owner() == Owner::Stale).then(|| self.erase())
+        self.clean_now()
+    }
+
+    /// Sous le verrou du trousseau : un secret saisi entre-temps n'est pas à effacer.
+    fn clean_now(&self) -> Option<Result<(), String>> {
+        let done = (self.owner() == Owner::Stale).then(|| self.erase());
+        match &done {
+            None => {}
+            Some(Ok(())) => tracing::info!("coque : source de «\u{a0}{}\u{a0}» effacée", self.key),
+            Some(Err(why)) => tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: {why}", self.key),
+        }
+        done
+    }
+
+    /// Réessaie un effacement qui a raté, jusqu'à ce qu'il n'y ait plus rien à effacer. Une trace
+    /// qui ne se lit pas se relit de même. Vrai une fois fini ; faux, tout de suite, s'il n'y a rien
+    /// à faire ou si c'est déjà en cours. Entre deux essais, aucun fil n'attend.
+    ///
+    /// Les essais rapprochés sont pour le disque. Le trousseau, lui, a pu demander à la personne,
+    /// qui a refusé : il ne redemande qu'après le long délai.
+    async fn clean_later(self) -> bool {
+        if !self.owner().hides() || !self.locks.retried.lock().unwrap().insert(self.key) {
+            return false;
+        }
+        let mut soon = self.retries.iter().copied();
+        loop {
+            let since = Instant::now();
+            let short = if self.refused().is_some() { None } else { soon.next() };
+            tokio::time::sleep(short.unwrap_or(self.later)).await;
+            let reader = self.clone();
+            // Le trousseau peut attendre une réponse de la personne : pas sur ce fil.
+            if tauri::async_runtime::spawn_blocking(move || reader.cleaned(since)).await.unwrap_or(true) {
+                break;
+            }
+        }
+        true
+    }
+
+    /// Quand le trousseau a refusé le dernier effacement, s'il l'a refusé.
+    fn refused(&self) -> Option<Instant> {
+        self.locks.refused.lock().unwrap().get(self.key).copied()
+    }
+
+    /// Un essai de plus, sauf si le trousseau a refusé depuis `since` : par le bouton des réglages,
+    /// même pendant qu'on attendait son verrou. Vrai s'il ne reste rien à effacer : les essais
+    /// s'arrêtent. Bloquant.
+    fn cleaned(&self, since: Instant) -> bool {
+        {
+            let _one_at_a_time = self.locks.vault.lock().unwrap();
+            if self.refused().is_none_or(|refused| refused < since) {
+                self.clean_now();
+            }
+        }
+        // Regardé sous le verrou : un effacement raté depuis relance les essais, ou les trouve ici.
+        let mut retried = self.locks.retried.lock().unwrap();
+        let done = !self.owner().hides();
+        if done {
+            retried.remove(self.key);
+        }
+        done
     }
 
     /// Efface le secret et les données gardées, même sans configuration sur ce poste.
@@ -1051,15 +1154,26 @@ impl Reader {
     /// n'est pas effacé, elle le fera reprendre. Bloquant, sous le verrou du trousseau.
     fn erase(&self) -> Result<(), String> {
         if self.doom().is_err() {
-            tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: effacement non marqué", self.key);
+            self.unmarked();
         }
         // D'abord la clé : plus rien ne peut être lu, donc gardé, après l'effacement.
         let erased = self.vault.erase(self.key);
+        {
+            let mut refused = self.locks.refused.lock().unwrap();
+            if erased.is_err() {
+                refused.insert(self.key, Instant::now())
+            } else {
+                refused.remove(self.key)
+            };
+        }
         match (erased, self.forget(true)) {
-            (Ok(()), Ok(())) => remove(&self.trace()).and_then(|()| remove(&self.doomed())).map_err(|_| {
-                "La clé et les données lues sont effacées, mais pas le fichier qui les signale. Réessayez dans un moment."
-                    .into()
-            }),
+            (Ok(()), Ok(())) => {
+                remove(&self.trace()).and_then(|()| remove(&self.doomed())).map_err(|_| {
+                    "La clé et les données lues sont effacées, mais pas le fichier qui les signale. Réessayez dans un moment."
+                })?;
+                self.locks.unwritten.lock().unwrap().remove(self.key);
+                Ok(())
+            }
             (Ok(()), Err(_)) => Err("La clé est effacée, mais pas les dernières données lues.".into()),
             (Err(()), Ok(())) => {
                 Err("Les données lues sont effacées, mais pas la clé\u{a0}: le trousseau de ce poste n’a pas répondu."
@@ -1222,7 +1336,8 @@ fn follow(
 /// configuration.
 fn clean_all(app: &AppHandle, turn: Turn) {
     let readers = registre::all().into_iter().filter_map(|(integration, _)| reader(app, integration));
-    let clear = clearing(readers.collect(), turn);
+    let readers: Vec<_> = readers.collect();
+    let clear = clearing(readers.clone(), turn);
     // Ce qui ne sert plus ne se montre plus : une page ouverte n'attend pas le trousseau.
     for (integration, _) in registre::all() {
         if turn == Turn::Opened && known(app, integration.key).is_some_and(|one| one.owner().hides()) {
@@ -1232,11 +1347,25 @@ fn clean_all(app: &AppHandle, turn: Turn) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         clear();
+        for reader in readers {
+            clean_later(&app, reader);
+        }
         // Une page ouverte avant la session n'a rien pu lire : elle se relit maintenant.
         if turn == Turn::Opened {
             for (integration, _) in registre::all() {
                 refresh(&app, integration.key);
             }
+        }
+    });
+}
+
+/// Réessaie en fond ce qui n'a pas pu s'effacer, puis relit la page, si elle est ouverte.
+fn clean_later(app: &AppHandle, reader: Reader) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let key = reader.key;
+        if reader.clean_later().await {
+            refresh(&app, key);
         }
     });
 }
@@ -1248,8 +1377,12 @@ fn clean_all(app: &AppHandle, turn: Turn) {
 fn clearing(readers: Vec<Reader>, turn: Turn) -> impl FnOnce() + Send + 'static {
     let marked = readers.into_iter().map(|reader| {
         let marking = match turn {
-            Turn::Left if reader.doom().is_err() => Marking::Unwritten,
-            Turn::Left => Marking::Done,
+            Turn::Left => {
+                if reader.doom().is_err() {
+                    reader.unmarked();
+                }
+                Marking::Done
+            }
             Turn::Opened => reader.doom_machine(),
         };
         if turn == Turn::Opened && reader.owner().hides() {
@@ -1260,11 +1393,8 @@ fn clearing(readers: Vec<Reader>, turn: Turn) -> impl FnOnce() + Send + 'static 
     let marked: Vec<_> = marked.collect();
     move || {
         for (marking, reader) in marked {
-            match reader.clean(reader.insist(marking) == Marking::Unwritten) {
-                None => {}
-                Some(Ok(())) => tracing::info!("coque : source de «\u{a0}{}\u{a0}» effacée", reader.key),
-                Some(Err(why)) => tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: {why}", reader.key),
-            }
+            reader.insist(marking);
+            reader.clean();
         }
     }
 }
@@ -1308,6 +1438,7 @@ fn reader(app: &AppHandle, integration: &'static Integration) -> Option<Reader> 
         delay: DELAY,
         gap: GAP,
         retries: RETRIES,
+        later: LATER,
     })
 }
 
@@ -1325,10 +1456,12 @@ pub fn opening(app: &AppHandle, integration: &'static Integration) -> State {
 /// Relit la source de cette intégration, si sa page est ouverte.
 pub fn refresh(app: &AppHandle, key: &str) {
     let Some(reader) = known(app, key) else { return };
-    let (app, key) = (app.clone(), reader.key);
+    let (app, key, file) = (app.clone(), reader.key, reader.source.file);
     reader.refresh(
         || super::SHELL.has_page(key),
         move |detail| {
+            // D'abord le fichier : une page qui se recharge à cet instant le relit déjà refait.
+            super::SHELL.rewrite(key, file, detail.to_string().into_bytes());
             super::eval(&app, key, format!("window.dispatchEvent(new CustomEvent('{EVENT}', {{ detail: {detail} }}))"));
         },
     );
@@ -1342,13 +1475,19 @@ pub fn abandon(key: &str) {
 /// Le secret que cette intégration attend sur ce poste, ou celui qu'elle y a laissé.
 /// `on` : elle est allumée. Bloquant.
 pub fn secret(app: &AppHandle, key: &str, on: bool) -> Option<Secret> {
-    known(app, key)?.secret(on)
+    let reader = known(app, key)?;
+    let secret = reader.secret(on);
+    // Les réglages disent qu'on réessaie : c'est vrai aussi d'une trace abîmée depuis le lancement.
+    clean_later(app, reader);
+    secret
 }
 
 /// Garde le secret saisi, ou l'efface s'il est vide. `shown` : le serveur affiché à la
 /// saisie. Une page ouverte est relue aussitôt. Bloquant.
 pub fn keep(app: &AppHandle, key: &str, typed: &str, shown: Option<&str>) -> Result<(), String> {
-    let kept = known(app, key).ok_or("Cette fonction n’attend aucune clé.")?.keep(typed, shown);
+    let reader = known(app, key).ok_or("Cette fonction n’attend aucune clé.")?;
+    let kept = reader.keep(typed, shown);
+    clean_later(app, reader);
     tracing::info!("coque : clé de «\u{a0}{key}\u{a0}» {}", if kept.is_ok() { "changée" } else { "non changée" });
     refresh(app, key);
     kept

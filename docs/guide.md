@@ -15,13 +15,12 @@ Les installateurs ne portent pas encore de signature reconnue par macOS ou Windo
 
 ### Sur Mac
 
-Alpaga demande macOS 11 ou plus, sur Apple Silicon ou Intel.
+Alpaga demande macOS 13 ou plus, sur Apple Silicon ou Intel.
 
 1. Téléchargez `Alpaga-macOS.dmg`, ouvrez-le et glissez Alpaga dans Applications.
 2. Lancez Alpaga. macOS refuse de l’ouvrir : fermez le message, sans mettre l’app à la corbeille.
 3. Ouvrez Réglages Système > Confidentialité et sécurité. En bas, sous « Sécurité », cliquez sur « Ouvrir quand même » en face d’Alpaga.
    - Ce bouton reste affiché environ une heure.
-   - Avant macOS 13, il se trouve dans Préférences Système > Sécurité et confidentialité > Général.
 4. Confirmez si macOS le redemande, saisissez le mot de passe de votre session Mac, puis cliquez sur OK.
 
 Ensuite, Alpaga s’ouvre normalement.
@@ -305,8 +304,9 @@ L’app pour iPhone et Android reprend les mêmes canaux, fils et messages direc
 
 - **En bas, cinq onglets :** Canaux, Fils, Mentions, Rechercher et Compte.
 - **Messages non lus.** Comme sur ordinateur, un canal non lu s’affiche en gras, avec le nombre de ses messages non lus dans une pastille grise. La pastille rouge passe avant : elle compte les messages qui vous mentionnent et, pour une conversation privée, à deux ou à plusieurs, tous ses messages non lus.
-- **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Dans la liste des équipes, la pastille de chaque équipe donne le total des mentions de ses canaux, et un point signale d’autres messages non lus. Sur l’image de l’équipe, elle signale ce qui attend dans les autres équipes.
+- **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Pour refermer la liste sans changer d’équipe, touchez la croix, ou à côté. La pastille de chaque équipe donne le total des mentions de ses canaux, et un point signale d’autres messages non lus. Sur l’image de l’équipe, elle signale ce qui attend dans les autres équipes.
 - **Agir sur un message.** Faites un appui long sur le message : réagir, répondre dans le fil, copier le texte, enregistrer, vous le faire rappeler, et pour vos messages, modifier ou supprimer. Avec un lecteur d’écran ou un clavier, le bouton « Plus d’actions », après le texte du message, ouvre les mêmes choix.
+- **Répondre en citant, d’un geste.** Glissez un message vers la droite, jusqu’à ce que le rond des guillemets se remplisse, puis levez le doigt : le message est cité dans la zone de saisie. Ramenez le doigt avant de le lever pour annuler. « Répondre en citant », dans les actions du message, fait la même chose.
 - **Me le rappeler.** Dans les actions d’un message (appui long), « Me le rappeler… » propose une heure : une bannière vous ramène au message à l’heure choisie. Vos rappels à venir sont dans l’onglet Compte, « Rappels », où vous pouvez les annuler. Ils sont gardés sur ce téléphone seulement : ceux de l’ordinateur ne s’y affichent pas.
 - **Sur Android,** le bouton Retour ferme la page ouverte, puis met Alpaga en arrière-plan sans le fermer.
 - **Taille du texte.** Sur iPhone, le texte d’Alpaga suit le réglage « Taille du texte » de l’iPhone (Réglages › Accessibilité › Affichage et taille du texte), jusqu’à deux fois la taille normale. Sur Android, il suit de même la « Taille de la police » du téléphone (Paramètres › Affichage, ou Accessibilité), sans relancer Alpaga. La barre d’onglets du bas garde sa taille.
