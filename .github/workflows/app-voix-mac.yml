@@ -1,0 +1,92 @@
+# L'app d'essai « Alpaga Essai Voix » pour un Mac à puce Apple (branche jetable, #1264) : `main`,
+# avec la fonction `voix`, compilée comme une version publiée. Aucune version publiée ne la porte.
+# Même nom et même identifiant que l'app d'essai Windows : elle vit à côté d'Alpaga sans rien
+# partager avec lui.
+# Seulement à la poussée de sa branche ; ce fichier n'ira pas sur main. Machine prêtée par GitHub.
+# Aucun secret, aucun cache, ni version ni étiquette. L'app est signée pour elle-même (« ad hoc »),
+# sans compte Apple. Elle ne porte ni modèle, ni réglage, ni produit.
+name: App d'essai avec la voix (Mac)
+
+on:
+  push:
+    branches: [gary/coque-app-voix-mac]
+
+permissions: {}
+
+concurrency:
+  group: app-voix-mac
+
+jobs:
+  mac:
+    name: App d'essai (Mac, puce Apple)
+    runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 120
+    env:
+      APP: src-tauri/target/release/bundle/macos/Alpaga Essai Voix.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Avant la construction : une faute se voit ici.
+      - name: La machine et ses outils
+        run: |
+          bash -n outils/app-voix-mac.sh
+          [ "$(uname -m)" = arm64 ]
+          sw_vers
+          cmake --version | head -1
+          xcodebuild -version
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - run: npm ci
+
+      # Le profil `release` du dépôt, sans rien y changer. La configuration d'essai demande un
+      # installateur Windows : ici, une app, avec l'icône d'essai du Mac.
+      - name: Construire l'app
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+          VERBOSE: "1" # CMake écrit les lignes données au compilateur, relues ensuite.
+        run: |
+          npm run tauri build -- --features voix --bundles app \
+            --config src-tauri/tauri.essai-voix.conf.json \
+            --config '{"bundle":{"targets":["app"],"icon":["icons/essai/128x128.png","icons/essai/128x128@2x.png","icons/essai/icon.icns"]}}'
+
+      - name: Le moteur de la voix est optimisé
+        run: outils/app-voix-mac.sh optimisee src-tauri/target/release
+
+      - name: L'app est celle attendue
+        run: outils/app-voix-mac.sh controler "$APP"
+
+      # `ditto` garde les droits des fichiers : sans eux, macOS refuse l'app. Contrôlée de nouveau
+      # telle qu'elle sortira du zip. Les licences du C++ embarqué demandent que leur texte
+      # l'accompagne.
+      - name: Emballer
+        run: |
+          mkdir sortie relue
+          ditto -c -k --keepParent "$APP" sortie/Alpaga-Essai-Voix-Mac.zip
+          ditto -x -k sortie/Alpaga-Essai-Voix-Mac.zip relue
+          outils/app-voix-mac.sh controler "relue/Alpaga Essai Voix.app"
+          cp src-tauri/src/parc/voix/licences-tierces.txt sortie/
+          (cd sortie && ls -l && shasum -a 256 *) | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpaga-essai-voix-mac
+          if-no-files-found: error
+          retention-days: 7
+          path: sortie/
+
+      # L'app est déjà gardée : un échec d'ici se lit au journal, et ne la perd pas.
+      - name: L'app s'ouvre
+        continue-on-error: true
+        timeout-minutes: 5
+        run: outils/app-voix-mac.sh ouvrir "relue/Alpaga Essai Voix.app"
