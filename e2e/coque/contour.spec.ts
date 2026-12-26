@@ -38,8 +38,10 @@ const defile = (page: Page) =>
 const ENTIER = { haut: 0, gauche: 0, bas: 0, droite: 0 };
 
 const FENETRES = [[1280, 800], [1920, 1080], [3440, 1440]] as const;
+// Assez de produits pour que le mur défile, même dans la plus grande fenêtre.
+const TRES_GRAND = { ...GRAND_MUR, produits: Array.from({ length: 5 }, () => GRAND_MUR.produits).flat() };
 // Le mur ordinaire, un mur qui défile, et quelques tuiles, donc très grandes.
-const MURS = { ordinaire: lus(DEMO), "qui défile": GRAND_MUR, "de six produits": lus(DEMO.slice(0, 6)) };
+const MURS = { ordinaire: lus(DEMO), "qui défile": TRES_GRAND, "de six produits": lus(DEMO.slice(0, 6)) };
 
 for (const [width, height] of FENETRES)
   test.describe(`${width} × ${height}`, () => {
