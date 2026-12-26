@@ -3032,3 +3032,246 @@ fn aucune_commande_de_l_app_ne_recoit_de_cle() {
         );
     }
 }
+
+/// Un aperçu demandé, puis « Désactiver et effacer » avant qu'il ait pris la
+/// place : il relit la clé sous la place, ne la trouve plus, et ne part pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_apercu_ne_part_pas_avec_une_cle_effacee_entre_temps() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let env = dir.0.join("environnement");
+    install(&bench, &dir, &format!("env > {}\n{}", quoted(&env), finishing(recipe::NODE, &summary_output())));
+
+    // La base tenue par l'essai : l'aperçu attend sa lecture de la clé, la désactivation attend derrière lui.
+    let held = bench.service.saved_store().await.unwrap();
+    let preview = tokio::spawn(bench.service.clone().digest_preview(config()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let disable = tokio::spawn(bench.service.clone().digest_disable());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(held);
+    ended(disable).await.expect("désactivation");
+    assert_eq!(raw(&bench, b"alpaga.digest.key").await, None);
+    let previewed = ended(preview).await;
+    assert!(previewed.is_err(), "aperçu rendu après l'effacement de sa clé");
+    assert!(!env.exists(), "iterion lancé après « Désactiver et effacer »");
+}
+
+/// Une nouvelle clé confirmée, puis l'effacement de l'attente en panne : la
+/// clé est rangée, donc l'exécution de l'ancienne clé s'arrête, et
+/// l'interface reçoit l'état avant l'erreur.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_confirmee_arrete_l_execution_meme_si_l_attente_reste() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let (started, release) = (dir.0.join("demarre"), dir.0.join("libere"));
+    install(&bench, &dir, &gated(&started, &release, &summary_output()));
+    // Une nouvelle clé demandée pour la même adresse : la fenêtre de confirmation attend.
+    bench.service.clone().digest_request_key().await.unwrap();
+    let running = start(&bench);
+    until("iterion lancé", || started.exists()).await;
+    let before = bench.emitted("digest").len();
+    let failure = super::super::super::saved::failure::on(&bench.service, b"alpaga.digest.pending");
+    let decided = confirm(&bench, "sk-NOUVELLE-cle-factice-essai-0042").await;
+    drop(failure);
+    let error = decided.expect_err("l'attente ne s'efface pas : la décision le dit");
+    assert!(format!("{error:#}").contains("panne injectée sur alpaga.digest.pending"), "{error:#}");
+    let stored = secret::stored(&bench.service.saved_store().await.unwrap()).await;
+    assert!(stored.as_ref().is_some_and(|(key, _)| key.starts_with("sk-NOUVELLE")), "nouvelle clé rangée");
+    assert!(bench.emitted("digest").len() > before, "l'état après la décision n'est pas annoncé");
+    fs::write(&release, "").unwrap();
+    assert!(ended(running).await.is_err(), "l'exécution de l'ancienne clé a fini et rangé");
+}
+
+/// En « Tous », un canal écarté pendant une exécution, puis l'instant du
+/// changement qui ne s'écrit pas : les réglages sont rangés, donc
+/// l'exécution, qui lit encore ce canal, s'arrête, et l'interface le sait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_canal_ecarte_arrete_l_execution_meme_si_l_instant_ne_s_ecrit_pas() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    kept_all(&bench, config()).await;
+    let dir = Dir::new();
+    let (started, release) = (dir.0.join("demarre"), dir.0.join("libere"));
+    install(&bench, &dir, &gated(&started, &release, &summary_output()));
+    let running = start(&bench);
+    until("iterion lancé", || started.exists()).await;
+    let before = bench.emitted("digest").len();
+    let failure = super::super::super::saved::failure::on(&bench.service, RECENT_SINCE_KEY);
+    let dismissed = bench.service.clone().digest_room_dismiss(ROOM.to_owned()).await;
+    drop(failure);
+    assert!(dismissed.is_err(), "l'instant du changement ne s'écrit pas : l'écart le dit");
+    assert!(bench.emitted("digest").len() > before, "l'état après l'écart n'est pas annoncé");
+    fs::write(&release, "").unwrap();
+    assert!(ended(running).await.is_err(), "l'exécution a fini et rangé une synthèse du canal écarté");
+}
+
+/// Une nouvelle clé confirmée alors qu'une synthèse rangée la cite, et la
+/// réécriture des synthèses en panne : rien n'est rangé, l'attente reste, la
+/// page ne reçoit pas la clé, et la décision se refait.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_confirmee_dont_les_syntheses_ne_se_reecrivent_pas_n_est_pas_rangee() {
+    const NEW_KEY: &str = "sk-FACTICE-nouvelle-cle-1021-9b7e3f";
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let said = format!("Nouvelle clé du service : {NEW_KEY}");
+    history(&server, vec![text("$m2", 1, &said), text("$m1", 2, "La recette est finie.")]).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let output = json!({
+        "nothing": false,
+        "title": format!("Nouvelle clé {NEW_KEY}"),
+        "points": [
+            { "title": "Clé", "summary": format!("La clé devient {NEW_KEY}."), "importance": "act", "sources": ["m2"] },
+            { "title": "Recette", "summary": "La recette est finie.", "importance": "info", "sources": ["m1"] },
+        ],
+    });
+    install(&bench, &dir, &finishing(recipe::NODE, &output));
+    run(&bench).await.unwrap();
+    assert!(serde_json::to_string(&read_state(&bench).await).unwrap().contains(NEW_KEY), "la synthèse cite la clé");
+    bench.service.clone().digest_request_key().await.unwrap();
+    let token = bench.service.clone().digest_pending().await.unwrap().unwrap().token;
+    let before = bench.emitted("digest").len();
+
+    let failure = super::super::super::saved::failure::on(&bench.service, ENTRIES_KEY);
+    let decided = bench.service.clone().digest_decide(token.clone(), true, Some(NEW_KEY.to_owned())).await;
+    drop(failure);
+    assert!(decided.is_err(), "la décision dit l'échec");
+    assert!(
+        bench.emitted("digest")[before..].iter().all(|state| !state.to_string().contains(NEW_KEY)),
+        "un état annoncé porte la clé confirmée"
+    );
+    assert!(bench.service.clone().digest_pending().await.unwrap().is_some(), "l'attente reste");
+    let stored = secret::stored(&bench.service.saved_store().await.unwrap()).await;
+    assert!(!stored.is_some_and(|(key, _)| key == NEW_KEY), "la clé est rangée malgré l'échec");
+
+    // La panne passée, la même décision aboutit, et la page ne reçoit plus la clé.
+    bench.service.clone().digest_decide(token, true, Some(NEW_KEY.to_owned())).await.unwrap();
+    assert!(!serde_json::to_string(&read_state(&bench).await).unwrap().contains(NEW_KEY));
+}
+
+/// Un aperçu lit la clé de son adresse ; la fenêtre confirme une autre
+/// adresse avant qu'il prenne la place : sa relecture échoue, la place se
+/// libère, et la fin est annoncée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_apercu_dont_la_cle_change_avant_la_place_la_libere() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let env = dir.0.join("environnement");
+    install(&bench, &dir, &format!("env > {}\n{}", quoted(&env), finishing(recipe::NODE, &summary_output())));
+    let elsewhere =
+        DigestConfig { service: DigestService { base_url: ELSEWHERE.to_owned(), ..config().service }, ..config() };
+    bench.service.clone().digest_configure(elsewhere).await.unwrap();
+    let token = bench.service.clone().digest_pending().await.unwrap().expect("autre adresse en attente").token;
+
+    let held = bench.service.saved_store().await.unwrap();
+    let preview = tokio::spawn(bench.service.clone().digest_preview(config()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let decide = tokio::spawn(bench.service.clone().digest_decide(
+        token,
+        true,
+        Some("sk-FACTICE-autre-adresse-0099".to_owned()),
+    ));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before = bench.emitted("digest").len();
+    drop(held);
+    ended(decide).await.expect("décision");
+    let previewed = ended(preview).await;
+    let runnings: Vec<Value> = bench.emitted("digest")[before..].iter().map(|state| state["running"].clone()).collect();
+    assert!(runnings.contains(&json!(true)), "l'aperçu n'a pas pris la place : l'essai n'a pas joué son ordre");
+    assert!(previewed.is_err(), "aperçu parti");
+    assert!(!env.exists(), "iterion lancé");
+    assert!(!bench.service.digest_running().await, "la place reste prise après la relecture en échec");
+    assert_eq!(runnings.last(), Some(&json!(false)), "la fin de l'aperçu n'est pas annoncée");
+}
+
+/// Deux pannes à l'effacement, dont des réglages illisibles qui citent la
+/// clé : l'état non annoncé est journalisé, mais ni le journal ni l'erreur
+/// rendue ne citent la clé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_double_panne_a_l_effacement_ne_cite_la_cle_nulle_part() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    // Une valeur qui se déchiffre mais ne se lit pas comme des réglages : l'erreur de lecture la cite.
+    put(&bench, CONFIG_KEY, &format!("reglages-casses {KEY}")).await;
+    let witness = format!("{:#}", bench.service.clone().digest_state().await.expect_err("réglages illisibles"));
+    assert!(witness.contains(KEY), "l'erreur de lecture ne cite pas la valeur : l'essai ne prouve rien");
+    let failure = super::super::super::saved::failure::on(&bench.service, CONFIG_KEY);
+    let (result, journal) = with_journal(bench.service.clone().digest_disable()).await;
+    drop(failure);
+    let returned = refusal("désactivation", result);
+    assert!(journal.contains("état non annoncé"), "la double panne n'est pas journalisée");
+    assert!(!journal.contains(KEY), "clé dans le journal");
+    assert!(!returned.contains(KEY), "clé dans l'erreur rendue");
+}
+
+/// Pendant l'arrêt d'iterion par « Désactiver et effacer » (un descendant
+/// garde sa sortie), la clé n'est déjà plus dans la base.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_part_avant_l_arret_d_iterion() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let pid = dir.0.join("pid");
+    let script = format!(
+        "setsid sh -c 'sleep 5' &\necho $$ > {pid}.ecrit && mv {pid}.ecrit {pid}\nexec sleep 120\n",
+        pid = quoted(&pid)
+    );
+    install(&bench, &dir, &script);
+    let client = bench.service.client().await.unwrap();
+    let hanging = start(&bench);
+    until("iterion lancé", || running(&pid)).await;
+    let begun = Instant::now();
+    let disable = tokio::spawn(bench.service.clone().digest_disable());
+    let mut last_seen = None;
+    while !disable.is_finished() {
+        if client.state_store().get_custom_value(b"alpaga.digest.key").await.unwrap().is_some() {
+            last_seen = Some(begun.elapsed());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let finished = begun.elapsed();
+    ended(disable).await.unwrap();
+    let _ = ended(hanging).await;
+    assert!(finished > Duration::from_millis(1500), "l'arrêt n'a pas attendu : l'essai ne prouve rien");
+    assert!(
+        last_seen.is_none_or(|seen| seen < Duration::from_millis(1000)),
+        "la clé reste dans la base pendant l'arrêt d'iterion"
+    );
+}
+
+/// « Désactiver et effacer » dont l'effacement de l'attente est en panne ; la
+/// fenêtre, encore ouverte, confirme ensuite une clé : elle est refusée, la
+/// synthèse n'ayant plus de réglages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_confirmation_apres_l_effacement_ne_range_pas_de_cle() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    bench.service.clone().digest_request_key().await.unwrap();
+    let token = bench.service.clone().digest_pending().await.unwrap().expect("attente").token;
+    let failure = super::super::super::saved::failure::on(&bench.service, b"alpaga.digest.pending");
+    let _ = bench.service.clone().digest_disable().await;
+    drop(failure);
+    let decided =
+        bench.service.clone().digest_decide(token, true, Some("sk-FACTICE-apres-effacement-0077".to_owned())).await;
+    let error = decided.expect_err("une clé confirmée après l'effacement est acceptée");
+    // L'attente est restée (son effacement était en panne) : c'est la garde des réglages qui refuse.
+    assert!(bench.service.clone().digest_pending().await.unwrap().is_some(), "l'attente n'est pas restée");
+    assert!(format!("{error:#}").contains("aucune clé n'est à saisir"), "{error:#}");
+    let stored = secret::stored(&bench.service.saved_store().await.unwrap()).await;
+    assert!(stored.is_none(), "une clé est rangée après « Désactiver et effacer »");
+}

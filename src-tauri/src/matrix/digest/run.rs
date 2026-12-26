@@ -246,8 +246,18 @@ impl MatrixService {
                 config.scope = self.all_scope(&client, rooms, dismissed, kept).await?;
             }
         }
-        let service = self.digest_service(&config.service.base_url).await?;
+        // Sans clé confirmée pour l'adresse, refusé avant de prendre la place : rien n'est annoncé.
+        self.digest_service(&config.service.base_url).await?;
         let ticket = self.digest_begin().await?;
+        // Relue sous la place : un « Désactiver et effacer » passé entre-temps a retiré la clé, et
+        // l'aperçu ne part pas avec celle qu'une lecture plus ancienne aurait gardée.
+        let service = match self.digest_service(&config.service.base_url).await {
+            Ok(service) => service,
+            Err(e) => {
+                self.digest_settle(&ticket, Verdict::Preview).await?;
+                return Err(e);
+            }
+        };
         let plan = Plan { service, config, cursors: Cursors::new(), recent: Vec::new() };
         let tried = self.digest_attempt(&ticket, plan).await;
         // Rien n'est rangé : la place se libère, et l'issue ne va qu'à qui a demandé l'aperçu.
@@ -619,9 +629,13 @@ impl MatrixService {
         // Libérée même si une écriture a échoué : sinon plus aucune exécution ne partirait.
         slot.current = None;
         // L'interface reçoit l'état réel, puis l'appelant l'erreur d'écriture s'il y en a une.
-        let state = self.state_with(&ticket.client, kept(&store).await?, false).await?;
-        self.announce(&state)?;
-        written.map(|()| Some(state))
+        let announced = async {
+            let state = self.state_with(&ticket.client, kept(&store).await?, false).await?;
+            self.announce(&state)?;
+            Ok(state)
+        }
+        .await;
+        super::after_writes(announced, written.err()).map(Some)
     }
 
     /// Le service de `base_url`, l'adresse normalisée, avec la clé rangée si
@@ -817,7 +831,7 @@ pub(super) async fn forget_key_in_entries(store: &SavedStore<'_>, service: &Serv
         })
         .collect();
     if changed > 0 {
-        tracing::warn!(entries = changed, "synthèse : clé confirmée retirée des synthèses rangées");
+        tracing::warn!(entries = changed, "synthèse : clé saisie retirée des synthèses rangées");
         store.write_value(ENTRIES_KEY, &kept).await?;
     }
     Ok(())
