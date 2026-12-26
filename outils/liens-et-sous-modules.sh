@@ -2,7 +2,7 @@
 # Liens symboliques et sous-modules suivis par git (#1354). Lancé par le workflow « Contenu
 # interdit » sur chaque PR.
 #
-#   outils/liens-et-sous-modules.sh
+#   outils/liens-et-sous-modules.sh [<commit>]   l'arbre de <commit>, HEAD par défaut
 #
 # Le dépôt n'en contient aucun, et une branche qui en ajoute un se relit avant d'être récupérée :
 # - un lien fait lire un fichier et en exécuter un autre. direnv hache `.envrc` depuis le dossier
@@ -10,12 +10,15 @@
 #   ainsi la garde de direnv (docs/preparer-son-poste.md) ;
 # - un sous-module apporte sa propre configuration git, que la garde ne règle pas
 #   (`core.symlinks`), et le code d'un autre dépôt.
-# Lit l'index : le mode de chaque entrée (120000 pour un lien, 160000 pour un sous-module),
-# quel que soit ce que le checkout a écrit sur le disque.
-# Réussit s'il n'y en a aucun ; sinon les nomme et échoue.
+# Lit l'arbre du commit, tout entier : le mode de chaque entrée (120000 pour un lien, 160000
+# pour un sous-module), ni l'index ni ce que le checkout a écrit sur le disque.
+# Réussit s'il n'y en a aucun ; sinon les nomme et échoue. Une erreur de git le fait échouer.
 set -euo pipefail
 
-cd "$(git rev-parse --show-toplevel)"
+commit=${1:-HEAD}
+entrees=$(mktemp)
+trap 'rm -f "$entrees"' EXIT
+git ls-tree -r -z --full-tree "$commit" > "$entrees"
 
 liens=()
 sous_modules=()
@@ -26,7 +29,7 @@ while IFS= read -r -d '' entree; do
     120000) liens+=("$chemin") ;;
     160000) sous_modules+=("$chemin") ;;
   esac
-done < <(git ls-files --stage -z)
+done < "$entrees"
 
 if [ "${#liens[@]}" = 0 ] && [ "${#sous_modules[@]}" = 0 ]; then
   echo "Ni lien symbolique ni sous-module suivi par git."

@@ -37,6 +37,15 @@ if [ "${1:-}" = installer ]; then
   # Les règles et le .gitleaksignore de référence : ceux de main, au moment de poser le crochet.
   cp .gitleaks.toml "$crochets/alpaga-gitleaks.toml"
   if [ -f .gitleaksignore ]; then cp .gitleaksignore "$crochets/alpaga-gitleaksignore"; else : > "$crochets/alpaga-gitleaksignore"; fi
+  # Le dossier dont git lance les crochets (core.hooksPath compris) : si ce n'est pas celui-ci,
+  # le crochet posé ne tourne pas ; s'il est dans l'arbre de travail, une branche y pose les siens.
+  dossier_crochets=$(git rev-parse --path-format=absolute --git-path hooks)
+  if [ "$dossier_crochets" != "$crochets" ]; then
+    case "$dossier_crochets/" in
+      "$(pwd -P)"/*) echo "core.hooksPath désigne un dossier de l'arbre de travail ($dossier_crochets) : une branche y pose les crochets que git lance au commit. Le mettre hors de l'arbre, puis y appeler $crochets/alpaga-contenu depuis un crochet pre-commit." >&2 ;;
+      *) echo "git lance les crochets de $dossier_crochets (core.hooksPath), pas ceux de $crochets : appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2 ;;
+    esac
+  fi
   if [ -e "$crochet" ] && ! grep -qF "$marque" "$crochet"; then
     echo "Un crochet pre-commit existe déjà : $crochet" >&2
     echo "Il n'est pas remplacé. Pour y ajouter ce contrôle, appelez-y $crochets/alpaga-contenu (une copie, jamais le script de l'arbre de travail)." >&2
@@ -45,9 +54,6 @@ if [ "${1:-}" = installer ]; then
   cp "$crochets/alpaga-contenu" "$crochet"
   chmod +x "$crochet"
   echo "Crochet posé : $crochet"
-  if chemin_crochets=$(git config --get core.hooksPath); then
-    echo "core.hooksPath vaut $chemin_crochets : git n'y lance pas les crochets de $crochets. Appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2
-  fi
   if ! command -v gitleaks >/dev/null; then
     echo "gitleaks n'est pas installé : le crochet ne fera rien tant qu'il manque."
   fi
@@ -77,7 +83,9 @@ fi
 regles="$poses/alpaga-gitleaks.toml"
 # Le script et les règles posés ne suivent pas l'arbre : le dire quand ils en diffèrent, sans
 # arrêter le commit. Sur une branche qui les change, c'est attendu ; sur main, il faut le reposer.
-if ! cmp -s "$regles" .gitleaks.toml || ! cmp -s <(tail -n +3 "$poses/alpaga-contenu" 2>/dev/null) <(tail -n +2 outils/crochet-contenu.sh 2>/dev/null); then
+fichier_ordinaire() { [ -f "$1" ] && [ ! -L "$1" ]; }
+if ! { fichier_ordinaire .gitleaks.toml && cmp -s "$regles" .gitleaks.toml; } ||
+  ! { fichier_ordinaire outils/crochet-contenu.sh && cmp -s <(tail -n +3 "$poses/alpaga-contenu" 2>/dev/null) <(tail -n +2 outils/crochet-contenu.sh); }; then
   echo "Contenu interdit : le crochet posé (script ou règles) diffère de celui de cet arbre, c'est lui qui contrôle ce commit. Si main l'a changé, le reposer depuis les fichiers de main : $reposer" >&2
 fi
 
@@ -90,7 +98,7 @@ GIT_ATTR_SOURCE=$(git hash-object -t tree /dev/null)
 ignore_pose=$(cat "$poses/alpaga-gitleaksignore")
 ignore_arbre=$(cat .gitleaksignore 2>/dev/null || true)
 if [ -L .gitleaksignore ] || { [ -n "$ignore_arbre" ] && [ "$ignore_arbre" != "$ignore_pose" ]; }; then
-  echo "Contenu interdit : le .gitleaksignore de cet arbre diffère de celui posé avec le crochet ; le commit est arrêté. Ce fichier se relit par une PR." >&2
+  echo "Contenu interdit : le .gitleaksignore de cet arbre diffère de celui posé avec le crochet ; le commit est arrêté. Ce fichier se relit par une PR. Si main l'a changé, reposer le crochet depuis les fichiers de main : $reposer" >&2
   exit 1
 fi
 
