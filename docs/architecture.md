@@ -104,7 +104,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Apparence | `set_window_theme` (iPhone seulement) |
 | Moteur d’IA | `iterion_state`, `iterion_install` (ordinateur seulement) |
 
-Le moteur prévient l’interface par 10 événements : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).
+Le moteur prévient l’interface par des événements, dont : `session` (état de la session), `rooms` (liste des salons et des équipes), `timeline` (messages d’un canal ou d’un fil), `pins` (épinglés du salon ouvert), `room-meta` (règle d’accès Tchap d’un salon), `verification` (comparaison d’emojis), `open-room` (clic sur une bannière), `participated-threads` (« Mes fils »), `saved-messages` (messages enregistrés changés sur un autre appareil) et `notice` (bandeau, pour un refus du serveur arrivé tard).
 
 Les identifiants reçus de la page (salons, personnes, événements) sont relus par les types de `ruma` avant usage ; ce que la page envoie est traité comme non sûr (voir [`securite.md`](securite.md)).
 

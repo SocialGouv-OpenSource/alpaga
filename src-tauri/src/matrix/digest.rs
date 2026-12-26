@@ -537,7 +537,9 @@ impl MatrixService {
     }
 
     /// « Désactiver et effacer » : les valeurs de la synthèse sont retirées de
-    /// la base, sans être relues ; une valeur illisible s'efface aussi. Sur
+    /// la base, sans être relues ; une valeur illisible s'efface aussi. La clé
+    /// part la première, et chaque valeur est tentée même après un échec ;
+    /// l'interface reçoit l'état réel, puis l'appelant la première erreur. Sur
     /// le bureau, l'exécution en cours et le rythme s'arrêtent d'abord, et ce
     /// qu'un lancement a laissé sur le disque est effacé.
     pub async fn digest_disable(self: Arc<Self>) -> Result<DigestState> {
@@ -545,12 +547,17 @@ impl MatrixService {
         let store = self.saved_store().await?;
         #[cfg(all(desktop, not(sans_tauri)))]
         let swept = self.digest_halted().await;
-        store.remove_value(CONFIG_KEY).await?;
-        secret::forget(&store).await?;
-        for key in [PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {
-            store.remove_value(key).await?;
+        let mut failed = secret::forget(&store).await.err();
+        for key in [CONFIG_KEY, PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {
+            if let Err(e) = store.remove_value(key).await {
+                failed.get_or_insert(e);
+            }
         }
-        let state = self.changed(&client, &store).await?;
+        let announced = self.changed(&client, &store).await;
+        if let Some(e) = failed {
+            return Err(e);
+        }
+        let state = announced?;
         // L'interface a reçu l'état réel : les valeurs sont effacées même si un reste ne l'est pas.
         #[cfg(all(desktop, not(sans_tauri)))]
         swept?;

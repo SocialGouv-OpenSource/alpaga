@@ -330,12 +330,16 @@ impl SavedStore<'_> {
     }
 
     pub(super) async fn write_value<T: Serialize>(&self, key: &[u8], value: &T) -> Result<()> {
+        #[cfg(test)]
+        failure::check(self.service, key)?;
         let data = self.cipher.encrypt_value(value).context("chiffrement")?;
         self.client.state_store().set_custom_value_no_read(key, data).await.context("écriture dans la base")
     }
 
     /// Efface une valeur de la base ; rien d'écrit : rien à faire.
     pub(super) async fn remove_value(&self, key: &[u8]) -> Result<()> {
+        #[cfg(test)]
+        failure::check(self.service, key)?;
         self.client.state_store().remove_custom_value(key).await.context("effacement dans la base")?;
         Ok(())
     }
@@ -492,6 +496,46 @@ fn merge_legacy(
         }
     }
     list
+}
+
+/// Essais : une panne de la base sur une valeur. Une écriture ou un effacement
+/// qui échoue au milieu d'une suite ne se provoque pas autrement. La panne ne
+/// vaut que pour le moteur qui l'a posée, pas pour les essais voisins, et
+/// cesse avec sa garde.
+#[cfg(test)]
+pub(super) mod failure {
+    use std::sync::Mutex;
+
+    use super::MatrixService;
+
+    /// Les pannes posées : le moteur (son adresse) et la valeur.
+    static FAILING: Mutex<Vec<(usize, &'static [u8])>> = Mutex::new(Vec::new());
+
+    /// Tant qu'elle vit, écrire ou effacer sa valeur dans la base de son moteur échoue.
+    pub(in crate::matrix) struct Failure {
+        at: usize,
+        key: &'static [u8],
+    }
+
+    pub(in crate::matrix) fn on(service: &MatrixService, key: &'static [u8]) -> Failure {
+        let at = std::ptr::from_ref(service) as usize;
+        FAILING.lock().unwrap().push((at, key));
+        Failure { at, key }
+    }
+
+    impl Drop for Failure {
+        fn drop(&mut self) {
+            FAILING.lock().unwrap().retain(|&(at, key)| (at, key) != (self.at, self.key));
+        }
+    }
+
+    pub(super) fn check(service: &MatrixService, key: &[u8]) -> anyhow::Result<()> {
+        let at = std::ptr::from_ref(service) as usize;
+        if FAILING.lock().unwrap().iter().any(|&(failing_at, failing)| failing_at == at && failing == key) {
+            anyhow::bail!("panne injectée");
+        }
+        Ok(())
+    }
 }
 
 /// Avec un compte sur le faux serveur : reprise, ajout, retrait, mise à jour en direct.
