@@ -61,7 +61,7 @@ async function shown(kind: "emote" | "notice", body: string): Promise<string> {
 
 for (const kind of ["emote", "notice"] as const) {
   it(`${kind} : sans la citation de repli d’une réponse, avec une ligne citée tapée (#1021)`, async () => {
-    const quoted = await shown(kind, "> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h");
+    const quoted = await shown(kind, "> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h");
     expect(quoted).toContain("Oui, à 14 h");
     expect(quoted).not.toContain("julie");
     expect(await shown(kind, "> <3 merci\n\nÀ tous")).toContain("<3 merci");

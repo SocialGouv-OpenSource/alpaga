@@ -276,6 +276,9 @@ pub struct JoinedRoom {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DigestState {
+    /// Le compte dont c'est l'état, celui du client qui l'a lu : la page
+    /// laisse un événement d'un autre compte que celui de sa session.
+    pub user_id: String,
     pub available: bool,
     pub enabled: bool,
     /// Une clé sert l'adresse des réglages, et cette adresse est confirmée.
@@ -444,7 +447,7 @@ impl MatrixService {
     pub async fn digest_state(self: Arc<Self>) -> Result<DigestState> {
         let client = self.client().await?;
         let kept = kept(&self.saved_store().await?).await?;
-        Ok(self.state_of(&client, kept).await)
+        self.state_of(&client, kept).await
     }
 
     /// Range les réglages : la synthèse est activée. La clé ne passe jamais
@@ -505,8 +508,7 @@ impl MatrixService {
         if written.is_ok() {
             self.digest_rescheduled().await;
         }
-        let state = self.changed(&client, &store).await?;
-        written?;
+        let state = after_writes(self.changed(&client, &store).await, written.err())?;
         if pending.is_some() {
             self.app.confirm_address().context("fenêtre de confirmation de l'adresse non ouverte")?;
         }
@@ -524,7 +526,7 @@ impl MatrixService {
             return Err(anyhow::anyhow!("La synthèse n'est pas activée\u{a0}: aucune clé n'est à saisir."));
         };
         let state = if kept.pending.as_ref().is_some_and(|pending| pending.base_url == config.service.base_url) {
-            self.state_of(&client, kept).await
+            self.state_of(&client, kept).await?
         } else {
             store.write_value(PENDING_KEY, &Pending::new(&config.service.base_url)?).await?;
             self.changed(&client, &store).await?
@@ -534,21 +536,32 @@ impl MatrixService {
     }
 
     /// « Désactiver et effacer » : les valeurs de la synthèse sont retirées de
-    /// la base, sans être relues ; une valeur illisible s'efface aussi. Sur
-    /// le bureau, l'exécution en cours et le rythme s'arrêtent d'abord, et ce
-    /// qu'un lancement a laissé sur le disque est effacé.
+    /// la base, sans être relues ; une valeur illisible s'efface aussi. La clé
+    /// part la première, avant même l'arrêt de l'exécution, et chaque valeur
+    /// est tentée même après un échec ; l'interface reçoit l'état réel (s'il
+    /// se relit), puis l'appelant la première erreur d'écriture. Sur le bureau,
+    /// l'exécution en cours et le rythme s'arrêtent avant que les autres
+    /// valeurs ne s'effacent, et ce qu'un lancement a laissé sur le disque est
+    /// effacé.
     pub async fn digest_disable(self: Arc<Self>) -> Result<DigestState> {
         let client = self.client().await?;
         let store = self.saved_store().await?;
+        // Avant l'arrêt de l'exécution, qui peut attendre iterion quelques secondes.
+        let mut failed = secret::forget(&store).await.err();
         #[cfg(all(desktop, not(sans_tauri)))]
         let swept = self.digest_halted().await;
-        store.remove_value(CONFIG_KEY).await?;
-        secret::forget(&store).await?;
-        for key in [PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {
-            store.remove_value(key).await?;
+        for key in [CONFIG_KEY, PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {
+            if let Err(e) = store.remove_value(key).await {
+                failed.get_or_insert(e);
+            }
         }
-        let state = self.changed(&client, &store).await?;
+        let state = after_writes(self.changed(&client, &store).await, failed);
+        #[cfg(all(desktop, not(sans_tauri)))]
+        if let (Err(_), Err(left)) = (&state, &swept) {
+            tracing::warn!("synthèse : reste d'un lancement non effacé : {left}");
+        }
         // L'interface a reçu l'état réel : les valeurs sont effacées même si un reste ne l'est pas.
+        let state = state?;
         #[cfg(all(desktop, not(sans_tauri)))]
         swept?;
         Ok(state)
@@ -563,7 +576,7 @@ impl MatrixService {
         let latest = kept.entries.iter().map(|entry| entry.ts).max().unwrap_or(0);
         let ts = ts.min(latest);
         if ts <= kept.seen {
-            return Ok(self.state_of(&client, kept).await);
+            return self.state_of(&client, kept).await;
         }
         store.write_value(SEEN_KEY, &ts).await?;
         self.changed(&client, &store).await
@@ -627,15 +640,16 @@ impl MatrixService {
             ));
         };
         if !change(rooms, dismissed)? {
-            return Ok(self.state_of(client, kept).await);
+            return self.state_of(client, kept).await;
         }
         store.write_value(CONFIG_KEY, config).await?;
         // D'autres canaux : les titres déjà écrits ne repartent pas.
-        store.write_value(RECENT_SINCE_KEY, &super::reminders::now_ms()).await?;
-        // Une exécution en cours lit encore les anciens canaux : elle s'arrête.
+        let noted = store.write_value(RECENT_SINCE_KEY, &super::reminders::now_ms()).await;
+        // Les réglages rangés, même si l'instant ne l'est pas : une exécution en cours lit encore
+        // les anciens canaux, elle s'arrête, et l'interface reçoit l'état réel avant l'erreur.
         #[cfg(all(desktop, not(sans_tauri)))]
         self.digest_rescheduled().await;
-        self.changed(client, &store).await
+        after_writes(self.changed(client, &store).await, noted.err())
     }
 
     /// Les canaux du mode « Tous » à ranger. Déjà « Tous » : ceux du moteur,
@@ -722,8 +736,14 @@ impl MatrixService {
                 "L'adresse en attente a changé entre-temps\u{a0}: relisez-la avant de décider."
             ));
         }
+        // Une fois la clé rangée, chaque étape est tentée, et la première erreur rendue à la fin.
+        let mut failed: Option<anyhow::Error> = None;
         match (confirm, key.as_deref()) {
             (true, None) => return Err(anyhow::anyhow!(NO_KEY)),
+            // Sans réglages (effacés depuis que la fenêtre s'est ouverte), aucune clé ne se range.
+            (true, Some(_)) if kept.config.is_none() => {
+                return Err(anyhow::anyhow!("La synthèse n'est pas activée\u{a0}: aucune clé n'est à saisir."));
+            }
             (true, Some(key)) => {
                 let key = checked_key(key)?;
                 // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la clé.
@@ -736,27 +756,31 @@ impl MatrixService {
                 {
                     return Err(anyhow::anyhow!(refusal));
                 }
-                secret::keep(&store, &pending.base_url, key).await?;
-                // Une synthèse écrite avant, qui citait cette clé, ne la rend plus à la page.
+                // Une synthèse écrite avant, qui citait cette clé, ne la rend plus à la page. Avant de
+                // ranger la clé : en échec, rien n'est rangé, l'attente reste, et la décision se refait.
                 #[cfg(all(desktop, not(sans_tauri)))]
                 run::forget_key_in_entries(
                     &store,
                     &crate::iterion::workflow::Service::new(pending.base_url.clone(), key.to_owned()),
                 )
                 .await?;
+                secret::keep(&store, &pending.base_url, key).await?;
             }
             (false, Some(_)) => {
                 return Err(anyhow::anyhow!("Une clé ne s'envoie qu'avec la confirmation de l'adresse."));
             }
             (false, None) => {}
         }
-        store.remove_value(PENDING_KEY).await?;
-        // Une exécution en cours ne garde pas l'ancienne clé, et le rythme repart.
+        if let Err(e) = store.remove_value(PENDING_KEY).await {
+            failed.get_or_insert(e);
+        }
+        // La clé rangée, même si la suite échoue : une exécution en cours ne garde pas l'ancienne
+        // clé, le rythme repart, et l'interface reçoit l'état réel avant l'erreur.
         #[cfg(all(desktop, not(sans_tauri)))]
         if confirm {
             self.digest_rescheduled().await;
         }
-        self.changed(&client, &store).await
+        after_writes(self.changed(&client, &store).await, failed)
     }
 
     /// Pourquoi la synthèse ne lit pas ce salon, ou `None` si elle peut le
@@ -807,14 +831,15 @@ impl MatrixService {
 
     /// Ce que la page sait de la synthèse : ce que la base garde, et ce que
     /// la session dit des salons à cet instant.
-    async fn state_of(&self, client: &Client, kept: Kept) -> DigestState {
+    async fn state_of(&self, client: &Client, kept: Kept) -> Result<DigestState> {
         let running = self.digest_running().await;
         self.state_with(client, kept, running).await
     }
 
     /// [`Self::state_of`], `running` donné par l'appelant : une exécution qui
     /// tient le verrou de la session.
-    async fn state_with(&self, client: &Client, kept: Kept, running: bool) -> DigestState {
+    async fn state_with(&self, client: &Client, kept: Kept, running: bool) -> Result<DigestState> {
+        let user_id = client.user_id().context("synthèse\u{a0}: état demandé pour un client sans compte")?.to_string();
         let joined_rooms = self.joined_rooms(client).await;
         let known: HashMap<&str, Option<DigestExclusion>> =
             joined_rooms.iter().map(|room| (room.room_id.as_str(), room.exclusion)).collect();
@@ -843,7 +868,8 @@ impl MatrixService {
                 excluded_rooms.push(ExcludedRoom { room_id: room.clone(), reason });
             }
         }
-        DigestState {
+        Ok(DigestState {
+            user_id,
             available: AVAILABLE,
             enabled: kept.config.is_some(),
             has_key: key_serves(kept.key_for.as_deref(), kept.config.as_ref()),
@@ -856,13 +882,13 @@ impl MatrixService {
             running,
             last_run: kept.last_run,
             seen: kept.seen,
-        }
+        })
     }
 
     /// L'état après un changement, envoyé à l'interface. Le verrou de `store`
     /// est encore tenu : deux changements de suite arrivent dans l'ordre.
     async fn changed(&self, client: &Client, store: &SavedStore<'_>) -> Result<DigestState> {
-        let state = self.state_of(client, kept(store).await?).await;
+        let state = self.state_of(client, kept(store).await?).await?;
         self.announce(&state)?;
         Ok(state)
     }
@@ -978,7 +1004,7 @@ impl MatrixService {
             self.changed(client, &store).await?;
             return Ok(());
         }
-        let state = self.state_of(client, kept).await;
+        let state = self.state_of(client, kept).await?;
         let announced = self.digest_rooms.lock().unwrap().announced.clone();
         if announced.as_ref() != Some(&Lists::of(&state)) {
             self.announce(&state)?;
@@ -1082,6 +1108,21 @@ struct Kept {
     entries: Vec<DigestEntry>,
     last_run: Option<DigestRun>,
     seen: u64,
+}
+
+/// La fin d'une suite d'écritures : l'état réel annoncé (`announced`), puis
+/// la première erreur d'écriture (`failed`). Une erreur que l'appelant ne
+/// reçoit pas est journalisée, sans sa cause : une erreur de lecture peut
+/// citer la valeur lue.
+pub(super) fn after_writes(announced: Result<DigestState>, failed: Option<anyhow::Error>) -> Result<DigestState> {
+    match (announced, failed) {
+        (Ok(state), None) => Ok(state),
+        (Ok(_), Some(failed)) | (Err(failed), None) => Err(failed),
+        (Err(unannounced), Some(failed)) => {
+            tracing::warn!("synthèse : état non annoncé après un échec d'écriture : {unannounced}");
+            Err(failed)
+        }
+    }
 }
 
 /// Lit ce que l'état montre, l'adresse que sert la clé et l'adresse en

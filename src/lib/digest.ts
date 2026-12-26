@@ -7,6 +7,7 @@ import type { DigestEntry, DigestItem, DigestRun, DigestSource, DigestState } fr
 
 /** Avant la réponse du moteur, et après la déconnexion : rien d’activé, rien en mémoire. */
 export const NO_DIGEST: DigestState = {
+  userId: "",
   available: false,
   enabled: false,
   hasKey: false,
@@ -45,7 +46,7 @@ export function checkedDigest(reply: unknown): DigestState {
         Array.isArray(entry.items) &&
         entry.items.every((item) => !!item && Array.isArray(item.sources) && item.sources.every(readableSource)),
     );
-  if (!lists || typeof digest.seen !== "number" || !readableRun(digest.lastRun)) {
+  if (!lists || !isText(digest.userId) || typeof digest.seen !== "number" || !readableRun(digest.lastRun)) {
     throw new Error("réponse du moteur illisible.");
   }
   return digest as DigestState;
