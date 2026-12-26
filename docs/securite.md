@@ -265,14 +265,14 @@ SonarQube Cloud analyse `main` et chaque PR : défauts, failles, doublons, compl
 - **Le code nouveau** est celui des 30 derniers jours. Le seuil de qualité est « Sonar way », le seul que l'offre gratuite permet.
 - **Ce que Sonar trouve est public**, comme le code.
 
-Les réglages sont dans Sonar, pas dans le dépôt (Administration, General settings, Analysis scope). Les voici, pour qu'un changement se relise ici :
+Les réglages de portée sont dans `.sonarcloud.properties`, à la racine, pour se relire comme le reste (#1421) ; l'analyse automatique le lit. La règle ignorée partout reste dans Sonar (Administration, General settings, Analysis scope), car une exclusion de règle ne se met pas dans ce fichier. Les voici :
 
-| Réglage | Valeur |
-|---|---|
-| Fichiers ignorés (`sonar.exclusions`) | `src-tauri/ruma-common/**`, `src-tauri/ruma-events/**`, `src-tauri/ruma-html/**` (copies de ruma), `e2e/captures/**`, `src-tauri/gen/android/buildSrc/**`, `src-tauri/gen/apple/Assets.xcassets/**` (code et images générés) |
-| Fichiers d'essai (`sonar.test.inclusions`) | `**/*_tests.rs`, `**/tests/**/*.rs`, `**/*.test.ts`, `**/*.test.tsx`, `e2e/**`, `**/*.essai.sh`, `**/*.essai.ps1` |
-| Couverture (`sonar.coverage.exclusions`) | `**/*` : l'analyse automatique ne lit pas la couverture des essais |
-| Règle ignorée partout | `shell:S7688` (« `[[` plutôt que `[` ») : 310 signalements de style sur les scripts |
+| Réglage | Où | Valeur |
+|---|---|---|
+| Fichiers ignorés (`sonar.exclusions`) | `.sonarcloud.properties` | `src-tauri/ruma-common/**`, `src-tauri/ruma-events/**`, `src-tauri/ruma-html/**` (copies de ruma), `e2e/captures/**`, `src-tauri/gen/android/buildSrc/**`, `src-tauri/gen/apple/Assets.xcassets/**` (code et images générés) |
+| Fichiers d'essai (`sonar.test.inclusions`) | `.sonarcloud.properties` | `**/*_tests.rs`, `**/tests/**/*.rs`, `**/essais.rs`, `**/*.test.ts`, `**/*.test.tsx`, `e2e/**`, `**/*.essai.sh`, `**/*.essai.ps1`. `**/essais.rs` couvre `coque/essais.rs` et `coque/source/essais.rs` (#1421) ; `essai_demarrage.rs` reste du code de l'app (sonde de démarrage embarquée) |
+| Couverture (`sonar.coverage.exclusions`) | `.sonarcloud.properties` | `**/*` : l'analyse automatique ne lit pas la couverture des essais |
+| Règle ignorée partout | Sonar (UI) | `shell:S7688` (« `[[` plutôt que `[` ») : 310 signalements de style sur les scripts |
 
 Limites :
 
