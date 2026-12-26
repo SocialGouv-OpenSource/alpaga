@@ -654,6 +654,9 @@ function keepPlace(place: Place) {
  * Au lancement, le canal qui était ouvert, ou celui qui l’a remplacé ; rien s’il n’est plus
  * accessible. Il est oublié le temps de se rouvrir : si l’app se ferme aussitôt, le lancement
  * suivant ne recommence pas avec lui.
+ *
+ * La première liste suffit : au lancement, le moteur la calcule d’un coup, équipes comprises, avec
+ * tous les salons de la base locale (`rooms_task`), avant toute réponse du serveur.
  */
 function placeToReopen(s: State): Place | null {
   if (placeUsed || !s.channels.length) return null;
