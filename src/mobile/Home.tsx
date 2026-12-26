@@ -6,13 +6,14 @@ import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from
 import {
   IconAlert,
   IconBellOff,
-  IconPen,
   IconChevron,
+  IconClose,
   IconGlobe,
   IconGrid,
   IconHash,
   IconHome,
   IconLock,
+  IconPen,
   IconSearch,
   IconUsers,
 } from "../components/icons";
@@ -298,9 +299,15 @@ function DrawerFrame() {
       {...swipe}
     >
       <div ref={frame} tabIndex={-1} className="m-drawer" role="dialog" aria-modal="true" aria-labelledby="m-drawer-title">
-        <h2 id="m-drawer-title" className="m-drawer-title">
-          Équipes
-        </h2>
+        <div className="m-drawer-head">
+          <h2 id="m-drawer-title" className="m-drawer-title">
+            Équipes
+          </h2>
+          {/* Un lecteur d'écran n'atteint ni le voile ni le glissement : il lui faut un bouton (#1337). */}
+          <button type="button" className="m-icon-btn" aria-label="Fermer" onClick={closeTeams}>
+            <IconClose />
+          </button>
+        </div>
         {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
         <div className="flex-list" role="list">
           {rail.map((t) => {

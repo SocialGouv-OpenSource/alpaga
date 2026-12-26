@@ -3,10 +3,9 @@
 # x86-64), Android (.apk, téléphones 64 bits), iPhone (.ipa) et alpaga-tui, Alpaga dans le
 # terminal (Linux x86-64 et Mac Apple Silicon, #760).
 # Le dépôt est public : les runners de GitHub sont gratuits, Mac compris. Le workflow tourne :
-# - pour une version (tag v*) : toutes les plateformes. Le tag est posé par version.yml quand un
-#   commit de main change le numéro de version : un tag posé avec le jeton du workflow ne lance
-#   rien, version.yml lance donc ce workflow sur le tag (`gh workflow run build.yml --ref vX.Y.Z`).
-#   Sur un tag, qu'il soit poussé ou lancé ainsi, tout se passe pareil, secrets compris. Le job
+# - pour une version (tag v*) : toutes les plateformes. version.yml pose le tag quand un commit de
+#   main change le numéro de version, puis lance ce workflow dessus (`gh workflow run build.yml
+#   --ref vX.Y.Z -f plateforme=toutes`). Un tag posé à la main ne lance rien. Le job
 #   « publication » publie ensuite, si Windows, Mac et Linux ont réussi, les installateurs et
 #   l'APK signé, sous des noms stables, en version stable marquée « Latest » (#751). Le job « ios »
 #   envoie l'app sur TestFlight ;
@@ -32,9 +31,8 @@ name: Build
 
 on:
   push:
-    tags: ["v*"]
     # Sur main, quand les dépendances changent : les caches de Rust des builds Linux et Windows,
-    # que la prochaine version relira (#1223). GitHub n'applique pas « paths » aux tags.
+    # que la prochaine version relira (#1223).
     branches: [main]
     paths: [src-tauri/Cargo.lock, src-tauri/Cargo.toml]
   workflow_dispatch:
@@ -183,18 +181,13 @@ jobs:
           Write-Host "Fabricant du MSI : $fabricant"
           if ($fabricant -ne $attendu) { throw "Fabricant du MSI : $fabricant, attendu : $attendu" }
 
-  # Le Mac de l'utilisateur ou ceux de GitHub, pour les binaires du Mac (#860,
-  # outils/mac-local.sh) : comme « choix-mac » de checks.yml. Le Mac écrit toutes les 2 min dans
-  # la variable MAC_LOCAL l'heure et ses machines libres. S'il l'a fait il y a moins de 5 min :
-  # les deux binaires y vont s'il a une machine libre, l'un après l'autre s'il n'en a qu'une
-  # (la 0.4.16 a attendu en vain deux Mac arm64 de GitHub pour chacun), ou après le job de la file
-  # qui l'occupe. Sinon, une version se replie sur les Mac Intel de GitHub : une heure environ, mais
-  # ils viennent. Le 23/12, GitHub a abandonné deux jobs après 17 min sans Mac arm64 (#1200).
-  # Si GitHub ou le Mac fait défaut après ce choix, le refaire, sans reconstruire Windows ni Linux :
-  # annuler le lancement s'il tourne encore, puis relancer ce job, qui entraîne ceux du Mac et la
-  # publication (`gh run rerun --job <id de ce job>`). « --failed » garderait l'ancien choix.
-  # Seulement sur un tag, et à la demande sur main (sa garde les admet). Un build d'essai d'une
-  # branche garde les Mac arm64 de GitHub : les Mac Intel sont 5 pour toute l'organisation. La
+  # La machine des binaires du Mac. Les binaires Mac d'une version se construisent sur une machine
+  # neuve : un Mac Intel de GitHub par architecture, une heure environ. Les Mac arm64 de GitHub
+  # manquent trop souvent : le 23/12, il a abandonné deux jobs après 17 min sans en trouver (#1200).
+  # À la demande sur main : le Mac de l'utilisateur (#860, outils/mac-local.sh), qui écrit toutes
+  # les 2 min dans la variable MAC_LOCAL l'heure et ses machines libres. S'il l'a fait il y a moins
+  # de 5 min et qu'il est libre, ou occupé par un job de la file, les deux binaires y vont. Sinon, et
+  # pour une branche, les Mac arm64 de GitHub : les Mac Intel sont 5 pour toute l'organisation. La
   # signature et la notarisation (« macos ») restent chez GitHub.
   choix-mac:
     name: Mac de l'utilisateur ou de GitHub
@@ -213,7 +206,7 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           case "$EVENEMENT:$REF" in
-            push:refs/tags/v* | workflow_dispatch:refs/tags/v* | workflow_dispatch:refs/heads/main) admis=oui ;;
+            workflow_dispatch:refs/heads/main) admis=oui ;;
             *) admis=non ;;
           esac
           # MAC_LOCAL : « <heure> <machines libres> <raison> » (outils/mac-local.sh).
@@ -224,15 +217,17 @@ jobs:
           # La raison du choix, dans le résumé du lancement ; un avertissement si le Mac de
           # l'utilisateur devait servir mais ne le peut pas (sinon rien ne le signale).
           niveau=notice
-          if [ "$admis" != oui ]; then
+          if [[ "$REF" == refs/tags/v* ]]; then
+            libres=0; pourquoi="une version se construit sur des machines neuves"
+          elif [ "$admis" != oui ]; then
             libres=0; pourquoi="$EVENEMENT sur $REF n'est pas admis sur le Mac de l'utilisateur"
           elif [ -z "$MAC_LOCAL" ]; then
             niveau=warning; pourquoi="pas de signal MAC_LOCAL (outils/mac-local.sh n'est pas installé)"
           elif [ "$age" -lt 0 ] || [ "$age" -ge 300 ]; then
             libres=0; niveau=warning; pourquoi="signal du Mac périmé (il y a ${age} s) : le Mac dort ou son agent ne tourne pas"
           elif [ "$libres" -lt 1 ] && [ "$raison" = occupé ]; then
-            # Un job de la file y tourne (moins de 5 min) : une version l'attend, plutôt qu'un Mac de
-            # GitHub qui peut ne jamais venir. La file, elle, va chez GitHub quand il est occupé.
+            # Un job de la file y tourne (moins de 5 min) : l'attendre, plutôt qu'un Mac de GitHub
+            # qui peut ne jamais venir.
             libres=1; pourquoi="il est occupé : les binaires attendent la fin du job en cours"
           elif [ "$libres" -lt 1 ]; then
             [ "$raison" = pause ] || niveau=warning
@@ -249,8 +244,8 @@ jobs:
               lots='["aarch64-apple-darwin","x86_64-apple-darwin"]'
               case "$REF" in
                 refs/tags/v*)
-                  machine='"macos-26-intel"'; niveau=warning
-                  lieu="REPLI, les deux binaires Mac sur des Mac Intel de GitHub, une heure environ" ;;
+                  machine='"macos-26-intel"'
+                  lieu="les deux binaires Mac sur des Mac Intel de GitHub, une heure environ" ;;
                 *)
                   machine='"macos-latest"'
                   lieu="les deux binaires Mac sur des Mac Apple Silicon de GitHub" ;;
@@ -265,7 +260,7 @@ jobs:
   # Le moteur du Mac, les deux architectures en même temps : dans un seul job sur le Mac de
   # l'utilisateur (#1233), une par job chez GitHub (#690), où le build universel en série prenait 46
   # à 50 minutes. « macos » assemble ensuite les deux binaires. Pas de
-  # cache de Rust chez GitHub : il ne servirait qu'au repli, pour 2 des 10 Go du dépôt.
+  # cache de Rust chez GitHub : il prendrait 2 des 10 Go du dépôt.
   # Sur un Mac Intel de GitHub, à froid (23/12) : 49 min pour aarch64, 55 pour x86_64.
   macos-binaire:
     name: macos-binaire (${{ matrix.cibles }})
@@ -1120,7 +1115,7 @@ jobs:
           NOTES: |
             Version d’Alpaga, client pour Tchap. Application non officielle : Alpaga n’est pas édité par la DINUM ni par l’équipe Tchap.
 
-            - **Mac** (Apple Silicon et Intel, macOS 11 ou plus) : `Alpaga-macOS.dmg`. ${{ needs.macos.outputs.signature == 'notarisee' && 'L’app est signée et notarisée par Apple : ouvrir le fichier, puis glisser Alpaga dans Applications.' || 'L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».' }}
+            - **Mac** (Apple Silicon et Intel, macOS 13 ou plus) : `Alpaga-macOS.dmg`. ${{ needs.macos.outputs.signature == 'notarisee' && 'L’app est signée et notarisée par Apple : ouvrir le fichier, puis glisser Alpaga dans Applications.' || 'L’app n’est pas encore notarisée : au premier lancement, macOS refuse de l’ouvrir. Ouvrir alors Réglages Système > Confidentialité et sécurité, puis cliquer sur « Ouvrir quand même ».' }}
             - **Windows** (10 ou 11, 64 bits) : `Alpaga-Windows-x64-setup.exe`, qui s’installe sans droits d’administrateur (le `.msi` installe Alpaga pour tout le poste et demande ces droits). L’installateur n’est pas signé : dans l’avertissement de SmartScreen, cliquer sur « Informations complémentaires », puis sur « Exécuter quand même ».
             - **Linux** (x86-64, Ubuntu 22.04 ou une distribution aussi récente) : `Alpaga-Linux-x64.deb` pour Debian et Ubuntu, à installer avec `sudo apt install ./Alpaga-Linux-x64.deb` ; sinon `Alpaga-Linux-x64.AppImage`, à rendre exécutable (`chmod +x Alpaga-Linux-x64.AppImage`), puis à lancer. La session est gardée dans le trousseau du bureau (Secret Service, par exemple GNOME Keyring).
             ${{ needs.android.result == 'success' && '- **Android** (8.0 ou plus, téléphones 64 bits) : `Alpaga-Android.apk`, à télécharger depuis le téléphone, puis à ouvrir. Android demande d’autoriser l’installation depuis le navigateur : l’accepter, puis installer. Si Play Protect avertit, choisir « Plus de détails », puis « Installer quand même ».' || '' }}

@@ -141,5 +141,7 @@ describe("le nom d'un son choisi (#993), comme le moteur le garde", () => {
   it("une moitié de caractère seule devient « � »", () => {
     expect(soundName("son\ud83d.wav")).toBe("son\ufffd.wav");
     expect(soundName("son\ud83d\ude00.wav")).toBe("son\ud83d\ude00.wav");
+    expect(soundName("son\ude00.wav")).toBe("son\ufffd.wav");
+    expect(soundName("\ud83d\ud83d\ude00\ude00.wav")).toBe("\ufffd\ud83d\ude00\ufffd.wav");
   });
 });

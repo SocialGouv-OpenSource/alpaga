@@ -1762,11 +1762,11 @@ export function createDemoBackend(): Backend {
       }
     },
     typing: async () => {},
-    ignoredUsers: async () => [...ignoredUsers].sort(),
+    ignoredUsers: async () => [...ignoredUsers].sort((a, b) => a.localeCompare(b)),
     setUserIgnored: async (userId, ignored) => {
       if (ignored) ignoredUsers.add(userId);
       else ignoredUsers.delete(userId);
-      return [...ignoredUsers].sort();
+      return [...ignoredUsers].sort((a, b) => a.localeCompare(b));
     },
     leave: async (roomId) => {
       if (answerTeam(roomId, false)) return;
