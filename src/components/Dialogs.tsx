@@ -998,7 +998,7 @@ export function InviteDialog() {
             <span>
               {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
               {info?.canOpenToExternals
-                ? "Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de la refermer ensuite."
+                ? `Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de ${isTeam ? "la" : "le"} refermer ensuite.`
                 : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
               {info?.canOpenToExternals && (
                 <button
