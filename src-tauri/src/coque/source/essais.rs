@@ -16,8 +16,8 @@ use matrix_sdk::test_utils::wiremock::{Mock, MockServer, Request, ResponseTempla
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-    sync::mpsc,
+    net::{TcpListener, TcpStream},
+    sync::{mpsc, watch},
 };
 
 use super::*;
@@ -347,6 +347,57 @@ pub(crate) async fn asked(server: &MockServer) -> Received {
     Received { counted: received.into_iter().filter(|one| agent(one).as_deref() != Some(MATRIX)).collect(), all }
 }
 
+/// Une porte devant un faux serveur. Les demandes passent toujours, et il les compte. Fermée, elle
+/// garde les réponses jusqu'à ce que l'essai l'ouvre : ce qu'il fait « pendant la lecture » l'est
+/// vraiment, même sur une machine très chargée.
+struct Gate {
+    address: String,
+    open: watch::Sender<bool>,
+}
+
+impl Gate {
+    /// Ouverte.
+    async fn before(server: &MockServer) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (open, opened) = watch::channel(true);
+        let behind = *server.address();
+        tokio::spawn(async move {
+            while let Ok((page, _)) = listener.accept().await {
+                let mut opened = opened.clone();
+                tokio::spawn(async move {
+                    let (mut asks, mut receives) = page.into_split();
+                    let (mut answers, mut listens) = TcpStream::connect(behind).await.unwrap().into_split();
+                    tokio::spawn(async move { tokio::io::copy(&mut asks, &mut listens).await });
+                    let mut start = [0; 4096];
+                    let read = answers.read(&mut start).await.unwrap_or(0);
+                    if opened.wait_for(|open| *open).await.is_ok() && receives.write_all(&start[..read]).await.is_ok() {
+                        let _ = tokio::io::copy(&mut answers, &mut receives).await;
+                    }
+                });
+            }
+        });
+        Self { address, open }
+    }
+
+    /// Ferme : la prochaine réponse attend `release`. La lecture ne renonce pas d'elle-même avant.
+    fn hold(&self, bench: &mut Bench) {
+        bench.reader.delay = Duration::from_secs(3600);
+        self.open.send_replace(false);
+    }
+
+    fn release(&self) {
+        self.open.send_replace(true);
+    }
+}
+
+/// Attend que le serveur ait reçu ce nombre de demandes.
+async fn until_asked(server: &MockServer, count: usize) {
+    while asked(server).await.len() < count {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// Un serveur qui répond ces octets, puis raccroche ou se tait.
 async fn raw(answer: &'static str, hang: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -499,21 +550,21 @@ async fn sans_configuration_rien_ne_part() {
 /// donné, rien n'est gardé.
 #[tokio::test]
 async fn sans_page_ouverte_rien_ne_part() {
-    let server = service(fine().set_delay(Duration::from_millis(600))).await;
-    let mut bench = Bench::new("fermee", &server.uri());
+    let server = service(fine()).await;
+    let gate = Gate::before(&server).await;
+    let mut bench = Bench::new("fermee", &gate.address);
     bench.open.store(false, Ordering::SeqCst);
     bench.ask();
     assert!(bench.silent().await);
     asked(&server).await.exactly(0);
 
     bench.open.store(true, Ordering::SeqCst);
+    gate.hold(&mut bench);
     bench.ask();
-    while asked(&server).await.is_empty() {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    until_asked(&server, 1).await;
     bench.open.store(false, Ordering::SeqCst);
     bench.reader.reads.abandon("marees");
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    gate.release();
     assert!(bench.silent().await && bench.reader.state(None).kept.is_none());
     asked(&server).await.exactly(1);
     // Rouverte, elle se lit de nouveau.
@@ -664,16 +715,17 @@ async fn une_page_ouverte_avant_la_session_se_relit_ensuite() {
 #[tokio::test]
 async fn deux_demandes_de_suite_n_en_font_qu_une() {
     for (name, answer) in [("deux", fine()), ("deux-echecs", ResponseTemplate::new(500))] {
-        let server = service(answer.set_delay(Duration::from_millis(200))).await;
-        let mut bench = Bench::new(name, &server.uri());
+        let server = service(answer).await;
+        let gate = Gate::before(&server).await;
+        let mut bench = Bench::new(name, &gate.address);
         bench.reader.gap = Duration::from_secs(60);
+        gate.hold(&mut bench);
         bench.ask();
         bench.ask();
         // Une de plus quand la première est déjà au serveur.
-        while asked(&server).await.is_empty() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        until_asked(&server, 1).await;
         bench.ask();
+        gate.release();
         let first = bench.next().await;
         assert!(bench.silent().await);
         assert_eq!(bench.refresh().await, first);
@@ -688,18 +740,19 @@ async fn deux_demandes_de_suite_n_en_font_qu_une() {
 /// Fermer et rouvrir en boucle ne passe pas outre le délai : la lecture attend son tour.
 #[tokio::test]
 async fn rouvrir_ne_passe_pas_outre_le_delai() {
-    let server = service(fine().set_delay(Duration::from_millis(50))).await;
-    let mut bench = Bench::new("tour", &server.uri());
+    let server = service(fine()).await;
+    let gate = Gate::before(&server).await;
+    let mut bench = Bench::new("tour", &gate.address);
     bench.reader.gap = Duration::from_millis(900);
+    gate.hold(&mut bench);
     let started = Instant::now();
     bench.ask();
-    while asked(&server).await.is_empty() {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    until_asked(&server, 1).await;
     for _ in 0..5 {
         bench.reader.reads.abandon("marees");
         bench.ask();
     }
+    gate.release();
     assert!(bench.next().await["marees"].is_array());
     assert!(started.elapsed() >= Duration::from_millis(900));
     asked(&server).await.exactly(2);
@@ -942,15 +995,16 @@ fn le_trousseau_du_mac_s_efface_sans_lire() {
 /// La clé effacée emporte les données gardées, même si une lecture était en cours.
 #[tokio::test]
 async fn la_cle_effacee_emporte_les_donnees() {
-    let server = service(fine().set_delay(Duration::from_millis(300))).await;
-    let mut bench = Bench::new("effacee", &server.uri());
+    let server = service(fine()).await;
+    let gate = Gate::before(&server).await;
+    let mut bench = Bench::new("effacee", &gate.address);
     bench.refresh().await;
     assert!(bench.reader.file().exists());
+    gate.hold(&mut bench);
     bench.ask();
-    while asked(&server).await.len() < 2 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    until_asked(&server, 2).await;
     bench.typed("").unwrap();
+    gate.release();
     assert!(bench.silent().await && !bench.reader.file().exists());
     assert_eq!(std::fs::read_dir(&bench.reader.data).unwrap().count(), 0);
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Absent);
@@ -1204,13 +1258,14 @@ fn la_reprise_laisse_une_cle_saisie_depuis() {
 /// Déconnecté pendant une lecture : ce qui arrive ensuite ne s'écrit ni ne se montre.
 #[tokio::test]
 async fn une_lecture_ne_survit_pas_a_la_deconnexion() {
-    let server = service(fine().set_delay(Duration::from_millis(200))).await;
-    let mut bench = Bench::new("pendant", &server.uri());
+    let server = service(fine()).await;
+    let gate = Gate::before(&server).await;
+    let mut bench = Bench::new("pendant", &gate.address);
+    gate.hold(&mut bench);
     bench.ask();
-    while asked(&server).await.is_empty() {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    until_asked(&server, 1).await;
     bench.reader.doom().unwrap();
+    gate.release();
     assert!(bench.next().await["marees"].is_null());
     assert_eq!(bench.files(), ["trace-marees.effacer"]);
 }
@@ -2030,18 +2085,19 @@ async fn un_compte_qui_s_ouvre_efface_la_cle_du_poste() {
     };
     // Le trousseau efface tout de suite, ou se fait attendre.
     for waits in [false, true] {
-        let server = service(fine().set_delay(Duration::from_millis(300))).await;
-        let mut bench = Bench::alone("poste-compte", &server.uri());
+        let server = service(fine()).await;
+        let gate = Gate::before(&server).await;
+        let mut bench = Bench::alone("poste-compte", &gate.address);
         assert!(bench.refresh().await["marees"].is_array());
+        gate.hold(&mut bench);
         bench.ask();
-        while asked(&server).await.len() < 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        until_asked(&server, 2).await;
         // Une connexion commence : rien ne sert, rien ne s'efface encore.
         bench.chat(Chat::Unsure);
         assert!(bench.opened()["marees"].is_null() && bench.holds(KEY));
         bench.chat(Chat::Open(US.into()));
         let clear = clearing(vec![bench.reader.clone()], Turn::Opened);
+        gate.release();
         if waits {
             // La lecture en cours est arrêtée : relue, la page ne l'attend pas, et n'a plus rien à
             // montrer.
@@ -2456,17 +2512,18 @@ fn chaque_version_a_ses_cles_au_trousseau() {
 /// et la lecture n'écrit rien après.
 #[tokio::test]
 async fn la_deconnexion_efface_sans_configuration() {
-    let server = service(fine().set_delay(Duration::from_millis(300))).await;
-    let mut bench = Bench::new("deconnexion", &server.uri());
+    let server = service(fine()).await;
+    let gate = Gate::before(&server).await;
+    let mut bench = Bench::new("deconnexion", &gate.address);
     bench.refresh().await;
+    gate.hold(&mut bench);
     bench.ask();
-    while asked(&server).await.len() < 2 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    until_asked(&server, 2).await;
     std::fs::remove_file(bench.dir.join("config/marees.txt")).unwrap();
     bench.reader.doom().unwrap();
     bench.signed_in(None);
     assert_eq!(bench.reader.clean(|_| true), Some(Ok(())));
+    gate.release();
     assert!(bench.silent().await);
     assert!(bench.vault_is_empty() && bench.files().is_empty());
     // Rien à effacer n'est pas un échec.
