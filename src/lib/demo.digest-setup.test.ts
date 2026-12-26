@@ -158,11 +158,11 @@ describe("démo ?synthese-assistant (#1023)", () => {
     expect(state).toMatchObject({ pendingRooms: [], excludedRooms: [] });
   });
 
-  it("« Tous » au passage retient les canaux admis à l'instant ; déjà « Tous », le scope rangé est gardé quoi que la page envoie", async () => {
+  it("« Tous » au passage, sans canal montré, retient les canaux admis à l'instant ; déjà « Tous », le scope rangé est gardé quoi que la page envoie", async () => {
     const backend = createDemoBackend();
     const before = await backend.digestState();
     const admitted = before.joinedRooms.filter((room) => room.exclusion === null).map((room) => room.roomId);
-    const first = await confirmed(backend, { scope: { kind: "all" } });
+    const first = await confirmed(backend, { scope: { kind: "all", rooms: [] } });
     expect(first.config?.scope).toEqual({ kind: "all", rooms: admitted, dismissed: [] });
     expect(first.pendingRooms).toEqual([]);
     // La page renvoie autre chose : les listes du moteur restent.
@@ -191,7 +191,7 @@ describe("démo ?synthese-assistant (#1023)", () => {
   it("un canal rejoint en « Tous » attend d'être ajouté (`pendingRooms`), puis s'ajoute", async () => {
     const backend = createDemoBackend();
     const events = await listen(backend);
-    const first = await confirmed(backend, { scope: { kind: "all" } });
+    const first = await confirmed(backend, { scope: { kind: "all", rooms: [] } });
     expect(first.config?.scope.rooms).not.toContain("data");
     await reply(backend.join("data", []));
     expect(events[events.length - 1]?.pendingRooms).toEqual(["data"]);
@@ -243,7 +243,8 @@ describe("démo ?synthese-assistant (#1023)", () => {
     ["check_admitted", "un message direct", rooms(["atlas-dev", "dm-ml"]), /«\u00a0dm-ml\u00a0» refusé\u00a0: c'est un message direct, que la synthèse ne lit jamais\./],
     ["check_admitted", "un salon ouvert aux externes", rooms(["presta"]), /«\u00a0presta\u00a0» refusé\u00a0: il est ouvert aux externes/],
     ["check_rooms", "un canal deux fois", rooms(["atlas-dev", "dev-front", "atlas-dev"]), /atlas-dev est choisi deux fois/],
-    ["all_scope", "tous les canaux, au passage", { scope: { kind: "all" } }, "ok"],
+    ["all_scope", "tous les canaux, au passage, sans canal montré", { scope: { kind: "all", rooms: [] } }, "ok"],
+    ["all_scope", "tous les canaux, au passage, ceux montrés", { scope: { kind: "all", rooms: ["atlas-dev", "dev-front"] } }, "ok"],
     ["all_scope", "tous, un message direct montré", { scope: { kind: "all", rooms: ["dm-ml"], dismissed: [] } }, /c'est un message direct/],
     // check_schedule
     ["check_schedule", "à la demande", { schedule: { kind: "manual" } }, "ok"],
@@ -330,7 +331,7 @@ describe("démo ?synthese-assistant (#1023)", () => {
     expect(await reply(backend.digestPreview(config({ scope: { kind: "selected", rooms: ["general"] } })))).toBeNull();
     expect((await backend.digestState()).entries).toEqual([]);
     // « Tous » : l'aperçu lit les canaux retenus par le moteur.
-    expect((await reply(backend.digestPreview(config({ scope: { kind: "all" } }))))?.items).toHaveLength(2);
+    expect((await reply(backend.digestPreview(config({ scope: { kind: "all", rooms: [] } }))))?.items).toHaveLength(2);
   });
 
   // Trois comportements du moteur que la démo tient comme lui.

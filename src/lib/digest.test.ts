@@ -7,12 +7,14 @@ import {
   coverage,
   DIGEST_STOPPED,
   digestStatus,
+  KEY_WAITING_STATUS,
   digestTitle,
   EXCERPT_MAX,
   exclusionText,
   groupItems,
   latestDigest,
   NO_CONFIRMED_KEY,
+  NO_KEY_STATUS,
   NO_DIGEST,
   period,
   unreadDigests,
@@ -125,7 +127,7 @@ describe("titres et textes venus d’ailleurs", () => {
 
   it("l’erreur du service du modèle est bornée dans la ligne d’état", () => {
     const page = `<html>${"x".repeat(12_000)}</html>`;
-    const line = digestStatus({ ...NO_DIGEST, enabled: true, lastRun: { ts: 0, error: page, found: false } }, null, 0);
+    const line = digestStatus({ ...NO_DIGEST, enabled: true, hasKey: true, lastRun: { ts: 0, error: page, found: false } }, null, 0);
     expect(line.error).toBe(true);
     expect(line.text.length).toBeLessThan(600);
     expect(line.text.endsWith("…")).toBe(true);
@@ -175,17 +177,34 @@ describe("ligne d’état", () => {
     expect(DIGEST_STOPPED).toBe("La synthèse a été arrêtée.");
   });
 
-  it("sans clé confirmée, l'échec propose de saisir la clé ; un autre échec, non", () => {
-    expect(NO_CONFIRMED_KEY).toBe(
-      "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.",
-    );
-    expect(digestStatus(state(), NO_CONFIRMED_KEY, now)).toEqual({
-      text: `La dernière synthèse a échoué\u00a0: ${NO_CONFIRMED_KEY}`,
+  it("activée sans clé confirmée : dit avant tout échec que rien ne s'écrira, et propose la clé", () => {
+    const noKey = { text: NO_KEY_STATUS, error: true, needsKey: true };
+    expect(NO_KEY_STATUS).toBe("Aucune clé n’est confirmée pour cette adresse\u00a0: la Synthèse ne peut rien écrire.");
+    expect(digestStatus(state({ hasKey: false }), null, now)).toEqual(noKey);
+    // Ni une vérification réussie ni l'échec faute de clé ne le cachent.
+    expect(digestStatus(state({ hasKey: false, lastRun: { ts: at(22, 14), error: null, found: true } }), null, now)).toEqual(noKey);
+    expect(digestStatus(state({ hasKey: false }), NO_CONFIRMED_KEY, now)).toEqual(noKey);
+    // La fenêtre de confirmation attend l'agent.
+    expect(digestStatus(state({ hasKey: false, pendingAddress: "https://modeles.exemple.fr" }), null, now)).toEqual({
+      text: KEY_WAITING_STATUS,
       error: true,
       needsKey: true,
     });
-    expect(digestStatus(state({ lastRun: { ts: at(22, 14), error: NO_CONFIRMED_KEY, found: false } }), null, now).needsKey).toBe(true);
-    expect(digestStatus(state(), "Le service refuse la clé.", now).needsKey).toBeUndefined();
+    // Pas activée : la vue n'existe pas, rien à dire de la clé.
+    expect(digestStatus(state({ enabled: false, hasKey: false }), null, now).needsKey).toBeUndefined();
+  });
+
+  it("l'échec faute de clé, la clé confirmée depuis : la ligne dit qu'« Actualiser » relance ; un autre échec reste dit", () => {
+    expect(NO_CONFIRMED_KEY).toBe(
+      "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.",
+    );
+    const confirmed = { text: "Une clé est confirmée\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.", error: false };
+    expect(digestStatus(state(), NO_CONFIRMED_KEY, now)).toEqual(confirmed);
+    expect(digestStatus(state({ lastRun: { ts: at(22, 14), error: NO_CONFIRMED_KEY, found: false } }), null, now)).toEqual(confirmed);
+    expect(digestStatus(state(), "Le service refuse la clé.", now)).toEqual({
+      text: "La dernière synthèse a échoué\u00a0: Le service refuse la clé.",
+      error: true,
+    });
   });
 
   it("jamais vérifié", () => {

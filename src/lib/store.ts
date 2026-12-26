@@ -19,6 +19,8 @@ import {
   keptRooms,
   newDraft,
   NO_ENGINE,
+  scopeBlocker,
+  shownRooms,
   trialInputs,
   type DigestDraft,
   type DigestEngine,
@@ -2139,7 +2141,7 @@ export function openDigestSetup() {
   const config = s.digest.enabled ? s.digest.config : null;
   const kept = !config && s.digestSetup?.kind === "setup" ? s.digestSetup : null;
   const draft = config ? draftFromConfig(config) : (kept?.draft ?? newDraft(s.channels, s.digest));
-  const opened = { ...draft, rooms: keptRooms(draft.rooms, s.digest) };
+  const opened = { ...draft, rooms: keptRooms(draft.rooms, s.digest, !!config) };
   digestWindow++;
   digestCheck++;
   digestTry++;
@@ -2173,6 +2175,10 @@ export function editDigestDraft(patch: Partial<DigestDraft>) {
   const setup = state.digestSetup;
   if (!setup) return;
   const draft = { ...setup.draft, ...patch };
+  // « Tous » choisi : les canaux que la fenêtre montre à cet instant ; elle les tient à jour ensuite.
+  if (draft.scope === "all" && setup.draft.scope !== "all" && !patch.allRooms) {
+    draft.allRooms = shownRooms(state.channels, state.digest);
+  }
   if (patch.answers && !draft.briefEdited) draft.brief = buildBrief(draft.answers);
   const moved = draft.baseUrl !== setup.draft.baseUrl;
   const tried = moved || trialInputs(draft) !== trialInputs(setup.draft);
@@ -2185,6 +2191,20 @@ export function editDigestDraft(patch: Partial<DigestDraft>) {
     ...(moved ? NO_CHECK : {}),
     ...(tried ? { trial: NO_TRIAL } : {}),
   });
+}
+
+/**
+ * « Tous » au passage : la fenêtre tient à jour les canaux qu’elle montre (`allRooms`). Ce n’est pas
+ * une saisie de l’agent : l’erreur et l’avis montrés restent ; l’essai, lui, ne vaut plus.
+ */
+export function showDigestRooms(allRooms: string[]) {
+  const setup = state.digestSetup;
+  if (!setup || setup.draft.scope !== "all") return;
+  if (allRooms.length === setup.draft.allRooms.length && allRooms.every((id, i) => id === setup.draft.allRooms[i])) return;
+  const draft = { ...setup.draft, allRooms };
+  const tried = trialInputs(draft) !== trialInputs(setup.draft);
+  if (tried) digestTry++;
+  patchSetup({ draft, ...(tried ? { trial: NO_TRIAL } : {}) });
 }
 
 /** « Reconstruire depuis mes réponses » : la consigne redevient celle des réponses, et les suit de nouveau. */
@@ -2227,6 +2247,9 @@ export async function tryDigest() {
   if (!setup || setup.trial.kind === "running") return;
   const config = draftConfig(setup.draft, state.digest.config);
   if (keyBlocker(state.digest, config.service.baseUrl) !== null) return;
+  // « Tous » sans canal montré : la liste vide, le moteur la lirait comme « les canaux admis à l’instant ».
+  const blocked = scopeBlocker(setup.draft, state.digest.config);
+  if (blocked !== null) return patchSetup({ trial: { kind: "error", text: blocked } });
   const target = backend;
   const live = digestTicket();
   const attempt = ++digestTry;
@@ -2287,6 +2310,9 @@ export async function saveDigest() {
   const live = digestTicket();
   const sameAccount = () => target === backend && session === digestSession;
   const kept = state.digest.config;
+  // Même borne que l’essai : une liste « Tous » vide ne part pas.
+  const blocked = scopeBlocker(setup.draft, kept);
+  if (blocked !== null) return patchSetup({ error: blocked });
   const sent = draftConfig(setup.draft, kept);
   const wizard = setup.kind === "setup";
   const saving = { sent: JSON.stringify(sent), kept, opening: setup.opening, wizard };
@@ -2386,7 +2412,11 @@ export async function digestRoomChoice(roomId: string, include: boolean) {
   try {
     const reply = include ? target.digestRoomInclude(roomId) : target.digestRoomDismiss(roomId);
     const digest = checkedDigest(await reply);
-    if (sameAccount() && events === digestEvents) onDigest(digest);
+    if (!sameAccount()) return;
+    // Les canaux lus ont changé : l’essai montré, ou en cours, ne vaut plus.
+    digestTry++;
+    if (live()) patchSetup({ trial: NO_TRIAL });
+    if (events === digestEvents) onDigest(digest);
   } catch (e) {
     if (live()) patchSetup({ error: errorText(e) });
     else if (sameAccount()) notify(`Synthèse\u00a0: canal non ${include ? "ajouté" : "écarté"} (${errorText(e)})`);

@@ -107,6 +107,7 @@ const {
   saveDigest,
   setDigestQuestion,
   setState,
+  showDigestRooms,
   tryDigest,
 } = await import("./store");
 
@@ -479,14 +480,17 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
 
   // ------------------------------------------------ « Tous » : les listes du moteur
 
-  it("« Tous » au passage : `{ kind: \"all\" }` seul, à l'enregistrement comme à l'essai ; déjà rangé, le scope du moteur tel quel", async () => {
+  it("« Tous » au passage : les canaux montrés, à l'enregistrement comme à l'essai ; déjà rangé, le scope du moteur tel quel", async () => {
     await open(enabled());
+    const team = { invited: false, kind: "team", teamIds: [], name: "x" };
+    setState({ channels: [{ ...team, id: "b" }, { ...team, id: "a" }, { ...team, id: "hors-moteur" }] as never });
     openDigestSetup();
     editDigestDraft({ scope: "all" });
     void tryDigest();
     void saveDigest();
-    expect((engine.previews[0].args[0] as DigestConfig).scope).toEqual({ kind: "all" });
-    expect((engine.configures[0].args[0] as DigestConfig).scope).toEqual({ kind: "all" });
+    // Ceux que la fenêtre montre : la barre latérale, filtrée par le moteur, dans son ordre.
+    expect((engine.previews[0].args[0] as DigestConfig).scope).toEqual({ kind: "all", rooms: ["b", "a"] });
+    expect((engine.configures[0].args[0] as DigestConfig).scope).toEqual({ kind: "all", rooms: ["b", "a"] });
     engine.events?.session({ kind: "loggedOut", error: null });
 
     const all: DigestConfig["scope"] = { kind: "all", rooms: ["a"], dismissed: ["c"] };
@@ -497,6 +501,37 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     void saveDigest();
     expect((engine.previews[1].args[0] as DigestConfig).scope).toEqual(all);
     expect((engine.configures[1].args[0] as DigestConfig).scope).toEqual(all);
+  });
+
+  it("« Tous » au passage sans canal montré : ni l'essai ni l'enregistrement ne partent, la fenêtre dit pourquoi", async () => {
+    await open(enabled());
+    setState({ channels: [] });
+    openDigestSetup();
+    editDigestDraft({ scope: "all" });
+    expect(setup().draft.allRooms).toEqual([]);
+    void tryDigest();
+    void saveDigest();
+    expect(engine.previews).toHaveLength(0);
+    expect(engine.configures).toHaveLength(0);
+    expect(setup().trial).toEqual({ kind: "error", text: "Aucun canal ne peut être lu pour l’instant." });
+    expect(setup().error).toBe("Aucun canal ne peut être lu pour l’instant.");
+  });
+
+  it("« Tous » au passage : la fenêtre tient la liste à jour sans effacer ce qu'elle dit ; l'essai, lui, ne vaut plus", async () => {
+    await open(enabled());
+    const team = { invited: false, kind: "team", teamIds: [], name: "x" };
+    setState({ channels: [{ ...team, id: "a" }] as never });
+    openDigestSetup();
+    editDigestDraft({ scope: "all" });
+    setState({ digestSetup: { ...setup(), error: "refus montré", trial: { kind: "empty" } } });
+    showDigestRooms(["a", "b"]);
+    expect(setup().draft.allRooms).toEqual(["a", "b"]);
+    expect(setup().error).toBe("refus montré");
+    expect(setup().trial).toEqual({ kind: "idle" });
+    // La même liste : rien ne bouge.
+    setState({ digestSetup: { ...setup(), trial: { kind: "empty" } } });
+    showDigestRooms(["a", "b"]);
+    expect(setup().trial).toEqual({ kind: "empty" });
   });
 
   it("« Ajouter » et « Écarter » : le moteur range le choix, son état entre en mémoire ; son refus va dans la fenêtre, ou est dit", async () => {
@@ -587,7 +622,15 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     const refused = runDigest();
     engine.runs[1].reject(NO_CONFIRMED_KEY);
     await refused;
+    // Le moteur dit la clé absente par son état : la vue propose de la saisir.
+    engine.events?.digest(enabled({ hasKey: false }));
     expect(digestStatus(getState().digest, getState().digestError)).toMatchObject({ error: true, needsKey: true });
+    // La clé confirmée depuis : l'échec ne dit plus rien de vrai, « Actualiser » relance.
+    engine.events?.digest(enabled());
+    expect(digestStatus(getState().digest, getState().digestError)).toEqual({
+      text: "Une clé est confirmée\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.",
+      error: false,
+    });
   });
 
   // ------------------------------------------------------------------ activer, enregistrer
@@ -914,7 +957,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     ["l'adresse", () => editDigestDraft({ baseUrl: `${URL_A}/` })],
     ["le modèle", () => editDigestDraft({ model: "autre-modele" })],
     ["les canaux cochés", () => editDigestDraft({ rooms: ["a", "b"] })],
-    ["« tous mes canaux »", () => editDigestDraft({ scope: "all" })],
+    ["« tous mes canaux »", () => editDigestDraft({ scope: "all", allRooms: ["a"] })],
     ["la consigne", () => editDigestDraft({ brief: "Autre consigne.", briefEdited: true })],
     ["« Reconstruire »", () => rebuildDigestBrief()],
     ["le rythme", () => editDigestDraft({ schedule: { kind: "daily", at: "09:00" } })],

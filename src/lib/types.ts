@@ -689,10 +689,10 @@ export interface DigestService {
 export type DigestScope = { kind: "selected"; rooms: string[] } | { kind: "all"; rooms: string[]; dismissed: string[] };
 
 /**
- * Les canaux envoyés au moteur : au passage à « Tous », `{ kind: "all" }` seul, et le moteur retient
- * les canaux admis à l’instant ; ensuite, les réglages reçus, tels quels.
+ * Les canaux envoyés au moteur : au passage à « Tous », les canaux admis que la fenêtre a montrés,
+ * que le moteur vérifie un à un ; ensuite, les réglages reçus, tels quels.
  */
-export type DigestScopeSent = DigestScope | { kind: "all" };
+export type DigestScopeSent = DigestScope | { kind: "all"; rooms: string[] };
 
 /** Quand le moteur écrit une synthèse : à la demande, toutes les `hours` heures, ou chaque jour à l’heure `at`. */
 export type DigestSchedule = { kind: "manual" } | { kind: "every"; hours: number } | { kind: "daily"; at: string };

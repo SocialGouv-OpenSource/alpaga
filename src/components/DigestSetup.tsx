@@ -5,7 +5,7 @@
 // modèles, synthèse d’essai) est montré en texte brut.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { clip, exclusionText, NO_CONFIRMED_KEY } from "../lib/digest";
+import { clip, DIGEST_STOPPED, exclusionText, NO_CONFIRMED_KEY, NO_KEY_STATUS } from "../lib/digest";
 import { BRIEF_MAX, buildBrief, GROUPINGS, IGNORED, LENGTHS, MATTERS, type BriefChoice } from "../lib/digest-brief";
 import {
   briefBlocker,
@@ -20,6 +20,7 @@ import {
   scheduleBlocker,
   scopeBlocker,
   SETUP_STEPS,
+  shownRooms,
   stepBlocker,
   unadmittedSummary,
   type DigestSetup,
@@ -42,6 +43,7 @@ import {
   retryDigest,
   saveDigest,
   setDigestQuestion,
+  showDigestRooms,
   tryDigest,
   useStore,
 } from "../lib/store";
@@ -248,7 +250,7 @@ function KeyStatus({ setup }: FieldsProps) {
     text = "Une clé est confirmée pour cette adresse. Elle ne s’affiche pas.";
     action = "Changer la clé…";
   } else {
-    text = "Aucune clé n’est confirmée pour cette adresse\u00a0: la Synthèse ne peut rien écrire.";
+    text = NO_KEY_STATUS;
     action = "Saisir la clé…";
   }
   return (
@@ -568,8 +570,16 @@ function ChannelsFields({ setup }: FieldsProps) {
   const picked = new Set(draft.rooms);
   const listed = groups.flatMap((group) => group.channels);
   const count = listed.filter((c) => picked.has(c.id)).length;
-  // « Tous » rangé : le moteur en tient les listes ; au passage, il retiendra les canaux lisibles à l’instant.
+  // « Tous » rangé : le moteur en tient les listes ; au passage, il rangera les canaux montrés ici.
   const kept = digest.enabled && digest.config?.scope.kind === "all" ? digest.config.scope : null;
+  const shown = useMemo(() => shownRooms(channels, digest), [channels, digest]);
+  // Les canaux rangés que le moteur ne lit pas (exclus, listés plus bas avec leur raison) ne comptent pas.
+  const excluded = new Set(digest.excludedRooms.map((room) => room.roomId));
+  const read = kept ? kept.rooms.filter((id) => !excluded.has(id)).length : 0;
+  // Ce que l’écran compte est ce qui part : la liste suit l’écran tant qu’il la montre, avant d’être peinte.
+  useLayoutEffect(() => {
+    if (draft.scope === "all" && !kept) showDigestRooms(shown);
+  }, [draft.scope, kept, shown]);
   const toggle = (roomId: string, on: boolean) =>
     editDigestDraft({ rooms: on ? [...draft.rooms, roomId] : draft.rooms.filter((id) => id !== roomId) });
   return (
@@ -646,7 +656,7 @@ function ChannelsFields({ setup }: FieldsProps) {
           <span className="choice-title">Tous les canaux que la synthèse peut lire</span>
           <span className="choice-desc">
             {kept
-              ? `${plural(kept.rooms.length, "canal lu", "canaux lus")}. Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.`
+              ? `${plural(read, "canal lu", "canaux lus")}. Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.`
               : `${plural(offered.length, "canal aujourd’hui", "canaux aujourd’hui")}. Un canal rejoint plus tard n’est lu qu’une fois ajouté ici.`}
           </span>
         </span>
@@ -797,14 +807,17 @@ function QuestionsFields({ setup }: FieldsProps) {
 
 /** La synthèse d’essai, ou ce qui l’a empêchée. Elle se lit comme dans la vue « Synthèse », sans s’ouvrir. */
 function Trial({ trial }: { trial: DigestTrial }) {
+  const stopped = trial.kind === "error" && trial.text === DIGEST_STOPPED;
   return (
     <>
       <div role="status">
         {trial.kind === "running" && "Essai en cours…"}
         {trial.kind === "empty" && "Rien à signaler sur les dernières 24 heures."}
         {trial.kind === "entry" && "Synthèse d’essai, non enregistrée\u00a0:"}
+        {stopped && "L’essai a été arrêté\u00a0: ses réglages, sa clé ou ses canaux ont changé. «\u00a0Essayer\u00a0» le relance."}
       </div>
-      <EngineProblem lead="L’essai a échoué" text={trial.kind === "error" ? trial.text : null} />
+      {/* Arrêté par un changement, l’essai n’a pas échoué : la vue le dit de même (`digestStatus`). */}
+      <EngineProblem lead="L’essai a échoué" text={trial.kind === "error" && !stopped ? trial.text : null} />
       {trial.kind === "entry" && (
         <div style={{ border: "1px solid var(--line)", borderRadius: 10, overflow: "hidden" }}>
           <DigestCard entry={trial.entry} fresh={false} day={new Date().toDateString()} still />
@@ -1172,7 +1185,8 @@ function DigestSettings({ setup }: FieldsProps) {
   // Le bloc du moteur, montré tant qu’il manque, reste une fois le moteur là : sa ligne d’état reçoit le focus.
   const engineShown = useRef(false);
   if ((engine.state && !engine.state.installed) || engine.error !== null) engineShown.current = true;
-  const blocker = stepBlocker(1, draft, engine) ?? scopeBlocker(draft) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
+  const blocker =
+    stepBlocker(1, draft, engine) ?? scopeBlocker(draft, digest.config) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
   const question = erasing || close.asking;
   return (
     <Overlay label={WINDOW_LABEL} top={48} onClose={close.request}>

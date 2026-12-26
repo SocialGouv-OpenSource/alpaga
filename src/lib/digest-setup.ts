@@ -36,12 +36,19 @@ export interface DigestDraft {
   baseUrl: string;
   model: string;
   /**
-   * `selected` : les canaux cochés (`rooms`) ; `all` : tous ceux que la synthèse peut lire, que
-   * le moteur retient au passage. Un canal rejoint ensuite attend d’être ajouté ou écarté.
+   * `selected` : les canaux cochés (`rooms`) ; `all` : tous ceux que la synthèse peut lire. Au
+   * passage, le moteur range ceux que la fenêtre a montrés (`allRooms`) ; un canal rejoint ensuite
+   * attend d’être ajouté ou écarté.
    */
   scope: "selected" | "all";
   /** Gardés quand l’agent passe à « tous », pour les retrouver s’il revient. */
   rooms: string[];
+  /**
+   * « Tous » au passage : les canaux que la fenêtre montre, tenus à jour tant qu’elle les montre
+   * (l’étape « Les canaux », les réglages), figés ensuite. Le moteur range ceux-là, pas ceux qu’il
+   * admet au clic sur « Activer ».
+   */
+  allRooms: string[];
   answers: DigestAnswers;
   brief: string;
   /** La consigne a été modifiée à la main : elle ne suit plus les réponses. */
@@ -97,10 +104,18 @@ export const DEFAULT_DAILY = "08:00";
 export const admittedRooms = (digest: DigestState): Set<string> =>
   new Set(digest.joinedRooms.filter((room) => room.exclusion === null).map((room) => room.roomId));
 
-/** Les canaux cochés que la synthèse peut encore lire : le moteur refuserait les autres. */
-export const keptRooms = (rooms: string[], digest: DigestState): string[] => {
+/**
+ * Les canaux cochés que la synthèse peut encore lire : le moteur refuserait les autres. Dans les
+ * réglages (`settings`), un canal rangé dont la règle d’accès n’est pas encore connue reste : ce
+ * n’est que passager, la fenêtre le liste avec sa raison, et le moteur dit « Réessayez dans un
+ * instant » plutôt que de le perdre en silence.
+ */
+export const keptRooms = (rooms: string[], digest: DigestState, settings = false): string[] => {
   const admitted = admittedRooms(digest);
-  return rooms.filter((id) => admitted.has(id));
+  const unknown = new Set(
+    settings ? digest.excludedRooms.filter((room) => room.reason === "unknownRule").map((room) => room.roomId) : [],
+  );
+  return rooms.filter((id) => admitted.has(id) || unknown.has(id));
 };
 
 /** Les canaux proposés : ceux de la barre latérale que la synthèse peut lire. */
@@ -108,6 +123,10 @@ export const offeredChannels = (channels: Channel[], digest: DigestState): Chann
   const admitted = admittedRooms(digest);
   return channels.filter((c) => admitted.has(c.id));
 };
+
+/** « Tous » : les canaux que la fenêtre montre, ceux que le moteur rangera au passage. */
+export const shownRooms = (channels: Channel[], digest: DigestState): string[] =>
+  offeredChannels(channels, digest).map((c) => c.id);
 
 /** Pré-cochés dans l’assistant, parmi les canaux admis : les canaux d’équipe et les forums. */
 const preselected = (c: Channel) => c.kind === "team" || c.kind === "forum";
@@ -123,6 +142,7 @@ export function newDraft(channels: Channel[], digest: DigestState): DigestDraft 
     rooms: offeredChannels(channels, digest)
       .filter(preselected)
       .map((c) => c.id),
+    allRooms: [],
     answers: NO_ANSWERS,
     brief: buildBrief(NO_ANSWERS),
     briefEdited: false,
@@ -139,6 +159,7 @@ export function draftFromConfig(config: DigestConfig): DigestDraft {
     model: config.service.model,
     scope: config.scope.kind,
     rooms: config.scope.kind === "selected" ? config.scope.rooms : [],
+    allRooms: config.scope.kind === "all" ? config.scope.rooms : [],
     answers: config.answers,
     brief: config.brief,
     briefEdited: true,
@@ -149,7 +170,7 @@ export function draftFromConfig(config: DigestConfig): DigestDraft {
 /**
  * Les réglages à confier au moteur, d’après ceux qu’il garde (`kept`). `effort` n’a pas de champ :
  * celui qui est rangé est gardé. « Tous » déjà rangé repart tel que le moteur l’a rendu ; au
- * passage à « Tous », `{ kind: "all" }` seul : le moteur retient les canaux admis à l’instant.
+ * passage à « Tous », les canaux que la fenêtre a montrés.
  */
 export function draftConfig(draft: DigestDraft, kept: DigestConfig | null): DigestConfigSent {
   return {
@@ -158,7 +179,7 @@ export function draftConfig(draft: DigestDraft, kept: DigestConfig | null): Dige
       draft.scope === "all"
         ? kept?.scope.kind === "all"
           ? kept.scope
-          : { kind: "all" }
+          : { kind: "all", rooms: draft.allRooms }
         : { kind: "selected", rooms: draft.rooms },
     brief: draft.brief,
     answers: draft.answers,
@@ -242,8 +263,14 @@ function modelBlocker(model: string): string | null {
 /** Ce qui manque au service : l’adresse, puis le modèle. La clé n’en est pas : elle se saisit dans la fenêtre de confirmation. */
 export const serviceBlocker = (draft: DigestDraft): string | null => urlBlocker(draft.baseUrl) ?? modelBlocker(draft.model);
 
-export const scopeBlocker = (draft: DigestDraft): string | null =>
-  draft.scope === "selected" && draft.rooms.length === 0 ? "Cochez au moins un canal." : null;
+/**
+ * Ce que le moteur refuserait des canaux ; `null` : rien. « Tous » au passage sans canal montré
+ * ne part pas : une liste vide, le moteur la lirait comme « les canaux admis à l’instant ».
+ */
+export function scopeBlocker(draft: DigestDraft, kept: DigestConfig | null = null): string | null {
+  if (draft.scope === "selected") return draft.rooms.length === 0 ? "Cochez au moins un canal." : null;
+  return kept?.scope.kind !== "all" && draft.allRooms.length === 0 ? "Aucun canal ne peut être lu pour l’instant." : null;
+}
 
 export function briefBlocker(draft: DigestDraft): string | null {
   if (!hasVisibleText(draft.brief)) return "Écrivez la consigne, ou reconstruisez-la depuis vos réponses.";
@@ -278,7 +305,7 @@ export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngi
  */
 export function draftChanged(draft: DigestDraft, config: DigestConfig, digest: DigestState): boolean {
   const kept = draftFromConfig(config);
-  const reference = { ...kept, rooms: keptRooms(kept.rooms, digest) };
+  const reference = { ...kept, rooms: keptRooms(kept.rooms, digest, true) };
   return JSON.stringify(draftConfig(draft, config)) !== JSON.stringify(draftConfig(reference, config));
 }
 

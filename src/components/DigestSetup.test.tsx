@@ -701,6 +701,85 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     await flush();
     expect(store.getState().toast ?? "").not.toMatch(/vos autres réponses le sont/);
   });
+
+  // ------------------------------------------------------------------ canaux lus, essai
+
+  it("« Tous » rangé : le nombre de « canaux lus » ne compte pas un canal que la synthèse ne lit pas", async () => {
+    await start({
+      ...ENABLED,
+      config: { ...CONFIG, scope: { kind: "all", rooms: ["!a:exemple.org", "!x:exemple.org"], dismissed: [] } },
+      excludedRooms: [{ roomId: "!x:exemple.org", reason: "external" }],
+    });
+    const items = [...document.querySelectorAll("li")].map((li) => li.textContent);
+    expect(items).toContain("#canal-externe\u00a0: ouvert aux externes, jamais lu");
+    expect(says("1 canal lu.")).toBe(true);
+  });
+
+  it("réglages : un canal coché à la règle d'accès pas encore connue reste, quand « Enregistrer » range autre chose", async () => {
+    await start({
+      ...ENABLED,
+      config: { ...CONFIG, scope: { kind: "selected", rooms: ["!a:exemple.org", "!b:exemple.org"] } },
+      joinedRooms: JOINED.map((room) => (room.roomId === "!b:exemple.org" ? { ...room, exclusion: "unknownRule" as const } : room)),
+      excludedRooms: [{ roomId: "!b:exemple.org", reason: "unknownRule" }],
+    });
+    const items = [...document.querySelectorAll("li")].map((li) => li.textContent);
+    expect(items).toContain("#canal-beta\u00a0: règle d’accès pas encore connue");
+    // Rien n'a changé pour l'agent : fermer ne poserait aucune question.
+    expect(says("Vos changements ne sont pas enregistrés")).toBe(false);
+    await act(async () => store.editDigestDraft({ model: "modele-2" }));
+    await click(button("Enregistrer"));
+    const [config] = engine.configures[0].args as [DigestConfig];
+    expect(config.scope).toEqual({ kind: "selected", rooms: ["!a:exemple.org", "!b:exemple.org"] });
+  });
+
+  it("« Essayer » arrêté par un canal ajouté : l'essai n'est pas dit « échoué », la fenêtre dit qu'il a été arrêté", async () => {
+    await start({
+      ...ENABLED,
+      config: { ...CONFIG, scope: { kind: "all", rooms: ["!a:exemple.org"], dismissed: [] } },
+      pendingRooms: ["!b:exemple.org"],
+    });
+    await click(button("Essayer"));
+    expect(engine.previews).toHaveLength(1);
+    await act(async () => engine.previews[0].reject("La synthèse a été arrêtée."));
+    await flush();
+    const alerts = [...document.querySelectorAll('[role="alert"]')].map((n) => n.textContent).join(" ");
+    expect(alerts).not.toContain("L’essai a échoué");
+    expect(says("L’essai a été arrêté\u00a0: ses réglages, sa clé ou ses canaux ont changé.")).toBe(true);
+  });
+
+  it("« Tous » rangé : la synthèse d'essai montrée s'efface quand « Ajouter » change les canaux lus", async () => {
+    await start({
+      ...ENABLED,
+      config: { ...CONFIG, scope: { kind: "all", rooms: ["!a:exemple.org"], dismissed: [] } },
+      pendingRooms: ["!b:exemple.org"],
+    });
+    await click(button("Essayer"));
+    const entry: DigestEntry = {
+      id: "essai",
+      ts: Date.now(),
+      title: "Essai sur canal-alpha seul",
+      items: [{ title: "Un point d'alpha", summary: "Résumé.", importance: "info", sources: [] }],
+      from: Date.now() - 3_600_000,
+      to: Date.now(),
+      rooms: 1,
+      messages: 3,
+      truncated: false,
+    };
+    await act(async () => engine.previews[0].resolve(entry));
+    await flush();
+    expect(says("Un point d'alpha")).toBe(true);
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement);
+    await act(async () =>
+      engine.includes[0].resolve({
+        ...ENABLED,
+        config: { ...CONFIG, scope: { kind: "all", rooms: ["!a:exemple.org", "!b:exemple.org"], dismissed: [] } },
+        pendingRooms: [],
+      }),
+    );
+    await flush();
+    expect(says("2 canaux lus.")).toBe(true);
+    expect(says("Un point d'alpha")).toBe(false);
+  });
 });
 
 describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné (#1023)", () => {

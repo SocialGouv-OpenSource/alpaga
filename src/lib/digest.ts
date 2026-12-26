@@ -88,6 +88,12 @@ export const DIGEST_STOPPED = "La synthèse a été arrêtée.";
 export const NO_CONFIRMED_KEY =
   "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
 
+/** La Synthèse activée sans clé confirmée pour l’adresse de ses réglages : rien ne s’écrit. */
+export const NO_KEY_STATUS = "Aucune clé n’est confirmée pour cette adresse\u00a0: la Synthèse ne peut rien écrire.";
+/** La fenêtre de confirmation attend l’agent. */
+export const KEY_WAITING_STATUS =
+  "La Synthèse attend sa clé\u00a0: confirmez l’adresse et saisissez la clé dans la fenêtre de confirmation. Rien ne s’écrit avant.";
+
 /** Ce que l’écran dit d’un canal que la synthèse ne lit pas. */
 export function exclusionText(reason: DigestExclusion): string {
   switch (reason) {
@@ -195,24 +201,29 @@ export interface DigestStatus {
   text: string;
   /** Une erreur : annoncée tout de suite (`alert`), et non à la suite du reste (`status`). */
   error: boolean;
-  /** L’échec tient à la clé : aucune n’est confirmée pour l’adresse, la vue propose de la saisir. */
+  /** Aucune clé n’est confirmée pour l’adresse : la vue propose de la saisir. */
   needsKey?: boolean;
 }
 
 /**
- * Ligne d’état sous le titre : l’exécution en cours, sinon l’échec de la dernière (`failure`,
- * celui d’« Actualiser », passe avant celui que le moteur a noté), sinon la dernière vérification.
+ * Ligne d’état sous le titre : l’exécution en cours ; sinon, activée sans clé confirmée, que rien
+ * ne s’écrira, avant tout échec ; sinon l’échec de la dernière (`failure`, celui d’« Actualiser »,
+ * passe avant celui que le moteur a noté) ; sinon la dernière vérification.
  */
 export function digestStatus(digest: DigestState, failure: string | null, now = Date.now()): DigestStatus {
   if (digest.running) return { text: "Synthèse en cours…", error: false };
+  if (digest.enabled && !digest.hasKey) {
+    return { text: digest.pendingAddress !== null ? KEY_WAITING_STATUS : NO_KEY_STATUS, error: true, needsKey: true };
+  }
   const error = failure ?? digest.lastRun?.error ?? null;
+  // L’échec faute de clé, la clé confirmée depuis : il ne dit plus rien de vrai.
+  if (error === NO_CONFIRMED_KEY && digest.hasKey) {
+    return { text: "Une clé est confirmée\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.", error: false };
+  }
   if (error === DIGEST_STOPPED) {
     return { text: "La dernière synthèse a été arrêtée\u00a0: ses réglages, sa clé ou ses canaux ont changé.", error: false };
   }
-  if (error !== null) {
-    const text = `La dernière synthèse a échoué\u00a0: ${clip(error, ERROR_MAX)}`;
-    return error === NO_CONFIRMED_KEY ? { text, error: true, needsKey: true } : { text, error: true };
-  }
+  if (error !== null) return { text: `La dernière synthèse a échoué\u00a0: ${clip(error, ERROR_MAX)}`, error: true };
   const last = digest.lastRun;
   if (!last) return { text: "Aucune vérification pour l’instant.", error: false };
   return { text: `Dernière vérification ${when(last.ts, now)}${last.found ? "" : ", rien à signaler"}.`, error: false };

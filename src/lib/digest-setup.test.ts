@@ -24,7 +24,9 @@ import {
   sameAddress,
   scheduleBlocker,
   serviceBlocker,
+  scopeBlocker,
   SETUP_STEPS,
+  shownRooms,
   stepBlocker,
   trialInputs,
   unadmittedSummary,
@@ -128,10 +130,23 @@ describe("brouillon de la Synthèse (#1023)", () => {
     expect(draftConfig(draft(), null).service.effort).toBeNull();
   });
 
-  it("« Tous » : `{ kind: \"all\" }` seul au passage, puis le scope rangé par le moteur, tel quel", () => {
-    // Au passage depuis « choisis » (ou sans réglages) : le moteur retient les canaux admis à l'instant.
-    expect(draftConfig(draft({ scope: "all", rooms: ["a"] }), null).scope).toEqual({ kind: "all" });
-    expect(draftConfig(draft({ scope: "all", rooms: ["a"] }), CONFIG).scope).toEqual({ kind: "all" });
+  it("« Tous » : les canaux montrés sont ceux de la barre latérale que le moteur dit lisibles, dans leur ordre", () => {
+    const digest: DigestState = {
+      ...OFF,
+      joinedRooms: [
+        { roomId: "b", exclusion: null },
+        { roomId: "a", exclusion: null },
+        { roomId: "x", exclusion: "external" },
+        { roomId: "hors-barre", exclusion: null },
+      ],
+    };
+    expect(shownRooms([channel("a", "team"), channel("x", "team"), channel("b", "forum")], digest)).toEqual(["a", "b"]);
+  });
+
+  it("« Tous » : au passage, les canaux montrés par la fenêtre ; puis le scope rangé par le moteur, tel quel", () => {
+    // Au passage depuis « choisis » (ou sans réglages) : ceux que la fenêtre a montrés, pas les cochés.
+    expect(draftConfig(draft({ scope: "all", rooms: ["a"], allRooms: ["a", "b"] }), null).scope).toEqual({ kind: "all", rooms: ["a", "b"] });
+    expect(draftConfig(draft({ scope: "all", rooms: ["a"], allRooms: ["b"] }), CONFIG).scope).toEqual({ kind: "all", rooms: ["b"] });
     // Déjà « Tous » : les listes du moteur repartent telles qu'il les a rendues, quoi que coche le brouillon.
     const kept: DigestConfig = { ...CONFIG, scope: { kind: "all", rooms: ["a", "c"], dismissed: ["b"] } };
     expect(draftConfig(draft({ scope: "all", rooms: ["z"] }), kept).scope).toEqual({ kind: "all", rooms: ["a", "c"], dismissed: ["b"] });
@@ -189,7 +204,13 @@ describe("brouillon de la Synthèse (#1023)", () => {
     expect(stepBlocker(1, draft(), unsupported)).toMatch(/^Ce système n’a pas de moteur de synthèse \(iterion\)/);
 
     expect(stepBlocker(2, draft({ rooms: [] }), ready)).toBe("Cochez au moins un canal.");
-    expect(stepBlocker(2, draft({ rooms: [], scope: "all" }), ready)).toBeNull();
+    expect(stepBlocker(2, draft({ rooms: [], scope: "all", allRooms: ["a"] }), ready)).toBeNull();
+    // « Tous » sans canal montré : une liste vide, le moteur la lirait comme « les canaux admis à l'instant ».
+    expect(stepBlocker(2, draft({ scope: "all", allRooms: [] }), ready)).toBe("Aucun canal ne peut être lu pour l’instant.");
+    // Déjà « Tous » : le moteur garde ses listes, rien n'est renvoyé de la fenêtre.
+    const keptAll: DigestConfig = { ...CONFIG, scope: { kind: "all", rooms: [], dismissed: [] } };
+    expect(scopeBlocker(draft({ scope: "all", allRooms: [] }), keptAll)).toBeNull();
+    expect(scopeBlocker(draft({ scope: "all", allRooms: [] }), CONFIG)).toBe("Aucun canal ne peut être lu pour l’instant.");
     expect(stepBlocker(3, draft(), ready)).toBeNull();
     expect(stepBlocker(4, draft({ brief: "  " }), ready)).toMatch(/^Écrivez la consigne/);
     expect(stepBlocker(4, draft({ brief: "x".repeat(BRIEF_MAX) }), ready)).toBeNull();

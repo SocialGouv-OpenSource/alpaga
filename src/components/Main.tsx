@@ -633,7 +633,7 @@ function DigestView() {
             {/* La clé se saisit dans la fenêtre de confirmation, que le moteur ouvre. */}
             {status.needsKey && (
               <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={() => void requestDigestKey()}>
-                Saisir la clé…
+                {digest.pendingAddress !== null ? "Rouvrir la fenêtre de confirmation" : "Saisir la clé…"}
               </button>
             )}
           </div>
