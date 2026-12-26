@@ -146,9 +146,11 @@ jobs:
       # Un lien symbolique ou un sous-module suivi (#1354) : un lien fait exécuter un autre fichier
       # que celui qu'un outil a vérifié (un `.envrc` en lien passe la garde de direnv), un
       # sous-module échappe à la configuration git que pose cette garde. Le dépôt n'en suit aucun.
-      # Le script est celui de main, et l'arbre jugé celui du commit que l'événement désigne : ni le
-      # script de la PR, ni l'index ou HEAD, que le code de la PR lancé plus haut peut changer. À
-      # défaut (la PR qui crée le script), celui de la copie. L'essai, code de la PR, vient après.
+      # Le script est celui de main (à défaut, pour la PR qui le crée, celui de la copie), et l'arbre
+      # jugé celui du commit que l'événement désigne, pas l'index : une PR ne change pas ce contrôle
+      # en changeant son script. Le code de la PR lancé plus haut dans le job (ses essais) peut
+      # encore fausser ce verdict, comme ceux des autres étapes : il signale, il ne garantit pas
+      # (#1329). L'essai, code de la PR, vient après.
       - name: Ni lien symbolique ni sous-module
         if: ${{ !cancelled() }}
         env:

@@ -11,6 +11,9 @@
 # argument, avec et sans lien ; un commit inexistant et un dossier hors dépôt, qui doivent
 # échouer.
 set -euo pipefail
+# Lancé depuis un crochet ou `rebase -x`, git exporte GIT_DIR (celui de la worktree) : l'essai
+# travaillerait dans ce dépôt-là.
+unset $(git rev-parse --local-env-vars)
 
 script="$(cd "$(dirname "$0")" && pwd)/liens-et-sous-modules.sh"
 dossier=$(mktemp -d)

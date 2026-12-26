@@ -39,9 +39,11 @@ if [ "${1:-}" = installer ]; then
   if [ -f .gitleaksignore ]; then cp .gitleaksignore "$crochets/alpaga-gitleaksignore"; else : > "$crochets/alpaga-gitleaksignore"; fi
   # Le dossier dont git lance les crochets (core.hooksPath compris) : si ce n'est pas celui-ci,
   # le crochet posé ne tourne pas ; s'il est dans l'arbre de travail, une branche y pose les siens.
-  dossier_crochets=$(git rev-parse --path-format=absolute --git-path hooks)
-  if [ "$dossier_crochets" != "$crochets" ]; then
+  if ! dossier_crochets=$(git rev-parse --path-format=absolute --git-path hooks 2>/dev/null); then
+    echo "core.hooksPath ne désigne pas un dossier pour cet arbre : git n'y lance aucun crochet avant commit. Le corriger, puis y appeler $crochets/alpaga-contenu depuis un crochet pre-commit." >&2
+  elif [ "$dossier_crochets" != "$crochets" ]; then
     case "$dossier_crochets/" in
+      "$(git rev-parse --absolute-git-dir)"/* | "${crochets%/hooks}"/*) echo "git lance les crochets de $dossier_crochets (core.hooksPath), pas ceux de $crochets : appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2 ;;
       "$(pwd -P)"/*) echo "core.hooksPath désigne un dossier de l'arbre de travail ($dossier_crochets) : une branche y pose les crochets que git lance au commit. Le mettre hors de l'arbre, puis y appeler $crochets/alpaga-contenu depuis un crochet pre-commit." >&2 ;;
       *) echo "git lance les crochets de $dossier_crochets (core.hooksPath), pas ceux de $crochets : appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2 ;;
     esac
@@ -96,8 +98,10 @@ GIT_ATTR_SOURCE=$(git hash-object -t tree /dev/null)
 # Ni son .gitleaksignore, que gitleaks lit toujours à la racine de l'arbre : s'il existe, il doit
 # être celui posé avec le crochet, à l'octet près.
 ignore_pose=$(cat "$poses/alpaga-gitleaksignore")
-ignore_arbre=$(cat .gitleaksignore 2>/dev/null || true)
-if [ -L .gitleaksignore ] || { [ -n "$ignore_arbre" ] && [ "$ignore_arbre" != "$ignore_pose" ]; }; then
+ignore_arbre=""
+if fichier_ordinaire .gitleaksignore; then ignore_arbre=$(cat .gitleaksignore); fi
+if [ -L .gitleaksignore ] || { [ -e .gitleaksignore ] && [ ! -f .gitleaksignore ]; } ||
+  { [ -n "$ignore_arbre" ] && [ "$ignore_arbre" != "$ignore_pose" ]; }; then
   echo "Contenu interdit : le .gitleaksignore de cet arbre diffère de celui posé avec le crochet ; le commit est arrêté. Ce fichier se relit par une PR. Si main l'a changé, reposer le crochet depuis les fichiers de main : $reposer" >&2
   exit 1
 fi
