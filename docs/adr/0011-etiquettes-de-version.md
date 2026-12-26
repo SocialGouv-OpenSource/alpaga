@@ -1,44 +1,44 @@
 # 0011. Seule la publication automatique pose une étiquette de version
 
 - **Date** : 2026-12-26
-- **Statut** : proposé
+- **Statut** : accepté le 2026-12-26 (relu par l'équipe principale, la Synthèse et les onglets) ; mise en place en attente d'un propriétaire de l'organisation
 - **Équipe** : DEVOPS
 - **Équipes engagées** : toutes
-- **Tickets et PR** : #1329, #1365
+- **Tickets et PR** : #1329, #1365, #1406, #867
 
 ## Contexte
 
-Les clés de signature (mise à jour automatique, certificat Apple, magasin de clés Android) sont dans l'environnement GitHub `versions`. GitHub l'ouvre à tout lancement dont la référence est une étiquette `v*` : il compare un nom, pas l'origine du commit. La garde du Mac de l'utilisateur admet ces étiquettes de la même façon.
+Les clés de signature sont dans l'environnement GitHub `versions`, ouvert à tout lancement dont la référence est une étiquette `v*` : GitHub compare un nom, pas l'origine du commit. La garde du Mac de l'utilisateur fait de même.
 
-Aucune règle du dépôt ne porte sur les étiquettes. Rien ne lie donc une étiquette `v*` à `main` : le droit d'écriture suffit à en poser une, et le workflow lancé est celui du commit étiqueté.
-
-`version.yml` pose l'étiquette avec le jeton du workflow, que tout workflow de toute branche a aussi. Le détail est dans #1365.
+Aucune règle du dépôt ne porte sur les étiquettes. Le droit d'écriture suffit à en poser une, et le workflow lancé est celui du commit étiqueté. `version.yml` pose la sienne avec le jeton du workflow, que tout workflow de toute branche a aussi (#1365).
 
 ## Décision
 
-1. Une règle du dépôt réserve la création d'une étiquette `v*` à une identité : une application GitHub privée de l'organisation, qui n'a que le droit d'écrire le contenu de ce dépôt.
-2. Déplacer ou supprimer une étiquette `v*` est interdit à tous, sans contournement.
-3. Les deux règles couvrent aussi un nom qui contient `/` après `v` : dans une règle, `*` ne traverse pas `/`.
-4. L'application n'a aucune clé privée conservée. Elle ne donne son jeton qu'à `version.yml`, sur `main`, à l'événement `push` (fédération d'identité de GitHub).
-5. `version.yml` pose l'étiquette avec ce jeton. Le reste ne change pas : une version sort seule, à la fusion de sa PR.
+1. Une règle du dépôt réserve la création d'une étiquette `v*` à une application GitHub privée de l'organisation, qui n'a que le droit d'écrire le contenu de ce dépôt.
+2. Une seconde règle interdit à tous de déplacer ou de supprimer une étiquette `v*`. Les deux couvrent aussi un nom qui contient `/` après `v`.
+3. L'application n'a aucune clé privée conservée. Elle ne donne son jeton qu'à `version.yml`, sur `main`, à l'événement `push` (fédération d'identité de GitHub).
+4. `version.yml` pose l'étiquette avec ce jeton. Une version sort toujours seule, à la fusion de sa PR.
 
-Une étiquette `v*` ne peut alors être créée que par l'application, et l'application n'agit que pour `version.yml`, tel qu'il est dans `main`.
+Une étiquette `v*` ne peut alors être créée que par l'application, qui n'agit que pour `version.yml`, tel qu'il est dans `main`.
+
+**Rien n'est en place, et cet ADR ne change rien.** Tant qu'un propriétaire de l'organisation n'a pas créé l'application, sa politique et les deux règles, une étiquette `v*` se pose comme avant. La marche à suivre est dans #1365 ; les règles ne s'activent qu'après une version sortie avec l'application.
 
 ## Conséquences
 
-- Une étiquette `v*` posée à la main, ou par un workflow d'une branche, est refusée, même pour un essai. En retirer une demande à un administrateur de suspendre la règle.
-- `build.yml` perd `tags: ["v*"]` dans `on.push` : une étiquette posée par l'application le lancerait par `push`, en plus du lancement de `version.yml`, soit deux builds. Une fois les règles actives, le job de `version.yml` passe de `contents: write` à `contents: read`. Ces changements ont leur PR.
-- La garde du Mac (`outils/mac-local.sh`) est un `case` de bash, où `*` traverse `/`. Elle doit refuser une étiquette qui contient `/` après `v`.
-- La règle arrête l'erreur et tout ce qui n'est pas administrateur. Un administrateur du dépôt peut la défaire, et l'équipe travaille sous un compte administrateur.
-- La fusion dans `main` n'exige aucune relecture humaine, `version.yml` compris : c'est le point 4 de #1329, qui reste à décider.
-- La fédération d'identité est en préversion publique. Le repli : la clé de l'application, dans un environnement ouvert à `main` seul.
-- Cet ADR ne pose rien. Un propriétaire de l'organisation crée l'application et sa politique, puis les deux règles, dans l'ordre de #1365.
+- Une étiquette `v*` posée à la main, ou par un workflow d'une branche, est refusée, même pour un essai.
+- `build.yml` perd `tags: ["v*"]` dans `on.push` : sinon l'étiquette de l'application le lancerait une seconde fois. Une fois les règles actives, le job de `version.yml` passe à `contents: read`.
+- La garde du Mac (`outils/mac-local.sh`) doit refuser une étiquette qui contient `/` après `v` : son `case` de bash laisse `*` traverser `/`, une règle non.
+- Secours, si l'application ne donne pas son jeton : un administrateur suspend la règle de création, pose l'étiquette sur le commit de fusion de la PR de version, lance `build.yml` sur elle (`plateforme=toutes`), puis réactive la règle. Entre-temps, la création est ouverte à qui a le droit d'écriture. Retirer une étiquette posée par erreur demande de suspendre la seconde règle.
+- La règle arrête l'erreur et tout ce qui n'est pas administrateur : un administrateur peut la défaire, et l'équipe travaille sous un compte administrateur. La fusion dans `main` n'exige aucune relecture humaine (point 4 de #1329).
+- La fédération d'identité est en préversion publique. Repli : la clé de l'application, dans un environnement ouvert à `main` seul.
 
 ## Options écartées
 
-- **Le jeton du workflow en contournement** : la documentation de GitHub ne le prévoit pas, et ce jeton est celui de tous les workflows de toutes les branches.
-- **Des relecteurs exigés sur `versions`** : la seule voie qui garde les clés elles-mêmes, mais au moins deux accords humains par version, qui sort seule aujourd'hui (#592, #751), et rien pour le Mac. Elle peut s'ajouter à la règle.
-- **Une garde dans `build.yml`** : le fichier vient du commit étiqueté ; qui pose l'étiquette retire la garde.
-- **Ouvrir `versions` à `main` plutôt qu'aux étiquettes** : aussi sûr, sans identité nouvelle, mais `build.yml` est à réécrire et les étiquettes resteraient libres.
-- **Une clé de déploiement, ou la clé de l'application en secret** : un secret de plus, sans date de fin.
-- **Le reste** : la protection d'étiquettes d'origine, retirée en 2024 ; une règle d'organisation, réservée aux offres payantes ; les versions immuables, qui empêchent le retrait d'une version (#1140) ; les politiques des Actions, sans filtre par référence.
+Comparées dans #1365 :
+
+- **Le jeton du workflow en contournement** : c'est celui de tous les workflows de toutes les branches.
+- **Des relecteurs exigés sur `versions`** : seule voie qui garde les clés elles-mêmes, mais au moins deux accords humains par version, et rien pour le Mac. Elle peut s'ajouter.
+- **Une garde dans `build.yml`** : qui pose l'étiquette retire la garde, le fichier venant du commit étiqueté.
+- **Ouvrir `versions` à `main`** : `build.yml` est à réécrire, et les étiquettes resteraient libres.
+- **Publier sans PR de version (#867)** : `publier.yml` poserait l'étiquette à la demande, sur un commit hors de toute branche ; l'application n'agit que pour `version.yml`, à l'événement `push`.
+- **Clé de déploiement, règle d'organisation, versions immuables, politiques des Actions** : voir #1365.
