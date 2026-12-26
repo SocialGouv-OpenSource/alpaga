@@ -181,3 +181,16 @@ test("le message envoyé s'affiche mis en forme, sans ses marques (#988)", async
   // Aucune marque ne reste à l'écran.
   await expect(dernierMessage(page)).not.toContainText("#");
 });
+
+test("des lignes citées tapées « > < » restent dans un message qui n'est pas une réponse (#1021)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  // Le début d'une citation de repli (« > <@auteur> … ») n'est ôté que d'une réponse.
+  await ecrireEtChoisir(page, ["> <https://exemple.gouv.fr/demarche> : la procédure", "", "À appliquer dès lundi"]);
+  await saisie(page).press("End");
+  await saisie(page).press("Enter");
+  await expect(dernierMessage(page)).toContainText("À appliquer dès lundi");
+  await expect(dernierMessage(page).locator("blockquote")).toHaveText("https://exemple.gouv.fr/demarche : la procédure");
+});

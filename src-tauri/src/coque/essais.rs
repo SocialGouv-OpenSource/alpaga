@@ -905,6 +905,61 @@ fn le_plein_ecran_ne_tient_que_devant() {
     }
 }
 
+/// La page ouverte au lancement se voit proposer tout l'écran une fois, chargée et devant,
+/// dans quelque ordre que cela arrive. Rien ne le lui repropose ensuite.
+#[test]
+fn le_plein_ecran_du_lancement_se_propose_une_fois() {
+    let started = || {
+        let shell = Shell::new();
+        shell.add_empty(&TABLEAU, notes(), true);
+        shell.launching("tableau", true);
+        // Vide, elle n'a rien à demander.
+        assert!(!shell.take_offer("tableau"));
+        shell.reserve(&TABLEAU, notes()).unwrap();
+        shell
+    };
+    // Chargée avant de passer devant, ou après.
+    let shell = started();
+    shell.front_anew("tableau");
+    assert!(!shell.take_offer("tableau"));
+    shell.bring("tableau");
+    assert!(shell.take_offer("tableau") && !shell.take_offer("tableau"));
+    let shell = started();
+    shell.bring("tableau");
+    assert!(!shell.take_offer("tableau"));
+    shell.front_anew("tableau");
+    assert!(shell.take_offer("tableau"));
+    // Sortie du plein écran, rechargée, ou retrouvée après le chat : plus rien.
+    assert!(shell.enter_full("tableau") && shell.leave_full(false).is_some());
+    shell.front_anew("tableau");
+    assert!(!shell.take_offer("tableau"));
+    shell.bring(CHAT);
+    shell.bring("tableau");
+    assert!(!shell.take_offer("tableau"));
+
+    // Autre chose est passé devant, ou la page a fini, avant qu'elle soit chargée.
+    let leaving: [fn(&Shell); 3] = [
+        |shell| assert!(shell.bring(CHAT)),
+        |shell| assert!(shell.finish("tableau").is_some()),
+        |shell| shell.launching("tableau", false),
+    ];
+    for leave in leaving {
+        let shell = started();
+        shell.bring("tableau");
+        leave(&shell);
+        let _ = shell.reserve(&TABLEAU, notes());
+        shell.bring("tableau");
+        shell.front_anew("tableau");
+        assert!(!shell.take_offer("tableau"));
+    }
+    // Ouverte par un clic, on ne lui propose rien.
+    let shell = Shell::new();
+    shell.reserve(&TABLEAU, notes()).unwrap();
+    shell.bring("tableau");
+    shell.front_anew("tableau");
+    assert!(!shell.take_offer("tableau"));
+}
+
 /// Joue `round` 100 000 fois, ou pendant deux secondes sur une machine lente, et `beside` sans arrêt
 /// dans un autre fil.
 fn while_repeating(beside: impl Fn() + Sync, round: impl Fn(u32)) {

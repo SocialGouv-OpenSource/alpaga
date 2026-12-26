@@ -16,6 +16,7 @@ use std::{
     ffi::OsString,
     fmt, fs,
     io::Write,
+    ops::Range,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Condvar, Mutex, MutexGuard},
@@ -44,6 +45,12 @@ const MODELS_BYTES: usize = 1 << 20;
 /// Caractères d'une clé, au moins, pour qu'un texte qui la contient la porte
 /// ([`Service::names_key`]).
 const KEY_CHARS: usize = 16;
+
+/// Ce qui remplace la clé du service dans ce qui part au modèle
+/// ([`Service::redacted`]). Plus courte que toute clé qui compte : un texte
+/// qui la reçoit ne s'allonge pas, et le lot reste dans ses plafonds.
+pub(crate) const KEY_MARK: &str = "[clé retirée]";
+const _: () = assert!(KEY_MARK.len() <= KEY_CHARS);
 
 /// Le refus d'un nom de modèle qui porte la clé du service.
 pub(crate) const MODEL_HOLDS_KEY: &str = "Modèle refusé\u{a0}: il contient la clé du service.";
@@ -87,12 +94,84 @@ impl Service {
         Ok(api_root(&self.base_url))
     }
 
-    /// `text` porte la clé du service : il la contient, et elle fait au moins
-    /// `KEY_CHARS` caractères. Une clé plus courte est une valeur de
-    /// remplissage (« x ») que bien des noms contiennent sans rien en dire.
+    /// `text` porte la clé du service ([`Self::key_spans`]).
     pub(crate) fn names_key(&self, text: &str) -> bool {
-        self.key.chars().count() >= KEY_CHARS && text.contains(&self.key)
+        !self.key_spans(text).is_empty()
     }
+
+    /// `text` où chaque passage qui porte la clé du service
+    /// ([`Self::key_spans`]) est remplacé par [`KEY_MARK`] ; rien s'il ne la
+    /// porte pas. Le reste du texte ne change pas, caractères invisibles
+    /// compris.
+    pub(crate) fn redacted(&self, text: &str) -> Option<String> {
+        let spans = self.key_spans(text);
+        if spans.is_empty() {
+            return None;
+        }
+        let mut kept = String::with_capacity(text.len());
+        let mut from = 0;
+        for span in spans {
+            kept.push_str(&text[from..span.start]);
+            kept.push_str(KEY_MARK);
+            from = span.end;
+        }
+        kept.push_str(&text[from..]);
+        Some(kept)
+    }
+
+    /// Les passages de `text`, en octets, qui portent la clé du service : ses
+    /// caractères dans l'ordre, séparés ou non par des caractères qui ne
+    /// s'affichent pas, ou seulement comme un blanc ([`hides_key`]). Coupée
+    /// par l'un d'eux, un modèle la lirait encore. La clé se compare sans ces
+    /// caractères. Une clé de moins de `KEY_CHARS` caractères ne compte pas :
+    /// c'est une valeur de remplissage (« x ») que bien des textes contiennent
+    /// sans rien en dire.
+    fn key_spans(&self, text: &str) -> Vec<Range<usize>> {
+        let key: Vec<char> = self.key.chars().filter(|&c| !hides_key(c)).collect();
+        if key.len() < KEY_CHARS {
+            return Vec::new();
+        }
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let mut spans = Vec::new();
+        let mut start = 0;
+        while start < chars.len() {
+            match key_end(&chars, start, &key) {
+                Some(end) => {
+                    let end_byte = chars.get(end).map_or(text.len(), |&(byte, _)| byte);
+                    spans.push(chars[start].0..end_byte);
+                    start = end;
+                }
+                None => start += 1,
+            }
+        }
+        spans
+    }
+}
+
+/// Un caractère qui peut couper la clé sans la cacher à un modèle : il ne
+/// s'affiche pas, ou seulement comme un blanc (`texte::invisible`), ou c'est
+/// un caractère de mise en forme (`texte::is_format`).
+fn hides_key(c: char) -> bool {
+    crate::texte::invisible(c) || crate::texte::is_format(c)
+}
+
+/// L'indice, dans `chars`, qui suit la clé `key` lue à partir de `start`, des
+/// caractères [`hides_key`] permis entre deux des siens ; rien si elle ne s'y
+/// lit pas.
+fn key_end(chars: &[(usize, char)], start: usize, key: &[char]) -> Option<usize> {
+    let mut at = start;
+    for (rank, &wanted) in key.iter().enumerate() {
+        if rank > 0 {
+            while chars.get(at).is_some_and(|&(_, c)| hides_key(c)) {
+                at += 1;
+            }
+        }
+        if chars.get(at)?.1 != wanted {
+            return None;
+        }
+        at += 1;
+    }
+    Some(at)
 }
 
 /// Ce qu'un lancement demande. Ne s'affiche pas : la clé y est.
@@ -568,9 +647,9 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
     let stderr = super::drain(child.stderr.take());
     let started = Instant::now();
     let end = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break End::Exited,
-            Ok(None) => {}
+        match super::exited(&mut child) {
+            Ok(true) => break End::Exited,
+            Ok(false) => {}
             Err(e) => {
                 super::stop(&mut child);
                 return Err(e).context("attente d'iterion");
@@ -594,11 +673,15 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
         if closing.elapsed() >= super::LINGER {
             if end == End::Exited {
                 super::stop(&mut child);
-                bail!("iterion a fini, mais un de ses descendants tourne encore\u{a0}: arrêté");
+                bail!("iterion a fini, mais un de ses descendants garde ses sorties ouvertes");
             }
             return Ok(Exit::silent(end));
         }
         std::thread::sleep(super::POLL);
+    }
+    // Fini sans être relevé (`exited`) : il l'est maintenant, ses sorties fermées.
+    if end == End::Exited {
+        child.wait().context("attente d'iterion")?;
     }
     Ok(Exit {
         end,

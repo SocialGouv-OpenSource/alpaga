@@ -54,7 +54,7 @@ fn output(points: Vec<Value>) -> Value {
 
 /// La synthèse que donne une sortie acceptée.
 fn summary(output: &Value) -> Summary {
-    validated(output, &batch()).expect("une sortie acceptée").expect("une synthèse")
+    validated(output, &batch(), &|_| false).expect("une sortie acceptée").expect("une synthèse")
 }
 
 /// Les titres des points gardés, dans l'ordre.
@@ -110,12 +110,15 @@ fn une_adresse_web_absente_du_lot_est_retiree() {
 
 #[test]
 fn l_extrait_d_une_source_fait_280_caracteres_au_plus_sans_caractere_invisible() {
-    // Des lettres accentuées : deux octets chacune.
-    let long = format!("\u{202e}Début\u{200b} {}", "é".repeat(400));
+    // Des lettres accentuées : deux octets chacune. Sans blanc avant la borne, la coupe tombe
+    // entre deux caractères.
+    let long = format!("\u{202e}Début\u{200b}{}", "é".repeat(400));
     let excerpt = source(&message(1, &long, None)).excerpt;
     assert_eq!(excerpt.chars().count(), 280);
-    assert!(excerpt.starts_with("Début ééé"), "{excerpt}");
+    assert!(excerpt.starts_with("Débutééé"), "{excerpt}");
     assert!(!excerpt.contains('\u{202e}') && !excerpt.contains('\u{200b}'), "{excerpt:?}");
+    // Avec un blanc avant la borne : le mot qu'elle traverse sort entier.
+    assert_eq!(source(&message(1, &format!("Début {}", "é".repeat(400)), None)).excerpt, "Début");
     // Un texte court reste entier, sur une ligne.
     assert_eq!(source(&message(1, " Bonjour,\nà demain\u{a0}! ", None)).excerpt, "Bonjour, à demain\u{a0}!");
 }
@@ -124,15 +127,15 @@ fn l_extrait_d_une_source_fait_280_caracteres_au_plus_sans_caractere_invisible()
 fn des_points_qui_ne_sont_pas_un_tableau_font_refuser_la_sortie() {
     for points in [json!("pas un tableau"), json!({ "0": point("Dans un objet", json!(["m1"])) }), Value::Null] {
         let said = json!({ "nothing": false, "title": "x", "points": points });
-        assert_eq!(validated(&said, &batch()), Err(Invalid::Points), "{said}");
+        assert_eq!(validated(&said, &batch(), &|_| false), Err(Invalid::Points), "{said}");
     }
-    assert_eq!(validated(&json!({ "nothing": false, "title": "x" }), &batch()), Err(Invalid::Points));
+    assert_eq!(validated(&json!({ "nothing": false, "title": "x" }), &batch(), &|_| false), Err(Invalid::Points));
 }
 
 #[test]
 fn une_sortie_qui_n_est_pas_un_objet_est_refusee() {
     for said in [json!([output(vec![point("Dans un tableau", json!(["m1"]))])]), json!("texte"), Value::Null] {
-        assert_eq!(validated(&said, &batch()), Err(Invalid::NotObject), "{said}");
+        assert_eq!(validated(&said, &batch(), &|_| false), Err(Invalid::NotObject), "{said}");
     }
 }
 
@@ -234,15 +237,14 @@ fn sans_rien_a_signaler_il_n_y_a_pas_de_synthese() {
     // `nothing` doit être un booléen : absent ou d'un autre genre, la sortie est refusée.
     for nothing in [json!("false"), json!(0), Value::Null] {
         let said = json!({ "nothing": nothing, "title": "x", "points": valid() });
-        assert_eq!(validated(&said, &batch()), Err(Invalid::Nothing), "{said}");
+        assert_eq!(validated(&said, &batch(), &|_| false), Err(Invalid::Nothing), "{said}");
     }
-    assert_eq!(validated(&json!({ "title": "x", "points": valid() }), &batch()), Err(Invalid::Nothing));
+    assert_eq!(validated(&json!({ "title": "x", "points": valid() }), &batch(), &|_| false), Err(Invalid::Nothing));
     // Rien à signaler, même si des points suivent, ou si le reste est mal formé.
-    assert_eq!(validated(&json!({ "nothing": true, "title": "x", "points": valid() }), &batch()), Ok(None));
-    assert_eq!(validated(&json!({ "nothing": true, "title": "", "points": null }), &batch()), Ok(None));
-    // Aucun point valide : rien à signaler non plus.
-    assert_eq!(validated(&output(vec![]), &batch()), Ok(None));
-    assert_eq!(validated(&output(vec![point("Inconnu", json!(["m9"]))]), &batch()), Ok(None));
+    assert_eq!(validated(&json!({ "nothing": true, "title": "x", "points": valid() }), &batch(), &|_| false), Ok(None));
+    assert_eq!(validated(&json!({ "nothing": true, "title": "", "points": null }), &batch(), &|_| false), Ok(None));
+    // Aucun point : rien à signaler non plus.
+    assert_eq!(validated(&output(vec![]), &batch(), &|_| false), Ok(None));
 }
 
 #[test]
@@ -258,11 +260,11 @@ fn une_synthese_sans_titre_lisible_recoit_le_titre_fixe() {
     assert_eq!(summary(&titled(json!("  Un vrai titre  "))).title, "Un vrai titre");
     // Un titre qui n'est pas une chaîne : la sortie n'a pas la forme convenue.
     for title in [json!(12), Value::Null, json!(["titre"])] {
-        assert_eq!(validated(&titled(title.clone()), &batch()), Err(Invalid::Title), "{title}");
+        assert_eq!(validated(&titled(title.clone()), &batch(), &|_| false), Err(Invalid::Title), "{title}");
     }
     let mut untitled = titled(json!("x"));
     untitled.as_object_mut().unwrap().remove("title");
-    assert_eq!(validated(&untitled, &batch()), Err(Invalid::Title));
+    assert_eq!(validated(&untitled, &batch(), &|_| false), Err(Invalid::Title));
 }
 
 #[test]
@@ -308,7 +310,7 @@ fn un_texte_cache_dans_des_caracteres_invisibles_ne_reste_pas() {
     said["title"] = json!(format!("Conseil{hidden}"));
     let mut batch = batch();
     batch.messages[0].text = format!("Bonjour{hidden} à tous.");
-    let kept = validated(&said, &batch).expect("une sortie acceptée").expect("une synthèse");
+    let kept = validated(&said, &batch, &|_| false).expect("une sortie acceptée").expect("une synthèse");
     assert_eq!(kept.title, "Conseil");
     assert_eq!((kept.items[0].title.as_str(), kept.items[0].summary.as_str()), ("Budget voté", "Le budget est voté."));
     assert_eq!(kept.items[0].sources[0].excerpt, "Bonjour à tous.");
@@ -332,7 +334,7 @@ fn une_adresse_de_messagerie_en_lien_absente_du_lot_est_retiree() {
         "Voir <MAILTO:rh@ailleurs.exemple.invalid> ou mailto:rh@ailleurs.exemple.invalid, sinon mailto:accueil@intranet.exemple.invalid."
     );
     said["title"] = json!("L'hôtel:Paris et metadata:x restent");
-    let kept = validated(&said, &batch).expect("une sortie acceptée").expect("une synthèse");
+    let kept = validated(&said, &batch, &|_| false).expect("une sortie acceptée").expect("une synthèse");
     assert_eq!(kept.items[0].title, "[Écrire au support]()");
     assert_eq!(kept.items[0].summary, "Voir <> ou, sinon mailto:accueil@intranet.exemple.invalid.");
     assert_eq!(kept.title, "L'hôtel:Paris et metadata:x restent");
@@ -400,7 +402,7 @@ fn un_point_garde_ses_dix_premieres_sources() {
     let said = output(vec![point("Trente sources", cited(1..=30)), point("Dix sources", cited(21..=30))]);
     let journal = Journal::default();
     let kept = tracing::dispatcher::with_default(&journal.subscriber(), || {
-        validated(&said, &batch).expect("une sortie acceptée").expect("une synthèse")
+        validated(&said, &batch, &|_| false).expect("une sortie acceptée").expect("une synthèse")
     });
     let sources = |item: &DigestItem| item.sources.iter().map(|source| source.event_id.clone()).collect::<Vec<_>>();
     let events = |ids: std::ops::RangeInclusive<usize>| ids.map(|n| format!("$evenement{n}")).collect::<Vec<_>>();
@@ -411,4 +413,74 @@ fn un_point_garde_ses_dix_premieres_sources() {
     assert_eq!(text.matches("sources coupées").count(), 1, "{text}");
     assert!(text.contains("30 citées, 10 gardées"), "{text}");
     assert!(!text.contains("reconnaissable"), "le journal cite le lot : {text}");
+}
+
+#[test]
+fn des_points_tous_rejetes_refusent_la_sortie_en_entier() {
+    let capitalised = json!({ "title": "Jeudi", "summary": "La mise en production est jeudi.", "importance": "Important", "sources": ["m1"] });
+    for points in [
+        vec![point("Inconnu", json!(["m9"]))],
+        vec![capitalised],
+        vec![point("En chaîne", json!("m1")), point("En nombres", json!([1]))],
+    ] {
+        assert_eq!(validated(&output(points.clone()), &batch(), &|_| false), Err(Invalid::NoValidPoint), "{points:?}");
+    }
+    // Un point valide suffit : les autres sont rejetés seuls.
+    let kept = summary(&output(vec![point("Inconnu", json!(["m9"])), point("Valide", json!(["m1"]))]));
+    assert_eq!(kept.items.len(), 1);
+}
+
+#[test]
+fn un_texte_trop_long_se_coupe_entre_deux_mots() {
+    assert_eq!(cut("un deux trois", 7), "un deux");
+    assert_eq!(cut("un deux trois", 9), "un deux");
+    assert_eq!(cut("un deux  trois", 8), "un deux");
+    assert_eq!(cut("court", 9), "court");
+    // Sans blanc avant la borne : entre deux caractères.
+    assert_eq!(cut("abcdefgh", 3), "abc");
+}
+
+/// Une clé à cheval sur la borne d'un titre, d'un résumé ou d'un extrait
+/// sort entière avec son mot : aucun de ses débuts ne reste, que le filtre de
+/// la clé ne reconnaîtrait pas.
+#[test]
+fn une_cle_a_cheval_sur_une_borne_sort_entiere() {
+    const KEY: &str = "sk-FACTICE-essai-1021-coupe-7d1e4b";
+    let padded = |max: usize| format!("{} {KEY} fin", "mot ".repeat((max - 10) / 4).trim_end());
+    let mut said = output(vec![json!({
+        "title": "Un point", "summary": padded(1000), "importance": "act", "sources": ["m4"],
+    })]);
+    said["title"] = json!(padded(200));
+    let mut batch = batch();
+    batch.messages.push(message(4, &padded(280), None));
+    let summary = validated(&said, &batch, &|_| false).expect("une sortie acceptée").expect("une synthèse");
+    let item = &summary.items[0];
+    for text in [&summary.title, &item.summary, &item.sources[0].excerpt] {
+        assert!(!text.contains("sk-"), "un début de la clé reste : {text:?}");
+        assert!(text.ends_with("mot"), "{text:?}");
+    }
+}
+
+/// La clé coupée par un blanc, à cheval sur la borne d'un titre (200) et
+/// d'un résumé (1 000) : la coupe tomberait sur ce blanc et garderait son
+/// début. Elle se juge donc sur le texte du modèle, avant la coupe.
+#[test]
+fn une_cle_coupee_par_un_blanc_se_juge_avant_la_coupe() {
+    const KEY: &str = "sk-FACTICE-essai-1021-blanc-3c8f1a";
+    let service =
+        crate::iterion::workflow::Service::new("https://modeles.exemple.invalid/v1".to_owned(), KEY.to_owned());
+    let holds = |text: &str| service.names_key(text);
+    let (head, tail) = KEY.split_at(20);
+    let point = |title: &str, summary: String, source: &str| json!({ "title": title, "summary": summary, "importance": "act", "sources": [source] });
+    let cut_point = point("Coupe", format!("{} {head} {tail}", "r".repeat(970)), "m2");
+    let mut said = output(vec![point("Garde", "Rien de secret.".to_owned(), "m1"), cut_point.clone()]);
+    said["title"] = json!(format!("{} {head} {tail}", "t".repeat(170)));
+    let kept = validated(&said, &batch(), &holds).expect("une sortie acceptée").expect("une synthèse");
+    assert_eq!(kept.title, NO_TITLE);
+    assert_eq!(titles(&kept), ["Garde"]);
+    // Le témoin : sans ce jugement, la coupe laisse le début de la clé.
+    let blind = validated(&said, &batch(), &|_| false).unwrap().unwrap();
+    assert!(blind.title.ends_with(head), "{}", blind.title);
+    // Seuls des points qui la portent : rien à signaler, pas une sortie refusée.
+    assert_eq!(validated(&output(vec![cut_point]), &batch(), &holds), Ok(None));
 }
