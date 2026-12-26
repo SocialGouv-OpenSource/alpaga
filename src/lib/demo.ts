@@ -285,7 +285,11 @@ const DIGEST: "full" | "empty" | "failing" | "hostile" | null = (() => {
  * `?refus-synthese-service` (le service refuse la clé, à « Vérifier » comme à « Essayer »),
  * `?refus-synthese-moteur` (le premier téléchargement s'arrête à 50 %, le suivant aboutit),
  * `?refus-synthese-reglages` (le moteur refuse d'enregistrer les réglages et de désactiver) et
- * `?refus-synthese-cle` (la première fenêtre de confirmation est refusée, les suivantes confirmées).
+ * `?refus-synthese-cle` (la première fenêtre de confirmation est refusée, les suivantes confirmées) et
+ * `?refus-synthese-canal` (le premier « Ajouter » d'un canal rejoint depuis est refusé, comme un
+ * canal dont la règle d'accès n'est pas encore connue).
+ * `?synthese-a-confirmer`, avec `?synthese` : « Tous » est rangé, et des canaux rejoints depuis
+ * attendent d'être ajoutés ou écartés.
  * La fenêtre de confirmation de l'adresse, où le vrai moteur fait saisir la clé, est simulée :
  * l'adresse attend (`pendingAddress`), puis la décision arrive seule, `DEMO_KEY_WINDOW` ms plus tard.
  * `?synthese-moteur-absent`, avec `?synthese` : la Synthèse est activée, mais son moteur est à
@@ -304,6 +308,8 @@ const DIGEST_FLAGS = (() => {
     unreadable: params.has("synthese-illisible"),
     engineAbsent: params.has("synthese-moteur-absent"),
     keyRefused: params.has("refus-synthese-cle"),
+    roomRefused: params.has("refus-synthese-canal"),
+    toConfirm: params.has("synthese-a-confirmer"),
   };
 })();
 /** Le temps que la fenêtre de confirmation simulée met à décider, en ms. */
@@ -1001,10 +1007,13 @@ function demoDigest(
     excludedRooms: [],
     config: {
       service: { baseUrl: "https://modeles.exemple.fr/v1", model: "modele-de-demonstration", effort: null },
-      scope: {
-        kind: "selected",
-        rooms: ["annonces", "migration", "produit", "incidents", "general", "dm-ml", "atlas-dev", "dev-front"],
-      },
+      // `?synthese-a-confirmer` : « Tous », rangé avant que d'autres canaux ne soient rejoints.
+      scope: DIGEST_FLAGS.toConfirm
+        ? { kind: "all", rooms: ["annonces", "atlas-dev", "dev-front", "general", "incidents", "migration", "produit"], dismissed: [] }
+        : {
+            kind: "selected",
+            rooms: ["annonces", "migration", "produit", "incidents", "general", "dm-ml", "atlas-dev", "dev-front"],
+          },
       brief: "Signale ce qui me demande une action, puis les décisions et les incidents. Laisse de côté les échanges du café.",
       answers: {
         role: "Cheffe de projet",
@@ -1267,6 +1276,8 @@ export function createDemoBackend(): Backend {
   let digestToken = 0;
   /** `?refus-synthese-cle` : décisions de la fenêtre encore à refuser. */
   let digestKeyRefusals = DIGEST_FLAGS.keyRefused ? 1 : 0;
+  /** `?refus-synthese-canal` : « Ajouter » encore à refuser. */
+  let digestRoomRefusals = DIGEST_FLAGS.roomRefused ? 1 : 0;
   /** L'état rangé, avec ses listes de canaux recalculées, annoncé comme le fait le moteur (`changed`). */
   const digestChanged = (next: DigestState) => {
     const config = next.config;
@@ -1967,6 +1978,10 @@ export function createDemoBackend(): Backend {
     },
     digestRoomInclude: async (roomId) => {
       await pause(100);
+      if (digestRoomRefusals > 0) {
+        digestRoomRefusals--;
+        throw new Error(`Canal «\u00a0${roomId}\u00a0» refusé\u00a0: sa règle d'accès n'est pas encore connue. Réessayez dans un instant.`);
+      }
       const refused = demoRoomRefusal(channels, roomId);
       if (refused) throw new Error(refused);
       const scope = digest.config?.scope;

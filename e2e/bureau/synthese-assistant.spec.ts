@@ -1160,3 +1160,55 @@ test.describe("« Suivant » à la souris pendant le téléchargement du moteur 
     await expect(etape(page, "Les canaux")).toBeFocused();
   });
 });
+
+test.describe("canaux rejoints depuis, à confirmer (#1023)", () => {
+  const reglages = (page: Page) => page.getByRole("main", { name: "Synthèse" }).getByRole("button", { name: "Réglages" });
+  const ajouter = (page: Page) => fenetre(page).getByRole("button", { name: /^Ajouter / });
+  /** Le haut de chaque bouton « Ajouter », dans l'ordre : ce qui glisserait sous le pointeur. */
+  const hauts = async (page: Page) => {
+    const boites = await Promise.all((await ajouter(page).all()).map((b) => b.boundingBox()));
+    return boites.map((b) => Math.round(b?.y ?? -1));
+  };
+  /** Les réglages ouverts, « Tous » rangé, des canaux rejoints depuis à confirmer. */
+  async function ouvrir(page: Page, ...drapeaux: string[]) {
+    await ouvrirDemo(page, avec("/?synthese", "synthese-a-confirmer", ...drapeaux));
+    await ligne(page).click();
+    await reglages(page).click();
+    await expect(titreReglages(page)).toBeVisible();
+    await expect(ajouter(page).nth(1)).toBeVisible();
+  }
+
+  test("« Ajouter » refusé, puis réessayé au même endroit : le même canal, les rangées n'ont pas bougé", async ({ page }) => {
+    await ouvrir(page, "refus-synthese-canal");
+    const cible = ajouter(page).nth(1);
+    // La fenêtre défile : le pointeur se pose sur le bouton à l'écran.
+    await cible.scrollIntoViewIfNeeded();
+    const avant = await hauts(page);
+    const nom = ((await cible.getAttribute("aria-label")) ?? "").replace(/^Ajouter /, "");
+    const dessus = await ajouter(page).nth(0).getAttribute("aria-label");
+    const boite = await cible.boundingBox();
+    if (!boite) throw new Error("pas de bouton « Ajouter » à l'écran");
+    const x = boite.x + boite.width / 2;
+    const y = boite.y + boite.height / 2;
+    await page.mouse.click(x, y);
+    await expect(erreur(page)).toContainText("Réessayez dans un instant");
+    // Le refus paraît sous les rangées : aucune n'a glissé sous le pointeur.
+    expect(await hauts(page)).toEqual(avant);
+    await page.mouse.click(x, y);
+    await expect(fenetre(page).getByRole("button", { name: `${nom} ajouté aux canaux lus` })).toBeVisible();
+    // La rangée du dessus attend toujours, et rien n'a bougé à l'acceptation non plus.
+    await expect(fenetre(page).getByRole("button", { name: dessus ?? "" })).not.toHaveAttribute("aria-disabled", "true");
+    expect((await hauts(page)).slice(0, 1)).toEqual(avant.slice(0, 1));
+  });
+
+  test("un double-clic sur « Ajouter » ne range que sa rangée", async ({ page }) => {
+    await ouvrir(page);
+    const cible = ajouter(page).nth(0);
+    const nom = ((await cible.getAttribute("aria-label")) ?? "").replace(/^Ajouter /, "");
+    const suivante = await ajouter(page).nth(1).getAttribute("aria-label");
+    await cible.dblclick();
+    await expect(fenetre(page).getByRole("button", { name: `${nom} ajouté aux canaux lus` })).toBeVisible();
+    await expect(fenetre(page).getByRole("button", { name: suivante ?? "" })).not.toHaveAttribute("aria-disabled", "true");
+    await expect(fenetre(page).getByRole("status").filter({ hasText: `${nom} ajouté aux canaux lus.` })).toHaveCount(1);
+  });
+});

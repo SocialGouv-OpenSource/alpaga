@@ -531,11 +531,6 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
   };
   return (
     <>
-      {/* En place même sans canal à confirmer : le dernier geste reste dit ; un refus, tout de suite. */}
-      <p className="field-hint" role="status" style={{ margin: 0 }}>
-        {told && !told.refused ? told.text : null}
-      </p>
-      <Problem text={told?.refused ? told.text : null} />
       {order.current.length > 0 && (
         <fieldset className="choice-group" style={{ gap: 4 }}>
           <legend className="label">Canaux rejoints depuis, à confirmer</legend>
@@ -554,14 +549,20 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
           ))}
         </fieldset>
       )}
+      {/* Sous les rangées, jamais au-dessus : un texte qui paraît ne les pousse pas sous le pointeur,
+          et « Réessayer » au même endroit retombe sur la même rangée. En place même vides. */}
+      <p className="field-hint" role="status" style={{ margin: 0 }}>
+        {told && !told.refused ? told.text : null}
+      </p>
+      <Problem text={told?.refused ? told.text : null} />
     </>
   );
 }
 
 /**
- * Une rangée à confirmer. Rangée, elle reste à sa place : le bouton choisi dit « Ajouté » ou
- * « Écarté » et garde le focus, inerte (`aria-disabled`), l’autre part. Rien ne remonte sous le
- * pointeur ni sous le focus : un double-clic, ou la frappe suivante, ne range pas la rangée d’après.
+ * Une rangée à confirmer. Rangée, elle reste à sa place, ses deux boutons aussi, inertes
+ * (`aria-disabled`) : le choisi dit « Ajouté » ou « Écarté ». Rien ne remonte ni ne disparaît sous
+ * le pointeur ou le focus : un double-clic, ou la frappe suivante, ne range pas la rangée d’après.
  */
 function PendingRow({
   name,
@@ -580,30 +581,24 @@ function PendingRow({
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
       <bdi style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</bdi>
-      {done !== false && (
-        <button
-          key="add"
-          type="button"
-          className="btn btn-secondary btn-sm"
-          aria-label={done ? `${name} ajouté aux canaux lus` : `Ajouter ${name}`}
-          aria-disabled={inert || undefined}
-          onClick={act(true)}
-        >
-          {done ? "Ajouté" : "Ajouter"}
-        </button>
-      )}
-      {done !== true && (
-        <button
-          key="dismiss"
-          type="button"
-          className="btn btn-secondary btn-sm"
-          aria-label={done === false ? `${name} écarté` : `Écarter ${name}`}
-          aria-disabled={inert || undefined}
-          onClick={act(false)}
-        >
-          {done === false ? "Écarté" : "Écarter"}
-        </button>
-      )}
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        aria-label={done ? `${name} ajouté aux canaux lus` : `Ajouter ${name}`}
+        aria-disabled={inert || undefined}
+        onClick={act(true)}
+      >
+        {done ? "Ajouté" : "Ajouter"}
+      </button>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        aria-label={done === false ? `${name} écarté` : `Écarter ${name}`}
+        aria-disabled={inert || undefined}
+        onClick={act(false)}
+      >
+        {done === false ? "Écarté" : "Écarter"}
+      </button>
     </div>
   );
 }

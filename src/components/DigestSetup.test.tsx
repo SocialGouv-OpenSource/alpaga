@@ -470,7 +470,11 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(says("2 canaux lus.")).toBe(true);
     const doneButton = document.querySelector<HTMLButtonElement>('button[aria-label="#canal-beta ajouté aux canaux lus"]');
     expect(doneButton?.getAttribute("aria-disabled")).toBe("true");
-    expect(document.querySelector('button[aria-label="Écarter #canal-beta"]')).toBeNull();
+    // L'autre bouton reste à sa place, inerte : rien ne disparaît sous le focus ni sous le pointeur.
+    const other = document.querySelector<HTMLButtonElement>('button[aria-label="Écarter #canal-beta"]') as HTMLButtonElement;
+    expect(other.getAttribute("aria-disabled")).toBe("true");
+    await click(other);
+    expect(engine.dismisses).toHaveLength(0);
   });
 
   // ------------------------------------------------------------------ une fenêtre ordinaire
