@@ -27,6 +27,7 @@ Reconnaître la parole demande un moteur de calcul en C++ et un modèle de plusi
 - Le code entre dans `main` sans alourdir l'app des agents, ni lui donner de dépendance en C++.
 - Un code éteint peut se casser sans bruit. Sa partie en Rust passe donc dans les essais ordinaires, avec un modèle factice, et `voix.yml` compile la vraie bibliothèque quand ce code change, puis une fois par semaine.
 - Qui installe un poste pose le modèle et ses empreintes lui-même. Elles gardent d'une erreur ou d'un fichier abîmé, pas de quelqu'un qui peut écrire sur ce poste.
+- L'équipe du chat a accepté `ct2rs-sys` dans ces termes : optionnelle, éteinte, version épinglée (#1284). Une montée de version se relit comme celle d'une dépendance native.
 - Les licences de la bibliothèque et du modèle sont permissives, et leurs textes se livrent avec le modèle. Changer de moteur de calcul demande de refaire cette vérification.
 - Sous Windows, la bibliothèque doit être compilée optimisée : sinon, une phrase attend plusieurs fois plus longtemps. Un build Windows avec `voix` doit le vérifier.
 - **Avant de l'allumer**, il reste à prouver dans une vraie app, sur Mac, qu'un micro coupé ne se rouvre pas (#1285).
