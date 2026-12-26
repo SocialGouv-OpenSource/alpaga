@@ -16,7 +16,8 @@
 #   pas (`UNLICENSED`, `SEE LICENSE IN …`) : ils se relisent à la main.
 # - Affiche les licences présentes, avec leur nombre.
 # Limites : la licence est celle que le paquet déclare, pas celle de ses fichiers. Seules les
-# licences GNU sont refusées : une autre licence à copyleft passerait, d'où la liste affichée.
+# licences GNU sont refusées : une autre licence à copyleft fort passerait, et la liste
+# affichée se relit pour cela.
 # Un fichier illisible ou d'un autre format fait échouer (code 2), jamais réussir.
 set -euo pipefail
 

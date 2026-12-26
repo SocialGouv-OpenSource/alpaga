@@ -118,10 +118,6 @@ jobs:
                   | @tsv' \
               | sort -t "$(printf '\t')" -k1,1nr -k2,2
             echo "::endgroup::"
-            # Provisoire, pour la mesure de #1373 : les licences de chaque paquet.
-            echo "::group::$manifeste, paquet par paquet"
-            cargo deny --locked --manifest-path "$manifeste" --config deny.toml --color never list --layout crate
-            echo "::endgroup::"
           done
 
   # Une faille sur main : un ticket P0, ou un commentaire sur celui qui est déjà ouvert.

@@ -48,7 +48,24 @@ allow = [
     # Copyleft limité au fichier modifié : il ne s'étend pas au reste de l'app.
     "MPL-2.0",
 ]
-# Une seule configuration pour deux arbres de dépendances : une licence ou une exception qui ne
-# sert qu'à l'un des deux n'est pas signalée dans l'autre.
+# Une seule liste pour deux arbres de dépendances : une licence permise qui ne sert qu'à l'un des
+# deux n'est pas signalée dans l'autre.
 unused-allowed-license = "allow"
-unused-license-exception = "allow"
+
+# Les exceptions : une licence permise pour un seul paquet, et la raison. Une exception qui ne
+# sert plus est signalée dans le journal par un avertissement : la retirer. Celle de ksni ne sert
+# qu'à l'app : son avertissement est attendu dans le lancement de la TUI.
+
+# Unlicense : un abandon de droits au domaine public, sans condition. Le seul paquet qui ne
+# déclare qu'elle. ksni porte l'icône de la zone de notification sous Linux ; il entre par
+# tauri (option `linux-ksni`), puis tray-icon.
+[[licenses.exceptions]]
+crate = "ksni"
+allow = ["Unlicense"]
+
+# CDLA-Permissive-2.0 : une licence permissive pour des données, ici la liste des autorités de
+# certification de Mozilla. Le paquet entre par rustls-platform-verifier, pour la seule cible
+# wasm32, qu'Alpaga ne construit pas : il compte parce que toutes les cibles comptent.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
