@@ -195,9 +195,9 @@ function placeSansZoom() {
 function disposer(encore = true) {
   const cases = produits.length + departements.length;
   const style = getComputedStyle(mur);
-  const [ecart, marge] = [Number.parseFloat(style.columnGap), 2 * Number.parseFloat(style.paddingTop)];
+  const ecart = Number.parseFloat(style.columnGap);
   const dedans = mur.clientWidth;
-  const [largeur, hauteur] = [dedans - marge, scene.clientHeight - marge];
+  const [largeur, hauteur] = [dedans - 2 * Number.parseFloat(style.paddingLeft), mur.clientHeight - 2 * Number.parseFloat(style.paddingTop)];
   if (!cases || largeur <= 0) return;
   const colonnes = (taille, large = largeur) => Math.max(1, Math.floor((large + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
   // En plein écran, ou sur un écran que l'on touche : 44 px de haut au moins (`parc.css`).
@@ -211,7 +211,10 @@ function disposer(encore = true) {
   mur.style.fontSize = `${taille}px`;
   mur.style.setProperty("--colonnes", Math.min(colonnes(taille), cases));
   // Sous Windows, une barre de défilement qui paraît prend sa place sur les tuiles.
-  if (encore === true && mur.clientWidth !== dedans) disposer(false);
+  if (encore === true && mur.clientWidth !== dedans) return disposer(false);
+  // Atteinte, une tuile grandit de 5 %, et de 5 px au plus par bord : la marge du mur est faite pour.
+  const { offsetWidth, offsetHeight } = tuiles[0] ?? mur;
+  mur.style.setProperty("--grossir", 1 + Math.min(0.05, 10 / Math.max(offsetWidth, offsetHeight)));
 }
 /** Taille de la scène quand le panneau a été décalé : à une autre taille, il reprend sa place. */
 let tailleDuDecalage = "";
