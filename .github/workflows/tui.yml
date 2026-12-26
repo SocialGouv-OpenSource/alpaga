@@ -29,6 +29,8 @@ on:
       - "src-tauri/ruma-common/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
       - ".github/workflows/tui.yml"
   push:
     branches: [main]
@@ -40,6 +42,8 @@ on:
       - "src-tauri/ruma-common/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
       - ".github/workflows/tui.yml"
   workflow_dispatch:
   # Appelé par checks.yml dans la file de fusion (#772).
@@ -76,10 +80,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
+      - uses: ./.github/actions/rust
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: cache
@@ -239,9 +240,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-apple-darwin
 
       # Le même dossier que tui-version.yml : il reste d'un lancement à l'autre.

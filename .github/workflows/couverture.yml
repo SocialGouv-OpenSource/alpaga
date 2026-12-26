@@ -44,9 +44,8 @@ jobs:
           persist-credentials: false
 
       # llvm-tools : les outils de LLVM dont cargo-llvm-cov tire ses rapports.
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           components: llvm-tools-preview
 
       - name: Bibliothèques système de Tauri
