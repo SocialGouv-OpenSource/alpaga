@@ -1,5 +1,7 @@
 # Les dépendances connues comme vulnérables : npm audit, et cargo audit sur le Cargo.lock de
-# l'app et sur celui de la TUI. Seulement Linux, sans les jobs Mac ni Windows de « Vérifications ».
+# l'app et sur celui de la TUI. Et leurs licences (#1373) : cargo deny sur les deux manifestes,
+# outils/licences-npm.sh sur package-lock.json. Seulement Linux, sans les jobs Mac ni Windows
+# de « Vérifications ».
 # - Chaque jour sur main, et à la demande (onglet Actions, « Run workflow », ou
 #   `gh workflow run audit.yml`). Une faille sur main ouvre un ticket P0 (« Ticket »), ou
 #   complète celui qui est déjà ouvert : six failles de matrix-sdk sont restées sur main faute
@@ -7,6 +9,11 @@
 # - Sur une PR qui touche un Cargo.lock ou package-lock.json : la PR voit tout de suite la faille
 #   qu'elle apporte ou qu'elle laisse. Ce n'est pas une vérification exigée : une alerte publiée
 #   le jour même ne bloque pas une PR qui n'y est pour rien.
+# - « Licences des dépendances » : Alpaga est sous licence MIT, aucun code sous GPL, AGPL ou LGPL
+#   n'y entre. Les licences permises sont dans deny.toml, le mode d'emploi dans docs/securite.md.
+#   Le job tourne aussi sur une PR qui touche un Cargo.toml, deny.toml ou outils/licences-npm.* ;
+#   les chemins valent pour tout le workflow, et le job des failles tourne alors avec lui. Sur
+#   main, un échec des licences n'ouvre pas encore de ticket : « Ticket » ne suit que les failles.
 # Dépôt public : aucun droit par défaut ; lecture du dépôt pour l'audit, écriture des tickets pour
 # le seul job « Ticket », qui ne prend pas de copie du dépôt. Actions épinglées par SHA.
 name: Audit des dépendances
@@ -17,6 +24,10 @@ on:
       - "**/Cargo.lock"
       - "package-lock.json"
       - ".github/workflows/audit.yml"
+      # Pour « Licences des dépendances ».
+      - "**/Cargo.toml"
+      - "deny.toml"
+      - "outils/licences-npm.*"
   workflow_dispatch:
   schedule:
     # Chaque jour à 6 h 23 UTC (7 h 23 à Paris l'hiver), hors de l'affluence des heures rondes.
@@ -52,6 +63,66 @@ jobs:
       - name: cargo audit (TUI)
         if: ${{ !cancelled() && hashFiles('tui/Cargo.lock') != '' }}
         run: cargo audit --file tui/Cargo.lock
+
+  # Les licences des dépendances (#1373) : aucune sous GPL, AGPL ou LGPL. Rien n'est compilé ni
+  # installé : npm se lit dans package-lock.json, et cargo deny lit le Cargo.toml de chaque
+  # paquet, que cargo télécharge. Pas de ticket automatique sur main pour l'instant.
+  licences:
+    name: Licences des dépendances
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Les cas fabriqués d'abord : un script cassé rendrait un faux vert sur le vrai fichier.
+      - name: Licences npm, cas fabriqués
+        run: outils/licences-npm.essai.sh
+
+      - name: Licences npm
+        if: ${{ !cancelled() }}
+        run: outils/licences-npm.sh package-lock.json
+
+      # Binaire publié par le projet cargo-deny, vérifié par l'action : pas de compilation.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: ${{ !cancelled() }}
+        with:
+          tool: cargo-deny
+
+      # `--locked` : les versions du Cargo.lock, sans le réécrire. Sous chaque refus, cargo deny
+      # écrit par quel chemin le paquet entre.
+      - name: cargo deny, licences (app)
+        if: ${{ !cancelled() }}
+        run: cargo deny --locked --manifest-path src-tauri/Cargo.toml --config deny.toml check licenses
+
+      - name: cargo deny, licences (TUI)
+        if: ${{ !cancelled() && hashFiles('tui/Cargo.toml') != '' }}
+        run: cargo deny --locked --manifest-path tui/Cargo.toml --config deny.toml check licenses
+
+      # Pour relire : chaque licence citée, et le nombre de paquets qui la citent, nommés s'ils
+      # sont cinq au plus. Un paquet sous « MIT OR Apache-2.0 » compte pour les deux.
+      - name: Licences présentes (app, puis TUI)
+        if: ${{ !cancelled() }}
+        run: |
+          for manifeste in src-tauri/Cargo.toml tui/Cargo.toml; do
+            [ -f "$manifeste" ] || continue
+            echo "::group::$manifeste"
+            cargo deny --locked --manifest-path "$manifeste" --config deny.toml list --format json \
+              | jq -r '
+                  def noms: map(split(" ")[0:2] | join("@")) | join(", ");
+                  (.licenses[] | [(.[1] | length), .[0], (if (.[1] | length) <= 5 then .[1] | noms else "" end)]),
+                  [(.unlicensed | length), "sans licence", (.unlicensed | noms)]
+                  | @tsv' \
+              | sort -t "$(printf '\t')" -k1,1nr -k2,2
+            echo "::endgroup::"
+            # Provisoire, pour la mesure de #1373 : les licences de chaque paquet.
+            echo "::group::$manifeste, paquet par paquet"
+            cargo deny --locked --manifest-path "$manifeste" --config deny.toml --color never list --layout crate
+            echo "::endgroup::"
+          done
 
   # Une faille sur main : un ticket P0, ou un commentaire sur celui qui est déjà ouvert.
   ticket:
