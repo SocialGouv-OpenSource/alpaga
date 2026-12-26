@@ -179,24 +179,97 @@ export const fold = (text: string) =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
 
+/**
+ * Retire de la fin du texte les caractères que `what` reconnaît, un par un. Une boucle plutôt
+ * qu'une expression `…+$` : le temps de calcul reste proportionnel à la longueur (#1336).
+ */
+export function trimEndOf(text: string, what: RegExp): string {
+  let end = text.length;
+  while (end > 0 && what.test(text[end - 1])) end--;
+  return text.slice(0, end);
+}
+
+/** Nom affiché sans le « [Organisation] » que Tchap ajoute à la fin ; vide s'il n'y a que cela. */
+export function withoutOrganisation(name: string): string {
+  const text = name.trim();
+  if (!text.endsWith("]")) return text;
+  // Le premier « [ » après le « ] » précédent : une organisation ne contient pas de « ] ».
+  const open = text.indexOf("[", text.slice(0, -1).lastIndexOf("]") + 1);
+  return open < 0 ? text : text.slice(0, open).trimEnd();
+}
+
+const LINE_END = /[\n\r\u2028\u2029]/;
+
+/**
+ * Puces de liste en début de ligne : « - », « * » ou « • » deviennent « • », sans les blancs ni
+ * les lignes vides qui les entourent. Lu mot par mot, pour un temps de calcul borné (#1336).
+ */
+function plainBullets(text: string): string {
+  // Mots aux rangs pairs, blancs aux rangs impairs ; un texte qui commence par des blancs
+  // commence par un mot vide.
+  const parts = text.split(/(\s+)/);
+  let out = "";
+  // Les blancs avant le mot : déjà retirés s'ils suivaient une puce.
+  let taken = false;
+  for (let i = 0; i < parts.length; i += 2) {
+    const before = i > 0 ? parts[i - 1] : "";
+    const start = i === 0 || (i === 2 && !parts[0]);
+    const cut = before.search(LINE_END);
+    const lineStart = start || (taken ? LINE_END.test(before.slice(-1)) : cut >= 0);
+    if (/^[-*•]$/.test(parts[i]) && parts[i + 1] && lineStart) {
+      out += `${taken || start ? "" : before.slice(0, cut + 1)}• `;
+      taken = true;
+    } else {
+      out += (taken ? "" : before) + parts[i];
+      taken = false;
+    }
+  }
+  return out;
+}
+
+/** « [texte](adresse) » devient « texte ». Une seule lecture du texte, sans retour en arrière (#1336). */
+function plainLinks(text: string): string {
+  const stops = /[)\s]/g;
+  let out = "";
+  let from = 0; // début de ce qui reste à écrire
+  let open = text.indexOf("["); // premier « [ » depuis le dernier « ] » ou le dernier lien
+  let stop = -1; // première parenthèse fermante, ou premier blanc, après l'adresse
+  for (let close = text.indexOf("]"); open >= 0 && close >= 0; close = text.indexOf("]", close + 1)) {
+    if (close < from) continue;
+    let next = close + 1;
+    if (open < close - 1 && text[close + 1] === "(") {
+      if (stop < close + 2) {
+        stops.lastIndex = close + 2;
+        stop = stops.exec(text)?.index ?? text.length;
+      }
+      if (text[stop] === ")" && stop > close + 2) {
+        out += text.slice(from, open) + text.slice(open + 1, close);
+        from = next = stop + 1;
+      }
+    }
+    if (open < next) open = text.indexOf("[", next);
+  }
+  return out + text.slice(from);
+}
+
 /** Texte brut pour les aperçus (cartes, résultats) : sans balises Markdown. */
 export function plainPreview(body: string): string {
-  return stripReplyFallback(body)
+  const text = stripReplyFallback(body)
     .replace(/```[a-z]*\n?/gi, "")
     .replace(/^ {0,3}(?:#{1,6}|>)\s+/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/~~([^~]+)~~/g, "$1")
     .replace(/(^|[^\w*`])\*([^\s*`](?:[^*`\n]*[^\s*`])?)\*(?![\w*])/g, "$1$2")
     .replace(/(^|[^\w`])_([^\s_`](?:[^_`\n]*[^\s_`])?)_(?!\w)/g, "$1$2")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/^\s*[-*•]\s+/gm, "• ")
+    .replace(/`([^`]+)`/g, "$1");
+  return plainBullets(text)
     .replace(/\n{2,}/g, "\n")
     .trim();
 }
 
 /** Rappel d’un message (modification, suppression) : aperçu où « [texte](adresse) » devient « texte ». */
 export function quotePreview(body: string): string {
-  return plainPreview(body).replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1");
+  return plainLinks(plainPreview(body));
 }
 
 /**
