@@ -7,12 +7,16 @@ import type {
   BackendEvents,
   BrowseItem,
   Channel,
+  DigestConfig,
+  DigestConfigSent,
   DigestEntry,
+  DigestExclusion,
   DigestItem,
   DigestSource,
   DigestState,
   DoNotDisturb,
   Draft,
+  Engine,
   MediaVerdict,
   Member,
   MemberRole,
@@ -37,7 +41,7 @@ import type {
   ThreadInfo,
   UpdateProgress,
 } from "./types";
-import { fold, quotePreview } from "./format";
+import { fold, hasInvisible, hasVisibleText, quotePreview } from "./format";
 import { isTauri } from "./links";
 import { SAS_EMOJIS } from "./sas";
 import { PREVIEWABLE } from "./uploads";
@@ -271,6 +275,52 @@ const DIGEST: "full" | "empty" | "failing" | "hostile" | null = (() => {
   if (params.has("synthese-vide")) return "empty";
   return params.has("synthese") ? "full" : null;
 })();
+/**
+ * `?synthese-assistant` dans l'adresse (essais, maquettes) : la Synthèse est proposée mais pas
+ * activée (#1023), et son moteur n'est pas téléchargé. « Synthèse… », dans le menu du compte,
+ * ouvre l'assistant ; le service propose trois modèles, « Essayer » écrit une synthèse d'essai
+ * sur de vrais messages de la démo, « Activer » fait apparaître la ligne « Synthèse ».
+ * `?synthese-sans-moteur` : la même, sur un système qui n'a pas de moteur de synthèse.
+ * Les refus s'ajoutent à `?synthese-assistant` ou à `?synthese` :
+ * `?refus-synthese-service` (le service refuse la clé, à « Vérifier » comme à « Essayer »),
+ * `?refus-synthese-moteur` (le premier téléchargement s'arrête à 50 %, le suivant aboutit),
+ * `?refus-synthese-reglages` (le moteur refuse d'enregistrer les réglages et de désactiver) et
+ * `?refus-synthese-cle` (la première fenêtre de confirmation est refusée, les suivantes confirmées) et
+ * `?refus-synthese-canal` (le premier « Ajouter » d'un canal rejoint depuis est refusé, comme un
+ * canal dont la règle d'accès n'est pas encore connue).
+ * `?synthese-a-confirmer`, avec `?synthese` : « Tous » est rangé, et des canaux rejoints depuis
+ * attendent d'être ajoutés ou écartés.
+ * La fenêtre de confirmation de l'adresse, où le vrai moteur fait saisir la clé, est simulée :
+ * l'adresse attend (`pendingAddress`), puis la décision arrive seule, `DEMO_KEY_WINDOW` ms plus tard.
+ * `?synthese-moteur-absent`, avec `?synthese` : la Synthèse est activée, mais son moteur est à
+ * télécharger de nouveau, comme après une montée de version.
+ * `?synthese-illisible` : le moteur ne peut pas lire ce qu'il garde de la Synthèse, comme après
+ * une valeur abîmée : « Désactiver et effacer » l'en sort, ou un second « Réessayer ».
+ */
+const DIGEST_FLAGS = (() => {
+  const params = typeof location === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search);
+  return {
+    noEngine: params.has("synthese-sans-moteur"),
+    setup: params.has("synthese-assistant") || params.has("synthese-sans-moteur") || params.has("synthese-illisible"),
+    serviceRefused: params.has("refus-synthese-service"),
+    downloadRefused: params.has("refus-synthese-moteur"),
+    configRefused: params.has("refus-synthese-reglages"),
+    unreadable: params.has("synthese-illisible"),
+    engineAbsent: params.has("synthese-moteur-absent"),
+    keyRefused: params.has("refus-synthese-cle"),
+    roomRefused: params.has("refus-synthese-canal"),
+    toConfirm: params.has("synthese-a-confirmer"),
+  };
+})();
+/** Le temps que la fenêtre de confirmation simulée met à décider, en ms. */
+const DEMO_KEY_WINDOW = 600;
+/** Les phrases du moteur (`run.rs`, `digest.rs`) que la page reconnaît. */
+const DEMO_NO_CONFIRMED_KEY =
+  "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
+const DEMO_STOPPED = "La synthèse a été arrêtée.";
+const DEMO_MODELS = ["modele-de-demonstration", "modele-rapide", "modele-approfondi"];
+/** Taille annoncée du moteur de synthèse de la démo, en octets. */
+const DEMO_ENGINE_SIZE = 96_000_000;
 /** L'échec noté à l'ouverture, puis celui d'« Actualiser » : deux textes, pour voir le second remplacer le premier. */
 const DIGEST_FAILURE = "le service de synthèse ne répond pas.";
 const DIGEST_REFUSAL = "le service de synthèse a refusé la demande.";
@@ -790,17 +840,21 @@ function demoDigest(
   replies: Record<string, Message[]>,
 ): DigestState {
   if (!DIGEST) {
-    return {
+    return demoDigestRooms(channels, {
       userId: ME,
-      available: false,
+      available: DIGEST_FLAGS.setup,
       enabled: false,
       hasKey: false,
+      pendingAddress: null,
       config: null,
+      joinedRooms: [],
+      pendingRooms: [],
+      excludedRooms: [],
       entries: [],
       running: false,
       lastRun: null,
       seen: 0,
-    };
+    });
   }
   const from = (roomId: string, eventId: string) => demoSource(channels, messages[roomId] ?? [], roomId, eventId);
   const inThread = (roomId: string, root: string, eventId: string) =>
@@ -874,11 +928,12 @@ function demoDigest(
       ts: todayAt("11:45"),
       title: "Point sur la migration et fin de l’incident",
       items: [
+        // Un canal d’équipe : le moteur ne lit jamais un message direct.
         item(
           "act",
-          "Répondre à Marie Lefèvre",
-          "Elle vous propose un point de cinq minutes sur la migration.",
-          [from("dm-ml", "$d1")],
+          "Lire le retour sur VoiceOver",
+          "Les sections de la barre latérale y sont bien annoncées.",
+          [inThread("dev-front", "$f2", "$f2r1")],
         ),
         item(
           "info",
@@ -941,26 +996,33 @@ function demoDigest(
     },
   ];
   const last = todayAt("11:45");
-  return {
+  return demoDigestRooms(channels, {
     userId: ME,
     available: true,
     enabled: true,
     hasKey: true,
+    pendingAddress: null,
+    joinedRooms: [],
+    pendingRooms: [],
+    excludedRooms: [],
     config: {
       service: { baseUrl: "https://modeles.exemple.fr/v1", model: "modele-de-demonstration", effort: null },
-      scope: {
-        kind: "selected",
-        rooms: ["annonces", "migration", "produit", "incidents", "general", "dm-ml", "atlas-dev", "dev-front"],
-      },
+      // `?synthese-a-confirmer` : « Tous », rangé avant que d'autres canaux ne soient rejoints.
+      scope: DIGEST_FLAGS.toConfirm
+        ? { kind: "all", rooms: ["annonces", "atlas-dev", "dev-front", "general", "incidents", "migration", "produit"], dismissed: [] }
+        : {
+            kind: "selected",
+            rooms: ["annonces", "migration", "produit", "incidents", "general", "dm-ml", "atlas-dev", "dev-front"],
+          },
       brief: "Signale ce qui me demande une action, puis les décisions et les incidents. Laisse de côté les échanges du café.",
       answers: {
         role: "Cheffe de projet",
-        matters: ["demandes", "décisions", "incidents"],
+        matters: ["requests", "decisions", "incidents"],
         mattersMore: "",
-        ignore: ["conversations informelles"],
+        ignore: ["chatter"],
         ignoreMore: "",
-        length: "courte",
-        grouping: "importance",
+        length: "short",
+        grouping: "priority",
       },
       schedule: { kind: "every", hours: 2 },
       banner: true,
@@ -976,7 +1038,53 @@ function demoDigest(
           : { ts: last, error: null, found: DIGEST === "full" },
     // La dernière synthèse n'est pas encore lue.
     seen: DIGEST === "empty" ? 0 : todayAt("10:15"),
-  };
+  });
+}
+
+/**
+ * Pourquoi la synthèse ne lirait pas ce canal de la démo (`exclusion` du moteur) : pas rejoint,
+ * message direct ou conversation à plusieurs, ou ouvert aux externes ; `null` : elle le lit.
+ */
+function demoExclusion(channels: Channel[], roomId: string): DigestExclusion | null {
+  const c = channels.find((x) => x.id === roomId && !x.invited);
+  if (!c) return "notJoined";
+  if (c.kind === "dm" || c.kind === "group") return "direct";
+  if (c.external) return "external";
+  return null;
+}
+
+/** Les listes de canaux de l'état, comme le moteur les tire des salons rejoints et des réglages (`state_with`). */
+function demoDigestRooms(channels: Channel[], digest: DigestState): DigestState {
+  const joinedRooms = channels
+    .filter((c) => !c.invited)
+    .map((c) => ({ roomId: c.id, exclusion: demoExclusion(channels, c.id) }))
+    .sort((a, b) => (a.roomId < b.roomId ? -1 : a.roomId > b.roomId ? 1 : 0));
+  const scope = digest.config?.scope ?? null;
+  const pendingRooms =
+    scope?.kind === "all"
+      ? joinedRooms
+          .filter((room) => room.exclusion === null && !scope.rooms.includes(room.roomId) && !scope.dismissed.includes(room.roomId))
+          .map((room) => room.roomId)
+      : [];
+  const excludedRooms = (scope?.rooms ?? []).flatMap((roomId) => {
+    const reason = demoExclusion(channels, roomId);
+    return reason === null ? [] : [{ roomId, reason }];
+  });
+  return { ...digest, joinedRooms, pendingRooms, excludedRooms };
+}
+
+/** Le refus d'un canal, dans la phrase du moteur (`refused`) ; `null` : il est admis. */
+function demoRoomRefusal(channels: Channel[], roomId: string): string | null {
+  const reason = demoExclusion(channels, roomId);
+  if (reason === null) return null;
+  const why = {
+    notJoined: "ce compte ne l'a pas rejoint.",
+    space: "c'est un espace, pas un canal.",
+    direct: "c'est un message direct, que la synthèse ne lit jamais.",
+    external: "il est ouvert aux externes, et la synthèse ne le lit pas.",
+    unknownRule: "sa règle d'accès n'est pas encore connue. Réessayez dans un instant.",
+  }[reason];
+  return `Canal «\u00a0${roomId}\u00a0» refusé\u00a0: ${why}`;
 }
 
 /**
@@ -1011,6 +1119,94 @@ function demoFreshDigest(channels: Channel[], messages: Record<string, Message[]
     messages: 3,
     truncated: false,
   };
+}
+
+/** Plus de `max` caractères : des points de code, comme `longer` du moteur. */
+const demoLonger = (text: string, max: number) => [...text].length > max;
+
+/** L'adresse telle que le moteur la range (`checked_url`) : normalisée, sans barre finale ; ou le refus. */
+function demoCheckedUrl(baseUrl: string): { url: string } | { refusal: string } {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return { refusal: "l’adresse du service est illisible." };
+  }
+  if (url.protocol !== "https:") return { refusal: "l’adresse du service doit commencer par https://." };
+  // `search` et `hash` sont vides pour un « ? » ou un « # » nus : le moteur les refuse aussi.
+  if (url.username || url.password || url.href.includes("?") || url.href.includes("#")) {
+    return { refusal: "l’adresse du service ne doit contenir ni identifiant, ni requête, ni fragment." };
+  }
+  const kept = url.href.replace(/\/+$/, "");
+  if (demoLonger(kept, 256)) return { refusal: "l’adresse du service dépasse 256 caractères, une fois encodée." };
+  return { url: kept };
+}
+
+/**
+ * Ce que le moteur refuse d'enregistrer (`checked`, `check_admitted`), par une phrase ; sinon
+ * les réglages tels qu'il les range, « Tous » résolu comme `all_scope` : déjà rangé, celui du
+ * moteur ; au passage, les canaux admis à l'instant. Aucune clé n'y passe.
+ */
+function demoChecked(
+  config: DigestConfigSent,
+  channels: Channel[],
+  kept: DigestConfig | null,
+): { config: DigestConfig } | { refusal: string } {
+  const checkedUrl = demoCheckedUrl(config.service.baseUrl);
+  if ("refusal" in checkedUrl) return checkedUrl;
+  const { model, effort } = config.service;
+  const refusal = ((): string | null => {
+    if (!model) return "le modèle n’est pas renseigné.";
+    if (demoLonger(model, 200)) return "le modèle dépasse 200 caractères.";
+    if (hasInvisible(model)) return "le modèle contient une espace ou un caractère invisible.";
+    if (effort !== null && !["low", "medium", "high", "xhigh", "max"].includes(effort)) return "l’effort demandé est inconnu.";
+    if (!hasVisibleText(config.brief)) return "la consigne est vide.";
+    if (demoLonger(config.brief, 8000)) return "la consigne dépasse 8000 caractères.";
+    const { scope, schedule, answers } = config;
+    if (scope.kind === "selected") {
+      if (scope.rooms.length === 0) return "aucun canal n’est choisi.";
+      for (const [i, room] of scope.rooms.entries()) {
+        if (scope.rooms.indexOf(room) !== i) return `le canal ${room} est choisi deux fois.`;
+        const refused = demoRoomRefusal(channels, room);
+        if (refused) return refused;
+      }
+    }
+    if (schedule.kind === "every" && schedule.hours !== 2 && schedule.hours !== 4) return "le rythme doit être de 2 ou de 4 heures.";
+    if (schedule.kind === "daily" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.at)) return "l’heure de la synthèse est illisible.";
+    if (!["short", "detailed"].includes(answers.length)) return "la longueur demandée est inconnue.";
+    if (!["priority", "channel"].includes(answers.grouping)) return "le regroupement demandé est inconnu.";
+    if ([answers.role, answers.mattersMore, answers.ignoreMore].some((text) => demoLonger(text, 2000))) return "une réponse dépasse 2000 caractères.";
+    for (const list of [answers.matters, answers.ignore]) {
+      if (list.length > 20) return "une réponse a plus de 20 éléments.";
+      if (list.some((choice) => demoLonger(choice, 200))) return "un élément d’une réponse dépasse 200 caractères.";
+    }
+    return null;
+  })();
+  if (refusal) return { refusal };
+  const scope = demoAllScope(config.scope, channels, kept);
+  if ("refusal" in scope) return scope;
+  return { config: { ...config, scope: scope.scope, service: { ...config.service, baseUrl: checkedUrl.url } } };
+}
+
+/** Les canaux de « Tous » à ranger, comme `all_scope` du moteur ; « choisis » tels quels. */
+function demoAllScope(
+  scope: DigestConfigSent["scope"],
+  channels: Channel[],
+  kept: DigestConfig | null,
+): { scope: DigestConfig["scope"] } | { refusal: string } {
+  if (scope.kind === "selected") return { scope };
+  if (kept?.scope.kind === "all") return { scope: kept.scope };
+  if ("dismissed" in scope && scope.dismissed.length > 0) {
+    return { refusal: "Canaux refusés\u00a0: un canal ne s'écarte qu'une fois «\u00a0Tous les canaux\u00a0» choisi." };
+  }
+  const asked = "rooms" in scope ? scope.rooms : [];
+  for (const room of asked) {
+    const refused = demoRoomRefusal(channels, room);
+    if (refused) return { refusal: refused };
+  }
+  const rooms = asked.length > 0 ? [...asked] : channels.filter((c) => !c.invited && demoExclusion(channels, c.id) === null).map((c) => c.id);
+  if (rooms.length === 0) return { refusal: "Canaux refusés\u00a0: aucun canal ne peut être lu." };
+  return { scope: { kind: "all", rooms: rooms.sort(), dismissed: [] } };
 }
 
 export function createDemoBackend(): Backend {
@@ -1074,6 +1270,61 @@ export function createDemoBackend(): Backend {
   let quiet: DoNotDisturb | null = null;
   let reminders: Reminder[] = [];
   let digest = demoDigest(channels, messages, replies);
+  /** Adresse pour laquelle une clé est confirmée (#1023) ; la clé elle-même n'existe nulle part dans la démo. */
+  let digestKeyFor = digest.config?.service.baseUrl ?? null;
+  /** Change à chaque nouvelle attente de la fenêtre de confirmation : une décision ne vaut que pour la sienne. */
+  let digestToken = 0;
+  /** `?refus-synthese-cle` : décisions de la fenêtre encore à refuser. */
+  let digestKeyRefusals = DIGEST_FLAGS.keyRefused ? 1 : 0;
+  /** `?refus-synthese-canal` : « Ajouter » encore à refuser. */
+  let digestRoomRefusals = DIGEST_FLAGS.roomRefused ? 1 : 0;
+  /** L'état rangé, avec ses listes de canaux recalculées, annoncé comme le fait le moteur (`changed`). */
+  const digestChanged = (next: DigestState) => {
+    const config = next.config;
+    digest = demoDigestRooms(channels, {
+      ...next,
+      hasKey: !!config && digestKeyFor === config.service.baseUrl,
+    });
+    handlers?.digest(digest);
+    return digest;
+  };
+  /**
+   * La fenêtre de confirmation de `url`, simulée : l'adresse attend, puis la décision arrive
+   * seule. Confirmée, la clé (fictive) sert cette adresse ; refusée, l'attente est oubliée et la
+   * clé confirmée reste celle d'avant.
+   */
+  const digestKeyWindow = (url: string) => {
+    const token = ++digestToken;
+    window.setTimeout(() => {
+      if (token !== digestToken || digest.pendingAddress !== url) return;
+      if (digestKeyRefusals > 0) digestKeyRefusals--;
+      else {
+        digestKeyFor = url;
+        // Une clé confirmée arrête ce qui tourne, comme de nouveaux réglages.
+        digestHalted();
+      }
+      digestChanged({ ...digest, pendingAddress: null });
+    }, DEMO_KEY_WINDOW);
+  };
+  /** `?synthese-illisible` : lectures que le moteur rate encore (le lancement, puis un « Réessayer »), sauf effacement. */
+  let digestUnreadable = DIGEST_FLAGS.unreadable ? 2 : 0;
+  /** Le moteur de synthèse : déjà là quand la Synthèse est activée d'office. */
+  let engine: Engine = {
+    supported: !DIGEST_FLAGS.noEngine,
+    version: "0.0.0-demo",
+    size: DEMO_ENGINE_SIZE,
+    installed: DIGEST !== null && !DIGEST_FLAGS.engineAbsent,
+  };
+  let engineInstalls = 0;
+  /** Arrête l'aperçu en cours, s'il y en a un. */
+  let stopPreview: (() => void) | null = null;
+  /** Arrête l'exécution d'« Actualiser » en cours, s'il y en a une. */
+  let stopRun: (() => void) | null = null;
+  /** De nouveaux réglages, une nouvelle clé confirmée, un canal ajouté ou écarté : ce qui tourne s'arrête (`digest_rescheduled`). */
+  const digestHalted = () => {
+    stopPreview?.();
+    stopRun?.();
+  };
   // Mon compte : photos envoyées (adresse `mxc://demo/photo-…` → image locale) et liste rouge.
   const photos = new Map<string, string>();
   let redList = false;
@@ -1645,27 +1896,51 @@ export function createDemoBackend(): Backend {
       return [...reminders];
     },
     // Synthèse (#1022), en mémoire : rien ne sort de la page, les synthèses sont écrites d'avance.
-    digestState: async () => digest,
+    digestState: async () => {
+      if (digestUnreadable-- > 0) throw new Error("synthèses rangées illisibles : invalid type: string, expected a sequence.");
+      return digest;
+    },
     digestSeen: async (ts) => {
       digest = { ...digest, seen: Math.max(digest.seen, ts) };
       return digest;
     },
     digestRunNow: async () => {
-      if (!digest.enabled) throw new Error("la synthèse n’est pas activée.");
       const tell = (next: DigestState) => {
         digest = next;
         handlers?.digest(digest);
       };
       tell({ ...digest, running: true });
-      await pause(600);
+      // Comme le moteur : la place est prise et annoncée avant que les réglages soient lus.
+      if (!digest.enabled) {
+        tell({ ...digest, running: false });
+        throw new Error("La synthèse n'est pas activée.");
+      }
+      const stopped = new Promise<"stopped">((resolve) => {
+        stopRun = () => resolve("stopped");
+      });
+      const ended = await Promise.race([pause(600), stopped]);
+      stopRun = null;
+      // Arrêtée par de nouveaux réglages, une clé ou un canal : rien n'est noté, la commande échoue.
+      if (ended === "stopped") {
+        tell({ ...digest, running: false });
+        throw new Error(DEMO_STOPPED);
+      }
+      // Sans clé confirmée pour l'adresse des réglages : l'échec est noté, comme le moteur.
+      if (!digest.hasKey) {
+        tell({ ...digest, running: false, lastRun: { ts: Date.now(), error: DEMO_NO_CONFIRMED_KEY, found: false } });
+        return digest;
+      }
       // Toujours après la dernière synthèse, même si la démo tourne avant l'heure de ses messages.
       const ts = Math.max(Date.now(), ...digest.entries.map((e) => e.ts + 60_000));
+      // Un échec de l'exécution n'est pas une erreur de la commande : il est noté, et l'état est rendu.
       if (DIGEST === "failing") {
         tell({ ...digest, running: false, lastRun: { ts, error: DIGEST_REFUSAL, found: false } });
-        throw new Error(DIGEST_REFUSAL);
+        return digest;
       }
       const last = digest.lastRun?.ts ?? ts;
-      const fresh = DIGEST === "full" ? [demoFreshDigest(channels, messages, last, ts)] : [];
+      // Activée par l'assistant, la Synthèse de la démo écrit comme celle de `?synthese`.
+      const writes = DIGEST === "full" || (DIGEST === null && DIGEST_FLAGS.setup);
+      const fresh = writes ? [demoFreshDigest(channels, messages, last, ts)] : [];
       tell({
         ...digest,
         running: false,
@@ -1674,6 +1949,139 @@ export function createDemoBackend(): Backend {
       });
       return digest;
     },
+    // Assistant et réglages (#1023), en mémoire : aucune adresse n'est appelée, aucune clé n'existe.
+    digestConfigure: async (config) => {
+      await pause(300);
+      if (DIGEST_FLAGS.configRefused) throw new Error("le service de synthèse a refusé ces réglages.");
+      const checked = demoChecked(config, channels, digest.config);
+      if ("refusal" in checked) throw new Error(checked.refusal);
+      const url = checked.config.service.baseUrl;
+      // De nouveaux réglages arrêtent ce qui tourne : un aperçu en cours est refusé.
+      digestHalted();
+      // Une adresse autre que la confirmée attend la fenêtre ; déjà en attente (une nouvelle clé
+      // demandée pour l’adresse confirmée), elle garde son attente, comme le moteur.
+      const waits = digestKeyFor !== url || digest.pendingAddress === url;
+      const pendingAddress = waits ? url : null;
+      const opens = waits && digest.pendingAddress !== url;
+      const next = digestChanged({ ...digest, available: true, enabled: true, pendingAddress, config: checked.config });
+      if (opens) digestKeyWindow(url);
+      return next;
+    },
+    digestRequestKey: async () => {
+      await pause(100);
+      const config = digest.config;
+      if (!config) throw new Error("La synthèse n'est pas activée\u00a0: aucune clé n'est à saisir.");
+      const url = config.service.baseUrl;
+      const next = digest.pendingAddress === url ? digest : digestChanged({ ...digest, pendingAddress: url });
+      digestKeyWindow(url);
+      return next;
+    },
+    digestRoomInclude: async (roomId) => {
+      await pause(100);
+      if (digestRoomRefusals > 0) {
+        digestRoomRefusals--;
+        throw new Error(`Canal «\u00a0${roomId}\u00a0» refusé\u00a0: sa règle d'accès n'est pas encore connue. Réessayez dans un instant.`);
+      }
+      const refused = demoRoomRefusal(channels, roomId);
+      if (refused) throw new Error(refused);
+      const scope = digest.config?.scope;
+      if (!digest.config || scope?.kind !== "all") throw new Error(`Canal «\u00a0${roomId}\u00a0» refusé\u00a0: la synthèse ne lit pas «\u00a0Tous les canaux\u00a0».`);
+      if (scope.rooms.includes(roomId)) return digest;
+      const rooms = [...scope.rooms, roomId].sort();
+      digestHalted();
+      return digestChanged({ ...digest, config: { ...digest.config, scope: { ...scope, rooms, dismissed: scope.dismissed.filter((id) => id !== roomId) } } });
+    },
+    digestRoomDismiss: async (roomId) => {
+      await pause(100);
+      const scope = digest.config?.scope;
+      if (!digest.config || scope?.kind !== "all") throw new Error(`Canal «\u00a0${roomId}\u00a0» refusé\u00a0: la synthèse ne lit pas «\u00a0Tous les canaux\u00a0».`);
+      if (scope.dismissed.includes(roomId)) return digest;
+      if (!scope.rooms.includes(roomId)) {
+        const refused = demoRoomRefusal(channels, roomId);
+        if (refused) throw new Error(refused);
+      }
+      const rooms = scope.rooms.filter((id) => id !== roomId);
+      const dismissed = [...scope.dismissed, roomId].sort();
+      digestHalted();
+      return digestChanged({ ...digest, config: { ...digest.config, scope: { ...scope, rooms, dismissed } } });
+    },
+    digestDisable: async () => {
+      await pause(300);
+      if (DIGEST_FLAGS.configRefused) throw new Error("les données de la Synthèse n’ont pas pu être effacées.");
+      digestHalted();
+      digestKeyFor = null;
+      digestToken++;
+      digestUnreadable = 0;
+      return digestChanged({
+        ...digest,
+        available: true,
+        enabled: false,
+        pendingAddress: null,
+        config: null,
+        entries: [],
+        running: false,
+        lastRun: null,
+        seen: 0,
+      });
+    },
+    digestModels: async (baseUrl) => {
+      await pause(300);
+      const checkedUrl = demoCheckedUrl(baseUrl);
+      if ("refusal" in checkedUrl) throw new Error(checkedUrl.refusal);
+      // Seule la clé confirmée pour cette adresse sert : la page n'en donne jamais.
+      if (digestKeyFor !== checkedUrl.url) throw new Error(DEMO_NO_CONFIRMED_KEY);
+      if (DIGEST_FLAGS.serviceRefused) throw new Error("le service a refusé la clé (401).");
+      return [...DEMO_MODELS];
+    },
+    digestPreview: async (config) => {
+      if (!engine.installed) throw new Error("le moteur de synthèse n’est pas téléchargé.");
+      const checked = demoChecked(config, channels, digest.config);
+      if ("refusal" in checked) throw new Error(checked.refusal);
+      if (digestKeyFor !== checked.config.service.baseUrl) throw new Error(DEMO_NO_CONFIRMED_KEY);
+      const stopped = new Promise<never>((_, reject) => {
+        stopPreview = () => reject(new Error(DEMO_STOPPED));
+      });
+      try {
+        await Promise.race([pause(600), stopped]);
+      } finally {
+        stopPreview = null;
+      }
+      if (DIGEST_FLAGS.serviceRefused) throw new Error("le service a refusé la clé (401).");
+      const now = Date.now();
+      const entry = demoFreshDigest(channels, messages, now - 24 * 3_600_000, now);
+      // Seuls les canaux lus le sont : sans eux, rien à signaler.
+      const { rooms } = checked.config.scope;
+      const items = entry.items.filter((item) => item.sources.every((source) => rooms.includes(source.roomId)));
+      if (items.length === 0) return null;
+      const sources = items.flatMap((item) => item.sources);
+      return {
+        ...entry,
+        id: `essai-${now}`,
+        items,
+        rooms: new Set(sources.map((source) => source.roomId)).size,
+        messages: sources.length,
+      };
+    },
+    iterionState: async () => engine,
+    iterionInstall: () =>
+      new Promise<Engine>((resolve, reject) => {
+        if (!engine.supported) return reject(new Error("pas de moteur de synthèse pour ce système."));
+        if (engine.installed) return resolve(engine);
+        const total = engine.size;
+        const failing = DIGEST_FLAGS.downloadRefused && ++engineInstalls === 1;
+        const steps = failing ? [0.25, 0.5] : [0.25, 0.5, 0.75, 1];
+        steps.forEach((part, i) =>
+          window.setTimeout(() => handlers?.iterionProgress({ downloaded: total * part, total }), 300 * (i + 1)),
+        );
+        window.setTimeout(
+          () => {
+            if (failing) return reject(new Error("le téléchargement du moteur de synthèse a été interrompu."));
+            engine = { ...engine, installed: true };
+            resolve(engine);
+          },
+          300 * (steps.length + 1),
+        );
+      }),
     savedAdd: async (entry) => {
       saved = [entry, ...saved.filter((x) => x.key !== entry.key)];
       return saved;
@@ -1752,6 +2160,8 @@ export function createDemoBackend(): Backend {
         channels.push({ ...browseOnly[index], memberCount: browseOnly[index].memberCount + 1 });
         browseOnly.splice(index, 1);
         later(emitRooms);
+        // Comme le moteur à chaque liste des salons : les canaux de la Synthèse sont recalculés et annoncés.
+        later(() => digestChanged(digest));
       }
     },
     setMarkedUnread: async (roomId, unread) => {
@@ -1775,6 +2185,12 @@ export function createDemoBackend(): Backend {
         browseOnly.push(channels[index]);
         channels.splice(index, 1);
         later(emitRooms);
+        // Quitté, un canal sort des réglages de la Synthèse (`follow_rooms`) : rejoint de nouveau, il attend un geste.
+        later(() => {
+          const config = digest.config;
+          const rooms = config?.scope.rooms.filter((id) => id !== roomId);
+          digestChanged(config && rooms ? { ...digest, config: { ...config, scope: { ...config.scope, rooms } } } : digest);
+        });
       }
     },
     members: async (roomId): Promise<Members> => {

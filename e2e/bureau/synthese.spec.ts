@@ -64,12 +64,12 @@ test("la ligne et son non-lu, les trois synthèses, puis le non-lu s'éteint", a
     syntheses.nth(1).getByRole("list", { name: "Messages d’origine : Relire la maquette avant jeudi" }),
   ).toHaveCount(1);
 
-  // Les points par importance, ce qui presse d'abord ; volume, période et messages laissés de côté.
+  // Les points par importance, ce qui presse d'abord ; volume, période et messages restés hors de la synthèse.
   await expect(syntheses.nth(1).getByRole("heading", { level: 3 })).toHaveText(["À traiter", "Important", "À savoir"]);
   await expect(syntheses.nth(0).getByRole("heading", { level: 3 })).toHaveText(["Important", "À savoir"]);
   await expect(syntheses.nth(1)).toContainText("42 messages dans 6 canaux");
-  await expect(syntheses.nth(1)).toContainText("des messages ont été laissés de côté");
-  await expect(syntheses.nth(2)).not.toContainText("laissés de côté");
+  await expect(syntheses.nth(1)).toContainText("des messages sont restés hors de la synthèse");
+  await expect(syntheses.nth(2)).not.toContainText("restés hors de la synthèse");
   // Un point sans message d'origine n'a que son résumé : pas de liste vide.
   await expect(syntheses.nth(0)).toContainText("Aucune action n’est attendue de votre part avant la bascule.");
   await expect(syntheses.nth(0).getByRole("list")).toHaveCount(1);

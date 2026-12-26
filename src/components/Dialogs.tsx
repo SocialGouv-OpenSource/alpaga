@@ -127,6 +127,7 @@ import type {
 import { CasesOnglets } from "../coque/CasesOnglets";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
+import { DigestSetupDialog } from "./DigestSetup";
 import {
   IconAlert,
   IconBellOff,
@@ -155,7 +156,10 @@ interface OverlayProps {
   top?: number;
   /** Confirmation (role alertdialog) : identifiants du titre et du texte. */
   alert?: { title: string; text: string };
-  /** Fenêtre ouverte depuis une autre : Échap et un clic à côté y ramènent, au lieu de tout fermer. */
+  /**
+   * Échap et un clic à côté l’appellent au lieu de tout fermer : retour à la fenêtre d’où celle-ci
+   * s’est ouverte, ou question avant de perdre une saisie (Synthèse).
+   */
   onClose?: () => void;
 }
 
@@ -186,7 +190,15 @@ export function Overlay({ children, label, top = 80, alert, onClose }: OverlayPr
   );
 }
 
-function DialogHead({ title, sub, onClose = closeModal }: { title: string; sub: ReactNode; onClose?: () => void }) {
+export function DialogHead({
+  title,
+  sub,
+  onClose = closeModal,
+}: {
+  title: string;
+  sub: ReactNode;
+  onClose?: () => void;
+}) {
   return (
     <div className="dialog-head">
       <div className="dialog-head-text">
@@ -2511,6 +2523,7 @@ export function Modals() {
   if (modal === "remind") return <RemindDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
+  if (modal === "digest") return <DigestSetupDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
 }

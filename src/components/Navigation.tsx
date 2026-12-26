@@ -20,6 +20,7 @@ import {
   openChannel,
   openMembers,
   openFiles,
+  openDigestSetup,
   openModal,
   stopDoNotDisturb,
   openMentions,
@@ -142,6 +143,7 @@ function UserMenu() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
   const quiet = useStore((s) => s.doNotDisturb);
+  const digestAvailable = useStore((s) => s.digest.available || s.digestUnreadable !== null);
   const { open, setOpen, ref } = useMenu();
 
   if (session.kind !== "ready") return null;
@@ -244,6 +246,21 @@ function UserMenu() {
             >
               <IconBellOff />
               Ne pas déranger…
+            </button>
+          )}
+          {/* Synthèse (#1023) : proposée par le moteur, sur ordinateur seulement ; l’assistant, puis les réglages. */}
+          {digestAvailable && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                openDigestSetup();
+              }}
+            >
+              <IconList />
+              Synthèse…
             </button>
           )}
           <button
