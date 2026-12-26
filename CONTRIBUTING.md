@@ -14,10 +14,17 @@ Tout travail part d'un ticket du board « Alpaga Board » : https://github.com/o
   - Done : terminé.
 - **Priorité** : de P0 (urgent) à P3 (pour plus tard). On prend d'abord les P0, puis les P1.
 - **Spécialité** : la session de l'équipe ALPAGA qui porte le ticket (ALPAGA, DESKTOP, MOBILE, DESIGN, QUALITE, DEVOPS ou RELEASE).
-- **Équipe** : Cœur (l'équipe principale, ALPAGA) ou Maintenance. C'est ce champ qui dit à quelle équipe est un ticket. Voir « Équipe de maintenance ».
+- **Équipe** : c'est ce champ qui dit à quelle équipe est un ticket. Il se remplit à la création.
+  - Principale : le chat, les versions et la CI (ALPAGA) ;
+  - Maintenance : voir « Équipe de maintenance » ;
+  - Onglets : les onglets et le PARC ;
+  - Appels : les appels de groupe ;
+  - Synthèse : la synthèse par IA et iterion.
 - **Date de début** et **Date de fin** : le jour où le ticket passe en In progress, puis en Done. La vue Roadmap du board les affiche.
 
-Un ticket ouvert sans priorité est classé par la session de coordination, ALPAGA.
+Un ticket sans priorité est « à trier » : l'équipe à qui il est la pose à son tour suivant. Un ticket sans équipe est trié par la session de coordination, ALPAGA.
+
+Un défaut trouvé dans la zone d'une autre équipe : créer le ticket avec le champ **Équipe** de cette autre équipe, en Backlog et sans priorité. Un défaut de sécurité ne se décrit jamais dans un ticket public : `SECURITY.md` dit comment le signaler.
 
 ## Prendre un ticket
 
@@ -50,7 +57,7 @@ Une équipe de maintenance travaille sur Alpaga à côté de l'équipe principal
 
 ### Ses tickets
 
-- Le champ **Équipe** du board fait foi, pas l'assignation. Un ticket « Maintenance » est à l'équipe de maintenance. Elle ne prend pas un ticket « Cœur », ni un ticket sans équipe.
+- Le champ **Équipe** du board fait foi, pas l'assignation. Un ticket « Maintenance » est à l'équipe de maintenance. Elle ne prend pas le ticket d'une autre équipe, ni un ticket sans équipe.
 - L'équipe principale trie les nouveaux tickets et pose ce champ. Un ticket qui semble mal rangé : le dire en commentaire sur le ticket, sans le prendre.
 - Un ticket rangé « Maintenance » suit le modèle « Ticket de maintenance » (`.github/ISSUE_TEMPLATE/maintenance.md`) : comment reproduire, où regarder et quel essai lancer, et à quoi on reconnaît que c'est fini. S'il manque une de ces rubriques, la demander en commentaire avant de le prendre.
 - Sont à la maintenance :
