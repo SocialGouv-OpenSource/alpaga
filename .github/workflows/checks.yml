@@ -371,7 +371,9 @@ jobs:
 
       # À part de clippy : un téléchargement raté n'est pas une faute du code (« veille-mac »).
       - name: Dépendances de Rust
-        run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+        run: |
+          cible=$(rustc -vV | sed -n 's/^host: //p')
+          cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target "$cible"
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : ni npm ni le build de
       # Vite ne sont nécessaires.
