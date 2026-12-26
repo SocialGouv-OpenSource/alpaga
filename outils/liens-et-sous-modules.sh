@@ -37,8 +37,10 @@ if [ "${#liens[@]}" = 0 ] && [ "${#sous_modules[@]}" = 0 ]; then
 fi
 
 echo "::error title=Lien symbolique ou sous-module::${#liens[@]} lien(s) symbolique(s) et ${#sous_modules[@]} sous-module(s) suivi(s) par git."
-for chemin in "${liens[@]}"; do printf 'lien : %q\n' "$chemin"; done
-for chemin in "${sous_modules[@]}"; do printf 'sous-module : %q\n' "$chemin"; done
+# « ${tableau[@]+…} » : avec `set -u`, le bash 3.2 de macOS prend un tableau vide pour une
+# variable absente, s'arrête là et sort en 0. Le contrôle signalait alors sans échouer.
+for chemin in ${liens[@]+"${liens[@]}"}; do printf 'lien : %q\n' "$chemin"; done
+for chemin in ${sous_modules[@]+"${sous_modules[@]}"}; do printf 'sous-module : %q\n' "$chemin"; done
 cat <<'FIN'
 
 Le dépôt ne suit ni lien symbolique ni sous-module : un lien peut faire exécuter un autre fichier
