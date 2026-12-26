@@ -2833,6 +2833,12 @@ function GoToDateDialog() {
 // ---------------------------------------------------------------- à propos
 
 const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga/releases";
+/**
+ * Déclaration d’accessibilité, publiée par le site (#183), et l’état de conformité qu’elle
+ * donne (#185). À mettre à jour quand la déclaration change.
+ */
+const DECLARATION = "https://socialgouv-opensource.github.io/alpaga-website/accessibilite/";
+const CONFORMITE = "partiellement conforme";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
 function AboutDialog() {
@@ -2859,6 +2865,21 @@ function AboutDialog() {
           des fils de discussion.
         </p>
         <p className="about-note">Application non officielle : Alpaga n’est édité ni par la DINUM ni par l’équipe Tchap.</p>
+        <p className="about-a11y">
+          Accessibilité : {CONFORMITE}.{" "}
+          <a
+            href={DECLARATION}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              openExternal(DECLARATION);
+            }}
+          >
+            Déclaration d’accessibilité
+            <span className="sr-only"> (s’ouvre dans le navigateur)</span>
+          </a>
+        </p>
         <div className="about-links">
           <button type="button" className="btn btn-secondary" onClick={() => openExternal(SITE)}>
             Site d’Alpaga
