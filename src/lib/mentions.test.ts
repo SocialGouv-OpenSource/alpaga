@@ -1,7 +1,7 @@
 // Mention en cours de saisie dans la zone de saisie (#22, #504).
 
 import { describe, expect, it } from "vitest";
-import { mentionQuery, mentionRanges } from "./mentions";
+import { filterPeople, mentionQuery, mentionRanges } from "./mentions";
 
 const at = (text: string) => mentionQuery(text, text.length);
 
@@ -48,5 +48,57 @@ describe("mentionRanges", () => {
 
   it("rien sans mention choisie", () => {
     expect(mentionRanges("@Marie", [])).toEqual([]);
+  });
+});
+
+describe("filterPeople", () => {
+  const person = (name: string, local: string) => ({ name, userId: `@${local}-ministere.exemple.fr:agent.exemple.fr` });
+  const members = [
+    person("Karim Benali [Direction des Archives]", "karim.benali"),
+    person("Marie Lefèvre [Direction des Archives]", "marie.lefevre"),
+    person("Julie Moreau [Service Numérique]", "julie.moreau"),
+    person("Archibald Petit [Service Numérique]", "archibald.petit"),
+  ];
+  const found = (query: string) => filterPeople(members, query).map((p) => p.name.split(" ")[0]);
+
+  it("ne garde pas toute la liste pour deux lettres du nom de l’organisation (#1416)", () => {
+    // « ct » et « iv » sont dans « Direction des Archives », « er » dans « Service » et « Numérique ».
+    expect(found("ct")).toEqual([]);
+    expect(found("iv")).toEqual([]);
+    expect(found("er")).toEqual([]);
+    // « re » est dans « Direction », et dans deux noms.
+    expect(found("re")).toEqual(["Marie", "Julie"]);
+  });
+
+  it("cherche dans le nom, même au milieu d’un mot, sans accents, et ses mots dans tout ordre", () => {
+    expect(found("fev")).toEqual(["Marie"]);
+    expect(found(" LEFEVRE ")).toEqual(["Marie"]);
+    expect(found("lef mar")).toEqual(["Marie"]);
+    expect(found("marie lef")).toEqual(["Marie"]);
+  });
+
+  it("trouve par le début d’un mot de l’organisation, après les noms", () => {
+    expect(found("num")).toEqual(["Julie", "Archibald"]);
+    // Archibald par son nom, avant Karim et Marie par leur organisation.
+    expect(found("arch")).toEqual(["Archibald", "Karim", "Marie"]);
+    expect(found("marie archives")).toEqual(["Marie"]);
+  });
+
+  it("trouve par l’identifiant : ses mots, ou collé en entier", () => {
+    const renamed = [{ name: "Bureau 12", userId: members[0].userId }, members[1]];
+    expect(filterPeople(renamed, "benali")).toEqual([renamed[0]]);
+    expect(filterPeople(members, members[2].userId)).toEqual([members[2]]);
+    // Le serveur, commun à tout le monde, ne compte pas.
+    expect(found("agent")).toEqual([]);
+  });
+
+  it("rend tout sans texte, rien pour une ponctuation absente des noms", () => {
+    expect(filterPeople(members, "  ")).toEqual(members);
+    expect(found("!")).toEqual([]);
+  });
+
+  it("garde le nom d’une personne qui n’a que son organisation", () => {
+    const only = [{ name: "[Service Numérique]", userId: "@x:exemple.fr" }];
+    expect(filterPeople(only, "service")).toEqual(only);
   });
 });

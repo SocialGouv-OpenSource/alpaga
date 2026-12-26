@@ -5,7 +5,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useDrawer } from "../lib/drawer";
 import { focusBeforeRemoval, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
-import { errorText, fold, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { filterPeople } from "../lib/mentions";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
   channelById,
@@ -732,8 +733,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   }, [roomId, version]);
 
   const info = data?.roomId === roomId ? data.members : null;
-  const q = fold(query.trim());
-  const shown = (info?.members ?? []).filter((m) => !q || fold(m.name).includes(q) || m.userId.includes(q));
+  const shown = filterPeople(info?.members ?? [], query);
   const present = shown.filter((m) => !m.invited);
   const invited = shown.filter((m) => m.invited);
   const presentId = useId();
