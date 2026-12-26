@@ -220,10 +220,16 @@ Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitig
 
 GitHub analyse les secrets du dépôt et bloque l'envoi d'un jeton d'un fournisseur qu'il connaît. Il ne sait rien de ce que ce dépôt public s'interdit en plus : un identifiant Matrix, un salon, une adresse e-mail.
 
-Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) lit donc avec gitleaks ce que chaque PR ajoute, commit par commit, sur la PR et dans la file de fusion.
+Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) lit donc avec gitleaks ce que chaque PR ajoute, sur la PR et dans la file de fusion.
 
 - **Les règles** sont dans `.gitleaks.toml` : celles de gitleaks pour les secrets, et quatre règles à nous (identifiant Matrix, salon, adresse e-mail, adresse IP d'un réseau privé), qui laissent passer les serveurs fictifs. `outils/contenu-interdit.essai.sh` les essaie à chaque PR.
 - **Une PR ne peut pas alléger les règles pour elle-même** : ses commits sont lus avec les règles de `main`.
+- **L'état final fait échouer, l'historique avertit** (#1362). Une PR est lue deux fois.
+  - Son état final : son diff net, lu comme un seul commit. C'est ce que la fusion ferait entrer dans `main`, puisque la file écrase les commits. Un relevé fait échouer la PR, avec le fichier et la ligne.
+  - Son historique, commit par commit. Ce qu'un ancien commit contenait et que l'état final n'a plus devient un avertissement sur la PR. Il nomme le commit, la règle, le fichier et la ligne, et dit quoi faire : un vrai secret se révoque, une vraie donnée personnelle se signale en privé.
+  - Pourquoi : aucun commit de plus n'efface un ancien commit. Une fausse alerte y laissait la PR rouge pour toujours, et un rouge sans issue apprend à ne plus regarder le contrôle.
+  - Dans la file de fusion, chaque commit est lu et fait échouer : il entre tel quel dans `main`.
+  - `outils/contenu-interdit-historique.essai.sh` joue cette étape, telle qu'elle est écrite dans le workflow, sur des PR d'essai.
 - **Le verdict ne lance aucun fichier de la PR** (#1357). Le job « Contenu interdit » prend gitleaks chez son projet, et les scripts des contrôles dans `main`. Le code de la PR, ses essais, tourne dans un autre job, « Essais des contrôles », sur une autre machine.
 - **Le journal de la CI est public** : ce que gitleaks trouve n'y est jamais écrit, seulement la règle, le fichier, la ligne et le commit.
 - **Sur le poste**, `outils/crochet-contenu.sh installer`, lancé sur main, pose le même contrôle avant chaque commit (`docs/preparer-son-poste.md`). Il est facultatif, mais lui seul arrête un contenu avant qu'il soit public.
@@ -235,7 +241,10 @@ Limites :
 - Le contrôle ne voit ni un nom de personne, ni un nom de salon, ni le nom d'un serveur interne.
 - Il lit une PR après son envoi : ce qu'il trouve est déjà public dans la branche.
 - De même, il rend rouge la PR qui apporte un fichier ignoré, un lien ou un sous-module, mais n'empêche personne de se placer sur sa branche avant de l'avoir lu. Une branche qu'on n'a pas écrite soi-même se relit hors d'un dossier où ses outils se chargent tout seuls (`docs/preparer-son-poste.md`).
-- Les commits de fusion ne sont pas lus.
+- **Un vrai secret ajouté puis retiré dans la même PR ne la rend plus rouge** (#1362) : elle est seulement avertie. Le secret reste public dans la branche, et rien n'oblige à lire un avertissement. C'est à l'auteur et au relecteur de le voir, et de révoquer le secret.
+- GitHub n'affiche que dix avertissements par étape : les suivants sont dans le journal du job. Une ligne de synthèse en donne le nombre.
+- Un ancien relevé n'a pas son avertissement quand l'état final a un relevé de la même règle dans le même fichier : la PR est alors rouge pour ce fichier, et l'avertissement paraît quand elle ne l'est plus.
+- Dans l'historique, les commits de fusion ne sont pas lus. Ce qu'un commit de fusion apporte et qui reste est dans l'état final ; ce qu'il apporte et qu'un autre commit retire n'est ni refusé ni averti.
 - Le fichier du workflow reste celui de la PR, comme pour tout workflow lancé sur `pull_request` : une PR qui le change se voit dans son diff, et se relit pour cela.
 - Une ligne qui porte `gitleaks:allow` n'est pas lue. Le workflow compte ces lignes dans chaque PR, pour qu'elles se relisent.
 - Ce n'est pas encore une vérification exigée pour fusionner (#1329).

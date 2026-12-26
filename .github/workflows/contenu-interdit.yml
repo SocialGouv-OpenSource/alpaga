@@ -1,15 +1,22 @@
-# Contenu interdit (#1332) : ce dépôt est public. gitleaks lit ce que la PR ajoute, commit par
-# commit, et refuse un secret, un identifiant Matrix, un identifiant de salon ou une adresse
-# e-mail hors des serveurs fictifs, et une adresse IP d'un réseau privé. Les règles et leur
-# mode d'emploi sont dans `.gitleaks.toml`.
+# Contenu interdit (#1332) : ce dépôt est public. gitleaks lit ce que la PR ajoute et refuse un
+# secret, un identifiant Matrix, un identifiant de salon ou une adresse e-mail hors des serveurs
+# fictifs, et une adresse IP d'un réseau privé. Les règles et leur mode d'emploi sont dans
+# `.gitleaks.toml`.
 # - Sur chaque PR, et dans la file de fusion. Ce n'est pas encore une vérification exigée :
 #   elle le deviendra quand ses faux positifs seront connus (#1329).
 # - Les règles appliquées à une PR sont celles de main, pas les siennes : une PR ne peut pas
 #   alléger les règles pour elle-même.
 # - À la demande (onglet Actions, « Run workflow ») : les contrôles sur la branche choisie, avec
 #   ses propres scripts, et tout le dépôt lu avec ses règles, sans faire échouer.
-# - Chaque commit de la PR est lu, pas seulement son état final : un secret ajouté puis retiré
-#   reste dans la branche, qui est publique. Les commits de fusion ne sont pas lus.
+# - Deux lectures d'une PR (#1362). Son état final fait échouer : son diff net, lu comme un seul
+#   commit, c'est-à-dire ce que la fusion ferait entrer dans main, puisque la file écrase les
+#   commits. Son historique, commit par commit, avertit seulement, pour ce que l'état final n'a
+#   plus : aucun commit de plus n'efface un ancien commit, et un rouge sans issue apprend à ne
+#   plus regarder le contrôle. L'avertissement nomme le commit et la règle.
+# - Ce que cela coûte : un vrai secret ajouté puis retiré n'est plus qu'averti. Il reste public
+#   dans la branche : il se révoque. Dans l'historique, les commits de fusion ne sont pas lus ;
+#   ce qu'ils apportent est dans l'état final.
+# - Dans la file de fusion, chaque commit est lu et fait échouer : il entre tel quel dans main.
 # - Le journal est public : ce que gitleaks trouve n'y est jamais écrit. Seuls la règle, le
 #   fichier, la ligne et le commit le sont.
 # - Aucun fichier suivi ne doit être écarté par `.gitignore` (#1348, `outils/fichiers-ignores.sh`) :
@@ -180,32 +187,96 @@ jobs:
             bash "$script" "$ARBRE"
           fi
 
-      - name: Contenu interdit dans les commits de la PR
+      # Deux lectures (#1362). L'état final est ce que la fusion ferait entrer dans main : lui seul
+      # fait échouer. L'historique avertit, pour ce que l'état final n'a plus : c'est public dans
+      # la branche, mais aucun commit de plus ne l'efface. `outils/contenu-interdit-historique.essai.sh`
+      # joue cette étape, telle qu'elle est écrite ici, dans un dépôt jetable.
+      - name: Contenu interdit dans l'état final de la PR, et dans son historique
+        id: lecture
         if: ${{ !cancelled() && steps.plage.outputs.base != '' }}
         env:
+          EVENEMENT: ${{ github.event_name }}
           BASE: ${{ steps.plage.outputs.base }}
           TETE: ${{ steps.plage.outputs.tete }}
         run: |
           set -euo pipefail
-          rapport="$RUNNER_TEMP/rapport.json"
-          code=0
+          regles="$RUNNER_TEMP/regles"
+          final="$RUNNER_TEMP/etat-final.json"
+          historique="$RUNNER_TEMP/historique.json"
+          ancien="$RUNNER_TEMP/historique-seul.json"
           # gitleaks lit aussi le `.gitleaksignore` de la copie : celui de la PR ne compte pas.
           rm -f .gitleaksignore
-          gitleaks git --config "$RUNNER_TEMP/regles/.gitleaks.toml" \
-            --gitleaks-ignore-path "$RUNNER_TEMP/regles" \
-            --log-opts="--no-merges $BASE..$TETE" \
-            --redact --no-banner --log-level warn \
-            --report-format json --report-path "$rapport" --exit-code 3 || code=$?
-          if [ "$code" = 0 ]; then
-            echo "Rien d'interdit dans les commits de la PR."
+
+          # lire <rapport> <plage pour git log> <ce qui est lu> : ce que gitleaks y relève.
+          lire() {
+            local code=0
+            echo "gitleaks, $3 :"
+            gitleaks git --config "$regles/.gitleaks.toml" \
+              --gitleaks-ignore-path "$regles" \
+              --log-opts="$2" \
+              --redact --no-banner --log-level warn \
+              --report-format json --report-path "$1" --exit-code 3 || code=$?
+            if [ "$code" != 0 ] && [ "$code" != 3 ]; then
+              echo "::error::gitleaks a échoué (code $code) : ce n'est pas un contenu trouvé, c'est le contrôle qui ne tourne pas."
+              exit 1
+            fi
+          }
+
+          if [ "$EVENEMENT" = pull_request ]; then
+            # L'état final : un commit de synthèse, qui a l'arbre de la copie (le commit de fusion)
+            # et main pour seul parent. gitleaks y lit le diff net de la PR, avec les fichiers et
+            # les lignes de l'état final. Ce commit ne sert qu'à cette lecture : rien ne le pousse.
+            synthese=$(GIT_AUTHOR_NAME=synthese GIT_AUTHOR_EMAIL=synthese@exemple.invalid \
+              GIT_COMMITTER_NAME=synthese GIT_COMMITTER_EMAIL=synthese@exemple.invalid \
+              git commit-tree 'HEAD^{tree}' -p "$BASE" -m synthese)
+            lire "$final" "$BASE..$synthese" "l'état final de la PR"
+            lire "$historique" "--no-merges $BASE..$TETE" "l'historique de la PR, commit par commit"
+            ou="état final de la PR"
+          else
+            # Dans la file de fusion, chaque commit est déjà l'écrasement d'une PR, et il entre
+            # tel quel dans main : pas d'historique à part.
+            lire "$final" "--no-merges $BASE..$TETE" "les commits de la file de fusion"
+            echo '[]' > "$historique"
+            ou=""
+          fi
+
+          # L'historique seul : les relevés dont le couple (règle, fichier) n'est pas dans l'état
+          # final. Les autres sont déjà dans l'erreur de ce fichier.
+          jq --slurpfile final "$final" '
+            ($final[0] | map([.RuleID, .File])) as $vus
+            | map(select([.RuleID, .File] as $couple | any($vus[]; . == $couple) | not))' \
+            "$historique" > "$ancien"
+          erreurs=$(jq length "$final")
+          avertis=$(jq length "$ancien")
+          if [ "$erreurs" = 0 ] && [ "$avertis" = 0 ]; then
+            echo "Rien d'interdit, ni dans l'état final ni dans les commits."
             exit 0
           fi
-          if [ "$code" != 3 ]; then
-            echo "::error::gitleaks a échoué (code $code) : ce n'est pas un contenu trouvé, c'est le contrôle qui ne tourne pas."
-            exit 1
+
+          # Jamais le contenu trouvé : la règle, le fichier, la ligne et le commit seulement. Le nom
+          # d'un fichier vient de la PR : échappé, il n'écrit pas de commande dans le journal.
+          echappe='def texte: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
+            def propriete: texte | gsub(":"; "%3A") | gsub(","; "%2C");'
+          jq -r --arg ou "$ou" "$echappe"'
+            .[] | "::error file=\(.File | propriete),line=\(.StartLine),title=Contenu interdit (\(.RuleID | propriete))::\(.Description | texte) : \(.File | texte), ligne \(.StartLine), \(if $ou == "" then "commit " + .Commit[0:8] else $ou end)."' "$final"
+          suite="L'état final de la PR ne l'a plus : pas d'échec. Mais c'est déjà public dans la branche. Si c'est un vrai secret, il se révoque. Si c'est une vraie donnée personnelle, prévenir un responsable du dépôt, en privé (SECURITY.md)."
+          jq -r --arg suite "$suite" "$echappe"'
+            .[] | "::warning title=Historique de la PR (\(.RuleID | propriete) dans le commit \(.Commit[0:8]))::\(.Description | texte) : \(.File | texte), ligne \(.StartLine), commit \(.Commit[0:8]). \($suite)"' "$ancien"
+
+          if [ "$avertis" != 0 ]; then
+            echo "::notice title=Historique de la PR::$avertis relevé(s) dans d'anciens commits de la PR, que son état final n'a plus : avertis, sans échec. Au-delà de dix avertissements, la suite est dans le journal de l'étape."
+            cat <<'FIN'
+
+          Historique : ces relevés ne font pas échouer. La fusion écrase les commits, main ne reçoit
+          que l'état final. Ils restent publics dans la branche.
+          - Un vrai secret se révoque, même retiré.
+          - Une vraie donnée personnelle : prévenir un responsable du dépôt, en privé (SECURITY.md).
+          - Une donnée fictive ou une fausse alerte : rien à faire.
+          FIN
           fi
-          # Jamais le contenu trouvé : la règle, le fichier, la ligne et le commit seulement.
-          jq -r '.[] | "::error file=\(.File),line=\(.StartLine),title=Contenu interdit (\(.RuleID))::\(.Description) : \(.File), ligne \(.StartLine), commit \(.Commit[0:8])."' "$rapport"
+          if [ "$erreurs" = 0 ]; then
+            exit 0
+          fi
           cat <<'FIN'
 
           Contenu interdit dans ce dépôt public.
@@ -250,7 +321,8 @@ jobs:
           if [ -n "$base" ] && git diff --quiet "$base...$tete" -- .gitleaks.toml .gitleaksignore \
             .github/workflows/contenu-interdit.yml devbox.json \
             outils/contenu-interdit.essai.sh outils/fichiers-ignores.sh outils/fichiers-ignores.essai.sh \
-            outils/liens-et-sous-modules.sh outils/liens-et-sous-modules.essai.sh; then
+            outils/liens-et-sous-modules.sh outils/liens-et-sous-modules.essai.sh \
+            outils/contenu-interdit-historique.essai.sh; then
             concerne=non
             echo "Cette PR ne touche pas aux contrôles : rien à essayer."
           fi
@@ -271,6 +343,11 @@ jobs:
       - name: Essai du contrôle des liens et des sous-modules
         if: ${{ !cancelled() && steps.concerne.outputs.concerne == 'oui' }}
         run: outils/liens-et-sous-modules.essai.sh
+
+      # L'étape du verdict, sortie de ce fichier et jouée sur des PR d'essai (#1362).
+      - name: Essai de la lecture de l'état final et de l'historique
+        if: ${{ !cancelled() && steps.concerne.outputs.concerne == 'oui' }}
+        run: outils/contenu-interdit-historique.essai.sh
 
       # Sans faire échouer : c'est un état des lieux, avec les règles de la copie.
       - name: Tout le dépôt, avec les règles de la copie

@@ -104,6 +104,7 @@ Un contrôle lit ce que chaque PR ajoute (« Contenu interdit », règles dans `
 - Si elle doit garder un vrai nom de serveur, sa ligne porte le commentaire `gitleaks:allow`.
 - Le contrôle ne voit ni un nom de personne ni un nom de salon : cela reste à la relecture.
 - Ce qu'il trouve est déjà public dans la branche. Un secret se révoque ; une donnée personnelle se signale en privé à un responsable du dépôt (`SECURITY.md`).
+- Il échoue sur l'état final de la PR. Ce qu'un ancien commit contenait et que la PR n'a plus n'est qu'un avertissement, sur la PR : il se lit. Un vrai secret se révoque, même retiré.
 - `outils/crochet-contenu.sh installer`, lancé sur main, pose le même contrôle sur votre poste, avant chaque commit. Il lui faut gitleaks. Lancé sur la branche d'une PR, il poserait le script de cette branche : `docs/preparer-son-poste.md` donne la commande qui le vérifie d'abord.
 
 ## Signaler un problème
