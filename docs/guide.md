@@ -15,13 +15,12 @@ Les installateurs ne portent pas encore de signature reconnue par macOS ou Windo
 
 ### Sur Mac
 
-Alpaga demande macOS 11 ou plus, sur Apple Silicon ou Intel.
+Alpaga demande macOS 13 ou plus, sur Apple Silicon ou Intel.
 
 1. Téléchargez `Alpaga-macOS.dmg`, ouvrez-le et glissez Alpaga dans Applications.
 2. Lancez Alpaga. macOS refuse de l’ouvrir : fermez le message, sans mettre l’app à la corbeille.
 3. Ouvrez Réglages Système > Confidentialité et sécurité. En bas, sous « Sécurité », cliquez sur « Ouvrir quand même » en face d’Alpaga.
    - Ce bouton reste affiché environ une heure.
-   - Avant macOS 13, il se trouve dans Préférences Système > Sécurité et confidentialité > Général.
 4. Confirmez si macOS le redemande, saisissez le mot de passe de votre session Mac, puis cliquez sur OK.
 
 Ensuite, Alpaga s’ouvre normalement.

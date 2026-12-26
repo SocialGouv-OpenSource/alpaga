@@ -5,12 +5,18 @@ import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
 /**
- * Arrête la construction si le code livré, dépendances comprises, porte une assertion arrière
- * (#1243). WebKit ne les lit que depuis macOS 13.3 et iOS 16.4 ; avant, une seule suffit pour qu'il
- * refuse tout le fichier, et la construction ne les traduit pas. Celles d'une chaîne comptent
- * aussi : `new RegExp` échouerait. Les pages embarquées du moteur, qui ne passent pas par ici, ont
- * leur essai : `src/coque/moteurs-anciens.test.ts`.
+ * Ce que WebKit ne lit que depuis macOS 13.3 et iOS 16.4, après nos versions minimales. Trouvé dans
+ * le code livré, dépendances comprises, cela arrête la construction :
+ * - une assertion arrière (#1243) : une seule suffit pour qu'il refuse tout le fichier, et la
+ *   construction ne les traduit pas. Celles d'une chaîne comptent aussi : `new RegExp` échouerait ;
+ * - une règle `@media` écrite avec `<` ou `>` (#1392) : il l'ignore. `build.target` les traduit.
+ *   Celles de `@container` restent : il les lit depuis qu'il connaît `@container` (macOS 13).
+ *
+ * Les pages embarquées du moteur, qui ne passent pas par ici, ont leur essai :
+ * `src/coque/moteurs-anciens.test.ts`.
  */
+const TOO_RECENT = /\(\?<[=!]|@media[^{;]*[<>]/g;
+
 const oldEngines: Plugin = {
   name: "alpaga-moteurs-anciens",
   apply: "build",
@@ -19,12 +25,12 @@ const oldEngines: Plugin = {
     handler(_options, bundle) {
       const found = Object.values(bundle).flatMap((file) => {
         const text = file.type === "chunk" ? file.code : typeof file.source === "string" ? file.source : "";
-        return [...text.matchAll(/\(\?<[=!]/g)].map(
+        return [...text.matchAll(TOO_RECENT)].map(
           ({ index }) => `${file.fileName} : ${text.slice(Math.max(0, index - 40), index + 40)}`,
         );
       });
       if (found.length)
-        this.error(`Assertion arrière, illisible avant macOS 13.3 et iOS 16.4 :\n${found.join("\n")}`);
+        this.error(`Illisible avant macOS 13.3 et iOS 16.4 :\n${found.join("\n")}`);
     },
   },
 };
@@ -36,6 +42,10 @@ export default defineConfig(() => ({
   // Deux pages : l'app, et la fenêtre de confirmation de l'adresse du service
   // de synthèse (#1033, src-tauri/src/digest_confirm.rs).
   build: {
+    // Safari 16.0 : le WebKit d'iOS 16.0, un peu plus ancien que celui de macOS 13.0 (#1392). Ce sont
+    // les versions minimales de `tauri.conf.json` et de `tauri.ios.conf.json` : les changer ensemble.
+    // La cible traduit l'écriture, pas une fonction qui manquerait au système.
+    target: "safari16",
     rolldownOptions: {
       input: {
         main: "index.html",
