@@ -218,6 +218,7 @@ pub fn build(app: &AppHandle, spec: Spec) -> anyhow::Result<()> {
         .with_initialization_script_for_main_only(NO_DICTATION, false);
     let builder = match rules.has_network() {
         true => builder,
+        false if crate::coque::essai_webrtc::witness() => builder,
         false => builder.with_initialization_script_for_main_only(NO_WEBRTC, false),
     };
     let view = guard(builder, app, place, spec)
@@ -406,6 +407,11 @@ unsafe fn close_doors(app: &AppHandle, view: &WebView, rules: std::sync::Arc<Rul
         )?;
     }
     Ok(())
+}
+
+/// Exécute un script dans la page de l'onglet, et rend sa valeur en JSON.
+pub fn ask(key: &str, script: &str, answer: impl Fn(String) + Send + 'static) {
+    with(key, |view| view.evaluate_script_with_callback(script, answer));
 }
 
 pub fn eval(key: &str, script: &str) {

@@ -1141,6 +1141,8 @@ pub fn run() {
             } else {
                 open_session(app.handle(), service);
             }
+            #[cfg(windows)]
+            coque::essai_webrtc::start(app.handle());
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.

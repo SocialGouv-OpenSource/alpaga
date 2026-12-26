@@ -1,0 +1,61 @@
+# WebRTC dans la page d'un onglet sans réseau, sous Windows (branche jetable, #1442) : construire
+# l'app, ouvrir l'onglet sans le script puis avec lui, et lire ce que chaque cadre a encore.
+# Seulement à la poussée de sa branche ; ce fichier n'ira pas sur main. Aucun secret, aucun
+# artefact : tout est au journal.
+name: Essai WebRTC des onglets, Windows
+
+on:
+  push:
+    branches: [gary/coque-essai-webrtc-windows]
+
+permissions: {}
+
+concurrency:
+  group: essai-webrtc-windows
+
+jobs:
+  # Le même nom et les mêmes réglages que build.yml, pour relire son cache.
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 90
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Avant la construction : une faute dans le script se voit ici.
+      - name: Syntaxe du script
+        shell: pwsh
+        run: |
+          $jetons = $null; $erreurs = $null
+          [void] [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path outils/essai-webrtc-windows.ps1).Path, [ref] $jetons, [ref] $erreurs)
+          $erreurs | ForEach-Object { Write-Host "::error::ligne $($_.Extent.StartLineNumber) : $($_.Message)" }
+          if ($erreurs.Count) { exit 1 }
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: false
+
+      - run: npm ci
+
+      - name: Construire l'app, sans installateur
+        run: npm run tauri build -- --no-bundle
+
+      - name: Le témoin, puis l'app telle qu'elle est
+        shell: pwsh
+        run: ./outils/essai-webrtc-windows.ps1 -Programme src-tauri/target/release/alpaga.exe

@@ -7,6 +7,8 @@ import { creerProches, merite } from "./oreille.js";
 import { AUDIENCES, PHASES, creerCommandes, departementsDe } from "./commandes.js";
 import { creerRelecture } from "./relecture.js";
 
+window.__essaiDebut = ["RTCPeerConnection", "webkitRTCPeerConnection"].map((nom) => [nom, nom in window ? "présent" : "absent"]);
+
 const $ = (id) => document.getElementById(id);
 const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "panneau", "commande", "guide", "scene", "cible"].map($);
 const immobile = matchMedia("(prefers-reduced-motion: reduce)");

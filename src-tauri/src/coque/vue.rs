@@ -390,5 +390,8 @@ pub use native::{
 /// Couper le micro recharge-t-il la page ? WebView2 n'a pas d'autre moyen sûr.
 pub const MUTE_RELOADS: bool = cfg!(windows);
 
+#[cfg(windows)]
+pub use native::ask;
+
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));

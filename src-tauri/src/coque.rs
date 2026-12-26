@@ -43,6 +43,8 @@ pub(crate) mod commandes;
 pub mod declaration;
 mod ecran;
 pub mod epingles;
+#[cfg(any(windows, test))]
+pub mod essai_webrtc;
 #[cfg(test)]
 mod essais;
 pub mod fichiers;
