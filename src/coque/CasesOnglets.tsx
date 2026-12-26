@@ -5,7 +5,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { errorText } from "../lib/format";
 import { closeModal } from "../lib/store";
-import { type CaseReglage, type SecretAttendu, ouvrirOnglet, reglage, useCases } from "./reglage";
+import { type CaseReglage, type SecretAttendu, ouvrirOnglet, queEffacer, reglage, useCases } from "./reglage";
 
 export function CasesOnglets() {
   const cases = useCases();
@@ -18,7 +18,7 @@ export function Case({ c }: { c: CaseReglage }) {
   const [occupe, setOccupe] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Éteinte, elle n'attend pas de clé, mais celle qui reste peut s'effacer.
-  const secret = c.secret && (c.actif || c.secret.etat === "reste") ? c.secret : null;
+  const secret = c.secret && (c.actif || queEffacer(c.secret)) ? c.secret : null;
   // La clé qui restait effacée, son formulaire part avec le focus : la case le reprend.
   const coche = useRef<HTMLInputElement>(null);
   const montre = useRef(false);
@@ -79,6 +79,8 @@ const ETATS: Record<SecretAttendu["etat"], string> = {
   autre: "La clé enregistrée est celle d’un autre serveur. Elle ne sera pas envoyée à celui-ci\u00a0: saisissez-la de nouveau.",
   illisible: "Alpaga n’a pas pu lire la clé sur ce poste. Déverrouillez le trousseau s’il ne l’est pas, puis rouvrez les réglages.",
   reste: "Une clé est encore gardée sur ce poste.",
+  "a-effacer":
+    "Ce que ce poste gardait n’a pas encore pu être effacé en entier. Rien n’en sert plus, et Alpaga réessaie. Pour ne pas attendre, déverrouillez le trousseau s’il ne l’est pas, puis choisissez «\u00a0Supprimer la clé et les données lues\u00a0».",
 };
 
 /** Le secret d'une intégration : on le saisit, on le remplace, on le supprime. On ne le relit pas. */
@@ -98,7 +100,7 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
     if (!geste || (error && formulaire.current?.contains(document.activeElement))) return;
     formulaire.current?.querySelector<HTMLElement>("input, button")?.focus();
   }, [geste]);
-  const reste = secret.etat === "reste";
+  const reste = queEffacer(secret);
   const present = reste || secret.etat === "garde" || secret.etat === "autre";
   const ouvert = !reste && (saisie !== null || !present);
   const changer = (valeur: string | null) => {
@@ -180,7 +182,7 @@ export function Secret({ cle, secret, garder = reglage.garder }: { cle: string; 
       {supprimer && (
         <div className="coque-gestes">
           <button type="button" className="btn btn-secondary" disabled={occupe} aria-describedby={`${id}-question`} onClick={() => changer(null)}>
-            Garder la clé
+            {secret.etat === "a-effacer" ? "Annuler" : "Garder la clé"}
           </button>
           <button type="button" className="btn btn-danger" disabled={occupe} onClick={() => void confier("")}>
             Confirmer la suppression

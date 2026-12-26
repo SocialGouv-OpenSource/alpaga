@@ -30,4 +30,10 @@ La page d'un onglet a sa propre origine et son propre stockage.
 
 ## Options écartées
 
-Elles n'ont pas été consignées au moment de la décision. L'équipe des onglets les ajoute ici (#1318) : c'est le seul complément attendu sur cet ADR.
+Ajoutées le 2026-12-26 (#1318).
+
+- **Une case éteinte, visible de tous dans les réglages** : la première forme du réglage. N'importe quel agent aurait pu allumer une page pas encore prête, ou qui ne le concerne pas.
+- **Garder la coque hors de `main` jusqu'à la première intégration** : elle touche des fichiers que le chat change souvent. La branche s'en éloignait chaque jour, et sa relecture grossissait d'autant.
+- **La page dans un cadre (`iframe`) de celle du chat** : le même processus que les messages, et une politique de contenu du chat à ouvrir aux serveurs de l'intégration. Le filtre du micro ne distinguerait plus la page du chat.
+- **Une seconde fenêtre, collée à celle du chat** : l'ordre des fenêtres, le plein écran et le lecteur d'écran s'y comportent mal.
+- **Les vues enfants de Tauri** (`Window::add_child`) : elles demandent sa fonction `unstable`, qui change la façon dont la vue du chat est posée dans sa fenêtre, même sans onglet. La coque passe par `wry`, sans toucher à celle du chat.

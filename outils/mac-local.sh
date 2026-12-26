@@ -21,8 +21,7 @@
 #    l'étiquette « alpaga-mac » ;
 # 3. pose une garde, à root, que le compte ne peut ni modifier ni désactiver (le dossier du
 #    runner, son .env et le LaunchDaemon qui l'active sont à root) : avant chaque job, elle refuse
-#    tout ce qui n'est pas la file de fusion, main, un tag, la nuit ou un lancement à la demande
-#    (jamais une PR, donc jamais le code d'une PR venue d'un fork) ; après chaque job, elle vide
+#    tout ce qui n'est pas la file de fusion ; après chaque job, elle vide
 #    le dossier de travail ;
 # 4. lance le runner au démarrage du Mac (LaunchDaemon), sans session ouverte ;
 # 5. toutes les 2 min, depuis votre session (LaunchAgent, avec votre `gh`), écrit dans la
@@ -63,12 +62,9 @@ poser_garde() {
   sudo tee "$GARDE" >/dev/null <<'GARDE'
 #!/bin/bash
 # Avant chaque job (ACTIONS_RUNNER_HOOK_JOB_STARTED) : seulement le dépôt d'Alpaga, et seulement
-# la file de fusion, main, un tag, la nuit ou un lancement à la demande.
+# la file de fusion.
 case "$GITHUB_REPOSITORY:$GITHUB_EVENT_NAME:$GITHUB_REF" in
   SocialGouv-OpenSource/alpaga:merge_group:refs/heads/gh-readonly-queue/main/*) ;;
-  SocialGouv-OpenSource/alpaga:push:refs/heads/main | SocialGouv-OpenSource/alpaga:push:refs/tags/v*) ;;
-  SocialGouv-OpenSource/alpaga:schedule:refs/heads/main) ;;
-  SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/heads/main | SocialGouv-OpenSource/alpaga:workflow_dispatch:refs/tags/v*) ;;
   *) echo "Refusé sur ce Mac : $GITHUB_REPOSITORY, $GITHUB_EVENT_NAME, $GITHUB_REF." >&2; exit 1 ;;
 esac
 GARDE
@@ -370,6 +366,8 @@ verifier() {
       "$GARDE" 2>/dev/null || echo "la garde refuse la file de fusion"
     GITHUB_REPOSITORY=$DEPOT GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge \
       "$GARDE" 2>/dev/null && echo "la garde accepte une PR"
+    GITHUB_REPOSITORY=$DEPOT GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
+      "$GARDE" 2>/dev/null && echo "la garde accepte main"
   fi
   attendus=0
   for p in "$PLIST".*.plist; do

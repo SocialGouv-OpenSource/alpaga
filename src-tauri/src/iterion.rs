@@ -764,6 +764,18 @@ mod desktop {
             }
         }
 
+        /// Refait `step` jusqu'à ce qu'il réussisse, dix secondes au plus. Un
+        /// verrou relâché par `drop` peut rester tenu un instant : un processus
+        /// qu'un autre essai lance au même moment garde, entre son `fork` et son
+        /// `exec`, une copie de chaque fichier ouvert, et le verrou suit la copie.
+        fn once_released(what: &str, mut step: impl FnMut() -> bool) {
+            let started = Instant::now();
+            while !step() {
+                assert!(started.elapsed() < Duration::from_secs(10), "toujours tenu : {what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
         /// Le processus `pid` tourne encore (un processus fini mais pas encore relevé ne compte pas).
         #[cfg(unix)]
         fn running(pid: &str) -> bool {
@@ -1319,8 +1331,10 @@ mod desktop {
             assert_eq!(fs::read(&theirs).unwrap(), b"en cours");
             // Abandonné : plus de verrou, il est retiré.
             drop(held);
-            remove_partials(&dir.0, &ESSAI);
-            assert!(!theirs.exists());
+            once_released("le téléchargement abandonné", || {
+                remove_partials(&dir.0, &ESSAI);
+                !theirs.exists()
+            });
         }
 
         #[cfg(unix)]
@@ -1382,8 +1396,12 @@ mod desktop {
             assert!(theirs.exists(), "le téléchargement en cours d'une autre version reste");
             // Abandonné : le dossier part.
             drop(held);
-            assert_eq!(remove_other_versions(&engines, "iterion-v9.9.9"), 1);
-            assert!(!other.exists());
+            let mut removed = 0;
+            once_released("le dossier d'une autre version abandonné", || {
+                removed += remove_other_versions(&engines, "iterion-v9.9.9");
+                !other.exists()
+            });
+            assert_eq!(removed, 1);
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1460,7 +1478,11 @@ mod desktop {
             // Trois octets conformes à l'épinglage de l'essai, mais qui ne sont pas un programme.
             let (_server, source) = serving(b"abc", 200, 1).await;
             let refused = ready(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap_err();
-            assert!(format!("{refused:#}").contains("lancement d'iterion"), "{refused:#}");
+            // Linux et Windows refusent de lancer un fichier qui n'est pas un programme. Le Mac le
+            // confie à /bin/sh, qui ne le comprend pas : c'est sa réponse qui est refusée.
+            let expected =
+                if cfg!(target_os = "macos") { "ne répond pas comme la version" } else { "lancement d'iterion" };
+            assert!(format!("{refused:#}").contains(expected), "{refused:#}");
             assert_eq!(files(&dir.0), [".env", "iterion-essai"]);
         }
 

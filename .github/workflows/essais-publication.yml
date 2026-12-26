@@ -13,12 +13,19 @@ on:
       - outils/verifier-latest-json.sh
       - outils/retirer-version*
       - outils/version-precedente.sh
+      - outils/version-du-profil*
       - outils/veille-mac*
+      - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
+      - outils/choix-mac.essai.sh
+      - .github/workflows/build.yml # le choix de la machine du Mac
+      - .github/workflows/tui.yml
+      - .github/workflows/tui-version.yml
       - outils/apt-installer.sh
       - outils/construire-apk*
       - outils/copies-ruma*
       - outils/menage-caches*
       - outils/dependances-changees.sh
+      - outils/verifier-adr*
       - .github/workflows/essais-publication.yml
   workflow_dispatch:
 
@@ -42,7 +49,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: outils
+          sparse-checkout: |
+            outils
+            .github/workflows
 
       - name: Installer minisign
         run: outils/apt-installer.sh minisign
@@ -51,6 +60,14 @@ jobs:
       - name: Veille du Mac de l'utilisateur, cas fabriqués
         run: outils/veille-mac.essai.sh
 
+      # Lu dans les workflows : la file seule sur ce Mac, une version sur des machines neuves.
+      - name: Choix de la machine du Mac et versions sans cache
+        run: outils/choix-mac.essai.sh
+
+      # Dans un petit dépôt fabriqué, avec un faux gh.
+      - name: Version du profil relu, cas fabriqués
+        run: outils/version-du-profil.essai.sh
+
       # Avec un faux npm : rien n'est construit.
       - name: APK, refus de téléchargement et vrais échecs, cas fabriqués
         run: outils/construire-apk.essai.sh
@@ -58,6 +75,10 @@ jobs:
       # Dans un petit dépôt fabriqué, sans réseau.
       - name: Copies de ruma, cas fabriqués
         run: outils/copies-ruma.essai.sh
+
+      # Dans des dossiers d'ADR fabriqués : la logique du contrôle des numéros (#1321).
+      - name: Numéros d'ADR uniques, cas fabriqués
+        run: outils/verifier-adr.essai.sh
 
       # Avec un faux gh et un petit dépôt fabriqué : aucun cache n'est lu ni effacé.
       - name: Ménage des caches et dépendances changées, cas fabriqués

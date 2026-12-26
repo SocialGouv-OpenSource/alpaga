@@ -51,14 +51,15 @@ pub fn note(zoom: f64) {
 /// fenêtre principale, les onglets prennent la même (#1240) : WebView2
 /// n'annonce pas une taille réglée par programme (`ZoomFactorChanged`), ils
 /// l'apprennent donc ici. La fenêtre de confirmation ne règle jamais la leur.
+/// Rend la taille posée : sous Windows, la molette se lit avec elle (#1395).
 #[tauri::command]
-pub fn window_zoom(webview: tauri::Webview, step: i32) -> Result<(), String> {
+pub fn window_zoom(webview: tauri::Webview, step: i32) -> Result<f64, String> {
     let next =
         apply(step, |next| webview.set_zoom(next)).map_err(|e| format!("taille du texte inchangée\u{a0}: {e}"))?;
     if webview.label() == "main" {
         crate::coque::zoomed(next);
     }
-    Ok(())
+    Ok(next)
 }
 
 #[cfg(test)]

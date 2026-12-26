@@ -138,7 +138,6 @@
 .result mark {
   background: var(--mark);
   color: inherit;
-  color: inherit;
   border-radius: 2px;
 }
 .member-more {
