@@ -682,6 +682,46 @@ async fn reel_repondre_en_citant() {
     assert_eq!(tui.appli.avis, None);
 }
 
+/// Transférer (#1404) d'un canal chiffré à un autre : bob y reçoit le même texte,
+/// sans lien avec l'original, et il n'est pas prévenu de nouveau.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_transferer() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let (depart, arrivee) =
+        (invitation_de_bob(&bob, &identifiant(&tui)).await, invitation_de_bob(&bob, &identifiant(&tui)).await);
+    // Le canal de départ en dernier : il reste ouvert.
+    for salon in [&arrivee, &depart] {
+        let id = salon.room_id().to_string();
+        tui.attendre("invitation", |a| canal(a, &id).is_some_and(|c| c.invited)).await;
+        tui.appli.zone = Zone::Liste;
+        tui.aller_sur(AUTRES, &id);
+        tui.touche(KeyCode::Enter);
+        tui.touche(KeyCode::Char('o'));
+        tui.attendre("canal ouvert", |a| a.zone == Zone::Canal && !canal(a, &id).is_some_and(|c| c.invited)).await;
+    }
+    let texte = nom("Réunion à 14 h");
+    let contenu = RoomMessageEventContent::text_plain(texte.as_str())
+        .add_mentions(Mentions::with_user_ids([bob.user_id().unwrap().to_owned()]));
+    depart.send(contenu).await.expect("message de bob");
+
+    let vers = arrivee.name().expect("nom du canal");
+    tui.choisir(&texte).await;
+    tui.touche(KeyCode::Char('t'));
+    tui.taper(&vers);
+    tui.touche(KeyCode::Enter);
+    assert!(ecran(&tui.appli).contains(&format!("Il partira dans {vers}")), "{}", ecran(&tui.appli));
+    tui.touche(KeyCode::Char('o'));
+    let (recu, alerte) = recu_par_bob(&bob, &arrivee, "transfert", |e| e["content"]["body"] == texte).await;
+    assert_eq!(recu["sender"], json!(identifiant(&tui)), "{recu:#}");
+    assert!(recu["content"]["m.relates_to"].is_null() && recu["content"]["m.mentions"].is_null(), "{recu:#}");
+    assert!(!alerte, "bob est prévenu de nouveau : {recu:#}");
+    tui.attendre("transfert dit", |a| a.info.as_deref() == Some(&format!("Message transféré dans {vers}."))).await;
+    assert_eq!(tui.appli.avis, None);
+}
+
 /// Les messages de bob après sa mention. Au-delà d'une centaine, le moteur ne la retrouverait
 /// plus : il relit les cent dernières notifications.
 const APRES: usize = 90;
