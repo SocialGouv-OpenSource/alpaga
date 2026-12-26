@@ -341,9 +341,15 @@ html.keyboard .m-tabbar {
   touch-action: pan-y;
   outline: none;
 }
-.m-drawer-title {
+.m-drawer-head {
   flex: none;
-  margin: 6px 6px 16px;
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.m-drawer-title {
+  flex: 1;
+  margin: 0 6px;
   font-size: 17px;
   font-weight: 700;
 }
