@@ -205,7 +205,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - ouvert ou non aux externes. Ce dernier choix est définitif.
 - **Gérer un canal.** Le menu du canal permet, selon vos droits :
   - d’inviter des personnes, par l’annuaire ou par adresse e-mail ;
-  - de voir les membres, de changer leur rôle ou de les retirer ;
+  - de voir les membres, de changer leur rôle ou de les retirer. « Filtrer les membres » montre d’abord les personnes dont le nom correspond, puis celles de l’organisation cherchée ;
   - de modifier le nom et la description ;
   - de copier le lien du canal ;
   - de voir ses fichiers (« Fichiers du canal ») et ses messages épinglés (« Messages épinglés »).
