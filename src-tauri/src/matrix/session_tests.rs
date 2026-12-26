@@ -375,8 +375,13 @@ impl Drop for Bench {
         // avant d'effacer le dossier ; un banc gardé (`kept`) continue de
         // marcher. Le Drop est synchrone et l'essai vit dans son runtime : le
         // blocage passe par un fil, hors de tout runtime.
+        //
+        // Un Drop ne panique jamais : pendant le déroulement d'une autre
+        // panique, ce serait l'arrêt brutal du binaire d'essais. Un fil qui
+        // aurait paniqué laisse les tâches vivre, et
+        // `liberer_le_banc_arrete_les_taches_de_fond` le voit alors.
         let service = self.service.clone();
-        std::thread::spawn(move || tauri::async_runtime::block_on(service.close_for_relaunch())).join().unwrap();
+        let _ = std::thread::spawn(move || tauri::async_runtime::block_on(service.close_for_relaunch())).join();
         // Une tâche de fond du moteur peut encore écrire dans une base pendant
         // la suppression, et y recréer un fichier : on recommence jusqu'à ce
         // que le dossier ait disparu.
