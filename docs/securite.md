@@ -205,12 +205,12 @@ Cela ne ferme pas tout :
 **Un poste peut demander à garder la clé lui-même, sans compte** : `"sans_compte": true` dans la configuration de la source, par exemple `grist.json`. C'est fait pour un écran partagé, où aucun compte n'est ouvert. Avant la saisie, les réglages le disent.
 
 - **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion par le navigateur, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne s'efface, et une page qui s'ouvre ne montre rien. Une page déjà ouverte garde ce qu'elle montrait jusqu'à sa prochaine lecture. Une connexion par mot de passe, à un autre serveur, ne se voit qu'une fois le compte ouvert : jusque-là, la clé sert encore.
-- **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer, et une lecture en cours s'arrête. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant. Si le fichier qui dit à qui est la clé ne se lit pas à ce moment-là, un antivirus le tient par exemple, Alpaga ne montre rien, le relit pendant une minute environ, et le note au journal.
+- **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer, et une lecture en cours s'arrête. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant. Si le fichier qui dit à qui est la clé ne se lit pas à ce moment-là, un antivirus le tient par exemple, Alpaga ne montre rien, le relit pendant une minute environ, puis toutes les dix minutes, et le note au journal.
 - **Ce qu'on perd** : plus aucune déconnexion ne l'efface. Toute personne qui ouvre cette session de l'ordinateur voit les données, sans se connecter à Alpaga : « Ouvrir … », dans le menu, les montre même sur l'écran de connexion.
 - **Ce qui protège encore** : la session de l'ordinateur, le bouton « Supprimer la clé et les données lues », et la clé elle-même. Elle doit être celle d'un compte du service réservé à ce poste, en lecture seule, sur ce seul document.
 - **Si le réglage est retiré**, la clé ne sert plus, mais elle reste au trousseau : le bouton l'efface.
-- **Limites** : une connexion par le navigateur, annulée ou refusée, laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga. Et si ce fichier reste illisible plus d'une minute, puis que la session se perd avant un autre lancement, la clé du poste sert de nouveau.
-- **Un effacement raté des deux côtés** : si, quand un compte s'ouvre, Alpaga ne peut ni écrire dans son dossier ni joindre le trousseau, rien ne s'efface, et rien ne reprend avant un lancement ou un changement de session. Seul le journal le dit, et la fin de session efface le journal. La clé du poste peut donc servir de nouveau, une fois ce compte parti.
+- **Limites** : une connexion par le navigateur, annulée ou refusée, laisse un doute sur le compte. La clé ne sert plus jusqu'au lancement suivant d'Alpaga. Et si ce fichier reste illisible plus d'une minute, puis que la session se perd avant qu'il se relise, la clé du poste sert de nouveau.
+- **Un effacement raté** : si le trousseau ne répond pas, ou si Alpaga ne peut pas écrire dans son dossier, il réessaie tant qu'il tourne. Si c'est le trousseau, toutes les dix minutes : sur un Mac au trousseau verrouillé, chaque essai peut faire revenir la demande du système. Si c'est le disque, cinq fois en une minute environ, puis toutes les dix minutes. D'ici là la clé ne sert plus, les réglages disent que tout n'est pas effacé, et le bouton « Supprimer la clé et les données lues » réessaie tout de suite. Si les deux manquent à la fois et qu'Alpaga est quitté avant d'avoir réussi, il ne sait plus, au lancement suivant, qu'il fallait l'effacer : cette clé peut servir de nouveau. Si seul le disque refuse, la clé est partie. Mais, Alpaga relancé sans compte, les dernières données lues par ce poste peuvent se montrer de nouveau.
 
 ## Secrets (revue du 2026-12-13, #38)
 
@@ -220,10 +220,16 @@ Aucun secret dans l'historique : 33 commits, sur toutes les branches. Le `.gitig
 
 GitHub analyse les secrets du dépôt et bloque l'envoi d'un jeton d'un fournisseur qu'il connaît. Il ne sait rien de ce que ce dépôt public s'interdit en plus : un identifiant Matrix, un salon, une adresse e-mail.
 
-Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) lit donc avec gitleaks ce que chaque PR ajoute, commit par commit, sur la PR et dans la file de fusion.
+Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) lit donc avec gitleaks ce que chaque PR ajoute, sur la PR et dans la file de fusion.
 
 - **Les règles** sont dans `.gitleaks.toml` : celles de gitleaks pour les secrets, et quatre règles à nous (identifiant Matrix, salon, adresse e-mail, adresse IP d'un réseau privé), qui laissent passer les serveurs fictifs. `outils/contenu-interdit.essai.sh` les essaie à chaque PR.
 - **Une PR ne peut pas alléger les règles pour elle-même** : ses commits sont lus avec les règles de `main`.
+- **L'état final fait échouer, l'historique avertit** (#1362). Une PR est lue deux fois.
+  - Son état final : son diff net, lu comme un seul commit. C'est ce que la fusion ferait entrer dans `main`, puisque la file écrase les commits. Un relevé fait échouer la PR, avec le fichier et la ligne.
+  - Son historique, commit par commit. Ce qu'un ancien commit contenait et que l'état final n'a plus devient un avertissement sur la PR. Il nomme le commit, la règle, le fichier et la ligne, et dit quoi faire : un vrai secret se révoque, une vraie donnée personnelle se signale en privé. Il est posé sur ce fichier, à la ligne qu'avait le relevé dans l'ancien commit : dans l'état final, cette ligne peut porter autre chose.
+  - Pourquoi : aucun commit de plus n'efface un ancien commit. Une fausse alerte y laissait la PR rouge pour toujours, et un rouge sans issue apprend à ne plus regarder le contrôle.
+  - Dans la file de fusion, chaque commit est lu et fait échouer : il entre tel quel dans `main`.
+  - `outils/contenu-interdit-historique.essai.sh` joue cette étape, telle qu'elle est écrite dans le workflow, sur des PR d'essai.
 - **Le verdict ne lance aucun fichier de la PR** (#1357). Le job « Contenu interdit » prend gitleaks chez son projet, et les scripts des contrôles dans `main`. Le code de la PR, ses essais, tourne dans un autre job, « Essais des contrôles », sur une autre machine.
 - **Le journal de la CI est public** : ce que gitleaks trouve n'y est jamais écrit, seulement la règle, le fichier, la ligne et le commit.
 - **Sur le poste**, `outils/crochet-contenu.sh installer`, lancé sur main, pose le même contrôle avant chaque commit (`docs/preparer-son-poste.md`). Il est facultatif, mais lui seul arrête un contenu avant qu'il soit public.
@@ -235,7 +241,10 @@ Limites :
 - Le contrôle ne voit ni un nom de personne, ni un nom de salon, ni le nom d'un serveur interne.
 - Il lit une PR après son envoi : ce qu'il trouve est déjà public dans la branche.
 - De même, il rend rouge la PR qui apporte un fichier ignoré, un lien ou un sous-module, mais n'empêche personne de se placer sur sa branche avant de l'avoir lu. Une branche qu'on n'a pas écrite soi-même se relit hors d'un dossier où ses outils se chargent tout seuls (`docs/preparer-son-poste.md`).
-- Les commits de fusion ne sont pas lus.
+- **Un vrai secret ajouté puis retiré dans la même PR ne la rend plus rouge** (#1362) : elle est seulement avertie. Le secret reste public dans la branche, et rien n'oblige à lire un avertissement. C'est à l'auteur et au relecteur de le voir, et de révoquer le secret.
+- GitHub n'affiche que dix avertissements par étape : les suivants sont dans le journal du job. Une ligne de synthèse en donne le nombre.
+- Un ancien relevé n'a pas son avertissement quand l'état final a un relevé de la même règle dans le même fichier : la PR est alors rouge pour ce fichier, et l'avertissement paraît quand elle ne l'est plus.
+- Dans l'historique, les commits de fusion ne sont pas lus. Ce qu'un commit de fusion apporte et qui reste est dans l'état final ; ce qu'il apporte et qu'un autre commit retire n'est ni refusé ni averti.
 - Le fichier du workflow reste celui de la PR, comme pour tout workflow lancé sur `pull_request` : une PR qui le change se voit dans son diff, et se relit pour cela.
 - Une ligne qui porte `gitleaks:allow` n'est pas lue. Le workflow compte ces lignes dans chaque PR, pour qu'elles se relisent.
 - Ce n'est pas encore une vérification exigée pour fusionner (#1329).
