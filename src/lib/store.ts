@@ -19,7 +19,7 @@ import {
   keptRooms,
   newDraft,
   NO_ENGINE,
-  sameAddress,
+  sameStored,
   scopeBlocker,
   shownRooms,
   trialInputs,
@@ -2375,7 +2375,16 @@ export async function saveDigest() {
       if (!live()) {
         if (state.modal === "digest") openDigestSetup();
         else setState({ digestSetup: null });
-        notify(said);
+        // Comme une réussite fenêtre fermée : ce que la fenêtre a dit perdre en se fermant suit.
+        notify(withLoss(said));
+        return;
+      }
+      // Comme une réussite : une saisie faite pendant la demande reste, et la fenêtre dit de l’enregistrer.
+      const now = state.digestSetup;
+      if (now && JSON.stringify(draftConfig(now.draft, kept)) !== saving.sent) {
+        digestOpenedWith = JSON.stringify(draftConfig(setup.draft, null));
+        patchSetup({ saving: false, notice: `${said} ${SAVED_BEFORE_EDIT}` });
+        announce(said);
         return;
       }
       setState({ digestSetup: null });
@@ -2397,21 +2406,13 @@ export async function saveDigest() {
 
 /**
  * Les réglages envoyés sont-ils rangés malgré l’échec de la commande ? Un état reçu depuis le clic
- * (`events`) les montre activés, l’adresse en attente de sa fenêtre, et le service, la consigne et
- * le rythme envoyés. Jugé sur l’état que le moteur a annoncé, jamais sur le texte de l’erreur.
+ * (`events`) les montre activés, l’adresse en attente de sa fenêtre, et TOUS les réglages envoyés,
+ * canaux et réponses compris : une écriture en panne annonce l’état d’avant, qui peut ne différer
+ * que par un canal. Jugé sur l’état que le moteur a annoncé, jamais sur le texte de l’erreur.
  */
 function savedDespite(events: number, sent: DigestConfigSent): boolean {
   const d = state.digest;
-  return (
-    events !== digestEvents &&
-    d.enabled &&
-    d.pendingAddress !== null &&
-    !!d.config &&
-    sameAddress(d, sent.service.baseUrl) &&
-    d.config.service.model === sent.service.model &&
-    d.config.brief === sent.brief &&
-    JSON.stringify(d.config.schedule) === JSON.stringify(sent.schedule)
-  );
+  return events !== digestEvents && d.enabled && d.pendingAddress !== null && !!d.config && sameStored(sent, d.config);
 }
 
 const SAVED_BEFORE_EDIT =

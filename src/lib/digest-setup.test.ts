@@ -26,6 +26,7 @@ import {
   serviceBlocker,
   scopeBlocker,
   SETUP_STEPS,
+  sameStored,
   shownRooms,
   stepBlocker,
   trialInputs,
@@ -128,6 +129,24 @@ describe("brouillon de la Synthèse (#1023)", () => {
     expect(config.answers).toEqual(CONFIG.answers);
     // Rien de rangé : pas d'effort.
     expect(draftConfig(draft(), null).service.effort).toBeNull();
+  });
+
+  it("les réglages envoyés et ceux rangés se comparent comme le moteur les range : adresse, canaux en ensemble, tout le reste", () => {
+    // Rangés par une page : la bannière n'a pas de réglage, elle part toujours à false.
+    const kept: DigestConfig = { ...CONFIG, banner: false };
+    const sent = draftConfig(draftFromConfig(kept), kept);
+    expect(sameStored(sent, kept)).toBe(true);
+    // Une barre en fin d'adresse, des canaux dans un autre ordre : les mêmes.
+    expect(sameStored({ ...sent, service: { ...sent.service, baseUrl: `${kept.service.baseUrl}/` }, scope: { kind: "selected", rooms: ["b", "a"] } }, kept)).toBe(true);
+    // « Tous » au passage : les canaux montrés, que le moteur range triés, sans canal écarté.
+    const all: DigestConfig = { ...kept, scope: { kind: "all", rooms: ["a", "b"], dismissed: [] } };
+    expect(sameStored({ ...sent, scope: { kind: "all", rooms: ["b", "a"] } }, all)).toBe(true);
+    // Un canal, une réponse, la bannière ou l'effort de différence : pas les mêmes.
+    expect(sameStored({ ...sent, scope: { kind: "selected", rooms: ["a"] } }, kept)).toBe(false);
+    expect(sameStored({ ...sent, answers: { ...sent.answers, role: "Autre" } }, kept)).toBe(false);
+    expect(sameStored({ ...sent, banner: true }, kept)).toBe(false);
+    expect(sameStored({ ...sent, service: { ...sent.service, effort: null } }, kept)).toBe(false);
+    expect(sameStored({ ...sent, scope: { kind: "all", rooms: ["a", "b"] } }, { ...all, scope: { kind: "all", rooms: ["a", "b"], dismissed: ["c"] } })).toBe(false);
   });
 
   it("« Tous » : les canaux montrés sont ceux de la barre latérale que le moteur dit lisibles, triés comme il les range", () => {

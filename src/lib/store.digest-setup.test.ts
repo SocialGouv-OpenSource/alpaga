@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DIGEST_STOPPED, digestStatus, NO_CONFIRMED_KEY, NO_DIGEST } from "./digest";
 import { buildBrief, NO_ANSWERS } from "./digest-brief";
-import { NO_ENGINE } from "./digest-setup";
+import { draftFromConfig, NO_ENGINE } from "./digest-setup";
 import type { Backend, BackendEvents, DigestConfig, DigestEntry, DigestState, Engine } from "./types";
 
 interface Pending<Args> {
@@ -1904,6 +1904,55 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.configures[1].reject(NOT_OPENED);
     await settle();
     expect(setup().error).toBe(NOT_OPENED);
+  });
+
+  it("une écriture en panne annonce l'état d'avant, qui ne diffère que par un canal ou une réponse : c'est un refus, le canal retiré ne revient pas", async () => {
+    // Rangés par une page : la bannière part toujours à false. Seul le changement de l'agent diffère.
+    const before: DigestConfig = { ...CONFIG, banner: false, scope: { kind: "selected", rooms: ["a", "b"] } };
+    for (const change of [() => editDigestDraft({ rooms: ["a"] }), () => editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } })]) {
+      await open(waiting({ config: before }));
+      openDigestSetup();
+      change();
+      void saveDigest();
+      // Le moteur annonce l'état qu'il garde (l'ancien), puis rend l'erreur de l'écriture.
+      engine.events?.digest(waiting({ config: before }));
+      engine.configures[0].reject("écriture des réglages\u00a0: base verrouillée.");
+      await settle();
+      expect(setup().notice).toBeNull();
+      expect(setup().error).toBe("écriture des réglages\u00a0: base verrouillée.");
+      expect(setup().draft).not.toEqual(draftFromConfig(before));
+      engine.events?.session({ kind: "loggedOut", error: null });
+      engine.configures.length = 0;
+    }
+  });
+
+  it("rangés malgré la fenêtre, une saisie faite pendant la demande reste, et la fenêtre dit de l'enregistrer", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    editDigestDraft({ model: "modele-tape-pendant" });
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().draft.model).toBe("modele-tape-pendant");
+    expect(setup().notice).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte .* enregistrez de nouveau\.$/);
+  });
+
+  it("rangés malgré la fenêtre, la fenêtre fermée après une saisie : le message dit aussi ce qui s'est perdu", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    editDigestDraft({ model: "modele-tape-pendant" });
+    openModal("about");
+    digestWindowGone();
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(getState().toast).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte .* Les réglages de la Synthèse se sont fermés/);
   });
 
   it("réglages déjà en attente de leur fenêtre, renvoyés tels quels et refusés sans état nouveau : c'est un refus", async () => {

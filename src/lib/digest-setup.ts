@@ -228,6 +228,28 @@ export function serviceUrl(baseUrl: string): string {
   }
 }
 
+/**
+ * Les réglages envoyés et ceux que le moteur a rangés sont-ils les mêmes, tels qu’il les range ?
+ * Adresse normalisée, canaux comparés comme des ensembles (« Tous » : `dismissed` vide au
+ * passage), tout le reste à l’identique.
+ */
+export function sameStored(sent: DigestConfigSent, stored: DigestConfig): boolean {
+  const scope = (s: DigestConfigSent["scope"]) => ({
+    kind: s.kind,
+    rooms: [...s.rooms].sort(),
+    dismissed: "dismissed" in s ? [...s.dismissed].sort() : [],
+  });
+  const shape = (c: DigestConfigSent) => ({
+    service: { baseUrl: serviceUrl(c.service.baseUrl), model: c.service.model, effort: c.service.effort },
+    scope: scope(c.scope),
+    brief: c.brief,
+    answers: c.answers,
+    schedule: c.schedule,
+    banner: c.banner,
+  });
+  return JSON.stringify(shape(sent)) === JSON.stringify(shape(stored));
+}
+
 /** Longueur en caractères, comme le moteur la compte : un emoji vaut un, pas deux. */
 export const chars = (text: string): number => [...text].length;
 
