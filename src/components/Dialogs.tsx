@@ -146,6 +146,8 @@ import { ServiceMark, useChannelLinks } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
+import { RichBody } from "../lib/markdown";
+import { notesOf } from "../lib/releaseNotes";
 
 interface OverlayProps {
   children: ReactNode;
@@ -153,17 +155,19 @@ interface OverlayProps {
   top?: number;
   /** Confirmation (role alertdialog) : identifiants du titre et du texte. */
   alert?: { title: string; text: string };
+  /** Fenêtre ouverte depuis une autre : Échap et un clic à côté y ramènent, au lieu de tout fermer. */
+  onClose?: () => void;
 }
 
-export function Overlay({ children, label, top = 80, alert }: OverlayProps) {
+export function Overlay({ children, label, top = 80, alert, onClose }: OverlayProps) {
   const shell = useRef<HTMLDivElement>(null);
-  useDialogFocus(shell);
+  useDialogFocus(shell, onClose);
   return (
     <div
       className="overlay"
       style={{ "--overlay-top": `${top}px` } as CSSProperties}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) closeModal();
+        if (e.target === e.currentTarget) (onClose ?? closeModal)();
       }}
     >
       <div
@@ -182,14 +186,14 @@ export function Overlay({ children, label, top = 80, alert }: OverlayProps) {
   );
 }
 
-function DialogHead({ title, sub }: { title: string; sub: ReactNode }) {
+function DialogHead({ title, sub, onClose = closeModal }: { title: string; sub: ReactNode; onClose?: () => void }) {
   return (
     <div className="dialog-head">
       <div className="dialog-head-text">
         <h2>{title}</h2>
         <p>{sub}</p>
       </div>
-      <button type="button" className="icon-btn icon-btn-lg" onClick={closeModal} aria-label="Fermer" title="Fermer">
+      <button type="button" className="icon-btn icon-btn-lg" onClick={onClose} aria-label="Fermer" title="Fermer">
         <IconClose />
       </button>
     </div>
@@ -2503,6 +2507,7 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "release-notes") return <ReleaseNotesDialog onClose={closeModal} />;
   if (modal === "remind") return <RemindDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
@@ -2831,6 +2836,9 @@ const VERSIONS = "https://github.com/SocialGouv-OpenSource/alpaga/releases";
 
 /** À propos d’Alpaga : la mascotte, la version, le site public. */
 function AboutDialog() {
+  // Les notes prennent la place de cette fenêtre. Au retour, le focus revient à leur bouton.
+  const [notes, setNotes] = useState<"closed" | "open" | "left">("closed");
+  if (notes === "open") return <ReleaseNotesDialog onClose={() => setNotes("left")} />;
   return (
     <Overlay label="À propos d’Alpaga" top={96}>
       <div className="dialog about">
@@ -2861,7 +2869,7 @@ function AboutDialog() {
             <IconExternal size={14} />
           </button>
         </div>
-        {!IS_MOBILE && <AboutUpdates />}
+        {!IS_MOBILE && <AboutUpdates onNotes={() => setNotes("open")} backFromNotes={notes === "left"} />}
         {isTauri() && <AboutPushers />}
       </div>
     </Overlay>
@@ -2938,7 +2946,7 @@ function updateLine(update: UpdateStatus): string {
 }
 
 /** Bureau : la mise à jour de l’app (#10). */
-function AboutUpdates() {
+function AboutUpdates({ onNotes, backFromNotes }: { onNotes: () => void; backFromNotes: boolean }) {
   const update = useStore((s) => s.update);
   const mode = useStore((s) => s.updateMode);
   // Le paquet `.deb` ne se remplace pas lui-même (#918) : une recherche répondrait toujours
@@ -2970,6 +2978,11 @@ function AboutUpdates() {
           <span aria-hidden="true">{` ${update.percent}\u00a0%`}</span>
         )}
       </p>
+      {notesOf(update).length > 0 && (
+        <button type="button" className="btn btn-secondary" autoFocus={backFromNotes} onClick={onNotes}>
+          Nouveautés
+        </button>
+      )}
       {canInstall ? (
         <button type="button" className="btn btn-primary" onClick={() => void installUpdate()}>
           {update.kind === "failed" ? "Réessayer l’installation" : "Installer et redémarrer"}
@@ -2985,6 +2998,54 @@ function AboutUpdates() {
         </button>
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- nouveautés
+
+/** Les notes de toutes les versions que la mise à jour apporte (#1340). */
+function ReleaseNotesDialog({ onClose }: { onClose: () => void }) {
+  const update = useStore((s) => s.update);
+  const notes = useMemo(() => notesOf(update), [update]);
+  // L'installation a commencé, ou une recherche n'a plus rien trouvé : il n'y a plus rien à lire.
+  const gone = notes.length === 0;
+  useEffect(() => {
+    if (gone) onClose();
+  }, [gone, onClose]);
+  if (gone) return null;
+  return (
+    <Overlay label="Nouveautés" top={64} onClose={onClose}>
+      <div className="dialog release-notes">
+        <DialogHead title="Nouveautés" sub={`Ce qui change depuis la version ${version}, la vôtre.`} onClose={onClose} />
+        {/* Atteint par Tab : au clavier, les flèches font défiler les notes. */}
+        <div className="dialog-body release-notes-body" tabIndex={0} role="region" aria-label="Notes de version">
+          {notes.map((note) => (
+            <section key={note.version}>
+              <h3>
+                Version {note.version} <span>{note.date}</span>
+              </h3>
+              <RichBody body={note.body} />
+            </section>
+          ))}
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Fermer
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              // La barre du haut montre l'avancement.
+              closeModal();
+              void installUpdate();
+            }}
+          >
+            Installer et redémarrer
+          </button>
+        </div>
+      </div>
+    </Overlay>
   );
 }
 

@@ -240,7 +240,13 @@ mod desktop {
     /// vérifiée. Le mandataire du poste est suivi, comme pour Tchap : c'est
     /// l'empreinte qui fait foi, pas le chemin.
     fn github() -> Result<Source> {
-        let client = reqwest::Client::builder()
+        github_from(reqwest::Client::builder())
+    }
+
+    /// [`github`] à partir de `builder` : un essai y coupe le mandataire du
+    /// poste, sans toucher à la politique de redirection qu'il vérifie.
+    fn github_from(builder: reqwest::ClientBuilder) -> Result<Source> {
+        let client = builder
             .redirect(redirect::Policy::custom(|attempt| match refusal(attempt.previous().len(), attempt.url()) {
                 Some(why) => attempt.error(why),
                 None => attempt.follow(),
@@ -303,13 +309,7 @@ mod desktop {
         {
             return Err(e).context("retrait d'un ancien téléchargement d'iterion");
         }
-        if let Err(e) = fetch(source, asset, &partial, &mut progress).await {
-            // Rien d'un téléchargement refusé ne reste sur le disque.
-            let _ = fs::remove_file(&partial);
-            return Err(e);
-        }
-        make_executable(&partial)?;
-        fs::rename(&partial, &path).context("mise en place d'iterion")?;
+        download(source, asset, &partial, &path, &mut progress).await?;
         remove_partials(dir, asset);
         let removed = remove_other_versions(&root.join(ENGINES), &version_dir());
         if removed > 0 {
@@ -325,20 +325,72 @@ mod desktop {
         dir.join(format!("{}.partiel-{process}", asset.name))
     }
 
-    /// Retire de `dir` les téléchargements restés là, quel que soit le
-    /// processus qui les a laissés.
+    /// Télécharge `asset` dans `partial`, un fichier neuf, puis le met à sa
+    /// place, `path`. Le fichier reste verrouillé jusque-là : un autre Alpaga
+    /// qui finit son propre téléchargement ne le retire pas
+    /// ([`remove_partials`]). Rien d'un téléchargement refusé ne reste sur le
+    /// disque.
+    async fn download(
+        source: &Source,
+        asset: &Asset,
+        partial: &Path,
+        path: &Path,
+        progress: &mut impl FnMut(u64, u64),
+    ) -> Result<()> {
+        let mut file = private_file().create_new(true).open(partial).context("création du fichier d'iterion")?;
+        let placed = async {
+            file.lock().context("verrou du téléchargement d'iterion")?;
+            fetch(source, asset, &mut file, progress).await?;
+            make_executable(partial)?;
+            fs::rename(partial, path).context("mise en place d'iterion")
+        }
+        .await;
+        drop(file);
+        if placed.is_err() {
+            let _ = fs::remove_file(partial);
+        }
+        placed
+    }
+
+    /// Retire de `dir` les téléchargements abandonnés, quel que soit le
+    /// processus qui les a laissés. Celui qu'un autre Alpaga écrit encore est
+    /// verrouillé, et reste. Entre la création de son fichier et son verrou,
+    /// il peut encore être retiré : son téléchargement échoue alors, et se
+    /// refait à la demande suivante.
     fn remove_partials(dir: &Path, asset: &Asset) {
         let prefix = format!("{}.partiel-", asset.name);
         let Ok(entries) = fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) && !held(&entry) {
                 let _ = fs::remove_file(entry.path());
             }
         }
     }
 
-    /// Télécharge `asset` dans `dest`, et le refuse s'il n'est pas tel qu'épinglé.
-    async fn fetch(source: &Source, asset: &Asset, dest: &Path, progress: &mut impl FnMut(u64, u64)) -> Result<()> {
+    /// Un téléchargement qu'un autre Alpaga écrit encore : il en tient le
+    /// verrou. Ce qui n'est pas un fichier ordinaire (lien, tube) n'en est pas
+    /// un, et ne s'ouvre pas : un tube bloquerait l'ouverture. Ouvert en
+    /// lecture : ouvert en écriture, il ferait refuser le lancement du binaire
+    /// qu'un autre Alpaga vient d'y mettre en place (« Text file busy »). Sur
+    /// NFS, un verrou exclusif sur un fichier ouvert en lecture échoue : un
+    /// téléchargement y est pris pour abandonné. Un fichier qu'on ne peut ni
+    /// ouvrir ni verrouiller, pour une autre raison qu'un verrou tenu, n'est
+    /// tenu par personne.
+    fn held(entry: &fs::DirEntry) -> bool {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            return false;
+        }
+        let Ok(file) = fs::File::open(entry.path()) else { return false };
+        matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+    }
+
+    /// Télécharge `asset` dans `file`, et le refuse s'il n'est pas tel qu'épinglé.
+    async fn fetch(
+        source: &Source,
+        asset: &Asset,
+        file: &mut fs::File,
+        progress: &mut impl FnMut(u64, u64),
+    ) -> Result<()> {
         let url = format!("{}/{}", source.base, asset.name);
         let mut response = patient(source, source.client.get(&url).send())
             .await?
@@ -346,7 +398,6 @@ mod desktop {
         if !response.status().is_success() {
             bail!("téléchargement de {url} refusé\u{a0}: {}", response.status());
         }
-        let mut file = private_file().create_new(true).open(dest).context("création du fichier d'iterion")?;
         let mut hasher = Sha384::new();
         let mut received = 0u64;
         loop {
@@ -443,6 +494,12 @@ mod desktop {
                 let name = name.to_string_lossy();
                 // `file_type` ne suit pas un lien : seul un vrai dossier part.
                 name.starts_with("iterion-") && name != keep && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            })
+            // Le téléchargement en cours d'un Alpaga d'une autre version y reste, avec son dossier.
+            .filter(|entry| {
+                !fs::read_dir(entry.path()).is_ok_and(|inner| {
+                    inner.flatten().any(|file| file.file_name().to_string_lossy().contains(".partiel-") && held(&file))
+                })
             })
             .filter(|entry| fs::remove_dir_all(entry.path()).is_ok())
             .count()
@@ -541,29 +598,81 @@ mod desktop {
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().context("attente d'iterion")? {
-                break status;
+        loop {
+            if exited(&mut child).context("attente d'iterion")? {
+                break;
             }
             if started.elapsed() >= limit {
                 stop(&mut child);
                 bail!("iterion n'a pas fini en {} s\u{a0}: arrêté", limit.as_secs());
             }
             std::thread::sleep(POLL);
-        };
+        }
         // Un descendant qui garde une sortie ouverte ne fait pas attendre davantage.
         let ended = Instant::now();
         while !(stdout.is_finished() && stderr.is_finished()) {
             if ended.elapsed() >= LINGER {
                 stop(&mut child);
-                bail!("iterion a fini, mais un de ses descendants tourne encore\u{a0}: arrêté");
+                bail!("iterion a fini, mais un de ses descendants garde ses sorties ouvertes");
             }
             std::thread::sleep(POLL);
         }
+        let status = child.wait().context("attente d'iterion")?;
         Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
     }
 
-    /// Arrête iterion et, sur Mac et Linux, le groupe de processus qu'il dirige.
+    /// iterion a-t-il fini ? Sur Mac et Linux, il n'est pas relevé
+    /// (`waitid` avec `WNOWAIT`) : son numéro reste pris jusqu'à `wait`, et
+    /// avec lui celui de son groupe de processus, que [`stop`] peut donc
+    /// arrêter sans toucher un autre groupe qui l'aurait repris. Sous Windows,
+    /// il est relevé : il n'y a pas de groupe à arrêter.
+    fn exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+        #[cfg(unix)]
+        {
+            ended_unreaped(child.id())
+        }
+        #[cfg(not(unix))]
+        {
+            child.try_wait().map(|status| status.is_some())
+        }
+    }
+
+    /// `waitid(P_PID, pid, …, WEXITED | WNOHANG | WNOWAIT)`. Les valeurs et la
+    /// place de `si_pid` dans `siginfo_t` sont celles de la crate libc 0.2.191
+    /// (Linux 64 bits avec glibc, Mac).
+    #[cfg(unix)]
+    fn ended_unreaped(pid: u32) -> std::io::Result<bool> {
+        const P_PID: u32 = 1;
+        const WNOHANG: i32 = 0x1;
+        const WEXITED: i32 = 0x4;
+        #[cfg(target_os = "linux")]
+        const WNOWAIT: i32 = 0x0100_0000;
+        #[cfg(target_os = "macos")]
+        const WNOWAIT: i32 = 0x20;
+        // Après si_signo, si_errno et si_code, plus le remplissage du 64 bits sous Linux.
+        #[cfg(target_os = "linux")]
+        const SI_PID: usize = 16;
+        #[cfg(target_os = "macos")]
+        const SI_PID: usize = 12;
+        /// `siginfo_t` : 128 octets sous Linux, 104 sous Mac, alignés sur 8.
+        #[repr(C, align(8))]
+        struct SigInfo([u8; 128]);
+        unsafe extern "C" {
+            fn waitid(idtype: u32, id: u32, infop: *mut SigInfo, options: i32) -> i32;
+        }
+        // si_pid reste à 0 si iterion n'a pas fini : la seule façon portable de le savoir.
+        let mut info = SigInfo([0; 128]);
+        // SAFETY : waitid(2) n'écrit que dans `info`, au plus sizeof(siginfo_t) octets, qui tiennent
+        // dans ses 128 octets alignés sur 8 ; avec WNOWAIT, il ne relève pas le processus.
+        if unsafe { waitid(P_PID, pid, &mut info, WEXITED | WNOHANG | WNOWAIT) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let si_pid = i32::from_ne_bytes(info.0[SI_PID..SI_PID + 4].try_into().expect("quatre octets"));
+        Ok(si_pid != 0)
+    }
+
+    /// Arrête iterion et, sur Mac et Linux, le groupe de processus qu'il dirige,
+    /// puis le relève.
     fn stop(child: &mut std::process::Child) {
         #[cfg(unix)]
         {
@@ -573,6 +682,10 @@ mod desktop {
             if let Ok(group) = i32::try_from(child.id()) {
                 // SAFETY : kill(2) n'a pas d'autre effet que d'envoyer SIGKILL (9) au
                 // groupe `group`, celui qu'iterion dirige depuis `process_group(0)`.
+                // iterion n'est relevé qu'ici ou par `wait`, après cet appel ([`exited`]
+                // ne le relève pas) : le numéro du groupe n'a pas pu être repris. Limite :
+                // un Alpaga lancé avec SIGCHLD ignoré laisse le système relever iterion
+                // seul, et ce numéro peut alors avoir été repris.
                 unsafe { kill(-group, 9) };
             }
         }
@@ -1017,6 +1130,25 @@ mod desktop {
 
         #[cfg(unix)]
         #[test]
+        fn iterion_fini_garde_son_numero_jusqu_a_ce_qu_il_soit_releve() {
+            let mut child = std::process::Command::new("/bin/sh").args(["-c", "exit 3"]).spawn().unwrap();
+            let pid = child.id().to_string();
+            let started = Instant::now();
+            while !exited(&mut child).unwrap() {
+                assert!(started.elapsed() < Duration::from_secs(10), "jamais vu fini");
+                std::thread::sleep(POLL);
+            }
+            // Fini mais pas relevé : son numéro reste pris, et celui de son groupe avec lui.
+            let seen = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid]).output().unwrap();
+            let state = String::from_utf8_lossy(&seen.stdout).trim().to_owned();
+            assert!(state.starts_with('Z'), "le processus {pid} n'est plus là : relevé trop tôt ({state:?})");
+            // Redemandé, il est toujours fini ; `wait` le relève alors, avec son code.
+            assert!(exited(&mut child).unwrap());
+            assert_eq!(child.wait().unwrap().code(), Some(3));
+        }
+
+        #[cfg(unix)]
+        #[test]
         fn un_descendant_qui_garde_la_sortie_ne_fait_pas_attendre() {
             let dir = Dir::new("sortie-gardee");
             let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
@@ -1024,7 +1156,7 @@ mod desktop {
             command.args(["-c", "sleep 30 & echo $! > descendant; echo fini"]);
             let started = Instant::now();
             let stopped = run(command, Duration::from_secs(60)).unwrap_err();
-            assert!(format!("{stopped:#}").contains("descendants tourne encore"), "{stopped:#}");
+            assert!(format!("{stopped:#}").contains("garde ses sorties ouvertes"), "{stopped:#}");
             assert!(started.elapsed() < Duration::from_secs(20), "rendu sans attendre la fin du descendant");
             // Lui aussi est arrêté.
             let pid = fs::read_to_string(dir.0.join("descendant")).unwrap().trim().to_owned();
@@ -1062,9 +1194,13 @@ mod desktop {
                 .expect(0)
                 .mount(&server)
                 .await;
-            // Le vrai client, celui de `github()` ; seule l'adresse de départ est celle de l'essai.
-            let source =
-                Source { base: format!("{}/v", server.uri()), patience: Duration::from_secs(5), ..github().unwrap() };
+            // Le vrai client, celui de `github()`, sans le mandataire du poste qui mènerait ailleurs
+            // que vers le serveur de l'essai ; seule l'adresse de départ est celle de l'essai.
+            let source = Source {
+                base: format!("{}/v", server.uri()),
+                patience: Duration::from_secs(5),
+                ..github_from(reqwest::Client::builder().no_proxy()).unwrap()
+            };
             let refused = install(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap_err();
             assert!(format!("{refused:#}").contains("redirection hors de GitHub"), "{refused:#}");
             assert_eq!(files(&dir.0), Vec::<String>::new());
@@ -1132,11 +1268,8 @@ mod desktop {
                     fs::metadata(&mine).is_ok_and(|file| file.len() >= half as u64)
                 })
                 .await;
-                // Ce que ferait son `install` : télécharger, puis retirer son fichier refusé.
-                let refused = fetch(&second_source, &asset, &theirs, &mut |_, _| {}).await;
-                if refused.is_err() {
-                    let _ = fs::remove_file(&theirs);
-                }
+                // Ce que ferait son `install` : télécharger, et ne rien garder d'un refus.
+                let refused = download(&second_source, &asset, &theirs, &binary(&dir.0, &asset), &mut |_, _| {}).await;
                 go.send(()).unwrap();
                 refused
             };
@@ -1151,9 +1284,9 @@ mod desktop {
             let dir = Dir::new("neuf");
             let taken = dir.0.join("deja-la");
             fs::write(&taken, "le fichier de quelqu'un d'autre").unwrap();
-            // Le bon contenu est servi, et lu : c'est l'écriture qui est refusée.
-            let (_server, source) = serving(b"abc", 200, 1).await;
-            let refused = fetch(&source, &ESSAI, &taken, &mut |_, _| {}).await.unwrap_err();
+            // Le fichier se crée avant toute demande : refusé, rien n'est demandé au serveur.
+            let (_server, source) = serving(b"abc", 200, 0).await;
+            let refused = download(&source, &ESSAI, &taken, &dir.0.join("binaire"), &mut |_, _| {}).await.unwrap_err();
             assert!(format!("{refused:#}").contains("création du fichier d'iterion"), "{refused:#}");
             assert_eq!(fs::read_to_string(&taken).unwrap(), "le fichier de quelqu'un d'autre");
         }
@@ -1172,6 +1305,153 @@ mod desktop {
             let (_server, source) = serving(b"abc", 200, 1).await;
             install(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap();
             assert_eq!(files(&dir.0), ["autre.partiel-1", "iterion-essai", "iterion-essai.partiel-dossier"]);
+        }
+
+        #[test]
+        fn un_telechargement_verrouille_n_est_pas_retire() {
+            let dir = Dir::new("verrouille");
+            let theirs = partial(&dir.0, &ESSAI, std::process::id().wrapping_add(1));
+            fs::write(&theirs, b"en cours").unwrap();
+            // Un autre Alpaga l'écrit encore : il tient son verrou.
+            let held = fs::File::open(&theirs).unwrap();
+            held.lock().unwrap();
+            remove_partials(&dir.0, &ESSAI);
+            assert_eq!(fs::read(&theirs).unwrap(), b"en cours");
+            // Abandonné : plus de verrou, il est retiré.
+            drop(held);
+            remove_partials(&dir.0, &ESSAI);
+            assert!(!theirs.exists());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_tube_au_nom_d_un_telechargement_ne_bloque_pas_le_menage() {
+            let dir = Dir::new("tube");
+            let tube = partial(&dir.0, &ESSAI, std::process::id().wrapping_add(1));
+            assert!(std::process::Command::new("mkfifo").arg(&tube).status().unwrap().success());
+            let (done, finished) = std::sync::mpsc::channel();
+            let path = dir.0.clone();
+            std::thread::spawn(move || {
+                remove_partials(&path, &ESSAI);
+                let _ = done.send(());
+            });
+            // Ouvrir un tube sans lecteur bloquerait : il n'est pas ouvert, seulement retiré.
+            assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok(), "le ménage reste bloqué sur un tube");
+            assert!(fs::symlink_metadata(&tube).is_err());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_telechargement_qu_on_ne_peut_pas_ouvrir_n_est_tenu_par_personne() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = Dir::new("sans-droit");
+            let left = partial(&dir.0, &ESSAI, std::process::id().wrapping_add(1));
+            fs::write(&left, b"reste").unwrap();
+            // Ni lisible ni modifiable : il ne s'ouvre pas, donc personne n'en tient le verrou.
+            fs::set_permissions(&left, fs::Permissions::from_mode(0o000)).unwrap();
+            remove_partials(&dir.0, &ESSAI);
+            assert!(!left.exists());
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn un_telechargement_tenu_en_lecture_seule_reste() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = Dir::new("lecture-seule");
+            let theirs = partial(&dir.0, &ESSAI, std::process::id().wrapping_add(1));
+            fs::write(&theirs, b"en cours").unwrap();
+            let held = fs::File::open(&theirs).unwrap();
+            held.lock().unwrap();
+            // Le ménage l'ouvre en lecture : un fichier qu'il ne pourrait pas ouvrir en écriture se juge quand même.
+            fs::set_permissions(&theirs, fs::Permissions::from_mode(0o400)).unwrap();
+            remove_partials(&dir.0, &ESSAI);
+            assert!(theirs.exists(), "un téléchargement tenu reste, même en lecture seule");
+        }
+
+        #[test]
+        fn le_dossier_d_une_autre_version_qui_telecharge_encore_reste() {
+            let dir = Dir::new("autre-version");
+            let engines = dir.0.join("moteurs");
+            let other = engines.join("iterion-v0.0.0-autre");
+            fs::create_dir_all(&other).unwrap();
+            let theirs = partial(&other, &ESSAI, std::process::id().wrapping_add(1));
+            fs::write(&theirs, b"en cours").unwrap();
+            let held = fs::File::open(&theirs).unwrap();
+            held.lock().unwrap();
+            assert_eq!(remove_other_versions(&engines, "iterion-v9.9.9"), 0);
+            assert!(theirs.exists(), "le téléchargement en cours d'une autre version reste");
+            // Abandonné : le dossier part.
+            drop(held);
+            assert_eq!(remove_other_versions(&engines, "iterion-v9.9.9"), 1);
+            assert!(!other.exists());
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn un_alpaga_qui_finit_ne_retire_pas_le_telechargement_d_un_autre() {
+            let dir = Dir::new("vivant");
+            let size: usize = 64 * 1024;
+            let good: Vec<u8> = (0..size).map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+            let sha384 = hex(&Sha384::digest(&good));
+            let asset = Asset {
+                os: "essai",
+                arch: "essai",
+                name: "iterion-vivant",
+                size: size as u64,
+                sha384: Box::leak(sha384.into_boxed_str()),
+            };
+            let half = size / 2;
+            // Le serveur du second : la première moitié, puis la seconde sur signal.
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let second_source = Source {
+                patience: Duration::from_secs(10),
+                ..source(format!("http://{}/v", listener.local_addr().unwrap()))
+            };
+            let body = good.clone();
+            std::thread::spawn(move || {
+                let Ok((mut stream, _)) = listener.accept() else { return };
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n").as_bytes());
+                let _ = stream.write_all(&body[..half]);
+                let _ = stream.flush();
+                let _ = wait.recv();
+                let _ = stream.write_all(&body[half..]);
+                let _ = stream.flush();
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+                let _ = stream.read(&mut request);
+            });
+            // Le serveur du premier : tout, d'un coup.
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/v/iterion-vivant"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(good.clone()))
+                .mount(&server)
+                .await;
+            let first_source = source(format!("{}/v", server.uri()));
+
+            let engine = binary(&dir.0, &asset).parent().unwrap().to_owned();
+            crate::logs::create_private_dir(&engine).unwrap();
+            // Un autre Alpaga : un autre numéro de processus, qui télécharge en même temps.
+            let theirs = partial(&engine, &asset, std::process::id().wrapping_add(1));
+            let installed = binary(&dir.0, &asset);
+            let mut quiet = |_, _| {};
+            let second = download(&second_source, &asset, &theirs, &installed, &mut quiet);
+            let first = async {
+                until("la première moitié écrite par le second", || {
+                    fs::metadata(&theirs).is_ok_and(|file| file.len() >= half as u64)
+                })
+                .await;
+                // Le premier finit, et retire les téléchargements abandonnés : pas celui du second.
+                let installed = install(&dir.0, &asset, &first_source, |_, _| {}).await;
+                assert!(theirs.exists(), "le téléchargement en cours du second est encore là");
+                go.send(()).unwrap();
+                installed
+            };
+            let (second, first) = tokio::join!(second, first);
+            first.unwrap();
+            second.unwrap();
+            assert_eq!(fs::read(binary(&dir.0, &asset)).unwrap(), good);
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

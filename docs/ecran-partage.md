@@ -23,7 +23,7 @@ Tous les noms et toutes les valeurs des exemples sont inventés.
 
 1. **Installer Alpaga.** Si une règle du poste refuse l'app, s'arrêter là : ne pas la contourner.
 2. **Ouvrir Alpaga une fois**, puis choisir « Quitter Alpaga » : fermer la fenêtre ne suffit pas.
-3. **Copier les fichiers de réglages** dans `%APPDATA%\fr.gouv.social.alpaga\`. Si `integrations.json` existe déjà, y ajouter seulement la clé `parc`.
+3. **Copier les fichiers de réglages** dans `%APPDATA%\fr.gouv.social.alpaga\`. Si `integrations.json` existe déjà, y ajouter seulement les clés `parc` et `parc_au_lancement`.
 4. **Rouvrir Alpaga**, choisir « Mode démo », puis « Apparence » (Ctrl + ,). Sous la case « Le PARC (essai) », une phrase dit que la clé sera gardée par ce poste, sans compte. Coller la clé dans « Clé d'accès à Grist », vérifier le nom du serveur affiché dessous, puis « Enregistrer la clé ».
 5. Au même endroit, cocher **« Ouvrir Alpaga à l'ouverture de session »**.
 6. **« Ouvrir le PARC »**, épingler l'onglet, puis « Plein écran ».
@@ -35,7 +35,13 @@ Tous les noms et toutes les valeurs des exemples sont inventés.
 - aucun bandeau ne parle de démonstration ni de produits non relus ;
 - le nombre de « lignes non reprises » est celui attendu, ou absent.
 
-**Après un redémarrage**, Alpaga revient seul, fenêtre fermée, et pas le mur. Il faut ouvrir sa fenêtre depuis son icône, dans la barre des tâches, puis trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ». L'onglet s'ouvre depuis l'écran de connexion, sans passer par le mode démo.
+**Après un redémarrage**, le mur revient seul en plein écran si `integrations.json` porte `"parc_au_lancement": true`, et si la case de l'étape 5 est cochée. Windows doit aussi ouvrir la session de lui-même, ou quelqu'un le faire.
+
+- **Il ne s'ouvre que si aucun compte n'est connecté** dans Alpaga. Avec un compte, ou si Alpaga ne sait pas (trousseau illisible, par exemple), il reste fermé. Si un compte se connecte ensuite, le chat repasse devant.
+- **Une fois par lancement.** Échap sort du plein écran. Le mur sorti ou fermé ne revient qu'au lancement suivant.
+- **Si sa page ne s'ouvre pas**, Alpaga montre sa fenêtre ordinaire et la raison. Dans tous les cas, le journal d'Alpaga (`alpaga.log`) dit pourquoi, à la ligne « demandé au lancement ».
+- **Après plusieurs ouvertures mal finies**, Alpaga pose une question et attend. Tant que personne n'y répond, la salle voit cette question, pas le mur. « Ouvrir quand même » le fait revenir.
+- **Sans cette clé**, Alpaga revient fenêtre fermée. Il faut ouvrir sa fenêtre depuis son icône, dans la barre des tâches, puis trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ». L'onglet s'ouvre depuis l'écran de connexion, sans passer par le mode démo.
 
 **Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite.
 
@@ -45,13 +51,16 @@ Trois fichiers de texte, en UTF-8. Le PARC refuse un fichier qui porte un champ 
 
 ### `integrations.json`
 
-Il allume Le PARC sur ce PC.
+Il allume Le PARC sur ce PC, et peut l'ouvrir en plein écran à chaque lancement d'Alpaga.
 
 ```json
 {
-  "parc": true
+  "parc": true,
+  "parc_au_lancement": true
 }
 ```
+
+`parc_au_lancement` est facultatif, et n'a pas de case dans les réglages. Il ne se lit qu'au lancement. Une valeur autre que `true` ou `false` éteint tout le fichier.
 
 ### `grist.json`
 
@@ -149,6 +158,7 @@ Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre c
 | Ce qu'on voit | Ce qu'il faut regarder |
 |---|---|
 | Aucune case « Le PARC (essai) » | `integrations.json` : son dossier, son nom (le Bloc-notes peut ajouter `.txt`), et son contenu. Alpaga doit avoir été quitté, pas seulement fermé |
+| Le mur ne revient pas après un redémarrage | `parc_au_lancement` dans `integrations.json`, la case « Ouvrir Alpaga à l'ouverture de session », et qu'aucun compte n'est connecté |
 | Le bandeau « Données de démonstration » | La raison est écrite à côté : le plus souvent, la clé manque, ou rien n'a encore été lu |
 | La clé est refusée en mode démo | Le plus souvent, `sans_compte` n'est pas à `true` dans `grist.json`. Si une connexion vient d'être annulée ou refusée : quitter Alpaga, le rouvrir, puis la saisir de nouveau |
 | Pas de champ pour la clé, seulement « Supprimer la clé et les données lues » | Si les réglages disent que tout n'est pas encore effacé, voir la ligne plus bas. Sinon, ne pas supprimer la clé tout de suite : elle est peut-être bonne. Suivre la liste sous ce tableau |
