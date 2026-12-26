@@ -2412,7 +2412,14 @@ export async function requestDigestKey() {
  * changement tout de suite, hors de « Enregistrer », et arrête une synthèse en cours. Son refus
  * est dit dans la fenêtre, s’il est encore temps, sinon par un message.
  */
-export async function digestRoomChoice(roomId: string, include: boolean): Promise<boolean> {
+/**
+ * Ajouter ou écarter un canal rejoint depuis. `accepted` : rangé, fenêtre ouverte ; `refused` : le
+ * refus du moteur, à dire par la fenêtre, près des rangées ; `gone` : la fenêtre ou le compte ont
+ * changé, ce qu’il y avait à dire l’a été par un message.
+ */
+export type RoomChoice = { kind: "accepted" } | { kind: "refused"; text: string } | { kind: "gone" };
+
+export async function digestRoomChoice(roomId: string, include: boolean): Promise<RoomChoice> {
   const target = backend;
   const session = digestSession;
   const events = digestEvents;
@@ -2421,17 +2428,17 @@ export async function digestRoomChoice(roomId: string, include: boolean): Promis
   try {
     const reply = include ? target.digestRoomInclude(roomId) : target.digestRoomDismiss(roomId);
     const digest = checkedDigest(await reply);
-    if (!sameAccount()) return false;
+    if (!sameAccount()) return { kind: "gone" };
     // Les canaux lus ont changé : l’essai montré, ou en cours, ne vaut plus, dans la fenêtre
     // ouverte au clic comme dans celle rouverte depuis (sa réponse sera laissée).
     digestTry++;
     patchSetup({ trial: NO_TRIAL });
     if (events === digestEvents) onDigest(digest);
-    return live();
+    return live() ? { kind: "accepted" } : { kind: "gone" };
   } catch (e) {
-    if (live()) patchSetup({ error: errorText(e) });
-    else if (sameAccount()) notify(`Synthèse\u00a0: canal non ${include ? "ajouté" : "écarté"} (${errorText(e)})`);
-    return false;
+    if (live()) return { kind: "refused", text: errorText(e) };
+    if (sameAccount()) notify(`Synthèse\u00a0: canal non ${include ? "ajouté" : "écarté"} (${errorText(e)})`);
+    return { kind: "gone" };
   }
 }
 
@@ -2517,12 +2524,14 @@ export async function installEngine() {
     const setup = state.digestSetup;
     const open = state.modal === "digest" && !!setup;
     if (!open || (setup.kind === "setup" && setup.draft.step !== 1)) {
-      // L’assistant revenu à sa première étape ne relance rien à sa réouverture : seulement en la quittant.
+      // La réouverture ne relance que ce qui a l’accord : la Synthèse activée, ou l’assistant passé
+      // à l’étape du service accord donné. Sinon (première étape, Synthèse effacée), c’est en y passant.
+      const agreed = state.digest.enabled || (setup?.kind === "setup" && setup.draft.consent && setup.draft.step >= 1);
       const next = open
         ? "«\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0»"
-        : setup?.kind === "setup" && setup.draft.step === 0
-          ? "il reprendra à l’étape «\u00a0Le service\u00a0» de l’assistant"
-          : "il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0»";
+        : agreed
+          ? "il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0»"
+          : "il reprendra à l’étape «\u00a0Le service\u00a0» de l’assistant";
       notify(`Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, ${next} (${errorText(e)})`);
     }
   }

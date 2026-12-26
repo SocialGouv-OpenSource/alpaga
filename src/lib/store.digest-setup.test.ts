@@ -534,7 +534,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().trial).toEqual({ kind: "empty" });
   });
 
-  it("« Ajouter » et « Écarter » : le moteur range le choix, son état entre en mémoire ; son refus va dans la fenêtre, ou est dit", async () => {
+  it("« Ajouter » et « Écarter » : le moteur range le choix, son état entre en mémoire ; son refus est rendu à la fenêtre, ou dit", async () => {
     const all: DigestConfig["scope"] = { kind: "all", rooms: ["a"], dismissed: [] };
     await open(enabled({ config: { ...CONFIG, scope: all }, pendingRooms: ["b"] }));
     openDigestSetup();
@@ -542,7 +542,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(engine.includes.map((call) => call.args)).toEqual([["b"]]);
     const included = enabled({ config: { ...CONFIG, scope: { kind: "all", rooms: ["a", "b"], dismissed: [] } } });
     engine.includes[0].resolve(included);
-    await added;
+    expect(await added).toEqual({ kind: "accepted" });
     expect(getState().digest).toEqual(included);
     // Rangé par le moteur : la fenêtre ouverte n'a rien de changé à perdre.
     setState({ toast: null });
@@ -550,14 +550,15 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     const dismissed = digestRoomChoice("a", false);
     expect(engine.dismisses.map((call) => call.args)).toEqual([["a"]]);
     engine.dismisses[0].reject("Canal «\u00a0a\u00a0» refusé\u00a0: la synthèse n'est pas activée.");
-    await dismissed;
-    expect(setup().error).toBe("Canal «\u00a0a\u00a0» refusé\u00a0: la synthèse n'est pas activée.");
+    // La fenêtre le dit près des rangées ; pas tout en bas, hors de vue.
+    expect(await dismissed).toEqual({ kind: "refused", text: "Canal «\u00a0a\u00a0» refusé\u00a0: la synthèse n'est pas activée." });
+    expect(setup().error).toBeNull();
     expect(getState().toast).toBeNull();
 
     closeModal();
     const late = digestRoomChoice("a", false);
     engine.dismisses[1].reject("base verrouillée.");
-    await late;
+    expect(await late).toEqual({ kind: "gone" });
     expect(getState().toast).toBe("Synthèse\u00a0: canal non écarté (base verrouillée.)");
   });
 

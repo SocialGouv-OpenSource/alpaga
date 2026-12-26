@@ -497,85 +497,114 @@ const roomLabel = (channels: Channel[], roomId: string): string => {
  */
 function PendingRooms({ rooms }: { rooms: string[] }) {
   const channels = useStore((s) => s.channels);
-  const [said, setSaid] = useState<string | null>(null);
-  const status = useRef<HTMLParagraphElement>(null);
-  /** La rangée choisie, dont le bouton disparaîtra avec elle, et ce qui avait le focus au clic. */
-  const left = useRef<{ roomId: string; focus: Element | null } | null>(null);
-  // La rangée partie avec le bouton qui avait le focus, il va à la ligne qui dit le geste, avant que
-  // la fenêtre ne le renvoie à « Fermer », tout en haut. Jamais sur « Ajouter » ou « Écarter »
-  // d’une autre rangée : une frappe (Espace, Entrée) y rangerait un canal que l’agent n’a pas choisi.
-  useLayoutEffect(() => {
-    // Un état sans rapport (une synthèse qui démarre) ne consomme pas le repère : seul le départ de la rangée.
-    if (left.current === null || rooms.includes(left.current.roomId)) return;
-    const { focus } = left.current;
-    left.current = null;
-    // L’agent est passé ailleurs pendant la demande (la consigne…) : son focus reste.
-    const active = document.activeElement;
-    if (active !== focus && active !== null && active !== document.body && active.isConnected) return;
-    status.current?.focus();
-  }, [rooms]);
+  /** Le dernier geste, ou son refus : dit près des rangées, là où l’agent regarde. */
+  const [told, setTold] = useState<{ text: string; refused: boolean } | null>(null);
+  /** Les canaux rangés depuis l’ouverture de la fenêtre, par ce qui a été choisi. */
+  const [done, setDone] = useState<ReadonlyMap<string, boolean>>(new Map());
+  /** Le canal dont le choix est en vol : un seul à la fois, le moteur les range l’un après l’autre. */
+  const [busy, setBusy] = useState<string | null>(null);
+  // La garde, lue sans attendre un rendu : deux appuis dans le même instant n’envoient qu’un choix.
+  const flight = useRef(false);
+  /** L’ordre montré : une rangée rangée reste à sa place, rien ne glisse sous le pointeur. */
+  const order = useRef<string[]>([]);
+  const shown = (id: string) => rooms.includes(id) || done.has(id) || id === busy;
+  const kept = order.current.filter(shown);
+  order.current = [...kept, ...rooms.filter((id) => !kept.includes(id))];
   const choose = async (roomId: string, name: string, include: boolean) => {
-    // Posée avant la demande : l’état du moteur, et la rangée retirée, arrivent avant sa fin. La
-    // ligne se vide : le focus qui y arrive n’y lit jamais le geste d’avant.
-    left.current = { roomId, focus: document.activeElement };
-    setSaid(null);
-    if (!(await digestRoomChoice(roomId, include))) {
-      left.current = null;
-      return;
+    if (flight.current) return;
+    flight.current = true;
+    setBusy(roomId);
+    setTold(null);
+    try {
+      const outcome = await digestRoomChoice(roomId, include);
+      if (outcome.kind === "accepted") {
+        setDone((before) => new Map(before).set(roomId, include));
+        setTold({ text: include ? `${name} ajouté aux canaux lus.` : `${name} écarté.`, refused: false });
+      } else if (outcome.kind === "refused") {
+        // Vidée au clic, la ligne change : un même refus, de nouveau, est de nouveau annoncé.
+        setTold({ text: said(include ? `${name} non ajouté` : `${name} non écarté`, outcome.text), refused: true });
+      }
+    } finally {
+      flight.current = false;
+      setBusy(null);
     }
-    setSaid(include ? `${name} ajouté aux canaux lus.` : `${name} écarté.`);
   };
   return (
     <>
-      {/* En place même sans canal à confirmer : le dernier geste reste dit. Tab, depuis elle, mène à la rangée suivante. */}
-      <p className="field-hint" role="status" ref={status} tabIndex={-1} style={{ margin: 0 }}>
-        {said}
+      {/* En place même sans canal à confirmer : le dernier geste reste dit ; un refus, tout de suite. */}
+      <p className="field-hint" role="status" style={{ margin: 0 }}>
+        {told && !told.refused ? told.text : null}
       </p>
-      {rooms.length > 0 && <PendingList rooms={rooms} channels={channels} choose={choose} />}
+      <Problem text={told?.refused ? told.text : null} />
+      {order.current.length > 0 && (
+        <fieldset className="choice-group" style={{ gap: 4 }}>
+          <legend className="label">Canaux rejoints depuis, à confirmer</legend>
+          <p className="field-hint" style={{ margin: 0 }}>
+            La synthèse ne les lit pas tant que vous ne les ajoutez pas. Ajouter ou écarter un canal est enregistré tout de suite.
+          </p>
+          {order.current.map((roomId) => (
+            <PendingRow
+              key={roomId}
+              name={roomLabel(channels, roomId)}
+              // Rejoint de nouveau après avoir été rangé : il attend un nouveau choix.
+              done={rooms.includes(roomId) ? undefined : done.get(roomId)}
+              busy={busy !== null}
+              choose={(include) => void choose(roomId, roomLabel(channels, roomId), include)}
+            />
+          ))}
+        </fieldset>
+      )}
     </>
   );
 }
 
-function PendingList({
-  rooms,
-  channels,
+/**
+ * Une rangée à confirmer. Rangée, elle reste à sa place : le bouton choisi dit « Ajouté » ou
+ * « Écarté » et garde le focus, inerte (`aria-disabled`), l’autre part. Rien ne remonte sous le
+ * pointeur ni sous le focus : un double-clic, ou la frappe suivante, ne range pas la rangée d’après.
+ */
+function PendingRow({
+  name,
+  done,
+  busy,
   choose,
 }: {
-  rooms: string[];
-  channels: Channel[];
-  choose: (roomId: string, name: string, include: boolean) => Promise<void>;
+  name: string;
+  done: boolean | undefined;
+  busy: boolean;
+  choose: (include: boolean) => void;
 }) {
+  const inert = busy || done !== undefined;
+  // Rangée : plus aucun geste. En vol, `choose` laisse le second appui.
+  const act = (include: boolean) => (done === undefined ? () => choose(include) : undefined);
   return (
-    <fieldset className="choice-group" style={{ gap: 4 }}>
-      <legend className="label">Canaux rejoints depuis, à confirmer</legend>
-      <p className="field-hint" style={{ margin: 0 }}>
-        La synthèse ne les lit pas tant que vous ne les ajoutez pas. Ajouter ou écarter un canal est enregistré tout de suite.
-      </p>
-      {rooms.map((roomId) => {
-        const name = roomLabel(channels, roomId);
-        return (
-          <div key={roomId} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <bdi style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</bdi>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              aria-label={`Ajouter ${name}`}
-              onClick={() => void choose(roomId, name, true)}
-            >
-              Ajouter
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              aria-label={`Écarter ${name}`}
-              onClick={() => void choose(roomId, name, false)}
-            >
-              Écarter
-            </button>
-          </div>
-        );
-      })}
-    </fieldset>
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+      <bdi style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</bdi>
+      {done !== false && (
+        <button
+          key="add"
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={done ? `${name} ajouté aux canaux lus` : `Ajouter ${name}`}
+          aria-disabled={inert || undefined}
+          onClick={act(true)}
+        >
+          {done ? "Ajouté" : "Ajouter"}
+        </button>
+      )}
+      {done !== true && (
+        <button
+          key="dismiss"
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={done === false ? `${name} écarté` : `Écarter ${name}`}
+          aria-disabled={inert || undefined}
+          onClick={act(false)}
+        >
+          {done === false ? "Écarté" : "Écarter"}
+        </button>
+      )}
+    </div>
   );
 }
 

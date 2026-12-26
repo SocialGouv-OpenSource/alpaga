@@ -442,7 +442,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(store.getState().digestSetup?.draft.rooms).toEqual(["!a:exemple.org"]);
   });
 
-  it("réglages « Tous » : le nombre de canaux lus, et les canaux rejoints depuis s'ajoutent ou s'écartent par le moteur", async () => {
+  it("réglages « Tous » : le nombre de canaux lus, et les canaux rejoints depuis s'ajoutent par le moteur, un choix à la fois", async () => {
     await start({
       ...ENABLED,
       config: { ...CONFIG, scope: { kind: "all", rooms: ["!a:exemple.org"], dismissed: [] } },
@@ -454,10 +454,11 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     const drop = document.querySelector<HTMLButtonElement>('button[aria-label="Écarter #canal-beta"]');
     expect(add && drop).toBeTruthy();
     await click(add as HTMLButtonElement);
+    // Le choix en vol : la rangée est inerte, « Écarter » ne part pas.
     await click(drop as HTMLButtonElement);
     expect(engine.includes.map((call) => call.args)).toEqual([["!b:exemple.org"]]);
-    expect(engine.dismisses.map((call) => call.args)).toEqual([["!b:exemple.org"]]);
-    // Ce que le moteur rend entre en mémoire : la liste suit.
+    expect(engine.dismisses).toHaveLength(0);
+    // Ce que le moteur rend entre en mémoire : le compte suit, la rangée reste à sa place, rangée.
     await act(async () =>
       engine.includes[0].resolve({
         ...ENABLED,
@@ -467,7 +468,9 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     );
     await flush();
     expect(says("2 canaux lus.")).toBe(true);
-    expect(says("Canaux rejoints depuis, à confirmer")).toBe(false);
+    const doneButton = document.querySelector<HTMLButtonElement>('button[aria-label="#canal-beta ajouté aux canaux lus"]');
+    expect(doneButton?.getAttribute("aria-disabled")).toBe("true");
+    expect(document.querySelector('button[aria-label="Écarter #canal-beta"]')).toBeNull();
   });
 
   // ------------------------------------------------------------------ une fenêtre ordinaire
@@ -747,22 +750,27 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(says("L’essai a été arrêté\u00a0: ses réglages, sa clé ou ses canaux ont changé.")).toBe(true);
   });
 
-  it("« Ajouter » puis « Écarter » : le geste est dit, et le focus va à la ligne qui le dit, jamais au bouton d'une autre rangée", async () => {
+  it("« Ajouter » puis « Écarter » : le geste est dit, la rangée reste à sa place et garde le focus, inerte ; rien ne glisse sous le pointeur", async () => {
     const all = (rooms: string[], dismissed: string[] = []) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed } });
     await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"] });
-    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement);
+    const add = document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement;
+    add.focus();
+    await click(add);
     await act(async () => engine.includes[0].resolve({ ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"]), pendingRooms: ["!c:exemple.org"] }));
     await flush();
-    const status = [...document.querySelectorAll('[role="status"]')].map((n) => n.textContent);
-    expect(status).toContain("#canal-beta ajouté aux canaux lus.");
-    // La ligne qui dit le geste : une frappe n'y range aucun canal ; Tab mène à la rangée suivante.
-    expect(document.activeElement?.textContent).toBe("#canal-beta ajouté aux canaux lus.");
-    // Ce que la ligne dit à l'instant où le focus y arrive : jamais le geste d'avant. « Écarter »
-    // cliqué à la souris : il a le focus, et part avec sa rangée.
-    const line = document.activeElement as HTMLElement;
-    const readOnFocus: (string | null)[] = [];
-    line.addEventListener("focus", () => readOnFocus.push(line.textContent));
-    const dismiss = document.querySelector<HTMLButtonElement>('button[aria-label^="Écarter "]') as HTMLButtonElement;
+    expect([...document.querySelectorAll('[role="status"]')].map((n) => n.textContent)).toContain("#canal-beta ajouté aux canaux lus.");
+    // Le même bouton, à la même place : il dit le geste, garde le focus, et ne range plus rien.
+    expect(document.activeElement).toBe(add);
+    expect(add.getAttribute("aria-label")).toBe("#canal-beta ajouté aux canaux lus");
+    expect(add.getAttribute("aria-disabled")).toBe("true");
+    // Un second appui (double-clic, Espace) sur ce bouton : rien ne part, la rangée d'après reste à confirmer.
+    await click(add);
+    expect(engine.includes).toHaveLength(1);
+    const next = document.querySelector<HTMLButtonElement>('button[aria-label^="Ajouter "]');
+    expect(next?.getAttribute("aria-disabled")).toBeNull();
+    // Les rangées restent dans leur ordre : celle rangée d'abord, celle à confirmer ensuite.
+    expect([...document.querySelectorAll("fieldset bdi")].map((n) => n.textContent)).toEqual(["#canal-beta", "!c:exemple.org"]);
+    const dismiss = document.querySelector<HTMLButtonElement>('button[aria-label^="Écarter !c"]') as HTMLButtonElement;
     dismiss.focus();
     await click(dismiss);
     await act(async () =>
@@ -770,14 +778,11 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     );
     await flush();
     expect([...document.querySelectorAll('[role="status"]')].some((n) => n.textContent?.endsWith(" écarté."))).toBe(true);
-    // Le geste d'avant ne se lit plus : la ligne s'est vidée au clic.
-    expect(readOnFocus).toEqual([""]);
-    // Plus de rangée : la même ligne, pas « Fermer », tout en haut.
-    expect(document.activeElement?.getAttribute("role")).toBe("status");
-    expect(document.activeElement?.textContent).toMatch(/ écarté\.$/);
+    expect(document.activeElement).toBe(dismiss);
+    expect(dismiss.textContent).toBe("Écarté");
   });
 
-  it("pendant « Ajouter », un état sans rapport (une synthèse qui démarre) ne fait pas perdre le focus : il va à la ligne qui dit le geste", async () => {
+  it("pendant « Ajouter », un état sans rapport (une synthèse qui démarre) ne déplace pas le focus : il reste sur le bouton cliqué", async () => {
     const all = (rooms: string[]) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed: [] } });
     await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"] });
     // Cliqué à la souris : le bouton a le focus, et disparaît avec sa rangée.
@@ -790,9 +795,9 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     await act(async () => engine.events?.digest(after));
     await act(async () => engine.includes[0].resolve(after));
     await flush();
-    // Pas « Ajouter » de la rangée suivante : un Espace y ajouterait un canal que l'agent n'a pas choisi.
-    expect(document.activeElement?.getAttribute("role")).toBe("status");
-    expect(document.activeElement?.tagName).not.toBe("BUTTON");
+    // Le bouton cliqué, resté à sa place et inerte : pas « Ajouter » de la rangée suivante.
+    expect(document.activeElement).toBe(add);
+    expect(add.getAttribute("aria-disabled")).toBe("true");
   });
 
   for (const unrelated of [false, true]) {
@@ -870,6 +875,30 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     await click(button("Activer"));
     const [config] = engine.configures[0].args as [DigestConfig];
     expect(config.scope).toEqual({ kind: "all", rooms: ["!a:exemple.org"] });
+  });
+
+  it("« Ajouter » refusé : le refus est dit près des rangées, tout de suite ; refusé de nouveau, il est de nouveau dit", async () => {
+    const all = (rooms: string[]) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed: [] } });
+    await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org"] });
+    const refusal = "Canal «\u00a0!b:exemple.org\u00a0» refusé\u00a0: sa règle d'accès n'est pas encore connue. Réessayez dans un instant.";
+    const alerts = () => [...document.querySelectorAll('[role="alert"]')].map((n) => n.textContent).filter(Boolean);
+    const add = () => document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement;
+    await click(add());
+    await act(async () => engine.includes[0].reject(refusal));
+    await flush();
+    expect(alerts()).toEqual([`#canal-beta non ajouté\u00a0: ${refusal}`]);
+    // Le même refus une seconde fois : la ligne s'est vidée au clic, elle change, il est annoncé.
+    const seen: (string | null)[] = [];
+    const line = document.querySelector('[role="alert"] .row-error')?.parentElement as HTMLElement;
+    new MutationObserver(() => seen.push(line.textContent)).observe(line, { childList: true, subtree: true, characterData: true });
+    await click(add());
+    expect(add().getAttribute("aria-disabled")).toBe("true");
+    await act(async () => engine.includes[1].reject(refusal));
+    await flush();
+    expect(seen[0]).toBe("");
+    expect(alerts()).toEqual([`#canal-beta non ajouté\u00a0: ${refusal}`]);
+    // Refusé : la rangée attend toujours, et se choisit de nouveau.
+    expect(add().getAttribute("aria-disabled")).toBeNull();
   });
 
   it("« Tous » rangé : la synthèse d'essai montrée s'efface quand « Ajouter » change les canaux lus", async () => {
@@ -991,6 +1020,21 @@ describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné
     await click(button("Suivant"));
     await flush();
     expect(engine.installs).toHaveLength(2);
+  });
+
+  it("le téléchargement échoue après « Désactiver et effacer » : rien n'est promis à la réouverture, la reprise est à l'étape du service", async () => {
+    await start(ENABLED, ABSENT);
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    // Effacée : la Synthèse n'a plus l'accord, l'assistant rouvert repart de sa case décochée.
+    await act(async () => store.setState({ digest: OFFERED, digestSetup: null, modal: null }));
+    await fail(0);
+    expect(store.getState().toast).toBe(
+      "Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, il reprendra à l’étape «\u00a0Le service\u00a0» de l’assistant (le téléchargement a été interrompu.)",
+    );
+    await act(async () => store.openDigestSetup());
+    await flush();
+    expect(engine.installs).toHaveLength(1);
   });
 
   it("rien ne part vers GitHub avant l'accord : ni la case cochée seule, ni l'étape 2 sans la case", async () => {
