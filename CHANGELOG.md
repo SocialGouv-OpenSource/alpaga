@@ -13,13 +13,13 @@ de description à la version publiée.
 
 ## À venir
 
-## 0.4.28 — 26 décembre 2026
+## 0.4.28 — 27 décembre 2026
 
-- Au téléphone, glissez un message vers la droite pour y répondre en le citant. <!-- #1388 -->
-- Alpaga demande maintenant macOS 13 ou plus. Sur un Mac en macOS 13.0 à 13.2, il faut retélécharger Alpaga : la mise à jour automatique ne s'y fait pas. <!-- #1391 -->
-- Dans un essai, nommer un dossier temporaire au hasard (`storage::random_hex`), jamais d'après l'heure. <!-- #1403 -->
-- Sous Windows et Linux, Ctrl et la touche « à 0 » d'un clavier français remettent la taille normale du texte, et le zoom au pavé tactile ne s'emballe plus. Sur Mac, ⌘ + agrandit le texte, comme ⌘ =. <!-- #1407 -->
-- Dans la TUI, un choix de canal se dessine avec `vue::liste_de_canaux` et se pilote avec `Aller::touche`. <!-- #1409 -->
+- **Téléphone.** Glissez un message vers la droite pour y répondre en le citant.
+- **Mac.** Alpaga demande maintenant macOS 13 ou une version plus récente. Sur macOS 13.0 à 13.2, téléchargez de nouveau Alpaga depuis son site : la mise à jour automatique ne s’y fait pas. Sur macOS 11 ou 12, n’installez pas cette version : elle ne s’y ouvre pas.
+- **Taille du texte.** Sous Windows et Linux, Ctrl et la touche « à 0 » d’un clavier français remettent la taille normale. Le zoom au pavé tactile ne s’emballe plus. Sur Mac, ⌘ + agrandit le texte, comme ⌘ =.
+- **Connexion.** Après un court moment sans rien faire, une action risque moins d’échouer. Sur l’écran de connexion, vous vous connectez bien au serveur affiché dans la liste.
+- **Version terminal.** Avec « t » sur un message, vous pouvez le transférer dans un canal ou une conversation.
 
 ## 0.4.27 — 26 décembre 2026
 
