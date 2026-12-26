@@ -169,7 +169,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
     case "emote":
       return (
         <RichBody
-          body={m.body}
+          body={stripReplyFallback(m.body)}
           html={m.html}
           prefix={<em className="emote-who">* {isolated(m.senderName)} </em>}
           after={after}
@@ -178,7 +178,7 @@ function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string;
     case "notice":
       return (
         <div style={{ color: "var(--text-2)" }}>
-          <RichBody body={m.body} html={m.html} after={after} />
+          <RichBody body={stripReplyFallback(m.body)} html={m.html} after={after} />
         </div>
       );
     default: {
@@ -1021,14 +1021,26 @@ export function BackToLive({ onJump }: { onJump: () => void }) {
 /**
  * « ↓ 2 nouveaux messages », sur le bas de la conversation, au-dessus de la zone de
  * saisie (#358, bureau). Rien quand on est en bas : les messages se voient arriver.
+ * La Synthèse le reprend pour ses synthèses (`one`, `many`). `onJump` reçoit le bouton,
+ * qui disparaît avec le saut.
  */
-export function NewBelow({ count, onJump }: { count: number; onJump: () => void }) {
+export function NewBelow({
+  count,
+  onJump,
+  one = "nouveau message",
+  many = "nouveaux messages",
+}: {
+  count: number;
+  onJump: (button: HTMLButtonElement) => void;
+  one?: string;
+  many?: string;
+}) {
   if (IS_MOBILE || count === 0) return null;
   return (
     <div className="new-below">
-      <button type="button" className="new-below-btn" onClick={onJump}>
+      <button type="button" className="new-below-btn" onClick={(e) => onJump(e.currentTarget)}>
         <IconArrowDown size={14} />
-        {plural(count, "nouveau message", "nouveaux messages")}
+        {plural(count, one, many)}
       </button>
     </div>
   );

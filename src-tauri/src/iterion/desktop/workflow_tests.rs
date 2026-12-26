@@ -992,6 +992,20 @@ mod unix {
     }
 
     #[test]
+    fn iterion_fini_est_releve() {
+        let dir = Dir::new();
+        let number = dir.0.join("numero");
+        let asked = launching_script(&dir, &format!("echo $$ > {}\n", quoted(&number)));
+        let work = Workdir::create(&asked.parent).unwrap();
+        let Ok(exit) = execute(&asked, &work, &Handle::new(), LIMIT) else { panic!("lancement en échec") };
+        assert_eq!(exit.end, End::Exited);
+        let pid = fs::read_to_string(&number).unwrap();
+        // Ni en train de tourner, ni laissé en zombie : relevé avant que le lancement rende la main.
+        let seen = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&seen.stdout).trim(), "", "iterion fini, laissé sans être relevé");
+    }
+
+    #[test]
     fn iterion_tourne_dans_un_dossier_ou_n_entre_que_le_env_vide() {
         let dir = Dir::new();
         let seen = dir.0.join("dossier-courant");
@@ -1207,10 +1221,62 @@ mod unix {
         };
         assert!(started.elapsed() < PATIENCE, "rendu sans attendre la fin du descendant");
         let message = format!("{failed:#} {failed:?}");
-        assert!(message.contains("descendants tourne encore"), "{message}");
+        assert!(message.contains("garde ses sorties ouvertes"), "{message}");
         assert!(!message.contains(SAID_ON_STDOUT), "sortie d'iterion dans l'erreur : {message}");
         assert!(pid.exists(), "le descendant a été lancé");
         until("le descendant du faux iterion arrêté", || !running(&pid));
         assert_eq!(entries(&parent), Vec::<String>::new(), "rien ne reste du lancement");
     }
+}
+
+#[test]
+fn la_cle_coupee_par_un_blanc_un_invisible_ou_une_mise_en_forme_est_retiree() {
+    let service = service();
+    let (head, tail) = KEY.split_at(19);
+    for cut in [
+        " ",
+        "\n",
+        "\t",
+        "\r",
+        "\u{a0}",
+        "\u{200a}",
+        "\u{202f}",
+        "\u{3000}",
+        "\u{2028}",
+        "\u{85}",
+        "\u{200b}",
+        "\u{600}",
+        " \u{200b}\n",
+    ] {
+        let text = format!("Clé : {head}{cut}{tail}.");
+        assert_eq!(service.redacted(&text), Some(format!("Clé : {KEY_MARK}.")), "coupée par {cut:?}");
+        assert!(service.names_key(&text), "coupée par {cut:?}");
+    }
+    // Deux passages, chacun remplacé ; un texte sans la clé reste tel quel.
+    let twice = format!("{KEY} puis {KEY}");
+    assert_eq!(service.redacted(&twice), Some(format!("{KEY_MARK} puis {KEY_MARK}")));
+    assert_eq!(service.redacted("Rien à retirer."), None);
+    assert!(!service.names_key(&format!("{head} et {tail}, séparés par des mots")));
+}
+
+#[test]
+fn le_retrait_ne_touche_que_le_passage_de_la_cle() {
+    let service = service();
+    let around = "Famille 👨\u{200d}👩\u{200d}👧, cœur ❤\u{fe0f}, persan می\u{200c}خواهم, numéro \u{600}١٢٣, drapeau \
+                  🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}";
+    let text = format!("{around} ; clé {KEY} ; {around}");
+    assert_eq!(service.redacted(&text), Some(format!("{around} ; clé {KEY_MARK} ; {around}")));
+}
+
+#[test]
+fn une_cle_qui_porte_un_caractere_de_mise_en_forme_se_cherche_sans_lui() {
+    let (head, tail) = KEY.split_at(10);
+    let odd = Service::new(ADDRESS.to_owned(), format!("{head}\u{600}{tail}"));
+    for text in [format!("Clé : {head}\u{600}{tail}"), format!("Clé : {KEY}")] {
+        assert_eq!(odd.redacted(&text), Some(format!("Clé : {KEY_MARK}")), "{text:?}");
+    }
+    // Moins de seize caractères une fois ces caractères ôtés : la clé ne compte pas.
+    let short = Service::new(ADDRESS.to_owned(), format!("abc{}def", "\u{200b}".repeat(20)));
+    assert_eq!(short.redacted("abcdef"), None);
+    assert!(!short.names_key("abcdef"));
 }

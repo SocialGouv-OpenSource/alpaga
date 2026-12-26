@@ -66,7 +66,7 @@ Dans `matrix/`, un module par domaine :
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
 | `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap |
-| `unmarked.rs` | Texte d’un message sans ses marques de mise en forme, pour les citations et les notifications. La page a sa version (`quotePreview`) ; les deux lisent les exemples de `src/lib/sans-marques.json` |
+| `unmarked.rs` | Texte d’un message sans ses marques de mise en forme, pour les citations et les notifications. La page a sa version (`quotePreview`) ; les deux lisent les exemples de `src/lib/sans-marques.json`, et ceux de `src/lib/citation-de-repli.json` pour la citation de repli d’une réponse (`strip_reply_fallback`, `stripReplyFallback`) |
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |
@@ -141,7 +141,7 @@ Tout se lance depuis la racine du dépôt. `npm run verifier` joue l’ensemble,
 | Un essai de navigateur | `npm run build`, puis `npx playwright test e2e/bureau/fichier.spec.ts --project=bureau-chromium` |
 | Contre un vrai serveur Matrix | `outils/synapse-essai.sh demarrer`, puis les essais `reel_*` (voir `matrix/reel_tests.rs`) |
 | Toute la synthèse | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib matrix::digest`, puis la même avec `iterion::desktop::workflow` |
-| Sur le vrai iterion, à la main | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored vrai_iterion` : télécharge iterion (environ 160 Mo), sur Mac ou Linux |
+| Sur le vrai iterion, à la main | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored vrai_iterion` : télécharge iterion (environ 160 Mo), sur Mac ou Linux. Ce qu’iterion fait d’une sortie hors schéma : `vrai_iterion_laisse_passer_un_points_qui_n_est_pas_un_tableau`, `vrai_iterion_fait_corriger_un_champ_type_hors_schema_deux_fois_au_plus` |
 
 Les essais de navigateur portent sur le build (`dist/`) : après un changement de l’interface, relancez `npm run build`. Les projets sont `bureau-chromium`, `bureau-webkit`, `android-chromium` et `iphone-webkit` ; `e2e/commun/` tourne dans les quatre.
 
@@ -163,12 +163,12 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
 | Synthèse (réglages, clé, synthèses gardées, canaux admis, adresse à confirmer) | `digest_tests.rs`, et les essais de `digest_confirm.rs`, dans `src-tauri/src/` | `src/confirmer-adresse.test.ts` | `e2e/bureau/confirmer-adresse.spec.ts` |
-| Synthèse, une exécution : la place, le rangement, les repères, l’aperçu, la liste des modèles, les arrêts, le rythme, les canaux exclus au moment de lire, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
+| Synthèse, une exécution : la place, le rangement, les repères, le lot refusé qui ne repart qu’une fois, l’aperçu, la liste des modèles, les arrêts, le rythme, les canaux exclus au moment de lire, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
 | Synthèse, ce qui est lu : périmètre, genres de messages, modifications, plafonds, repères, noms sans identifiant | `digest/collect_tests.rs`, avec `/messages` simulé | | |
 | Synthèse, ce qu’iterion reçoit et ce qu’il rend : recette, variables du workflow ; validation de la sortie du modèle | `digest/recipe_tests.rs`, `digest/output_tests.rs` | | |
 | Synthèse, le rythme : échéances, heure locale | `digest/schedule_tests.rs` | | |
 | Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
-| Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts` | `bureau/son-notifications.spec.ts` |
+| Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts`, `store.notificationSound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/invitation-equipe.spec.ts`, `telephone/invitation-equipe.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Appel de groupe en cours (#1160) | `calls_tests.rs` | `a11y.test.ts` | `bureau/appel-en-cours.spec.ts` (démo ouverte avec `?appel-qui-passe`) |
@@ -177,7 +177,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Le PARC | les essais de `src-tauri/src/parc.rs` et de `src-tauri/src/parc/grist.rs` ; ceux de `parc/voix.rs` tournent aussi sans la fonction `voix`, avec un modèle factice, et `voix.yml` compile la vraie bibliothèque | `src/parc/*.test.ts` | `coque/parc.spec.ts`, `coque/acces.spec.ts` (clavier, ordre, taille des cibles), `coque/source.spec.ts`, `coque/doigt.spec.ts` (même configuration). Chromium y joue la politique de Windows, WebKit celle du Mac : `coque/politiques.json`, tenu par un essai de `parc.rs` |
 | Recherche | `search_tests.rs` | `search.test.ts` | `bureau/parcours.spec.ts` |
 | Synthèse (#1022), côté écran | | `digest.test.ts`, `store.digest.test.ts` (moteur simulé), `tauri.test.ts` (noms des commandes), `demo.digest.test.ts` | `bureau/synthese.spec.ts` (démo ouverte avec `?synthese`, `?synthese-vide`, `?synthese-erreur` ou `?synthese-hostile`) |
-| Mise à jour automatique | les essais de `updates.rs` ; par-dessus la version précédente, `outils/essai-mise-a-jour-*` (`essai-mise-a-jour.yml`) | `store.update.test.ts` (moteur simulé) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
+| Mise à jour automatique | les essais de `updates.rs` ; par-dessus la version précédente, `outils/essai-mise-a-jour-*` (`essai-mise-a-jour.yml`) | `store.update.test.ts` (moteur simulé), `releaseNotes.test.ts` (les notes à montrer) | `bureau/mise-a-jour.spec.ts` (démo ouverte avec `?mise-a-jour`, ou `?paquet-deb`) |
 | Moteur d’IA téléchargé | les essais de `iterion.rs` (hors de `matrix/`) ; `vrai_iterion_telecharge_verifie_et_repond_sans_lire_de_env` télécharge le vrai binaire (160 Mo) : à lancer à la main, avec `-- --ignored`, après chaque épinglage ; la CI ne le lance pas | | |
 | Lancement d’un workflow d’iterion : commande et environnement, dossier de travail, arrêt, lecture de l’issue, liste des modèles (#1021) | `src-tauri/src/iterion/desktop/workflow_tests.rs` (hors de `matrix/`), sur de faux iterion, des scripts `sh`. Sur le vrai binaire et un faux service : les essais `vrai_iterion_*` de `digest/vrai_iterion_tests.rs`, à lancer à la main après chaque épinglage ; la CI ne les lance pas | | |
 | Écran de secours (`Rescue.tsx`) | les essais de `launches.rs` ; sur l’app construite, `outils/essai-ouvertures*` (`build.yml`) | `store.update.test.ts` (« écran de secours »), `Rescue.test.tsx` | `commun/secours.spec.ts` (démo ouverte avec `?secours`) |

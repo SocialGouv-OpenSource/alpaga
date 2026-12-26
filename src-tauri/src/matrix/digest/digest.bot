@@ -79,19 +79,39 @@ prompt digest_system:
     vide et `points` est un tableau vide.
 
   RÉPONSE
-  Un seul objet JSON, sans texte autour ni bloc de code :
+  Un seul objet JSON, sans texte autour ni bloc de code, avec exactement
+  trois champs :
+  - `nothing` : un booléen, true ou false ;
+  - `title` : une chaîne ;
+  - `points` : TOUJOURS un tableau JSON, vide s'il n'y a rien à signaler ;
+    jamais un objet, jamais une chaîne, jamais un tableau écrit dans une
+    chaîne. Chaque élément est un objet avec exactement quatre champs :
+    `title` (une chaîne), `summary` (une chaîne), `importance` (une des
+    trois chaînes "act", "important" ou "info") et `sources` (un tableau
+    de chaînes, les `id` des messages cités, au moins un).
+
+  Exemple de réponse valide :
   {
     "nothing": false,
-    "title": "titre de la synthèse, une ligne",
+    "title": "Mise en production décalée à jeudi",
     "points": [
       {
-        "title": "…",
-        "summary": "…",
-        "importance": "act" | "important" | "info",
+        "title": "Valider la recette avant mercredi",
+        "summary": "La mise en production passe à jeudi. La recette doit être validée avant mercredi soir.",
+        "importance": "act",
         "sources": ["m2", "m5"]
+      },
+      {
+        "title": "Nouvelle salle pour la réunion d'équipe",
+        "summary": "La réunion de lundi se tient en salle B.",
+        "importance": "info",
+        "sources": ["m7"]
       }
     ]
   }
+
+  Exemple de réponse quand rien ne mérite d'être signalé :
+  {"nothing": true, "title": "", "points": []}
 
 prompt digest_user:
   Rédige la synthèse du lot ci-dessous, selon les règles du système.
@@ -112,7 +132,15 @@ schema digest_result:
   nothing: bool
   title: string
   ## Un tableau de {title, summary, importance: act|important|info, sources: [id]}.
-  ## Le langage des schémas n'a pas de tableau d'objets : l'appelant valide chaque point.
+  ## Limite d'iterion 7.60.0 : son langage de schéma n'a que six types de
+  ## champ (string, bool, int, float, json, string[]), pas de tableau
+  ## d'objets. Un champ `json` accepte toute valeur : iterion ne vérifie pas
+  ## la forme de `points` et ne la fait pas corriger par le modèle. Le moteur
+  ## la vérifie (`output.rs`) : un point mal formé est rejeté seul, une sortie
+  ## dont `points` n'est pas un tableau est refusée, et son lot repart une
+  ## fois (`run.rs`). La consigne décrit donc la forme exacte, avec un exemple.
+  ## Ce schéma sera resserré quand une version épinglée d'iterion saura
+  ## décrire un tableau d'objets.
   points: json
 
 agent digest:
