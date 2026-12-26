@@ -1,7 +1,7 @@
 // Les scripts qui règlent la taille du texte au clavier et à la molette
 // (`src-tauri/src/zoom-clavier.js`, et celui du Mac), devant une fausse fenêtre (#1395).
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import mac from "../src-tauri/src/zoom-clavier-mac.js?raw";
 import ailleurs from "../src-tauri/src/zoom-clavier.js?raw";
 
@@ -13,13 +13,13 @@ const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 /** Le script posé dans une fenêtre neuve ; `crans` note ce qu'il demande au moteur, qui répond
     par la taille `taille.posee`. */
 function poser(script: string, moteur = LINUX) {
-  const taille = { posee: 1 };
+  const taille = { posee: 1, refusee: false };
   const ecoutes = new Map<string, (event: Evenement) => void>();
   const crans: number[] = [];
   const invoke = (commande: string, { step }: { step: number }) => {
     expect(commande).toBe("window_zoom");
     crans.push(step);
-    return Promise.resolve(taille.posee);
+    return taille.refusee ? Promise.reject("taille du texte inchangée") : Promise.resolve(taille.posee);
   };
   new Function("window", "navigator", script)({
     __TAURI_INTERNALS__: { invoke },
@@ -46,7 +46,7 @@ function poser(script: string, moteur = LINUX) {
     await Promise.resolve();
     crans.length = 0;
   };
-  return { crans, envoyer, touche, molette, agrandir };
+  return { crans, taille, envoyer, touche, molette, agrandir };
 }
 
 describe("au clavier, sous Windows et Linux", () => {
@@ -163,6 +163,19 @@ describe("à la molette, sous Windows et Linux", () => {
     await agrandir(2);
     for (let i = 0; i < 10; i++) molette(60, -2);
     expect(crans).toEqual([1, 1, 1]);
+  });
+
+  it("une taille refusée par le moteur laisse la précédente, sans erreur dans la page", async () => {
+    const dit = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { crans, taille, touche, molette, agrandir } = poser(ailleurs, WINDOWS);
+    await agrandir(3);
+    taille.refusee = true;
+    touche("=", "Equal");
+    await vi.waitFor(() => expect(dit).toHaveBeenCalledWith("taille du texte inchangée"));
+    dit.mockRestore();
+    crans.length = 0;
+    molette(-40, 33.3);
+    expect(crans).toEqual([-1]);
   });
 
   it("Linux, texte agrandi : le moteur ne divise rien, un cran reste un cran", async () => {

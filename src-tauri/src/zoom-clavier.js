@@ -7,8 +7,13 @@
   const divise = navigator.userAgent.includes("Windows");
   let taille = 1;
   const regler = async (step) => {
-    const posee = await window.__TAURI_INTERNALS__.invoke("window_zoom", { step });
-    if (divise) taille = posee;
+    try {
+      const posee = await window.__TAURI_INTERNALS__.invoke("window_zoom", { step });
+      if (divise) taille = posee;
+    } catch (e) {
+      // La taille n'a pas changé : celle qu'on connaît reste la bonne.
+      console.warn(e);
+    }
   };
 
   // La touche « 0 » se lit aussi à sa place sur le clavier : sur un AZERTY, elle
@@ -21,13 +26,13 @@
     if (event.code === "Digit0") zeroVu = true;
     if (!event.ctrlKey || event.altKey) return;
     const step = cran(event);
-    if (step !== null) regler(step);
+    if (step !== null) void regler(step);
   });
   // Windows peut garder Ctrl + Maj + 0 pour lui, et ne laisser à la page que la
   // touche relâchée.
   window.addEventListener("keyup", (event) => {
     if (event.code !== "Digit0") return;
-    if (!zeroVu && event.ctrlKey && !event.altKey) regler(0);
+    if (!zeroVu && event.ctrlKey && !event.altKey) void regler(0);
     zeroVu = false;
   });
 
@@ -57,6 +62,6 @@
     dernier = event.timeStamp;
     cumul += part;
     // À un vingtième près, pour ces mêmes arrondis : douze douzièmes font un cran.
-    for (; Math.abs(cumul) > 0.95; cumul -= Math.sign(cumul)) regler(Math.sign(cumul));
+    for (; Math.abs(cumul) > 0.95; cumul -= Math.sign(cumul)) void regler(Math.sign(cumul));
   }, { passive: false });
 })();
