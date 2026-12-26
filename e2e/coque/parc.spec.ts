@@ -805,6 +805,22 @@ test("le micro coupé par un rechargement : la raison est dite une fois, et rien
   await moteur({ etat: "coupe", raison: "demandé" });
   await expect(etat(page)).toHaveText("Micro coupé.");
   await expect(micro).toBeFocused();
+  // Coupé par un ordre dicté : la phrase revient, sans ce qui a été entendu.
+  await micro.click();
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await moteur({ etat: "texte", rang: 2, texte: "Coupe le micro." });
+  await expect(etat(page)).toHaveText(/^Entendu «\s?Coupe le micro\.\s?»\. Micro coupé\.$/);
+  const garde = await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    return JSON.stringify(sessionStorage);
+  });
+  expect(garde).toContain("Micro coupé.");
+  expect(garde).not.toMatch(/Entendu|Coupe le/);
+  await recharger(page);
+  await moteur({ etat: "coupe", raison: "demandé" });
+  await expect(etat(page)).toHaveText("Micro coupé.");
+  expect(await dits()).toEqual(["Micro coupé."]);
 });
 
 test("poste lent : la raison arrivée tard est dite quand même, et la page l'a demandée dès son retour", async ({ page }) => {
@@ -896,7 +912,7 @@ test("contrastes : 4,5:1 pour les textes, 3:1 pour les contours", async ({ page 
     expect(await contraste(page.locator(".groupe").nth(i).locator(".tuile span")), `tuile ${i}`).toBeGreaterThanOrEqual(4.5);
     expect(await contraste(page.locator(".repere").nth(i)), `repère ${i}`).toBeGreaterThanOrEqual(4.5);
   }
-  for (const quoi of ["#etat", "#source", "#entete", "#departements .etiquette", "#accueil"])
+  for (const quoi of ["#phrase", "#source", "#entete", "#departements .etiquette", "#accueil"])
     expect(await contraste(page.locator(quoi)), quoi).toBeGreaterThanOrEqual(4.5);
   for (const quoi of ["#formulaire", "#aide"]) expect(await contraste(page.locator(quoi), "borderTopColor"), quoi).toBeGreaterThanOrEqual(3);
   await tuile(page, "Bigorneau").focus();

@@ -100,10 +100,18 @@ function mesurer() {
   return vu;
 }
 
+/** La phrase d'état : un lecteur d'écran l'annonce. */
 function dire(texte, genre = "") {
-  $("etat").textContent = texte;
-  $("etat").dataset.genre = genre;
+  [$("etape").textContent, $("etat").textContent, $("phrase").dataset.genre] = ["", texte, genre];
+  dite = texte;
 }
+/** Une étape de l'écoute : elle se lit à la même place, sans s'annoncer. Sinon, chaque bruit parlerait. */
+function afficher(texte, genre = "") {
+  dire("", genre);
+  $("etape").textContent = texte;
+}
+/** Ce que `dire` a dit en dernier, sans ce qui a été entendu. */
+let dite = "";
 const repos = () => dire(tactile.matches ? "Touchez un produit ou un département  ·  balayez pour passer au suivant" : `Choisissez un produit ou un département, ou écrivez une commande  ·  Échap ${plein ? "quitte le plein écran" : "remonte d’un niveau"}`);
 
 /** Pendant que la page retrouve sa place, rien ne bouge : c'est la même page qui continue. */
@@ -533,6 +541,9 @@ function echouer(texte) {
 // ----------------------------------------------------------------- la voix
 
 let ecoute = null;
+/** Le dernier ordre dicté qui a eu un effet : ce qu'il demandait, l'écran et la phrase qu'il a laissés. */
+let obei = null;
+const ecran = () => [choisi, groupe, page];
 let proches = (_texte) => [];
 /** Le rang de chaque produit dans la liste du moteur, qui n'est pas rangée par département. */
 let rangs = [];
@@ -540,15 +551,24 @@ let rangs = [];
 /** Le bouton du micro, s'il y a de quoi écouter. Son signe reste visible à tous les niveaux. */
 function preparerLaVoix() {
   const micro = $("micro");
-  micro.hidden = false;
+  const continuer = $("continuer");
+  micro.hidden = $("aide-voix").hidden = false;
   ecoute = new Ecoute({
     dire,
-    montrer(etat, niveau) {
+    afficher,
+    // Le bouton ne prend pas le focus en venant ; s'il l'a quand il s'en va, le micro le reçoit.
+    prevenir(oui) {
+      const laDessus = document.activeElement === continuer;
+      continuer.hidden = !oui;
+      if (laDessus && !oui) micro.focus({ preventScroll: true });
+    },
+    montrer(etat, niveau, attente) {
       micro.dataset.etat = etat;
+      micro.toggleAttribute("data-attente", attente);
       micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
       micro.style.setProperty("--niveau", niveau);
     },
-    comprendre(texte, seconde) {
+    comprendre(texte, { seconde, redite }) {
       const suite = interpreter(texte, { dicte: true });
       // Un nom rare, mal écrit : le moteur relit la phrase avec les noms qui lui ressemblent.
       const incertain = suite.action === "inconnu" || suite.confirmer;
@@ -556,17 +576,29 @@ function preparerLaVoix() {
       if (relus.length) return relus;
       // Une conversation autour du micro ne doit pas effacer ce qui est affiché.
       if (suite.action === "inconnu" && !merite(texte)) return null;
-      const fait = lancer(texte, { dicte: true });
+      const demande = JSON.stringify([suite.action, suite.sens, suite.n, suite.ids]);
+      // Le même ordre, répété en attendant : l'écran le montre déjà, il ne se rouvre pas. Deux
+      // « suivant » dits de suite restent deux ordres, sauf si la page a dit qu'elle vérifiait.
+      const repete = redite && obei?.demande === demande && obei.ecran.every((quoi, i) => quoi === ecran()[i]);
+      if (repete && (obei.seconde || !["bouger", "retour"].includes(suite.action))) {
+        if ($("phrase").dataset.genre === "attente") dire(obei.phrase);
+        return true;
+      }
+      const reussi = lancer(texte, { dicte: true });
       $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
-      return fait;
+      if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("etat").textContent };
+      return reussi;
     },
     libre() {
       const [detail, coupee] = [retenus, ecoute?.etat === "ferme"];
       retenus = null;
       if (detail) recevoirLesProduits(detail, coupee);
+      // Une conversation, lue sans rien donner : plus rien n'attend, la page ne le dit plus.
+      if (!coupee && $("phrase").dataset.genre === "attente") ecoute.etape("À l’écoute.");
     },
   });
   micro.onclick = () => ecoute.basculer();
+  continuer.onclick = () => ecoute.continuer();
 }
 
 // ---------------------------------------------------------- le plein écran
@@ -749,7 +781,8 @@ function refaireLaListe(liste) {
 /** De quoi retrouver un élément dans la page refaite. */
 function reperer(noeud) {
   if (!noeud || noeud === document.body) return null;
-  if (noeud.id) return { id: noeud.id };
+  // « Continuer l'écoute » ne survit pas à la page : le micro tient sa place.
+  if (noeud.id) return { id: noeud.id === "continuer" ? "micro" : noeud.id };
   if (tuiles.includes(noeud)) return { tuile: signaler(tuiles.indexOf(noeud)) };
   if (noeud.dataset.departement) return { departement: noeud.dataset.departement };
   // Dans le panneau : le produit d'une liste, « Précédent » ou « Suivant », le bouton qui remonte.
@@ -799,7 +832,8 @@ window.addEventListener("pagehide", () => {
     // Elle écoutait encore : la coque dira pourquoi elle a coupé. Sinon, la page a fermé
     // d'elle-même, et sa phrase reste.
     ecoutait: !!ecoute && (ecoute.etat !== "ferme" || ecoute.reprise === true),
-    adieu: ecoute?.adieu?.[0] === $("etat").textContent ? ecoute.adieu : null,
+    // Dictée, la commande laisse « Entendu… » devant sa phrase : seule la phrase est gardée.
+    adieu: ecoute?.adieu?.[0] === dite ? ecoute.adieu : null,
   };
   try {
     sessionStorage.setItem(PLACE, JSON.stringify(place));

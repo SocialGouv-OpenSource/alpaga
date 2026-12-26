@@ -37,6 +37,8 @@ use moteur::Input;
 const CONFIG: &str = "voix.json";
 /// Sans ordre compris pendant ce temps, l'écoute se coupe.
 const QUIET: Duration = Duration::from_secs(180);
+/// La page l'apprend ce temps-là avant : la personne peut continuer, d'un ordre ou d'un bouton.
+const NOTICE: Duration = Duration::from_secs(30);
 /// Phrases en attente au plus : au-delà, on ne rattrape plus.
 const WAITING: usize = 3;
 /// La plus longue phrase, en échantillons.
@@ -152,11 +154,22 @@ enum Job {
     },
 }
 
+/// Où en est le compte à rebours d'une écoute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tick {
+    /// Rien à faire avant ce temps.
+    Wait(Duration),
+    Warn,
+    Cut,
+}
+
 struct Listening {
     jobs: Sender<Job>,
     waiting: usize,
-    /// Dernier ordre compris.
+    /// Le compte à rebours part d'ici : l'ouverture, puis ce qui le relance ([`Self::restarted`]).
     last: Instant,
+    /// La page est prévenue que l'écoute va se couper : une fois par compte à rebours.
+    warned: bool,
     /// Le modèle a rendu un texte depuis : la page peut dire qu'elle l'a compris.
     heard: bool,
     /// Le numéro que la coque a donné à cette écoute. Une minuterie ou une coupure d'une autre
@@ -174,34 +187,67 @@ struct Listening {
 impl Listening {
     fn new(jobs: Sender<Job>) -> Self {
         let last = Instant::now();
-        Self { jobs, waiting: 0, last, heard: false, turn: 0, open: false, page: 0, cut: None, phrase: None }
+        Self {
+            jobs,
+            waiting: 0,
+            last,
+            warned: false,
+            heard: false,
+            turn: 0,
+            open: false,
+            page: 0,
+            cut: None,
+            phrase: None,
+        }
     }
 
     /// L'écoute `turn` s'ouvre.
     fn opened(&mut self, turn: u64, page: u64) {
         (self.turn, self.page, self.open) = (turn, page, true);
-        (self.last, self.heard) = (Instant::now(), false);
+        (self.last, self.warned, self.heard) = (Instant::now(), false, false);
         (self.cut, self.phrase) = (None, None);
     }
 
     /// Une phrase dite dans l'écoute `turn`, à lire. Refusée, si son son ne se lit pas ou si trop
     /// d'autres attendent, elle a tout de suite un texte vide : la page l'attendrait sans fin.
+    /// `trop` lui dit que c'est la place qui manquait, pas l'ordre.
     fn said(&mut self, turn: u64, number: u64, sound: Option<Vec<i16>>) -> Option<Value> {
-        let Some(sound) = sound.filter(|_| self.waiting < WAITING) else {
-            return Some(json!({ "etat": "texte", "rang": number, "texte": "" }));
-        };
+        let refused = |full: bool| Some(json!({ "etat": "texte", "rang": number, "texte": "", "trop": full }));
+        let Some(sound) = sound else { return refused(false) };
+        if self.waiting >= WAITING {
+            return refused(true);
+        }
         self.waiting += 1;
         self.phrase = Some((number, sound.clone()));
         let _ = self.jobs.send(Job::Phrase { turn, number, sound, again: None });
         None
     }
 
-    /// La page dit qu'elle a compris un ordre. Cru une fois par texte rendu : seule, elle ne
-    /// peut pas garder le micro ouvert.
-    fn understood(&mut self) {
-        if std::mem::take(&mut self.heard) {
-            self.last = Instant::now();
-        }
+    /// Le compte à rebours repart. Rend ce que la page doit en savoir : l'avertissement ne vaut plus.
+    fn restarted(&mut self, now: Instant) -> Option<Value> {
+        self.last = now;
+        std::mem::take(&mut self.warned).then(|| json!({ "etat": "prolonge", "ecoute": self.page }))
+    }
+
+    /// La page dit qu'elle a compris un ordre, ou qu'elle fait relire un nom. Cru une fois par
+    /// texte rendu : seule, elle ne peut pas garder le micro ouvert.
+    fn understood(&mut self, now: Instant) -> Option<Value> {
+        if std::mem::take(&mut self.heard) { self.restarted(now) } else { None }
+    }
+
+    /// « Continuer l'écoute » : cru seulement après l'avertissement de cette écoute, une fois,
+    /// et avant la coupure. En dehors, la page garderait le micro ouvert à elle seule.
+    fn go_on(&mut self, page: u64, now: Instant) -> Option<Value> {
+        let asked = self.open && self.page == page && self.warned && !left(now - self.last).is_zero();
+        if asked { self.restarted(now) } else { None }
+    }
+
+    /// Une seconde lecture de la dernière phrase, avec ces noms. Elle relance le compte à rebours.
+    fn again(&mut self, number: u64, names: Vec<String>, now: Instant) -> Option<Value> {
+        let (_, sound) = self.phrase.take_if(|(last, _)| *last == number)?;
+        self.waiting += 1;
+        let _ = self.jobs.send(Job::Phrase { turn: self.turn, number, sound, again: Some(names) });
+        self.understood(now)
     }
 
     /// L'écoute `turn` est coupée : ce que la page doit en savoir. Gardé, car une page qui se
@@ -215,9 +261,18 @@ impl Listening {
         self.cut.clone()
     }
 
-    /// Le temps qu'il reste à l'écoute `turn` ; rien si ce n'est plus elle.
-    fn remaining(&self, turn: u64) -> Option<Duration> {
-        (self.open && self.turn == turn).then(|| left(self.last.elapsed()))
+    /// Ce que la minuterie de l'écoute `turn` doit faire ; rien si ce n'est plus elle.
+    fn tick(&mut self, turn: u64, now: Instant) -> Option<Tick> {
+        if !self.open || self.turn != turn {
+            return None;
+        }
+        let left = left(now - self.last);
+        Some(match left.checked_sub(NOTICE) {
+            _ if left.is_zero() => Tick::Cut,
+            Some(calm) if !calm.is_zero() => Tick::Wait(calm),
+            _ if !std::mem::replace(&mut self.warned, true) => Tick::Warn,
+            _ => Tick::Wait(left),
+        })
     }
 }
 
@@ -235,7 +290,8 @@ fn show(app: &AppHandle, open: bool) {
 
 /// Un message de la page sur l'écoute : « ouvrir » (`number` : le numéro qu'elle lui donne),
 /// « fermer », « perdu » quand le micro s'arrête seul, « compris » quand un ordre a eu un
-/// effet, « revenue » quand elle s'est rechargée pendant qu'elle écoutait.
+/// effet, « continuer » quand la personne le demande après l'avertissement (`number` : l'écoute
+/// qu'elle voit), « revenue » quand elle s'est rechargée pendant qu'elle écoutait.
 pub fn listen(app: &AppHandle, number: u64, asked: &str) {
     match asked {
         "ouvrir" => {
@@ -249,12 +305,17 @@ pub fn listen(app: &AppHandle, number: u64, asked: &str) {
         }
         "perdu" => coque::stop_listening(app, None, "le micro ne répond plus"),
         "revenue" => back(app),
-        "compris" => {
-            if let Some(state) = STATE.lock().unwrap().as_mut() {
-                state.understood();
-            }
-        }
+        "compris" => restart(app, |state| state.understood(Instant::now())),
+        "continuer" => restart(app, |state| state.go_on(number, Instant::now())),
         _ => {}
+    }
+}
+
+/// Relance le compte à rebours si l'écoute le permet, et le dit à la page si elle était prévenue.
+fn restart(app: &AppHandle, ask: impl FnOnce(&mut Listening) -> Option<Value>) {
+    let told = STATE.lock().unwrap().as_mut().and_then(ask);
+    if let Some(told) = told {
+        tell(app, &told);
     }
 }
 
@@ -325,19 +386,22 @@ fn open(app: &AppHandle, page: u64) -> Result<(), String> {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some(rest) = remaining(turn) {
-            if rest.is_zero() {
-                coque::stop_listening(&app, Some(turn), "trois minutes sans ordre");
-                break;
+        while let Some(tick) = tick(turn) {
+            match tick {
+                Tick::Wait(rest) => tokio::time::sleep(rest).await,
+                Tick::Warn => tell(&app, &json!({ "etat": "bientot", "ecoute": page })),
+                Tick::Cut => {
+                    coque::stop_listening(&app, Some(turn), "trois minutes sans ordre");
+                    break;
+                }
             }
-            tokio::time::sleep(rest).await;
         }
     });
     Ok(())
 }
 
-fn remaining(turn: u64) -> Option<Duration> {
-    STATE.lock().unwrap().as_ref()?.remaining(turn)
+fn tick(turn: u64) -> Option<Tick> {
+    STATE.lock().unwrap().as_mut()?.tick(turn, Instant::now())
 }
 
 fn left(quiet: Duration) -> Duration {
@@ -373,17 +437,14 @@ pub fn phrase(app: &AppHandle, number: u64, content: &str) {
 
 /// Le premier texte n'a rien donné : la page demande une seconde lecture de la
 /// même phrase, avec les produits dont le nom lui ressemble (leurs rangs).
-pub fn again(number: u64, content: &str, products: &[Product]) {
+/// Quelqu'un essayait vraiment : le compte à rebours repart.
+pub fn again(app: &AppHandle, number: u64, content: &str, products: &[Product]) {
     let names: Vec<String> = content
         .split(',')
         .take(16)
         .filter_map(|rank| products.get(rank.parse::<usize>().ok()?).map(|product| product.nom.clone()))
         .collect();
-    let mut guard = STATE.lock().unwrap();
-    let Some(state) = guard.as_mut() else { return };
-    let Some((_, sound)) = state.phrase.take_if(|(last, _)| *last == number) else { return };
-    state.waiting += 1;
-    let _ = state.jobs.send(Job::Phrase { turn: state.turn, number, sound, again: Some(names) });
+    restart(app, |state| state.again(number, names, Instant::now()));
 }
 
 /// Le fil du modèle.
@@ -715,13 +776,14 @@ mod tests {
         let (jobs, work) = channel();
         let mut state = Listening::new(jobs);
         let sound = || Some(vec![1; moteur::RATE]);
-        let empty = |number: u64| Some(json!({ "etat": "texte", "rang": number, "texte": "" }));
-        assert_eq!(state.said(1, 1, decode("ce n'est pas du son")), empty(1));
+        let empty =
+            |number: u64, full: bool| Some(json!({ "etat": "texte", "rang": number, "texte": "", "trop": full }));
+        assert_eq!(state.said(1, 1, decode("ce n'est pas du son")), empty(1, false));
         assert_eq!((state.waiting, state.phrase.is_none()), (0, true));
         for number in 2..5 {
             assert_eq!(state.said(1, number, sound()), None);
         }
-        assert_eq!(state.said(1, 5, sound()), empty(5));
+        assert_eq!(state.said(1, 5, sound()), empty(5, true));
         // La dernière acceptée reste celle d'une seconde lecture.
         assert_eq!((state.waiting, state.phrase.as_ref().map(|(number, _)| *number)), (WAITING, Some(4)));
         assert_eq!(work.try_iter().count(), WAITING);
@@ -734,7 +796,113 @@ mod tests {
         assert_eq!(left(Duration::from_secs(179)), Duration::from_secs(1));
         assert!(left(Duration::from_secs(180)).is_zero() && left(Duration::from_secs(999)).is_zero());
         // Une écoute fermée, ou rouverte depuis, n'a plus de minuterie.
-        assert_eq!(remaining(u64::MAX), None);
+        assert_eq!(tick(u64::MAX), None);
+    }
+
+    const fn after(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    /// Une écoute ouverte, celle que la page appelle 41, et l'heure où son compte à rebours part.
+    fn listening() -> (Listening, Instant) {
+        let mut state = Listening::new(channel().0);
+        state.opened(1, 41);
+        let start = state.last;
+        (state, start)
+    }
+
+    /// Une conversation continue autour du micro : le modèle rend des textes, aucun n'est un
+    /// ordre. Un avertissement, un seul, trente secondes avant ; puis la coupure.
+    #[test]
+    fn une_conversation_previent_une_fois_puis_coupe() {
+        let (mut state, start) = listening();
+        assert_eq!(state.tick(1, start), Some(Tick::Wait(after(150))));
+        for second in (10..150).step_by(10) {
+            state.heard = true;
+            assert_eq!(state.tick(1, start + after(second)), Some(Tick::Wait(after(150 - second))));
+        }
+        state.heard = true;
+        assert_eq!(state.tick(1, start + after(150)), Some(Tick::Warn));
+        assert_eq!(state.tick(1, start + after(150)), Some(Tick::Wait(after(30))));
+        assert_eq!(state.tick(1, start + after(170)), Some(Tick::Wait(after(10))));
+        assert_eq!(state.tick(1, start + after(180)), Some(Tick::Cut));
+        // Un ordinateur endormi pendant ce temps : coupé tout de suite.
+        let (mut state, start) = listening();
+        assert_eq!(state.tick(1, start + after(999)), Some(Tick::Cut));
+    }
+
+    /// Le bouton : trois minutes de plus, puis un nouvel avertissement.
+    #[test]
+    fn continuer_apres_l_avertissement_donne_trois_minutes() {
+        let (mut state, start) = listening();
+        let told = Some(json!({ "etat": "prolonge", "ecoute": 41 }));
+        state.tick(1, start + after(150));
+        assert_eq!(state.go_on(41, start + after(160)), told);
+        assert_eq!(state.tick(1, start + after(180)), Some(Tick::Wait(after(130))));
+        assert_eq!(state.tick(1, start + after(310)), Some(Tick::Warn));
+        assert_eq!(state.tick(1, start + after(340)), Some(Tick::Cut));
+        // Un ordre compris retire aussi l'avertissement, et le dit.
+        let (mut state, start) = listening();
+        state.tick(1, start + after(150));
+        state.heard = true;
+        assert_eq!(state.understood(start + after(155)), told);
+        assert_eq!(state.tick(1, start + after(156)), Some(Tick::Wait(after(149))));
+    }
+
+    /// Avant l'avertissement, deux fois pour le même, ou trop tard : la page n'est pas crue.
+    #[test]
+    fn continuer_hors_du_delai_est_refuse() {
+        let (mut state, start) = listening();
+        for second in [0, 100, 149] {
+            assert_eq!(state.go_on(41, start + after(second)), None);
+        }
+        state.tick(1, start + after(150));
+        assert!(state.go_on(41, start + after(151)).is_some());
+        assert_eq!(state.go_on(41, start + after(152)), None);
+        assert_eq!(state.last, start + after(151));
+        state.tick(1, start + after(301));
+        assert_eq!(state.go_on(41, start + after(331)), None);
+        assert_eq!(state.tick(1, start + after(331)), Some(Tick::Cut));
+    }
+
+    /// Le bouton d'une écoute d'avant, sa minuterie, son avertissement : rien pour la suivante.
+    #[test]
+    fn une_ancienne_ecoute_ne_prolonge_pas_la_nouvelle() {
+        let (mut state, start) = listening();
+        state.tick(1, start + after(150));
+        state.opened(2, 42);
+        assert!(!state.warned);
+        let start = state.last;
+        assert_eq!(state.tick(1, start + after(150)), None);
+        assert_eq!(state.tick(2, start + after(150)), Some(Tick::Warn));
+        assert_eq!(state.go_on(41, start + after(151)), None);
+        assert!(state.go_on(42, start + after(151)).is_some());
+        state.tick(2, start + after(301));
+        state.silenced(2, "demande de la page").unwrap();
+        assert_eq!(state.go_on(42, start + after(302)), None);
+    }
+
+    /// Un nom à relire relance le compte à rebours, une fois par texte rendu, et seulement pour la
+    /// phrase que le moteur tient encore.
+    #[test]
+    fn un_nom_a_relire_relance_le_compte() {
+        let (jobs, work) = channel();
+        let mut state = Listening::new(jobs);
+        state.opened(1, 41);
+        let start = state.last;
+        let sound = || Some(vec![0; moteur::RATE]);
+        assert_eq!(state.said(1, 1, sound()), None);
+        // Aucun texte n'est encore rendu : la relecture part, le compte ne bouge pas.
+        assert_eq!(state.again(1, vec![], start + after(20)), None);
+        assert_eq!(state.last, start);
+        assert_eq!(state.said(1, 2, sound()), None);
+        state.heard = true;
+        state.tick(1, start + after(150));
+        assert_eq!(state.again(1, vec![], start + after(160)), None);
+        assert!(state.warned && state.last == start);
+        assert_eq!(state.again(2, vec!["Bigorneau".into()], start + after(160)).unwrap()["etat"], "prolonge");
+        assert_eq!(state.last, start + after(160));
+        assert_eq!(work.try_iter().count(), 4);
     }
 
     /// La raison d'une coupure reste à dire tant que la page n'a pas rouvert, avec le numéro
@@ -760,36 +928,31 @@ mod tests {
     fn une_coupure_ne_touche_pas_l_ecoute_suivante() {
         let mut state = Listening::new(channel().0);
         state.opened(1, 41);
-        assert!(state.remaining(1).is_some());
+        assert!(state.tick(1, Instant::now()).is_some());
         state.opened(2, 42);
         assert_eq!(state.silenced(1, "demande de la page"), None);
-        assert!(state.remaining(1).is_none() && state.remaining(2).is_some() && state.cut.is_none());
+        let now = Instant::now();
+        assert!(state.tick(1, now).is_none() && state.tick(2, now).is_some() && state.cut.is_none());
         state.silenced(2, "demande de la page").unwrap();
-        assert!(state.remaining(2).is_none());
+        assert!(state.tick(2, now).is_none());
     }
 
     /// Dire « compris » ne prolonge l'écoute qu'une fois par texte rendu par le modèle.
     #[test]
     fn la_page_seule_ne_prolonge_pas_l_ecoute() {
-        let mut state = Listening::new(channel().0);
-        state.opened(1, 1);
-        let start = state.last;
-        state.understood();
+        let (mut state, start) = listening();
+        state.understood(start + after(10));
         assert_eq!(state.last, start);
         state.heard = true;
-        std::thread::sleep(Duration::from_millis(2));
-        state.understood();
-        let after = state.last;
-        assert!(after > start);
-        std::thread::sleep(Duration::from_millis(2));
-        state.understood();
-        assert_eq!(state.last, after);
+        state.understood(start + after(20));
+        assert_eq!(state.last, start + after(20));
+        state.understood(start + after(30));
+        assert_eq!(state.last, start + after(20));
         // Un texte d'une écoute ne sert pas à la suivante.
         state.heard = true;
-        state.opened(2, 2);
+        state.opened(2, 42);
         let start = state.last;
-        std::thread::sleep(Duration::from_millis(2));
-        state.understood();
+        state.understood(start + after(10));
         assert_eq!(state.last, start);
     }
 

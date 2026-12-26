@@ -154,6 +154,8 @@ La voix a besoin d'un modèle, posé à la main sur le PC. Le fichier dit où il
 
 Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre compris, et quand la session se verrouille.
 
+Trente secondes avant cette coupure, la page prévient, une fois, et montre le bouton « Continuer l'écoute ». Un ordre compris, un nom que la page fait relire ou ce bouton font repartir les trois minutes. Une conversation à côté du micro, non. Au bout de trente minutes, l'écoute se coupe dans tous les cas.
+
 ## Si quelque chose ne marche pas
 
 | Ce qu'on voit | Ce qu'il faut regarder |
