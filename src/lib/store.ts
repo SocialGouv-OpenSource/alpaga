@@ -665,10 +665,11 @@ function placeToReopen(s: State): Place | null {
   const id = s.replaced.find((c) => c.id === kept.channelId)?.replacedBy ?? kept.channelId;
   const channel = s.channels.find((c) => c.id === id && !c.invited);
   if (!channel) return null;
-  const sameTeam = railTeams(s.teams, s.channels).some((t) => t.id === kept.teamId) && inTeam(channel, kept.teamId);
-  // Une conversation directe est dans toutes les équipes : la sienne a disparu, on prend la première.
-  if (!sameTeam && isDirect(channel)) return null;
-  const place = { teamId: sameTeam ? kept.teamId : (channel.teamIds[0] ?? OTHER_TEAM), channelId: id };
+  // Une conversation directe est dans toutes les équipes : la première, si la sienne a disparu.
+  const teams = railTeams(s.teams, s.channels);
+  const other = isDirect(channel) ? firstTeam(teams)!.id : (channel.teamIds[0] ?? OTHER_TEAM);
+  const sameTeam = teams.some((t) => t.id === kept.teamId) && inTeam(channel, kept.teamId);
+  const place = { teamId: sameTeam ? kept.teamId : other, channelId: id };
   forget(LAST_PLACE_KEY);
   window.clearTimeout(placeTimer);
   placeTimer = window.setTimeout(() => keepPlace(place), PLACE_DELAY);

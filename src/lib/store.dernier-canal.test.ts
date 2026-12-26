@@ -191,6 +191,9 @@ describe("dernier canal ouvert, au lancement (#1483)", () => {
     store.selectTeam("!b:exemple.org");
     await store.openChannel(DIRECT, true);
     expect((await launch()).getState()).toMatchObject({ channelId: DIRECT, teamId: "!b:exemple.org" });
+    // L'équipe quittée depuis : la conversation se rouvre dans la première.
+    stored.set(KEY, JSON.stringify({ teamId: "!quittee:exemple.org", channelId: DIRECT }));
+    expect((await launch()).getState()).toMatchObject({ channelId: DIRECT, teamId: "!a:exemple.org" });
   });
 
   it("une notification cliquée passe avant", async () => {
