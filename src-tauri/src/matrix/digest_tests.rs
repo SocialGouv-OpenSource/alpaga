@@ -882,8 +882,19 @@ async fn effacer_en_panne_retire_la_cle_d_abord_et_annonce_l_etat_reel() {
 
     // Les réglages ne s'effacent pas.
     let failure = super::super::saved::failure::on(service, b"alpaga.digest.config");
+    super::super::saved::failure::removals(service);
     let error = service.clone().digest_disable().await.unwrap_err();
-    assert!(format!("{error:#}").contains("panne injectée"), "{error:#}");
+    assert!(format!("{error:#}").contains("panne injectée sur alpaga.digest.config"), "{error:#}");
+    // La clé d'abord, puis chaque valeur, même après la panne.
+    let removed = super::super::saved::failure::removals(service);
+    assert_eq!(
+        removed.first().map(Vec::as_slice),
+        Some(&b"alpaga.digest.key"[..]),
+        "la clé n'est pas retirée la première"
+    );
+    for key in STORED {
+        assert!(removed.iter().any(|done| done == key), "{} jamais tentée", String::from_utf8_lossy(key));
+    }
     assert_eq!(stored_key(&bench).await, None, "clé restée après un effacement en panne");
     assert_eq!(raw(&bench, b"alpaga.digest.entries").await, None, "synthèses restées après la panne");
     let events = bench.emitted("digest");
@@ -894,6 +905,20 @@ async fn effacer_en_panne_retire_la_cle_d_abord_et_annonce_l_etat_reel() {
     // La panne passée, l'effacement se refait en entier.
     drop(failure);
     assert_eq!(service.clone().digest_disable().await.unwrap(), nothing());
+}
+
+/// Deux pannes : l'appelant reçoit la première, dans l'ordre de l'effacement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deux_pannes_a_l_effacement_rendent_la_premiere() {
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    let service = &bench.service;
+    activate(&bench, config(), KEY).await;
+    let _config = super::super::saved::failure::on(service, b"alpaga.digest.config");
+    let _seen = super::super::saved::failure::on(service, b"alpaga.digest.seen");
+    let error = service.clone().digest_disable().await.unwrap_err();
+    let said = format!("{error:#}");
+    assert!(said.contains("alpaga.digest.config") && !said.contains("alpaga.digest.seen"), "{said}");
 }
 
 /// La clé elle-même ne s'efface pas : le reste part quand même, et l'erreur est dite.

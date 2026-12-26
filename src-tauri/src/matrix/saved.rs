@@ -339,6 +339,8 @@ impl SavedStore<'_> {
     /// Efface une valeur de la base ; rien d'écrit : rien à faire.
     pub(super) async fn remove_value(&self, key: &[u8]) -> Result<()> {
         #[cfg(test)]
+        failure::note_removal(self.service, key);
+        #[cfg(test)]
         failure::check(self.service, key)?;
         self.client.state_store().remove_custom_value(key).await.context("effacement dans la base")?;
         Ok(())
@@ -510,6 +512,8 @@ pub(super) mod failure {
 
     /// Les pannes posées : le moteur (son adresse) et la valeur.
     static FAILING: Mutex<Vec<(usize, &'static [u8])>> = Mutex::new(Vec::new());
+    /// Les effacements tentés, dans l'ordre, par moteur.
+    static REMOVED: Mutex<Vec<(usize, Vec<u8>)>> = Mutex::new(Vec::new());
 
     /// Tant qu'elle vit, écrire ou effacer sa valeur dans la base de son moteur échoue.
     pub(in crate::matrix) struct Failure {
@@ -532,9 +536,23 @@ pub(super) mod failure {
     pub(super) fn check(service: &MatrixService, key: &[u8]) -> anyhow::Result<()> {
         let at = std::ptr::from_ref(service) as usize;
         if FAILING.lock().unwrap().iter().any(|&(failing_at, failing)| failing_at == at && failing == key) {
-            anyhow::bail!("panne injectée");
+            anyhow::bail!("panne injectée sur {}", String::from_utf8_lossy(key));
         }
         Ok(())
+    }
+
+    /// Note un effacement tenté, qu'il réussisse ou non.
+    pub(super) fn note_removal(service: &MatrixService, key: &[u8]) {
+        REMOVED.lock().unwrap().push((std::ptr::from_ref(service) as usize, key.to_vec()));
+    }
+
+    /// Les effacements tentés pour ce moteur depuis le dernier appel, dans l'ordre.
+    pub(in crate::matrix) fn removals(service: &MatrixService) -> Vec<Vec<u8>> {
+        let at = std::ptr::from_ref(service) as usize;
+        let mut removed = REMOVED.lock().unwrap();
+        let mine = removed.iter().filter(|(by, _)| *by == at).map(|(_, key)| key.clone()).collect();
+        removed.retain(|(by, _)| *by != at);
+        mine
     }
 }
 
