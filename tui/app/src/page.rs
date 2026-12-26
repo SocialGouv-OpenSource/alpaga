@@ -50,10 +50,9 @@ pub(crate) fn blocs(vue: &Vue, largeur: usize) -> Vec<Bloc> {
             lignes.push(Line::from("── Nouveaux messages ──".red()));
         }
         let avant = lignes.len();
-        lignes.extend(messages::lignes(message, largeur, maintenant, vue.thread_root.is_some()));
-        if vue.choisi.as_deref() == Some(message.id.as_str())
-            && let Some(premiere) = lignes.get_mut(avant)
-        {
+        let choisi = vue.choisi.as_deref() == Some(message.id.as_str());
+        lignes.extend(messages::lignes(message, largeur, maintenant, vue.thread_root.is_some(), choisi));
+        if choisi && let Some(premiere) = lignes.get_mut(avant) {
             *premiere = premiere.clone().reversed();
         }
         Bloc { id: message.id.clone(), est_un_message: message.est_un_message(), avant, lignes }
