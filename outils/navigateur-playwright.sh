@@ -11,14 +11,14 @@ navigateur=$1
 
 outils/apt-installer.sh --mettre-a-jour
 # Playwright liste les paquets absents, un par ligne, et sort alors en erreur.
-paquets=$(npx playwright install-deps --dry-run "$navigateur" | sed -nE 's/^  ([a-z0-9][^ ]*)$/\1/p' || true)
+paquets=$(node_modules/.bin/playwright install-deps --dry-run "$navigateur" | sed -nE 's/^  ([a-z0-9][^ ]*)$/\1/p' || true)
 # shellcheck disable=SC2086 # un paquet par mot
 [ -z "$paquets" ] || APT_A_JOUR=1 outils/apt-installer.sh $paquets
-npx playwright install-deps --dry-run "$navigateur" # sort en erreur s'il en manque encore
+node_modules/.bin/playwright install-deps --dry-run "$navigateur" # sort en erreur s'il en manque encore
 
 for essai in 1 2 3; do
   code=0
-  timeout -k 10 "${NAVIGATEUR_DELAI:-120}" npx playwright install --only-shell "$navigateur" || code=$?
+  timeout -k 10 "${NAVIGATEUR_DELAI:-120}" node_modules/.bin/playwright install --only-shell "$navigateur" || code=$?
   [ "$code" -ne 0 ] || exit 0
   NAVIGATEUR_DELAI=120
   # Le verrou d'une installation coupée ferait attendre la suivante.

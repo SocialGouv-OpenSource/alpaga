@@ -137,7 +137,7 @@ jobs:
         shell: bash
         run: rm -rf src-tauri/target
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
@@ -300,7 +300,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: echo "CIBLES_MAC=/Users/$(id -un)/cibles" >> "$GITHUB_ENV"
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       - name: Construire les binaires
         env:
@@ -363,7 +363,7 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -556,7 +556,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         run: rm -rf src-tauri/target
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Fichiers de mise à jour signés (#598) : sur un tag, avec la clé de l'environnement
       # « versions ». Hors tag, ou sans la clé, le build n'en produit pas, sans échouer ; sur un
@@ -713,7 +713,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Les paquets de Gradle, écrits sur main seulement (cache-gradle.yml) : sans eux, Maven
       # Central refuse parfois les téléchargements des runners de GitHub (#1162).
@@ -847,7 +847,7 @@ jobs:
           workspaces: src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Tauri importe le certificat dans un trousseau temporaire et installe le profil : signature
       # manuelle, sans compte connecté dans Xcode.

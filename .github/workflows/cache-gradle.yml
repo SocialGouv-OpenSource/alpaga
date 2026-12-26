@@ -80,7 +80,7 @@ jobs:
       # Sans relire l'ancien cache : le nouveau ne garde que ce qui sert.
       - name: APK de débogage, pour ses paquets
         if: steps.cache.outputs.cache-hit != 'true'
-        run: npm ci && outils/construire-apk.sh --debug
+        run: npm ci --ignore-scripts && outils/construire-apk.sh --debug
 
       # Une version demande quelques paquets de plus. La bibliothèque Rust de débogage suffit.
       - name: APK de version, sans signature, pour ses paquets
