@@ -16,7 +16,7 @@ cd "$(git rev-parse --show-toplevel)"
 # l'environnement, depuis un éditeur par exemple : celui de la copie validée de devbox.json,
 # rangée dans le dossier de git (.envrc), de cette worktree puis du clone. Jamais celui de
 # .devbox/ dans l'arbre de travail, qu'une branche peut fournir.
-for dossier in "$(git rev-parse --absolute-git-dir)" "$(cd "$(git rev-parse --git-common-dir)" && pwd)"; do
+for dossier in "$(git rev-parse --absolute-git-dir)" "$(git rev-parse --path-format=absolute --git-common-dir)"; do
   export PATH="$PATH:$dossier/alpaga-devbox/.devbox/nix/profile/default/bin"
 done
 
@@ -66,7 +66,7 @@ fi
 # `gh pr checkout` d'une PR dont la branche s'appelle refs/remotes/origin/main).
 poses="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
 if [ ! -f "$poses/alpaga-gitleaks.toml" ] || [ ! -f "$poses/alpaga-gitleaksignore" ]; then
-  echo "Contenu interdit : règles du crochet absentes ($poses) ; le reposer depuis les fichiers de main : cd $(git rev-parse --show-toplevel) && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && { [ ! -e .gitleaksignore ] || cmp -s .gitleaksignore <(git show \"\$m:.gitleaksignore\"); } && outils/crochet-contenu.sh installer" >&2
+  echo "Contenu interdit : règles du crochet absentes ($poses) ; le reposer depuis les fichiers de main : cd $(printf %q "$(git rev-parse --show-toplevel)") && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && cmp -s <(cat .gitleaksignore 2>/dev/null) <(git show \"\$m:.gitleaksignore\" 2>/dev/null) && outils/crochet-contenu.sh installer" >&2
   exit 1
 fi
 regles="$poses/alpaga-gitleaks.toml"
