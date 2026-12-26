@@ -28,6 +28,21 @@ jobs:
         with:
           persist-credentials: false
 
+      # Avant la demi-heure de construction : une faute dans un script se voit ici.
+      - name: Syntaxe des deux scripts
+        shell: pwsh
+        run: |
+          $fautes = 0
+          foreach ($nom in "essai-onglets-windows.ps1", "essai-onglets-intruse.ps1") {
+            $jetons = $null; $erreurs = $null
+            $chemin = (Resolve-Path "outils/$nom").Path
+            [System.Management.Automation.Language.Parser]::ParseFile($chemin, [ref] $jetons, [ref] $erreurs) | Out-Null
+            foreach ($e in $erreurs) { Write-Host "::error file=outils/$nom,line=$($e.Extent.StartLineNumber)::$($e.Message)" }
+            Write-Host "$nom : $($jetons.Count) jetons, $($erreurs.Count) erreurs"
+            $fautes += $erreurs.Count
+          }
+          if ($fautes) { exit 1 }
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -54,6 +69,7 @@ jobs:
           if ($setup.Count -ne 1) { throw "un installateur attendu, $($setup.Count) trouvés" }
           $empreinte = (Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash.ToLower()
           "chemin=$($setup[0].FullName)" >> $env:GITHUB_OUTPUT
+          "- Contenu : ``main`` plus la PR 1412 (contour de la tuile choisie), et le parcours automatique",
           "- Fichier : ``$($setup[0].Name)``", "- Taille : $($setup[0].Length) octets", "- SHA-256 : ``$empreinte``" |
             Tee-Object -Append $env:GITHUB_STEP_SUMMARY
 
