@@ -70,19 +70,20 @@ if [ -n "$NAVIGATEURS" ] && [ -n "$(npm pkg get scripts.test:navigateurs | tr -d
     exit 1
   fi
   # shellcheck disable=SC2086 # un ou deux navigateurs, séparés par une espace
-  manquants=$(npx playwright install --dry-run --only-shell $NAVIGATEURS |
+  manquants=$(node_modules/.bin/playwright install --dry-run --only-shell $NAVIGATEURS |
     sed -n 's/^ *Install location: *//p' | while read -r dossier; do [ -d "$dossier" ] || echo "$dossier"; done)
   if [ -n "$manquants" ]; then
     echo "Navigateurs de Playwright absents : lancer « npx playwright install --only-shell $NAVIGATEURS » (une fois par machine), puis recommencer." >&2
     exit 1
   fi
-  npx tsc -p tsconfig.e2e.json
+  # Les programmes installés dans le dépôt, sans npx : il téléchargerait un paquet absent (#1335).
+  node_modules/.bin/tsc -p tsconfig.e2e.json
   # Les projets de playwright.config.ts finissent par le nom de leur navigateur.
-  if [ "$NAVIGATEURS" = "chromium webkit" ]; then npx playwright test; else npx playwright test --project="*-$NAVIGATEURS"; fi
+  if [ "$NAVIGATEURS" = "chromium webkit" ]; then node_modules/.bin/playwright test; else node_modules/.bin/playwright test --project="*-$NAVIGATEURS"; fi
 
   etape "Interface : barre d'onglets dans ${NAVIGATEURS/ / et } (Playwright)"
   # Sa propre configuration (e2e/coque), sur le même build. Ses captures y restent sautées.
-  for n in $NAVIGATEURS; do npx playwright test -c e2e/coque/playwright.config.ts --project="coque-$n"; done
+  for n in $NAVIGATEURS; do node_modules/.bin/playwright test -c e2e/coque/playwright.config.ts --project="coque-$n"; done
 fi
 
 if partie moteur; then

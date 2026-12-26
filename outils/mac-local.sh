@@ -228,7 +228,7 @@ installer() {
   depot_archive=$(mktemp -d /tmp/alpaga-runner.XXXXXX)
   chmod 755 "$depot_archive"
   archive=$depot_archive/$fichier
-  curl -fsSL -o "$archive" "https://github.com/actions/runner/releases/download/$version/$fichier"
+  curl --proto '=https' -fsSL -o "$archive" "https://github.com/actions/runner/releases/download/$version/$fichier"
   echo "$empreinte  $archive" | shasum -a 256 -c -
   chmod 644 "$archive"
 

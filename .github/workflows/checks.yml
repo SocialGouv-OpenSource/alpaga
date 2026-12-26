@@ -577,7 +577,7 @@ jobs:
           # 73 Mo, que personne ne relisait (une ref ne relit que celle de main) : 1,85 Go sur 10,
           # qui évinçaient le cache de Rust. `npm ci` prend ~20 s de plus.
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Le navigateur, avec ses bibliothèques système : sous un délai, avec des reprises, pour ne
       # pas retenir la file quand un miroir traîne (jusqu'à 23 min, le 23/12). outils/verifier.sh
@@ -594,7 +594,7 @@ jobs:
       # regarde, puis les committe (e2e/captures.ts). Rien n'écrit dans le dépôt depuis ce job.
       - name: Captures refaites sur cette image
         if: failure()
-        run: npx playwright test captures --update-snapshots=changed --project="*-${{ matrix.navigateur }}"
+        run: node_modules/.bin/playwright test captures --update-snapshots=changed --project="*-${{ matrix.navigateur }}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -664,7 +664,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
           echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Les paquets de Gradle, écrits sur main seulement (cache-gradle.yml) : sans eux, Maven
       # Central refuse parfois les téléchargements des runners de GitHub (#1162).
@@ -779,11 +779,11 @@ jobs:
           node-version: 22
           # Sans cache npm (#728), comme plus haut.
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Sous macOS, les navigateurs n'ont besoin d'aucune bibliothèque système en plus.
       - name: Navigateurs de Playwright
-        run: npx playwright install webkit
+        run: node_modules/.bin/playwright install webkit
 
       # WebKit seulement, le moteur de l'app Mac et de l'iPhone. Chromium sur macOS ne
       # correspond à aucune app (Windows : WebView2, Android : la WebView d'Android) et Linux
@@ -830,10 +830,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - run: npm ci
-      - run: npx playwright install webkit
+      - run: npm ci --ignore-scripts
+      - run: node_modules/.bin/playwright install webkit
       - run: npm run build
-      - run: npx playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
+      - run: node_modules/.bin/playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
 
   # Un échec sur main ne se voit plus dans la file, et version.yml ne le regarde pas : un ticket
   # le dit, comme pour l'audit (audit.yml).
