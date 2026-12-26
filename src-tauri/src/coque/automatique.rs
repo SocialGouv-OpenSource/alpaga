@@ -309,7 +309,7 @@ impl Course {
 
         let origin = format!("location.origin === '{}'", crate::parc::PARC.origin());
         self.note("la page est à son adresse", self.tab_is(5, &origin));
-        self.picture("parc");
+        self.outline("fenêtre", "parc");
         // La même fenêtre, dessous : la barre d'onglets est dans la page du chat.
         self.draw("parc-barre", false);
         self.intact();
@@ -414,6 +414,20 @@ impl Course {
         self.above("de retour du second écran");
     }
 
+    /// Choisit une tuile contre le haut du mur, puis une contre sa gauche : une image chacune, et au
+    /// journal ce que le mur coupe de leur contour. Une mesure, pas une vérification : sans le
+    /// focus de Windows, il ne se dessine pas.
+    fn outline(&mut self, place: &str, picture: &str) {
+        for (side, order) in [("en haut", "9 * r.top + r.left"), ("à gauche", "9 * r.left + r.top")] {
+            tab(&self.app, &OUTLINE.replace("ORDRE", order));
+            pause(600);
+            let seen = tab(&self.app, OUTLINE_CUT);
+            tracing::info!("auto | contour | {place}, {side} : {}", seen.trim_matches('"'));
+            self.picture(&if side == "en haut" { picture.to_owned() } else { format!("{picture}-gauche") });
+        }
+        tab(&self.app, "(document.activeElement.blur(), true)");
+    }
+
     fn fullscreen(&mut self, window: &WebviewWindow, what: &str, picture: &str) {
         let before = place(window);
         let button = "(document.querySelector('#plein').click(), true)";
@@ -432,7 +446,7 @@ impl Course {
                 tab(&self.app, "[innerWidth, innerHeight, screen.width, screen.height, devicePixelRatio]")
             );
         }
-        self.picture(picture);
+        self.outline(what, picture);
         tab(&self.app, button);
         let back = until(8, || !window.is_fullscreen().unwrap_or(true) && place(window) == before);
         self.note(&format!("retour ({what}) : même place exacte"), back);
@@ -645,6 +659,19 @@ impl Course {
         self.ahead(returned, |c| c.tab_is(6, FOCUSED));
     }
 }
+
+/// La première tuile dans cet ordre prend le focus.
+const OUTLINE: &str = "(() => { const t = [...document.querySelectorAll('#mur .tuile')]; \
+    const n = (e) => { const r = e.getBoundingClientRect(); return ORDRE; }; \
+    t.sort((a, b) => n(a) - n(b))[0].focus({ preventScroll: true }); return true; })()";
+/// Ce que le mur coupe de son contour, en pixels, en haut et à gauche.
+const OUTLINE_CUT: &str = "(() => { const t = document.activeElement, m = document.querySelector('#mur').getBoundingClientRect(); \
+    if (!t.matches('.tuile')) return 'aucune tuile choisie'; \
+    const s = getComputedStyle(t), r = t.getBoundingClientRect(); \
+    if (s.outlineStyle === 'none') return 'pas dessiné, la fenêtre n’a pas le focus'; \
+    const b = (parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset)) * r.width / t.offsetWidth; \
+    const [h, g] = [Math.max(m.top, 0) - r.top + b, Math.max(m.left, 0) - r.left + b].map((v) => Math.max(0, Math.round(v * 10) / 10)); \
+    return h || g ? `coupé de ${h} px en haut, ${g} px à gauche` : 'entier'; })()";
 
 /// Les quatorze vérifications des touches et du focus, dans l'ordre où elles se jouent.
 const KEYS: [&str; 14] = [

@@ -273,6 +273,11 @@ function Parcourir([string] $passage, [string] $Autre = "rien") {
   Write-Host "Touches : $jouees bonnes, $non non jouées, sur $($touches.Count)"
   $attendues = @{ rien = 14; attend = 14; passe = 4; garde = 0 }[$Autre]
   Voir "$passage : $attendues touches bonnes, $(14 - $attendues) non jouées" ($jouees -eq $attendues -and $non -eq 14 - $attendues -and $ailleurs.Count -eq $non)
+  # Le contour ne se dessine que si l'app garde le focus : pas quand une autre fenêtre est devant.
+  if ($Autre -in "rien", "attend") {
+    $contours = @([regex]::Matches($texte, "auto \| contour \| ([^\r\n]+)") | ForEach-Object { $_.Groups[1].Value })
+    Voir "$passage : le contour des tuiles choisies est entier ($($contours -join ' ; '))" ($contours.Count -ge 6 -and -not ($contours | Where-Object { $_ -notmatch ": entier" }))
+  }
   if (-not $fenetre) { return }
   $recu = @(Get-Content $vu -Encoding utf8)
   Write-Host "L'autre fenêtre a noté : $($recu -join ', ')"
