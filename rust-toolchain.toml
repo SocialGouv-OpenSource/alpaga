@@ -1,0 +1,5 @@
+# La version de Rust d'Alpaga, écrite ici seulement (#1367) : rustup la lit sur chaque poste, et
+# .github/actions/rust dans la CI et les builds. En changer passe par une PR, que Dependabot ouvre.
+[toolchain]
+channel = "1.101.0"
+components = ["clippy", "rustfmt"]

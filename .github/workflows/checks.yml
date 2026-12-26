@@ -49,8 +49,7 @@
 # d'un fork n'a aucun secret. Seul main enregistre le cache de Rust, qu'une PR ne peut donc
 # pas altérer.
 # Actions épinglées par SHA, version en commentaire : une étiquette peut être déplacée.
-# dtolnay/rust-toolchain n'a pas d'étiquette de version : il est épinglé sur un commit de sa
-# branche master, que GitHub garde, et `toolchain: stable` choisit Rust (#362).
+# La version de Rust est dans rust-toolchain.toml, que lit .github/actions/rust (#1367).
 name: Vérifications
 
 on:
@@ -131,7 +130,7 @@ jobs:
           # traverse la PR et la file sans les essais lourds, avec les seuls réglages de l'iPhone.
           version=false
           if outils/version-seule.sh HEAD^1 HEAD; then version=true; fi
-          lui='^\.github/workflows/checks\.yml$|^outils/verifier\.sh$|^outils/version-seule\.sh$'
+          lui='^\.github/workflows/checks\.yml$|^\.github/actions/|^outils/verifier\.sh$|^outils/version-seule\.sh$'
           touche() {
             if [ "$version" = true ]; then echo false
             elif grep -Eq "$1|$lui" <<< "$fichiers"; then echo true; else echo false; fi
@@ -139,15 +138,15 @@ jobs:
           {
             echo "version=$version"
             # Un essai du moteur lit essai-mise-a-jour-windows.ps1 (autofill.rs, #1129).
-            echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer|copies-ruma)\.sh$|^outils/essai-mise-a-jour-windows\.ps1$')"
+            echo "moteur=$(touche '^src-tauri/|^rust-toolchain\.toml$|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer|copies-ruma)\.sh$|^outils/essai-mise-a-jour-windows\.ps1$')"
             echo "interface=$(touche '^(src|e2e)/|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
-            echo "android=$(touche '^src-tauri/gen/android/|^outils/(construire-apk|cle-gradle)\.sh$|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
+            echo "android=$(touche '^src-tauri/gen/android/|^rust-toolchain\.toml$|^outils/(construire-apk|cle-gradle)\.sh$|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
             # change passe aussi par WebKit (Safari), pour refaire ses captures avant la file (#707).
             echo "aspect=$(touche '^src/.*\.css$|^src/(components|mobile)/|^e2e/captures')"
             # Les mêmes fichiers que les déclencheurs de tui.yml (#772).
-            echo "tui=$(touche '^tui/|^src-tauri/(src|ruma-html|ruma-events|ruma-common)/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
+            echo "tui=$(touche '^tui/|^rust-toolchain\.toml$|^src-tauri/(src|ruma-html|ruma-events|ruma-common)/|^src-tauri/build\.rs$|^src-tauri/Cargo\.lock$|^\.github/workflows/tui\.yml$')"
             echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -191,11 +190,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-apple-ios
-          components: clippy
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -288,7 +285,9 @@ jobs:
   # local ») : elle les représente dans la synthèse, qui ne les attend pas elle-même. Un Mac qui
   # s'endort ne bloque donc jamais la file. Un job sans machine depuis 10 min, ou commencé depuis
   # 8 min et pas fini, repart chez GitHub, et sa copie sur le Mac est annulée (même groupe
-  # `concurrency`). D'habitude : 20 s et 1 min 40 de travail.
+  # `concurrency`). D'habitude : 20 s et 1 min 40 de travail. Un job qui échoue avant l'étape qui
+  # juge le code (réseau coupé, machine perdue) y repart aussi (#1364) : cette étape est nommée
+  # plus bas, après le nom du job, et ne fait rien d'autre.
   veille-mac:
     name: Veille du Mac de l'utilisateur
     needs: [changements, choix-mac]
@@ -318,8 +317,8 @@ jobs:
           EVENEMENT: ${{ github.event_name }}
         run: >-
           outils/veille-mac.sh
-          "clippy=Code du Mac (clippy), Mac de l'utilisateur"
-          "navigateurs=Navigateurs sur macOS, Mac de l'utilisateur"
+          "clippy=Code du Mac (clippy), Mac de l'utilisateur=clippy pour le Mac, avertissements refusés"
+          "navigateurs=Navigateurs sur macOS, Mac de l'utilisateur=npm run test:navigateurs (WebKit)"
 
   # Le code réservé au Mac (`cfg(target_os = "macos")` : le menu, les réglages du bureau Mac) ne
   # se compile ni sous Linux, ni sous Windows, ni pour l'iPhone : clippy le vérifie ici, sur un
@@ -349,10 +348,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent. Sur le Mac de
       # l'utilisateur, pas de cache de GitHub : un dossier de compilation qui reste d'un job à
@@ -366,6 +362,12 @@ jobs:
       - name: Dossier de compilation du Mac de l'utilisateur
         if: runner.environment == 'self-hosted'
         run: echo "CARGO_TARGET_DIR=/Users/$(id -un)/cibles/clippy-mac" >> "$GITHUB_ENV"
+
+      # À part de clippy : un téléchargement raté n'est pas une faute du code (« veille-mac »).
+      - name: Dépendances de Rust
+        run: |
+          cible=$(rustc -vV | sed -n 's/^host: //p')
+          cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target "$cible"
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : ni npm ni le build de
       # Vite ne sont nécessaires.
@@ -418,10 +420,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
-        with:
-          toolchain: stable
-          components: clippy
+      - uses: ./.github/actions/rust
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -475,10 +474,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
+      - uses: ./.github/actions/rust
 
       # La liste est dans le script, qui coupe et relance un téléchargement apt trop lent (#479).
       - name: Bibliothèques système de Tauri
@@ -638,9 +634,8 @@ jobs:
           node-version: 22
           # Sans cache npm (#728), comme plus haut.
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-linux-android
 
       # Seul un lancement sur main enregistre le cache ; les autres le relisent.

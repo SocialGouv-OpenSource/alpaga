@@ -1,0 +1,41 @@
+# Rust, à la version de rust-toolchain.toml. Tout workflow passe par ici : outils/version-rust.essai.sh
+# refuse une autre installation. À placer après la copie du dépôt.
+name: Rust
+description: Installe la version de Rust écrite dans rust-toolchain.toml
+inputs:
+  targets:
+    description: Cibles en plus de celle de la machine, séparées par des virgules
+    default: ""
+  components:
+    description: Composants en plus de clippy et rustfmt, séparés par des virgules
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Version de Rust
+      id: version
+      shell: bash
+      run: echo "version=$(outils/version-rust.sh)" >> "$GITHUB_OUTPUT"
+
+    # dtolnay/rust-toolchain n'a pas d'étiquette de version : il est épinglé sur un commit de sa
+    # branche master, que GitHub garde (#362). clippy et rustfmt partout : rust-toolchain.toml les
+    # demande, et cargo les téléchargerait sinon à son premier appel.
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      with:
+        toolchain: ${{ steps.version.outputs.version }}
+        targets: ${{ inputs.targets }}
+        components: clippy,rustfmt,${{ inputs.components }}
+
+    # Les machines de GitHub arrivent avec un autre Rust, que GitHub change quand il veut.
+    # swatinem/rust-cache met toutes les versions installées dans sa clé : chaque changement
+    # rendrait nos caches introuvables. Jamais sur le Mac de l'utilisateur.
+    - name: Une seule version de Rust sur la machine
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        rustup toolchain list --quiet | tr -d '\r' | while read -r autre; do
+          case "$autre" in "$VERSION"-*) ;; *) rustup toolchain uninstall "$autre" ;; esac
+        done
+        rustup show active-toolchain

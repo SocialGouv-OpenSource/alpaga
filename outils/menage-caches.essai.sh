@@ -55,6 +55,13 @@ verifie "une dépendance" "$(change "$v2" "$v3")" oui
 verifie "une fonction de Cargo.toml" "$(change "$v3" "$v4")" oui
 verifie "deux commits d'un coup, la version en dernier" "$(change "$v3" "$v1")" oui
 verifie "le même commit" "$(change "$v4" "$v4")" non
+# La version de Rust : son arrivée, son changement, puis un simple commentaire.
+rust() { printf '%b' "$1" > rust-toolchain.toml; g add -A; g commit -qm r; git rev-parse HEAD; }
+r1=$(rust '[toolchain]\nchannel = "1.101.0"\n'); r2=$(rust '[toolchain]\nchannel = "1.102.0"\n'); r3=$(rust '# note\n[toolchain]\nchannel = "1.102.0"\n')
+verifie "la version de Rust arrive" "$(change "$v4" "$r1")" oui
+verifie "la version de Rust change" "$(change "$r1" "$r2")" oui
+verifie "un commentaire de rust-toolchain.toml" "$(change "$r2" "$r3")" non
+git reset -q --hard "$v4"
 # Sur main : depuis le dernier lancement réussi, sinon depuis l'état d'avant l'envoi.
 git clone -q . "$t/copie"; cd "$t/copie"; git config --get remote.origin.url > /dev/null
 printf '#!/usr/bin/env bash\ncat "$T/dernier"\n' > "$t/bin/gh"

@@ -36,7 +36,7 @@ on:
     # Sur main, quand les dépendances changent : les caches de Rust des builds Linux et Windows,
     # que la prochaine version relira (#1223). GitHub n'applique pas « paths » aux tags.
     branches: [main]
-    paths: [src-tauri/Cargo.lock, src-tauri/Cargo.toml]
+    paths: [src-tauri/Cargo.lock, src-tauri/Cargo.toml, rust-toolchain.toml]
   workflow_dispatch:
     inputs:
       plateforme:
@@ -118,9 +118,7 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
 
       # À froid, 8 min de dépendances avant le lien (#903) : le cache vient de main, refait quand les
       # dépendances changent, et le lundi et le jeudi.
@@ -289,9 +287,8 @@ jobs:
         with:
           node-version: 22
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       # Sur le Mac de l'utilisateur, un dossier de compilation qui reste d'un job à l'autre, par
@@ -358,9 +355,8 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - run: npm ci
@@ -540,9 +536,7 @@ jobs:
       - name: Bibliothèques système de Tauri
         run: outils/bibliotheques-tauri.sh patchelf
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: cache
@@ -696,9 +690,8 @@ jobs:
           base64 --decode <<<"$CLE" > "$RUNNER_TEMP/signature-android.p12"
           echo "ALPAGA_ANDROID_KEYSTORE=$RUNNER_TEMP/signature-android.p12" >> "$GITHUB_ENV"
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-linux-android
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -837,9 +830,8 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

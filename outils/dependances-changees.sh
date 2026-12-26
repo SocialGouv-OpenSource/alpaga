@@ -4,7 +4,7 @@
 # workflow. Après un échec, le cache reste ainsi à refaire au prochain envoi. Prérequis : gh, et
 # AVANT_ENVOI, ce qu'était main avant l'envoi, si aucun lancement n'est trouvé.
 #
-# Réussit si les dépendances du moteur changent entre deux
+# Réussit si les dépendances du moteur, ou la version de Rust, changent entre deux
 # commits. Le numéro de version de l'app ne compte pas : swatinem/rust-cache l'ignore aussi, et une
 # version ne doit rien reconstruire sur main. Dans le doute (commit illisible), il réussit : un
 # build de trop vaut mieux qu'un cache périmé.
@@ -29,11 +29,12 @@ else
 fi
 
 # Ce qui décide des dépendances : les paquets venus d'ailleurs dans Cargo.lock, puis Cargo.toml
-# sans la version de l'app, et la configuration de cargo si elle existe.
+# sans la version de l'app, la version de Rust, et la configuration de cargo si elle existe.
 empreinte() {
   git show "$1:src-tauri/Cargo.lock" | awk 'BEGIN { RS = ""; ORS = "\n\n" } /\n(source|checksum) = /'
   git show "$1:src-tauri/Cargo.toml" | sed '/^\[package\]/,/^\[[^p]/{/^version = /d;}'
   git show "$1:.cargo/config.toml" 2>/dev/null || true
+  git show "$1:rust-toolchain.toml" 2>/dev/null | grep '^channel' || true
 }
 
 if ! a=$(empreinte "$avant" 2>/dev/null) || ! b=$(empreinte "$apres" 2>/dev/null); then
