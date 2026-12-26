@@ -15,8 +15,10 @@ de description à la version publiée.
 
 ## 0.4.27 — 26 décembre 2026
 
-- Dans la version terminal, PgPréc et PgSuiv avancent d'une page dans un canal ou un fil, et chargent la suite s'il le faut. <!-- #1237 -->
-- **Mises à jour.** Avant d’installer une mise à jour, le bouton « Nouveautés » montre ce que changent les versions plus récentes que la vôtre. <!-- #1341 -->
+- **Mises à jour.** Dès la prochaine mise à jour, le bouton « Nouveautés » vous montrera ce qu’elle change, avant de l’installer.
+- **Réponses.** Dans une réponse, une première ligne tapée comme « > <3 merci » n’est plus effacée. Transférer une réponse, ou la copier au téléphone, ne reprend plus par erreur le message cité.
+- **Linux.** Rouverte depuis son icône, une notification ou un lien, la fenêtre d’Alpaga passe devant les autres.
+- **Version terminal.** PgPréc et PgSuiv avancent d’une page dans un canal ou un fil, et chargent la suite s’il le faut.
 
 ## 0.4.26 — 23 décembre 2026
 
