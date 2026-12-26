@@ -172,11 +172,14 @@ impl Write for &LogFile {
 /// niveau par défaut.
 pub fn init(mut filter: tracing_subscriber::EnvFilter, dir: Option<PathBuf>) {
     use tracing::Level;
-    use tracing_subscriber::{filter::Targets, fmt, prelude::*};
+    use tracing_subscriber::{
+        filter::{FilterExt, Targets},
+        fmt,
+        prelude::*,
+    };
 
-    if std::env::var_os("RUST_LOG").is_none()
-        && let Ok(directive) = format!("{}=off", requests::TARGET).parse()
-    {
+    let default_level = std::env::var_os("RUST_LOG").is_none();
+    if default_level && let Ok(directive) = format!("{}=off", requests::TARGET).parse() {
         filter = filter.add_directive(directive);
     }
     let request_errors = requests::RequestErrors::new(|level, line| {
@@ -198,11 +201,80 @@ pub fn init(mut filter: tracing_subscriber::EnvFilter, dir: Option<PathBuf>) {
     };
     // Le filtre du journal vaut pour la sortie standard et le fichier ; la
     // couche des requêtes a le sien.
+    let filter = filter.and(RevokedInvites { hidden: default_level });
     tracing_subscriber::registry().with(fmt::layer().and_then(file).with_filter(filter)).with(request_errors).init();
     match opened {
         Some(Err((dir, e))) => tracing::warn!("journal impossible à ouvrir dans {} : {e}", dir.display()),
         None => tracing::warn!("dossier des journaux introuvable : journal sur la sortie standard seulement"),
         Some(Ok(_)) => {}
+    }
+}
+
+/// Écarte une erreur du SDK sans conséquence (#1418), au niveau par défaut.
+///
+/// En cherchant le dernier message d'un salon, le SDK lit aussi ses événements
+/// d'état. Une invitation par adresse e-mail annulée
+/// (`m.room.third_party_invite`) reste dans le salon sans son contenu, donc
+/// sans `display_name` : le SDK écrit une erreur à chaque lancement, puis passe
+/// à l'événement précédent. C'est ce qu'il ferait aussi de l'événement s'il
+/// savait le lire. Le même message pour une autre cause s'écrit toujours.
+struct RevokedInvites {
+    /// Faux avec `RUST_LOG` : qui le règle veut toutes les lignes.
+    hidden: bool,
+}
+
+impl RevokedInvites {
+    const TARGET: &str = "matrix_sdk::latest_events::latest_event::builder";
+    const MESSAGE: &str = "Failed to deserialize the event when looking for a suitable latest event";
+    const CAUSE: &str = "missing field `display_name`";
+}
+
+impl<S> tracing_subscriber::layer::Filter<S> for RevokedInvites {
+    fn enabled(&self, _: &tracing::Metadata<'_>, _: &tracing_subscriber::layer::Context<'_, S>) -> bool {
+        true
+    }
+
+    // Sans ces deux réponses, le niveau de l'autre filtre ne serait plus connu
+    // d'avance : tout le code en `debug` et `trace` serait examiné à chaque passage.
+    //
+    // Pas « toujours » pour la cible : `event_enabled` peut refuser sa ligne, et
+    // `tracing` n'oublie ce refus que s'il a d'abord appelé `enabled`. Sinon, la
+    // ligne suivante du journal pourrait se perdre.
+    fn callsite_enabled(&self, metadata: &'static tracing::Metadata<'static>) -> tracing::subscriber::Interest {
+        if metadata.target() == Self::TARGET {
+            tracing::subscriber::Interest::sometimes()
+        } else {
+            tracing::subscriber::Interest::always()
+        }
+    }
+
+    fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+        Some(tracing::level_filters::LevelFilter::TRACE)
+    }
+
+    fn event_enabled(&self, event: &tracing::Event<'_>, _: &tracing_subscriber::layer::Context<'_, S>) -> bool {
+        /// Le message de l'événement, et son erreur.
+        #[derive(Default)]
+        struct Line {
+            message: String,
+            error: String,
+        }
+        impl tracing::field::Visit for Line {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                match field.name() {
+                    "message" => self.message = format!("{value:?}"),
+                    "error" => self.error = format!("{value:?}"),
+                    _ => {}
+                }
+            }
+        }
+
+        if !self.hidden || event.metadata().target() != Self::TARGET {
+            return true;
+        }
+        let mut line = Line::default();
+        event.record(&mut line);
+        !(line.message == Self::MESSAGE && line.error.contains(Self::CAUSE))
     }
 }
 
@@ -242,6 +314,65 @@ mod tests {
 
     fn line(journal: &LogFile, text: &str) {
         (&*journal).write_all(format!("{text}\n").as_bytes()).unwrap();
+    }
+
+    /// Seule l'erreur sans conséquence disparaît du journal (#1418).
+    #[test]
+    fn une_invitation_annulee_ne_laisse_rien() {
+        use tracing::level_filters::LevelFilter;
+        use tracing_subscriber::{EnvFilter, Registry, filter::FilterExt, fmt, layer::Filter, prelude::*};
+
+        // L'erreur que rend serde, comme dans le SDK.
+        #[derive(Debug, serde::Deserialize)]
+        struct Invite {
+            #[allow(dead_code)]
+            display_name: String,
+        }
+        #[derive(Debug, serde::Deserialize)]
+        struct Autre {
+            #[allow(dead_code)]
+            url: String,
+        }
+        let written = |hidden: bool| {
+            let dir = Dir::new();
+            let journal = Arc::new(LogFile::open(&dir.0, MAX_SIZE).unwrap());
+            let filter = EnvFilter::new("matrix_sdk=warn").and(RevokedInvites { hidden });
+            // Le niveau reste celui du premier filtre.
+            assert_eq!(Filter::<Registry>::max_level_hint(&filter), Some(LevelFilter::WARN));
+            let layer = fmt::layer().with_ansi(false).with_writer(journal).with_filter(filter);
+            tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+                let error = serde_json::from_str::<Invite>("{}").unwrap_err();
+                tracing::error!(
+                    target: "matrix_sdk::latest_events::latest_event::builder",
+                    ?error,
+                    "Failed to deserialize the event when looking for a suitable latest event"
+                );
+                tracing::error!(target: "matrix_sdk::latest_events::latest_event::builder", ?error, "autre message");
+                let error = serde_json::from_str::<Autre>("{}").unwrap_err();
+                tracing::error!(
+                    target: "matrix_sdk::latest_events::latest_event::builder",
+                    ?error,
+                    "Failed to deserialize the event when looking for a suitable latest event"
+                );
+                tracing::debug!(target: "matrix_sdk::latest_events::latest_event::builder", "sous le niveau");
+                // La ligne qui suit une ligne écartée n'est pas perdue, d'où qu'elle vienne.
+                let error = serde_json::from_str::<Invite>("{}").unwrap_err();
+                tracing::error!(
+                    target: "matrix_sdk::latest_events::latest_event::builder",
+                    ?error,
+                    "Failed to deserialize the event when looking for a suitable latest event"
+                );
+                tracing::warn!(target: "matrix_sdk::client", "la suivante");
+            });
+            dir.read(FILE).unwrap()
+        };
+
+        let lines = written(true);
+        assert_eq!(lines.lines().count(), 3, "{lines}");
+        assert!(lines.contains("la suivante"), "{lines}");
+        assert!(lines.contains("autre message") && lines.contains("missing field `url`"), "{lines}");
+        // Avec `RUST_LOG`, toutes les lignes s'écrivent.
+        assert_eq!(written(false).lines().count(), 5);
     }
 
     #[test]
