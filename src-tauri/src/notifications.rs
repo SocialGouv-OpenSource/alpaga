@@ -984,8 +984,9 @@ impl Alerts {
                 #[cfg(target_os = "android")]
                 self.displayed(room_id, id);
                 #[cfg(target_os = "linux")]
-                if let Some(closed) = closed {
-                    self.play_sound_unless_dropped(closed);
+                match closed {
+                    Some(closed) => self.play_sound_unless_dropped(closed),
+                    None => tracing::info!("{}", SoundOutcome::Unwanted.log_line()),
                 }
             }
             Err(e) => {
@@ -1013,17 +1014,14 @@ impl Alerts {
         let cue = self.sound_cue();
         tauri::async_runtime::spawn_blocking(move || {
             std::thread::sleep(sound::DROPPED_WITHIN);
-            if closed.load(Ordering::Relaxed) {
-                tracing::debug!("bannière fermée aussitôt par le bureau : pas de son");
-                return;
-            }
-            if sound::desktop_silences_banners() {
-                tracing::debug!("bannières coupées par le bureau : pas de son");
-                return;
-            }
-            if let Err(e) = app.emit("notification-sound", cue) {
+            let outcome = SoundOutcome::decide(closed.load(Ordering::Relaxed), sound::desktop_silences_banners);
+            if outcome == SoundOutcome::Requested
+                && let Err(e) = app.emit("notification-sound", cue)
+            {
                 tracing::warn!("son de la bannière non demandé à la page : {e}");
+                return;
             }
+            tracing::info!("{}", outcome.log_line());
         });
     }
 
@@ -1392,6 +1390,46 @@ fn thread_root(event: &AnySyncTimelineEvent) -> Option<String> {
     }
 }
 
+/// Linux (#993, #1293) : ce que devient le son d'une bannière montrée. Chaque
+/// issue a sa ligne dans le journal, sans salon, personne ni texte de message :
+/// un son manquant dit où il s'est perdu.
+#[cfg(any(all(target_os = "linux", not(sans_tauri)), test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SoundOutcome {
+    /// « Jouer un son » est décoché.
+    Unwanted,
+    /// Le bureau a fermé la bannière dans les [`sound::DROPPED_WITHIN`] : il l'a supprimée.
+    DroppedByDesktop,
+    /// Un réglage du bureau coupe les bannières.
+    DesktopSilenced,
+    /// La page joue le son.
+    Requested,
+}
+
+#[cfg(any(all(target_os = "linux", not(sans_tauri)), test))]
+impl SoundOutcome {
+    /// L'issue d'une bannière qui demande le son. `desktop_silent` lit le réglage
+    /// du bureau ; il n'est appelé que pour une bannière restée ouverte.
+    fn decide(closed_early: bool, desktop_silent: impl FnOnce() -> bool) -> Self {
+        if closed_early {
+            Self::DroppedByDesktop
+        } else if desktop_silent() {
+            Self::DesktopSilenced
+        } else {
+            Self::Requested
+        }
+    }
+
+    fn log_line(self) -> &'static str {
+        match self {
+            Self::Unwanted => "bannière montrée sans son\u{a0}: «\u{a0}Jouer un son\u{a0}» est décoché",
+            Self::DroppedByDesktop => "son de la bannière retenu\u{a0}: le bureau l'a fermée en moins de 300\u{a0}ms",
+            Self::DesktopSilenced => "son de la bannière retenu\u{a0}: un réglage du bureau coupe les bannières",
+            Self::Requested => "son de la bannière demandé à la page",
+        }
+    }
+}
+
 /// L'identifiant d'une bannière : unique, suivi du fil de son message s'il en
 /// a un. « Répondre » le relit, même après une relance d'Alpaga : la bannière
 /// reste dans le centre de notifications, pas la mémoire du processus.
@@ -1449,15 +1487,14 @@ fn describe(event: &AnySyncTimelineEvent) -> Option<What> {
             if matches!(message.content.relates_to, Some(Relation::Replacement(_))) {
                 return None;
             }
-            let reply = matches!(message.content.relates_to, Some(Relation::Reply { .. }));
             match &message.content.msgtype {
                 MessageType::Image(_) => What::Does("a envoyé une image".to_owned()),
                 MessageType::Video(_) => What::Does("a envoyé une vidéo".to_owned()),
                 MessageType::Audio(_) => What::Does("a envoyé un message audio".to_owned()),
                 MessageType::File(_) => What::Does("a envoyé un fichier".to_owned()),
                 MessageType::Location(_) => What::Does("a partagé une position".to_owned()),
-                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote, reply))),
-                other => What::Says(clean(&unmarked(other, reply))),
+                emote @ MessageType::Emote(_) => What::Does(clean(&unmarked(emote))),
+                other => What::Says(clean(&unmarked(other))),
             }
         }
         AnySyncMessageLikeEvent::Sticker(_) => What::Does("a envoyé un autocollant".to_owned()),
@@ -1622,6 +1659,34 @@ fn is_fresh(ts: u64, now: u64, started: Option<u64>, seen_until: u64, catching_u
 
 #[cfg(test)]
 mod tests {
+    /// Linux (#1293) : une bannière fermée tôt par le bureau retient le son,
+    /// sans lire le réglage du bureau ; restée ouverte, le réglage décide.
+    #[test]
+    fn le_son_d_une_banniere_suit_le_bureau() {
+        let unread = || panic!("réglage du bureau lu pour une bannière déjà fermée");
+        assert_eq!(SoundOutcome::decide(true, unread), SoundOutcome::DroppedByDesktop);
+        assert_eq!(SoundOutcome::decide(false, || true), SoundOutcome::DesktopSilenced);
+        assert_eq!(SoundOutcome::decide(false, || false), SoundOutcome::Requested);
+    }
+
+    /// Linux (#1293) : chaque issue du son a sa ligne du journal, distincte des
+    /// autres, et le délai qu'elle cite est celui qu'attend le moteur.
+    #[test]
+    fn chaque_issue_du_son_a_sa_ligne_du_journal() {
+        use SoundOutcome::*;
+        assert_eq!(Unwanted.log_line(), "bannière montrée sans son\u{a0}: «\u{a0}Jouer un son\u{a0}» est décoché");
+        assert_eq!(
+            DroppedByDesktop.log_line(),
+            "son de la bannière retenu\u{a0}: le bureau l'a fermée en moins de 300\u{a0}ms"
+        );
+        assert_eq!(
+            DesktopSilenced.log_line(),
+            "son de la bannière retenu\u{a0}: un réglage du bureau coupe les bannières"
+        );
+        assert_eq!(Requested.log_line(), "son de la bannière demandé à la page");
+        assert_eq!(sound::DROPPED_WITHIN.as_millis(), 300, "la ligne du journal cite le délai");
+    }
+
     /// « Répondre » sur une bannière (#967) : la réponse part dans le fil du
     /// message signalé, s'il en a un, même quand il est resté chiffré.
     #[test]
@@ -1655,6 +1720,35 @@ mod tests {
             }),
         );
         assert_eq!(thread_root(&encrypted).as_deref(), Some("$racine"));
+    }
+
+    /// Une vraie réponse dans un fil (`is_falling_back` faux) perd sa citation
+    /// de repli dans la bannière, identifiant de l'auteur cité compris ; un
+    /// message de fil, qui porte un `m.in_reply_to` de repli, garde ses lignes
+    /// citées tapées.
+    #[test]
+    fn la_banniere_d_une_reponse_de_fil_n_a_pas_sa_citation_de_repli() {
+        let said = |body: &str, falling_back: bool| {
+            let event: AnySyncTimelineEvent = serde_json::from_value(serde_json::json!({
+                "type": "m.room.message", "sender": "@paul:exemple.org", "event_id": "$r", "origin_server_ts": 1,
+                "content": {
+                    "msgtype": "m.text", "body": body,
+                    "m.relates_to": {
+                        "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": falling_back,
+                        "m.in_reply_to": { "event_id": "$q" },
+                    },
+                },
+            }))
+            .unwrap();
+            match describe(&event) {
+                Some(What::Says(text)) => text,
+                other => panic!("bannière inattendue : {}", other.is_some()),
+            }
+        };
+        assert_eq!(said("> <@julie:exemple.org> On se voit ?\n\nOui, à 14 h", false), "Oui, à 14 h");
+        assert_eq!(said("> <3 merci\n\nÀ tous", true), "<3 merci À tous");
+        // Une réponse montrée dans le fil (Element Android) porte sa citation sous le repli de fil.
+        assert_eq!(said("> <@julie:exemple.org> Le badge marche ?\n\nOui, à 14 h", true), "Oui, à 14 h");
     }
 
     /// Le fil voyage dans l'identifiant de la bannière : elle reste dans le
@@ -2192,22 +2286,24 @@ mod tests {
             )
         };
         assert_eq!(
-            banner(&reply("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            banner(&reply("> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
             "Julie\u{a0}: Oui, à 14 h"
         );
         assert_eq!(
-            banner(&reply("> * <@julie:agent.tchap.gouv.fr> applaudit\n\nMoi aussi"), true),
+            banner(&reply("> * <@julie:exemple.gouv.fr> applaudit\n\nMoi aussi"), true),
             "Julie\u{a0}: Moi aussi"
         );
         assert_eq!(
             banner(&reply("> une vraie citation\n\nma réponse"), true),
             "Julie\u{a0}: une vraie citation ma réponse"
         );
-        // Hors d'une réponse, les lignes citées ont été tapées : elles restent.
+        // La citation de repli se reconnaît à sa première ligne, qui cite l'auteur par son
+        // identifiant, quelle que soit la relation ; d'autres lignes citées ont été tapées.
         assert_eq!(
-            banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
-            "Julie\u{a0}: <@julie:agent.tchap.gouv.fr> On se voit ? Oui, à 14 h"
+            banner(&text("> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            "Julie\u{a0}: Oui, à 14 h"
         );
+        assert_eq!(banner(&text("> <3 merci\n\nÀ tous"), true), "Julie\u{a0}: <3 merci À tous");
         let emote = serde_json::json!({ "msgtype": "m.emote", "body": "part en *réunion*" });
         assert_eq!(banner(&received("m.room.message", emote), true), "Julie part en réunion");
         // Un passage masqué par son auteur le reste.

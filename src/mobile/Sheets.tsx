@@ -35,7 +35,7 @@ import { Avatar, channelName } from "../components/ui";
 import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
-import { errorText, plural, quotePreview } from "../lib/format";
+import { errorText, plural, quotePreview, stripReplyFallback } from "../lib/format";
 import {
   channelById,
   askDelete,
@@ -233,7 +233,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           icon={<IconCopy size={20} />}
           label="Copier le texte"
           onClick={() =>
-            copyText(m.body).then(
+            copyText(stripReplyFallback(m.body)).then(
               () => SYSTEM_COPY_FEEDBACK || notify("Texte copié."),
               (e) => notify(errorText(e)),
             )
