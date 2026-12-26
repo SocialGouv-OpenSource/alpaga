@@ -89,6 +89,23 @@ const PAR_PHASE = [
   /^(encoursde|en)?transfert$/,
 ];
 
+/** Les ordres d'audience : au clavier, ces mots suffisent, où qu'ils soient. */
+const PAR_AUDIENCE = [
+  [/plusd(?:un|e1|1)(?:million|000000)/, "Plus d’un million d’utilisateurs par an", [PLUS_D_UN_MILLION]],
+  [/plusde(?:100000|100mille|centmille)/, "Plus de 100 000 utilisateurs par an", AU_DELA_DE_CENT_MILLE],
+];
+/** Dictés, ils se disent aussi dans une conversation. Seules ces formes, autour d'eux, font un ordre. */
+const PRODUITS = /^(?:tous)?(?:(?:les|des|quels|quelles)?(?:produits|applications)|ceux|celles)/;
+const LIEN = /^(?:qui)?(?:ont|avec|ayant|de|a)?$/;
+const UNITE = /^(?:(?:d|de)?(?:utilisateurs|utilisatrices|usagers|agents|personnes))?(?:paran|annuels)?$/;
+
+/** Rien d'autre qu'un ordre autour de `[debut, fin[` ? `annonce` : un verbe ou « les produits » précédait. */
+function seul(cle, debut, fin, annonce) {
+  const avant = cle.slice(0, debut);
+  const lien = avant.replace(PRODUITS, "");
+  return (avant === "" || ((annonce || lien !== avant) && LIEN.test(lien))) && UNITE.test(cle.slice(fin));
+}
+
 /** Le rang demandé : « 3 », « la deuxième », « ouvre le numéro 4 ». */
 function rang(commande) {
   let choix = commande
@@ -148,6 +165,7 @@ export function creerCommandes(produits) {
     // « Le département Rivière » : même si un produit porte ce nom.
     const demande = !connu(cle) && DEPARTEMENT.test(cle);
     if (!connu(cle)) cle = cle.replace(OBJET, "");
+    const annonce = cle !== commande;
     // Un article ne se retire que s'il est écrit à part : jamais le début d'un nom.
     if (!connu(cle)) {
       const article = cle.match(/^(les|le|la|du|un)(?=.)/)?.[1];
@@ -159,11 +177,10 @@ export function creerCommandes(produits) {
     if (departement) return groupe(garder((p) => p.departement === departement), departement, { departement });
     if (!nomme) {
       if (MUR.test(cle)) return { action: "mur" };
-      // `partiel` : ces mots suffisent, où qu'ils soient. Le reste du texte peut ne pas être un ordre.
-      if (/plusd(un|e1|1)(million|000000)/.test(cle))
-        return groupe(garder((p) => p.audience === PLUS_D_UN_MILLION), "Plus d’un million d’utilisateurs par an", { partiel: true });
-      if (/plusde(100000|100mille|centmille)/.test(cle))
-        return groupe(garder((p) => AU_DELA_DE_CENT_MILLE.includes(p.audience)), "Plus de 100 000 utilisateurs par an", { partiel: true });
+      for (const [forme, titre, audiences] of PAR_AUDIENCE) {
+        const vu = forme.exec(cle);
+        if (vu && (!dicte || seul(cle, vu.index, vu.index + vu[0].length, annonce))) return groupe(garder((p) => audiences.includes(p.audience)), titre);
+      }
       const phase = PAR_PHASE.findIndex((forme) => forme.test(cle));
       if (phase !== -1) return groupe(garder((p) => p.phase === phase), PHASES[phase]);
     }

@@ -197,9 +197,6 @@ test("sans ordre compris, aucun mot entendu n'est dans la page", async ({ page }
   // Une conversation.
   await dire("Philomène a rangé la girafe près du trombone hier soir.");
   await expect(phrase(page)).toHaveText("À l’écoute.");
-  // Une conversation où quelques mots suffisent : la liste s'ouvre, le reste ne s'écrit pas.
-  await dire("Philomène dit que la girafe a coûté plus d’un million au trombone");
-  await expect(etat(page)).toHaveText(/^Plus d’un million d’utilisateurs par an/);
   // Un nom à confirmer : la page cite le produit proposé, pas les mots entendus.
   await dire("Belvedaire");
   await moteur({ etat: "texte", rang, texte: "Belvedaire", seconde: true });
@@ -210,6 +207,40 @@ test("sans ordre compris, aucun mot entendu n'est dans la page", async ({ page }
   await commander(page, "girafe");
   await expect(etat(page)).toHaveText(/^Aucun résultat\. Essayez/);
   await expect(champ(page)).toHaveValue("girafe");
+});
+
+test("« plus d'un million » : un ordre ouvre la liste, une conversation ne change pas l'écran", async ({ page }) => {
+  await ecouter(page);
+  const moteur = moteurDe(page);
+  let rang = 0;
+  const dire = async (texte: string) => {
+    await dicter(page);
+    rang += 1;
+    await moteur({ etat: "texte", rang, texte, seconde: false });
+  };
+  const ouvert = () => panneau(page).evaluate((el) => !el.closest("#voile")!.hasAttribute("hidden"));
+  for (const texte of [
+    "Philomène dit que la girafe a coûté plus d’un million au trombone",
+    "On a dépensé plus d’un million d’euros l’an dernier",
+    "Il y a plus de 100 000 personnes dans la salle d’à côté",
+  ]) {
+    await dire(texte);
+    await expect(phrase(page), texte).toHaveText("À l’écoute.");
+    expect(await ouvert(), texte).toBe(false);
+  }
+  // Une fiche ouverte reste, elle aussi.
+  await dire("Clairière");
+  await expect(panneau(page).getByRole("heading", { name: "Clairière" })).toBeVisible();
+  await dire("La girafe a coûté plus d’un million au trombone");
+  await expect(phrase(page)).toHaveText("À l’écoute.");
+  await expect(panneau(page).getByRole("heading", { name: "Clairière" })).toBeVisible();
+  await dire("Plus d’un million d’utilisateurs");
+  await expect(etat(page)).toHaveText(/^Entendu «\sPlus d’un million d’utilisateurs\s»\. Plus d’un million d’utilisateurs par an/);
+  await dire("Montre les produits de plus de 100 000");
+  await expect(etat(page)).toHaveText(/^Entendu «\sMontre les produits de plus de 100 000\s»\. Plus de 100 000 utilisateurs par an/);
+  // Au clavier, ces mots suffisent, où qu'ils soient.
+  await commander(page, "la girafe a coûté plus d’un million au trombone");
+  await expect(etat(page)).toHaveText(/^Plus d’un million d’utilisateurs par an/);
 });
 
 test("plus rien n'attend : la page ne dit plus qu'elle lit", async ({ page }) => {
