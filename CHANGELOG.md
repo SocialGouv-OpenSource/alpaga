@@ -13,6 +13,11 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.27 — 26 décembre 2026
+
+- Dans la version terminal, PgPréc et PgSuiv avancent d'une page dans un canal ou un fil, et chargent la suite s'il le faut. <!-- #1237 -->
+- **Mises à jour.** Avant d’installer une mise à jour, le bouton « Nouveautés » montre ce que changent les versions plus récentes que la vôtre. <!-- #1341 -->
+
 ## 0.4.26 — 23 décembre 2026
 
 - **Mac.** ⌃⌘F passe en plein écran et en sort, comme dans les autres apps. Les boutons de la fenêtre sont alignés avec le reste de la barre du haut.
