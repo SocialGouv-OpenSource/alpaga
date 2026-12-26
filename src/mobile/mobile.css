@@ -982,8 +982,36 @@ html.mobile .switch-foot {
   display: none;
 }
 html.mobile .switch-item {
+  flex-wrap: wrap;
   min-height: 48px;
   height: auto !important;
+  padding-block: 6px;
+}
+/* « Aller à… », « Transférer » : le nom se lit en entier, même en grand texte ou à 320 px (#1470).
+   Ce qui le suit (équipe, mentions) passe dessous quand la place manque ; 30 px : l’icône. */
+html.mobile .switch-item > .ellipsis {
+  flex: 1 1 auto !important;
+  max-width: calc(100% - 30px);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+html.mobile .switch-item > .switch-team {
+  margin-left: auto;
+}
+/* « Parcourir les canaux » et les listes de personnes : le bouton passe sous le nom, qu’il
+   recouvrait, et la description se lit en entier (#1470). 44 px : l’icône. */
+html.mobile[data-text-scale="large"] .browse-row {
+  flex-wrap: wrap;
+}
+html.mobile[data-text-scale="large"] .browse-row > .grow {
+  flex-basis: calc(100% - 44px);
+  overflow-wrap: anywhere;
+}
+html.mobile[data-text-scale="large"] .browse-row > :not(.grow):last-child {
+  margin-left: auto;
+}
+html.mobile[data-text-scale="large"] .browse-row .ellipsis {
+  white-space: normal;
 }
 
 /* Écrans d’accueil (connexion, vérification) : en plein écran, sans carte. */
