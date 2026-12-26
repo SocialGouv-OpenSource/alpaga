@@ -45,6 +45,9 @@ if [ "${1:-}" = installer ]; then
   cp "$crochets/alpaga-contenu" "$crochet"
   chmod +x "$crochet"
   echo "Crochet posé : $crochet"
+  if chemin_crochets=$(git config --get core.hooksPath); then
+    echo "core.hooksPath vaut $chemin_crochets : git n'y lance pas les crochets de $crochets. Appeler $crochets/alpaga-contenu depuis un crochet pre-commit de ce dossier." >&2
+  fi
   if ! command -v gitleaks >/dev/null; then
     echo "gitleaks n'est pas installé : le crochet ne fera rien tant qu'il manque."
   fi
@@ -65,11 +68,18 @@ fi
 # Rien n'est lu dans les références au moment du commit : une branche peut en écrire (un tag, ou
 # `gh pr checkout` d'une PR dont la branche s'appelle refs/remotes/origin/main).
 poses="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+# Reposer le crochet, par une commande qui vérifie d'abord le script et les règles contre main.
+reposer="cd $(printf %q "$(git rev-parse --show-toplevel)") && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && cmp -s <(cat .gitleaksignore 2>/dev/null) <(git show \"\$m:.gitleaksignore\" 2>/dev/null) && outils/crochet-contenu.sh installer"
 if [ ! -f "$poses/alpaga-gitleaks.toml" ] || [ ! -f "$poses/alpaga-gitleaksignore" ]; then
-  echo "Contenu interdit : règles du crochet absentes ($poses) ; le reposer depuis les fichiers de main : cd $(printf %q "$(git rev-parse --show-toplevel)") && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && cmp -s <(cat .gitleaksignore 2>/dev/null) <(git show \"\$m:.gitleaksignore\" 2>/dev/null) && outils/crochet-contenu.sh installer" >&2
+  echo "Contenu interdit : règles du crochet absentes ($poses) ; le reposer depuis les fichiers de main : $reposer" >&2
   exit 1
 fi
 regles="$poses/alpaga-gitleaks.toml"
+# Le script et les règles posés ne suivent pas l'arbre : le dire quand ils en diffèrent, sans
+# arrêter le commit. Sur une branche qui les change, c'est attendu ; sur main, il faut le reposer.
+if ! cmp -s "$regles" .gitleaks.toml || ! cmp -s <(tail -n +3 "$poses/alpaga-contenu" 2>/dev/null) <(tail -n +2 outils/crochet-contenu.sh 2>/dev/null); then
+  echo "Contenu interdit : le crochet posé (script ou règles) diffère de celui de cet arbre, c'est lui qui contrôle ce commit. Si main l'a changé, le reposer depuis les fichiers de main : $reposer" >&2
+fi
 
 # Ni les .gitattributes de la branche : « * -diff » cacherait le contenu à gitleaks (git 2.40
 # ou plus). Le dossier courant ne change pas : git passe au crochet un GIT_INDEX_FILE relatif.
