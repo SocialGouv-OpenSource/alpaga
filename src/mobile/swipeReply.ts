@@ -106,7 +106,6 @@ export function swipeToReply(layer: HTMLElement | null) {
     if (e.cancelable) e.preventDefault();
     const { msg } = start;
     const ready = replies(dx);
-    if (ready && msg.dataset.swipe !== "ready") navigator.vibrate?.(10);
     msg.dataset.swipe = ready ? "ready" : "move";
     msg.style.setProperty("--swipe", `${travel(dx)}px`);
   };
