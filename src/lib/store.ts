@@ -2407,7 +2407,7 @@ export async function requestDigestKey() {
  * changement tout de suite, hors de « Enregistrer », et arrête une synthèse en cours. Son refus
  * est dit dans la fenêtre, s’il est encore temps, sinon par un message.
  */
-export async function digestRoomChoice(roomId: string, include: boolean) {
+export async function digestRoomChoice(roomId: string, include: boolean): Promise<boolean> {
   const target = backend;
   const session = digestSession;
   const events = digestEvents;
@@ -2416,14 +2416,16 @@ export async function digestRoomChoice(roomId: string, include: boolean) {
   try {
     const reply = include ? target.digestRoomInclude(roomId) : target.digestRoomDismiss(roomId);
     const digest = checkedDigest(await reply);
-    if (!sameAccount()) return;
+    if (!sameAccount()) return false;
     // Les canaux lus ont changé : l’essai montré, ou en cours, ne vaut plus.
     digestTry++;
     if (live()) patchSetup({ trial: NO_TRIAL });
     if (events === digestEvents) onDigest(digest);
+    return live();
   } catch (e) {
     if (live()) patchSetup({ error: errorText(e) });
     else if (sameAccount()) notify(`Synthèse\u00a0: canal non ${include ? "ajouté" : "écarté"} (${errorText(e)})`);
+    return false;
   }
 }
 

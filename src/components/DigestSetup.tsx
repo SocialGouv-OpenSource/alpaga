@@ -496,23 +496,65 @@ const roomLabel = (channels: Channel[], roomId: string): string => {
  */
 function PendingRooms({ rooms }: { rooms: string[] }) {
   const channels = useStore((s) => s.channels);
-  if (rooms.length === 0) return null;
+  const [said, setSaid] = useState<string | null>(null);
+  const status = useRef<HTMLParagraphElement>(null);
+  /** La rangée choisie, dont le bouton qui avait le focus disparaît avec elle. */
+  const left = useRef<number | null>(null);
+  // Le focus va à la rangée qui prend sa place, sinon au choix « Tous » : avant que la fenêtre ne
+  // le renvoie à « Fermer », tout en haut.
+  useLayoutEffect(() => {
+    const at = left.current;
+    if (at === null) return;
+    left.current = null;
+    const rows = status.current?.parentElement?.querySelectorAll<HTMLElement>("[data-pending]") ?? [];
+    const next = rows.length > 0 ? rows[Math.min(at, rows.length - 1)].querySelector("button") : null;
+    (next ?? status.current?.closest("fieldset")?.querySelector<HTMLInputElement>('input[type="radio"]:checked'))?.focus();
+  }, [rooms]);
+  const choose = async (roomId: string, name: string, include: boolean, at: number) => {
+    // Posée avant la demande : l’état du moteur, et la rangée retirée, arrivent avant sa fin.
+    left.current = at;
+    if (!(await digestRoomChoice(roomId, include))) {
+      left.current = null;
+      return;
+    }
+    setSaid(include ? `${name} ajouté aux canaux lus.` : `${name} écarté.`);
+  };
+  return (
+    <>
+      {/* En place même sans canal à confirmer : le dernier geste reste dit. */}
+      <p className="field-hint" role="status" ref={status} style={{ margin: 0 }}>
+        {said}
+      </p>
+      {rooms.length > 0 && <PendingList rooms={rooms} channels={channels} choose={choose} />}
+    </>
+  );
+}
+
+function PendingList({
+  rooms,
+  channels,
+  choose,
+}: {
+  rooms: string[];
+  channels: Channel[];
+  choose: (roomId: string, name: string, include: boolean, at: number) => Promise<void>;
+}) {
   return (
     <fieldset className="choice-group" style={{ gap: 4 }}>
       <legend className="label">Canaux rejoints depuis, à confirmer</legend>
       <p className="field-hint" style={{ margin: 0 }}>
         La synthèse ne les lit pas tant que vous ne les ajoutez pas. Ajouter ou écarter un canal est enregistré tout de suite.
       </p>
-      {rooms.map((roomId) => {
+      {rooms.map((roomId, at) => {
         const name = roomLabel(channels, roomId);
         return (
-          <div key={roomId} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div key={roomId} data-pending style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <bdi style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</bdi>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               aria-label={`Ajouter ${name}`}
-              onClick={() => void digestRoomChoice(roomId, true)}
+              onClick={() => void choose(roomId, name, true, at)}
             >
               Ajouter
             </button>
@@ -520,7 +562,7 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
               type="button"
               className="btn btn-secondary btn-sm"
               aria-label={`Écarter ${name}`}
-              onClick={() => void digestRoomChoice(roomId, false)}
+              onClick={() => void choose(roomId, name, false, at)}
             >
               Écarter
             </button>

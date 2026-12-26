@@ -747,6 +747,27 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(says("L’essai a été arrêté\u00a0: ses réglages, sa clé ou ses canaux ont changé.")).toBe(true);
   });
 
+  it("« Ajouter » puis « Écarter » : le geste est dit, et le focus va à la rangée suivante, puis au choix « Tous »", async () => {
+    const all = (rooms: string[], dismissed: string[] = []) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed } });
+    await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"] });
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement);
+    await act(async () => engine.includes[0].resolve({ ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"]), pendingRooms: ["!c:exemple.org"] }));
+    await flush();
+    const status = [...document.querySelectorAll('[role="status"]')].map((n) => n.textContent);
+    expect(status).toContain("#canal-beta ajouté aux canaux lus.");
+    // La rangée qui a pris la place.
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Ajouter /);
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label^="Écarter "]') as HTMLButtonElement);
+    await act(async () =>
+      engine.dismisses[0].resolve({ ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"], ["!c:exemple.org"]), pendingRooms: [] }),
+    );
+    await flush();
+    expect([...document.querySelectorAll('[role="status"]')].some((n) => n.textContent?.endsWith(" écarté."))).toBe(true);
+    // Plus de rangée : le choix « Tous », pas « Fermer », tout en haut.
+    expect((document.activeElement as HTMLInputElement | null)?.type).toBe("radio");
+    expect(document.activeElement?.closest("label")?.textContent).toMatch(/^Tous les canaux/);
+  });
+
   it("« Tous » rangé : la synthèse d'essai montrée s'efface quand « Ajouter » change les canaux lus", async () => {
     await start({
       ...ENABLED,
