@@ -18,6 +18,15 @@ signer() { # signer <fichier> <champ de version>
   printf 'untrusted comment: essai\nsignature-de-%s\ntrusted comment: timestamp:1\tfile:%s%s\nglobale\n' "$1" "$1" "$2" |
     base64 | tr -d '\n' > "v/$1.sig"
 }
+app_mac() { # app_mac <contenu de Info.plist> : l'archive de l'app Mac, avec un cadre embarqué
+  rm -rf app && mkdir -p app/Alpaga.app/Contents/Frameworks/Autre.app/Contents
+  plist 10.11 > app/Alpaga.app/Contents/Frameworks/Autre.app/Contents/Info.plist
+  printf '%s\n' "$1" > app/Alpaga.app/Contents/Info.plist
+  tar -czf "v/$mac" -C app Alpaga.app
+}
+plist() { # plist <macOS minimal>
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>LSMinimumSystemVersion</key><string>%s</string></dict></plist>\n' "$1"
+}
 preparer() { # une version neuve, où tout est bon
   local f
   rm -rf v && mkdir v
@@ -25,6 +34,7 @@ preparer() { # une version neuve, où tout est bon
     echo "contenu de $f" > "v/$f"
     signer "$f" "$(printf '\tversion:1.2.3')"
   done
+  app_mac "$(plist 13.0)"
   "$ici/assembler-latest-json.sh" v1.2.3 "$base" v journal.md > latest.json
   mv latest.json v/latest.json
 }
@@ -79,6 +89,7 @@ attendre() { # attendre <filtre jq> <valeur>
 # Ce que le script écrit.
 preparer
 attendre .version 1.2.3
+attendre .minimumMacOS 13.0
 attendre '.platforms | length' 9
 attendre '.platforms["darwin-aarch64"].url' "$base/$mac"
 attendre '.platforms["darwin-x86_64"].url' "$base/$mac"
@@ -118,6 +129,26 @@ if [ -n "$derniere" ]; then
   egal "CHANGELOG.md, lu sans le nommer" "$(assembler "$derniere" | head -1 | cut -d' ' -f1,2)" "## $derniere"
 fi
 
+# Le macOS minimal (#1431) : sans lui, pas d'assemblage, et le message dit le fichier et la clé.
+sans_macos() { # sans_macos <titre> <texte attendu>
+  if sortie=$("$ici/assembler-latest-json.sh" v1.2.3 "$base" v journal.md 2>&1); then echo "ÉCHEC ($1) : assemblé"; exit 1; fi
+  for texte in "$mac" LSMinimumSystemVersion "$2"; do
+    grep -qF -- "$texte" <<< "$sortie" || { echo "ÉCHEC ($1) : « $texte » attendu"; echo "$sortie"; exit 1; }
+  done
+  echo "bon : $1"
+}
+preparer && echo "pas une archive" > "v/$mac"
+sans_macos "archive du Mac illisible" "archive illisible"
+preparer && head -c 60 "v/$mac" > coupee && mv coupee "v/$mac"
+sans_macos "archive du Mac coupée" "archive illisible"
+preparer && app_mac "pas un plist"
+sans_macos "Info.plist illisible" "Info.plist illisible"
+preparer && app_mac '<plist version="1.0"><dict></dict></plist>'
+sans_macos "clé absente de l'app" "vaut « None »"
+preparer && app_mac "$(plist "macOS 13")"
+sans_macos "numéro illisible dans l'app" "vaut « macOS 13 »"
+
+preparer
 rm "v/$msi.sig"
 if "$ici/assembler-latest-json.sh" v1.2.3 "$base" v journal.md > /dev/null 2>&1; then echo "ÉCHEC : assemblé sans la signature du .msi"; exit 1; fi
 echo "bon : pas d'assemblage sans une signature"
@@ -138,6 +169,25 @@ refuse "signature d'un autre fichier" "windows-x86_64-msi : la signature n'est p
 for cas in "1.2.2|$(printf '\tversion:1.2.2')" "(aucune)|"; do
   preparer && signer "$exe" "${cas#*|}" && changer ".platforms[\"windows-x86_64\"].signature = \"$(cat "v/$exe.sig")\" | .platforms[\"windows-x86_64-nsis\"].signature = \"$(cat "v/$exe.sig")\""
   refuse "archive signée pour la version ${cas%%|*}" "windows-x86_64 : « $exe » est signé pour la version « ${cas%%|*} », pas pour 1.2.3"
+done
+preparer && changer 'del(.minimumMacOS)'
+refuse "macOS minimal absent" "la clé minimumMacOS manque"
+preparer && changer '.minimumMacOS = "macOS 13"'
+refuse "macOS minimal illisible" "la clé minimumMacOS vaut « macOS 13 »"
+preparer && changer '.minimumMacOS = "12.0"'
+refuse "macOS minimal d'une autre app" "vaut « 12.0 », l'app Mac jointe demande « 13.0 »"
+preparer && echo présent > "v/$mac"
+refuse "app Mac illisible" "$mac : archive illisible"
+if ! sortie=$("$ici/verifier-latest-json.sh" --sans-archives v1.2.3 "$base" v 2>&1); then echo "ÉCHEC (sans les archives) : refusé"; echo "$sortie"; exit 1; fi
+echo "bon : sans les archives, leur contenu n'est pas lu"
+# Les versions jusqu'à la 0.4.28 n'ont pas ce champ.
+for cas in 0.4.9 0.4.28 0.4.29 0.5.0; do
+  preparer
+  for f in "$mac" "$exe" "$msi" "$img"; do signer "$f" "$(printf '\tversion:%s' "$cas")"; done
+  "$ici/assembler-latest-json.sh" "v$cas" "$base" v journal.md | jq 'del(.minimumMacOS)' > autre.json && mv autre.json v/latest.json
+  if "$ici/verifier-latest-json.sh" "v$cas" "$base" v > /dev/null 2>&1; then lu=accepté; else lu=refusé; fi
+  case "$cas" in 0.4.9 | 0.4.28) voulu=accepté ;; *) voulu=refusé ;; esac
+  egal "sans macOS minimal, $cas" "$lu" "$voulu"
 done
 preparer && echo '{' > v/latest.json
 refuse "JSON illisible" "absent ou illisible"

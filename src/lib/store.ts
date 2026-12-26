@@ -48,11 +48,13 @@ import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploa
 import type {
   Account,
   Attachment,
+  AvailableUpdate,
   Backend,
   BrowseItem,
   Channel,
   DigestState,
   DoNotDisturb,
+  MacNeeds,
   Member,
   MemberRole,
   Members,
@@ -490,6 +492,8 @@ export type UpdateStatus =
   | { kind: "checking" }
   | { kind: "current" }
   | { kind: "available"; version: string; notes: string | null }
+  /** Le macOS de ce Mac est trop ancien pour cette version (#1431) : rien à installer. */
+  | ({ kind: "blocked"; version: string } & MacNeeds)
   /** `percent` : inconnu tant que la taille de l’archive ne l’est pas. */
   | { kind: "installing"; version: string; percent: number | null }
   /** `version` : la mise à jour trouvée, qu’on peut réessayer d’installer. */
@@ -1013,13 +1017,16 @@ export async function checkForUpdate(asked = false) {
     const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
-    setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
+    setState({ update: found ? foundUpdate(found) : { kind: "current" } });
   } catch (e) {
     // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
     if (asked && checking())
       setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
+
+const foundUpdate = ({ version, notes, needs }: AvailableUpdate): UpdateStatus =>
+  needs ? { kind: "blocked", version, ...needs } : { kind: "available", version, notes };
 
 const installing = () => state.update.kind === "installing";
 const checking = () => state.update.kind === "checking";
