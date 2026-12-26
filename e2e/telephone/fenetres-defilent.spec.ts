@@ -79,19 +79,24 @@ const reste = (page: Page) =>
     return Math.max(0, Math.round(bas - document.querySelector(".overlay")!.getBoundingClientRect().bottom));
   });
 
+/**
+ * Un vrai doigt qui glisse de bas en haut. Pas `Input.synthesizeScrollGesture`, plus court : il ne
+ * fait rien défiler dans le Chromium de Linux, celui de la CI.
+ */
+async function glisser(doigt: CDPSession, x: number, de: number, a: number) {
+  const toucher = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: { x: number; y: number }[]) =>
+    doigt.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await toucher("touchStart", [{ x, y: de }]);
+  for (let i = 1; i <= 10; i++) await toucher("touchMove", [{ x, y: de + ((a - de) * i) / 10 }]);
+  await toucher("touchEnd", []);
+}
+
 /** Fait défiler jusqu'au bout, au doigt, puis dit ce qui reste hors de l'écran. */
 async function descendre(page: Page, doigt: CDPSession | null): Promise<number> {
   const { width, height } = page.viewportSize()!;
   // Une liste sous le doigt défile d'abord ; le geste suivant fait suivre la fenêtre.
-  for (let i = 0; i < 12 && (await reste(page)) > 1; i++) {
-    if (doigt)
-      await doigt.send("Input.synthesizeScrollGesture", {
-        x: width / 2,
-        y: Math.round(height * 0.8),
-        yDistance: -Math.round(height * 0.6),
-        speed: 2400,
-        gestureSourceType: "touch",
-      });
+  for (let i = 0; i < 20 && (await reste(page)) > 1; i++) {
+    if (doigt) await glisser(doigt, width / 2, height * 0.8, height * 0.2);
     else
       await page.evaluate(() => {
         for (const e of document.querySelectorAll(".overlay, .overlay *"))
