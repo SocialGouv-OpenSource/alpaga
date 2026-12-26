@@ -90,7 +90,9 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # Recherche dans tout l'historique (#672) : l'index chiffré du SDK, bâti sur
 # tantivy. Bureau seulement : sa compression (zstd-sys) n'est pas vérifiée pour
 # iOS et Android. Décision ALPAGA du 2026-12-20 ; tout passe par matrix/search.rs.
-matrix-sdk = { version = "0.20.1", features = ["experimental-search"] }
+# `experimental-widgets` : le pilote de widget du SDK, par lequel l'écran d'un appel de
+# groupe parle au salon (#1161). Bureau seulement ; tout passe par matrix/appel.rs.
+matrix-sdk = { version = "0.20.1", features = ["experimental-search", "experimental-widgets"] }
 # Mise à jour de l'app (#10) : le moteur lit latest.json, vérifie la signature
 # avec la clé publique de tauri.conf.json, installe et redémarre. Décision
 # ALPAGA du 2026-12-20. Le redémarrage est dans Tauri : pas de tauri-plugin-process.

@@ -6,6 +6,11 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+// Rejoindre un appel de groupe (#1161). Éteint : absent du registre de la coque et des
+// commandes. À retirer avec l'interface.
+#[cfg(desktop)]
+#[allow(dead_code)]
+mod appel;
 mod autofill;
 mod autostart;
 mod autre_serveur;

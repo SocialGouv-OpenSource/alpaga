@@ -79,6 +79,12 @@ src-tauri/src/matrix/digest.rs
 src-tauri/src/matrix/access_rules.rs
 src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
 
+[Appels de groupe : réseau, micro, caméra et droits de la page]
+src-tauri/src/appel.rs
+src-tauri/src/appel/*
+src-tauri/src/matrix/appel.rs
+src-tauri/src/matrix/appel/*
+
 [Contenu reçu]
 # La copie de ruma-html : prise dans un dossier, elle n'a pas de version suivie dans Cargo.lock.
 src-tauri/ruma-html/*

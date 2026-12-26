@@ -118,6 +118,10 @@ pub(crate) use access_rules::AccessRule;
 #[cfg(test)]
 mod alerts_tests;
 pub(crate) mod antivirus;
+// Rejoindre un appel de groupe (#1161), sur le bureau. Rien ne s'en sert encore.
+#[cfg(all(desktop, not(sans_tauri)))]
+#[allow(dead_code)]
+pub(crate) mod appel;
 #[cfg(test)]
 mod calls_tests;
 #[cfg(test)]
