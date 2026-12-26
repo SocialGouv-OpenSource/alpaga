@@ -793,9 +793,6 @@ html.mobile .composer-bar .icon-btn {
 html.mobile .composer-bar .bar-sep {
   margin: 0;
 }
-html.mobile .composer-bar .bar-grow {
-  display: none;
-}
 html.mobile .composer-bar .btn-icon {
   width: 44px;
   height: 44px;
