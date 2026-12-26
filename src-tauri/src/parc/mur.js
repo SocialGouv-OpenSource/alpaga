@@ -22,7 +22,7 @@ let produits = [];
 let departements = [];
 /** La page a tout l'écran : la coque l'a accordé (`alpaga-plein-ecran`). */
 let plein = false;
-let interpreter = () => ({ action: "inconnu" });
+let interpreter = (_texte, _options) => ({ action: "inconnu" });
 let tuiles = [];
 /** La dernière tuile atteinte : le seul arrêt de tabulation du mur, d'où les flèches repartent. */
 let arret = null;
@@ -530,7 +530,7 @@ function echouer(texte) {
 // ----------------------------------------------------------------- la voix
 
 let ecoute = null;
-let proches = () => [];
+let proches = (_texte) => [];
 /** Le rang de chaque produit dans la liste du moteur, qui n'est pas rangée par département. */
 let rangs = [];
 
