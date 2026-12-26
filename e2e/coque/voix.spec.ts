@@ -3,10 +3,10 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, champ, dicter, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, simulerLeMicro } from "./parc-page";
+import { DEMO, champ, commander, dicter, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, simulerLeMicro } from "./parc-page";
 
 const ENTENDU = "Zoom sur, Bel vais d’air";
-const VERIFIE = `J’ai entendu «\u00a0${ENTENDU}\u00a0». Je vérifie le nom, un instant…`;
+const VERIFIE = "Je vérifie le nom, un instant…";
 const REFUSEE = "Phrase non lue\u00a0: j’en lis encore d’autres. Attendez un instant.";
 const micro = (page: Page) => page.locator("#micro");
 
@@ -163,6 +163,53 @@ test("refusée faute de place : la page le dit, et la phrase d'avant garde sa se
   await moteur({ etat: "texte", rang: 3, texte: "Zoome sur Belvédère.", seconde: true });
   await expect(panneau(page)).toHaveAccessibleName("Belvédère");
   await expect(micro(page)).not.toHaveAttribute("data-attente");
+});
+
+/** Tout ce que la page porte, vu ou non : son code, ses champs, ce qu'elle garde, ce qu'elle annonce. */
+const porte = (page: Page) =>
+  page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    const champs = [...document.querySelectorAll("input")].map((champ) => champ.value);
+    return [document.title, document.documentElement.outerHTML, ...champs, JSON.stringify(sessionStorage), ...(window as unknown as { dits: string[] }).dits].join("\n");
+  });
+
+test("sans ordre compris, aucun mot entendu n'est dans la page", async ({ page }) => {
+  await ecouter(page);
+  const moteur = moteurDe(page);
+  const MOTS = /philom|girafe|trombone/i;
+  let rang = 0;
+  const dire = async (texte: string, seconde = false) => {
+    if (!seconde) {
+      await dicter(page);
+      rang += 1;
+    }
+    await moteur({ etat: "texte", rang, texte, seconde });
+    expect(await porte(page), texte).not.toMatch(MOTS);
+  };
+  // Quelques mots, ou un verbe d'ordre : la page fait relire, puis dit qu'elle n'a pas compris.
+  for (const texte of ["Philomène, la girafe.", "Ouvre donc le trombone de Philomène à la girafe"]) {
+    await dire(texte);
+    await expect(etat(page)).toHaveText(VERIFIE);
+    await dire(texte, true);
+    await expect(etat(page)).toHaveText("Je n’ai pas compris l’ordre.");
+    await expect(phrase(page)).toHaveAttribute("data-genre", "erreur");
+  }
+  // Une conversation.
+  await dire("Philomène a rangé la girafe près du trombone hier soir.");
+  await expect(phrase(page)).toHaveText("À l’écoute.");
+  // Une conversation où quelques mots suffisent : la liste s'ouvre, le reste ne s'écrit pas.
+  await dire("Philomène dit que la girafe a coûté plus d’un million au trombone");
+  await expect(etat(page)).toHaveText(/^Plus d’un million d’utilisateurs par an/);
+  // Un nom à confirmer : la page cite le produit proposé, pas les mots entendus.
+  await dire("Belvedaire");
+  await moteur({ etat: "texte", rang, texte: "Belvedaire", seconde: true });
+  await expect(etat(page)).toHaveText(/^Vouliez-vous dire…/);
+  expect(await porte(page)).not.toMatch(/Belvedaire/);
+  await expect(panneau(page).getByRole("button", { name: /Belvédère/ })).toBeVisible();
+  // Écrite, une commande inconnue garde sa phrase, et reste dans le champ.
+  await commander(page, "girafe");
+  await expect(etat(page)).toHaveText(/^Aucun résultat\. Essayez/);
+  await expect(champ(page)).toHaveValue("girafe");
 });
 
 test("plus rien n'attend : la page ne dit plus qu'elle lit", async ({ page }) => {

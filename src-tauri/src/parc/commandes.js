@@ -159,10 +159,11 @@ export function creerCommandes(produits) {
     if (departement) return groupe(garder((p) => p.departement === departement), departement, { departement });
     if (!nomme) {
       if (MUR.test(cle)) return { action: "mur" };
+      // `partiel` : ces mots suffisent, où qu'ils soient. Le reste du texte peut ne pas être un ordre.
       if (/plusd(un|e1|1)(million|000000)/.test(cle))
-        return groupe(garder((p) => p.audience === PLUS_D_UN_MILLION), "Plus d’un million d’utilisateurs par an");
+        return groupe(garder((p) => p.audience === PLUS_D_UN_MILLION), "Plus d’un million d’utilisateurs par an", { partiel: true });
       if (/plusde(100000|100mille|centmille)/.test(cle))
-        return groupe(garder((p) => AU_DELA_DE_CENT_MILLE.includes(p.audience)), "Plus de 100 000 utilisateurs par an");
+        return groupe(garder((p) => AU_DELA_DE_CENT_MILLE.includes(p.audience)), "Plus de 100 000 utilisateurs par an", { partiel: true });
       const phase = PAR_PHASE.findIndex((forme) => forme.test(cle));
       if (phase !== -1) return groupe(garder((p) => p.phase === phase), PHASES[phase]);
     }

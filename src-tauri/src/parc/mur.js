@@ -492,6 +492,8 @@ function bouger(sens) {
 }
 
 const INCONNUE = "Aucun résultat. Essayez un nom de produit, un département, ou «\u00a0retour au mur\u00a0».";
+/** Le même refus, dicté : sans un mot de ce qui a été entendu. Ce n'était peut-être pas pour la page. */
+const PAS_COMPRIS = "Je n’ai pas compris l’ordre.";
 
 /** Fait ce que dit un texte, écrit ou dicté. Rend vrai si l'ordre a eu un effet. */
 function lancer(texte, options) {
@@ -529,7 +531,7 @@ function lancer(texte, options) {
     case "vide":
       return echouer("Précisez le nom du produit après la commande.");
     default:
-      return echouer(INCONNUE);
+      return echouer(options?.dicte ? PAS_COMPRIS : INCONNUE);
   }
 }
 
@@ -585,7 +587,9 @@ function preparerLaVoix() {
         return true;
       }
       const reussi = lancer(texte, { dicte: true });
-      $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
+      // Toute la salle le lit : seul un ordre compris en entier s'écrit. Un nom à confirmer, une
+      // phrase dont quelques mots ont suffi, ou rien de compris : jamais les mots entendus.
+      if (reussi && !suite.confirmer && !suite.partiel) $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
       if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("etat").textContent };
       return reussi;
     },
