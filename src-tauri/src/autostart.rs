@@ -56,6 +56,9 @@ pub fn autostart_enabled(app: AppHandle) -> Result<bool, String> {
 /// Coche ou décoche la case : déclare Alpaga au système, ou l'en retire.
 #[tauri::command]
 pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    if cfg!(feature = "essai-onglets") {
+        return Err("La version d’essai ne s’ouvre pas à l’ouverture de session.".into());
+    }
     #[cfg(desktop)]
     {
         use tauri_plugin_autostart::ManagerExt;

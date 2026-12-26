@@ -5,6 +5,7 @@ import { copyText } from "../lib/clipboard";
 import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
 import { IS_MOBILE } from "../mobile/platform";
+import { ESSAI_ONGLETS } from "../lib/essai";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
 import { sasLabel } from "../lib/sas";
 import {
@@ -90,6 +91,16 @@ export function LoginScreen({ error, notice }: { error?: string | null; notice?:
       alive = false;
     };
   }, []);
+  if (ESSAI_ONGLETS)
+    return (
+      <Card>
+        <h1>Essai des onglets</h1>
+        <p>Cette version d’essai n’a pas de connexion à Tchap. Elle s’ouvre avec des données fictives.</p>
+        <button type="button" className="btn btn-primary" onClick={() => void enterDemo()}>
+          Mode démo
+        </button>
+      </Card>
+    );
   if (elsewhere && other !== null) return <OtherServerScreen address={other} onBack={() => setElsewhere(false)} />;
   return (
     <Card>

@@ -38,6 +38,8 @@
 // part de son code n'y sert pas.
 #![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
+#[cfg(all(feature = "essai-onglets", windows))]
+pub mod automatique;
 #[cfg(test)]
 pub(crate) mod commandes;
 pub mod declaration;
@@ -48,6 +50,8 @@ mod essais;
 pub mod fichiers;
 mod lancement;
 pub mod menus;
+#[cfg(all(feature = "essai-onglets", windows))]
+mod poste;
 pub mod registre;
 pub mod reglage;
 pub mod regles;

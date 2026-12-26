@@ -16,6 +16,7 @@ mod browser;
 mod capture;
 mod coque;
 mod digest_confirm;
+mod essai;
 mod essai_demarrage;
 #[cfg(desktop)]
 mod icons;
@@ -801,7 +802,7 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let builder = builder.initialization_script(ZOOM_KEYS);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
-        if let Err(e) = window.set_title(&window_title(&title)) {
+        if let Err(e) = window.set_title(&essai::label(&window_title(&title))) {
             tracing::debug!("titre de la fenêtre inchangé : {e}");
         }
     });
@@ -811,11 +812,17 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Alpaga reste caché dans la barre des menus.
     #[cfg(desktop)]
     let builder = builder.visible(false);
+    #[cfg(feature = "essai-onglets")]
+    let builder = builder.initialization_script(essai::ERRORS);
     let _window = builder.build()?;
     #[cfg(desktop)]
     if !autostart::at_login() {
         _window.show()?;
-        let _ = _window.set_focus();
+        // Le parcours automatique ne force pas le passage devant : quand Windows le
+        // refuse, `set_focus` simule la touche Alt, qui part dans la fenêtre devant.
+        if !essai::automatic() {
+            let _ = _window.set_focus();
+        }
     }
     Ok(())
 }
@@ -1054,6 +1061,8 @@ pub fn run() {
             // Essai de démarrage (#816, #817) : rien dans les dossiers de l'app, ni journal
             // ni ménage ; la sortie standard suffit.
             let probing = essai_demarrage::marker().is_some();
+            // Avant d'ouvrir le trousseau ou un dossier.
+            essai::check(&app.config().identifier)?;
             #[cfg(desktop)]
             logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -1065,7 +1074,7 @@ pub fn run() {
                 std::thread::spawn(move || updates::clear_leftovers(&name));
             }
             // Ce lancement est noté avant la fenêtre et la session (#1186, `launches.rs`).
-            let note = if probing { None } else { launch_note(app.handle()) };
+            let note = if probing || essai::automatic() { None } else { launch_note(app.handle()) };
             let launches = Launches::begin(note, &app.package_info().version.to_string());
             let held = launches.held();
             // Au téléphone, il compte quand l'app arrive au premier plan (#1187).
@@ -1110,8 +1119,12 @@ pub fn run() {
             // Les installateurs déclarent le lien ; on le redéclare au lancement
             // pour une app copiée à la main ou lancée en développement.
             // Pas pendant l'essai de démarrage : il ne change rien aux réglages du système.
+            // La version d'essai non plus : elle n'a pas de lien.
             #[cfg(any(windows, target_os = "linux"))]
-            if !probing && let Err(e) = app.deep_link().register_all() {
+            if !probing
+                && !cfg!(feature = "essai-onglets")
+                && let Err(e) = app.deep_link().register_all()
+            {
                 tracing::warn!("déclaration du lien {}:// impossible : {e}", matrix::URL_SCHEME);
             }
             let links = service.clone();
@@ -1137,6 +1150,8 @@ pub fn run() {
             } else {
                 open_session(app.handle(), service);
             }
+            #[cfg(all(feature = "essai-onglets", windows))]
+            coque::automatique::start(app.handle());
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.

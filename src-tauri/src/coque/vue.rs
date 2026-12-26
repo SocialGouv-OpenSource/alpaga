@@ -335,5 +335,9 @@ pub use native::{
     asks_before_capture, build, destroy, destroy_all, eval, focus, had_focus, place, set_accessible, zoom,
 };
 
+/// Version d'essai : ce que le parcours automatique regarde.
+#[cfg(all(feature = "essai-onglets", windows))]
+pub use native::{ask, capture, seen};
+
 /// Une vue d'onglet peut-elle exister sur cette plateforme ?
 pub const AVAILABLE: bool = cfg!(any(target_os = "macos", windows));

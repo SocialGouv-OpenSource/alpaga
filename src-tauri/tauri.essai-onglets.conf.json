@@ -1,0 +1,55 @@
+{
+  "productName": "Essai Onglets PARC",
+  "mainBinaryName": "essai-onglets-parc",
+  "identifier": "fr.gouv.social.alpaga.essai-onglets",
+  "build": {
+    "beforeBuildCommand": "npm run build -- --mode essai"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Essai Onglets PARC",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 600,
+        "center": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 16,
+          "y": 22
+        },
+        "zoomHotkeysEnabled": false,
+        "generalAutofillEnabled": false,
+        "dragDropEnabled": false
+      }
+    ]
+  },
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "createUpdaterArtifacts": false,
+    "shortDescription": "Version d'essai, à désinstaller après usage",
+    "longDescription": "Version d'essai des onglets, avec des données fictives. À désinstaller après usage.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./essai/desinstaller.nsh"
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": []
+      }
+    }
+  }
+}

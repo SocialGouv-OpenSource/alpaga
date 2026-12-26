@@ -1,0 +1,166 @@
+//! Version d'essai : le poste où joue le parcours automatique. Ce qu'il est, sans
+//! aucun nom ; qui est devant ; et les touches, qui ne partent que vers notre
+//! fenêtre.
+//!
+//! `SendInput` écrit dans la fenêtre au premier plan, quelle qu'elle soit. Sur un
+//! poste qui sert, un Ctrl+W partirait chez une autre app : [`press`] regarde donc
+//! qui est devant juste avant chaque envoi.
+
+use tauri::WebviewWindow;
+use windows::{
+    Win32::{
+        Foundation::HWND,
+        System::Registry::{
+            HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_VALUE_TYPE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+        },
+        UI::{
+            Input::KeyboardAndMouse::*,
+            WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow},
+        },
+    },
+    core::{HSTRING, PCWSTR, w},
+};
+
+/// Ce que le poste est, pour lire les mesures : une chose par ligne.
+pub fn describe(window: &WebviewWindow) -> Vec<String> {
+    let mut told = system();
+    let home = window.current_monitor().ok().flatten().map(|monitor| *monitor.position());
+    let screens = window.available_monitors().unwrap_or_default();
+    told.push(format!("{} écran{}", screens.len(), if screens.len() > 1 { "s" } else { "" }));
+    for (rank, screen) in screens.iter().enumerate() {
+        let (size, at) = (screen.size(), screen.position());
+        told.push(format!(
+            "écran {} : {} × {}, échelle {:.0} %, en {}, {}{}",
+            rank + 1,
+            size.width,
+            size.height,
+            screen.scale_factor() * 100.0,
+            at.x,
+            at.y,
+            if home == Some(*at) { ", porte la fenêtre" } else { "" }
+        ));
+    }
+    told
+}
+
+/// Le numéro de notre fenêtre pour Windows : il passe d'un fil à l'autre.
+pub fn handle(window: &WebviewWindow) -> isize {
+    window.hwnd().map_or(0, |hwnd| hwnd.0 as isize)
+}
+
+pub type Key = VIRTUAL_KEY;
+
+/// Notre fenêtre est-elle au premier plan ? Elle, et dans notre processus. Une
+/// session verrouillée ou un écran d'accord de Windows : personne, donc non.
+pub fn ahead(ours: isize) -> bool {
+    let mut process = 0;
+    // SAFETY : deux lectures, dans une variable d'ici.
+    let front = unsafe {
+        let front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, Some(&mut process));
+        front.0 as isize
+    };
+    front != 0 && front == ours && process == std::process::id()
+}
+
+/// Demande le premier plan, sans insister ; faux si Windows a refusé. Pas `set_focus` de Tauri : quand
+/// Windows refuse, il simule la touche Alt, qui part dans la fenêtre devant.
+pub fn ask(ours: isize) -> bool {
+    // SAFETY : Windows vérifie lui-même le numéro, et peut refuser.
+    unsafe { SetForegroundWindow(HWND(ours as *mut _)) }.as_bool()
+}
+
+/// Enfonce ces touches dans l'ordre, puis les relâche à l'envers, d'un seul envoi.
+/// Avec leur place sur le clavier, comme un vrai : sans elle, la page reçoit un
+/// `code` vide. Faux, et rien n'est parti, si une autre fenêtre est devant.
+pub fn press(ours: isize, keys: &[Key]) -> bool {
+    let one = |key: &Key, flags| {
+        // SAFETY : une lecture de la disposition du clavier.
+        let place = unsafe { MapVirtualKeyW(u32::from(key.0), MAPVK_VK_TO_VSC) } as u16;
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: *key, wScan: place, dwFlags: flags, ..Default::default() } },
+        }
+    };
+    let mut inputs: Vec<INPUT> = keys.iter().map(|key| one(key, KEYBD_EVENT_FLAGS(0))).collect();
+    inputs.extend(keys.iter().rev().map(|key| one(key, KEYEVENTF_KEYUP)));
+    // Le dernier geste avant l'envoi : rien entre les deux.
+    if !ahead(ours) {
+        return false;
+    }
+    // SAFETY : une liste bien formée, copiée par Windows.
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        tracing::error!("auto | touches non envoyées");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    true
+}
+
+fn number(root: HKEY, path: PCWSTR, name: PCWSTR) -> Option<u32> {
+    let (mut value, mut size) = (0u32, size_of::<u32>() as u32);
+    // SAFETY : une lecture dans une variable d'ici, de la taille annoncée.
+    unsafe { RegGetValueW(root, path, name, RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&mut size)) }
+        .is_ok()
+        .then_some(value)
+}
+
+fn text(root: HKEY, path: PCWSTR, name: PCWSTR) -> Option<String> {
+    let mut kind = REG_VALUE_TYPE::default();
+    let mut value = [0u16; 128];
+    let mut size = size_of_val(&value) as u32;
+    // SAFETY : une lecture dans un tableau d'ici, de la taille annoncée.
+    let read = unsafe {
+        RegGetValueW(root, path, name, RRF_RT_REG_SZ, Some(&mut kind), Some(value.as_mut_ptr().cast()), Some(&mut size))
+    };
+    let end = value.iter().position(|unit| *unit == 0).unwrap_or(value.len());
+    read.is_ok().then(|| String::from_utf16_lossy(&value[..end]))
+}
+
+/// Windows, WebView2, le clavier et la taille du texte. Ni nom de machine, ni
+/// compte, ni appareil.
+pub fn system() -> Vec<String> {
+    let version = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+    let windows = |name| text(HKEY_LOCAL_MACHINE, version, name).unwrap_or_else(|| "?".into());
+    let mut layout = [0u16; 9];
+    // SAFETY : une lecture dans un tableau d'ici, de la taille voulue.
+    let known = unsafe { GetKeyboardLayoutNameW(&mut layout) }.is_ok();
+    let code = String::from_utf16_lossy(&layout[..8]);
+    let keyboard = known.then(|| {
+        let path = HSTRING::from(format!("SYSTEM\\CurrentControlSet\\Control\\Keyboard Layouts\\{code}"));
+        let name = text(HKEY_LOCAL_MACHINE, PCWSTR(path.as_ptr()), w!("Layout Text")).unwrap_or_default();
+        format!("{code} {name}")
+    });
+    let scale = number(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Accessibility"), w!("TextScaleFactor"));
+    vec![
+        format!("WebView2 {}", wry::webview_version().unwrap_or_else(|_| "inconnue".into())),
+        format!(
+            "Windows {}, build {}.{}",
+            windows(w!("DisplayVersion")),
+            windows(w!("CurrentBuildNumber")),
+            number(HKEY_LOCAL_MACHINE, version, w!("UBR")).unwrap_or_default()
+        ),
+        format!("clavier {}", keyboard.as_deref().map_or("inconnu", str::trim)),
+        format!("texte de Windows à {} %", scale.unwrap_or(100)),
+    ]
+}
+
+/// Les touches du parcours, par leur code virtuel.
+pub mod touche {
+    use super::{Key, VIRTUAL_KEY};
+
+    const fn key(code: u16) -> Key {
+        VIRTUAL_KEY(code)
+    }
+
+    pub const CTRL: Key = key(0x11);
+    pub const SHIFT: Key = key(0x10);
+    pub const TAB: Key = key(0x09);
+    pub const ONE: Key = key(0x31);
+    pub const TWO: Key = key(0x32);
+    pub const P: Key = key(0x50);
+    pub const R: Key = key(0x52);
+    pub const W: Key = key(0x57);
+    pub const F5: Key = key(0x74);
+    pub const F12: Key = key(0x7b);
+}

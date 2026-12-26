@@ -298,7 +298,12 @@ pub fn behaviour() -> Arc<dyn Behaviour> {
 
 fn open(app: &AppHandle) -> Result<(), String> {
     let dir = app.path().app_config_dir().map_err(|_| "dossier de configuration introuvable")?;
-    let served = current(&dir, &source::opening(app, &PARC));
+    // Le parcours automatique part toujours des mêmes produits, inventés.
+    let served = if crate::essai::automatic() {
+        Served { demonstration: Some("parcours automatique".into()), ..served(Ok(None)) }
+    } else {
+        current(&dir, &source::opening(app, &PARC))
+    };
     match &served.demonstration {
         None => tracing::info!("parc : {} produits lus", served.park.produits.len()),
         Some(why) => tracing::warn!("parc : données de démonstration, {why}"),

@@ -1196,18 +1196,17 @@ fn show_tray_dot(app: &AppHandle, tray: &tauri::tray::TrayIcon, badge: Badge, pr
 /// la zone de notification du bureau (Linux).
 #[cfg(all(desktop, not(sans_tauri)))]
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Ouvrir Alpaga", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", crate::essai::label("Ouvrir Alpaga"), true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Quitter Alpaga", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", crate::essai::label("Quitter Alpaga"), true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
-    let builder = TrayIconBuilder::with_id(TRAY).tooltip("Alpaga").menu(&menu).on_menu_event(|app, event| match event
-        .id()
-        .as_ref()
-    {
-        "open" => crate::show_main(app),
-        "quit" => app.exit(0),
-        _ => {}
-    });
+    let builder = TrayIconBuilder::with_id(TRAY).tooltip(crate::essai::label("Alpaga")).menu(&menu).on_menu_event(
+        |app, event| match event.id().as_ref() {
+            "open" => crate::show_main(app),
+            "quit" => app.exit(0),
+            _ => {}
+        },
+    );
     #[cfg(target_os = "macos")]
     let builder = {
         let builder = builder.icon_templated(icons::menu_bar());
