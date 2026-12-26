@@ -1798,21 +1798,36 @@ export async function openReminder(reminder: Reminder) {
 let digestSession = 0;
 /** Le repère de lecture le plus récent déjà confié au moteur pendant cette session. */
 let digestSeenAsked = 0;
+/**
+ * Le dernier repère refusé par le moteur : ni le retour du focus ni un événement ne le
+ * redemandent, sans quoi un moteur qui refuse toujours redirait son refus à chaque retour.
+ * Ouvrir la vue, si.
+ */
+let digestSeenRefused = 0;
 /** Événements « digest » entrés en mémoire : une réponse demandée avant le dernier peut dater d’avant lui. */
 let digestEvents = 0;
+/** Demandes d’ouverture parties, et la dernière dont la réponse est entrée en mémoire. */
+let digestLoads = 0;
+let digestLoadApplied = 0;
 
 /**
- * L’événement du moteur. Hors d’une session prête, il est laissé : après une déconnexion, il
- * remettrait en mémoire les synthèses du compte quitté. Illisible, il est laissé aussi. Laissé,
- * il n’est pas compté : la réponse qu’il croise reste la plus récente.
+ * L’événement du moteur. Il est laissé hors d’une session prête, et quand il vient d’un autre
+ * compte que celui de la session (`userId`) : après une déconnexion, il remettrait en mémoire
+ * les synthèses du compte quitté. Illisible, il est laissé aussi. Laissé, il n’est pas compté :
+ * il ne fait pas laisser la réponse d’ouverture qu’il croise.
  */
 function onDigestEvent(update: DigestState) {
-  if (state.session.kind !== "ready") return;
+  const session = state.session;
+  if (session.kind !== "ready") return;
   let digest: DigestState;
   try {
     digest = checkedDigest(update);
   } catch (e) {
     console.warn("synthèse\u00a0: événement laissé\u00a0:", errorText(e));
+    return;
+  }
+  if (digest.userId !== session.userId) {
+    console.warn("synthèse\u00a0: événement d’un autre compte laissé");
     return;
   }
   digestEvents++;
@@ -1832,27 +1847,36 @@ function onDigest(digest: DigestState) {
   markDigestSeen();
 }
 
-/** Bureau seulement : le téléphone n’a pas d’écran pour la Synthèse. */
+/**
+ * L’état demandé au moteur à chaque « prêt ». Bureau seulement : le téléphone n’a pas d’écran
+ * pour la Synthèse. La session peut passer par « à récupérer » et revenir : deux demandes
+ * peuvent être en vol, et leurs réponses arriver dans le désordre.
+ */
 function loadDigest() {
   if (IS_MOBILE) return;
   const target = backend;
   const session = digestSession;
   const events = digestEvents;
+  const load = ++digestLoads;
   Promise.resolve()
     .then(() => target.digestState())
     .then(checkedDigest)
     .then(
       (digest) => {
-        // Un événement reçu pendant la demande est plus récent que sa réponse.
-        if (target === backend && session === digestSession && events === digestEvents) onDigest(digest);
+        if (target !== backend || session !== digestSession) return;
+        // La réponse d’une demande partie après, ou un événement reçu pendant la demande, est plus récent.
+        if (load < digestLoadApplied || events !== digestEvents) return;
+        digestLoadApplied = load;
+        onDigest(digest);
       },
       (e) => console.warn("synthèse indisponible\u00a0:", errorText(e)),
     );
 }
 
-/** La vue « Synthèse », à la place du canal. */
+/** La vue « Synthèse », à la place du canal. L’ouvrir redemande même un repère refusé. */
 export function showDigest() {
   setState({ view: "digest" });
+  digestSeenRefused = 0;
   markDigestSeen();
 }
 
@@ -1860,13 +1884,15 @@ export function showDigest() {
  * Repère de lecture : la vue ouverte et la fenêtre au premier plan, le moteur apprend que
  * l’agent a vu les synthèses jusqu’à la plus récente. Vue fermée ou fenêtre en arrière-plan,
  * rien ne part : une synthèse qui arrive reste non lue, jusqu’au retour du focus
- * (`markCurrentRead`), comme pour un canal.
+ * (`markCurrentRead`), comme pour un canal. Hors d’une session prête, un écran de session
+ * (récupération, synchronisation) remplace la vue : rien ne part non plus.
  */
 function markDigestSeen() {
-  if (state.view !== "digest" || !document.hasFocus()) return;
+  if (state.view !== "digest" || state.session.kind !== "ready" || !document.hasFocus()) return;
   const latest = latestDigest(state.digest);
   // Un événement reçu avant la réponse du moteur porte encore l’ancien repère : il ne repart pas.
-  if (latest <= Math.max(state.digest.seen, digestSeenAsked)) return;
+  // Un repère refusé non plus, tant que la vue n’est pas rouverte.
+  if (latest <= Math.max(state.digest.seen, digestSeenAsked, digestSeenRefused)) return;
   digestSeenAsked = latest;
   const target = backend;
   const session = digestSession;
@@ -1884,8 +1910,9 @@ function markDigestSeen() {
         if (target !== backend || session !== digestSession) return;
         // Un repère plus récent est parti depuis, ou le moteur a déjà celui-ci : ce refus ne dit plus rien.
         if (latest !== digestSeenAsked || latest <= state.digest.seen) return;
-        // Refusé : la prochaine ouverture de la vue le redemande.
+        // Refusé : la prochaine ouverture de la vue le redemande, ou une synthèse plus récente.
         digestSeenAsked = 0;
+        digestSeenRefused = latest;
         notify(`Synthèse\u00a0: lecture non enregistrée (${errorText(e)})`);
       },
     );
@@ -1900,7 +1927,11 @@ export async function runDigest() {
   setState((s) => ({ digest: { ...s.digest, running: true }, digestError: null }));
   try {
     const digest = checkedDigest(await target.digestRunNow());
-    if (target === backend && session === digestSession) onDigest(digest);
+    if (target !== backend || session !== digestSession) return;
+    // Le moteur annonce l’état de fin par son événement avant de répondre (`digest_settle`) :
+    // après un événement reçu depuis le clic, cet état arrive ou est arrivé par lui, et la
+    // réponse, peut-être plus ancienne qu’un autre événement, est laissée.
+    if (events === digestEvents) onDigest(digest);
   } catch (e) {
     if (target !== backend || session !== digestSession) return;
     // Sans événement depuis le clic, rien d’autre ne rendrait le bouton ; sinon le moteur a dit où il en est.

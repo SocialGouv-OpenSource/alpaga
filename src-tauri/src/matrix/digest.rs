@@ -276,6 +276,9 @@ pub struct JoinedRoom {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DigestState {
+    /// Le compte dont c'est l'état, celui du client qui l'a lu : la page
+    /// laisse un événement d'un autre compte que celui de sa session.
+    pub user_id: String,
     pub available: bool,
     pub enabled: bool,
     /// Une clé sert l'adresse des réglages, et cette adresse est confirmée.
@@ -444,7 +447,7 @@ impl MatrixService {
     pub async fn digest_state(self: Arc<Self>) -> Result<DigestState> {
         let client = self.client().await?;
         let kept = kept(&self.saved_store().await?).await?;
-        Ok(self.state_of(&client, kept).await)
+        self.state_of(&client, kept).await
     }
 
     /// Range les réglages : la synthèse est activée. La clé ne passe jamais
@@ -524,7 +527,7 @@ impl MatrixService {
             return Err(anyhow::anyhow!("La synthèse n'est pas activée\u{a0}: aucune clé n'est à saisir."));
         };
         let state = if kept.pending.as_ref().is_some_and(|pending| pending.base_url == config.service.base_url) {
-            self.state_of(&client, kept).await
+            self.state_of(&client, kept).await?
         } else {
             store.write_value(PENDING_KEY, &Pending::new(&config.service.base_url)?).await?;
             self.changed(&client, &store).await?
@@ -563,7 +566,7 @@ impl MatrixService {
         let latest = kept.entries.iter().map(|entry| entry.ts).max().unwrap_or(0);
         let ts = ts.min(latest);
         if ts <= kept.seen {
-            return Ok(self.state_of(&client, kept).await);
+            return self.state_of(&client, kept).await;
         }
         store.write_value(SEEN_KEY, &ts).await?;
         self.changed(&client, &store).await
@@ -627,7 +630,7 @@ impl MatrixService {
             ));
         };
         if !change(rooms, dismissed)? {
-            return Ok(self.state_of(client, kept).await);
+            return self.state_of(client, kept).await;
         }
         store.write_value(CONFIG_KEY, config).await?;
         // D'autres canaux : les titres déjà écrits ne repartent pas.
@@ -807,14 +810,15 @@ impl MatrixService {
 
     /// Ce que la page sait de la synthèse : ce que la base garde, et ce que
     /// la session dit des salons à cet instant.
-    async fn state_of(&self, client: &Client, kept: Kept) -> DigestState {
+    async fn state_of(&self, client: &Client, kept: Kept) -> Result<DigestState> {
         let running = self.digest_running().await;
         self.state_with(client, kept, running).await
     }
 
     /// [`Self::state_of`], `running` donné par l'appelant : une exécution qui
     /// tient le verrou de la session.
-    async fn state_with(&self, client: &Client, kept: Kept, running: bool) -> DigestState {
+    async fn state_with(&self, client: &Client, kept: Kept, running: bool) -> Result<DigestState> {
+        let user_id = client.user_id().context("synthèse\u{a0}: état demandé pour un client sans compte")?.to_string();
         let joined_rooms = self.joined_rooms(client).await;
         let known: HashMap<&str, Option<DigestExclusion>> =
             joined_rooms.iter().map(|room| (room.room_id.as_str(), room.exclusion)).collect();
@@ -843,7 +847,8 @@ impl MatrixService {
                 excluded_rooms.push(ExcludedRoom { room_id: room.clone(), reason });
             }
         }
-        DigestState {
+        Ok(DigestState {
+            user_id,
             available: AVAILABLE,
             enabled: kept.config.is_some(),
             has_key: key_serves(kept.key_for.as_deref(), kept.config.as_ref()),
@@ -856,13 +861,13 @@ impl MatrixService {
             running,
             last_run: kept.last_run,
             seen: kept.seen,
-        }
+        })
     }
 
     /// L'état après un changement, envoyé à l'interface. Le verrou de `store`
     /// est encore tenu : deux changements de suite arrivent dans l'ordre.
     async fn changed(&self, client: &Client, store: &SavedStore<'_>) -> Result<DigestState> {
-        let state = self.state_of(client, kept(store).await?).await;
+        let state = self.state_of(client, kept(store).await?).await?;
         self.announce(&state)?;
         Ok(state)
     }
@@ -978,7 +983,7 @@ impl MatrixService {
             self.changed(client, &store).await?;
             return Ok(());
         }
-        let state = self.state_of(client, kept).await;
+        let state = self.state_of(client, kept).await?;
         let announced = self.digest_rooms.lock().unwrap().announced.clone();
         if announced.as_ref() != Some(&Lists::of(&state)) {
             self.announce(&state)?;

@@ -228,6 +228,7 @@ fn room_admitted() -> JoinedRoom {
 /// L'état sans synthèse, sur le banc de [`digest_bench`].
 fn nothing() -> DigestState {
     DigestState {
+        user_id: user_id(),
         available: true,
         enabled: false,
         has_key: false,
@@ -967,6 +968,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
     let server = mock_server().await;
     let bench = digest_bench(&server).await;
     let empty = json!({
+        "userId": user_id(),
         "available": true,
         "enabled": false,
         "hasKey": false,
@@ -989,6 +991,7 @@ async fn l_etat_a_la_forme_attendue_par_la_page() {
     bench.service.clone().digest_seen(7).await.unwrap();
 
     let expected = json!({
+        "userId": user_id(),
         "available": true,
         "enabled": true,
         "hasKey": true,
