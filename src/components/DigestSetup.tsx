@@ -500,25 +500,23 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
   const [said, setSaid] = useState<string | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
   /** La rangée choisie, dont le bouton disparaîtra avec elle, et ce qui avait le focus au clic. */
-  const left = useRef<{ at: number; roomId: string; focus: Element | null } | null>(null);
-  // Le focus va à la rangée qui prend sa place, sinon au choix « Tous » : avant que la fenêtre ne
-  // le renvoie à « Fermer », tout en haut.
+  const left = useRef<{ roomId: string; focus: Element | null } | null>(null);
+  // La rangée partie avec le bouton qui avait le focus, il va à la ligne qui dit le geste, avant que
+  // la fenêtre ne le renvoie à « Fermer », tout en haut. Jamais sur « Ajouter » ou « Écarter »
+  // d’une autre rangée : une frappe (Espace, Entrée) y rangerait un canal que l’agent n’a pas choisi.
   useLayoutEffect(() => {
     // Un état sans rapport (une synthèse qui démarre) ne consomme pas le repère : seul le départ de la rangée.
     if (left.current === null || rooms.includes(left.current.roomId)) return;
-    const { at, focus } = left.current;
+    const { focus } = left.current;
     left.current = null;
-    // L’agent est passé ailleurs pendant la demande (la consigne…) : son focus reste. Le donner à
-    // « Ajouter » d’une autre rangée ferait ajouter, à la frappe suivante, un canal qu’il n’a pas choisi.
+    // L’agent est passé ailleurs pendant la demande (la consigne…) : son focus reste.
     const active = document.activeElement;
     if (active !== focus && active !== null && active !== document.body && active.isConnected) return;
-    const rows = status.current?.parentElement?.querySelectorAll<HTMLElement>("[data-pending]") ?? [];
-    const next = rows.length > 0 ? rows[Math.min(at, rows.length - 1)].querySelector("button") : null;
-    (next ?? status.current?.closest("fieldset")?.querySelector<HTMLInputElement>('input[type="radio"]:checked'))?.focus();
+    status.current?.focus();
   }, [rooms]);
-  const choose = async (roomId: string, name: string, include: boolean, at: number) => {
+  const choose = async (roomId: string, name: string, include: boolean) => {
     // Posée avant la demande : l’état du moteur, et la rangée retirée, arrivent avant sa fin.
-    left.current = { at, roomId, focus: document.activeElement };
+    left.current = { roomId, focus: document.activeElement };
     if (!(await digestRoomChoice(roomId, include))) {
       left.current = null;
       return;
@@ -527,8 +525,8 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
   };
   return (
     <>
-      {/* En place même sans canal à confirmer : le dernier geste reste dit. */}
-      <p className="field-hint" role="status" ref={status} style={{ margin: 0 }}>
+      {/* En place même sans canal à confirmer : le dernier geste reste dit. Tab, depuis elle, mène à la rangée suivante. */}
+      <p className="field-hint" role="status" ref={status} tabIndex={-1} style={{ margin: 0, outline: "none" }}>
         {said}
       </p>
       {rooms.length > 0 && <PendingList rooms={rooms} channels={channels} choose={choose} />}
@@ -543,7 +541,7 @@ function PendingList({
 }: {
   rooms: string[];
   channels: Channel[];
-  choose: (roomId: string, name: string, include: boolean, at: number) => Promise<void>;
+  choose: (roomId: string, name: string, include: boolean) => Promise<void>;
 }) {
   return (
     <fieldset className="choice-group" style={{ gap: 4 }}>
@@ -551,16 +549,16 @@ function PendingList({
       <p className="field-hint" style={{ margin: 0 }}>
         La synthèse ne les lit pas tant que vous ne les ajoutez pas. Ajouter ou écarter un canal est enregistré tout de suite.
       </p>
-      {rooms.map((roomId, at) => {
+      {rooms.map((roomId) => {
         const name = roomLabel(channels, roomId);
         return (
-          <div key={roomId} data-pending style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div key={roomId} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <bdi style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</bdi>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               aria-label={`Ajouter ${name}`}
-              onClick={() => void choose(roomId, name, true, at)}
+              onClick={() => void choose(roomId, name, true)}
             >
               Ajouter
             </button>
@@ -568,7 +566,7 @@ function PendingList({
               type="button"
               className="btn btn-secondary btn-sm"
               aria-label={`Écarter ${name}`}
-              onClick={() => void choose(roomId, name, false, at)}
+              onClick={() => void choose(roomId, name, false)}
             >
               Écarter
             </button>

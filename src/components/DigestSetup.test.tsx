@@ -747,7 +747,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(says("L’essai a été arrêté\u00a0: ses réglages, sa clé ou ses canaux ont changé.")).toBe(true);
   });
 
-  it("« Ajouter » puis « Écarter » : le geste est dit, et le focus va à la rangée suivante, puis au choix « Tous »", async () => {
+  it("« Ajouter » puis « Écarter » : le geste est dit, et le focus va à la ligne qui le dit, jamais au bouton d'une autre rangée", async () => {
     const all = (rooms: string[], dismissed: string[] = []) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed } });
     await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"] });
     await click(document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement);
@@ -755,30 +755,35 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     await flush();
     const status = [...document.querySelectorAll('[role="status"]')].map((n) => n.textContent);
     expect(status).toContain("#canal-beta ajouté aux canaux lus.");
-    // La rangée qui a pris la place.
-    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Ajouter /);
+    // La ligne qui dit le geste : une frappe n'y range aucun canal ; Tab mène à la rangée suivante.
+    expect(document.activeElement?.textContent).toBe("#canal-beta ajouté aux canaux lus.");
     await click(document.querySelector<HTMLButtonElement>('button[aria-label^="Écarter "]') as HTMLButtonElement);
     await act(async () =>
       engine.dismisses[0].resolve({ ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"], ["!c:exemple.org"]), pendingRooms: [] }),
     );
     await flush();
     expect([...document.querySelectorAll('[role="status"]')].some((n) => n.textContent?.endsWith(" écarté."))).toBe(true);
-    // Plus de rangée : le choix « Tous », pas « Fermer », tout en haut.
-    expect((document.activeElement as HTMLInputElement | null)?.type).toBe("radio");
-    expect(document.activeElement?.closest("label")?.textContent).toMatch(/^Tous les canaux/);
+    // Plus de rangée : la même ligne, pas « Fermer », tout en haut.
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+    expect(document.activeElement?.textContent).toMatch(/ écarté\.$/);
   });
 
-  it("pendant « Ajouter », un état sans rapport (une synthèse qui démarre) ne fait pas perdre le focus : il va à la rangée suivante", async () => {
+  it("pendant « Ajouter », un état sans rapport (une synthèse qui démarre) ne fait pas perdre le focus : il va à la ligne qui dit le geste", async () => {
     const all = (rooms: string[]) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed: [] } });
     await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"] });
-    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement);
+    // Cliqué à la souris : le bouton a le focus, et disparaît avec sa rangée.
+    const add = document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement;
+    add.focus();
+    await click(add);
     await act(async () => engine.events?.digest({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"], running: true }));
     await flush();
     const after = { ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"]), pendingRooms: ["!c:exemple.org"] };
     await act(async () => engine.events?.digest(after));
     await act(async () => engine.includes[0].resolve(after));
     await flush();
-    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Ajouter /);
+    // Pas « Ajouter » de la rangée suivante : un Espace y ajouterait un canal que l'agent n'a pas choisi.
+    expect(document.activeElement?.getAttribute("role")).toBe("status");
+    expect(document.activeElement?.tagName).not.toBe("BUTTON");
   });
 
   for (const unrelated of [false, true]) {
