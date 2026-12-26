@@ -17,6 +17,7 @@ on:
       - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
       - outils/choix-mac.essai.sh
       - .github/workflows/build.yml # le choix de la machine du Mac
+      - .github/workflows/tui.yml
       - .github/workflows/tui-version.yml
       - outils/apt-installer.sh
       - outils/construire-apk*
@@ -57,8 +58,8 @@ jobs:
       - name: Veille du Mac de l'utilisateur, cas fabriqués
         run: outils/veille-mac.essai.sh
 
-      # L'étape « Choisir » de build.yml et de tui-version.yml, lue dans les workflows.
-      - name: Choix de la machine du Mac, cas fabriqués
+      # Lu dans les workflows : la file seule sur ce Mac, une version sur des machines neuves.
+      - name: Choix de la machine du Mac et versions sans cache
         run: outils/choix-mac.essai.sh
 
       # Avec un faux npm : rien n'est construit.
