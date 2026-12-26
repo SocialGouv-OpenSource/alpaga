@@ -54,7 +54,10 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
    que s'il ne vient pas. L'attente reste quand les animations sont réduites. */
 #panne{position:absolute;inset:0;display:grid;place-items:center;text-align:center;font-size:1.45em;visibility:hidden;animation:panne 1ms 4s forwards!important}
 @keyframes panne{to{visibility:visible}}
-#mur{height:100%;overflow:hidden auto;padding:4px;margin:0 -4px;display:grid;grid-template-columns:repeat(var(--colonnes,15),minmax(0,1fr));grid-auto-rows:minmax(2.75em,1fr);gap:clamp(3px,.3vw,8px);font-size:14px}
+/* Ce qui dépasse du mur est coupé. Une tuile atteinte grandit (5 px au plus par bord, `mur.js`), et
+   son contour en prend 5 de plus : la marge intérieure les laisse voir. L'extérieure la reprend sur
+   l'espace d'à côté, sans quitter la page étroite : les tuiles, elles, ne bougent pas. */
+#mur{--cote:min(11px,2vw);height:calc(100% + 14px);overflow:hidden auto;padding:11px var(--cote);margin:-7px calc(-1*var(--cote));scroll-padding:11px;display:grid;grid-template-columns:repeat(var(--colonnes,15),minmax(0,1fr));grid-auto-rows:minmax(2.75em,1fr);gap:clamp(3px,.3vw,8px);font-size:14px}
 .groupe{display:contents}
 .tuile,.repere{min-width:0;display:grid;place-items:center;position:relative;border-radius:clamp(4px,.35vw,10px);line-height:1.08;min-height:0;padding:0 3px;text-align:center}
 .tuile{background:var(--plein);color:#fff;font-weight:585}
@@ -67,13 +70,14 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
 /* Le temps de mesurer les noms (`mesurer`), dans la police et les graisses des tuiles. */
 .mesure{position:absolute;visibility:hidden;white-space:pre;font-size:14px}
 .mesure span{position:absolute}.mesure .nom{font-weight:585}.mesure .departement{font-weight:700}
-.tuile:focus-visible,.tuile.choisie{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}
-@media(hover:hover){.tuile:hover{background:var(--ton);color:#0a1323;transform:scale(1.05);z-index:2}}
+.tuile:focus-visible,.tuile.choisie{background:var(--ton);color:#0a1323;transform:scale(var(--grossir,1.05));z-index:2}
+@media(hover:hover){.tuile:hover{background:var(--ton);color:#0a1323;transform:scale(var(--grossir,1.05));z-index:2}}
 .tuile.estompee{opacity:.25}
 #cible{position:absolute;z-index:3;pointer-events:none;border-radius:.55em;outline:3px solid #fff}
 
 .bouge>*{pointer-events:none}
-#voile{position:absolute;inset:0;display:grid;place-items:center;z-index:5;background:#0a111c8c}
+/* Son ombre couvre ce dont le mur dépasse. */
+#voile{position:absolute;inset:0;display:grid;place-items:center;z-index:5;background:#0a111c8c;box-shadow:0 0 0 7px #0a111c8c}
 #panneau{border:1px solid #3b4a61;border-radius:1.3em;background:#111c2c;display:flex;flex-direction:column;gap:1em;padding:1.3em 1.5em;max-height:100%;width:min(94%,70em);overflow:auto;overscroll-behavior:contain;box-shadow:0 1.5em 6em #0007}
 #panneau.fiche{width:min(94%,54em);border-color:var(--ton)}
 #panneau>*{flex:none}
