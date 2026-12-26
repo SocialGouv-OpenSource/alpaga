@@ -515,8 +515,10 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
     status.current?.focus();
   }, [rooms]);
   const choose = async (roomId: string, name: string, include: boolean) => {
-    // Posée avant la demande : l’état du moteur, et la rangée retirée, arrivent avant sa fin.
+    // Posée avant la demande : l’état du moteur, et la rangée retirée, arrivent avant sa fin. La
+    // ligne se vide : le focus qui y arrive n’y lit jamais le geste d’avant.
     left.current = { roomId, focus: document.activeElement };
+    setSaid(null);
     if (!(await digestRoomChoice(roomId, include))) {
       left.current = null;
       return;
@@ -526,7 +528,7 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
   return (
     <>
       {/* En place même sans canal à confirmer : le dernier geste reste dit. Tab, depuis elle, mène à la rangée suivante. */}
-      <p className="field-hint" role="status" ref={status} tabIndex={-1} style={{ margin: 0, outline: "none" }}>
+      <p className="field-hint" role="status" ref={status} tabIndex={-1} style={{ margin: 0 }}>
         {said}
       </p>
       {rooms.length > 0 && <PendingList rooms={rooms} channels={channels} choose={choose} />}

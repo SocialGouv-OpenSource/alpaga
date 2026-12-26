@@ -757,12 +757,21 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(status).toContain("#canal-beta ajouté aux canaux lus.");
     // La ligne qui dit le geste : une frappe n'y range aucun canal ; Tab mène à la rangée suivante.
     expect(document.activeElement?.textContent).toBe("#canal-beta ajouté aux canaux lus.");
-    await click(document.querySelector<HTMLButtonElement>('button[aria-label^="Écarter "]') as HTMLButtonElement);
+    // Ce que la ligne dit à l'instant où le focus y arrive : jamais le geste d'avant. « Écarter »
+    // cliqué à la souris : il a le focus, et part avec sa rangée.
+    const line = document.activeElement as HTMLElement;
+    const readOnFocus: (string | null)[] = [];
+    line.addEventListener("focus", () => readOnFocus.push(line.textContent));
+    const dismiss = document.querySelector<HTMLButtonElement>('button[aria-label^="Écarter "]') as HTMLButtonElement;
+    dismiss.focus();
+    await click(dismiss);
     await act(async () =>
       engine.dismisses[0].resolve({ ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"], ["!c:exemple.org"]), pendingRooms: [] }),
     );
     await flush();
     expect([...document.querySelectorAll('[role="status"]')].some((n) => n.textContent?.endsWith(" écarté."))).toBe(true);
+    // Le geste d'avant ne se lit plus : la ligne s'est vidée au clic.
+    expect(readOnFocus).toEqual([""]);
     // Plus de rangée : la même ligne, pas « Fermer », tout en haut.
     expect(document.activeElement?.getAttribute("role")).toBe("status");
     expect(document.activeElement?.textContent).toMatch(/ écarté\.$/);
@@ -959,6 +968,27 @@ describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné
       "Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0» (le téléchargement a été interrompu.)",
     );
     await act(async () => store.openDigestSetup());
+    await flush();
+    expect(engine.installs).toHaveLength(2);
+  });
+
+  it("le téléchargement échoue l'assistant fermé, revenu à sa première étape : le message dit qu'il reprendra à l'étape du service", async () => {
+    await start(OFFERED, ABSENT);
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    await goTo(0);
+    await act(async () => store.closeModal());
+    await fail(0);
+    expect(store.getState().toast).toBe(
+      "Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, il reprendra à l’étape «\u00a0Le service\u00a0» de l’assistant (le téléchargement a été interrompu.)",
+    );
+    // Rouvert sur sa première étape : rien ne repart ; « Suivant » le relance.
+    await act(async () => store.openDigestSetup());
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    await click(button("Suivant"));
     await flush();
     expect(engine.installs).toHaveLength(2);
   });

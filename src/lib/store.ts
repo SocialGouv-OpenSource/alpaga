@@ -2517,9 +2517,12 @@ export async function installEngine() {
     const setup = state.digestSetup;
     const open = state.modal === "digest" && !!setup;
     if (!open || (setup.kind === "setup" && setup.draft.step !== 1)) {
+      // L’assistant revenu à sa première étape ne relance rien à sa réouverture : seulement en la quittant.
       const next = open
         ? "«\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0»"
-        : "il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0»";
+        : setup?.kind === "setup" && setup.draft.step === 0
+          ? "il reprendra à l’étape «\u00a0Le service\u00a0» de l’assistant"
+          : "il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0»";
       notify(`Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, ${next} (${errorText(e)})`);
     }
   }
