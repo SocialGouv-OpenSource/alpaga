@@ -124,9 +124,14 @@ export const offeredChannels = (channels: Channel[], digest: DigestState): Chann
   return channels.filter((c) => admitted.has(c.id));
 };
 
-/** « Tous » : les canaux que la fenêtre montre, ceux que le moteur rangera au passage. */
+/**
+ * « Tous » : les canaux que la fenêtre montre, ceux que le moteur rangera au passage. Triés comme
+ * il les range : la barre latérale suit la récence, et un message reçu ne change pas la liste.
+ */
 export const shownRooms = (channels: Channel[], digest: DigestState): string[] =>
-  offeredChannels(channels, digest).map((c) => c.id);
+  offeredChannels(channels, digest)
+    .map((c) => c.id)
+    .sort();
 
 /** Pré-cochés dans l’assistant, parmi les canaux admis : les canaux d’équipe et les forums. */
 const preselected = (c: Channel) => c.kind === "team" || c.kind === "forum";

@@ -488,9 +488,9 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     editDigestDraft({ scope: "all" });
     void tryDigest();
     void saveDigest();
-    // Ceux que la fenêtre montre : la barre latérale, filtrée par le moteur, dans son ordre.
-    expect((engine.previews[0].args[0] as DigestConfig).scope).toEqual({ kind: "all", rooms: ["b", "a"] });
-    expect((engine.configures[0].args[0] as DigestConfig).scope).toEqual({ kind: "all", rooms: ["b", "a"] });
+    // Ceux que la fenêtre montre : la barre latérale, filtrée par le moteur, triée comme il range.
+    expect((engine.previews[0].args[0] as DigestConfig).scope).toEqual({ kind: "all", rooms: ["a", "b"] });
+    expect((engine.configures[0].args[0] as DigestConfig).scope).toEqual({ kind: "all", rooms: ["a", "b"] });
     engine.events?.session({ kind: "loggedOut", error: null });
 
     const all: DigestConfig["scope"] = { kind: "all", rooms: ["a"], dismissed: ["c"] };

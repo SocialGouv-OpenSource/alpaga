@@ -2141,7 +2141,12 @@ export function openDigestSetup() {
   const config = s.digest.enabled ? s.digest.config : null;
   const kept = !config && s.digestSetup?.kind === "setup" ? s.digestSetup : null;
   const draft = config ? draftFromConfig(config) : (kept?.draft ?? newDraft(s.channels, s.digest));
-  const opened = { ...draft, rooms: keptRooms(draft.rooms, s.digest, !!config) };
+  // Un canal quitté ou devenu illisible sort des cochés, et de « Tous » montré à l’étape des canaux.
+  const opened = {
+    ...draft,
+    rooms: keptRooms(draft.rooms, s.digest, !!config),
+    allRooms: keptRooms(draft.allRooms, s.digest, !!config),
+  };
   digestWindow++;
   digestCheck++;
   digestTry++;
@@ -2417,9 +2422,10 @@ export async function digestRoomChoice(roomId: string, include: boolean): Promis
     const reply = include ? target.digestRoomInclude(roomId) : target.digestRoomDismiss(roomId);
     const digest = checkedDigest(await reply);
     if (!sameAccount()) return false;
-    // Les canaux lus ont changé : l’essai montré, ou en cours, ne vaut plus.
+    // Les canaux lus ont changé : l’essai montré, ou en cours, ne vaut plus, dans la fenêtre
+    // ouverte au clic comme dans celle rouverte depuis (sa réponse sera laissée).
     digestTry++;
-    if (live()) patchSetup({ trial: NO_TRIAL });
+    patchSetup({ trial: NO_TRIAL });
     if (events === digestEvents) onDigest(digest);
     return live();
   } catch (e) {
@@ -2505,6 +2511,15 @@ export async function installEngine() {
   } catch (e) {
     if (target !== backend || session !== digestSession) return;
     setState((s) => ({ digestEngine: { ...s.digestEngine, download: null, error: errorText(e) } }));
+    // Le bloc du moteur le dit (role="alert") s’il est à l’écran : l’étape « Le service », ou les
+    // réglages. Ailleurs, rien ne le dirait avant « Activer » : un message, avec où réessayer.
+    const setup = state.digestSetup;
+    const shown = state.modal === "digest" && !!setup && (setup.kind === "settings" || setup.draft.step === 1);
+    if (!shown) {
+      notify(
+        `Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué (${errorText(e)}). «\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0».`,
+      );
+    }
   }
 }
 

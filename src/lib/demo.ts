@@ -924,9 +924,9 @@ function demoDigest(
       items: [
         // Un canal d’équipe : le moteur ne lit jamais un message direct.
         item(
-          "info",
-          "Lecteur d’écran : la nouvelle barre latérale passe le test",
-          "Avec VoiceOver, ses sections sont bien annoncées.",
+          "act",
+          "Lire le retour sur VoiceOver",
+          "Les sections de la barre latérale y sont bien annoncées.",
           [inThread("dev-front", "$f2", "$f2r1")],
         ),
         item(

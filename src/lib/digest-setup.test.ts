@@ -130,7 +130,7 @@ describe("brouillon de la Synthèse (#1023)", () => {
     expect(draftConfig(draft(), null).service.effort).toBeNull();
   });
 
-  it("« Tous » : les canaux montrés sont ceux de la barre latérale que le moteur dit lisibles, dans leur ordre", () => {
+  it("« Tous » : les canaux montrés sont ceux de la barre latérale que le moteur dit lisibles, triés comme il les range", () => {
     const digest: DigestState = {
       ...OFF,
       joinedRooms: [
@@ -140,7 +140,9 @@ describe("brouillon de la Synthèse (#1023)", () => {
         { roomId: "hors-barre", exclusion: null },
       ],
     };
-    expect(shownRooms([channel("a", "team"), channel("x", "team"), channel("b", "forum")], digest)).toEqual(["a", "b"]);
+    expect(shownRooms([channel("b", "forum"), channel("x", "team"), channel("a", "team")], digest)).toEqual(["a", "b"]);
+    // Un message reçu remonte un canal dans la barre : la liste ne change pas.
+    expect(shownRooms([channel("a", "team"), channel("b", "forum")], digest)).toEqual(shownRooms([channel("b", "forum"), channel("a", "team")], digest));
   });
 
   it("« Tous » : au passage, les canaux montrés par la fenêtre ; puis le scope rangé par le moteur, tel quel", () => {

@@ -768,6 +768,73 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(document.activeElement?.closest("label")?.textContent).toMatch(/^Tous les canaux/);
   });
 
+  it("pendant « Ajouter », un état sans rapport (une synthèse qui démarre) ne fait pas perdre le focus : il va à la rangée suivante", async () => {
+    const all = (rooms: string[]) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed: [] } });
+    await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"] });
+    await click(document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement);
+    await act(async () => engine.events?.digest({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"], running: true }));
+    await flush();
+    const after = { ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"]), pendingRooms: ["!c:exemple.org"] };
+    await act(async () => engine.events?.digest(after));
+    await act(async () => engine.includes[0].resolve(after));
+    await flush();
+    expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Ajouter /);
+  });
+
+  for (const order of ["l'essai d'abord", "« Ajouter » d'abord"] as const) {
+    it(`« Ajouter » en vol, la fenêtre rouverte et « Essayer » (${order}) : l'essai ne reste pas « en cours », ni montré sur les anciens canaux`, async () => {
+      const all = (rooms: string[]) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed: [] } });
+      await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org"] });
+      await click(document.querySelector<HTMLButtonElement>('button[aria-label="Ajouter #canal-beta"]') as HTMLButtonElement);
+      // Échap, puis « Synthèse… » de nouveau, pendant que le moteur range le canal.
+      await act(async () => store.closeModal());
+      await act(async () => store.openDigestSetup());
+      await flush();
+      await click(button("Essayer"));
+      expect(engine.previews).toHaveLength(1);
+      const entry: DigestEntry = {
+        id: "essai",
+        ts: Date.now(),
+        title: "Essai",
+        items: [{ title: "Un point de l'essai", summary: "Résumé.", importance: "info", sources: [] }],
+        from: Date.now() - 3_600_000,
+        to: Date.now(),
+        rooms: 1,
+        messages: 3,
+        truncated: false,
+      };
+      const after = { ...ENABLED, config: all(["!a:exemple.org", "!b:exemple.org"]), pendingRooms: [] };
+      if (order === "l'essai d'abord") {
+        await act(async () => engine.previews[0].resolve(entry));
+        await act(async () => engine.includes[0].resolve(after));
+      } else {
+        await act(async () => engine.includes[0].resolve(after));
+        await act(async () => engine.previews[0].resolve(entry));
+      }
+      await flush();
+      expect(store.getState().digestSetup?.trial).toEqual({ kind: "idle" });
+      expect(says("Un point de l'essai")).toBe(false);
+    });
+  }
+
+  it("« Tous » figé à l'étape des canaux, un canal quitté depuis : l'assistant rouvert ne l'envoie pas", async () => {
+    await startWizard();
+    await act(async () => store.editDigestDraft({ baseUrl: "https://modeles.exemple.fr/v1", model: "m" }));
+    await goTo(2);
+    await act(async () => store.editDigestDraft({ scope: "all" }));
+    expect(store.getState().digestSetup?.draft.allRooms).toEqual(["!a:exemple.org", "!b:exemple.org"]);
+    await goTo(5);
+    // canal-beta quitté : ni dans la barre latérale, ni rejoint pour le moteur.
+    await act(async () => store.setState({ channels: CHANNELS.filter((c) => c.id !== "!b:exemple.org") }));
+    await act(async () => engine.events?.digest({ ...OFFERED, joinedRooms: JOINED.filter((r) => r.roomId !== "!b:exemple.org") }));
+    await act(async () => store.closeModal());
+    await act(async () => store.openDigestSetup());
+    await flush();
+    await click(button("Activer"));
+    const [config] = engine.configures[0].args as [DigestConfig];
+    expect(config.scope).toEqual({ kind: "all", rooms: ["!a:exemple.org"] });
+  });
+
   it("« Tous » rangé : la synthèse d'essai montrée s'efface quand « Ajouter » change les canaux lus", async () => {
     await start({
       ...ENABLED,
@@ -830,6 +897,27 @@ describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné
     await act(async () => engine.installs[i].reject("le téléchargement a été interrompu."));
     await flush();
   };
+
+  it("le téléchargement échoue pendant une autre étape : un message le dit, avec où réessayer ; à l'étape du service, son alerte seule", async () => {
+    await start(OFFERED, ABSENT);
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    expect(engine.installs).toHaveLength(1);
+    await act(async () => store.editDigestDraft({ baseUrl: "https://modeles.exemple.fr/v1", model: "m", step: 3 }));
+    await flush();
+    await fail(0);
+    expect(store.getState().toast).toBe(
+      "Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué (le téléchargement a été interrompu.). «\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0».",
+    );
+    // À l'étape du service, le bloc du moteur le dit lui-même (role="alert") : pas de second message.
+    await act(async () => store.setState({ toast: null }));
+    await goTo(1);
+    await click(button("Réessayer"));
+    await fail(1);
+    expect(store.getState().toast).toBeNull();
+    expect([...document.querySelectorAll('[role="alert"]')].map((n) => n.textContent).join(" ")).toMatch(/a échoué/);
+  });
 
   it("rien ne part vers GitHub avant l'accord : ni la case cochée seule, ni l'étape 2 sans la case", async () => {
     await start(OFFERED, ABSENT);

@@ -498,13 +498,14 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
   const channels = useStore((s) => s.channels);
   const [said, setSaid] = useState<string | null>(null);
   const status = useRef<HTMLParagraphElement>(null);
-  /** La rangée choisie, dont le bouton qui avait le focus disparaît avec elle. */
-  const left = useRef<number | null>(null);
+  /** La rangée choisie, dont le bouton qui avait le focus disparaîtra avec elle. */
+  const left = useRef<{ at: number; roomId: string } | null>(null);
   // Le focus va à la rangée qui prend sa place, sinon au choix « Tous » : avant que la fenêtre ne
   // le renvoie à « Fermer », tout en haut.
   useLayoutEffect(() => {
-    const at = left.current;
-    if (at === null) return;
+    // Un état sans rapport (une synthèse qui démarre) ne consomme pas le repère : seul le départ de la rangée.
+    if (left.current === null || rooms.includes(left.current.roomId)) return;
+    const { at } = left.current;
     left.current = null;
     const rows = status.current?.parentElement?.querySelectorAll<HTMLElement>("[data-pending]") ?? [];
     const next = rows.length > 0 ? rows[Math.min(at, rows.length - 1)].querySelector("button") : null;
@@ -512,7 +513,7 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
   }, [rooms]);
   const choose = async (roomId: string, name: string, include: boolean, at: number) => {
     // Posée avant la demande : l’état du moteur, et la rangée retirée, arrivent avant sa fin.
-    left.current = at;
+    left.current = { at, roomId };
     if (!(await digestRoomChoice(roomId, include))) {
       left.current = null;
       return;
