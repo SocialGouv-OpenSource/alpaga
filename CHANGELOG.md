@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.28 — 26 décembre 2026
+
+- Au téléphone, glissez un message vers la droite pour y répondre en le citant. <!-- #1388 -->
+- Alpaga demande maintenant macOS 13 ou plus. Sur un Mac en macOS 13.0 à 13.2, il faut retélécharger Alpaga : la mise à jour automatique ne s'y fait pas. <!-- #1391 -->
+- Dans un essai, nommer un dossier temporaire au hasard (`storage::random_hex`), jamais d'après l'heure. <!-- #1403 -->
+- Sous Windows et Linux, Ctrl et la touche « à 0 » d'un clavier français remettent la taille normale du texte, et le zoom au pavé tactile ne s'emballe plus. Sur Mac, ⌘ + agrandit le texte, comme ⌘ =. <!-- #1407 -->
+- Dans la TUI, un choix de canal se dessine avec `vue::liste_de_canaux` et se pilote avec `Aller::touche`. <!-- #1409 -->
+
 ## 0.4.27 — 26 décembre 2026
 
 - **Mises à jour.** Dès la prochaine mise à jour, le bouton « Nouveautés » vous montrera ce qu’elle change, avant de l’installer.
