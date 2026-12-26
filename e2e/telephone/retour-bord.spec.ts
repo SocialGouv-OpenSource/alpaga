@@ -43,7 +43,15 @@ test("depuis le bord gauche, le fil se ferme, puis le canal (#1447)", async ({ p
   // L'écran suit le doigt.
   await expect(volet).toHaveAttribute("data-back", "ready");
   expect(await volet.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).m41)).toBe(176);
-  await lever(volet);
+  // Le fil se ferme pendant le geste, et le focus revient aussitôt au canal : plus tard, iOS
+  // n'ouvrirait plus le clavier au « glisser pour répondre » suivant.
+  const focus = await volet.evaluate((el) => {
+    el.dispatchEvent(new Event("touchend", { bubbles: true, cancelable: true }));
+    return document.activeElement?.closest(".m-layer")?.className;
+  });
+  expect(focus).toBe("m-layer m-channel");
+  // Son image finit de glisser, puis disparaît.
+  await expect(volet).toHaveCount(0);
   await expect(fil(page)).toHaveCount(0);
   await expect(canal(page)).not.toHaveAttribute("inert");
 

@@ -84,8 +84,13 @@ html.mobile :focus-visible {
   transform: translateX(var(--back));
   box-shadow: 0 0 24px rgba(0, 0, 0, 0.25);
 }
-.m-layer[data-back="end"] {
+.m-layer[data-back="end"],
+.m-layer[data-back="leave"] {
   transition: transform 0.18s ease-out;
+}
+/* Déjà fermée : son image finit de glisser, sans rejouer son arrivée. */
+.m-layer[data-back="leave"] {
+  animation: none;
 }
 @keyframes m-slide {
   from {

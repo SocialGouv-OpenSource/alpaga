@@ -3,6 +3,7 @@
 // doigt ramené avant d’être levé annule (WCAG 2.5.2). Le geste de WKWebView ne convient pas : il
 // active aussi « suivant » depuis le bord droit, que l’app prend pour un retour.
 
+import { flushSync } from "react-dom";
 import { getNav } from "./nav";
 import { IS_ANDROID } from "./platform";
 import { EDGE, direction } from "./swipeReply";
@@ -26,39 +27,52 @@ export function swipeBack(root: HTMLElement | null, close: () => void) {
   let start: { x: number; y: number; layer: HTMLElement } | null = null;
   let taken = false;
   let last = { x: 0, time: 0, speed: 0 };
-  let end: { layer: HTMLElement; timer: number; closing: boolean } | null = null;
+  let returning: { layer: HTMLElement; timer: number } | null = null;
 
   const clear = (layer: HTMLElement) => {
     delete layer.dataset.back;
     layer.style.removeProperty("--back");
   };
-  /** L’écran finit son glissement, vers la droite ou vers sa place. */
-  const finish = (layer: HTMLElement, closing: boolean) => {
-    const done = () => {
-      end = null;
-      // Fermé entre-temps par un autre chemin : rien d’autre à fermer.
-      if (closing && layer.isConnected && !layer.inert) close();
-      clear(layer);
-    };
-    if (still()) return done();
-    layer.dataset.back = "end";
-    layer.style.setProperty("--back", closing ? "100%" : "0px");
-    end = { layer, timer: window.setTimeout(done, SLIDE), closing };
+  const settle = () => {
+    if (!returning) return;
+    window.clearTimeout(returning.timer);
+    clear(returning.layer);
+    returning = null;
   };
+  /** Geste abandonné : l’écran reprend sa place. */
   const drop = () => {
-    if (start && taken) finish(start.layer, false);
+    if (start && taken) {
+      const { layer } = start;
+      layer.dataset.back = "end";
+      layer.style.setProperty("--back", "0px");
+      returning = { layer, timer: window.setTimeout(settle, SLIDE) };
+    }
     start = null;
     taken = false;
+  };
+  /**
+   * L’écran se ferme tout de suite, pendant le geste : le focus revient à celui du dessous comme
+   * avec la flèche. Fermé après l’animation, donc hors du geste, iOS n’ouvrait plus le clavier au
+   * « glisser pour répondre » suivant. Ce qui finit de glisser n’est plus que son image.
+   */
+  const leave = (layer: HTMLElement) => {
+    const scrolled = [...layer.querySelectorAll("*")].flatMap((el) => (el.scrollTop > 0 ? [{ el, top: el.scrollTop }] : []));
+    flushSync(close);
+    if (layer.isConnected) return clear(layer);
+    if (still()) return;
+    layer.inert = true;
+    layer.dataset.back = "leave";
+    root.append(layer);
+    for (const { el, top } of scrolled) el.scrollTop = top;
+    // Sa place de départ, calculée avant de la changer : sans cela, pas de transition.
+    layer.getBoundingClientRect();
+    layer.style.setProperty("--back", "100%");
+    window.setTimeout(() => layer.remove(), SLIDE);
   };
 
   const down = (e: TouchEvent) => {
     drop();
-    if (end?.closing) return;
-    if (end) {
-      window.clearTimeout(end.timer);
-      clear(end.layer);
-      end = null;
-    }
+    settle();
     const t = e.touches[0];
     if (e.touches.length !== 1 || !t || t.clientX >= EDGE) return;
     const layer = e.target instanceof Element ? e.target.closest<HTMLElement>(".m-layer") : null;
@@ -96,9 +110,10 @@ export function swipeBack(root: HTMLElement | null, close: () => void) {
     const { layer, x } = start;
     // Un doigt arrêté avant d’être levé n’a plus d’élan. Sans animation, seul compte le repère affiché.
     const fast = !still() && last.speed >= FAST && last.x - x >= SHORTEST && e.timeStamp - last.time < 80;
+    if (layer.dataset.back !== "ready" && !fast) return drop();
     start = null;
     taken = false;
-    finish(layer, layer.dataset.back === "ready" || fast);
+    leave(layer);
   };
 
   root.addEventListener("touchstart", down, { passive: true });
@@ -106,7 +121,7 @@ export function swipeBack(root: HTMLElement | null, close: () => void) {
   root.addEventListener("touchend", up, { passive: false });
   root.addEventListener("touchcancel", drop);
   return () => {
-    if (end) window.clearTimeout(end.timer);
+    settle();
     root.removeEventListener("touchstart", down);
     root.removeEventListener("touchmove", move);
     root.removeEventListener("touchend", up);
