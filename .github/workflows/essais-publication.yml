@@ -14,13 +14,16 @@ on:
       - outils/retirer-version*
       - outils/version-precedente.sh
       - outils/veille-mac*
-      - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
       - outils/apt-installer.sh
       - outils/construire-apk*
       - outils/copies-ruma*
       - outils/menage-caches*
       - outils/dependances-changees.sh
-      - .github/workflows/essais-publication.yml
+      # La veille lit les étapes de checks.yml, et la version de Rust se contrôle partout.
+      - .github/workflows/**
+      - .github/actions/**
+      - outils/version-rust*
+      - rust-toolchain.toml
   workflow_dispatch:
 
 permissions: {}
@@ -45,7 +48,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             outils
-            .github/workflows
+            .github
 
       - name: Installer minisign
         run: outils/apt-installer.sh minisign
@@ -53,6 +56,10 @@ jobs:
       # Rien à voir avec la publication, mais comme elle, il ne sert que hors des PR : dans la file.
       - name: Veille du Mac de l'utilisateur, cas fabriqués
         run: outils/veille-mac.essai.sh
+
+      # La version de Rust : exacte, et installée par .github/actions/rust seulement.
+      - name: Version de Rust
+        run: outils/version-rust.essai.sh
 
       # Avec un faux npm : rien n'est construit.
       - name: APK, refus de téléchargement et vrais échecs, cas fabriqués
