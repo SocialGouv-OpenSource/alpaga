@@ -226,7 +226,7 @@ Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) li
 - **Une PR ne peut pas alléger les règles pour elle-même** : ses commits sont lus avec les règles de `main`.
 - **L'état final fait échouer, l'historique avertit** (#1362). Une PR est lue deux fois.
   - Son état final : son diff net, lu comme un seul commit. C'est ce que la fusion ferait entrer dans `main`, puisque la file écrase les commits. Un relevé fait échouer la PR, avec le fichier et la ligne.
-  - Son historique, commit par commit. Ce qu'un ancien commit contenait et que l'état final n'a plus devient un avertissement sur la PR. Il nomme le commit, la règle, le fichier et la ligne, et dit quoi faire : un vrai secret se révoque, une vraie donnée personnelle se signale en privé.
+  - Son historique, commit par commit. Ce qu'un ancien commit contenait et que l'état final n'a plus devient un avertissement sur la PR. Il nomme le commit, la règle, le fichier et la ligne, et dit quoi faire : un vrai secret se révoque, une vraie donnée personnelle se signale en privé. Il est posé sur ce fichier, à la ligne qu'avait le relevé dans l'ancien commit : dans l'état final, cette ligne peut porter autre chose.
   - Pourquoi : aucun commit de plus n'efface un ancien commit. Une fausse alerte y laissait la PR rouge pour toujours, et un rouge sans issue apprend à ne plus regarder le contrôle.
   - Dans la file de fusion, chaque commit est lu et fait échouer : il entre tel quel dans `main`.
   - `outils/contenu-interdit-historique.essai.sh` joue cette étape, telle qu'elle est écrite dans le workflow, sur des PR d'essai.

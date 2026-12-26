@@ -259,9 +259,12 @@ jobs:
             def propriete: texte | gsub(":"; "%3A") | gsub(","; "%2C");'
           jq -r --arg ou "$ou" "$echappe"'
             .[] | "::error file=\(.File | propriete),line=\(.StartLine),title=Contenu interdit (\(.RuleID | propriete))::\(.Description | texte) : \(.File | texte), ligne \(.StartLine), \(if $ou == "" then "commit " + .Commit[0:8] else $ou end)."' "$final"
+          # L'avertissement est posé sur le fichier, pour qu'un relecteur le voie dans la PR. Sa
+          # ligne est celle du relevé dans l'ancien commit : le texte le dit, l'état final peut
+          # porter autre chose à cette ligne.
           suite="L'état final de la PR ne l'a plus : pas d'échec. Mais c'est déjà public dans la branche. Si c'est un vrai secret, il se révoque. Si c'est une vraie donnée personnelle, prévenir un responsable du dépôt, en privé (SECURITY.md)."
           jq -r --arg suite "$suite" "$echappe"'
-            .[] | "::warning title=Historique de la PR (\(.RuleID | propriete) dans le commit \(.Commit[0:8]))::\(.Description | texte) : \(.File | texte), ligne \(.StartLine), commit \(.Commit[0:8]). \($suite)"' "$ancien"
+            .[] | "::warning file=\(.File | propriete),line=\(.StartLine),title=Historique de la PR (\(.RuleID | propriete) dans le commit \(.Commit[0:8]))::\(.Description | texte) : \(.File | texte), ligne \(.StartLine) dans le commit \(.Commit[0:8]). \($suite)"' "$ancien"
 
           if [ "$avertis" != 0 ]; then
             echo "::notice title=Historique de la PR::$avertis relevé(s) dans d'anciens commits de la PR, que son état final n'a plus : avertis, sans échec. Au-delà de dix avertissements, la suite est dans le journal de l'étape."

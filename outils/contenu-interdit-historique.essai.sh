@@ -138,8 +138,8 @@ printf 'un\ndeux\ntrois\n' > docs/contact.md
 commit "ligne remplacée" >/dev/null
 jouer ancien
 attendu "ancien commit, ligne remplacée ensuite" 0 0 1 \
-  "+::warning title=Historique de la PR (identifiant-matrix dans le commit $ajout)::" \
-  "+docs/contact.md, ligne 3, commit $ajout. " \
+  "+::warning file=docs/contact.md,line=3,title=Historique de la PR (identifiant-matrix dans le commit $ajout)::" \
+  "+docs/contact.md, ligne 3 dans le commit $ajout. " \
   "+Si c'est un vrai secret, il se révoque." \
   "+SECURITY.md" \
   "+::notice title=Historique de la PR::1 relevé(s)"
@@ -166,7 +166,8 @@ commit "retrait, et ajout dans un autre" >/dev/null
 jouer deux
 attendu "état final et ancien commit" 1 1 1 \
   "+::error file=docs/garde.md,line=2,title=Contenu interdit (identifiant-matrix)::" \
-  "+docs/retire.md, ligne 1, commit $ajout. " \
+  "+::warning file=docs/retire.md,line=1,title=Historique de la PR (identifiant-matrix dans le commit $ajout)::" \
+  "+docs/retire.md, ligne 1 dans le commit $ajout. " \
   "+::notice title=Historique de la PR::1 relevé(s)"
 
 # 5. Une ligne apportée par un commit de fusion de la branche. L'historique ne lit pas les
