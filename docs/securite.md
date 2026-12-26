@@ -225,7 +225,7 @@ Le workflow « Contenu interdit » (`.github/workflows/contenu-interdit.yml`) li
 - **Les règles** sont dans `.gitleaks.toml` : celles de gitleaks pour les secrets, et quatre règles à nous (identifiant Matrix, salon, adresse e-mail, adresse IP d'un réseau privé), qui laissent passer les serveurs fictifs. `outils/contenu-interdit.essai.sh` les essaie à chaque PR.
 - **Une PR ne peut pas alléger les règles pour elle-même** : ses commits sont lus avec les règles de `main`.
 - **Le journal de la CI est public** : ce que gitleaks trouve n'y est jamais écrit, seulement la règle, le fichier, la ligne et le commit.
-- **Sur le poste**, `outils/crochet-contenu.sh installer` pose le même contrôle avant chaque commit. Il est facultatif, mais lui seul arrête un contenu avant qu'il soit public.
+- **Sur le poste**, `outils/crochet-contenu.sh installer`, lancé sur main, pose le même contrôle avant chaque commit (`docs/preparer-son-poste.md`). Il est facultatif, mais lui seul arrête un contenu avant qu'il soit public.
 - **Aucun fichier suivi ne doit être écarté par `.gitignore`** (#1348, `outils/fichiers-ignores.sh`). Un tel fichier a été ajouté de force. `git checkout` le poserait sur chaque poste, sans rien dire, à la place du fichier ou du lien qui s'y trouve ; or les dossiers ignorés sont ceux des outils (`.devbox/`, `.direnv/`, `node_modules/`). La PR est lue avec les `.gitignore` de `main` aussi : retirer la règle ne la couvre pas.
 
 Limites :

@@ -12,26 +12,37 @@ set -euo pipefail
 
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
 cd "$(git rev-parse --show-toplevel)"
-# Le gitleaks de devbox (devbox.json), quand le commit part d'un terminal où direnv n'a
-# pas chargé l'environnement, depuis un éditeur par exemple.
-export PATH="$PATH:$PWD/.devbox/nix/profile/default/bin"
+# Le gitleaks de devbox, quand le commit part d'un terminal où direnv n'a pas chargé
+# l'environnement, depuis un éditeur par exemple : celui de la copie validée de devbox.json,
+# rangée dans le dossier de git (.envrc), de cette worktree puis du clone. Jamais celui de
+# .devbox/ dans l'arbre de travail, qu'une branche peut fournir.
+for dossier in "$(git rev-parse --absolute-git-dir)" "$(git rev-parse --path-format=absolute --git-common-dir)"; do
+  export PATH="$PATH:$dossier/alpaga-devbox/.devbox/nix/profile/default/bin"
+done
 
 if [ "${1:-}" = installer ]; then
-  crochet="$(git rev-parse --git-common-dir)/hooks/pre-commit"
-  if [ -e "$crochet" ]; then
+  crochets="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+  crochet="$crochets/pre-commit"
+  marque='Posé par `outils/crochet-contenu.sh installer`'
+  mkdir -p "$crochets"
+  # Une copie du script et des règles, pas un renvoi vers l'arbre de travail : sur une branche
+  # qu'on n'a pas écrite, ce serait le script de la branche qui tournerait au commit. Un crochet
+  # déjà posé par cet installateur est remplacé ; le reposer après une mise à jour du script.
+  {
+    echo '#!/bin/bash'
+    echo "# $marque (#1332, #1346) : une copie du script, à reposer après sa mise à jour."
+    tail -n +2 outils/crochet-contenu.sh
+  } > "$crochets/alpaga-contenu"
+  chmod +x "$crochets/alpaga-contenu"
+  # Les règles et le .gitleaksignore de référence : ceux de main, au moment de poser le crochet.
+  cp .gitleaks.toml "$crochets/alpaga-gitleaks.toml"
+  if [ -f .gitleaksignore ]; then cp .gitleaksignore "$crochets/alpaga-gitleaksignore"; else : > "$crochets/alpaga-gitleaksignore"; fi
+  if [ -e "$crochet" ] && ! grep -qF "$marque" "$crochet"; then
     echo "Un crochet pre-commit existe déjà : $crochet" >&2
-    echo "Il n'est pas remplacé. Pour y ajouter ce contrôle, appelez-y outils/crochet-contenu.sh." >&2
+    echo "Il n'est pas remplacé. Pour y ajouter ce contrôle, appelez-y $crochets/alpaga-contenu (une copie, jamais le script de l'arbre de travail)." >&2
     exit 1
   fi
-  mkdir -p "$(dirname "$crochet")"
-  cat > "$crochet" <<'FIN'
-#!/bin/bash
-# Posé par `outils/crochet-contenu.sh installer` (#1332). Sur une branche qui n'a pas encore
-# le script, il ne fait rien.
-script="$(git rev-parse --show-toplevel)/outils/crochet-contenu.sh"
-[ -x "$script" ] || exit 0
-exec "$script"
-FIN
+  cp "$crochets/alpaga-contenu" "$crochet"
   chmod +x "$crochet"
   echo "Crochet posé : $crochet"
   if ! command -v gitleaks >/dev/null; then
@@ -50,10 +61,28 @@ if ! command -v gitleaks >/dev/null; then
   exit 0
 fi
 
-# Les règles de main quand elles y sont : celles que la CI appliquera à la PR.
-regles=$(mktemp)
-trap 'rm -f "$regles"' EXIT
-git show origin/main:.gitleaks.toml > "$regles" 2>/dev/null || cp .gitleaks.toml "$regles"
+# Les règles et le .gitleaksignore de référence : les copies posées avec le crochet, depuis main.
+# Rien n'est lu dans les références au moment du commit : une branche peut en écrire (un tag, ou
+# `gh pr checkout` d'une PR dont la branche s'appelle refs/remotes/origin/main).
+poses="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+if [ ! -f "$poses/alpaga-gitleaks.toml" ] || [ ! -f "$poses/alpaga-gitleaksignore" ]; then
+  echo "Contenu interdit : règles du crochet absentes ($poses) ; le reposer depuis les fichiers de main : cd $(printf %q "$(git rev-parse --show-toplevel)") && git fetch origin +refs/heads/main:refs/remotes/origin/main && m=\$(git show-ref --verify --hash refs/remotes/origin/main) && cmp -s outils/crochet-contenu.sh <(git show \"\$m:outils/crochet-contenu.sh\") && cmp -s .gitleaks.toml <(git show \"\$m:.gitleaks.toml\") && cmp -s <(cat .gitleaksignore 2>/dev/null) <(git show \"\$m:.gitleaksignore\" 2>/dev/null) && outils/crochet-contenu.sh installer" >&2
+  exit 1
+fi
+regles="$poses/alpaga-gitleaks.toml"
+
+# Ni les .gitattributes de la branche : « * -diff » cacherait le contenu à gitleaks (git 2.40
+# ou plus). Le dossier courant ne change pas : git passe au crochet un GIT_INDEX_FILE relatif.
+export GIT_ATTR_SOURCE
+GIT_ATTR_SOURCE=$(git hash-object -t tree /dev/null)
+# Ni son .gitleaksignore, que gitleaks lit toujours à la racine de l'arbre : s'il existe, il doit
+# être celui posé avec le crochet, à l'octet près.
+ignore_pose=$(cat "$poses/alpaga-gitleaksignore")
+ignore_arbre=$(cat .gitleaksignore 2>/dev/null || true)
+if [ -L .gitleaksignore ] || { [ -n "$ignore_arbre" ] && [ "$ignore_arbre" != "$ignore_pose" ]; }; then
+  echo "Contenu interdit : le .gitleaksignore de cet arbre diffère de celui posé avec le crochet ; le commit est arrêté. Ce fichier se relit par une PR." >&2
+  exit 1
+fi
 
 code=0
 gitleaks git --pre-commit --staged --config "$regles" --no-banner --verbose --exit-code 3 || code=$?

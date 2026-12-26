@@ -14,5 +14,8 @@
       "verifier": "npm run verifier",
       "crochet": "outils/crochet-contenu.sh installer"
     }
+  },
+  "env": {
+    "RUSTUP_HOME": "$HOME/.rustup"
   }
 }
