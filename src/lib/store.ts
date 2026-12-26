@@ -501,6 +501,7 @@ export type ThreadsFilter = "mine" | "all";
 /** Ancienne place des messages enregistrés : en clair dans la WebView, jusqu’à #101. */
 const LEGACY_SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
+const LAST_PLACE_KEY = "alpaga.dernierCanal";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
@@ -628,6 +629,51 @@ let unbind: (() => void) | null = null;
 let pendingOpen: { id: string; exact: boolean } | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
 let autoOpen = true;
+
+/**
+ * Dernier canal ouvert et son équipe (#1483), gardés sur l’appareil comme les sections repliées :
+ * l’app s’y rouvre au lancement. Bureau seulement ; ni la démo, ni le téléphone, qui s’ouvre sur
+ * sa liste. Effacés à la déconnexion, et jamais écrits dans le journal.
+ */
+interface Place {
+  teamId: string;
+  channelId: string;
+}
+/** Le canal gardé a déjà servi pour cette session : la suite est celle d’une séance ordinaire. */
+let placeUsed = false;
+/** Un canal rouvert au lancement n’est gardé de nouveau qu’après ce temps. */
+export const PLACE_DELAY = 5_000;
+let placeTimer: number | undefined;
+
+function keepPlace(place: Place) {
+  window.clearTimeout(placeTimer);
+  if (autoOpen && backend.mode === "tauri") persist(LAST_PLACE_KEY, place);
+}
+
+/**
+ * Au lancement, le canal qui était ouvert, ou celui qui l’a remplacé ; rien s’il n’est plus
+ * accessible. Il est oublié le temps de se rouvrir : si l’app se ferme aussitôt, le lancement
+ * suivant ne recommence pas avec lui.
+ */
+function placeToReopen(s: State): Place | null {
+  if (placeUsed || !s.channels.length) return null;
+  placeUsed = true;
+  // Un lien, une notification ou un partage attend son canal : il passe avant.
+  if (pendingOpen || s.channelId || backend.mode !== "tauri") return null;
+  const kept = load<Partial<Place> | null>(LAST_PLACE_KEY, null);
+  if (typeof kept?.channelId !== "string" || typeof kept.teamId !== "string") return null;
+  const id = s.replaced.find((c) => c.id === kept.channelId)?.replacedBy ?? kept.channelId;
+  const channel = s.channels.find((c) => c.id === id && !c.invited);
+  if (!channel) return null;
+  const sameTeam = railTeams(s.teams, s.channels).some((t) => t.id === kept.teamId) && inTeam(channel, kept.teamId);
+  // Une conversation directe est dans toutes les équipes : la sienne a disparu, on prend la première.
+  if (!sameTeam && isDirect(channel)) return null;
+  const place = { teamId: sameTeam ? kept.teamId : (channel.teamIds[0] ?? OTHER_TEAM), channelId: id };
+  forget(LAST_PLACE_KEY);
+  window.clearTimeout(placeTimer);
+  placeTimer = window.setTimeout(() => keepPlace(place), PLACE_DELAY);
+  return place;
+}
 
 let state: State = {
   mode: backend.mode,
@@ -1188,6 +1234,8 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") void loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
+  // Canal rouvert pendant l’écran de chargement (#1483) : c’est maintenant qu’on le voit.
+  if (session.kind === "ready" && onScreen()) markCurrentRead();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -1195,6 +1243,7 @@ export function onSession(session: SessionState) {
     // session encore rangée (trousseau refusé) les retrouve au lancement suivant.
     if (!session.kept) {
       forget(COLLAPSED_KEY);
+      forget(LAST_PLACE_KEY);
       forget(LEGACY_SAVED_KEY);
     }
     setState(emptyAccount());
@@ -1292,6 +1341,8 @@ function forgetAccount() {
   digestSession++;
   digestSeenAsked = 0;
   pendingOpen = null;
+  placeUsed = false;
+  window.clearTimeout(placeTimer);
   pendingTeam = null;
   pendingPlaces.clear();
   pendingLayout = null;
@@ -1437,6 +1488,10 @@ export const setChatCovered = (covered: boolean) => {
   chatCovered = covered;
 };
 
+/** Le chat est-il sous les yeux ? Ni fenêtre cachée ou derrière une autre, ni écran de chargement. */
+const onScreen = () =>
+  !chatCovered && state.session.kind === "ready" && typeof document !== "undefined" && document.hasFocus();
+
 /** Accusé de lecture du canal (`threadRoot` nul) ou d'un de ses fils. */
 function markReadSoon(roomId: string, threadRoot: string | null = null) {
   if (chatCovered) return;
@@ -1521,7 +1576,7 @@ function onTimeline(update: TimelineUpdate) {
     },
     seenThreads: update.threadRoot ? s.seenThreads : seenThreadsAfter(s.seenThreads, update.roomId, update.items),
   }));
-  if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
+  if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && onScreen()) {
     markReadSoon(update.roomId);
   }
   // Nouvelle réponse dans le fil ouvert à droite.
@@ -1545,6 +1600,12 @@ function lastOpened(s: State, teamId: string): Channel | undefined {
 }
 
 function ensureSelection() {
+  const place = autoOpen && state.view === "channel" ? placeToReopen(state) : null;
+  if (place) {
+    setState({ teamId: place.teamId, teamChosen: true });
+    void openChannel(place.channelId);
+    return;
+  }
   const s = state;
   const teams = railTeams(s.teams, s.channels);
   const known = teams.some((t) => t.id === s.teamId);
@@ -2135,7 +2196,7 @@ export function selectTeam(teamId: string) {
   if (!autoOpen) return;
   const remembered = lastOpened(state, teamId);
   const pick = remembered ?? firstChannel(state.channels, teamId);
-  if (pick) void openChannel(pick.id);
+  if (pick) void openChannel(pick.id, true);
   else setState({ channelId: null });
 }
 
@@ -2196,6 +2257,8 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
       [roomId]: roomId in st.unreadHeld ? st.unreadHeld[roomId] : !!channel && heldPlace(channel),
     },
   }));
+  // Seul un canal choisi par la personne se rouvrira au prochain lancement (#1483).
+  if (byUser) keepPlace({ teamId, channelId: roomId });
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {
     void backend.timelineClose(previous, null).catch(() => {});
@@ -2214,6 +2277,9 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
     setTimeline(key, { loading: false, error: errorText(e) });
   }
   void loadRights(roomId);
+  // Ouvert d’office alors que personne ne le voit (#1483) : il sera lu au retour sur la fenêtre
+  // (`markCurrentRead`).
+  if (!byUser && !onScreen()) return;
   if ((channel.unread || channel.mentions) && roomId !== heldUnread) void backend.markRead(roomId).catch(() => {});
 }
 

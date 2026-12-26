@@ -95,7 +95,8 @@ Ce n’est pas un chiffrement du fichier entier : la structure des tables, la ta
 L’interface garde quelques réglages dans le stockage local de sa WebView (clés `alpaga.*`). Rien qui vienne des messages :
 
 - réglages du poste, gardés après la déconnexion : thème, dernier serveur choisi, filtre des fils ;
-- sections repliées du compte, effacées à la déconnexion ; la démo garde les siennes en mémoire.
+- sections repliées du compte, effacées à la déconnexion ; la démo garde les siennes en mémoire ;
+- sur ordinateur, le dernier canal ouvert et son équipe (#1483) : leurs identifiants Matrix seulement, sans nom, pour s’y rouvrir au lancement. Effacés à la déconnexion, et jamais écrits dans le journal.
 
 Les avatars passent par le moteur (`alpaga-media`) avec `Cache-Control: no-store` : la WebView n’en garde aucun sur le disque, leur cache est celui de la base chiffrée du compte.
 
