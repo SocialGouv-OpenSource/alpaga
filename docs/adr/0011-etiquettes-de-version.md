@@ -1,7 +1,7 @@
 # 0011. Seule la publication automatique pose une étiquette de version
 
 - **Date** : 2026-12-26
-- **Statut** : accepté le 2026-12-26 (relu par l'équipe principale, la Synthèse et les onglets) ; mise en place en attente d'un propriétaire de l'organisation
+- **Statut** : accepté le 2026-12-27 (relu sans objection par les cinq équipes : principale, Synthèse, onglets, appels de groupe, maintenance) ; mise en place en attente d'un propriétaire de l'organisation
 - **Équipe** : DEVOPS
 - **Équipes engagées** : toutes
 - **Tickets et PR** : #1329, #1365, #1406, #867
