@@ -26,7 +26,7 @@ Deux permissions ont été retirées :
 - `opener:allow-reveal-item-in-dir`, comprise dans `opener:default` et jamais utilisée ;
 - `core:window:allow-set-badge-count` : le moteur pose la pastille lui-même, sans passer par la page.
 
-Depuis #1033, la fenêtre principale n'a plus `core:default` : ses menus, son icône de la barre des menus, le zoom (`set_webview_zoom`) et le thème (`set_theme`) de Tauri visaient aussi une autre fenêtre par son étiquette, car la résolution d'accès ne juge que la fenêtre qui appelle. Le thème passe par la commande de l'app `set_window_theme` et la taille du texte par `window_zoom` (`zoom.rs`, raccourcis Ctrl de Windows et Linux injectés par `lib.rs`, menu Présentation du Mac) : chacune ne règle que la fenêtre qui l'appelle.
+Depuis #1033, la fenêtre principale n'a plus `core:default` : ses menus, son icône de la barre des menus, le zoom (`set_webview_zoom`) et le thème (`set_theme`) de Tauri visaient aussi une autre fenêtre par son étiquette, car la résolution d'accès ne juge que la fenêtre qui appelle. Le thème passe par la commande de l'app `set_window_theme` et la taille du texte par `window_zoom` (`zoom.rs`, raccourcis Ctrl de Windows et Linux et ⌘ + du Mac injectés par `lib.rs`, menu Présentation du Mac) : chacune ne règle que la fenêtre qui l'appelle.
 
 **Risque accepté.** `start_dragging` et `internal_toggle_maximize` visent aussi une fenêtre par son étiquette : la fenêtre principale peut déplacer la fenêtre de confirmation, et l'agrandir sous Linux, où tao ignore `maximizable(false)`. Sous X11, la fenêtre déplacée suit le pointeur sans bouton appuyé. Aucune décision n'en sort : confirmer exige la clé, saisie dans la fenêtre, et chaque changement de taille réarme le délai du bouton.
 
