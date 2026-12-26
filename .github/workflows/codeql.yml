@@ -8,10 +8,15 @@
 #   `gh workflow run codeql.yml`), branches comprises.
 # - Pas sur les PR, ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à
 #   la fois. Seule une PR qui touche ce workflow ou sa configuration l'essaie.
+# - Sur une PR, CodeQL ne signale que ce qui touche les lignes que la PR change (son analyse
+#   « diff-informed »). C'est un essai du workflow, pas un inventaire : l'inventaire se lit
+#   sur main. Pour analyser une branche entière avant sa fusion :
+#   `gh workflow run codeql.yml --ref <branche>`.
 # - Il ne bloque aucune fusion : ce n'est pas une vérification exigée. Une analyse qui échoue
-#   est une panne de l'analyse, pas une faille trouvée.
-# - Ses résultats ne sont pas dans le journal. Ils sont dans l'onglet Security (« Code
-#   scanning »), visibles des seules personnes qui ont le droit d'écriture sur le dépôt.
+#   est une panne de l'analyse, pas une faille trouvée. Sur une PR, GitHub ajoute la
+#   vérification « Code scanning results », rouge pour une alerte grave : elle signale.
+# - Ses résultats se lisent dans l'onglet Security (« Code scanning »), que seules voient les
+#   personnes qui ont le droit d'écriture sur le dépôt.
 # - Les autres contrôles regardent autre chose : SonarQube Cloud juge la qualité du code
 #   nouveau ; « Contenu interdit » (gitleaks) lit ce qu'une PR n'a pas le droit d'apporter ;
 #   audit.yml cherche les dépendances connues comme vulnérables. CodeQL lit notre code, et y
@@ -73,12 +78,16 @@ jobs:
           persist-credentials: false
 
       # Sans compilation pour les trois langages. Pour Rust, voir en tête.
+      # Sans cache (`trap-caching`) : main en écrirait un à chaque commit, pour JavaScript, que
+      # seule l'analyse d'une PR relirait. Il prendrait sa place dans les 10 Gio de caches du
+      # dépôt, aux dépens de ceux des builds de version (#1223).
       - name: Préparer CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.langage }}
           build-mode: none
           config-file: ./.github/codeql/codeql-config.yml
+          trap-caching: false
 
       # La catégorie range les résultats par langage : GitHub garde ainsi les trois analyses
       # d'un même commit, au lieu que chacune remplace la précédente.
