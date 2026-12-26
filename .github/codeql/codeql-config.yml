@@ -1,0 +1,23 @@
+# Configuration de CodeQL, lue par `.github/workflows/codeql.yml` (#1371).
+name: Alpaga
+
+# Les requêtes : la suite par défaut de CodeQL, plus `security-extended`. D'après la
+# documentation de GitHub, la seconde ajoute des requêtes « un peu moins précises et moins
+# graves », et peut donc signaler plus de faux positifs. Elle reste limitée à la sécurité :
+# la suite suivante, `security-and-quality`, ajoute la maintenabilité, que Sonar juge déjà.
+queries:
+  - uses: security-extended
+
+# Ce qui n'est pas notre code. La même liste que dans SonarQube Cloud (`docs/securite.md`).
+# Les essais restent analysés.
+paths-ignore:
+  # Les copies de ruma (COPIE.md dans chaque dossier) : le code d'un autre projet, avec un
+  # changement chacune.
+  - src-tauri/ruma-common
+  - src-tauri/ruma-events
+  - src-tauri/ruma-html
+  # Le code généré par Tauri pour Android. C'est du Kotlin, que ce workflow n'analyse pas :
+  # la ligne ne servira que le jour où il l'analysera.
+  - src-tauri/gen/android/buildSrc
+  # Les captures de référence : des images. Même remarque.
+  - e2e/captures

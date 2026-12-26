@@ -1,0 +1,88 @@
+# CodeQL (#1371, point 3 de #1329) : l'analyse statique de GitHub. Elle suit une donnée depuis
+# son entrée (un message reçu, un lien, une valeur d'un événement) jusqu'à l'endroit où elle
+# devient une faille (une commande, un chemin de fichier, une page). Trois analyses, un job
+# chacune : TypeScript et JavaScript, Rust, et les workflows eux-mêmes.
+# - À chaque commit sur main, où un commit plus récent annule l'analyse du précédent ; chaque
+#   lundi, parce qu'une requête nouvelle de CodeQL peut trouver une faille dans du code qui n'a
+#   pas changé ; et à la demande (onglet Actions, « Run workflow », ou
+#   `gh workflow run codeql.yml`), branches comprises.
+# - Pas sur les PR, ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à
+#   la fois. Seule une PR qui touche ce workflow ou sa configuration l'essaie.
+# - Il ne bloque aucune fusion : ce n'est pas une vérification exigée. Une analyse qui échoue
+#   est une panne de l'analyse, pas une faille trouvée.
+# - Ses résultats ne sont pas dans le journal. Ils sont dans l'onglet Security (« Code
+#   scanning »), visibles des seules personnes qui ont le droit d'écriture sur le dépôt.
+# - Les autres contrôles regardent autre chose : SonarQube Cloud juge la qualité du code
+#   nouveau ; « Contenu interdit » (gitleaks) lit ce qu'une PR n'a pas le droit d'apporter ;
+#   audit.yml cherche les dépendances connues comme vulnérables. CodeQL lit notre code, et y
+#   suit les données jusqu'aux failles. `docs/securite.md` en dit les limites.
+# - Ce qui est écarté et les requêtes choisies : `.github/codeql/codeql-config.yml`.
+# Rust est analysé sans compiler l'app (mode `none`, le seul que CodeQL propose pour Rust).
+# CodeQL télécharge quand même les dépendances, puis compile et lance leurs scripts de build
+# (`build.rs`) et leurs macros : du code du dépôt et de ses dépendances tourne dans ce job.
+# Mêmes règles que checks.yml : aucun droit par défaut, jeton non gardé dans la copie, aucun
+# secret, actions épinglées par SHA. Chaque job lit le dépôt, et son seul droit d'écriture est
+# celui des alertes de sécurité. `actions: read` n'est demandé par GitHub que pour un dépôt
+# privé : celui-ci est public.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - ".github/workflows/codeql.yml"
+      - ".github/codeql/**"
+  schedule:
+    # Chaque lundi à 3 h 37 UTC (4 h 37 à Paris l'hiver), hors de l'affluence des heures rondes.
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+# Une analyse à la fois par branche, la plus récente : sur main, seul le dernier commit compte.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyse:
+    name: CodeQL (${{ matrix.nom }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+      security-events: write # déposer les résultats dans l'onglet Security
+    timeout-minutes: ${{ matrix.limite }}
+    strategy:
+      # Une analyse en panne n'arrête pas les deux autres.
+      fail-fast: false
+      matrix:
+        include:
+          - langage: javascript-typescript
+            nom: TypeScript et JavaScript
+            limite: 20
+          - langage: rust
+            nom: Rust
+            limite: 45
+          - langage: actions
+            nom: workflows
+            limite: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Sans compilation pour les trois langages. Pour Rust, voir en tête.
+      - name: Préparer CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.langage }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      # La catégorie range les résultats par langage : GitHub garde ainsi les trois analyses
+      # d'un même commit, au lieu que chacune remplace la précédente.
+      - name: Analyser
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.langage }}"
