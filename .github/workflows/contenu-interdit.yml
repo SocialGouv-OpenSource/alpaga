@@ -14,6 +14,8 @@
 #   fichier, la ligne et le commit le sont.
 # - Aucun fichier suivi ne doit être écarté par `.gitignore` (#1348, `outils/fichiers-ignores.sh`) :
 #   c'est ainsi qu'une branche pose un programme dans le dossier d'un outil.
+# - Ni lien symbolique ni sous-module suivi (#1354, `outils/liens-et-sous-modules.sh`) : un lien
+#   fait exécuter un autre fichier que celui qu'un outil a vérifié.
 # - Une ligne peut porter `gitleaks:allow`, pour une donnée fictive qui doit garder un vrai nom
 #   de serveur. Le workflow compte ces lignes dans la PR : elles se relisent.
 # Mêmes règles que checks.yml : aucun droit par défaut, la seule lecture du dépôt, jeton non
@@ -140,6 +142,29 @@ jobs:
           else
             outils/fichiers-ignores.sh
           fi
+
+      # Un lien symbolique ou un sous-module suivi (#1354) : un lien fait exécuter un autre fichier
+      # que celui qu'un outil a vérifié (un `.envrc` en lien passe la garde de direnv), un
+      # sous-module échappe à la configuration git que pose cette garde. Le dépôt n'en suit aucun.
+      # Le script est celui de main (à défaut, pour la PR qui le crée, celui de la copie), et l'arbre
+      # jugé celui du commit que l'événement désigne, pas l'index : une PR ne change pas ce contrôle
+      # en changeant son script. Le code de la PR lancé plus haut dans le job (ses essais) peut
+      # encore fausser ce verdict, comme ceux des autres étapes : il signale, il ne garantit pas
+      # (#1329). L'essai, code de la PR, vient après.
+      - name: Ni lien symbolique ni sous-module
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ steps.plage.outputs.base }}
+          ARBRE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          script=outils/liens-et-sous-modules.sh
+          if [ -n "$BASE" ] && git cat-file -e "$BASE:$script" 2>/dev/null; then
+            git show "$BASE:$script" > "$RUNNER_TEMP/liens-et-sous-modules.sh"
+            script="$RUNNER_TEMP/liens-et-sous-modules.sh"
+          fi
+          bash "$script" "$ARBRE"
+          outils/liens-et-sous-modules.essai.sh
 
       - name: Contenu interdit dans les commits de la PR
         if: ${{ steps.plage.outputs.base != '' }}
