@@ -282,6 +282,38 @@ Limites :
 
 Première analyse de `main` (`f4614c2b`) : 162 000 lignes, 485 signalements, dont 340 de bruit, écartés par les réglages ci-dessus. Le reste est trié dans #1335, #1336, #1337 et #1338.
 
+### Licences des dépendances (2026-12-26, #1373)
+
+Alpaga est sous licence MIT. Aucun code sous GPL, AGPL ou LGPL n'y entre par une dépendance, même une dépendance des essais ou du développement.
+
+Le job « Licences des dépendances » du workflow « Audit des dépendances » (`.github/workflows/audit.yml`) le vérifie chaque jour sur `main`, et sur une PR qui touche un fichier de verrouillage, un `Cargo.toml`, `deny.toml` ou `outils/licences-npm.*`. Il ne compile et n'installe rien.
+
+- **Rust** : `cargo deny check licenses`, sur `src-tauri/Cargo.toml` et sur `tui/Cargo.toml`, pour toutes les cibles. Seules passent les licences de la liste `allow` de `deny.toml` : MIT, Apache-2.0, BSD à deux ou trois clauses, ISC, Zlib, Unicode, CC0-1.0, 0BSD, BSL-1.0, et MPL-2.0, dont le copyleft s'arrête au fichier modifié. Toute autre licence fait échouer, connue ou non. Sous chaque refus, cargo-deny écrit par quel chemin le paquet entre.
+- **npm** : `outils/licences-npm.sh` lit `package-lock.json`. Il refuse GPL, AGPL et LGPL, signale sans échouer un paquet sans licence déclarée, et affiche les licences présentes avec leur nombre. `outils/licences-npm.essai.sh` l'essaie sur des cas fabriqués, chaque jour sur `main` et sur une PR qui touche à la règle.
+- **« OR » laisse le choix, « AND » non.** `r-efi` déclare `MIT OR Apache-2.0 OR LGPL-2.1-or-later` : il passe, pris sous MIT. `MIT AND GPL-3.0` serait refusé.
+- **Deux exceptions**, chacune pour un seul paquet, avec sa raison dans `deny.toml` : `ksni` (Unlicense, un abandon de droits au domaine public) et `webpki-root-certs` (CDLA-Permissive-2.0, une licence permissive pour des données).
+- **Une PR ne peut pas alléger la règle pour elle-même** (comme « Contenu interdit », #1357). Sur une PR, le verdict prend `deny.toml` et `outils/licences-npm.sh` dans `main`, posés hors de la copie. Une PR qui les change est donc jugée par ceux de `main`, et le lancement le dit. Tant que `main` ne les a pas, ceux de la PR servent, et le lancement le dit aussi.
+- **Le verdict ne lance aucun fichier de la PR.** cargo et rustup lisent leur configuration dans le dossier courant (`.cargo/config.toml`, `rust-toolchain.toml`) : cargo-deny tourne donc hors de la copie, appelé par son nom. De la copie, il ne lit que les manifestes et les fichiers de verrouillage. Un fichier `deny.exceptions.toml`, qu'il lirait tout seul à côté d'un manifeste, fait échouer.
+- **Le code de la PR tourne à part**, dans le job « Essais des licences », sur une autre machine : l'essai du script, puis, quand la PR change la règle, sa règle à elle sur ses dépendances.
+
+Quand le contrôle refuse une licence :
+
+- **Permissive et connue** : l'ajouter à `allow`, ou en exception pour le seul paquet qui la porte (`[[licenses.exceptions]]`), avec la raison en commentaire, et la citer dans la PR.
+- **Mal déclarée par le paquet** : la corriger par `[[licenses.clarify]]`, avec la preuve en commentaire.
+- **À copyleft** : ne pas l'ajouter. La dépendance se remplace, ou la question va dans un ticket.
+- **npm** : il n'y a pas d'exception. Un paquet refusé se remplace ; une licence mal déclarée se dit dans le ticket.
+- **La PR qui ajoute la licence ou l'exception reste rouge** : « Licences des dépendances » la juge par la règle de `main`. « Essais des licences » montre qu'elle passe avec la sienne. Le relecteur lit les deux, puis fusionne en connaissance de cause.
+
+Limites :
+
+- La licence est celle que le paquet déclare, dans son `Cargo.toml` ou son `package.json`. Le contrôle ne lit pas le code : un paquet qui embarque du code sous une autre licence sans le dire n'est pas vu.
+- Côté npm, seules GPL, AGPL et LGPL sont refusées. Une autre licence à copyleft fort passerait : la liste affichée se relit.
+- Les bibliothèques du système qu'Alpaga charge sans les embarquer, comme GTK et WebKitGTK sous Linux, ne sont des dépendances ni de cargo ni de npm : le contrôle ne les lit pas. Le programme iterion, téléchargé à la demande, non plus.
+- Le fichier du workflow reste celui de la PR, comme pour tout workflow lancé sur `pull_request` : une PR qui le change se voit dans son diff, et se relit pour cela.
+- Chaque jour sur `main` et à la demande, la règle est celle de la branche lancée.
+- Ce n'est pas une vérification exigée pour fusionner, et un échec sur `main` n'ouvre pas encore de ticket (#1329).
+- cargo-deny n'est pas dans devbox : sur un poste, il s'installe à part.
+
 ## Chemins sensibles (#820)
 
 Certains fichiers décident de la connexion, de la session, du chiffrement, des données gardées sur l'appareil, de la mise à jour automatique, du programme qu'Alpaga télécharge et lance, ou de ce que la synthèse envoie à un service de modèles. Leur liste est dans `outils/chemins-sensibles.txt`, par famille.
