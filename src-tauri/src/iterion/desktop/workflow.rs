@@ -647,9 +647,9 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
     let stderr = super::drain(child.stderr.take());
     let started = Instant::now();
     let end = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break End::Exited,
-            Ok(None) => {}
+        match super::exited(&mut child) {
+            Ok(true) => break End::Exited,
+            Ok(false) => {}
             Err(e) => {
                 super::stop(&mut child);
                 return Err(e).context("attente d'iterion");
@@ -673,11 +673,15 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
         if closing.elapsed() >= super::LINGER {
             if end == End::Exited {
                 super::stop(&mut child);
-                bail!("iterion a fini, mais un de ses descendants tourne encore\u{a0}: arrêté");
+                bail!("iterion a fini, mais un de ses descendants garde ses sorties ouvertes");
             }
             return Ok(Exit::silent(end));
         }
         std::thread::sleep(super::POLL);
+    }
+    // Fini sans être relevé (`exited`) : il l'est maintenant, ses sorties fermées.
+    if end == End::Exited {
+        child.wait().context("attente d'iterion")?;
     }
     Ok(Exit {
         end,
