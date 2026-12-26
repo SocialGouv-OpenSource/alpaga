@@ -4,7 +4,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, commander, champ, devant, etat, lus, messages, ouvrirParc, panneau, rendre, tuile } from "./parc-page";
+import { DEMO, commander, champ, devant, dicter, etat, lus, messages, moteurDe, ouvrirParc, panneau, recharger, rendre, simulerLeMicro, tuile } from "./parc-page";
 
 const MOT = { genre: "actualiser", rang: 0, contenu: "" };
 const ERREUR = "le serveur est injoignable. Vérifiez votre connexion, puis réessayez";
@@ -189,7 +189,7 @@ test("sans source : ni « Actualiser », ni échec, ni demande", async ({ page }
 
 const MINUTE = 60_000;
 /** La page ouverte, une première lecture finie, sous une horloge factice, qui n'avance qu'à la demande. */
-async function ouvrirAvecHorloge(page: Page, donnees = lus(AVANT)) {
+async function ouvrirAvecHorloge(page: Page, donnees: ReturnType<typeof lus> & { voix?: boolean } = lus(AVANT)) {
   await page.clock.install({ time: Date.UTC(2026, 0, 5, 9, 30) });
   await ouvrirParc(page, donnees);
   await page.clock.pauseAt(Date.UTC(2026, 0, 5, 9, 30, 30));
@@ -357,3 +357,158 @@ for (const [width, height] of [[1280, 800], [640, 480], [320, 256]] as const)
     await expect(bouton(page)).toHaveText("Lecture…");
     expect(await contraste(bouton(page))).toBeGreaterThanOrEqual(4.5);
   });
+
+test("avec la voix : la seconde lecture propose les produits du moment, par leur rang dans la liste reçue", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...lus(AVANT), voix: true });
+  // Décalée : le rang de Bigorneau dans la liste reçue n'est pas celui du mur.
+  const recue = [...DEMO.slice(5), ...DEMO.slice(0, 5)];
+  await rendre(page, lus(recue));
+  await page.locator("#micro").click();
+  const moteur = moteurDe(page);
+  await moteur({ etat: "pret" });
+  await moteur({ etat: "texte", rang: 1, texte: "Zoome sur bigornaud de mer" });
+  const relire = (await messages(page)).filter((m) => m.genre === "relire");
+  expect(relire).toHaveLength(1);
+  // Le plus proche d'abord.
+  expect(recue[Number(relire[0].contenu.split(",")[0])].nom).toBe("Bigorneau");
+});
+
+test("micro coupé par un rechargement : la page relit ses produits, et un échec ne cache pas pourquoi le micro s'est coupé", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...lus(DEMO), voix: true });
+  await rendre(page, lus(DEMO));
+  await tuile(page, "Bigorneau").click();
+  await page.locator("#micro").click();
+  const moteur = moteurDe(page);
+  await moteur({ etat: "pret" });
+  await recharger(page);
+  expect((await messages(page)).map((m) => [m.genre, m.contenu])).toEqual([["ecoute", "revenue"], ["actualiser", ""]]);
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre" });
+  await rendre(page, lus(DEMO, { erreur: ERREUR }));
+  await expect(page.locator("#echec")).toBeInViewport({ ratio: 1 });
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: trois minutes sans ordre\.$/);
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  // Demandé par la personne, l'échec se dit.
+  await bouton(page).click();
+  await rendre(page, lus(DEMO, { erreur: ERREUR }));
+  await expect(etat(page)).toHaveText(`Produits non relus\u00a0: ${ERREUR}.`);
+});
+
+test("rechargée, la page retrouve ce qu'elle a reçu en dernier, avant toute réponse de la source", async ({ page }) => {
+  await simulerLeMicro(page);
+  // Ouverte sur le jeu inventé : rien n'avait encore été lu.
+  const inventes = AVANT.map((p) => ({ ...p, nom: `Faux ${p.nom}` }));
+  let fichier: object = { ...lus(inventes, { quand: null }), demonstration: "les produits de ce poste n’ont pas encore été lus", voix: true };
+  await ouvrirParc(page, () => fichier);
+  await expect(page.locator("#demonstration")).toBeVisible();
+  // Le moteur refait le fichier, puis le dit à la page (`source::refresh`).
+  fichier = { ...lus(DEMO), voix: true };
+  await rendre(page, fichier);
+  await tuile(page, "Bigorneau").click();
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await page.locator("#micro").click();
+  await moteurDe(page)({ etat: "pret" });
+  await recharger(page);
+  await expect(page.locator("#demonstration")).toBeHidden();
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await expect(page.locator("#mur .tuile")).toHaveCount(DEMO.length);
+});
+
+/** Un produit de plus en tête : tous les rangs changent. */
+const decales = lus([{ nom: "Neuf", departement: "Forêt", phase: 0, audience: 0 }, ...DEMO]);
+/** La page à l'écoute, une phrase partie, puis les produits relus. */
+async function relireEnParlant(page: Page) {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...lus(DEMO), voix: true });
+  await rendre(page, lus(DEMO));
+  await page.locator("#micro").click();
+  await moteurDe(page)({ etat: "pret" });
+  await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
+  await dicter(page);
+  expect((await messages(page)).at(-1)).toMatchObject({ genre: "phrase", rang: 1 });
+  await rendre(page, decales);
+}
+
+test("une phrase attend son texte : les produits ne changent pas sous elle, mais juste après", async ({ page }) => {
+  await relireEnParlant(page);
+  const tuiles = page.locator("#mur .tuile");
+  await expect(tuiles).toHaveCount(DEMO.length);
+  await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau." });
+  await expect(tuiles).toHaveCount(DEMO.length + 1);
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await expect(etat(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
+  // Sans phrase en attente, micro ouvert ou non, le remplacement est immédiat.
+  await rendre(page, lus(DEMO));
+  await expect(tuiles).toHaveCount(DEMO.length);
+});
+
+test("une réponse arrivée pendant une phrase lente n'est pas comptée perdue", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirAvecHorloge(page, { ...lus(DEMO), voix: true });
+  await page.locator("#micro").click();
+  await moteurDe(page)({ etat: "pret" });
+  await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
+  await bouton(page).click();
+  await dicter(page);
+  await rendre(page, decales);
+  await page.clock.runFor(MINUTE + 1000);
+  await expect(page.locator("#echec")).toBeHidden();
+  await expect(etat(page)).not.toContainText("non relus");
+  await expect(page.locator("#mur .tuile")).toHaveCount(DEMO.length);
+  await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau." });
+  await expect(page.locator("#mur .tuile")).toHaveCount(DEMO.length + 1);
+  await expect(page.locator("#echec")).toBeHidden();
+  await expect(bouton(page)).toHaveText("Actualiser");
+});
+
+test("ils attendent aussi la seconde lecture, demandée par des rangs que le moteur connaît", async ({ page }) => {
+  await relireEnParlant(page);
+  const tuiles = page.locator("#mur .tuile");
+  await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoom sur, Bel vais d’air" });
+  const relire = (await messages(page)).at(-1);
+  expect(relire).toMatchObject({ genre: "relire", rang: 1 });
+  // Le moteur tient déjà la nouvelle liste : c'est dans celle-là qu'il cherche.
+  expect(relire.contenu.split(",").map((i: string) => decales.produits[Number(i)]).map((p: unknown) => (p as { nom: string }).nom)).toContain("Belvédère");
+  await expect(tuiles).toHaveCount(DEMO.length);
+  await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère", seconde: true });
+  await expect(tuiles).toHaveCount(DEMO.length + 1);
+  await expect(panneau(page)).toHaveAccessibleName("Belvédère");
+});
+
+test("un produit disparu n'est pas proposé à la seconde lecture ; s'il n'en reste aucun, la page le dit", async ({ page }) => {
+  await relireEnParlant(page);
+  await rendre(page, lus(DEMO.filter((p) => p.nom !== "Belvédère")));
+  await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoom sur, Bel vais d’air" });
+  const rangs = (await messages(page)).at(-1).contenu.split(",").map(Number);
+  expect(rangs.length).toBeGreaterThan(0);
+  expect(rangs.every((rang: number) => rang >= 0 && rang < DEMO.length - 1)).toBe(true);
+  await moteurDe(page)({ etat: "texte", rang: 1, texte: "", seconde: true });
+  await dicter(page);
+  await rendre(page, lus([{ nom: "Seul", departement: "Forêt", phase: 0, audience: 0 }]));
+  const avant = (await messages(page)).length;
+  await moteurDe(page)({ etat: "texte", rang: 2, texte: "Zoom sur, Bel vais d’air" });
+  expect(await messages(page)).toHaveLength(avant);
+  await expect(etat(page)).toContainText("Aucun résultat");
+  await expect(page.locator("#mur .tuile")).toHaveCount(1);
+});
+
+test("deux phrases de suite : ils attendent la dernière, et pas une seconde lecture qui ne viendra pas", async ({ page }) => {
+  await relireEnParlant(page);
+  const tuiles = page.locator("#mur .tuile");
+  await dicter(page);
+  await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoom sur, Bel vais d’air" });
+  await expect(tuiles).toHaveCount(DEMO.length);
+  await moteurDe(page)({ etat: "texte", rang: 2, texte: "" });
+  await expect(tuiles).toHaveCount(DEMO.length + 1);
+});
+
+test("le micro se coupe : ils n'attendent plus, et sa raison reste à lire", async ({ page }) => {
+  await relireEnParlant(page);
+  await rendre(page, lus(DEMO.slice(0, 5), { erreur: ERREUR }));
+  await expect(page.locator("#mur .tuile")).toHaveCount(DEMO.length);
+  await page.locator("#micro").click();
+  await expect(page.locator("#mur .tuile")).toHaveCount(5);
+  await expect(page.locator("#echec")).toBeVisible();
+  await expect(etat(page)).toHaveText("Micro coupé.");
+});

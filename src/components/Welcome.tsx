@@ -29,6 +29,13 @@ import icone from "../mobile/mascotte/icone.webp";
 
 const SERVER_KEY = "alpaga.server";
 
+/** Le serveur choisi la dernière fois, s’il est encore dans la liste. Sinon, la liste montrerait
+    le premier alors que la connexion partirait vers l’ancien (#1336). */
+function lastServer() {
+  const kept = localStorage.getItem(SERVER_KEY);
+  return TCHAP_SERVERS.find((s) => s.url === kept)?.url ?? DEFAULT_SERVER;
+}
+
 function Brand() {
   return (
     <div className="brand">
@@ -78,7 +85,7 @@ export function LoadingScreen({ text = "Ouverture de votre session…" }: { text
 }
 
 export function LoginScreen({ error, notice }: { error?: string | null; notice?: string | null }) {
-  const [server, setServer] = useState(() => localStorage.getItem(SERVER_KEY) ?? DEFAULT_SERVER);
+  const [server, setServer] = useState(lastServer);
   const desktop = isTauri();
   // Hors Tchap (#1179) : l’adresse à proposer, si le fichier du poste le permet. Un agent n’en voit rien.
   const [other, setOther] = useState<string | null>(null);

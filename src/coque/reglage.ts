@@ -28,8 +28,9 @@ export interface SecretAttendu {
   /**
    * `autre` : gardé pour un autre serveur, il ne sera pas envoyé à celui-ci. `reste` : il ne
    * sert pas ou plus (intégration éteinte, configuration retirée), on ne peut que l'effacer.
+   * `a-effacer` : de même, et le moteur réessaie de l'effacer.
    */
-  etat: "absent" | "garde" | "autre" | "illisible" | "reste";
+  etat: "absent" | "garde" | "autre" | "illisible" | "reste" | "a-effacer";
   /** Saisi maintenant, il serait gardé par ce poste, sans compte : à dire avant la saisie. */
   sansCompte?: boolean;
 }
@@ -40,6 +41,9 @@ export interface MoteurDuReglage {
   /** Garde ce secret, ou l'efface s'il est vide. `pour` : le serveur affiché à la saisie. */
   garder(cle: string, secret: string, pour: string): Promise<void>;
 }
+
+/** Cette clé ne sert pas : rien à saisir, on ne peut que l'effacer, même l'intégration éteinte. */
+export const queEffacer = (secret: SecretAttendu) => secret.etat === "reste" || secret.etat === "a-effacer";
 
 /** Tant que le moteur n'a rien dit, et hors de l'app : aucune case, tout est éteint. */
 const RIEN: CaseReglage[] = [];
