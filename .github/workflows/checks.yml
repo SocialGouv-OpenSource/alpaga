@@ -288,7 +288,9 @@ jobs:
   # local ») : elle les représente dans la synthèse, qui ne les attend pas elle-même. Un Mac qui
   # s'endort ne bloque donc jamais la file. Un job sans machine depuis 10 min, ou commencé depuis
   # 8 min et pas fini, repart chez GitHub, et sa copie sur le Mac est annulée (même groupe
-  # `concurrency`). D'habitude : 20 s et 1 min 40 de travail.
+  # `concurrency`). D'habitude : 20 s et 1 min 40 de travail. Un job qui échoue avant l'étape qui
+  # juge le code (réseau coupé, machine perdue) y repart aussi (#1364) : cette étape est nommée
+  # plus bas, après le nom du job, et ne fait rien d'autre.
   veille-mac:
     name: Veille du Mac de l'utilisateur
     needs: [changements, choix-mac]
@@ -318,8 +320,8 @@ jobs:
           EVENEMENT: ${{ github.event_name }}
         run: >-
           outils/veille-mac.sh
-          "clippy=Code du Mac (clippy), Mac de l'utilisateur"
-          "navigateurs=Navigateurs sur macOS, Mac de l'utilisateur"
+          "clippy=Code du Mac (clippy), Mac de l'utilisateur=clippy pour le Mac, avertissements refusés"
+          "navigateurs=Navigateurs sur macOS, Mac de l'utilisateur=npm run test:navigateurs (WebKit)"
 
   # Le code réservé au Mac (`cfg(target_os = "macos")` : le menu, les réglages du bureau Mac) ne
   # se compile ni sous Linux, ni sous Windows, ni pour l'iPhone : clippy le vérifie ici, sur un
@@ -366,6 +368,10 @@ jobs:
       - name: Dossier de compilation du Mac de l'utilisateur
         if: runner.environment == 'self-hosted'
         run: echo "CARGO_TARGET_DIR=/Users/$(id -un)/cibles/clippy-mac" >> "$GITHUB_ENV"
+
+      # À part de clippy : un téléchargement raté n'est pas une faute du code (« veille-mac »).
+      - name: Dépendances de Rust
+        run: cargo fetch --manifest-path src-tauri/Cargo.toml --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
 
       # Sans la CLI de Tauri, l'app se compile en mode développement : ni npm ni le build de
       # Vite ne sont nécessaires.
