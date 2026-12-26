@@ -5,6 +5,8 @@
 # `cargo deny check licenses` sur les deux manifestes, `src-tauri/Cargo.toml` et
 # `tui/Cargo.toml`, chaque jour sur main et sur les PR qui touchent une dépendance. Seule cette
 # partie de cargo-deny sert ici : les failles connues restent à cargo audit.
+# Sur une PR, c'est le deny.toml de main qui juge, pas celui de la PR : une PR ne peut pas
+# alléger la règle pour elle-même. Le sien est essayé à part, dans « Essais des licences ».
 #
 # La règle : seules les licences de la liste `allow` passent. Toute autre fait échouer, qu'on la
 # connaisse ou non. GPL, AGPL et LGPL n'y sont pas, et n'y entrent jamais, sous aucune version.

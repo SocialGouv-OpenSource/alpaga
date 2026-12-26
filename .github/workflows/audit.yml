@@ -14,6 +14,17 @@
 #   Le job tourne aussi sur une PR qui touche un Cargo.toml, deny.toml ou outils/licences-npm.* ;
 #   les chemins valent pour tout le workflow, et le job des failles tourne alors avec lui. Sur
 #   main, un échec des licences n'ouvre pas encore de ticket : « Ticket » ne suit que les failles.
+# - Une PR ne peut pas alléger la règle des licences pour elle-même (comme « Contenu interdit »,
+#   #1357). Sur une PR, « Licences des dépendances » rend le verdict avec le deny.toml et le
+#   outils/licences-npm.sh de main, posés hors de la copie, et ne lance aucun fichier de la PR :
+#   cargo-deny tourne hors de la copie, dont il ne lit que les manifestes et les fichiers de
+#   verrouillage. Une PR qui change la règle est donc jugée par celle de main, et le job le dit.
+#   La sienne est essayée à part, sur une autre machine, par « Essais des licences », qui lance
+#   aussi l'essai du script. Tant que main n'a pas ces fichiers (la PR qui les crée), le verdict
+#   prend ceux de la copie, et le dit. Chaque jour sur main et à la demande, la règle est celle
+#   de la branche : c'est celui qui lance qui la choisit.
+#   Ce qui reste : ce fichier est celui de la PR, comme pour tout workflow lancé sur
+#   `pull_request`. Une PR qui le change se voit dans son diff.
 # Dépôt public : aucun droit par défaut ; lecture du dépôt pour l'audit, écriture des tickets pour
 # le seul job « Ticket », qui ne prend pas de copie du dépôt. Actions épinglées par SHA.
 name: Audit des dépendances
@@ -65,8 +76,9 @@ jobs:
         run: cargo audit --file tui/Cargo.lock
 
   # Les licences des dépendances (#1373) : aucune sous GPL, AGPL ou LGPL. Rien n'est compilé ni
-  # installé : npm se lit dans package-lock.json, et cargo deny lit le Cargo.toml de chaque
+  # installé : npm se lit dans package-lock.json, et cargo-deny lit le Cargo.toml de chaque
   # paquet, que cargo télécharge. Pas de ticket automatique sur main pour l'instant.
+  # Ce job rend le verdict. Sur une PR, il ne lance aucun fichier de la PR.
   licences:
     name: Licences des dépendances
     runs-on: ubuntu-latest
@@ -74,17 +86,67 @@ jobs:
       contents: read # la copie du dépôt
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Le commit de fusion que prépare GitHub, et ses parents : le premier est main.
+      - &copie
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
-      # Les cas fabriqués d'abord : un script cassé rendrait un faux vert sur le vrai fichier.
-      - name: Licences npm, cas fabriqués
-        run: outils/licences-npm.essai.sh
+      # La règle est posée hors de la copie : sur une PR, celle de main, lue par `git show`. Une
+      # PR qui ajoute une dépendance sous GPL ne peut donc pas, du même geste, permettre la GPL
+      # ou neutraliser le script. Tant que main n'a pas ces fichiers, ceux de la copie servent.
+      - name: La règle des licences, celle de main sur une PR
+        env:
+          EVENEMENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENEMENT" = pull_request ] && git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+            base=$(git rev-parse 'HEAD^1')
+          fi
+          la="$RUNNER_TEMP/licences"
+          mkdir -p "$la"
+          absents=""
+          changee=non
+          for fichier in deny.toml outils/licences-npm.sh; do
+            if [ -n "$base" ] && git cat-file -e "$base:$fichier" 2>/dev/null; then
+              git show "$base:$fichier" > "$la/${fichier##*/}"
+              # Entre main et le commit de fusion : ce que la PR apporterait à ce fichier.
+              if ! git diff --quiet "$base" HEAD -- "$fichier"; then changee=oui; fi
+            else
+              cp "$fichier" "$la/${fichier##*/}"
+              if [ -n "$base" ]; then absents="$absents $fichier"; fi
+            fi
+          done
+          if [ -z "$base" ]; then
+            echo "Hors d'une PR : la règle est celle de la branche."
+          elif [ -n "$absents" ]; then
+            echo "::notice title=Règle absente de main::Pas encore dans main :$absents. Cette PR est jugée par les siens ; après sa fusion, les suivantes le seront par ceux de main."
+          else
+            echo "La règle est celle de main ($base)."
+          fi
+          if [ "$changee" = oui ]; then
+            echo "::notice title=Règle des licences changée::Cette PR change la règle des licences : elle est jugée par celle de main, la sienne est essayée à part, dans « Essais des licences »."
+          fi
+
+          # cargo-deny lit aussi, sans qu'on le lui demande, un fichier d'exceptions posé à côté
+          # d'un manifeste ou plus haut : une PR y permettrait ce que deny.toml refuse.
+          en_trop=""
+          for dossier in . src-tauri tui; do
+            for nom in deny.exceptions.toml .deny.exceptions.toml .cargo/deny.exceptions.toml .config/deny.exceptions.toml; do
+              if [ -e "$dossier/$nom" ] || [ -L "$dossier/$nom" ]; then en_trop="$en_trop $dossier/$nom"; fi
+            done
+          done
+          if [ -n "$en_trop" ]; then
+            echo "::error title=Exceptions hors de deny.toml::cargo-deny lirait aussi :$en_trop. Les exceptions vont dans deny.toml, et nulle part ailleurs."
+            exit 1
+          fi
 
       - name: Licences npm
         if: ${{ !cancelled() }}
-        run: outils/licences-npm.sh package-lock.json
+        working-directory: ${{ runner.temp }}/licences
+        run: bash licences-npm.sh "$GITHUB_WORKSPACE/package-lock.json"
 
       # Binaire publié par le projet cargo-deny, vérifié par l'action : pas de compilation.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -92,25 +154,32 @@ jobs:
         with:
           tool: cargo-deny
 
-      # `--locked` : les versions du Cargo.lock, sans le réécrire. Sous chaque refus, cargo deny
-      # écrit par quel chemin le paquet entre.
+      # Lancé hors de la copie, et par son propre nom : cargo et rustup lisent leur configuration
+      # dans le dossier courant (`.cargo/config.toml`, `rust-toolchain.toml`), où une PR mettrait
+      # un alias `deny` ou un autre rustc. De la copie, seuls les manifestes et les fichiers de
+      # verrouillage sont lus. `--locked` : les versions du Cargo.lock, sans le réécrire. Sous
+      # chaque refus, cargo-deny écrit par quel chemin le paquet entre.
       - name: cargo deny, licences (app)
         if: ${{ !cancelled() }}
-        run: cargo deny --locked --manifest-path src-tauri/Cargo.toml --config deny.toml check licenses
+        working-directory: ${{ runner.temp }}/licences
+        run: cargo-deny --locked --manifest-path "$GITHUB_WORKSPACE/src-tauri/Cargo.toml" --config "$PWD/deny.toml" check licenses
 
       - name: cargo deny, licences (TUI)
         if: ${{ !cancelled() && hashFiles('tui/Cargo.toml') != '' }}
-        run: cargo deny --locked --manifest-path tui/Cargo.toml --config deny.toml check licenses
+        working-directory: ${{ runner.temp }}/licences
+        run: cargo-deny --locked --manifest-path "$GITHUB_WORKSPACE/tui/Cargo.toml" --config "$PWD/deny.toml" check licenses
 
       # Pour relire : chaque licence citée, et le nombre de paquets qui la citent, nommés s'ils
       # sont cinq au plus. Un paquet sous « MIT OR Apache-2.0 » compte pour les deux.
       - name: Licences présentes (app, puis TUI)
         if: ${{ !cancelled() }}
+        working-directory: ${{ runner.temp }}/licences
         run: |
+          set -euo pipefail
           for manifeste in src-tauri/Cargo.toml tui/Cargo.toml; do
-            [ -f "$manifeste" ] || continue
+            [ -f "$GITHUB_WORKSPACE/$manifeste" ] || continue
             echo "::group::$manifeste"
-            cargo deny --locked --manifest-path "$manifeste" --config deny.toml list --format json \
+            cargo-deny --locked --manifest-path "$GITHUB_WORKSPACE/$manifeste" --config "$PWD/deny.toml" list --format json \
               | jq -r '
                   def noms: map(split(" ")[0:2] | join("@")) | join(", ");
                   (.licenses[] | [(.[1] | length), .[0], (if (.[1] | length) <= 5 then .[1] | noms else "" end)]),
@@ -118,6 +187,64 @@ jobs:
                   | @tsv' \
               | sort -t "$(printf '\t')" -k1,1nr -k2,2
             echo "::endgroup::"
+          done
+
+  # Le code de la PR, sur une autre machine que le verdict : il ne peut pas le fausser. L'essai
+  # du script, puis, quand la PR change la règle, sa règle à elle sur ses dépendances : une
+  # règle cassée, ou qui refuse ce que la PR apporte, s'arrête ici, avant main.
+  essais:
+    name: Essais des licences
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 10
+    steps:
+      - *copie
+
+      # Rien à essayer quand la PR ne touche ni à la règle, ni au script, ni à ce workflow : ce
+      # sont alors ceux de main, déjà essayés. Hors d'une PR, l'essai du script tourne toujours,
+      # et la règle de la branche est déjà celle du verdict.
+      - name: La PR touche-t-elle à la règle ?
+        id: concerne
+        env:
+          EVENEMENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          essai=oui
+          regle=non
+          if [ "$EVENEMENT" = pull_request ] && git rev-parse -q --verify 'HEAD^2' >/dev/null; then
+            if git diff --quiet 'HEAD^1' HEAD -- deny.toml outils/licences-npm.sh \
+              outils/licences-npm.essai.sh .github/workflows/audit.yml; then
+              essai=non
+              echo "Cette PR ne touche pas à la règle des licences : rien à essayer."
+            else
+              regle=oui
+            fi
+          fi
+          {
+            echo "essai=$essai"
+            echo "regle=$regle"
+          } >> "$GITHUB_OUTPUT"
+
+      # Les cas fabriqués : un script cassé rendrait un faux vert sur le vrai fichier.
+      - name: Licences npm, cas fabriqués
+        if: ${{ steps.concerne.outputs.essai == 'oui' }}
+        run: outils/licences-npm.essai.sh
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: ${{ !cancelled() && steps.concerne.outputs.regle == 'oui' }}
+        with:
+          tool: cargo-deny
+
+      # Ici la copie est celle de la PR, et c'est voulu : son deny.toml et son script.
+      - name: La règle de la PR, sur ses dépendances
+        if: ${{ !cancelled() && steps.concerne.outputs.regle == 'oui' }}
+        run: |
+          set -euo pipefail
+          outils/licences-npm.sh package-lock.json
+          for manifeste in src-tauri/Cargo.toml tui/Cargo.toml; do
+            [ -f "$manifeste" ] || continue
+            cargo deny --locked --manifest-path "$manifeste" --config deny.toml check licenses
           done
 
   # Une faille sur main : un ticket P0, ou un commentaire sur celui qui est déjà ouvert.

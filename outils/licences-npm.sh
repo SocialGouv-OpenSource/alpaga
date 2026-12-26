@@ -1,6 +1,7 @@
 #!/bin/bash
 # Licences des dépendances npm (#1373). Lancé par le job « Licences des dépendances »
 # d'audit.yml. Alpaga est sous licence MIT : aucun code sous GPL, AGPL ou LGPL n'y entre.
+# Sur une PR, c'est le script de main qui juge, pas celui de la PR : celui-ci est essayé à part.
 #
 #   outils/licences-npm.sh [<package-lock.json>]   celui du dépôt par défaut
 #

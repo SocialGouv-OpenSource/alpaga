@@ -1,6 +1,6 @@
 #!/bin/bash
 # Essai de `outils/licences-npm.sh` (#1373), sur de petits fichiers de verrouillage fabriqués.
-# Lancé par le job « Licences des dépendances » d'audit.yml, avant le vrai fichier.
+# Lancé par le job « Essais des licences » d'audit.yml, à part du verdict.
 #
 #   outils/licences-npm.essai.sh
 #
