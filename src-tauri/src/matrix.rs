@@ -94,9 +94,10 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::SyncService,
     timeline::{
-        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, MsgLikeKind, PollState, Profile,
-        ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId,
-        TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking, VirtualTimelineItem,
+        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, Message as TimelineMessage, MsgLikeKind,
+        PollState, Profile, ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode,
+        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
+        VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
@@ -3739,7 +3740,26 @@ impl MatrixService {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let item = timeline.item_by_event_id(&EventId::parse(&event_id)?).await.context("message introuvable")?;
         let message = item.content().as_message().context("ce message ne peut pas être transféré")?;
-        let msgtype = message.msgtype().clone();
+        // Le texte transféré n'a ni la citation de repli d'une réponse ni son HTML (`<mx-reply>`),
+        // qui citent un autre message et son auteur ; il garde ses lignes citées tapées.
+        let kind = match message.msgtype() {
+            MessageType::Text(_) => "text",
+            MessageType::Notice(_) => "notice",
+            MessageType::Emote(_) => "emote",
+            _ => "other",
+        };
+        let text = message_text(&item, message, kind, message.is_edited());
+        let mut msgtype = message.msgtype().clone();
+        if let MessageType::Text(content) = &mut msgtype {
+            content.body = text;
+            content.formatted.iter_mut().for_each(without_html_reply);
+        } else if let MessageType::Notice(content) = &mut msgtype {
+            content.body = text;
+            content.formatted.iter_mut().for_each(without_html_reply);
+        } else if let MessageType::Emote(content) = &mut msgtype {
+            content.body = text;
+            content.formatted.iter_mut().for_each(without_html_reply);
+        }
         let client = self.client().await?;
         let target = client.get_room(&RoomId::parse(&to_room_id)?).context("canal introuvable")?;
         if encrypted_media(&msgtype) && !target.encryption_state().is_encrypted() {
@@ -4567,7 +4587,7 @@ fn map_event(
                         }
                         _ => "text",
                     };
-                    (kind, message.body().to_owned())
+                    (kind, message_text(event, message, kind, edited))
                 }
                 MsgLikeKind::Redacted => ("redacted", "Message supprimé".to_owned()),
                 MsgLikeKind::UnableToDecrypt(_) => {
@@ -4740,7 +4760,7 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
             MessageType::Video(_) => "Vidéo",
             MessageType::Audio(_) => "Message audio",
             MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked::unmarked(other, msg.in_reply_to.is_some())),
+            other => return excerpt(&unmarked::unmarked(other)),
         },
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
@@ -4778,6 +4798,56 @@ fn backfills(dir: &Path) -> bool {
     cfg!(not(test)) || dir.join("essai-remontee").exists()
 }
 
+/// Le texte d'un message texte, avis ou action, pour la page et pour un
+/// transfert : sans la citation de repli d'une réponse
+/// ([`strip_reply_fallback`]), avec les lignes citées tapées. Un message
+/// jamais modifié se relit dans son contenu brut : quand le SDK le voit comme
+/// une réponse, il ôte de son corps, s'il a plus d'une ligne et commence par
+/// « > < » ou « > * < », les lignes de tête « > » suivi d'une espace, tapées
+/// ou non ; dans un fil, il ne le voit pas comme une réponse et n'ôte rien,
+/// pas plus que d'une modification, dont le corps vient du SDK. Un HTML
+/// sans `<mx-reply>` montre une citation tapée : le corps reste entier. Un
+/// écho local n'a pas de contenu brut : son corps est celui du SDK.
+fn message_text(event: &EventTimelineItem, message: &TimelineMessage, kind: &str, edited: bool) -> String {
+    if !matches!(kind, "text" | "notice" | "emote") {
+        return message.body().to_owned();
+    }
+    let raw = (!edited)
+        .then(|| event.original_json())
+        .flatten()
+        .and_then(|raw| raw.get_field::<serde_json::Value>("content").ok().flatten());
+    let raw_body = raw.as_ref().and_then(|content| content["body"].as_str());
+    let body = raw_body.unwrap_or_else(|| message.body());
+    let html = match raw_body.and(raw.as_ref()) {
+        Some(content) => content["formatted_body"].as_str().map(str::to_owned),
+        None => formatted_of(message.msgtype()).map(|formatted| formatted.body.clone()),
+    };
+    if html.is_some_and(|html| !html.to_ascii_lowercase().contains("<mx-reply")) {
+        body.to_owned()
+    } else {
+        strip_reply_fallback(body).to_owned()
+    }
+}
+
+/// Le HTML d'un message sans sa citation de repli (`<mx-reply>`), s'il en a
+/// une ; sinon, inchangé : la relecture du HTML en retirerait les
+/// commentaires et ce qui est mal formé.
+fn without_html_reply(formatted: &mut FormattedBody) {
+    if formatted.body.to_ascii_lowercase().contains("<mx-reply") {
+        formatted.body = matrix_sdk::ruma::html::remove_html_reply_fallback(&formatted.body);
+    }
+}
+
+/// Le HTML d'un texte, d'un avis ou d'une action.
+fn formatted_of(msgtype: &MessageType) -> Option<&FormattedBody> {
+    match msgtype {
+        MessageType::Text(content) => content.formatted.as_ref(),
+        MessageType::Notice(content) => content.formatted.as_ref(),
+        MessageType::Emote(content) => content.formatted.as_ref(),
+        _ => None,
+    }
+}
+
 /// Un texte sur une ligne, coupé après `EXCERPT_CHARS` caractères.
 fn excerpt(text: &str) -> Option<String> {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -4791,12 +4861,16 @@ fn excerpt(text: &str) -> Option<String> {
     })
 }
 
-/// Corps d'une réponse sans la citation de repli que les anciens clients
-/// recopient en tête, sur une ou plusieurs lignes, puis une ligne vide.
-/// `reply` : l'événement est une réponse (`m.in_reply_to`). Un texte qui
-/// n'en est pas une est rendu tel quel : ses lignes citées ont été tapées.
-fn strip_reply_fallback(body: &str, reply: bool) -> &str {
-    if !reply || !starts_with_reply_fallback(body) {
+/// Corps sans la citation de repli que les anciens clients recopient en tête
+/// d'une réponse ([`starts_with_reply_fallback`]) : sa première ligne, les
+/// lignes citées qui la suivent, puis les lignes vides. Un texte qui ne
+/// commence pas par elle est rendu tel quel : ses lignes citées ont été
+/// tapées. Un texte d'une seule ligne n'a pas de citation de repli, qui est
+/// toujours suivie de la réponse, comme le juge ruma. La page suit la même
+/// règle (`stripReplyFallback`) ; les deux essaient les exemples de
+/// `src/lib/citation-de-repli.json`.
+fn strip_reply_fallback(body: &str) -> &str {
+    if !starts_with_reply_fallback(body) || !body.contains('\n') {
         return body;
     }
     let mut rest = body;
@@ -4806,11 +4880,23 @@ fn strip_reply_fallback(body: &str, reply: bool) -> &str {
     rest.trim_start_matches('\n')
 }
 
-/// Le corps commence par la citation de repli d'une réponse : « > <@auteur>
-/// texte », ou « > * <@auteur> texte » quand le message cité est une action
-/// (`m.emote`).
+/// Le corps commence par la citation de repli d'une réponse : sa première
+/// ligne cite l'identifiant Matrix de l'auteur du message cité, « > <@auteur:serveur>
+/// texte », ou « > * <@auteur:serveur> texte » quand le message cité est une
+/// action (`m.emote`). Elle se reconnaît à sa forme, pas à la relation : une
+/// réponse montrée dans le fil (Element Android) la porte sous le repli d'un
+/// message de fil (`is_falling_back`), et un message de fil qui ne répond à
+/// personne n'en a pas. Une ligne citée tapée (« > <3 », « > * <https://… »)
+/// n'a pas cette forme.
 pub(crate) fn starts_with_reply_fallback(body: &str) -> bool {
-    body.starts_with("> <") || body.starts_with("> * <")
+    let first = body.split('\n').next().unwrap_or_default();
+    let Some(rest) = first.strip_prefix("> * <@").or_else(|| first.strip_prefix("> <@")) else { return false };
+    let Some((user, _)) = rest.split_once('>') else { return false };
+    let Some((name, server)) = user.split_once(':') else { return false };
+    // Les blancs de la page (`\s` en JavaScript) : ceux d'Unicode, et U+FEFF.
+    let plain =
+        |part: &str| !part.is_empty() && !part.chars().any(|c| c.is_whitespace() || c == '\u{feff}' || c == '<');
+    plain(name) && plain(server)
 }
 
 #[cfg(test)]
@@ -4821,15 +4907,6 @@ mod tests {
     /// citation de repli que les anciens clients recopiaient en tête.
     #[test]
     fn extrait_du_message_cite() {
-        assert_eq!(strip_reply_fallback("> <@a:exemple.fr> Question ?\n> suite\n\nRéponse", true), "Réponse");
-        assert_eq!(strip_reply_fallback("> une citation écrite à la main", true), "> une citation écrite à la main");
-        // La citation de repli d'une réponse à une action (`m.emote`) porte « * » devant l'auteur cité.
-        assert_eq!(strip_reply_fallback("> * <@a:exemple.fr> applaudit\n> encore\n\nRéponse", true), "Réponse");
-        assert_eq!(strip_reply_fallback("> * une liste citée à la main", true), "> * une liste citée à la main");
-        // Hors d'une réponse, rien n'est ôté : ces lignes ont été tapées.
-        let typed = "> * <https://exemple.fr/demarche> : la procédure\n\nÀ appliquer dès lundi.";
-        assert_eq!(strip_reply_fallback(typed, false), typed);
-        assert_eq!(strip_reply_fallback("> <3 merci\n\nÀ tous", false), "> <3 merci\n\nÀ tous");
         assert_eq!(
             excerpt("Bonjour,\n\n  la réunion   est à 10 h."),
             Some("Bonjour, la réunion est à 10 h.".to_owned())
@@ -4838,6 +4915,21 @@ mod tests {
         let long = "é".repeat(EXCERPT_CHARS + 5);
         assert_eq!(excerpt(&long), Some(format!("{}…", "é".repeat(EXCERPT_CHARS))));
         assert_eq!(excerpt(&"é".repeat(EXCERPT_CHARS)), Some("é".repeat(EXCERPT_CHARS)));
+    }
+
+    /// La citation de repli se reconnaît à sa première ligne, qui cite
+    /// l'identifiant de l'auteur : les mêmes exemples que la page
+    /// (`stripReplyFallback`).
+    #[test]
+    fn la_citation_de_repli_s_ote_comme_dans_la_page() {
+        let json: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/lib/citation-de-repli.json")).unwrap();
+        let examples = json["exemples"].as_array().unwrap();
+        assert!(examples.len() >= 10, "{examples:?}");
+        for example in examples {
+            let (body, kept) = (example[0].as_str().unwrap(), example[1].as_str().unwrap());
+            assert_eq!(strip_reply_fallback(body), kept, "{body:?}");
+        }
     }
 
     /// Messages d'état (#359) : le nom est isolé, sans ses propres contrôles
