@@ -20,7 +20,7 @@ let produits = [];
 let departements = [];
 /** La page a tout l'écran : la coque l'a accordé (`alpaga-plein-ecran`). */
 let plein = false;
-let interpreter = () => ({ action: "inconnu" });
+let interpreter = (_texte) => ({ action: "inconnu" });
 let tuiles = [];
 /** La dernière tuile atteinte : le seul arrêt de tabulation du mur, d'où les flèches repartent. */
 let arret = null;
@@ -84,7 +84,7 @@ const cesures = (nom) =>
 function mesurer() {
   const regle = el("div", "mesure");
   const ajouter = (nom, classe) => {
-    for (const bout of nom.match(/[^\s-]*[\s-]|[^\s-]+/gu))
+    for (const bout of nom.match(/[^\s-]+[\s-]?|[\s-]/gu))
       bout.split("\u00ad").forEach((morceau, i, tous) => regle.append(el("span", classe, morceau.trim() + (i < tous.length - 1 ? "\u2010" : ""))));
   };
   produits.forEach((p) => ajouter(cesures(p.nom), "nom"));
@@ -173,7 +173,7 @@ function placeSansZoom() {
   // La mise en page étroite (`parc.css`).
   if (largeur <= 820) return [0.96 * largeur, Math.max(0.62 * hauteur, 280)];
   const corps = getComputedStyle(document.body);
-  const lire = (nom) => parseFloat(corps[nom]);
+  const lire = (nom) => Number.parseFloat(corps[nom]);
   const bandeau = $("demonstration").hidden ? 0 : 2.1 * lire("fontSize") + lire("rowGap");
   const tete = Math.max(...[...document.querySelectorAll(".marque,#accueil,#plein,#aide")].map((quoi) => quoi.offsetHeight));
   const pied = $("formulaire").offsetHeight + 1.85 * lire("fontSize");
@@ -190,7 +190,7 @@ function placeSansZoom() {
 function disposer(encore = true) {
   const cases = produits.length + departements.length;
   const style = getComputedStyle(mur);
-  const [ecart, marge] = [parseFloat(style.columnGap), 2 * parseFloat(style.paddingTop)];
+  const [ecart, marge] = [Number.parseFloat(style.columnGap), 2 * Number.parseFloat(style.paddingTop)];
   const dedans = mur.clientWidth;
   const [largeur, hauteur] = [dedans - marge, scene.clientHeight - marge];
   if (!cases || largeur <= 0) return;
