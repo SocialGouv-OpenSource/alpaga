@@ -7,15 +7,18 @@ const host = process.env.TAURI_DEV_HOST;
 /**
  * Ce que WebKit ne lit que depuis macOS 13.3 et iOS 16.4, après nos versions minimales. Trouvé dans
  * le code livré, dépendances comprises, cela arrête la construction :
- * - une assertion arrière (#1243) : une seule suffit pour qu'il refuse tout le fichier, et la
- *   construction ne les traduit pas. Celles d'une chaîne comptent aussi : `new RegExp` échouerait ;
+ * - une assertion arrière (#1243) : écrite telle quelle, une seule suffit pour qu'il refuse tout le
+ *   fichier. `build.target` n'en fait qu'un appel à `RegExp`, qui échoue quand il s'exécute, comme
+ *   pour celles d'une chaîne ;
  * - une règle `@media` écrite avec `<` ou `>` (#1392) : il l'ignore. `build.target` les traduit.
  *   Celles de `@container` restent : il les lit depuis qu'il connaît `@container` (macOS 13).
  *
  * Les pages embarquées du moteur, qui ne passent pas par ici, ont leur essai :
  * `src/coque/moteurs-anciens.test.ts`.
  */
-const TOO_RECENT = /\(\?<[=!]|@media[^{;]*[<>]/g;
+const LOOKBEHIND = /\(\?<[=!]/g;
+/** Hors des scripts : un texte « @media » suivi d'une flèche `=>` y passerait pour une règle. */
+const MEDIA_RANGE = /@media[^{;]*[<>]/g;
 
 const oldEngines: Plugin = {
   name: "alpaga-moteurs-anciens",
@@ -25,7 +28,8 @@ const oldEngines: Plugin = {
     handler(_options, bundle) {
       const found = Object.values(bundle).flatMap((file) => {
         const text = file.type === "chunk" ? file.code : typeof file.source === "string" ? file.source : "";
-        return [...text.matchAll(TOO_RECENT)].map(
+        const ranges = file.type === "chunk" ? [] : [...text.matchAll(MEDIA_RANGE)];
+        return [...text.matchAll(LOOKBEHIND), ...ranges].map(
           ({ index }) => `${file.fileName} : ${text.slice(Math.max(0, index - 40), index + 40)}`,
         );
       });
