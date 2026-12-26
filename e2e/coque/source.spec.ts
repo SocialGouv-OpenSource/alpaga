@@ -489,7 +489,7 @@ test("un produit disparu n'est pas proposé à la seconde lecture ; s'il n'en re
   const avant = (await messages(page)).length;
   await moteurDe(page)({ etat: "texte", rang: 2, texte: "Zoom sur, Bel vais d’air" });
   expect(await messages(page)).toHaveLength(avant);
-  await expect(etat(page)).toContainText("Aucun résultat");
+  await expect(etat(page)).toHaveText("Je n’ai pas compris l’ordre.");
   await expect(page.locator("#mur .tuile")).toHaveCount(1);
 });
 
