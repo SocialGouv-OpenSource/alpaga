@@ -8,7 +8,7 @@
 
 ## Contexte
 
-Les clés de signature sont dans l'environnement GitHub `versions`, ouvert à tout lancement dont la référence est une étiquette `v*` : GitHub compare un nom, pas l'origine du commit. La garde du Mac de l'utilisateur fait de même.
+Les clés de signature sont dans l'environnement GitHub `versions`, ouvert à tout lancement dont la référence est une étiquette `v*` : GitHub compare un nom, pas l'origine du commit. La garde du Mac de l'utilisateur (`outils/mac-local.sh`) n'admet que la file de fusion.
 
 Aucune règle du dépôt ne porte sur les étiquettes. Le droit d'écriture suffit à en poser une, et le workflow lancé est celui du commit étiqueté. `version.yml` pose la sienne avec le jeton du workflow, que tout workflow de toute branche a aussi (#1365).
 
@@ -27,7 +27,7 @@ Une étiquette `v*` ne peut alors être créée que par l'application, qui n'agi
 
 - Une étiquette `v*` posée à la main, ou par un workflow d'une branche, est refusée, même pour un essai.
 - `build.yml` perd `tags: ["v*"]` dans `on.push` : sinon l'étiquette de l'application le lancerait une seconde fois. Une fois les règles actives, le job de `version.yml` passe à `contents: read`.
-- La garde du Mac (`outils/mac-local.sh`) doit refuser une étiquette qui contient `/` après `v` : son `case` de bash laisse `*` traverser `/`, une règle non.
+- La garde du Mac (`outils/mac-local.sh`) n'admet aucune étiquette : rien à y changer.
 - Secours, si l'application ne donne pas son jeton : un administrateur suspend la règle de création, pose l'étiquette sur le commit de fusion de la PR de version, lance `build.yml` sur elle (`plateforme=toutes`), puis réactive la règle. Entre-temps, la création est ouverte à qui a le droit d'écriture. Retirer une étiquette posée par erreur demande de suspendre la seconde règle.
 - La règle arrête l'erreur et tout ce qui n'est pas administrateur : un administrateur peut la défaire, et l'équipe travaille sous un compte administrateur. La fusion dans `main` n'exige aucune relecture humaine (point 4 de #1329).
 - La fédération d'identité est en préversion publique. Repli : la clé de l'application, dans un environnement ouvert à `main` seul.
