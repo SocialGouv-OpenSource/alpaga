@@ -290,7 +290,7 @@ CodeQL est l'analyse statique de GitHub. Elle suit une donnée depuis son entré
 - **Il ne bloque aucune fusion** : ce n'est pas une vérification exigée.
 - **Les résultats** se lisent dans l'onglet Security, « Code scanning ». Seules les personnes qui ont le droit d'écriture sur le dépôt les voient.
 - **Les requêtes** : la suite par défaut, plus `security-extended`. D'après la documentation de GitHub, cette suite ajoute des requêtes un peu moins précises et moins graves : elle peut signaler plus de faux positifs. Pas `security-and-quality` : la maintenabilité est l'affaire de Sonar.
-- **Ce qui est écarté** (`.github/codeql/codeql-config.yml`) : les copies de ruma, le code généré pour Android et les captures, comme dans Sonar. Les essais restent analysés.
+- **Ce qui est écarté** (`.github/codeql/codeql-config.yml`) : les copies de ruma et le code généré pour Android, comme dans Sonar, et les fichiers d'essais Rust et ceux de `e2e/` (#1450). Un essai écrit dans le fichier du code qu'il éprouve reste analysé : un signalement s'y écarte à la main, avec le motif « used in tests ».
 - **Rust sans compilation** : c'est le mode `none`, le seul que CodeQL propose pour Rust. CodeQL télécharge quand même les dépendances, puis compile et lance leurs scripts de build et leurs macros. Le job n'a donc aucun secret, et son seul droit d'écriture est celui des alertes.
 - **Aucun cache** (`trap-caching: false`) : `main` en écrirait un à chaque commit, que seule l'analyse d'une PR relirait, dans les 10 Gio de caches du dépôt (#1223).
 - **Durées**, mesurées le 26/12 sur toute une branche : Rust 14 min, TypeScript et JavaScript 1 min 16 s, les workflows 32 s.
