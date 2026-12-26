@@ -60,8 +60,20 @@ jobs:
             --config src-tauri/tauri.essai-voix.conf.json \
             --config '{"bundle":{"targets":["app"],"icon":["icons/essai/128x128.png","icons/essai/128x128@2x.png","icons/essai/icon.icns"]}}'
 
+      # Sans arrêter le reste : l'app est gardée même si la preuve ne se lit pas. Le résumé le dit, et
+      # l'app ne se donne pas avant de l'avoir compris.
       - name: Le moteur de la voix est optimisé
-        run: outils/app-voix-mac.sh optimisee src-tauri/target/release
+        continue-on-error: true
+        shell: bash
+        run: |
+          if outils/app-voix-mac.sh optimisee src-tauri/target/release 2>&1 | tee preuve.txt; then
+            resultat="Moteur de la voix : optimisé, prouvé."
+          else
+            resultat="Moteur de la voix : optimisation NON PROUVÉE. Ne pas donner l'app avant d'avoir compris."
+          fi
+          { echo "$resultat"; echo '```'; cut -c 1-1500 preuve.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "$resultat"
+          [[ $resultat = *prouvé. ]]
 
       - name: L'app est celle attendue
         run: outils/app-voix-mac.sh controler "$APP"
