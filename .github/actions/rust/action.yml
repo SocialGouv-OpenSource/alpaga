@@ -25,3 +25,17 @@ runs:
         toolchain: ${{ steps.version.outputs.version }}
         targets: ${{ inputs.targets }}
         components: clippy,rustfmt,${{ inputs.components }}
+
+    # Les machines de GitHub arrivent avec un autre Rust, que GitHub change quand il veut.
+    # swatinem/rust-cache met toutes les versions installées dans sa clé : chaque changement
+    # rendrait nos caches introuvables. Jamais sur le Mac de l'utilisateur.
+    - name: Une seule version de Rust sur la machine
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        rustup toolchain list --quiet | tr -d '\r' | while read -r autre; do
+          case "$autre" in "$VERSION"-*) ;; *) rustup toolchain uninstall "$autre" ;; esac
+        done
+        rustup show active-toolchain
