@@ -14,6 +14,7 @@ on:
       - outils/retirer-version*
       - outils/version-precedente.sh
       - outils/veille-mac*
+      - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
       - outils/apt-installer.sh
       - outils/construire-apk*
       - outils/copies-ruma*
@@ -42,7 +43,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: outils
+          sparse-checkout: |
+            outils
+            .github/workflows
 
       - name: Installer minisign
         run: outils/apt-installer.sh minisign
