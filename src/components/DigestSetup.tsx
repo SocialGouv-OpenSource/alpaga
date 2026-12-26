@@ -576,8 +576,15 @@ function PendingRow({
   choose: (include: boolean) => void;
 }) {
   const inert = busy || done !== undefined;
-  // Rangée : plus aucun geste. En vol, `choose` laisse le second appui.
-  const act = (include: boolean) => (done === undefined ? () => choose(include) : undefined);
+  // Rangée : plus aucun geste. En vol, `choose` laisse le second appui. Le second appui d’un
+  // double-clic ne range jamais rien : quoi que ce soit qui ait bougé entre les deux (une réponse
+  // au-dessus des rangées), il tomberait sur une autre rangée. Le clavier (`detail` 0) n’en est pas.
+  const act = (include: boolean) =>
+    done === undefined
+      ? (e: React.MouseEvent) => {
+          if (e.detail <= 1) choose(include);
+        }
+      : undefined;
   return (
     <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
       <bdi style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</bdi>
@@ -1263,6 +1270,23 @@ function DigestSettings({ setup }: FieldsProps) {
   const blocker =
     stepBlocker(1, draft, engine) ?? scopeBlocker(draft, digest.config) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
   const question = erasing || close.asking;
+  // La fenêtre ne raccourcit pas tant qu’elle est ouverte. Défilée vers le bas, un texte qui part
+  // sous les canaux à confirmer (la ligne du geste, un refus, l’essai effacé) ferait reculer son
+  // défilement, et descendre les rangées sous le pointeur.
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let held = 0;
+    const grown = new ResizeObserver(() => {
+      const h = el.getBoundingClientRect().height;
+      if (h <= held) return;
+      held = h;
+      el.style.minHeight = `${h}px`;
+    });
+    grown.observe(el);
+    return () => grown.disconnect();
+  }, []);
   return (
     <Overlay label={WINDOW_LABEL} top={48} onClose={close.request}>
       <div className="dialog dialog-wide">
@@ -1271,7 +1295,7 @@ function DigestSettings({ setup }: FieldsProps) {
           sub="Le service, les canaux lus, la consigne et le rythme."
           onClose={close.request}
         />
-        <div className="dialog-body">
+        <div className="dialog-body" ref={body}>
           <h3 style={SECTION_TITLE}>Service</h3>
           <ServiceFields setup={setup} />
           {engineShown.current && <EngineBlock />}

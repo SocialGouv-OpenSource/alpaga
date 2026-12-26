@@ -905,6 +905,18 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(add().getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("le second appui d'un double-clic, tombé sur la rangée d'à côté encore à confirmer, ne la range pas ; le clavier, si", async () => {
+    const all = (rooms: string[]) => ({ ...CONFIG, scope: { kind: "all" as const, rooms, dismissed: [] } });
+    await start({ ...ENABLED, config: all(["!a:exemple.org"]), pendingRooms: ["!b:exemple.org", "!c:exemple.org"] });
+    const next = document.querySelector<HTMLButtonElement>('button[aria-label^="Ajouter !c"]') as HTMLButtonElement;
+    // Ce qui arrive quand la rangée a glissé entre les deux appuis : le second (detail 2) sur une autre.
+    await act(async () => next.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })));
+    expect(engine.includes).toHaveLength(0);
+    // Entrée ou Espace : detail 0, le geste part.
+    await act(async () => next.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+    expect(engine.includes.map((call) => call.args)).toEqual([["!c:exemple.org"]]);
+  });
+
   it("« Tous » rangé : la synthèse d'essai montrée s'efface quand « Ajouter » change les canaux lus", async () => {
     await start({
       ...ENABLED,

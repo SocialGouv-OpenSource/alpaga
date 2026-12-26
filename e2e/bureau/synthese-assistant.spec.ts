@@ -1222,6 +1222,31 @@ test.describe("canaux rejoints depuis, à confirmer (#1023)", () => {
     expect(ecarts).toEqual([]);
   });
 
+  test("l'essai montré, la fenêtre défilée : « Ajouter » l'efface sans ramener le défilement, les rangées restent sous le pointeur", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1200 });
+    await ouvrir(page);
+    await fenetre(page).getByRole("button", { name: "Essayer" }).click();
+    const essai = fenetre(page).getByText("Synthèse d’essai, non enregistrée");
+    await expect(essai).toBeVisible();
+    const cible = ajouter(page).nth(1);
+    const nom = ((await cible.getAttribute("aria-label")) ?? "").replace(/^Ajouter /, "");
+    // Défilée vers le bas : la rangée près du haut de l'écran, l'essai dessous.
+    await cible.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    const defile = () => page.locator(".overlay").evaluate((el) => el.scrollTop);
+    const avant = await defile();
+    expect(avant).toBeGreaterThan(0);
+    const autres = async () => (await hauts(page)).filter((_, i) => i !== 1);
+    const [premiere] = await autres();
+    const boite = await cible.boundingBox();
+    if (!boite) throw new Error("pas de bouton « Ajouter » à l'écran");
+    await page.mouse.click(boite.x + boite.width / 2, boite.y + boite.height / 2);
+    await expect(fenetre(page).getByRole("button", { name: `${nom} ajouté aux canaux lus` })).toBeVisible();
+    // L'essai effacé, la fenêtre ne raccourcit pas : son défilement ne recule pas, rien ne descend.
+    await expect(essai).toHaveCount(0);
+    expect(await defile()).toBe(avant);
+    expect((await hauts(page))[0]).toBe(premiere);
+  });
+
   test("un double-clic sur « Ajouter » ne range que sa rangée", async ({ page }) => {
     await ouvrir(page);
     const cible = ajouter(page).nth(0);
