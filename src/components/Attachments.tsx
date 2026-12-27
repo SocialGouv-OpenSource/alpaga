@@ -380,7 +380,7 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
       <div className="viewer-bar">
         <Avatar id={m.sender} name={m.senderName} size={32} avatar={m.senderAvatar} />
         <div className="viewer-who">
-          <strong className="ellipsis">{name}</strong>
+          <strong className="full-text">{name}</strong>
           <span className="ellipsis">{meta}</span>
         </div>
         {!IS_MOBILE && (
@@ -531,9 +531,7 @@ function FileCard({
           {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
         </span>
         <span className="attachment-text">
-          <span className="attachment-name" title={name}>
-            {name}
-          </span>
+          <span className="attachment-name">{name}</span>
           <span className="attachment-meta">
             {scan === "scanning" ? (
               <Scanning />

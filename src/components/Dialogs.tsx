@@ -696,11 +696,11 @@ export function BrowseDialog() {
                     <AvatarImage avatar={b.avatar} />
                   </span>
                   <div className="grow">
-                    <div style={{ fontWeight: 700 }}>
+                    <div className="full-text" style={{ fontWeight: 700 }}>
                       {isolated(b.name)}
                       {b.kind === "space" && <span className="msg-time"> · sous-espace</span>}
                     </div>
-                    <div className="browse-info ellipsis">
+                    <div className="browse-info full-text">
                       {plural(b.memberCount, "membre", "membres")}
                       {b.topic ? sentence` · ${b.topic}` : ""}
                     </div>
@@ -1041,7 +1041,7 @@ export function InviteDialog() {
                 <div className="browse-row" key={key}>
                   <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
                   <div className="grow">
-                    <div className="ellipsis" style={{ fontWeight: 700 }}>
+                    <div className="full-text" style={{ fontWeight: 700 }}>
                       {isolated(p.name)}
                       {p.external && (
                         <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
@@ -1049,7 +1049,7 @@ export function InviteDialog() {
                         </span>
                       )}
                     </div>
-                    <div className="browse-info ellipsis">
+                    <div className="browse-info full-text">
                       {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
                     </div>
                     {state && state !== "busy" && state !== "done" && <div className="row-error" role="alert">{state}</div>}
@@ -1163,7 +1163,7 @@ export function RoomSettingsDialog() {
               value={name}
               maxLength={100}
               autoComplete="off"
-              disabled={!settings?.canEditName}
+              readOnly={!settings?.canEditName}
               onChange={(e) => setName(e.target.value)}
               {...nameFieldError(settings?.canEditName ? name : "", "sname-error")}
             />
@@ -1179,7 +1179,7 @@ export function RoomSettingsDialog() {
               className="field field-area"
               rows={3}
               value={topic}
-              disabled={!settings?.canEditTopic}
+              readOnly={!settings?.canEditTopic}
               placeholder={isTeam ? "À quoi sert cette équipe ?" : "À quoi sert ce canal ?"}
               onChange={(e) => setTopic(e.target.value)}
             />
@@ -1453,7 +1453,7 @@ function NotifyKeywords() {
         >
           {keywords.map((keyword) => (
             <li key={keyword} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
-              <span className="ellipsis grow">{keyword}</span>
+              <span className="full-text grow">{keyword}</span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -2452,7 +2452,7 @@ function IgnoredPeople() {
             const name = personName(getState(), userId);
             return (
               <li key={userId} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
-                <span className="ellipsis grow" title={userId}>
+                <span className="full-text grow" title={userId}>
                   {name}
                 </span>
                 <button
@@ -3125,7 +3125,7 @@ export function NewMessageDialog() {
                 <div className="browse-row" key={key}>
                   <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
                   <div className="grow">
-                    <div className="ellipsis" style={{ fontWeight: 700 }}>
+                    <div className="full-text" style={{ fontWeight: 700 }}>
                       {isolated(p.name)}
                       {p.external && (
                         <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
@@ -3133,7 +3133,7 @@ export function NewMessageDialog() {
                         </span>
                       )}
                     </div>
-                    <div className="browse-info ellipsis">
+                    <div className="browse-info full-text">
                       {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
                     </div>
                   </div>
@@ -3938,7 +3938,7 @@ export function ChannelPicker({
             tabIndex={-1}
             aria-selected={i === index}
             aria-disabled={blocked(c) !== null || undefined}
-            className="switch-item"
+            className="switch-item switch-dest"
             onMouseMove={() => setIndex(i)}
             onClick={() => void pick(c)}
           >

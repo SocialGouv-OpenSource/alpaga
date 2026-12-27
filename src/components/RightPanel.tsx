@@ -637,7 +637,7 @@ function MemberRow({
     <div className={`member${open ? " open" : ""}`} role="listitem">
       <div className="member-row" title={m.userId}>
         <Avatar id={m.userId} name={m.name} size={28} avatar={m.avatar} />
-        <span className="member-name ellipsis">
+        <span className="member-name full-text">
           {isolated(m.name)}
           {me && <span className="msg-time"> (vous)</span>}
         </span>
@@ -983,8 +983,8 @@ function FileRow({ m }: { m: Message }) {
         {image ? <IconImage /> : <IconFile />}
       </span>
       <span className="file-row-text">
-        <span className="file-row-name ellipsis">{isolated(a.name)}</span>
-        <span className="file-row-meta ellipsis">
+        <span className="file-row-name full-text">{isolated(a.name)}</span>
+        <span className="file-row-meta full-text">
           {a.size !== null && `${formatSize(a.size)} · `}
           {isolated(m.senderName)} · <MessageTime ts={m.ts}>{formatDay(m.ts)}</MessageTime>
         </span>
