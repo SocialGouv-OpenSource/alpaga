@@ -2324,6 +2324,7 @@ export function AccountDialog() {
               <div
                 ref={preview}
                 className="signature-preview"
+                role="group"
                 aria-label="Aperçu de la signature"
                 onClickCapture={(e) => e.preventDefault()}
                 dangerouslySetInnerHTML={{ __html: signatureHtml(account.permalink) }}
