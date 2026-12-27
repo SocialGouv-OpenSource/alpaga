@@ -81,7 +81,7 @@ Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il affiche un écra
 
 ### Si le serveur Tchap est en panne
 
-Alpaga s’ouvre quand même, avec les canaux et les messages déjà reçus sur cet appareil. Un bandeau vous dit que la connexion au serveur est perdue. Les nouveaux messages arrivent au retour du serveur, sans relancer Alpaga.
+Alpaga s’ouvre quand même, avec les canaux et les messages déjà reçus sur cet appareil. Un bandeau vous dit que la connexion au serveur est perdue. Si c’est votre appareil qui n’a plus de réseau, le bandeau vous le dit aussi. Les nouveaux messages arrivent au retour du serveur, sans relancer Alpaga.
 
 Si votre session n’est pas encore vérifiée, Alpaga attend le retour du serveur pour s’ouvrir, et vous le dit.
 

@@ -8,9 +8,10 @@ import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
 import { panelTitle, RightPanel } from "../components/RightPanel";
 import { RescueScreen } from "../components/Rescue";
-import { LoginScreen, RecoveryDialog, RecoveryScreen, SERVER_DOWN, WaitingBrowser } from "../components/Welcome";
+import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
 import { plural } from "../lib/format";
+import { DOWN_WAITING, type SyncDown } from "../lib/panne";
 import { parsePermalink } from "../lib/permalinks";
 import type { SessionState } from "../lib/types";
 import {
@@ -492,14 +493,14 @@ function Shell() {
  * Ouverture et synchronisation : l’icône d’Alpaga au centre, à la place et à la
  * taille de celle de l’écran de lancement (iOS et Android), qui s’efface sans saut.
  */
-function SplashScreen({ text, down = false }: { text: string; down?: boolean }) {
+function SplashScreen({ text, down = false }: { text: string; down?: SyncDown | false }) {
   return (
     <div className="m-splash" role="status">
       <img className="m-splash-icon" src={icone} width={120} height={120} alt="" draggable={false} />
       <div className="m-splash-wait">
         <div className="spinner" />
         <span>{text}</span>
-        {down && <span>{SERVER_DOWN}</span>}
+        {down && <span>{DOWN_WAITING[down]}</span>}
       </div>
     </div>
   );

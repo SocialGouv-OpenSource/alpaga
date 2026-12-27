@@ -1081,57 +1081,70 @@ impl MatrixService {
     /// autres appareils n'envoient plus les clés des nouveaux messages.
     async fn verification_task(self: Arc<Self>, client: Client) {
         let encryption = client.encryption();
+        let backups = encryption.backups();
         // Le SDK lit d'abord l'appareil dans la base locale, puis interroge le
         // serveur. En panne (503), celui-ci le ferait attendre un quart d'heure
         // (#1544) : une session vérifiée s'ouvre sans lui. Les autres attendent
         // sa réponse, qui dit s'il faut demander la clé de récupération.
-        {
-            let mut verification = encryption.verification_state();
-            let initialized = encryption.wait_for_e2ee_initialization_tasks();
-            pin_mut!(initialized);
-            let answered = loop {
-                if verification.get() == VerificationState::Verified {
-                    break false;
-                }
-                tokio::select! {
-                    () = &mut initialized => break true,
-                    Some(_) = verification.next() => {}
-                }
-            };
-            if !answered {
-                self.apply_verification(VerificationState::Verified, encryption.recovery().state());
-                initialized.await;
+        let initialized = encryption.wait_for_e2ee_initialization_tasks();
+        pin_mut!(initialized);
+        let mut initializing = true;
+        let mut verification = encryption.verification_state();
+        while initializing && verification.get() != VerificationState::Verified {
+            tokio::select! {
+                () = &mut initialized => initializing = false,
+                Some(_) = verification.next() => {}
             }
         }
         // Nouvel abonnement : ce que l'initialisation a changé est déjà lu, et
         // n'abrège pas l'attente ci-dessous.
         let mut verification = encryption.verification_state();
         let recovery_states = encryption.recovery().state_stream();
-        let backup_states = encryption.backups().state_stream();
+        let backup_states = backups.state_stream();
         pin_mut!(recovery_states, backup_states);
         if verification.get() == VerificationState::Unknown {
             let _ = tokio::time::timeout(Duration::from_secs(10), verification.next()).await;
         }
+        // Le serveur a-t-il une sauvegarde des clés ? La réponse peut tarder autant :
+        // elle ne retient ni l'ouverture, ni les changements qui suivent.
+        let on_server = backup_on_server(&client);
+        pin_mut!(on_server);
         loop {
-            self.check_keys_missing(&client).await;
+            let mut asking = !backups.are_enabled().await;
+            if asking {
+                on_server.set(backup_on_server(&client));
+            } else {
+                self.set_keys_missing(false);
+            }
             self.apply_verification(verification.get(), encryption.recovery().state());
-            tokio::select! {
-                next = verification.next() => if next.is_none() { break },
-                next = recovery_states.next() => if next.is_none() { break },
-                next = backup_states.next() => if next.is_none() { break },
+            loop {
+                tokio::select! {
+                    next = verification.next() => if next.is_none() { return },
+                    next = recovery_states.next() => if next.is_none() { return },
+                    next = backup_states.next() => if next.is_none() { return },
+                    () = &mut initialized, if initializing => initializing = false,
+                    missing = &mut on_server, if asking => {
+                        asking = false;
+                        if self.set_keys_missing(missing) {
+                            self.apply_verification(verification.get(), encryption.recovery().state());
+                        }
+                        continue;
+                    }
+                }
+                break;
             }
         }
     }
 
     /// Sauvegarde des clés présente sur le serveur, mais pas ouverte ici
     /// (#551) : session reprise d'une version qui ne la demandait pas, ou
-    /// vérifiée par un appareil qui n'a pas envoyé sa clé.
-    async fn check_keys_missing(&self, client: &Client) {
-        let backups = client.encryption().backups();
-        let missing = !backups.are_enabled().await && backups.exists_on_server().await.unwrap_or(false);
-        if self.keys_missing.swap(missing, Ordering::Relaxed) != missing {
+    /// vérifiée par un appareil qui n'a pas envoyé sa clé. Dit si cela change.
+    fn set_keys_missing(&self, missing: bool) -> bool {
+        let changed = self.keys_missing.swap(missing, Ordering::Relaxed) != missing;
+        if changed {
             tracing::info!("sauvegarde des clés {}", if missing { "absente de cet appareil" } else { "ouverte" });
         }
+        changed
     }
 
     fn apply_verification(&self, verification: VerificationState, recovery: RecoveryState) {
@@ -4213,6 +4226,12 @@ async fn local_access_rule(room: &Room) -> Option<AccessRule> {
     }
     .ok()??;
     Some(AccessRule::of(Some(&content)))
+}
+
+/// Le compte a une sauvegarde des clés sur le serveur. Une question restée sans
+/// réponse compte pour non.
+async fn backup_on_server(client: &Client) -> bool {
+    client.encryption().backups().exists_on_server().await.unwrap_or(false)
 }
 
 /// Attend la première réponse du serveur à la synchronisation de la liste des

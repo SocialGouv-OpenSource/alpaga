@@ -28,9 +28,9 @@ window.matchMedia ??= ((media: string) => ({
 
 const { default: App } = await import("../App");
 const { default: MobileApp } = await import("../mobile/MobileApp");
+const { DOWN_WAITING } = await import("../lib/panne");
 const { onSyncStatus, setState, SYNC_DOWN_DELAY } = await import("../lib/store");
 
-const PANNE = "Le serveur Tchap ne répond pas. Alpaga réessaie de lui-même et s’ouvrira à son retour.";
 let root: Root;
 const annonce = () => document.querySelector('[role="status"]');
 
@@ -49,6 +49,7 @@ describe.each<[string, ComponentType]>([
   afterEach(async () => {
     await act(async () => root.unmount());
     onSyncStatus(true);
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -57,15 +58,23 @@ describe.each<[string, ComponentType]>([
     // La zone d'annonce est là avant son texte.
     const zone = annonce();
     expect(zone).not.toBeNull();
-    expect(document.body.textContent).not.toContain(PANNE);
+    expect(document.body.textContent).not.toContain(DOWN_WAITING.serveur);
 
     onSyncStatus(false);
     await act(async () => vi.advanceTimersByTime(SYNC_DOWN_DELAY));
     expect(annonce()).toBe(zone);
-    expect(zone?.textContent).toContain(PANNE);
+    expect(zone?.textContent).toContain(DOWN_WAITING.serveur);
     expect(document.body.textContent).toContain("Synchronisation de vos salons…");
 
     await act(async () => onSyncStatus(true));
-    expect(document.body.textContent).not.toContain(PANNE);
+    expect(document.body.textContent).not.toContain(DOWN_WAITING.serveur);
+  });
+
+  it("sans réseau, l'écran parle de la connexion de l'appareil, pas de Tchap", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    onSyncStatus(false);
+    await act(async () => vi.advanceTimersByTime(SYNC_DOWN_DELAY));
+    expect(annonce()?.textContent).toContain(DOWN_WAITING.reseau);
+    expect(document.body.textContent).not.toContain(DOWN_WAITING.serveur);
   });
 });

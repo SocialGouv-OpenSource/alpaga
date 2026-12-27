@@ -129,7 +129,7 @@ describe("synchronisation en panne (#563)", () => {
       vi.advanceTimersByTime(SYNC_DOWN_DELAY - 1);
       expect(getState().syncDown).toBe(false);
       vi.advanceTimersByTime(1);
-      expect(getState().syncDown).toBe(true);
+      expect(getState().syncDown).toBe("serveur");
       onSyncStatus(true);
       expect(getState().syncDown).toBe(false);
     } finally {
@@ -147,6 +147,49 @@ describe("synchronisation en panne (#563)", () => {
       vi.advanceTimersByTime(SYNC_DOWN_DELAY);
       expect(getState().syncDown).toBe(false);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Le serveur refuse la synchronisation à chaque reprise (#1544) : le moteur redit la panne.
+  it("une panne redite ne repousse pas le bandeau", async () => {
+    const { onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
+    vi.useFakeTimers();
+    try {
+      onSyncStatus(false);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY - 1);
+      onSyncStatus(false);
+      vi.advanceTimersByTime(1);
+      expect(getState().syncDown).toBe("serveur");
+    } finally {
+      onSyncStatus(true);
+      vi.useRealTimers();
+    }
+  });
+
+  it("sans réseau, l'appareil est en cause ; le réseau revenu, le serveur ne l'est qu'après un délai", async () => {
+    const { onNetworkChange, onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
+    vi.useFakeTimers();
+    const reseau = (onLine: boolean) => {
+      vi.stubGlobal("navigator", { onLine });
+      onNetworkChange();
+    };
+    try {
+      reseau(false);
+      expect(getState().syncDown).toBe(false);
+      onSyncStatus(false);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY);
+      expect(getState().syncDown).toBe("reseau");
+      reseau(true);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY - 1);
+      expect(getState().syncDown).toBe("reseau");
+      vi.advanceTimersByTime(1);
+      expect(getState().syncDown).toBe("serveur");
+      reseau(false);
+      expect(getState().syncDown).toBe("reseau");
+    } finally {
+      onSyncStatus(true);
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });

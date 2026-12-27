@@ -6,6 +6,7 @@
 //! synchronisation : le SDK la relancerait sans délai, en boucle, des
 //! centaines de fois par seconde. Le moteur l'arrête alors, et la relance après
 //! un délai qui double (5 s, puis jusqu'à 1 min).
+//! L'interface n'apprend le retour qu'une fois la reprise stable (2 s, #1544).
 //!
 //! Après une erreur réseau ou serveur (5xx), trois essais passés, le SDK met
 //! en pause la file d'envoi du salon : plus rien n'en part, ni message, ni
@@ -93,9 +94,10 @@ impl MatrixService {
                 tracing::info!("synchronisation : {}", describe(current));
                 // La page montre un bandeau quand elle reste en panne (#563).
                 match current {
-                    State::Running => self.emit_sync_status(true),
                     State::Offline | State::Error(_) => self.emit_sync_status(false),
-                    State::Idle | State::Terminated => {}
+                    // Le retour se dit une fois la reprise stable, plus bas : un
+                    // serveur qui la refuse ferait clignoter le bandeau (#1544).
+                    State::Running | State::Idle | State::Terminated => {}
                 }
             }
             match state.take() {
@@ -154,6 +156,7 @@ impl MatrixService {
                 },
                 () = wait_until(stable) => {
                     stable_at = None;
+                    self.emit_sync_status(true);
                     quick_failures = 0;
                     sync_delay = FIRST_RETRY;
                     queue_delay = FIRST_RETRY;

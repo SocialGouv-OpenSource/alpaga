@@ -35,19 +35,37 @@ const CANAL: &str = "!canal:localhost";
 /// Le critère du ticket : l'app s'ouvre en moins de cinq secondes.
 const LIMITE: Duration = Duration::from_secs(5);
 
-/// Un serveur qui tient les clés du compte et répond 503 à tout tant que sa panne
-/// est vraie.
+/// Un serveur qui tient les clés du compte, et répond 503 pendant sa panne.
 struct Serveur {
     faux: FauxServeur,
     panne: Arc<AtomicBool>,
 }
 
+/// Ce que la panne touche : tout, ou les requêtes dont le chemin contient l'un de
+/// ces mots.
+const TOUT: &[&str] = &[""];
+
 impl Serveur {
-    async fn new() -> Self {
+    /// `sauvegarde` : le compte a une sauvegarde des clés.
+    async fn new(sauvegarde: bool) -> Self {
         let faux = mock_server().await;
         faux.mock_versions().ok().mount().await;
         faux.mock_crypto_endpoints_preset().await;
-        faux.mock_room_keys_version().none().mount().await;
+        // Pas `mock_room_keys_version` : elle n'accepte que le jeton par défaut du SDK.
+        let version = if sauvegarde {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
+                "auth_data": { "public_key": "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo", "signatures": {} },
+                "count": 1, "etag": "1", "version": "1",
+            }))
+        } else {
+            ResponseTemplate::new(404).set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "No backup found" }))
+        };
+        Mock::given(method("GET"))
+            .and(path_regex("/room_keys/version$"))
+            .respond_with(version)
+            .mount(faux.server())
+            .await;
         Self { faux, panne: Arc::new(AtomicBool::new(false)) }
     }
 
@@ -59,11 +77,13 @@ impl Serveur {
 
     /// La panne commence. À monter après les réponses propres à l'essai : wiremock
     /// décale les réponses qu'on retire quand leurs priorités diffèrent.
-    async fn tombe(&self) {
+    async fn tombe(&self, touche: &'static [&'static str]) {
         self.panne.store(true, Ordering::Relaxed);
         let panne = self.panne.clone();
         Mock::given(any())
-            .and(move |_: &Request| panne.load(Ordering::Relaxed))
+            .and(move |requete: &Request| {
+                panne.load(Ordering::Relaxed) && touche.iter().any(|mot| requete.url.path().contains(mot))
+            })
             .respond_with(ResponseTemplate::new(503).set_body_string("Service Unavailable"))
             .with_priority(1)
             .mount(self.faux.server())
@@ -110,13 +130,10 @@ async fn attendre_etat(bench: &Bench, deja: usize, attendu: &str) {
         .await;
 }
 
-/// Une session vérifiée s'ouvre sans attendre le serveur, avec ses salons et leurs
-/// messages. L'interface sait que la synchronisation est en panne, puis qu'elle
-/// repart, sans relancer l'app.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn session_verifiee_lancee_pendant_une_panne() {
-    let serveur = Serveur::new().await;
-    let mut bench = ouvrir_session(&serveur).await;
+/// Une session vérifiée, avec un canal chiffré et son message, puis l'app fermée. La
+/// sauvegarde des clés, s'il y en a une, n'est pas ouverte sur cet appareil.
+async fn session_verifiee(serveur: &Serveur) -> Bench {
+    let bench = ouvrir_session(serveur).await;
     let me = user_id();
     let mut canal = room(vec![message(&me, "$bonjour", 2, "Bonjour")], 0, vec![], vec![]);
     // La synchronisation de l'app demande toujours cet état : sans lui, l'ouverture
@@ -137,18 +154,53 @@ async fn session_verifiee_lancee_pendant_une_panne() {
     assert_eq!(client.encryption().verification_state().get(), VerificationState::Verified);
     drop(client);
     bench.close_app().await;
+    bench
+}
 
-    serveur.tombe().await;
-    let deja = etats(&bench).len();
-    let pannes_deja = bench.emitted("sync-status").len();
+/// Relance l'app et attend son ouverture. Rend le nombre d'états de session et
+/// d'états de synchronisation envoyés avant la relance.
+async fn relancer(bench: &mut Bench) -> (usize, usize) {
+    let deja = (etats(bench).len(), bench.emitted("sync-status").len());
     bench.reopen_app();
     let debut = Instant::now();
     tauri::async_runtime::spawn(bench.service.clone().restore());
-    attendre_etat(&bench, deja, "ready").await;
+    attendre_etat(bench, deja.0, "ready").await;
     let ouverte = debut.elapsed();
     assert!(ouverte < LIMITE, "ouverte en {ouverte:?}");
-    let session = bench.emitted("session").pop().unwrap();
-    assert_eq!(session["verified"], json!(true), "{session}");
+    deja
+}
+
+/// Attend un état `ready` dont ces deux champs ont ces valeurs, le dernier envoyé.
+async fn attendre_ouverte(bench: &Bench, verifiee: bool, sans_cles: bool) {
+    bench
+        .until_emitted(|| {
+            let etat = bench.emitted("session").pop().unwrap();
+            (etat["kind"] == "ready" && etat["verified"] == verifiee && etat["keysMissing"] == sans_cles)
+                .then_some(())
+                .ok_or(format!("vérifiée {verifiee}, sans clés {sans_cles} attendus : {etat}"))
+        })
+        .await;
+}
+
+async fn message_lisible(bench: &Bench) {
+    tokio::time::timeout(PATIENCE, bench.service.clone().timeline_open(CANAL.into(), None))
+        .await
+        .expect("le canal attend le serveur")
+        .unwrap();
+    let (messages, _) = timeline_with(bench, CANAL, None, 1).await;
+    assert_eq!(messages[0].1, "$bonjour");
+}
+
+/// Une session vérifiée s'ouvre sans attendre le serveur, avec ses salons et leurs
+/// messages, même si sa sauvegarde des clés n'est pas ouverte ici. L'interface sait
+/// que la synchronisation est en panne, puis qu'elle repart, sans relancer l'app.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_verifiee_lancee_pendant_une_panne() {
+    let serveur = Serveur::new(true).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe(TOUT).await;
+    let (deja, pannes_deja) = relancer(&mut bench).await;
+    attendre_ouverte(&bench, true, false).await;
     rooms_when(&bench, "canal de la base locale", |rooms| channel(rooms, CANAL).is_some()).await;
 
     let synchronisation = |attendu: bool| {
@@ -156,19 +208,54 @@ async fn session_verifiee_lancee_pendant_une_panne() {
         (recus.last() == Some(&json!(attendu))).then_some(()).ok_or(format!("dernier {attendu} attendu : {recus:?}"))
     };
     bench.until_emitted(|| synchronisation(false)).await;
-    tokio::time::timeout(PATIENCE, bench.service.clone().timeline_open(CANAL.into(), None))
-        .await
-        .expect("le canal attend le serveur")
-        .unwrap();
-    let (messages, _) = timeline_with(&bench, CANAL, None, 1).await;
-    assert_eq!(messages[0].1, "$bonjour");
+    message_lisible(&bench).await;
 
     serveur.revient();
     bench.until_emitted(|| synchronisation(true)).await;
+    // La sauvegarde pas ouverte ici se dit dès que le serveur la dit.
+    attendre_ouverte(&bench, true, true).await;
     let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
     let repond = tokio::time::timeout(PATIENCE, first_sync(&sync)).await;
     assert_eq!(repond, Ok(true), "le serveur est revenu, la synchronisation non");
     assert!(!etats(&bench)[deja..].contains(&"needsRecovery".to_owned()), "{:?}", etats(&bench));
+}
+
+/// Le serveur répond, sauf sur la sauvegarde des clés, qui n'est pas ouverte sur cet
+/// appareil. Sa réponse ne retient ni l'ouverture, ni la perte de la vérification :
+/// la clé est demandée aussitôt.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verification_perdue_pendant_que_la_sauvegarde_se_tait() {
+    let serveur = Serveur::new(true).await;
+    coffre(&serveur).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe(&["/room_keys/version"]).await;
+    let (deja, _) = relancer(&mut bench).await;
+    attendre_ouverte(&bench, true, false).await;
+
+    // Un autre appareil refait les clés de signature du compte.
+    let autre = serveur.appareil("AUTRE").await;
+    serveur.faux.mock_sync().ok_and_run(&autre, |_| {}).await;
+    autre.encryption().bootstrap_cross_signing(None).await.expect("nouvelles clés de signature");
+    let client = bench.service.client().await.unwrap();
+    let (cles, moi) = (client.encryption(), compte());
+    tokio::time::timeout(PATIENCE, cles.request_user_identity(&moi)).await.expect("clés du compte non relues").unwrap();
+    drop(client);
+    attendre_etat(&bench, deja, "needsRecovery").await;
+}
+
+/// Le serveur répond, mais refuse la synchronisation à chaque reprise : l'interface
+/// ne reçoit que la panne, sans retour annoncé pour une seconde.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn synchronisation_refusee_a_chaque_reprise() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    let recus = || bench.emitted("sync-status").split_off(deja);
+    bench
+        .until_emitted(|| (recus().len() >= 3).then_some(()).ok_or(format!("trois pannes attendues : {:?}", recus())))
+        .await;
+    assert!(recus().iter().all(|marche| marche == &json!(false)), "{:?}", recus());
 }
 
 /// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de
@@ -176,7 +263,7 @@ async fn session_verifiee_lancee_pendant_une_panne() {
 /// s'est montrée à aucun moment avant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn session_non_verifiee_lancee_pendant_une_panne() {
-    let serveur = Serveur::new().await;
+    let serveur = Serveur::new(false).await;
     let autre = serveur.appareil("ANCIEN").await;
     serveur.faux.mock_sync().ok_and_run(&autre, |_| {}).await;
     autre.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
@@ -188,7 +275,7 @@ async fn session_non_verifiee_lancee_pendant_une_panne() {
     attendre_etat(&bench, 0, "needsRecovery").await;
     bench.close_app().await;
 
-    serveur.tombe().await;
+    serveur.tombe(TOUT).await;
     let deja = etats(&bench).len();
     bench.reopen_app();
     tauri::async_runtime::spawn(bench.service.clone().restore());
