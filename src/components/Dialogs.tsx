@@ -4062,6 +4062,15 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
     ],
   },
   {
+    title: "Image en grand",
+    items: [
+      [["←", "→"], "Image précédente, suivante"],
+      [["←", "→", "↑", "↓"], "Zoomée, la faire défiler"],
+      [["+", "−"], "Zoomer, dézoomer"],
+      [["0"], "Taille d’origine"],
+    ],
+  },
+  {
     title: "Alpaga",
     items: [
       [[key("⌘ +", "Ctrl +"), key("⌘ −", "Ctrl −"), key("⌘ 0", "Ctrl 0")], "Agrandir, réduire le texte, taille réelle"],
