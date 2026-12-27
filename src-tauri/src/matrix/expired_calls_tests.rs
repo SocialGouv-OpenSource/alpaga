@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use super::{
     rooms_tests::{channel, rooms_when, state},
-    session_tests::{Bench, FauxServeur, mock_server, user_id},
+    session_tests::{Bench, FauxServeur, mock_server, sans_reponse_commune, user_id},
 };
 
 pub(super) const ROOM: &str = "!reunion:localhost";
@@ -82,6 +82,8 @@ const SENT: &str = "envoye";
 /// comme Synapse : une demande abandonnée ne perd rien. Le texte « 1e999 » y devient un nombre, que `Value` ne sait pas porter.
 pub(super) async fn server(states: Vec<Value>, timeline: Vec<Value>) -> (FauxServeur, Arc<AtomicBool>) {
     let server = mock_server().await;
+    // Ce serveur répond lui-même à la synchronisation glissante, avec un état.
+    sans_reponse_commune(&server).await;
     server.mock_versions().ok().mount().await;
     let me = user_id();
     let mut required = vec![
