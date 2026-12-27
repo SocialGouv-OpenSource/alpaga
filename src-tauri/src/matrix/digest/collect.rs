@@ -343,16 +343,11 @@ async fn read_room(room: &Room, cursor: Option<&Cursor>, now: u64, service: &Ser
             None => break,
         }
     }
+    // Un canal lu : le journal dit ce qui lui arrive, sans dire lequel.
     if stale_stop {
-        tracing::warn!(
-            room_id = %room.room_id(),
-            "synthèse : remontée arrêtée par une page d'événements anciens avant le repère, lot tronqué"
-        );
+        tracing::warn!("synthèse : remontée arrêtée par une page d'événements anciens avant le repère, lot tronqué");
     } else if cursor.is_some() && !cursor_met && !truncated {
-        tracing::warn!(
-            room_id = %room.room_id(),
-            "synthèse : repère introuvable dans ce canal, lecture bornée à sept jours"
-        );
+        tracing::warn!("synthèse : repère introuvable dans ce canal, lecture bornée à sept jours");
     }
     for message in &mut messages {
         let by_author = edits

@@ -632,7 +632,7 @@ async fn sans_repere_un_message_de_plus_d_un_jour_n_entre_pas() {
 }
 
 /// Un repère introuvable laisse entrer les messages de sept jours au plus,
-/// pas les autres, et le journal le dit sans rien des messages.
+/// pas les autres, et le journal le dit sans rien des messages ni du canal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_repere_introuvable_borne_la_lecture_a_sept_jours() {
     let server = mock_server().await;
@@ -661,7 +661,7 @@ async fn un_repere_introuvable_borne_la_lecture_a_sept_jours() {
     assert!(!batch.truncated);
     assert_eq!(pages_asked(&server, ROOM).await, 3, "un seul message trop ancien n'arrête pas la remontée");
     assert!(journal.contains("repère introuvable"), "{journal}");
-    for said in ["Message", "Autre Membre", "Projet Atlas", "$disparu"] {
+    for said in ["Message", "Autre Membre", "Projet Atlas", "$disparu", "atlas:localhost"] {
         assert!(!journal.contains(said), "« {said} » dans le journal : {journal}");
     }
 }
@@ -1653,6 +1653,10 @@ async fn une_page_entiere_au_dela_de_la_borne_arrete_la_remontee() {
     assert!(batch.truncated, "« Trop loin » reste hors du lot sans que le lot le dise");
     assert_eq!(journal.matches("lot tronqué").count(), 1, "{journal}");
     assert_eq!(journal.matches("repère introuvable").count(), 1, "{journal}");
+    // Deux canaux lus : le journal ne dit pas lesquels.
+    for room in ["atlas:localhost", "budget:localhost"] {
+        assert!(!journal.contains(room), "« {room} » dans le journal : {journal}");
+    }
 }
 
 /// Sans repère, à la première lecture, une page entière d'événements

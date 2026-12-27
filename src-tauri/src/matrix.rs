@@ -387,6 +387,10 @@ pub struct MatrixService {
     /// la session, pour que la sortie de l'app arrête iterion sans l'attendre.
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_handle: StdMutex<Option<crate::iterion::workflow::Handle>>,
+    /// Synthèse : « Désactiver et effacer » le signale aux listes des modèles
+    /// en cours, qui tiennent la clé du service (`digest/run.rs`).
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest_erasures: tokio::sync::watch::Sender<u64>,
     access_rules: StdMutex<HashMap<String, AccessRule>>,
     /// Ce que la synthèse a annoncé de ses canaux, pour l'annoncer de nouveau
     /// quand la liste des salons le change (`digest.rs`).
@@ -488,6 +492,8 @@ impl MatrixService {
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_handle: StdMutex::new(None),
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest_erasures: tokio::sync::watch::Sender::new(0),
             access_rules: StdMutex::new(HashMap::new()),
             digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
             access_asked: StdMutex::new(None),

@@ -1141,6 +1141,41 @@ async fn la_liste_des_modeles_ne_garde_que_ceux_que_les_reglages_acceptent() {
     assert_eq!(models, ["modele-a", "fournisseur/modele-b=c"]);
 }
 
+/// « Désactiver et effacer » arrête une liste des modèles en cours, qui tient
+/// la clé du service : elle rend l'arrêt aussitôt, sans attendre le service.
+/// Le même abandon empêche de partir une demande qui se connecte encore.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desactiver_arrete_une_liste_des_modeles_en_cours() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let slow = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "data": [{ "id": "modele-a" }] }))
+                .set_delay(Duration::from_secs(60)),
+        )
+        .mount(&slow)
+        .await;
+    let erased = bench.service.digest_erasures.subscribe();
+    let local = Service::local(slow.uri(), KEY.to_owned());
+    let listing = tokio::spawn(async move { until_erased(erased, models_of(&local)).await });
+    let started = Instant::now();
+    while slow.received_requests().await.unwrap_or_default().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(10), "la liste des modèles n'est pas partie");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    bench.service.clone().digest_disable().await.expect("désactivée");
+    let stopped = tokio::time::timeout(Duration::from_secs(10), listing)
+        .await
+        .expect("la liste attend encore le service après l'effacement")
+        .unwrap();
+    assert_eq!(refusal("liste en cours à l'effacement", stopped), ERASED);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_liste_des_modeles_refuse_une_adresse_que_les_reglages_refusent() {
     let server = mock_server().await;

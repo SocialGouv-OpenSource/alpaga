@@ -548,6 +548,9 @@ impl MatrixService {
         let store = self.saved_store().await?;
         // Avant l'arrêt de l'exécution, qui peut attendre iterion quelques secondes.
         let mut failed = secret::forget(&store).await.err();
+        // Les listes des modèles en cours tiennent la clé : elles s'arrêtent maintenant.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        self.digest_erasures.send_modify(|erasures| *erasures += 1);
         #[cfg(all(desktop, not(sans_tauri)))]
         let swept = self.digest_halted().await;
         for key in [CONFIG_KEY, PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {
