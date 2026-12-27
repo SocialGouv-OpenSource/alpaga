@@ -84,6 +84,9 @@ fn cache_at_fault(error: &room_list_service::Error) -> bool {
 /// d'événements qui la fait rater, s'il est en cause (#1551).
 async fn cache_error(sync: &SyncService) -> Option<room_list_service::Error> {
     let rooms = sync.room_list_service();
+    // Le SDK cache `RoomListService::sync` de sa documentation et la réserve aux essais. On s'en
+    // sert quand même : `SyncService` passe à `Offline` sans rendre l'erreur d'origine, et rien
+    // d'autre ne la donne. À revoir à chaque montée de matrix-sdk-ui.
     let rounds = rooms.sync();
     pin_mut!(rounds);
     match tokio::time::timeout(CACHE_CHECK_LIMIT, rounds.next()).await {
