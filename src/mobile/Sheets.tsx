@@ -419,7 +419,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
             <button
               key={key}
               type="button"
-              className={`m-sheet-item${level.shortDesc ? " two-lines" : ""}`}
+              className="m-sheet-item"
               role="radio"
               aria-checked={level.mode === c.notify}
               // Le nom, puis sa ligne d’explication : un seul énoncé, le même partout.
@@ -444,7 +444,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
           <div className="m-sheet-sep" role="separator" />
           <button
             type="button"
-            className="m-sheet-item two-lines"
+            className="m-sheet-item"
             role="switch"
             aria-checked={ignored}
             // Inactif mais atteignable (#172) : VoiceOver et TalkBack lisent pourquoi.

@@ -37,13 +37,15 @@ test("enregistrer un message, le retrouver dans « Enregistrés », puis l'en re
   const seminaire = message(page, "séminaire de direction");
   await seminaire.hover();
   const bouton = seminaire.getByRole("button", { name: "Enregistrer", exact: true });
-  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  await expect(bouton).toBeVisible();
   await expect(seminaire.locator(".msg-flag")).toHaveCount(0);
   await bouton.click();
 
   // Le message le dit, son bouton change de nom, et le panneau ouvert le reçoit aussitôt.
   const retirer = seminaire.getByRole("button", { name: "Retirer des enregistrés" });
-  await expect(retirer).toHaveAttribute("aria-pressed", "true");
+  await expect(retirer).toBeVisible();
+  // Le nom dit seul l'état : « Retirer des enregistrés, activé » se contredirait (#1462).
+  await expect(retirer).not.toHaveAttribute("aria-pressed");
   await expect(seminaire.locator(".msg-flag")).toHaveText("Enregistré");
   const entrees = panneau(page).getByRole("listitem");
   await expect(entrees).toHaveCount(1);
@@ -58,7 +60,7 @@ test("enregistrer un message, le retrouver dans « Enregistrés », puis l'en re
   await expect(panneau(page)).toContainText(VIDE);
   await expect(seminaire.locator(".msg-flag")).toHaveCount(0);
   await seminaire.hover();
-  await expect(bouton).toHaveAttribute("aria-pressed", "false");
+  await expect(bouton).toBeVisible();
 });
 
 test("le plus récent en tête ; un clic mène au message, dans son canal ; le bouton du message le retire", async ({

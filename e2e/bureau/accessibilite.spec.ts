@@ -338,6 +338,8 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     const fenetre = page.getByRole("dialog", { name: "Aller à ou rechercher" });
     await expect(fenetre).toBeVisible();
     await expect(fenetre.getByRole("combobox")).toBeFocused();
+    // La liste des résultats porte un nom (RGAA 7.1, #1472), comme celle de « Transférer ».
+    await expect(fenetre.getByRole("listbox", { name: "Résultats" })).toBeVisible();
     expect(await sansNom(fenetre)).toEqual([]);
     await focusGarde(page, fenetre, suivant, precedent);
     await page.keyboard.press("Escape");

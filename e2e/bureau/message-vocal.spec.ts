@@ -62,6 +62,14 @@ test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", 
   await expect(enregistreur(page).locator("audio")).toHaveAccessibleName("Réécouter le message vocal");
   const envoyer = enregistreur(page).getByRole("button", { name: "Envoyer" });
   await expect(envoyer).toBeFocused();
+  // Assez large pour que WebKit montre le bouton du son (#1484) ; « Jeter » et « Envoyer » côte à côte,
+  // aussi dans la plus petite fenêtre.
+  for (const largeur of [1280, 960]) {
+    await page.setViewportSize({ width: largeur, height: 720 });
+    await expect.poll(async () => (await enregistreur(page).locator("audio").boundingBox())?.width).toBeGreaterThanOrEqual(420);
+    const jeter = await enregistreur(page).getByRole("button", { name: "Jeter" }).boundingBox();
+    expect((await envoyer.boundingBox())?.y).toBe(jeter?.y);
+  }
   await envoyer.click();
   await expect(enregistreur(page)).toHaveCount(0);
   await expect(saisie(page)).toBeFocused();

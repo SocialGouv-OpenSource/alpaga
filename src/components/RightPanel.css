@@ -29,6 +29,19 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* Fenêtre étroite ou texte à 200 % (#1461) : le sous-titre passe à la ligne au lieu d’être
+   coupé, et l’en-tête grandit avec lui. */
+@media (max-width: 720px) {
+  html:not(.mobile) .rhs-head {
+    height: auto;
+    min-height: 64px;
+    padding-block: 8px;
+  }
+  html:not(.mobile) .rhs-sub {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 .rhs .msg {
   padding: 8px 16px;
 }

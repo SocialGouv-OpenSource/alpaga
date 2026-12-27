@@ -2,7 +2,7 @@
 // Les équipes (espaces Tchap), s’il y en a plusieurs, attendent dans un tiroir caché
 // par défaut (#269) : le bouton de l’en-tête ou un glissement vers la droite l’ouvre.
 
-import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
 import {
   IconAlert,
   IconBellOff,
@@ -22,7 +22,9 @@ import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import { buildSections, withTeamInvites } from "../components/Navigation";
+import { DOWN_BANNER } from "../lib/panne";
 import {
+  announce,
   canCreateChannels,
   inTeam,
   isDirect,
@@ -363,9 +365,31 @@ export function SyncBanner() {
       {down && (
         <div className="m-banner">
           <IconAlert />
-          <span>Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.</span>
+          <span>{DOWN_BANNER[down]}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * « Chargement de vos salons… », au lancement, tant que la liste n’est pas arrivée (RGAA 7.5,
+ * #1474). La phrase est dite par la région `status` de l’app, déjà en place (`announce`) : une
+ * région montée en même temps que son texte n’est pas toujours lue, et l’élément visible n’en
+ * porte pas, pour ne pas risquer de la dire deux fois. Même remède que #1462.
+ *
+ * Dite seulement si l’attente dure : un lancement qui n’attend pas (la démo, des salons déjà
+ * là) reste silencieux.
+ */
+function ChargementSalons() {
+  useEffect(() => {
+    const dit = window.setTimeout(() => announce("Chargement de vos salons…"), 500);
+    return () => window.clearTimeout(dit);
+  }, []);
+  return (
+    <div className="m-empty">
+      <div className="spinner" />
+      Chargement de vos salons…
     </div>
   );
 }
@@ -477,12 +501,7 @@ export function Home() {
               </div>
             );
           })}
-          {channels.length === 0 && teamInvites.length === 0 && (
-            <div className="m-empty">
-              <div className="spinner" />
-              Chargement de vos salons…
-            </div>
-          )}
+          {channels.length === 0 && teamInvites.length === 0 && <ChargementSalons />}
           {realTeam && (
             <button type="button" className="m-row m-row-action" onClick={() => openModal("browse")}>
               <span className="m-room-icon">

@@ -110,6 +110,25 @@ it("au retour après un échec : aussitôt après cinq minutes, sinon l'attente 
   expect(passer(0)).toBe(1);
 });
 
+it("suspendue : ni l'attente ni le retour ne relisent ; seule une lecture partie autrement la réveille", () => {
+  rythme.regarder(true);
+  rythme.finie(false);
+  rythme.suspendre();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(passer(60)).toBe(0);
+  rythme.regarder(false);
+  passer(6);
+  rythme.regarder(true);
+  expect(passer(60)).toBe(0);
+  // « Actualiser » : un échec ordinaire reprend l'attente, une réussite aussi.
+  rythme.partie(true);
+  rythme.finie(false);
+  expect(passer(10)).toBe(1);
+  rythme.suspendre();
+  rythme.finie(true);
+  expect(passer(5)).toBe(1);
+});
+
 it("redire la même chose ne relance rien", () => {
   rythme.regarder(true);
   rythme.finie(false);
