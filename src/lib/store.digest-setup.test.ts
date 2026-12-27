@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DIGEST_STOPPED, digestStatus, NO_CONFIRMED_KEY, NO_DIGEST } from "./digest";
 import { buildBrief, NO_ANSWERS } from "./digest-brief";
-import { draftFromConfig, NO_ENGINE } from "./digest-setup";
+import { draftChanged, draftFromConfig, NO_ENGINE } from "./digest-setup";
 import type { Backend, BackendEvents, DigestConfig, DigestEntry, DigestState, Engine } from "./types";
 
 interface Pending<Args> {
@@ -590,13 +590,17 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
 
   // ------------------------------------------------ un enregistrement des réglages en vol
 
-  it("un « Enregistrer » des réglages en vol, « Désactiver et effacer » accepté avant lui, puis l'assistant remplacé : rien n'est dit perdu", async () => {
+  it("un « Enregistrer » des réglages en vol : « Désactiver et effacer » attend sa réponse ; effacée ensuite, l'assistant remplacé : rien n'est dit perdu", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-1" });
     void saveDigest();
     closeModal();
     openDigestSetup();
+    void disableDigest();
+    expect(engine.disables).toHaveLength(0);
+    engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await settle();
     const disabled = disableDigest();
     engine.disables[0].resolve(offered());
     await disabled;
@@ -2018,9 +2022,9 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
       engine.configures.length = 0;
     }
   });
-  // ----------------------------- une réponse arrivée après un nouvel enregistrement de la fenêtre rouverte
+  // ------------------------------------------- une seule demande en vol : « Activer », « Enregistrer », « Désactiver »
 
-  it("rouverte pendant « Enregistrer », de nouveau enregistrée : la réponse de la première demande ne rebâtit pas la fenêtre sous la seconde", async () => {
+  it("rouverte pendant « Enregistrer » : ni « Enregistrer » ni « Désactiver et effacer » ne partent ; sa réponse rebâtit la fenêtre sur ce qui est rangé", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-a" });
@@ -2029,127 +2033,41 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     closeModal();
     digestWindowGone();
     openDigestSetup();
+    expect(getState().digestPending).toBe(true);
     editDigestDraft({ model: "modele-b" });
     void saveDigest();
+    void disableDigest();
+    expect(engine.configures).toHaveLength(1);
+    expect(engine.disables).toHaveLength(0);
+    expect(setup().saving).toBe(false);
+    engine.events?.digest(enabled({ config: first }));
     engine.configures[0].resolve(enabled({ config: first }));
     await settle();
-    expect(setup()).toMatchObject({ saving: true, draft: expect.objectContaining({ model: "modele-b" }) });
-    engine.configures[1].reject("le service a refusé.");
-    await settle();
-    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé.", draft: expect.objectContaining({ model: "modele-b" }) });
+    expect(getState().digestPending).toBe(false);
+    expect(setup()).toMatchObject({ saving: false, draft: expect.objectContaining({ model: "modele-a" }) });
+    // La réponse venue, la fenêtre envoie de nouveau : ce qui est rangé.
+    void saveDigest();
+    expect((engine.configures[1].args[0] as DigestConfig).service.model).toBe("modele-a");
   });
 
-  it("rouverte pendant « Enregistrer », de nouveau enregistrée : la première rangée malgré la fenêtre de confirmation ne rebâtit pas la fenêtre sous la seconde", async () => {
-    const notOpened = "fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.";
+  it("rouverte pendant « Enregistrer » vers une autre adresse, rangée malgré la fenêtre de confirmation : la fenêtre rouverte repart de l'adresse rangée, l'issue est dite", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ baseUrl: URL_B });
     void saveDigest();
     const first = engine.configures[0].args[0] as DigestConfig;
-    engine.events?.digest(waiting({ config: first, pendingAddress: first.service.baseUrl }));
     closeModal();
     digestWindowGone();
     openDigestSetup();
-    editDigestDraft({ model: "modele-b" });
-    void saveDigest();
-    engine.configures[0].reject(notOpened);
-    await settle();
-    expect(getState().toast).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte/);
-    expect(setup()).toMatchObject({ saving: true, draft: expect.objectContaining({ model: "modele-b" }) });
-    engine.configures[1].reject("le service a refusé.");
-    await settle();
-    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé.", draft: expect.objectContaining({ model: "modele-b" }) });
-  });
-  /** Réglages ouverts, A enregistrée (w1) ; rouverts, B enregistrée (w2) ; rouverts encore (w3), d'où rien ne part. */
-  async function aThenBThenIdleWindow(changeA: () => void) {
-    await open(enabled());
-    openDigestSetup();
-    changeA();
-    void saveDigest();
-    const first = engine.configures[0].args[0] as DigestConfig;
-    closeModal();
-    digestWindowGone();
-    openDigestSetup();
-    editDigestDraft({ model: "modele-b" });
-    void saveDigest();
-    closeModal();
-    digestWindowGone();
-    openDigestSetup();
-    return first;
-  }
-
-  it("rouverte une troisième fois, sans rien enregistrer : la réponse de A la rebâtit sur ce qui est rangé, même après le refus de B", async () => {
-    const first = await aThenBThenIdleWindow(() => editDigestDraft({ model: "modele-a" }));
-    engine.events?.digest(enabled({ config: first }));
-    engine.configures[0].resolve(enabled({ config: first }));
-    await settle();
-    engine.configures[1].reject("le service a refusé.");
-    await settle();
-    expect(setup().draft.model).toBe("modele-a");
-    // « Enregistrer » depuis cette fenêtre envoie ce qui est rangé, pas l'état d'avant A.
-    void saveDigest();
-    expect((engine.configures[2].args[0] as DigestConfig).service.model).toBe("modele-a");
-  });
-
-  it("rouverte une troisième fois, sans rien enregistrer : A rangée malgré la fenêtre de confirmation la rebâtit sur l'adresse rangée", async () => {
-    const first = await aThenBThenIdleWindow(() => editDigestDraft({ baseUrl: URL_B }));
     engine.events?.digest(waiting({ config: first, pendingAddress: first.service.baseUrl }));
     engine.configures[0].reject("fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.");
     await settle();
-    engine.configures[1].reject("le service a refusé.");
-    await settle();
+    expect(getState().digestPending).toBe(false);
     expect(setup().draft.baseUrl).toBe(URL_B);
-    void saveDigest();
-    expect((engine.configures[2].args[0] as DigestConfig).service.baseUrl).toBe(URL_B);
+    expect(getState().toast).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte/);
   });
 
-  it("B refusée dans la fenêtre rouverte avant la réponse de A : la fenêtre garde la saisie et le refus de B", async () => {
-    await open(enabled());
-    openDigestSetup();
-    editDigestDraft({ model: "modele-a" });
-    void saveDigest();
-    const first = engine.configures[0].args[0] as DigestConfig;
-    closeModal();
-    digestWindowGone();
-    openDigestSetup();
-    editDigestDraft({ model: "modele-b" });
-    void saveDigest();
-    engine.configures[1].reject("le service a refusé.");
-    await settle();
-    engine.events?.digest(enabled({ config: first }));
-    engine.configures[0].resolve(enabled({ config: first }));
-    await settle();
-    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé.", draft: expect.objectContaining({ model: "modele-b" }) });
-  });
-
-  it("A répond pendant B ; la fenêtre de B changée puis fermée, rouverte : la perte est dite, et la fenêtre repart de B une fois rangée", async () => {
-    await open(enabled());
-    openDigestSetup();
-    editDigestDraft({ model: "modele-a" });
-    void saveDigest();
-    const first = engine.configures[0].args[0] as DigestConfig;
-    closeModal();
-    digestWindowGone();
-    openDigestSetup();
-    editDigestDraft({ model: "modele-b" });
-    void saveDigest();
-    const second = engine.configures[1].args[0] as DigestConfig;
-    engine.events?.digest(enabled({ config: first }));
-    engine.configures[0].resolve(enabled({ config: first }));
-    await settle();
-    editDigestDraft({ model: "modele-c" });
-    setState({ toast: null });
-    closeModal();
-    digestWindowGone();
-    expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte.");
-    openDigestSetup();
-    engine.events?.digest(enabled({ config: second }));
-    engine.configures[1].resolve(enabled({ config: second }));
-    await settle();
-    expect(setup().draft.model).toBe("modele-b");
-  });
-
-  it("« Désactiver », puis réglages rouverts et « Enregistrer » : la réponse de l'effacement ne rebâtit pas la fenêtre sous l'enregistrement", async () => {
+  it("rouverts pendant « Désactiver et effacer » : « Enregistrer » ne part pas ; effacée, la fenêtre redevient l'assistant, et la demande suivante part", async () => {
     await open(enabled());
     openDigestSetup();
     void disableDigest();
@@ -2158,28 +2076,121 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     openDigestSetup();
     editDigestDraft({ model: "modele-b" });
     void saveDigest();
+    expect(engine.configures).toHaveLength(0);
     engine.events?.digest(offered());
     engine.disables[0].resolve(offered());
     await settle();
-    expect(setup()).toMatchObject({ saving: true, draft: expect.objectContaining({ model: "modele-b" }) });
-    engine.configures[0].reject("le service a refusé.");
-    await settle();
-    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé." });
+    expect(getState().digestPending).toBe(false);
+    expect(setup().kind).toBe("setup");
   });
 
-  it("« Enregistrer », puis réglages rouverts et « Désactiver » : la réponse de l'enregistrement ne rebâtit pas la fenêtre sous l'effacement", async () => {
+  it("l'attente se lève à chaque issue : refus, refus en direct, rangée malgré la fenêtre, et la demande d'un compte quitté ne lève pas celle du suivant", async () => {
     await open(enabled());
     openDigestSetup();
-    editDigestDraft({ model: "modele-a" });
     void saveDigest();
-    const first = engine.configures[0].args[0] as DigestConfig;
-    closeModal();
-    digestWindowGone();
-    openDigestSetup();
-    void disableDigest();
-    engine.events?.digest(enabled({ config: first }));
-    engine.configures[0].resolve(enabled({ config: first }));
+    engine.configures[0].reject("le service a refusé.");
     await settle();
-    expect(setup().saving).toBe(true);
+    expect(getState().digestPending).toBe(false);
+    void disableDigest();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().digestPending).toBe(false);
+    expect(setup().error).toBe("écriture\u00a0: base verrouillée.");
+    // Une demande en vol, puis la déconnexion et un autre compte : sa demande part, et la réponse tardive de l'ancien ne lève pas son attente.
+    void saveDigest();
+    const leftOver = engine.configures[1];
+    engine.events?.session({ kind: "loggedOut", error: null });
+    expect(getState().digestPending).toBe(false);
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest();
+    expect(getState().digestPending).toBe(true);
+    leftOver.resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    engine.configures.length = 0;
+  });
+  // ------------------------------------------- garantie : tous les entrelacements courts d'actions et de réponses
+
+  it("garantie : quels que soient l'ordre des actions de l'agent et celui des réponses du moteur, une demande à la fois, aucune fenêtre rebâtie sous elle, et la fenêtre inactive dit ce qui est rangé", { timeout: 300_000 }, async () => {
+    type Step = "saisir" | "enregistrer" | "désactiver" | "rouvrir" | "accepter" | "refuser";
+    const ALL: Step[] = ["saisir", "enregistrer", "désactiver", "rouvrir", "accepter", "refuser"];
+    const LENGTH = 5;
+    let explored = 0;
+    async function play(steps: Step[]) {
+      // Chaque demande au moteur, dans l'ordre : son genre, son rang dans la file du faux moteur, l'ouverture d'où elle part.
+      const queue: { kind: "configure" | "disable"; at: number; from: number }[] = [];
+      let typed = 0;
+      let editedIn = -1;
+      const where = () => `${steps.join(" → ")}`;
+      const respond = async (ok: boolean) => {
+        const head = queue.shift();
+        if (!head) return;
+        const before = getState().digestSetup;
+        const held = before && queue.some((q) => q.from === before.opening);
+        if (head.kind === "configure") {
+          const sent = engine.configures[head.at].args[0] as DigestConfig;
+          if (ok) {
+            engine.events?.digest(enabled({ config: sent }));
+            engine.configures[head.at].resolve(enabled({ config: sent }));
+          } else engine.configures[head.at].reject("le service a refusé.");
+        } else if (ok) {
+          engine.events?.digest(offered());
+          engine.disables[head.at].resolve(offered());
+        } else engine.disables[head.at].reject("écriture\u00a0: base verrouillée.");
+        await settle();
+        // I5 : une réponse ne rebâtit pas la fenêtre d'où une autre demande attend, ni ne la dit finie.
+        if (held) expect(getState().digestSetup, where()).toMatchObject({ opening: before.opening, saving: true });
+      };
+      for (const step of steps) {
+        const s = getState().digestSetup;
+        const open = getState().modal === "digest" && !!s;
+        const counts = [engine.configures.length, engine.disables.length];
+        if (step === "saisir" && open) {
+          editDigestDraft({ model: `modele-${++typed}` });
+          editedIn = s.opening;
+        } else if (step === "enregistrer" && open) void saveDigest();
+        else if (step === "désactiver" && open) void disableDigest();
+        else if (step === "rouvrir") {
+          closeModal();
+          digestWindowGone();
+          openDigestSetup();
+        } else if (step === "accepter") await respond(true);
+        else if (step === "refuser") await respond(false);
+        if (s && engine.configures.length > counts[0]) queue.push({ kind: "configure", at: counts[0], from: s.opening });
+        if (s && engine.disables.length > counts[1]) queue.push({ kind: "disable", at: counts[1], from: s.opening });
+        // I0 : une seule demande en vol.
+        expect(queue.length, where()).toBeLessThanOrEqual(1);
+      }
+      while (queue.length) await respond(true);
+      await settle();
+      const end = getState();
+      expect(end.digestPending, where()).toBe(false);
+      if (end.digestSetup) expect(end.digestSetup.saving, where()).toBe(false);
+      // Une fenêtre à l'écran, sans saisie depuis qu'elle est bâtie, sans refus ni avis : elle dit ce qui est rangé.
+      const shown = end.modal === "digest" ? end.digestSetup : null;
+      if (shown && shown.opening !== editedIn && shown.error === null && shown.notice === null) {
+        if (end.digest.enabled && end.digest.config) {
+          expect(shown.kind, where()).toBe("settings");
+          expect(draftChanged(shown.draft, end.digest.config, end.digest), where()).toBe(false);
+        } else expect(shown.kind, where()).toBe("setup");
+      }
+      explored++;
+    }
+    async function walk(prefix: Step[]) {
+      if (prefix.length === LENGTH) {
+        await open(enabled());
+        openDigestSetup();
+        await play(prefix);
+        engine.events?.session({ kind: "loggedOut", error: null });
+        engine.configures.length = 0;
+        engine.disables.length = 0;
+        setState({ toast: null, spoken: null });
+        return;
+      }
+      for (const step of ALL) await walk([...prefix, step]);
+    }
+    await walk([]);
+    expect(explored).toBe(ALL.length ** LENGTH);
   });
 });

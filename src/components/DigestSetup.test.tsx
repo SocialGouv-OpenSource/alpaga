@@ -654,22 +654,26 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(kept).toBe("");
   });
 
-  it("« Enregistrer » en vol, réglages rouverts, « Désactiver et effacer » confirmé, puis fermés : rien à regretter, rien n'est dit", async () => {
+  it("« Enregistrer » en vol, réglages rouverts : « Désactiver et effacer » se montre occupé et ne part pas ; la réponse venue, il part", async () => {
     await start(ENABLED);
     await act(async () => store.editDigestDraft({ model: "modele-1" }));
     await click(button("Enregistrer"));
     await escape();
     await act(async () => store.openDigestSetup());
+    expect(button("Enregistrer").getAttribute("aria-busy")).toBe("true");
+    await click(button("Désactiver et effacer…"));
+    expect(button("Désactiver et effacer").getAttribute("aria-busy")).toBe("true");
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(0);
+    await act(async () => engine.configures[0].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await flush();
+    expect(store.getState().digestPending).toBe(false);
     await click(button("Désactiver et effacer…"));
     await click(button("Désactiver et effacer"));
     expect(engine.disables).toHaveLength(1);
-    expect(store.getState().digestSetup?.saving).toBe(true);
-    await escape();
-    expect(store.getState().modal).toBeNull();
-    expect(store.getState().toast).toBeNull();
   });
 
-  it("deux « Enregistrer » en vol (le second depuis les réglages rouverts) : chaque issue dit vrai", async () => {
+  it("un second « Enregistrer » depuis les réglages rouverts attend le premier, puis part de ce qui est rangé ; chaque issue dit vrai", async () => {
     await start(ENABLED);
     await act(async () => store.editDigestDraft({ model: "modele-1" }));
     await click(button("Enregistrer"));
@@ -677,11 +681,17 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     await act(async () => store.openDigestSetup());
     await act(async () => store.editDigestDraft({ model: "modele-2" }));
     await click(button("Enregistrer"));
-    expect(engine.configures).toHaveLength(2);
+    expect(engine.configures).toHaveLength(1);
     await act(async () => engine.configures[0].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
     await flush();
     // Le même texte encore affiché est vidé, puis réécrit 100 ms plus tard : attendre la condition, pas un délai.
-    await vi.waitFor(() => expect(store.getState().toast).toBe("Réglages de la Synthèse enregistrés."));
+    await vi.waitFor(() => expect(store.getState().toast).toMatch(/^Réglages de la Synthèse enregistrés\./));
+    // Rebâtie sur ce qui est rangé : la saisie d'avant la réponse est dite perdue, et se refait.
+    expect(store.getState().toast).toMatch(/n’a pas été gardé\.$/);
+    expect(store.getState().digestSetup?.draft.model).toBe("modele-1");
+    await act(async () => store.editDigestDraft({ model: "modele-2" }));
+    await click(button("Enregistrer"));
+    expect(engine.configures).toHaveLength(2);
     await act(async () => engine.configures[1].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-2" } } }));
     await flush();
     await vi.waitFor(() => expect(store.getState().toast).toBe("Réglages de la Synthèse enregistrés."));

@@ -1143,6 +1143,8 @@ function Notice({ text }: { text: string | null }) {
 function DigestWizard({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const engine = useStore((s) => s.digestEngine);
+  // Une demande partie d’une autre ouverture attend le moteur : « Activer » n’en lance pas une seconde.
+  const busy = useStore((s) => setup.saving || s.digestPending);
   const { draft } = setup;
   const id = useId();
   const step = Math.min(Math.max(draft.step, 0), SETUP_STEPS.length - 1);
@@ -1223,8 +1225,8 @@ function DigestWizard({ setup }: FieldsProps) {
               className="btn btn-primary"
               disabled={blocker !== null}
               aria-describedby={blocker === null ? undefined : `${id}-why`}
-              aria-disabled={setup.saving || undefined}
-              aria-busy={setup.saving || undefined}
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
               onClick={() => void saveDigest()}
             >
               Activer
@@ -1257,6 +1259,8 @@ const ERASED =
 function DigestSettings({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const engine = useStore((s) => s.digestEngine);
+  // Une demande partie d’une autre ouverture attend le moteur : « Enregistrer » et « Désactiver » attendent aussi.
+  const busy = useStore((s) => setup.saving || s.digestPending);
   const { draft } = setup;
   const [erasing, setErasing] = useState(false);
   const id = useId();
@@ -1340,7 +1344,7 @@ function DigestSettings({ setup }: FieldsProps) {
               cancel="Annuler"
               confirm="Désactiver et effacer"
               danger
-              busy={setup.saving}
+              busy={busy}
               onCancel={() => setErasing(false)}
               onConfirm={() => void disableDigest()}
             />
@@ -1371,8 +1375,8 @@ function DigestSettings({ setup }: FieldsProps) {
               className="btn btn-primary"
               disabled={blocker !== null}
               aria-describedby={blocker === null ? undefined : `${id}-why`}
-              aria-disabled={setup.saving || undefined}
-              aria-busy={setup.saving || undefined}
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
               onClick={() => void saveDigest()}
             >
               Enregistrer
@@ -1389,6 +1393,8 @@ function DigestSettings({ setup }: FieldsProps) {
  * que le moteur garde possible pour sortir de là.
  */
 function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
+  // Une demande partie d’une autre ouverture attend le moteur : « Désactiver et effacer » attend aussi.
+  const busy = useStore((s) => setup.saving || s.digestPending);
   const [erasing, setErasing] = useState(false);
   useFocusBack(erasing);
   return (
@@ -1404,7 +1410,7 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
               cancel="Annuler"
               confirm="Désactiver et effacer"
               danger
-              busy={setup.saving}
+              busy={busy}
               onCancel={() => setErasing(false)}
               onConfirm={() => void disableDigest()}
             />

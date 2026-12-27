@@ -416,6 +416,11 @@ export interface State {
   /** `digest_state` a échoué (valeur illisible) : seul « Désactiver et effacer » reste possible. */
   digestUnreadable: string | null;
   /**
+   * Un « Activer », « Enregistrer » ou « Désactiver et effacer » attend le moteur : aucune autre de ces
+   * demandes ne part, même d’une fenêtre rouverte entre-temps, dont les boutons le montrent occupés.
+   */
+  digestPending: boolean;
+  /**
    * Assistant et réglages de la Synthèse (#1023) : la saisie, gardée le temps de la session pour
    * l’assistant, et les réponses du moteur. Jamais la clé du service. `null` : rien de saisi.
    */
@@ -712,6 +717,7 @@ let state: State = {
   digest: NO_DIGEST,
   digestError: null,
   digestUnreadable: null,
+  digestPending: false,
   digestSetup: null,
   digestEngine: NO_ENGINE,
   showRecovery: false,
@@ -1306,6 +1312,7 @@ function emptyAccount(): Partial<State> {
     digest: NO_DIGEST,
     digestError: null,
     digestUnreadable: null,
+    digestPending: false,
     digestSetup: null,
     digestEngine: NO_ENGINE,
     showRecovery: false,
@@ -2048,16 +2055,16 @@ let digestClosedByAgent = false;
  * réglages rangés `kept`), pour savoir ce qui a été saisi depuis ; `wizard` : une activation.
  */
 let digestSaving: { sent: string; kept: DigestConfig | null; opening: number; wizard: boolean } | null = null;
-/** L’ouverture de la fenêtre d’où est parti le dernier « Activer », « Enregistrer » ou « Désactiver », en cours ou fini. */
-let digestSentFrom = 0;
+/** Le jeton de la dernière demande partie (`digestPending`) : seule elle lève l’attente, pas une demande d’un compte quitté. */
+let digestRequest = 0;
 
 /**
- * Une demande répond, sa fenêtre changée entre-temps. Rouverte, la fenêtre repart de ce qui est rangé, sauf si
- * la dernière demande est partie d’elle : celle-ci la règle à son tour. Fermée, sa saisie n’a plus à revenir.
+ * Une demande répond, sa fenêtre changée entre-temps. Rouverte, la fenêtre repart de ce qui est rangé : aucune
+ * autre demande n’a pu partir d’elle (`digestPending`). Fermée, sa saisie n’a plus à revenir.
  */
 function digestLeftBehind() {
-  if (state.modal !== "digest") setState({ digestSetup: null });
-  else if (state.digestSetup?.opening !== digestSentFrom) openDigestSetup();
+  if (state.modal === "digest") openDigestSetup();
+  else setState({ digestSetup: null });
 }
 /** Le brouillon de la fenêtre à l’écran, tel qu’à son ouverture ou à son dernier enregistrement accepté. */
 let digestOpenedWith = "";
@@ -2321,7 +2328,8 @@ function digestActivated(digest: DigestState) {
  */
 export async function saveDigest() {
   const setup = state.digestSetup;
-  if (!setup || setup.saving) return;
+  // Une autre demande attend le moteur (`digestPending`) : celle-ci ne part pas, sa réponse rebâtira la fenêtre.
+  if (!setup || setup.saving || state.digestPending) return;
   const target = backend;
   const session = digestSession;
   const events = digestEvents;
@@ -2335,10 +2343,11 @@ export async function saveDigest() {
   const wizard = setup.kind === "setup";
   const saving = { sent: JSON.stringify(sent), kept, opening: setup.opening, wizard };
   digestSaving = saving;
-  digestSentFrom = setup.opening;
+  const request = ++digestRequest;
   digestLostWhileSaving = null;
   // L’issue dite fenêtre fermée, suivie de ce que la fenêtre a dit perdre en se fermant.
   const withLoss = (outcome: string) => (digestLostWhileSaving ? `${outcome} ${digestLostWhileSaving}` : outcome);
+  setState({ digestPending: true });
   patchSetup({ saving: true, error: null, notice: null });
   try {
     const digest = checkedDigest(await target.digestConfigure(sent));
@@ -2410,6 +2419,7 @@ export async function saveDigest() {
     }
   } finally {
     if (digestSaving === saving) digestSaving = null;
+    if (digestRequest === request) setState({ digestPending: false });
   }
 }
 
@@ -2493,13 +2503,14 @@ export async function digestRoomChoice(roomId: string, include: boolean): Promis
 /** « Désactiver et effacer » : le moteur efface réglages, clé et synthèses. Son issue est dite, fenêtre fermée ou non. */
 export async function disableDigest() {
   const setup = state.digestSetup;
-  if (!setup || setup.saving) return;
+  if (!setup || setup.saving || state.digestPending) return;
   const target = backend;
   const session = digestSession;
   const events = digestEvents;
   const live = digestTicket();
   const sameAccount = () => target === backend && session === digestSession;
-  digestSentFrom = setup.opening;
+  const request = ++digestRequest;
+  setState({ digestPending: true });
   patchSetup({ saving: true, error: null, notice: null });
   try {
     const digest = checkedDigest(await target.digestDisable());
@@ -2519,6 +2530,8 @@ export async function disableDigest() {
   } catch (e) {
     if (live()) patchSetup({ saving: false, error: errorText(e) });
     else if (sameAccount()) notify(`Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`);
+  } finally {
+    if (digestRequest === request) setState({ digestPending: false });
   }
 }
 

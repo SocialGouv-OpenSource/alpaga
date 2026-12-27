@@ -154,6 +154,8 @@ describe("brouillon de la Synthèse (#1023)", () => {
     const changes: [string, Partial<DigestConfig>][] = [
       ["matters", { answers: { ...answers, matters: ["Décisions"] } }],
       ["ordre de matters", { answers: { ...answers, matters: ["Échéances", "Décisions"] } }],
+      ["ordre de ignore", { answers: { ...answers, ignore: ["Annonces", "Bavardages"] } }],
+      ["model", { service: { ...sent2.service, model: "autre-modele" } }],
       ["mattersMore", { answers: { ...answers, mattersMore: "Les incidents" } }],
       ["ignore", { answers: { ...answers, ignore: ["Bavardages"] } }],
       ["ignoreMore", { answers: { ...answers, ignoreMore: "Les blagues" } }],
