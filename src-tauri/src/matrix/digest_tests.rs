@@ -916,6 +916,42 @@ async fn une_cle_en_casse_mixte_dans_l_hote_est_refusee() {
     assert!(!sent.iter().any(|(_, payload)| payload.to_string().contains(&lower)), "la clé est partie vers la page");
 }
 
+/// Le chemin d'une adresse garde sa casse : une clé en casse mixte collée
+/// telle quelle dans le chemin, puis saisie dans la fenêtre, est refusée.
+#[cfg(all(desktop, not(sans_tauri)))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_en_casse_mixte_dans_le_chemin_est_refusee() {
+    const MIXED: &str = "sk-proj-CleFactice-Chemin-AbCd-1540";
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    bench.service.clone().digest_configure(config_at(&format!("{SERVICE}/{MIXED}"))).await.expect("réglages rangés");
+    let refused = decide(&bench, true, Some(MIXED)).await.expect_err("clé rangée");
+    assert_eq!(format!("{refused:#}"), secret::ADDRESS_HOLDS_KEY);
+    assert_eq!(stored_key(&bench).await, None, "la clé est rangée");
+}
+
+/// Les réglages restés à une autre adresse (écriture en panne) : seule la
+/// recherche dans l'adresse en attente voit une clé en casse mixte tapée dans
+/// son hôte, et la refuse ; la clé rangée ne change pas.
+#[cfg(all(desktop, not(sans_tauri)))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_attente_divergente_qui_porte_la_cle_dans_son_hote_est_refusee() {
+    const MIXED: &str = "CleFactice-Divergente-Hote-1540";
+    let typed = format!("https://{MIXED}.exemple.fr/v1");
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    activate(&bench, config(), KEY).await;
+    let failure = super::super::saved::failure::on(&bench.service, b"alpaga.digest.config");
+    bench.service.clone().digest_configure(config_at(&typed)).await.expect_err("l'écriture des réglages en panne");
+    drop(failure);
+    let kept = read_state(&bench).await.config.map(|config| config.service.base_url);
+    assert_eq!(kept.as_deref(), Some(SERVICE), "les réglages n'ont pas gardé l'ancienne adresse");
+
+    let refused = decide(&bench, true, Some(MIXED)).await.expect_err("clé rangée");
+    assert_eq!(format!("{refused:#}"), secret::ADDRESS_HOLDS_KEY);
+    assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())), "la clé rangée a changé");
+}
+
 /// L'adresse du service va à la page : une adresse dont le chemin porte la clé
 /// est refusée, que la clé arrive par la fenêtre de confirmation ou soit déjà
 /// rangée, et la clé n'en est pas rangée.
