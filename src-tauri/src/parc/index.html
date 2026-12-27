@@ -38,7 +38,9 @@
   </div>
   <div class="bas"><div id="phrase"><p id="etat" role="status"></p><p id="etape"></p></div><div class="lecture"><p id="source"></p><button type="button" id="actualiser" hidden>Actualiser</button></div></div>
 </footer>
-<dialog id="guide" aria-labelledby="guide-titre">
+<!-- `role` paraît de trop, et ne l'est pas : sans lui, NVDA lit d'un bloc tout le texte de l'aide dès
+     qu'elle s'ouvre, avant « Micro coupé ». `guide-etat` reste pour cela avant ce texte. -->
+<dialog id="guide" role="dialog" aria-labelledby="guide-titre">
   <div class="rang"><h2 id="guide-titre">Parcourir le mur</h2><button type="button" class="carre fermer" aria-label="Fermer l’aide">×</button></div>
   <div id="guide-micro" hidden><button type="button" class="couper">Micro ouvert, couper</button><button type="button" class="continuer" hidden>Continuer l’écoute</button></div>
   <p id="guide-etat" role="status" hidden></p>
