@@ -1,7 +1,7 @@
 #!/bin/bash
 # Vérifie le .dmg Mac d'Alpaga, comme le fait le job « macos » de build.yml après chaque build :
 # somme de contrôle, binaires exécutables, signature valide sur les deux architectures (Apple
-# Silicon et Intel), version de src-tauri/tauri.conf.json, macOS 11 au minimum. Signature attendue :
+# Silicon et Intel), version et macOS minimal de src-tauri/tauri.conf.json. Signature attendue :
 # - adhoc (par défaut) : signature ad hoc, celle d'un build lancé à la main ;
 # - developer-id : certificat « Developer ID Application » de l'équipe d'Alpaga, horodaté par
 #   Apple, pour l'app (avec le « hardened runtime ») et pour le .dmg ;
@@ -28,6 +28,7 @@ esac
 DMG=$1
 RACINE=$(git rev-parse --show-toplevel)
 VERSION=$(node -p "require('$RACINE/src-tauri/tauri.conf.json').version")
+MINIMUM=$(node -p "require('$RACINE/src-tauri/tauri.conf.json').bundle.macOS.minimumSystemVersion")
 # L'équipe Apple d'Alpaga, la même pour le Mac et pour l'iPhone.
 EQUIPE=$(node -p "require('$RACINE/src-tauri/tauri.ios.conf.json').bundle.iOS.developmentTeam")
 
@@ -78,10 +79,12 @@ for fichier in "$app"/Contents/MacOS/*; do
 done
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist")
 [ "$version" = "$VERSION" ] || { echo "version de l'app : $version, attendue : $VERSION" >&2; ok=0; }
+minimum=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist")
+[ "$minimum" = "$MINIMUM" ] || { echo "macOS minimal de l'app : $minimum, attendu : $MINIMUM" >&2; ok=0; }
 # lipo -verify_arch n'accepte qu'une architecture à la fois.
 for arch in arm64 x86_64; do
   if lipo "$bin" -verify_arch "$arch"; then
-    grep -q 'minos 11\.0$' <<<"$(vtool -arch "$arch" -show-build "$bin")" || { echo "minimum macOS de $arch" >&2; ok=0; }
+    grep -q "minos ${MINIMUM//./\\.}\$" <<<"$(vtool -arch "$arch" -show-build "$bin")" || { echo "minimum macOS de $arch" >&2; ok=0; }
   else
     echo "architecture $arch absente : $(lipo -archs "$bin")" >&2
     ok=0
@@ -93,5 +96,5 @@ case "$SIGNATURE" in
   developer-id) signee="Developer ID de l'équipe $EQUIPE, sans notarisation" ;;
   notarisee) signee="Developer ID de l'équipe $EQUIPE, notarisé" ;;
 esac
-echo "Vérifié : $DMG (version $VERSION, x86_64 et arm64, $signee, macOS 11 minimum)"
+echo "Vérifié : $DMG (version $VERSION, x86_64 et arm64, $signee, macOS $MINIMUM minimum)"
 shasum -a 256 "$DMG"

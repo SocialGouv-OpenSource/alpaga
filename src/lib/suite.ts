@@ -2,6 +2,8 @@
 // les messages et les épinglés, et le menu qui les ouvre dans le navigateur.
 // Rien n’est demandé à ces services : l’adresse suffit à les reconnaître.
 
+import { trimEndOf } from "./format";
+
 export type ServiceId = "visio" | "docs" | "grist" | "fichiers" | "transfert";
 
 export interface SuiteService {
@@ -119,7 +121,7 @@ export function suiteLink(href: string): SuiteLink | null {
   if (url.protocol !== "https:") return null;
   const service = SUITE.find((s) => s.host === url.hostname);
   if (!service) return null;
-  const path = url.pathname.replace(/\/+$/, "");
+  const path = trimEndOf(url.pathname, /\//);
   if (service.id === "visio") {
     const code = path.slice(1);
     return VISIO_CODE.test(code) ? { service, href, room: visioRoom(code) } : null;

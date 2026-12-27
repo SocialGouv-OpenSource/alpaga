@@ -546,6 +546,12 @@ impl MatrixService {
     pub async fn digest_disable(self: Arc<Self>) -> Result<DigestState> {
         let client = self.client().await?;
         let store = self.saved_store().await?;
+        // Les listes des modèles en cours tiennent la clé : elles s'arrêtent avant
+        // même son effacement. Une liste qui arrive ensuite attend la base, que
+        // cette commande tient, et y trouve la clé effacée, sauf si son effacement
+        // échoue : l'erreur le dit.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        self.digest_erasures.send_modify(|erasures| *erasures += 1);
         // Avant l'arrêt de l'exécution, qui peut attendre iterion quelques secondes.
         let mut failed = secret::forget(&store).await.err();
         #[cfg(all(desktop, not(sans_tauri)))]
@@ -746,13 +752,12 @@ impl MatrixService {
             }
             (true, Some(key)) => {
                 let key = checked_key(key)?;
-                // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la clé.
+                // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la
+                // clé, quelle que soit l'adresse que gardent les réglages (une écriture en panne
+                // derrière l'attente leur laisse l'ancienne).
                 #[cfg(all(desktop, not(sans_tauri)))]
-                if let Some(refusal) = kept
-                    .config
-                    .as_ref()
-                    .filter(|config| config.service.base_url == pending.base_url)
-                    .and_then(|config| secret::key_refusal(&pending.base_url, key, config))
+                if let Some(refusal) =
+                    kept.config.as_ref().and_then(|config| secret::key_refusal(&pending.base_url, key, config))
                 {
                     return Err(anyhow::anyhow!(refusal));
                 }

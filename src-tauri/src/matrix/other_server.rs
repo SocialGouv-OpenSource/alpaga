@@ -223,7 +223,7 @@ impl MatrixService {
             Err(e) => {
                 // Une phrase d'ici, ou l'échec de la base locale : jamais le texte du serveur.
                 tracing::warn!("connexion à un autre serveur impossible : {e:#}");
-                let _ = std::fs::remove_dir_all(&dir);
+                Self::erase_store(dir).await;
                 return Err(e);
             }
         };

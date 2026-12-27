@@ -92,6 +92,11 @@ test("« Mon compte » : la signature mail se voit avant d'être copiée, avec l
   await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
   const fenetre = await ouvrirMonCompte(page);
   await expect(fenetre.getByRole("heading", { level: 3, name: "Signature mail" })).toBeVisible();
+  // L'aperçu est un groupe qui porte son nom, et son tableau n'est là que pour la mise
+  // en page : le lecteur d'écran ne l'annonce pas comme un tableau de données (#1473).
+  const apercu = fenetre.getByRole("group", { name: "Aperçu de la signature" });
+  await expect(apercu).toBeVisible();
+  await expect(apercu.locator("table")).toHaveAttribute("role", "presentation");
   const lien = fenetre.getByRole("link", { name: "Me contacter sur Tchap" });
   await expect(lien).toHaveAttribute("href", "https://matrix.to/#/@vous:demo");
   const copier = fenetre.getByRole("button", { name: "Copier la signature" });

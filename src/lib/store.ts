@@ -1186,7 +1186,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadMentionLog();
   if (session.kind === "ready") loadReminders();
   if (session.kind === "ready") loadDigest();
-  if (session.kind === "ready") loadDoNotDisturb();
+  if (session.kind === "ready") void loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
   if (session.kind === "loggedOut") {
     forgetAccount();

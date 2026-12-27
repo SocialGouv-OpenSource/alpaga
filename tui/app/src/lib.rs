@@ -21,5 +21,6 @@ pub mod saisie;
 pub mod sas;
 pub mod serveurs;
 pub mod sondages;
+pub mod transferer;
 pub mod trouve;
 pub mod vue;

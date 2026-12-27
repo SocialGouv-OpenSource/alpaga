@@ -2,7 +2,7 @@
 // texte, un lien matrix.to dans le HTML envoyé et le champ m.mentions, qui
 // notifie la personne (et tout le canal pour « @room »).
 
-import { fold } from "./format";
+import { fold, withoutOrganisation } from "./format";
 import { nameFromId, parsePermalink } from "./permalinks";
 import type { OutgoingMentions } from "./types";
 
@@ -15,8 +15,7 @@ export interface MentionRef {
 
 /** Texte inséré pour une personne : son nom, sans le « [Organisation] » que Tchap y ajoute. */
 export function mentionLabel(name: string): string {
-  const short = name.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
-  return `@${short || name.trim()}`;
+  return `@${withoutOrganisation(name) || name.trim()}`;
 }
 
 /** Lien d’une personne, comme ceux d’Element : Tchap et Element en font une pastille. */

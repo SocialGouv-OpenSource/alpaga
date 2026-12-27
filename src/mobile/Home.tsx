@@ -2,17 +2,18 @@
 // Les équipes (espaces Tchap), s’il y en a plusieurs, attendent dans un tiroir caché
 // par défaut (#269) : le bouton de l’en-tête ou un glissement vers la droite l’ouvre.
 
-import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
 import {
   IconAlert,
   IconBellOff,
-  IconPen,
   IconChevron,
+  IconClose,
   IconGlobe,
   IconGrid,
   IconHash,
   IconHome,
   IconLock,
+  IconPen,
   IconSearch,
   IconUsers,
 } from "../components/icons";
@@ -22,6 +23,7 @@ import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import { buildSections, withTeamInvites } from "../components/Navigation";
 import {
+  announce,
   canCreateChannels,
   inTeam,
   isDirect,
@@ -298,9 +300,15 @@ function DrawerFrame() {
       {...swipe}
     >
       <div ref={frame} tabIndex={-1} className="m-drawer" role="dialog" aria-modal="true" aria-labelledby="m-drawer-title">
-        <h2 id="m-drawer-title" className="m-drawer-title">
-          Équipes
-        </h2>
+        <div className="m-drawer-head">
+          <h2 id="m-drawer-title" className="m-drawer-title">
+            Équipes
+          </h2>
+          {/* Un lecteur d'écran n'atteint ni le voile ni le glissement : il lui faut un bouton (#1337). */}
+          <button type="button" className="m-icon-btn" aria-label="Fermer" onClick={closeTeams}>
+            <IconClose />
+          </button>
+        </div>
         {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
         <div className="flex-list" role="list">
           {rail.map((t) => {
@@ -359,6 +367,28 @@ export function SyncBanner() {
           <span>Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.</span>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * « Chargement de vos salons… », au lancement, tant que la liste n’est pas arrivée (RGAA 7.5,
+ * #1474). La phrase est dite par la région `status` de l’app, déjà en place (`announce`) : une
+ * région montée en même temps que son texte n’est pas toujours lue, et l’élément visible n’en
+ * porte pas, pour ne pas risquer de la dire deux fois. Même remède que #1462.
+ *
+ * Dite seulement si l’attente dure : un lancement qui n’attend pas (la démo, des salons déjà
+ * là) reste silencieux.
+ */
+function ChargementSalons() {
+  useEffect(() => {
+    const dit = window.setTimeout(() => announce("Chargement de vos salons…"), 500);
+    return () => window.clearTimeout(dit);
+  }, []);
+  return (
+    <div className="m-empty">
+      <div className="spinner" />
+      Chargement de vos salons…
     </div>
   );
 }
@@ -470,12 +500,7 @@ export function Home() {
               </div>
             );
           })}
-          {channels.length === 0 && teamInvites.length === 0 && (
-            <div className="m-empty">
-              <div className="spinner" />
-              Chargement de vos salons…
-            </div>
-          )}
+          {channels.length === 0 && teamInvites.length === 0 && <ChargementSalons />}
           {realTeam && (
             <button type="button" className="m-row m-row-action" onClick={() => openModal("browse")}>
               <span className="m-room-icon">

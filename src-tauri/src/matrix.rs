@@ -387,6 +387,11 @@ pub struct MatrixService {
     /// la session, pour que la sortie de l'app arrête iterion sans l'attendre.
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_handle: StdMutex<Option<crate::iterion::workflow::Handle>>,
+    /// Synthèse : « Désactiver et effacer » et la déconnexion le signalent
+    /// aux listes des modèles en cours, qui tiennent la clé du service
+    /// (`digest/run.rs`).
+    #[cfg(all(desktop, not(sans_tauri)))]
+    digest_erasures: tokio::sync::watch::Sender<u64>,
     access_rules: StdMutex<HashMap<String, AccessRule>>,
     /// Ce que la synthèse a annoncé de ses canaux, pour l'annoncer de nouveau
     /// quand la liste des salons le change (`digest.rs`).
@@ -488,6 +493,8 @@ impl MatrixService {
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_handle: StdMutex::new(None),
+            #[cfg(all(desktop, not(sans_tauri)))]
+            digest_erasures: tokio::sync::watch::Sender::new(0),
             access_rules: StdMutex::new(HashMap::new()),
             digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
             access_asked: StdMutex::new(None),
@@ -584,7 +591,10 @@ impl MatrixService {
         dir: &Path,
         passphrase: &str,
     ) -> Result<Client> {
-        std::fs::create_dir_all(dir).context("création de la base locale")?;
+        let created = dir.to_owned();
+        tauri::async_runtime::spawn_blocking(move || std::fs::create_dir_all(created))
+            .await?
+            .context("création de la base locale")?;
         // iPhone : le dossier de toutes les bases reste hors des sauvegardes. Une
         // base d'avant cette version l'est à la reprise suivante de la session.
         #[cfg(target_os = "ios")]
@@ -731,10 +741,16 @@ impl MatrixService {
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
-            let _ = std::fs::remove_dir_all(&dir);
+            Self::erase_store(dir).await;
             return Err(e);
         }
         self.keep_and_start(client, homeserver, store_id, passphrase, false).await
+    }
+
+    /// Efface la base d'un compte, qui peut être lourde, hors des fils du moteur
+    /// (#1336). Un échec ne se dit pas : le lancement suivant réessaie.
+    async fn erase_store(dir: PathBuf) {
+        let _ = tauri::async_runtime::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
     }
 
     /// Une fois connecté : range la session dans le trousseau, et l'ouvre.
@@ -755,7 +771,8 @@ impl MatrixService {
             Err(e) if storage::missing_keyring(&e) => {
                 tracing::warn!("pas de trousseau, session gardée jusqu'à la fermeture : {e:#}");
                 // Sa base ne resservira pas : marquée, elle partira au lancement suivant (#547).
-                if let Err(e) = std::fs::write(dir.join(UNSAVED_MARK), b"") {
+                let mark = dir.join(UNSAVED_MARK);
+                if let Err(e) = tauri::async_runtime::spawn_blocking(move || std::fs::write(mark, b"")).await? {
                     tracing::warn!("base locale non marquée : {e}");
                 }
             }
@@ -1564,6 +1581,10 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            // Synthèse : les listes des modèles en cours tiennent la clé ; elles
+            // s'arrêtent avant l'effacement de la base qui la range.
+            #[cfg(all(desktop, not(sans_tauri)))]
+            self.digest_erasures.send_modify(|erasures| *erasures += 1);
             // Synthèse (#1021) : iterion s'arrête et son dossier de travail
             // s'efface avant la base du compte, qui le contient.
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -1576,7 +1597,7 @@ impl MatrixService {
             }
             let dir = active.store_dir.clone();
             drop(active);
-            let _ = std::fs::remove_dir_all(&dir);
+            Self::erase_store(dir).await;
         }
         self.app.clear_session();
         self.session_kept.store(false, Ordering::Relaxed);

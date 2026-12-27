@@ -222,6 +222,7 @@ const NOMMES = [
   "textbox",
   "searchbox",
   "combobox",
+  "listbox",
   "checkbox",
   "radio",
   "switch",

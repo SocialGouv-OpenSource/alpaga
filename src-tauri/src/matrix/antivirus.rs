@@ -290,10 +290,15 @@ impl MatrixService {
     pub async fn media_export(&self, event_id: String, dir: &Path) -> Result<PathBuf> {
         let event_id = EventId::parse(&event_id)?;
         let (files, bytes) = self.clean_file(&event_id).await?;
-        clear_exports(dir);
-        *self.antivirus.exports.lock().unwrap() = Some(dir.to_path_buf());
-        fs::create_dir_all(dir).context("dossier des copies à partager inaccessible")?;
-        write_new(dir, &safe_name(&files.name), &bytes)
+        let dir = dir.to_path_buf();
+        *self.antivirus.exports.lock().unwrap() = Some(dir.clone());
+        // Hors des fils du moteur : le fichier peut être lourd (#1336).
+        tauri::async_runtime::spawn_blocking(move || {
+            clear_exports(&dir);
+            fs::create_dir_all(&dir).context("dossier des copies à partager inaccessible")?;
+            write_new(&dir, &safe_name(&files.name), &bytes)
+        })
+        .await?
     }
 
     /// Le fichier d'une pièce jointe, déchiffré, après le feu vert de l'antivirus.
@@ -696,7 +701,7 @@ impl IncomingResponse for ScanResponse {
 
 #[cfg(test)]
 mod tests {
-    use crate::matrix::session_tests::mock_server;
+    use crate::matrix::session_tests::{FauxServeur, mock_server};
     use std::sync::Arc;
 
     use matrix_sdk::{
@@ -714,7 +719,7 @@ mod tests {
 
     use super::*;
 
-    async fn scanner() -> (MatrixMockServer, Client) {
+    async fn scanner() -> (FauxServeur, Client) {
         let server = mock_server().await;
         server.mock_versions().ok().mount().await;
         let client = server.client_builder().build().await;
