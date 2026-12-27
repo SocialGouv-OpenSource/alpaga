@@ -3012,15 +3012,33 @@ impl MatrixService {
         format!("{room_id}#pins")
     }
 
+    /// La timeline d'un canal, sans les réponses des fils, ou celle d'un fil.
+    fn live_focus(thread_root: Option<&str>) -> Result<TimelineFocus> {
+        Ok(match thread_root {
+            Some(root) => TimelineFocus::Thread { thread_id: EventId::parse(root)? },
+            None => TimelineFocus::Live { hide_threaded_events: true },
+        })
+    }
+
+    async fn build_timeline(room: &Room, focus: TimelineFocus) -> Result<Arc<Timeline>> {
+        // Les accusés posés sur un changement de membre passent au message
+        // précédent : l'interface ne les affiche que sur les messages.
+        let timeline = room
+            .timeline_builder()
+            .with_focus(focus)
+            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+            .build()
+            .await
+            .context("ouverture du canal")?;
+        Ok(Arc::new(timeline))
+    }
+
     /// Ouvre un canal ou un fil. Sa timeline se construit sans le verrou de la session
     /// (#1549) : quand le serveur tarde, seul ce canal attend. Une seconde ouverture
     /// attend la première ; une fermeture arrête les deux.
     pub async fn timeline_open(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
         let key = Self::key(&room_id, thread_root.as_deref());
-        let focus = match &thread_root {
-            Some(root) => TimelineFocus::Thread { thread_id: EventId::parse(root)? },
-            None => TimelineFocus::Live { hide_threaded_events: true },
-        };
+        let focus = Self::live_focus(thread_root.as_deref())?;
         let opening = Arc::new(Opening::new(false));
         let room = loop {
             let mut guard = self.active.lock().await;
@@ -3056,15 +3074,8 @@ impl MatrixService {
             break room;
         };
         let mut closed = opening.subscribe();
-        // Les accusés posés sur un changement de membre passent au message
-        // précédent : l'interface ne les affiche que sur les messages.
-        let build = room
-            .timeline_builder()
-            .with_focus(focus)
-            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
-            .build();
         let timeline = tokio::select! {
-            built = build => Arc::new(built.context("ouverture du canal")?),
+            built = Self::build_timeline(&room, focus) => built?,
             _ = closed.wait_for(|closed| *closed) => return Ok(()),
         };
         let mut guard = self.active.lock().await;
@@ -3309,7 +3320,13 @@ impl MatrixService {
             return Ok(timeline);
         }
         self.clone().timeline_open(room_id.to_owned(), thread.map(str::to_owned)).await?;
-        existing(&*self.active.lock().await).context("timeline indisponible")
+        if let Some(timeline) = existing(&*self.active.lock().await) {
+            return Ok(timeline);
+        }
+        // Fermé pendant son ouverture (#1549) : l'action demandée, un envoi par exemple, se
+        // fait quand même. Sur une timeline à part : le canal, quitté, ne se rouvre pas.
+        let room = self.client().await?.get_room(&RoomId::parse(room_id)?).context("salon introuvable")?;
+        Self::build_timeline(&room, Self::live_focus(thread)?).await
     }
 
     async fn timeline_task(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>) {

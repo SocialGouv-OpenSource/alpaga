@@ -11,10 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use matrix_sdk::test_utils::wiremock::{Mock, Request, ResponseTemplate, matchers::method};
+use matrix_sdk::{
+    ruma::event_id,
+    test_utils::wiremock::{Mock, Request, ResponseTemplate, matchers::method},
+};
 use serde_json::json;
 
 use super::{
+    messages_tests::received,
     session_tests::{Bench, FauxServeur, PATIENCE, mock_server},
     unread_tests::{OTHER, message, open_session, room, sync, timeline_with},
 };
@@ -152,6 +156,26 @@ async fn un_canal_ferme_pendant_son_ouverture_ne_reste_pas_ouvert() {
     assert!(essai.lent_ouvert().await);
     let (messages, _) = timeline_with(&essai.bench, LENT, None, 1).await;
     assert_eq!(messages[0].1, "$lent");
+}
+
+/// Un message envoyé pendant que son canal s'ouvre part quand même, le canal fermé
+/// entre-temps. Il ne rouvre pas le canal, que personne ne regarde plus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_message_envoye_pendant_l_ouverture_part_meme_canal_ferme() {
+    let essai = Essai::new().await;
+    essai.serveur.mock_room_send().ok(event_id!("$envoi")).mount().await;
+    let ouverture = essai.ouvrir_lent().await;
+    let service = essai.bench.service.clone();
+    let envoi = tokio::spawn(service.send_message(LENT.into(), None, "À demain".into(), None, Vec::new(), None));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    essai.bench.service.timeline_close(LENT.into(), None).await;
+    finie(ouverture, "ouverture, fermée").await.unwrap();
+
+    essai.repond();
+    finie(envoi, "envoi").await.unwrap();
+    let recus = received(&essai.serveur, "/send/m.room.message/", 1).await;
+    assert_eq!(recus[0].1["body"], "À demain");
+    assert!(!essai.lent_ouvert().await, "rouvert par l'envoi");
 }
 
 /// Le panneau « Fichiers » d'un canal qui attend le serveur ne retient pas les autres.

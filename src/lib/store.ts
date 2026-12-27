@@ -2213,6 +2213,8 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
   }
+  // Quitté avant de s’ouvrir (#1549) : personne n’a vu ses messages, ils restent non lus.
+  if (state.channelId !== roomId) return;
   void loadRights(roomId);
   if ((channel.unread || channel.mentions) && roomId !== heldUnread) void backend.markRead(roomId).catch(() => {});
 }
