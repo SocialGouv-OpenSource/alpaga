@@ -84,8 +84,8 @@ const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
 const NO_CONFIRMED_KEY: &str = "Aucune clé n'est confirmée pour cette adresse\u{a0}: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
 const BUSY: &str = "Une synthèse est déjà en cours.";
 const DISABLED: &str = "La synthèse n'est pas activée.";
-/// Une liste des modèles arrêtée par « Désactiver et effacer ».
-const ERASED: &str = "La liste des modèles est arrêtée\u{a0}: la synthèse a été désactivée et effacée.";
+/// Une liste des modèles arrêtée par « Désactiver et effacer » ou la déconnexion.
+const ERASED: &str = "La liste des modèles est arrêtée\u{a0}: la clé du service a été effacée de cet appareil.";
 /// Un rythme rangé que les réglages refuseraient.
 const BAD_SCHEDULE: &str = "Le rythme de la synthèse est illisible\u{a0}: enregistrez de nouveau ses réglages.";
 /// Un mot qu'iterion ne donne pas.
@@ -869,22 +869,24 @@ fn drafted(summary: Summary, batch: &Batch, now: u64) -> Result<DigestEntry> {
     })
 }
 
-/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent :
-/// les `MODELS` premiers, et le journal dit la coupe sans aucun nom.
 /// `listing`, une demande qui tient la clé du service, arrêtée par
-/// « Désactiver et effacer » (`digest_erasures`). Abandonnée, une demande qui
-/// se connecte encore ne part pas ; une demande déjà partie l'était avant
-/// l'effacement.
+/// « Désactiver et effacer » ou la déconnexion (`digest_erasures`). Le signal
+/// est regardé avant la demande : une fois là, elle n'avance plus d'un pas.
+/// Abandonnée, une demande qui se connecte encore ne part pas ; une demande
+/// déjà partie l'était avant l'effacement.
 async fn until_erased<T>(
     mut erased: tokio::sync::watch::Receiver<u64>,
     listing: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
     tokio::select! {
-        listed = listing => listed,
+        biased;
         _ = erased.changed() => Err(anyhow!(ERASED)),
+        listed = listing => listed,
     }
 }
 
+/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent :
+/// les `MODELS` premiers, et le journal dit la coupe sans aucun nom.
 async fn models_of(service: &Service) -> Result<Vec<String>> {
     let client = workflow::models_client(workflow::MODELS_LIMIT)?;
     let listed = workflow::models(&client, service).await?;

@@ -387,8 +387,9 @@ pub struct MatrixService {
     /// la session, pour que la sortie de l'app arrête iterion sans l'attendre.
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_handle: StdMutex<Option<crate::iterion::workflow::Handle>>,
-    /// Synthèse : « Désactiver et effacer » le signale aux listes des modèles
-    /// en cours, qui tiennent la clé du service (`digest/run.rs`).
+    /// Synthèse : « Désactiver et effacer » et la déconnexion le signalent
+    /// aux listes des modèles en cours, qui tiennent la clé du service
+    /// (`digest/run.rs`).
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_erasures: tokio::sync::watch::Sender<u64>,
     access_rules: StdMutex<HashMap<String, AccessRule>>,
@@ -1580,6 +1581,10 @@ impl MatrixService {
             for handle in active.timelines.values() {
                 handle.abort();
             }
+            // Synthèse : les listes des modèles en cours tiennent la clé ; elles
+            // s'arrêtent avant l'effacement de la base qui la range.
+            #[cfg(all(desktop, not(sans_tauri)))]
+            self.digest_erasures.send_modify(|erasures| *erasures += 1);
             // Synthèse (#1021) : iterion s'arrête et son dossier de travail
             // s'efface avant la base du compte, qui le contient.
             #[cfg(all(desktop, not(sans_tauri)))]

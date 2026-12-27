@@ -546,11 +546,13 @@ impl MatrixService {
     pub async fn digest_disable(self: Arc<Self>) -> Result<DigestState> {
         let client = self.client().await?;
         let store = self.saved_store().await?;
-        // Avant l'arrêt de l'exécution, qui peut attendre iterion quelques secondes.
-        let mut failed = secret::forget(&store).await.err();
-        // Les listes des modèles en cours tiennent la clé : elles s'arrêtent maintenant.
+        // Les listes des modèles en cours tiennent la clé : elles s'arrêtent avant
+        // même son effacement. Une liste qui arrive ensuite attend la base, que
+        // cette commande tient, et y trouve la clé effacée.
         #[cfg(all(desktop, not(sans_tauri)))]
         self.digest_erasures.send_modify(|erasures| *erasures += 1);
+        // Avant l'arrêt de l'exécution, qui peut attendre iterion quelques secondes.
+        let mut failed = secret::forget(&store).await.err();
         #[cfg(all(desktop, not(sans_tauri)))]
         let swept = self.digest_halted().await;
         for key in [CONFIG_KEY, PENDING_KEY, ENTRIES_KEY, SEEN_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY] {

@@ -1141,39 +1141,162 @@ async fn la_liste_des_modeles_ne_garde_que_ceux_que_les_reglages_acceptent() {
     assert_eq!(models, ["modele-a", "fournisseur/modele-b=c"]);
 }
 
-/// « Désactiver et effacer » arrête une liste des modèles en cours, qui tient
-/// la clé du service : elle rend l'arrêt aussitôt, sans attendre le service.
-/// Le même abandon empêche de partir une demande qui se connecte encore.
+/// Ce qu'envoie chaque connexion d'un faux service : son rang, et ce qu'elle a
+/// lu (`None` : connexion fermée).
+type Sent = tokio::sync::mpsc::UnboundedReceiver<(usize, Option<Vec<u8>>)>;
+
+/// Un faux service https qui accepte la connexion, lit le ClientHello et ne
+/// répond jamais : une demande qui s'y adresse se connecte encore. Rend son
+/// adresse, et ce que chaque connexion lui envoie.
+async fn silent_service() -> (String, Sent) {
+    use tokio::io::AsyncReadExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        for rank in 1.. {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut read = vec![0u8; 65536];
+                loop {
+                    match socket.read(&mut read).await {
+                        Ok(0) | Err(_) => {
+                            let _ = tx.send((rank, None));
+                            return;
+                        }
+                        Ok(count) => {
+                            let _ = tx.send((rank, Some(read[..count].to_vec())));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    (format!("https://127.0.0.1:{port}/v1"), rx)
+}
+
+/// Attend que `count` listes des modèles aient joint le service et envoyé
+/// leur ClientHello.
+async fn connecting(sent: &mut Sent, count: usize) {
+    let mut seen = Vec::new();
+    while seen.len() < count {
+        let (rank, read) = tokio::time::timeout(Duration::from_secs(10), sent.recv())
+            .await
+            .expect("une liste des modèles n'a pas joint le service")
+            .expect("le faux service s'est arrêté");
+        assert!(read.is_some(), "connexion fermée avant l'effacement");
+        if !seen.contains(&rank) {
+            seen.push(rank);
+        }
+    }
+}
+
+/// La phrase d'une liste des modèles arrêtée, 5 s au plus après l'effacement.
+async fn stopped(list: tokio::task::JoinHandle<Result<Vec<String>>>) -> String {
+    let ended = tokio::time::timeout(Duration::from_secs(5), list)
+        .await
+        .expect("la liste attend encore le service après l'effacement")
+        .unwrap();
+    refusal("liste en cours à l'effacement", ended)
+}
+
+/// Les `count` connexions se ferment, sans rien qui porte la clé.
+async fn closed_without_key(sent: &mut Sent, count: usize) {
+    let mut closed = Vec::new();
+    while closed.len() < count {
+        let (rank, read) = tokio::time::timeout(Duration::from_secs(5), sent.recv())
+            .await
+            .expect("une connexion au service reste ouverte")
+            .expect("le faux service s'est arrêté");
+        match read {
+            None if !closed.contains(&rank) => closed.push(rank),
+            None => {}
+            Some(read) => assert!(!String::from_utf8_lossy(&read).contains(KEY), "la clé est partie"),
+        }
+    }
+}
+
+/// « Désactiver et effacer » arrête les listes des modèles en cours, demandées
+/// par la commande elle-même : deux listes en pleine poignée de main TLS
+/// rendent l'arrêt aussitôt, leurs connexions se ferment, et la clé ne part
+/// pas.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desactiver_arrete_une_liste_des_modeles_en_cours() {
     let server = mock_server().await;
     let bench = session(&server).await;
     configure(&bench, config()).await;
-    let slow = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/v1/models"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "data": [{ "id": "modele-a" }] }))
-                .set_delay(Duration::from_secs(60)),
-        )
-        .mount(&slow)
-        .await;
-    let erased = bench.service.digest_erasures.subscribe();
-    let local = Service::local(slow.uri(), KEY.to_owned());
-    let listing = tokio::spawn(async move { until_erased(erased, models_of(&local)).await });
-    let started = Instant::now();
-    while slow.received_requests().await.unwrap_or_default().is_empty() {
-        assert!(started.elapsed() < Duration::from_secs(10), "la liste des modèles n'est pas partie");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let (base, mut sent) = silent_service().await;
+    secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
+    let lists = [
+        tokio::spawn(bench.service.clone().digest_models(base.clone())),
+        tokio::spawn(bench.service.clone().digest_models(base.clone())),
+    ];
+    connecting(&mut sent, 2).await;
 
     bench.service.clone().digest_disable().await.expect("désactivée");
-    let stopped = tokio::time::timeout(Duration::from_secs(10), listing)
-        .await
-        .expect("la liste attend encore le service après l'effacement")
-        .unwrap();
-    assert_eq!(refusal("liste en cours à l'effacement", stopped), ERASED);
+    for list in lists {
+        assert_eq!(stopped(list).await, ERASED);
+    }
+    closed_without_key(&mut sent, 2).await;
+}
+
+/// La déconnexion efface la base, clé comprise : une liste des modèles en
+/// cours, qui tient la clé, s'arrête aussi.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_deconnexion_arrete_une_liste_des_modeles_en_cours() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let (base, mut sent) = silent_service().await;
+    secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
+    let list = tokio::spawn(bench.service.clone().digest_models(base.clone()));
+    connecting(&mut sent, 1).await;
+
+    bench.service.clone().logout().await.expect("déconnecté");
+    assert_eq!(stopped(list).await, ERASED);
+    closed_without_key(&mut sent, 1).await;
+}
+
+/// « Désactiver et effacer » arrête une liste des modèles en cours dès son
+/// début, sans attendre l'arrêt d'iterion, qui peut durer plusieurs secondes :
+/// ici, un descendant sorti de son groupe le fait attendre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desactiver_arrete_la_liste_sans_attendre_iterion() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    history(&server, two_messages()).await;
+    configure(&bench, config()).await;
+    let dir = Dir::new();
+    let pid = dir.0.join("pid");
+    let script = format!(
+        "setsid sh -c 'sleep 5' &\necho $$ > {pid}.ecrit && mv {pid}.ecrit {pid}\nexec sleep 120\n",
+        pid = quoted(&pid)
+    );
+    install(&bench, &dir, &script);
+    let hanging = start(&bench);
+    until("iterion lancé", || running(&pid)).await;
+    let (base, mut sent) = silent_service().await;
+    secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
+    let list = tokio::spawn(bench.service.clone().digest_models(base.clone()));
+    connecting(&mut sent, 1).await;
+
+    let begun = Instant::now();
+    let disable = tokio::spawn(bench.service.clone().digest_disable());
+    let said = stopped(list).await;
+    let list_stopped = begun.elapsed();
+    ended(disable).await.expect("désactivée");
+    let disabled = begun.elapsed();
+    let _ = ended(hanging).await;
+    assert_eq!(said, ERASED);
+    assert!(
+        disabled > Duration::from_millis(1500),
+        "l'arrêt d'iterion n'a pas attendu : l'essai ne prouve rien ({disabled:?})"
+    );
+    assert!(
+        list_stopped < Duration::from_millis(1000),
+        "la liste ne s'est arrêtée qu'après {list_stopped:?}, avec l'arrêt d'iterion ({disabled:?})"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
