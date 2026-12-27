@@ -250,6 +250,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Téléphone
 
+- [ ] Fenêtres longues (#1467), sur l’iPhone et sur Android : Compte, « Apparence », puis glisser vers le haut : la fenêtre défile jusqu’à « Terminé », et rien ne passe sous l’heure. Même chose dans « Mon compte », puis téléphone couché. Dans « Créer un canal », clavier ouvert, on atteint « Créer le canal » ; dans « Créer un sondage », « Créer le sondage » reste au-dessus du clavier.
 - [ ] Aperçus de liens (#582) : un message envoyé depuis Element ou Tchap web avec un lien qui a un aperçu montre sa carte sous le texte : titre et description sur deux lignes au plus, puis le site. Le bouton de la carte, assez grand pour le doigt, ouvre le lien dans le navigateur ; un appui long sur la carte ouvre les actions du message.
 - [ ] Aperçu retiré (#628) : écrire un lien, attendre sa carte, cliquer le × (bulle « Retirer l’aperçu : il ne partira pas avec le message »). « Remettre l’aperçu de … » prend sa place et la fait revenir ; effacer le lien le fait disparaître. Envoyé sans carte, le message part sans aperçu.
 - [ ] Connexion perdue (#572) : Alpaga ouvert, passer en mode avion. Au bout d’environ 15 s, un bandeau jaune « Pas de réseau… » (#1544) apparaît en haut de la liste des canaux, et sous l’en-tête d’un canal ouvert. VoiceOver et TalkBack l’annoncent. Le réseau revenu, il disparaît.

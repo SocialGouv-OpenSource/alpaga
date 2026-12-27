@@ -913,10 +913,11 @@ html.mobile .filter-chip {
   font-size: 13.5px;
 }
 
-/* Fenêtres du bureau en plein écran */
+/* Fenêtres du bureau en plein écran. Plus haute que l’écran, une fenêtre garde sa hauteur et
+   c’est le voile qui défile (#1467) : étirée à celle du voile, son bas ne s’atteignait pas. */
 html.mobile .overlay {
   padding: 0 !important;
-  align-items: stretch;
+  align-items: flex-start;
   background: var(--bg);
   animation: m-fade 0.15s;
 }
@@ -930,7 +931,20 @@ html.mobile .dialog-wide {
   min-height: 100%;
   border-radius: 0;
   box-shadow: none;
+  /* Sans quoi un bas collé (« Créer un sondage ») suivrait la fenêtre, et non le voile. */
+  overflow: visible;
   padding: var(--sat) var(--sar) var(--sab) var(--sal);
+}
+/* Ce qui défile ne passe pas sous l’heure et la batterie. */
+html.mobile .overlay::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: var(--sat);
+  background: var(--raised);
 }
 /* La fenêtre suit la hauteur visible (--app-h), comme .m-sheet-backdrop : sur l’iPhone,
    le clavier ne rétrécit que la zone visible et cachait le bas de la fenêtre (#701). */
