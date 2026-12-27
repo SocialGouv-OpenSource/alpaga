@@ -16,9 +16,10 @@ use matrix_sdk::{
     Client,
     authentication::matrix::MatrixSession,
     encryption::VerificationState,
-    ruma::{OwnedUserId, UserId},
+    linked_chunk::{LinkedChunkId, Update},
+    ruma::{OwnedUserId, RoomId, UserId},
     test_utils::wiremock::{
-        Mock, Request, ResponseTemplate,
+        Mock, MockBuilder, Request, ResponseTemplate,
         matchers::{any, method, path_regex},
     },
 };
@@ -78,16 +79,27 @@ impl Serveur {
     /// La panne commence. À monter après les réponses propres à l'essai : wiremock
     /// décale les réponses qu'on retire quand leurs priorités diffèrent.
     async fn tombe(&self, touche: &'static [&'static str]) {
+        self.monter_panne(touche, |reponse| {
+            reponse.respond_with(ResponseTemplate::new(503).set_body_string("Service Unavailable"))
+        })
+        .await;
+    }
+
+    /// Le réseau coupe : la connexion se ferme sans aucune réponse.
+    async fn coupe(&self, touche: &'static [&'static str]) {
+        self.monter_panne(touche, |reponse| {
+            reponse.respond_with_err(|_: &Request| std::io::Error::from(std::io::ErrorKind::ConnectionReset))
+        })
+        .await;
+    }
+
+    async fn monter_panne(&self, touche: &'static [&'static str], reponse: impl FnOnce(MockBuilder) -> Mock) {
         self.panne.store(true, Ordering::Relaxed);
         let panne = self.panne.clone();
-        Mock::given(any())
-            .and(move |requete: &Request| {
-                panne.load(Ordering::Relaxed) && touche.iter().any(|mot| requete.url.path().contains(mot))
-            })
-            .respond_with(ResponseTemplate::new(503).set_body_string("Service Unavailable"))
-            .with_priority(1)
-            .mount(self.faux.server())
-            .await;
+        let demande = Mock::given(any()).and(move |requete: &Request| {
+            panne.load(Ordering::Relaxed) && touche.iter().any(|mot| requete.url.path().contains(mot))
+        });
+        reponse(demande).with_priority(1).mount(self.faux.server()).await;
     }
 
     fn revient(&self) {
@@ -260,6 +272,76 @@ async fn synchronisation_refusee_a_chaque_reprise() {
         .until_emitted(|| (recus().len() >= 3).then_some(()).ok_or(format!("trois pannes attendues : {:?}", recus())))
         .await;
     assert!(recus().iter().all(|marche| marche == &json!(false)), "{:?}", recus());
+}
+
+/// Attend que la synchronisation ait raté trois fois : bien après les deux reprises
+/// ratées qui font douter du cache.
+async fn trois_echecs(bench: &Bench, deja: usize) {
+    let echecs = || bench.emitted("sync-status").split_off(deja).iter().filter(|marche| **marche == false).count();
+    bench.until_emitted(|| (echecs() >= 3).then_some(()).ok_or(format!("{} échec(s) sur trois", echecs()))).await;
+}
+
+/// Le serveur refuse la synchronisation (#1551) : le cache n'y est pour rien, les
+/// messages gardés restent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_gardes_quand_le_serveur_refuse() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    trois_echecs(&bench, deja).await;
+    message_lisible(&bench).await;
+}
+
+/// Le réseau coupe la synchronisation sans réponse (#1551) : de même.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_gardes_quand_le_reseau_coupe() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.coupe(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    trois_echecs(&bench, deja).await;
+    message_lisible(&bench).await;
+}
+
+/// Le cache lui-même est abîmé (#562) : sa base refuse chaque synchronisation. Il est
+/// vidé, et les nouveaux messages arrivent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cache_abime_vide_et_synchronisation_repartie() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    let (_, deja) = relancer(&mut bench).await;
+    message_lisible(&bench).await;
+
+    // La base perd les morceaux du canal, que l'app garde encore en mémoire.
+    let client = bench.service.client().await.unwrap();
+    let canal = RoomId::parse(CANAL).unwrap();
+    let base = client.event_cache_store().lock().await.unwrap();
+    let base = base.as_clean().expect("cache d'événements");
+    base.handle_linked_chunk_updates(LinkedChunkId::Room(&canal), vec![Update::Clear]).await.unwrap();
+    drop((base, client));
+    let nouveau = message(&user_id(), "$nouveau", 3, "Nouveau");
+    let salon = json!({ "initial": false, "limited": true, "prev_batch": "p1", "timeline": [nouveau] });
+    Mock::given(method("POST"))
+        .and(path_regex("/sync$"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "pos": "2", "lists": {}, "rooms": { CANAL: salon }, "extensions": {} }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .with_priority(1)
+        .mount(serveur.faux.server())
+        .await;
+
+    bench
+        .until_emitted(|| {
+            let recus = bench.emitted("sync-status").split_off(deja);
+            let repartie = recus.contains(&json!(false)) && recus.last() == Some(&json!(true));
+            repartie.then_some(()).ok_or(format!("une panne puis le retour attendus : {recus:?}"))
+        })
+        .await;
+    let (messages, _) = timeline_with(&bench, CANAL, None, 1).await;
+    assert_eq!(messages.last().unwrap().1, "$nouveau");
 }
 
 /// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de
