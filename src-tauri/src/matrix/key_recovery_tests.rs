@@ -28,7 +28,7 @@ use serde_json::json;
 
 use super::{
     Me,
-    session_tests::{Bench, open_for, user_id},
+    session_tests::{Bench, open_for, quiet_sliding_sync, user_id},
 };
 use crate::model::SessionState;
 
@@ -178,7 +178,12 @@ async fn server_with_secret_storage() -> MatrixMockServer {
 }
 
 /// La session rangée, ouverte contre ce serveur comme au lancement de l'app.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s (#1425).
 async fn open_session(server: &MatrixMockServer) -> Bench {
+    quiet_sliding_sync(server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
     bench.add_store("base");
