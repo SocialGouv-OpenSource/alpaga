@@ -333,13 +333,15 @@ async fn cache_abime_vide_et_synchronisation_repartie() {
         .mount(serveur.faux.server())
         .await;
 
-    trois_echecs(&bench, deja).await;
     bench
         .until_emitted(|| {
-            let dernier = bench.emitted("sync-status").pop();
-            (dernier == Some(json!(true))).then_some(()).ok_or(format!("retour attendu : {dernier:?}"))
+            let recus = bench.emitted("sync-status").split_off(deja);
+            let repartie = recus.contains(&json!(false)) && recus.last() == Some(&json!(true));
+            repartie.then_some(()).ok_or(format!("une panne puis le retour attendus : {recus:?}"))
         })
         .await;
+    let (messages, _) = timeline_with(&bench, CANAL, None, 1).await;
+    assert_eq!(messages.last().unwrap().1, "$nouveau");
 }
 
 /// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de

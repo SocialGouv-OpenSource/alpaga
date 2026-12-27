@@ -21,10 +21,13 @@
 //! Une reprise qui rate deux fois de suite peut venir du cache d'événements
 //! (#562) : repris d'une ancienne version, il a renvoyé une erreur de sa base
 //! à chaque synchronisation (`QueryReturnedNoRows`), et l'app est restée hors
-//! ligne jusqu'au redémarrage. Le moteur vide alors ce cache, une fois par
-//! session, et relance la synchronisation aussitôt. Ce n'est qu'un cache : les
-//! messages récents reviennent avec la synchronisation, les plus anciens à la
-//! demande.
+//! ligne jusqu'au redémarrage. Elle vient plus souvent du réseau ou du serveur,
+//! et vider le cache priverait alors l'agent des messages gardés au moment où
+//! rien ne peut les rendre (#1551). L'état `Offline` ne dit pas l'erreur : la
+//! synchronisation arrêtée, le moteur fait lui-même un tour pour la lire. Si elle
+//! vient du cache, il le vide, une fois par session, et relance la
+//! synchronisation aussitôt : les messages récents reviennent avec elle, les plus
+//! anciens à la demande.
 //!
 //! Chaque changement d'état de la synchronisation laisse une ligne
 //! d'information dans le journal (#345) : un incident comme #253 s'y lit sans
@@ -32,11 +35,16 @@
 
 use std::time::Duration;
 
+use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::{
     Client, Room,
+    event_cache::EventCacheError,
     send_queue::{RoomSendQueueUpdate, SendQueueUpdate},
 };
-use matrix_sdk_ui::sync_service::{State, SyncService};
+use matrix_sdk_ui::{
+    room_list_service,
+    sync_service::{State, SyncService},
+};
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 use super::{Arc, MatrixService};
@@ -47,8 +55,42 @@ const FIRST_RETRY: Duration = Duration::from_secs(5);
 const LAST_RETRY: Duration = Duration::from_secs(60);
 /// Synchronisation sans erreur depuis ce temps : le serveur répond de nouveau.
 const SYNC_STABLE: Duration = Duration::from_secs(2);
-/// Reprises ratées d'affilée avant de vider le cache d'événements (#562).
-pub(super) const CACHE_RESET_AFTER: u32 = 2;
+/// Reprises ratées d'affilée avant de chercher si le cache d'événements est en
+/// cause (#562).
+const CACHE_CHECK_AFTER: u32 = 2;
+/// Une erreur du cache vient avec la réponse du serveur. Au-delà, la
+/// synchronisation attend des nouveautés : elle marche.
+const CACHE_CHECK_LIMIT: Duration = Duration::from_secs(10);
+
+/// L'erreur vient du cache d'événements ou de sa base. Tout le reste, réseau et
+/// serveur compris, le laisse intact.
+fn cache_at_fault(error: &room_list_service::Error) -> bool {
+    use matrix_sdk::Error;
+    let error = match error {
+        room_list_service::Error::EventCache(error) => error,
+        room_list_service::Error::SlidingSync(Error::EventCache(error)) => error.as_ref(),
+        room_list_service::Error::SlidingSync(Error::EventCacheStore(_)) => return true,
+        _ => return false,
+    };
+    matches!(
+        error,
+        EventCacheError::Storage(_)
+            | EventCacheError::LinkedChunkLoader(_)
+            | EventCacheError::InvalidLinkedChunkMetadata { .. }
+    )
+}
+
+/// Un tour de synchronisation, la synchronisation arrêtée : l'erreur du cache
+/// d'événements qui la fait rater, s'il est en cause (#1551).
+async fn cache_error(sync: &SyncService) -> Option<room_list_service::Error> {
+    let rooms = sync.room_list_service();
+    let rounds = rooms.sync();
+    pin_mut!(rounds);
+    match tokio::time::timeout(CACHE_CHECK_LIMIT, rounds.next()).await {
+        Ok(Some(Err(error))) if cache_at_fault(&error) => Some(error),
+        _ => None,
+    }
+}
 
 /// Vide le cache d'événements de tous les salons (#562).
 async fn clear_event_cache(client: &Client) -> anyhow::Result<()> {
@@ -113,11 +155,15 @@ impl MatrixService {
                     stable_at = None;
                     sync.stop().await;
                     quick_failures += 1;
-                    if quick_failures >= CACHE_RESET_AFTER && !cache_cleared {
+                    let fault = match quick_failures >= CACHE_CHECK_AFTER && !cache_cleared {
+                        true => cache_error(&sync).await,
+                        false => None,
+                    };
+                    if let Some(fault) = fault {
                         cache_cleared = true;
                         match clear_event_cache(&client).await {
                             Ok(()) => tracing::warn!(
-                                "synchronisation refusée {quick_failures} fois dès sa reprise : cache d'événements vidé, relance"
+                                "synchronisation refusée {quick_failures} fois dès sa reprise par le cache d'événements : cache vidé, relance ({fault:?})"
                             ),
                             Err(e) => tracing::warn!("cache d'événements impossible à vider : {e:#}"),
                         }
