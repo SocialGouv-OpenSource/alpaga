@@ -13,10 +13,13 @@ const liste = (page: Page) => page.locator(".side-scroll");
 const entree = (page: Page, nom: string) => canaux(page).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
 const haut = (zone: Locator) => zone.evaluate((e) => Math.round(e.scrollTop));
 
-/** Descend la liste des canaux à la molette, jusqu'à sortir `bouton` de l'écran ; rend sa place. */
+/**
+ * Descend la liste des canaux tout en bas, `bouton` hors de l'écran ; rend sa place. D'un coup, et
+ * pas à la molette : sous Linux, WebKit anime ce défilement, et la place lue en route n'était pas
+ * la dernière.
+ */
 async function descendre(page: Page, bouton: Locator) {
-  await liste(page).hover();
-  await page.mouse.wheel(0, 2000);
+  await liste(page).evaluate((e) => e.scrollTo({ top: e.scrollHeight, behavior: "instant" }));
   await expect(bouton).not.toBeInViewport();
   await immobile(page);
   const place = await haut(liste(page));
