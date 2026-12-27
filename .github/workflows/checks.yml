@@ -141,8 +141,9 @@ jobs:
             echo "version=$version"
             # Un essai du moteur lit essai-mise-a-jour-windows.ps1 (autofill.rs, #1129).
             echo "moteur=$(touche '^src-tauri/|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer|copies-ruma)\.sh$|^outils/essai-mise-a-jour-windows\.ps1$')"
-            # La page du PARC est embarquée par le moteur, mais Vitest et e2e/coque la jouent (#1493).
-            echo "interface=$(touche '^(src|e2e)/|^src-tauri/src/parc/[^/]+\.(js|ts|json|css|html)$|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
+            # Le moteur embarque des pages et des scripts que Vitest et e2e/coque jouent (#1493), et
+            # e2e/coque/dictee.spec.ts lit une option dans webview2.rs. Aucun autre fichier Rust.
+            echo "interface=$(touche '^(src|e2e)/|^src-tauri/src/.*\.(js|ts|json|css|html)$|^src-tauri/src/coque/vue/webview2\.rs$|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
             echo "android=$(touche '^src-tauri/gen/android/|^outils/(construire-apk|cle-gradle)\.sh$|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
