@@ -54,9 +54,10 @@ const KEPT_ENTRIES: usize = 50;
 /// Titres des dernières synthèses redonnés au modèle.
 const RECENT_TITLES: usize = 10;
 /// Délai de relecture de la règle d'accès d'un canal, juste avant sa lecture :
-/// au-delà, le canal n'est pas lu. Il borne aussi les relances du SDK, qui
-/// insiste 15 min sur une erreur 5xx, et donc l'âge de la règle d'un canal
-/// quand sa lecture commence.
+/// au-delà, la règle est inconnue et le canal n'est pas lu. Il borne aussi les
+/// relances du SDK, qui insiste 15 min sur une erreur 5xx. Une fois la règle
+/// relue, le délai de lecture du canal (`ROOM_TIMEOUT`, `collect.rs`) borne
+/// son âge quand la lecture finit.
 const RULE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Noms de modèles rendus à la page, au plus : les premiers, dans l'ordre du service.
 const MODELS: usize = 1_000;
@@ -659,7 +660,8 @@ impl MatrixService {
     /// être relue en `RULE_TIMEOUT` est inconnue, et le canal n'est pas lu.
     async fn digest_judge(&self, client: &Client, room_id: OwnedRoomId) -> Option<DigestExclusion> {
         tokio::time::timeout(RULE_TIMEOUT, self.digest_read_exclusion(client, &room_id)).await.unwrap_or_else(|_| {
-            tracing::warn!(room_id = %room_id, "synthèse : règle d'accès pas relue en {RULE_TIMEOUT:?}");
+            // Le canal est exclu : le journal le compte, sans dire lequel.
+            tracing::warn!("synthèse : règle d'accès pas relue en {RULE_TIMEOUT:?}");
             Some(DigestExclusion::UnknownRule)
         })
     }

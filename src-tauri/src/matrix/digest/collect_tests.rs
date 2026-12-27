@@ -13,7 +13,7 @@ use std::{
 use matrix_sdk::test_utils::{
     mocks::MatrixMockServer,
     wiremock::{
-        Mock, MockBuilder, Request, ResponseTemplate,
+        Mock, MockBuilder, Request, Respond, ResponseTemplate,
         matchers::{method, path, query_param, query_param_is_missing},
     },
 };
@@ -1137,8 +1137,8 @@ async fn un_canal_plus_lent_que_son_delai_est_saute() {
     assert_eq!(journal.matches("canal sauté").count(), 1, "{journal}");
 }
 
-/// La règle d'un canal se juge dans la tâche qui le lit, juste avant sa
-/// lecture, et non pour tous les canaux avant la collecte : un canal dont la
+/// La règle d'un canal se juge juste avant sa lecture, et non pour tous les
+/// canaux avant la collecte : un canal dont la
 /// règle change pendant la lecture d'un autre est jugé sur la règle nouvelle.
 /// Un canal à la fois : le second attend la fin de la lecture du premier.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1171,6 +1171,77 @@ async fn la_regle_d_un_canal_se_juge_juste_avant_sa_lecture() {
     assert_eq!((batch.rooms, batch.skipped), (1, 0));
     assert_eq!(batch.excluded, HashMap::from([(DigestExclusion::External, 1)]));
     assert_eq!(read_rooms(&batch), [ROOM]);
+}
+
+/// À plusieurs canaux à la fois, comme en production, chaque canal se lit
+/// aussitôt sa règle jugée : aucun verdict n'attend en file qu'une lecture se
+/// libère. La lecture du premier canal est lente et le juge du deuxième
+/// tarde ; pour chacun, l'écart entre son verdict et l'arrivée de sa lecture
+/// au serveur reste court.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plusieurs_chaque_canal_se_lit_aussitot_juge() {
+    let server = mock_server().await;
+    let rooms = json!({
+        ROOM: channel("atlas", "Projet Atlas"),
+        SECOND_ROOM: channel("budget", "Budget"),
+        THIRD_ROOM: channel("conseil", "Conseil"),
+    });
+    let (_bench, client) = session(&server, rooms).await;
+    let slow = Duration::from_secs(2);
+    let read_at: Noted = Arc::default();
+    for (room, id, body, delay) in [
+        (ROOM, "$atlas", "Atlas avance", slow),
+        (SECOND_ROOM, "$budget", "Budget voté", Duration::ZERO),
+        (THIRD_ROOM, "$conseil", "Conseil lundi", Duration::ZERO),
+    ] {
+        let page = chunk(room, vec![text(OTHER, id, NOW - MINUTE, body)], None).set_delay(delay);
+        let noting = Noting { room: room.to_owned(), page, at: read_at.clone() };
+        asked(room, None).respond_with(noting).mount(server.server()).await;
+    }
+    let judged_at: Noted = Arc::default();
+    let judge = |room_id: OwnedRoomId| {
+        let judged_at = judged_at.clone();
+        async move {
+            if room_id.as_str() == SECOND_ROOM {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            judged_at.lock().unwrap().push((room_id.to_string(), std::time::Instant::now()));
+            None
+        }
+    };
+
+    let scope = only(&[ROOM, SECOND_ROOM, THIRD_ROOM]);
+    let cursors = Cursors::new();
+    let service = service();
+    let reading =
+        collect_within(rooms_in_scope(&client, &scope), judge, &cursors, NOW, Duration::from_secs(10), 2, &service);
+    let batch = sendable(reading).await.expect("la collecte rend un lot");
+    assert_eq!(batch.rooms, 3);
+    let at = |noted: &Noted, room: &str| {
+        let noted = noted.lock().unwrap();
+        noted.iter().find(|(seen, _)| seen == room).map(|(_, at)| *at).expect("noté")
+    };
+    for room in [ROOM, SECOND_ROOM, THIRD_ROOM] {
+        let waited = at(&read_at, room).saturating_duration_since(at(&judged_at, room));
+        assert!(waited < slow / 2, "{room} : lu {waited:?} après son verdict, qui attendait en file");
+    }
+}
+
+/// Des instants notés, par salon.
+type Noted = Arc<Mutex<Vec<(String, std::time::Instant)>>>;
+
+/// Une page de messages, qui note l'instant où le serveur reçoit sa demande.
+struct Noting {
+    room: String,
+    page: ResponseTemplate,
+    at: Noted,
+}
+
+impl Respond for Noting {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        self.at.lock().unwrap().push((self.room.clone(), std::time::Instant::now()));
+        self.page.clone()
+    }
 }
 
 /// La citation de repli d'une réponse à une action (`m.emote`), qui porte
