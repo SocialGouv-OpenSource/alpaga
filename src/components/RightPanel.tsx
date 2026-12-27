@@ -583,6 +583,9 @@ function RemindersPanel() {
   );
 }
 
+/** L’étiquette du filtre des membres, pour le lecteur d’écran et l’infobulle (#1471). */
+const FILTRE_MEMBRES = "Filtrer les membres";
+
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
@@ -755,8 +758,11 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
               className="field"
               type="search"
               value={query}
-              aria-label="Filtrer les membres"
+              aria-label={FILTRE_MEMBRES}
               autoComplete="off"
+              // Le nom vient de l’attribut seul : le texte indicatif s’efface à la saisie, le
+              // title reprend l’étiquette, au survol (RGAA 11.1.3, #1471).
+              title={FILTRE_MEMBRES}
               placeholder="Filtrer les membres"
               onChange={(e) => setQuery(e.target.value)}
             />
