@@ -4228,6 +4228,9 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
   );
 }
 
+/** Épinglés d’un canal pas arrivés au bout de ce temps : on fait comme s’il n’avait pas de salle (#1382). */
+const PINS_WAIT_MS = 1500;
+
 /**
  * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
  * clic depuis l’en-tête. Le lien est envoyé dans le canal et épinglé : Tchap
@@ -4244,11 +4247,25 @@ export function VisioDialog() {
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
   const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
-  // La salle épinglée peut arriver après l’ouverture : « Lancer une réunion Visio », qui avait le focus,
-  // disparaît. Il va alors au champ du lien, comme quand la salle est déjà connue (#1337).
-  const link = useRef<HTMLInputElement>(null);
+  // À l’ouverture, le focus va au bouton « Lancer » quand on sait qu’aucune salle n’est associée,
+  // et au champ sinon : salle connue, ou épinglés pas encore arrivés — un bouton qui se montrerait
+  // alors pourrait disparaître, et le focus avec lui (#1382).
+  const [launchAtOpen] = useState(() => loaded && !room);
+  // Épinglés pas encore arrivés (#1382) : une salle est peut-être déjà associée, on ne propose
+  // pas d’en lancer une autre tant qu’on ne sait pas. Si leur lecture échoue, ils n’arrivent
+  // jamais : lancer redevient possible au bout d’un temps.
+  const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
+  useEffect(() => {
+    if (loaded) return;
+    const timer = window.setTimeout(() => setGaveUpOn(roomId), PINS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [loaded, roomId]);
+  const waiting = !!roomId && !loaded && gaveUpOn !== roomId;
+  // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
+  // de « Fermer », premier bouton de la fenêtre.
+  const join = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (room && focusIsLost()) link.current?.focus();
+    if (room && document.activeElement === document.body) join.current?.focus();
   }, [room]);
 
   const finish = (failure: string | null) => {
@@ -4294,7 +4311,12 @@ export function VisioDialog() {
                 <div className="link-card-title ellipsis">Salle {room}</div>
                 <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
               </div>
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => openExternal(visio.href)}>
+              <button
+                ref={join}
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => openExternal(visio.href)}
+              >
                 Rejoindre
               </button>
               {canPin && (
@@ -4304,7 +4326,12 @@ export function VisioDialog() {
               )}
             </div>
           )}
-          {!room && (
+          {waiting && (
+            <p role="status" className="field-hint" style={{ margin: 0 }}>
+              Recherche d’une salle Visio déjà associée à {where}…
+            </p>
+          )}
+          {!room && !waiting && (
             <div className="link-card">
               <div className="link-card-text">
                 <div className="link-card-title">Lancer une réunion Visio maintenant</div>
@@ -4315,7 +4342,7 @@ export function VisioDialog() {
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                autoFocus
+                autoFocus={launchAtOpen}
                 disabled={busy}
                 onClick={() => void launch()}
               >
@@ -4343,7 +4370,7 @@ export function VisioDialog() {
               id="visio-link"
               className="field"
               value={input}
-              autoFocus={!!room}
+              autoFocus={!launchAtOpen}
               autoComplete="off"
               spellCheck={false}
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"

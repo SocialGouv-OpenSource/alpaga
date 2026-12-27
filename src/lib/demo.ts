@@ -23,6 +23,7 @@ import type {
   NotificationPrefs,
   ParticipatedThread,
   Person,
+  PinsUpdate,
   Placement,
   ReactionSender,
   Reminder,
@@ -210,6 +211,13 @@ const slowSending = () =>
     if (SLOW_SENDING === "signal") heldSends.push(done);
     else setTimeout(done, 2000);
   });
+
+/**
+ * `?epingles-retardes` dans l'adresse (essais) : les épinglés d'un canal sont retenus, comme quand
+ * le moteur tarde à les lire, jusqu'à ce que la fenêtre reçoive l'événement « epingles ». Sans
+ * cet événement, ils n'arrivent jamais : c'est la lecture refusée (#1382).
+ */
+const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
 
 /**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
@@ -1102,6 +1110,13 @@ export function createDemoBackend(): Backend {
 
   // Messages épinglés par canal : visio du canal et signets.
   const pins: Record<string, string[]> = { migration: ["$m0", "$m8"], produit: ["$p0"] };
+  // `?epingles-retardes` : ce qui est retenu, par canal, jusqu'à l'événement « epingles ».
+  const heldPins = new Map<string, PinsUpdate>();
+  if (PINS_HELD)
+    window.addEventListener("epingles", () => {
+      for (const update of heldPins.values()) handlers?.pins(update);
+      heldPins.clear();
+    });
 
   // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
   let sections = demoSections();
@@ -1259,7 +1274,9 @@ export function createDemoBackend(): Backend {
       // Salon inconnu de la démo.
     }
     const items = (pins[roomId] ?? []).map((id) => findMessage(roomId, id)).filter((m): m is Message => !!m);
-    handlers?.pins({ roomId, items: items.map((m) => ({ ...m })), canPin });
+    const update: PinsUpdate = { roomId, items: items.map((m) => ({ ...m })), canPin };
+    if (PINS_HELD) heldPins.set(roomId, update);
+    else handlers?.pins(update);
   }
 
   return {
