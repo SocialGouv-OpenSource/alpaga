@@ -2112,35 +2112,61 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
   // ------------------------------------------- garantie : tous les entrelacements courts d'actions et de réponses
 
-  it("garantie : quels que soient l'ordre des actions de l'agent et celui des réponses du moteur, une demande à la fois, aucune fenêtre rebâtie sous elle, et la fenêtre inactive dit ce qui est rangé", { timeout: 300_000 }, async () => {
-    type Step = "saisir" | "enregistrer" | "désactiver" | "rouvrir" | "accepter" | "refuser";
-    const ALL: Step[] = ["saisir", "enregistrer", "désactiver", "rouvrir", "accepter", "refuser"];
+  it("garantie : depuis l'assistant ou les réglages, toutes les suites de cinq pas (saisir, enregistrer, désactiver, rouvrir, fermer, accepter, refuser, refus annoncé) : une demande à la fois, l'attente suit la file, et à chaque pas la fenêtre inactive dit ce qui est rangé", { timeout: 300_000 }, async () => {
+    type Step = "saisir" | "enregistrer" | "désactiver" | "rouvrir" | "fermer" | "accepter" | "refuser" | "refuser-annoncé";
+    const ALL: Step[] = ["saisir", "enregistrer", "désactiver", "rouvrir", "fermer", "accepter", "refuser", "refuser-annoncé"];
     const LENGTH = 5;
+    const STARTS = ["réglages", "assistant"];
+    const fails = new Map<string, { n: number; example: string }>();
     let explored = 0;
-    async function play(steps: Step[]) {
-      // Chaque demande au moteur, dans l'ordre : son genre, son rang dans la file du faux moteur, l'ouverture d'où elle part.
+    const note = (what: string, where: string) => {
+      const f = fails.get(what);
+      if (f) f.n++;
+      else fails.set(what, { n: 1, example: where });
+    };
+    const NOT_OPENED = "fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.";
+    async function play(start: string, steps: Step[]) {
       const queue: { kind: "configure" | "disable"; at: number; from: number }[] = [];
       let typed = 0;
-      let editedIn = -1;
-      const where = () => `${steps.join(" → ")}`;
-      const respond = async (ok: boolean) => {
+      const edited = new Set<number>();
+      const where = `${start}: ${steps.join(" → ")}`;
+      const check = (moment: string) => {
+        const st = getState();
+        const s = st.digestSetup;
+        if (st.modal !== "digest" || !s || st.digestPending || st.digestUnreadable !== null) return;
+        const on = st.digest.enabled && !!st.digest.config;
+        const tag = `kind=${s.kind}|enabled=${on}|err=${s.error !== null}|notice=${s.notice !== null}|edited=${edited.has(s.opening)}|saving=${s.saving}`;
+        // Seule exception voulue : l'assistant resté ouvert, une fois activé, sur ce qui y a été saisi (la fenêtre
+        // rouvrira sur les réglages, sans cette saisie).
+        const keptWizard = s.kind === "setup" && on && edited.has(s.opening);
+        if (s.kind !== (on ? "settings" : "setup") && !keptWizard) note(`${moment} genre ≠ état : ${tag}`, where);
+        if (on && s.kind === "settings" && !edited.has(s.opening) && s.error === null && s.notice === null && draftChanged(s.draft, st.digest.config!, st.digest)) {
+          note(`${moment} brouillon ≠ rangé : ${tag}`, where);
+        }
+        if (s.saving) note(`${moment} « en cours » sans attente : ${tag}`, where);
+      };
+      const respond = async (mode: "ok" | "ko" | "annoncé") => {
         const head = queue.shift();
         if (!head) return;
-        const before = getState().digestSetup;
-        const held = before && queue.some((q) => q.from === before.opening);
         if (head.kind === "configure") {
           const sent = engine.configures[head.at].args[0] as DigestConfig;
-          if (ok) {
+          if (mode === "ok") {
             engine.events?.digest(enabled({ config: sent }));
             engine.configures[head.at].resolve(enabled({ config: sent }));
-          } else engine.configures[head.at].reject("le service a refusé.");
-        } else if (ok) {
+          } else if (mode === "ko") engine.configures[head.at].reject("le service a refusé.");
+          else {
+            engine.events?.digest(waiting({ config: sent, pendingAddress: sent.service.baseUrl }));
+            engine.configures[head.at].reject(NOT_OPENED);
+          }
+        } else if (mode === "ok") {
           engine.events?.digest(offered());
           engine.disables[head.at].resolve(offered());
-        } else engine.disables[head.at].reject("écriture\u00a0: base verrouillée.");
+        } else {
+          // Refus annoncé : l'effacement partiel a désactivé la Synthèse, puis l'erreur.
+          if (mode === "annoncé") engine.events?.digest(offered());
+          engine.disables[head.at].reject("écriture\u00a0: base verrouillée.");
+        }
         await settle();
-        // I5 : une réponse ne rebâtit pas la fenêtre d'où une autre demande attend, ni ne la dit finie.
-        if (held) expect(getState().digestSetup, where()).toMatchObject({ opening: before.opening, saving: true });
       };
       for (const step of steps) {
         const s = getState().digestSetup;
@@ -2148,49 +2174,149 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
         const counts = [engine.configures.length, engine.disables.length];
         if (step === "saisir" && open) {
           editDigestDraft({ model: `modele-${++typed}` });
-          editedIn = s.opening;
+          edited.add(s.opening);
         } else if (step === "enregistrer" && open) void saveDigest();
         else if (step === "désactiver" && open) void disableDigest();
         else if (step === "rouvrir") {
           closeModal();
           digestWindowGone();
           openDigestSetup();
-        } else if (step === "accepter") await respond(true);
-        else if (step === "refuser") await respond(false);
+        } else if (step === "fermer") {
+          if (open) {
+            closeModal();
+            digestWindowGone();
+          }
+        } else if (step === "accepter") await respond("ok");
+        else if (step === "refuser") await respond("ko");
+        else if (step === "refuser-annoncé") await respond("annoncé");
         if (s && engine.configures.length > counts[0]) queue.push({ kind: "configure", at: counts[0], from: s.opening });
         if (s && engine.disables.length > counts[1]) queue.push({ kind: "disable", at: counts[1], from: s.opening });
-        // I0 : une seule demande en vol.
-        expect(queue.length, where()).toBeLessThanOrEqual(1);
+        if (queue.length > 1) note("I0 deux demandes en vol", where);
+        if (getState().digestPending !== queue.length > 0) note(`attente ≠ file : pending=${getState().digestPending} file=${queue.length}`, where);
+        check("pas");
       }
-      while (queue.length) await respond(true);
+      while (queue.length) await respond("ok");
       await settle();
       const end = getState();
-      expect(end.digestPending, where()).toBe(false);
-      if (end.digestSetup) expect(end.digestSetup.saving, where()).toBe(false);
-      // Une fenêtre à l'écran, sans saisie depuis qu'elle est bâtie, sans refus ni avis : elle dit ce qui est rangé.
-      const shown = end.modal === "digest" ? end.digestSetup : null;
-      if (shown && shown.opening !== editedIn && shown.error === null && shown.notice === null) {
-        if (end.digest.enabled && end.digest.config) {
-          expect(shown.kind, where()).toBe("settings");
-          expect(draftChanged(shown.draft, end.digest.config, end.digest), where()).toBe(false);
-        } else expect(shown.kind, where()).toBe("setup");
-      }
+      if (end.digestPending) note("fin : attente restée", where);
+      if (end.digestSetup?.saving && end.modal === "digest") note("fin : fenêtre « en cours »", where);
+      check("fin");
       explored++;
     }
-    async function walk(prefix: Step[]) {
+    async function walk(start: string, prefix: Step[]) {
       if (prefix.length === LENGTH) {
-        await open(enabled());
-        openDigestSetup();
-        await play(prefix);
+        if (start === "réglages") {
+          await open(enabled());
+          openDigestSetup();
+        } else {
+          await open();
+          await fill();
+        }
+        await play(start, prefix);
         engine.events?.session({ kind: "loggedOut", error: null });
         engine.configures.length = 0;
         engine.disables.length = 0;
         setState({ toast: null, spoken: null });
         return;
       }
-      for (const step of ALL) await walk([...prefix, step]);
+      for (const step of ALL) await walk(start, [...prefix, step]);
     }
-    await walk([]);
-    expect(explored).toBe(ALL.length ** LENGTH);
+    for (const start of STARTS) await walk(start, []);
+    const report = [...fails].map(([what, f]) => `${f.n}× ${what}\n      ex. ${f.example}`).join("\n");
+    expect(explored).toBe(STARTS.length * ALL.length ** LENGTH);
+    expect(report).toBe("");
+  });
+  // ------------------------------------------- l'attente et les effacements à mi-chemin
+
+  it("la démo relancée pendant « Enregistrer » : l'attente tombe ; la réponse tardive ne lève pas celle de la demande suivante", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest();
+    const leftOver = engine.configures[0];
+    expect(getState().digestPending).toBe(true);
+    await open(enabled());
+    expect(getState().digestPending).toBe(false);
+    openDigestSetup();
+    void saveDigest();
+    expect(engine.configures).toHaveLength(2);
+    leftOver.resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    engine.configures[1].resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(false);
+  });
+
+  it("« Désactiver » d'un compte quitté, puis « Désactiver » du suivant : la réponse tardive ne lève pas son attente", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    const leftOver = engine.disables[0];
+    engine.events?.session({ kind: "loggedOut", error: null });
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    expect(engine.disables).toHaveLength(2);
+    expect(getState().digestPending).toBe(true);
+    leftOver.resolve(offered());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    engine.disables.length = 0;
+  });
+
+  it("« Enregistrer » d'un compte quitté, puis « Désactiver » du suivant : la réponse tardive ne lève pas son attente", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest();
+    const leftOver = engine.configures[0];
+    engine.events?.session({ kind: "loggedOut", error: null });
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    expect(getState().digestPending).toBe(true);
+    leftOver.resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    engine.configures.length = 0;
+    engine.disables.length = 0;
+  });
+
+  it("rouverts pendant « Désactiver et effacer », l'effacement refusé à mi-chemin (désactivée) : la fenêtre ne reste pas les réglages", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    expect(setup().kind).toBe("settings");
+    // Le moteur efface valeur par valeur, annonce l'état réel, puis rend la première erreur.
+    engine.events?.digest(offered());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    // Rebâtie en assistant : « Enregistrer » ne peut plus renvoyer les réglages d'avant, qui la réactiveraient.
+    expect(setup()).toMatchObject({ kind: "setup", saving: false });
+    expect(getState().digestPending).toBe(false);
+    expect(getState().toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué \(écriture\u00a0: base verrouillée\.\)/);
+  });
+
+
+  it("« Désactiver et effacer » refusé à mi-chemin dans sa fenêtre (désactivée) : l'assistant prend la place des réglages, et le refus est dit", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    engine.events?.digest(offered());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(setup()).toMatchObject({ kind: "setup", saving: false });
+    expect(getState().toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué/);
+    // Refusé sans rien effacer : la fenêtre reste les réglages, et dit le refus.
+    engine.events?.session({ kind: "loggedOut", error: null });
+    engine.disables.length = 0;
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(setup()).toMatchObject({ kind: "settings", saving: false, error: "écriture\u00a0: base verrouillée." });
   });
 });

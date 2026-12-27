@@ -960,6 +960,68 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(says("2 canaux lus.")).toBe(true);
     expect(says("Un point d'alpha")).toBe(false);
   });
+  // ------------------------------------------- une demande en vol : la fenêtre rouverte le dit
+
+  it("réglages rouverts pendant « Enregistrer » : l'attente est dite et reliée aux boutons ; la question se renonce ; la réponse venue, plus rien n'est dit", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    expect(says("attend la réponse du moteur")).toBe(false);
+    await escape();
+    await act(async () => store.openDigestSetup());
+    expect(says("attend la réponse du moteur")).toBe(true);
+    const ids = (button("Enregistrer").getAttribute("aria-describedby") ?? "").split(" ");
+    expect(ids.some((id) => document.getElementById(id)?.textContent?.includes("attend la réponse du moteur"))).toBe(true);
+    await click(button("Désactiver et effacer…"));
+    expect(button("Désactiver et effacer").getAttribute("aria-busy")).toBe("true");
+    const q = button("Désactiver et effacer").getAttribute("aria-describedby");
+    expect(q && document.getElementById(q)?.textContent).toMatch(/attend la réponse du moteur/);
+    await click(button("Annuler"));
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+    await act(async () => engine.configures[0].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await flush();
+    expect(says("attend la réponse du moteur")).toBe(false);
+    expect(button("Enregistrer").getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("l'effacement parti de cette fenêtre : « Annuler » reste sans effet", async () => {
+    await start(ENABLED);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(1);
+    await click(button("Annuler"));
+    expect(buttonOrNull("Désactiver et effacer")).not.toBeNull();
+    expect(says("attend la réponse du moteur")).toBe(false);
+  });
+
+  it("l'assistant rouvert pendant « Activer » : « Activer » se montre occupé, et ne part pas", async () => {
+    await startWizard();
+    await act(async () => store.editDigestDraft({ baseUrl: URL_A, model: "modele", step: 5 }));
+    await click(button("Activer"));
+    await escape();
+    await act(async () => store.openDigestSetup());
+    expect(store.getState().digestSetup?.saving).toBe(false);
+    expect(button("Activer").getAttribute("aria-busy")).toBe("true");
+    expect(button("Activer").getAttribute("aria-disabled")).toBe("true");
+    await click(button("Activer"));
+    expect(engine.configures).toHaveLength(1);
+  });
+
+  it("illisible, rouverte pendant « Désactiver et effacer » : la question rouverte se montre occupée, et rien ne repart", async () => {
+    engine.unreadable = 1;
+    await start(ENABLED);
+    expect(says("Les données de la Synthèse sont illisibles.")).toBe(true);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(1);
+    await act(async () => store.closeModal());
+    await act(async () => store.openDigestSetup());
+    expect(store.getState().digestSetup?.saving).toBe(false);
+    await click(button("Désactiver et effacer…"));
+    expect(button("Désactiver et effacer").getAttribute("aria-busy")).toBe("true");
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(1);
+  });
 });
 
 describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné (#1023)", () => {
@@ -1180,5 +1242,4 @@ describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné
     await click(button("Réessayer"));
     await flush();
     expect(engine.installs).toHaveLength(2);
-  });
-});
+  });});

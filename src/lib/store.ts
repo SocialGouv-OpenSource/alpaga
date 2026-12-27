@@ -2528,8 +2528,19 @@ export async function disableDigest() {
     // Rouverte entre-temps, la fenêtre repart de ce qui reste : l’assistant, vide.
     digestLeftBehind();
   } catch (e) {
-    if (live()) patchSetup({ saving: false, error: errorText(e) });
-    else if (sameAccount()) notify(`Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`);
+    const failed = `Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`;
+    // Un effacement en panne à mi-chemin a pu désactiver la Synthèse : des réglages restés à l’écran la
+    // réactiveraient à « Enregistrer ». La fenêtre à l’écran repart alors de ce qui reste (rien d’autre n’a pu
+    // partir d’elle : `digestPending`), et le refus est dit par un message, que l’assistant n’affiche pas.
+    const shown = sameAccount() && state.modal === "digest" ? state.digestSetup : null;
+    const stale =
+      !!shown && state.digestUnreadable === null && (shown.kind === "settings") !== (state.digest.enabled && !!state.digest.config);
+    if (live() && !stale) patchSetup({ saving: false, error: errorText(e) });
+    else if (sameAccount()) {
+      if (live()) patchSetup({ saving: false });
+      notify(failed);
+      if (stale) openDigestSetup();
+    }
   } finally {
     if (digestRequest === request) setState({ digestPending: false });
   }

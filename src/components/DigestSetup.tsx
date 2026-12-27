@@ -146,6 +146,8 @@ function Question({
   cancel,
   danger,
   busy,
+  locked = busy,
+  note,
   onConfirm,
   onCancel,
 }: {
@@ -154,15 +156,24 @@ function Question({
   cancel: string;
   danger?: boolean;
   busy?: boolean;
+  /** « Annuler » sans effet : l'effacement est parti de cette fenêtre. Par défaut, `busy`. */
+  locked?: boolean;
+  note?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const noteId = useId();
   return (
     // Un nom fixe : celui du texte répéterait les mots d’un champ voisin (« consigne »).
     <div role="group" aria-label="Confirmation" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div className="note warn" role="alert">
         <span style={{ minWidth: 0 }}>{text}</span>
       </div>
+      {note && (
+        <p className="field-hint" id={`${noteId}-wait`} style={{ margin: 0 }}>
+          {note}
+        </p>
+      )}
       <div className="dialog-foot" style={{ padding: "0 0 20px", flexWrap: "wrap" }}>
         <span className="grow" />
         {/* Pendant que le moteur travaille, renoncer ne déferait rien : le bouton reste, sans effet. */}
@@ -170,9 +181,9 @@ function Question({
           type="button"
           className="btn btn-secondary"
           autoFocus
-          aria-disabled={busy || undefined}
+          aria-disabled={locked || undefined}
           onClick={() => {
-            if (!busy) onCancel();
+            if (!locked) onCancel();
           }}
         >
           {cancel}
@@ -182,6 +193,7 @@ function Question({
           className={`btn ${danger ? "btn-danger" : "btn-secondary"}`}
           aria-disabled={busy || undefined}
           aria-busy={busy || undefined}
+          aria-describedby={note ? `${noteId}-wait` : undefined}
           onClick={onConfirm}
         >
           {confirm}
@@ -1139,12 +1151,16 @@ function Notice({ text }: { text: string | null }) {
   );
 }
 
+/** Ce que dit une fenêtre rouverte pendant qu’une demande partie d’une autre ouverture attend le moteur. */
+const WAITING = "Une demande partie d’une autre ouverture de cette fenêtre attend la réponse du moteur\u00a0: rien d’autre ne part avant elle.";
+
 /** L’assistant d’activation : une étape à la fois, « Précédent » et « Suivant », « Activer » à la fin. */
 function DigestWizard({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const engine = useStore((s) => s.digestEngine);
   // Une demande partie d’une autre ouverture attend le moteur : « Activer » n’en lance pas une seconde.
   const busy = useStore((s) => setup.saving || s.digestPending);
+  const waiting = useStore((s) => s.digestPending && !setup.saving);
   const { draft } = setup;
   const id = useId();
   const step = Math.min(Math.max(draft.step, 0), SETUP_STEPS.length - 1);
@@ -1193,6 +1209,11 @@ function DigestWizard({ setup }: FieldsProps) {
               {blocker}
             </p>
           )}
+          {last && waiting && (
+            <p className="field-hint" id={`${id}-wait`} style={{ margin: 0 }}>
+              {WAITING}
+            </p>
+          )}
           <div className="welcome-tour-dots" aria-hidden="true">
             {SETUP_STEPS.map((title, i) => (
               <span key={title} className={i === step ? "on" : undefined} />
@@ -1224,7 +1245,7 @@ function DigestWizard({ setup }: FieldsProps) {
               type="button"
               className="btn btn-primary"
               disabled={blocker !== null}
-              aria-describedby={blocker === null ? undefined : `${id}-why`}
+              aria-describedby={[blocker === null ? "" : `${id}-why`, waiting ? `${id}-wait` : ""].join(" ").trim() || undefined}
               aria-disabled={busy || undefined}
               aria-busy={busy || undefined}
               onClick={() => void saveDigest()}
@@ -1261,6 +1282,7 @@ function DigestSettings({ setup }: FieldsProps) {
   const engine = useStore((s) => s.digestEngine);
   // Une demande partie d’une autre ouverture attend le moteur : « Enregistrer » et « Désactiver » attendent aussi.
   const busy = useStore((s) => setup.saving || s.digestPending);
+  const waiting = useStore((s) => s.digestPending && !setup.saving);
   const { draft } = setup;
   const [erasing, setErasing] = useState(false);
   const id = useId();
@@ -1338,6 +1360,11 @@ function DigestSettings({ setup }: FieldsProps) {
               {blocker}
             </p>
           )}
+          {waiting && !question && (
+            <p className="field-hint" id={`${id}-wait`} style={{ margin: 0 }}>
+              {WAITING}
+            </p>
+          )}
           {erasing && (
             <Question
               text={ERASED}
@@ -1345,6 +1372,8 @@ function DigestSettings({ setup }: FieldsProps) {
               confirm="Désactiver et effacer"
               danger
               busy={busy}
+              locked={setup.saving}
+              note={waiting ? WAITING : null}
               onCancel={() => setErasing(false)}
               onConfirm={() => void disableDigest()}
             />
@@ -1374,7 +1403,7 @@ function DigestSettings({ setup }: FieldsProps) {
               type="button"
               className="btn btn-primary"
               disabled={blocker !== null}
-              aria-describedby={blocker === null ? undefined : `${id}-why`}
+              aria-describedby={[blocker === null ? "" : `${id}-why`, waiting ? `${id}-wait` : ""].join(" ").trim() || undefined}
               aria-disabled={busy || undefined}
               aria-busy={busy || undefined}
               onClick={() => void saveDigest()}
@@ -1395,6 +1424,7 @@ function DigestSettings({ setup }: FieldsProps) {
 function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
   // Une demande partie d’une autre ouverture attend le moteur : « Désactiver et effacer » attend aussi.
   const busy = useStore((s) => setup.saving || s.digestPending);
+  const waiting = useStore((s) => s.digestPending && !setup.saving);
   const [erasing, setErasing] = useState(false);
   useFocusBack(erasing);
   return (
@@ -1411,6 +1441,8 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
               confirm="Désactiver et effacer"
               danger
               busy={busy}
+              locked={setup.saving}
+              note={waiting ? WAITING : null}
               onCancel={() => setErasing(false)}
               onConfirm={() => void disableDigest()}
             />
