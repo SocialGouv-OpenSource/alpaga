@@ -2048,6 +2048,17 @@ let digestClosedByAgent = false;
  * réglages rangés `kept`), pour savoir ce qui a été saisi depuis ; `wizard` : une activation.
  */
 let digestSaving: { sent: string; kept: DigestConfig | null; opening: number; wizard: boolean } | null = null;
+/** L’ouverture de la fenêtre d’où est parti le dernier « Activer », « Enregistrer » ou « Désactiver », en cours ou fini. */
+let digestSentFrom = 0;
+
+/**
+ * Une demande répond, sa fenêtre changée entre-temps. Rouverte, la fenêtre repart de ce qui est rangé, sauf si
+ * la dernière demande est partie d’elle : celle-ci la règle à son tour. Fermée, sa saisie n’a plus à revenir.
+ */
+function digestLeftBehind() {
+  if (state.modal !== "digest") setState({ digestSetup: null });
+  else if (state.digestSetup?.opening !== digestSentFrom) openDigestSetup();
+}
 /** Le brouillon de la fenêtre à l’écran, tel qu’à son ouverture ou à son dernier enregistrement accepté. */
 let digestOpenedWith = "";
 /** Ce que la fenêtre a dit perdre depuis le dernier clic sur « Enregistrer » : l’issue, dite fenêtre fermée, le redit au lieu de l’effacer. */
@@ -2324,16 +2335,10 @@ export async function saveDigest() {
   const wizard = setup.kind === "setup";
   const saving = { sent: JSON.stringify(sent), kept, opening: setup.opening, wizard };
   digestSaving = saving;
+  digestSentFrom = setup.opening;
   digestLostWhileSaving = null;
   // L’issue dite fenêtre fermée, suivie de ce que la fenêtre a dit perdre en se fermant.
   const withLoss = (outcome: string) => (digestLostWhileSaving ? `${outcome} ${digestLostWhileSaving}` : outcome);
-  // Rouverte entre-temps, la fenêtre repart de ce qui vient d’être rangé ; fermée, sa saisie n’a plus à revenir.
-  // Un enregistrement parti depuis, de la fenêtre rouverte, la tient : elle ne se rebâtit pas sous lui.
-  const leftBehind = () => {
-    if (digestSaving !== saving) return;
-    if (state.modal === "digest") openDigestSetup();
-    else setState({ digestSetup: null });
-  };
   patchSetup({ saving: true, error: null, notice: null });
   try {
     const digest = checkedDigest(await target.digestConfigure(sent));
@@ -2347,7 +2352,7 @@ export async function saveDigest() {
     const keyWindow = digest.pendingAddress !== null ? ` ${DIGEST_KEY_WINDOW}` : "";
     const done = wizard ? (waiting ? `Synthèse enregistrée.${keyWindow}` : "Synthèse activée.") : `Réglages de la Synthèse enregistrés.${keyWindow}`;
     if (!live()) {
-      leftBehind();
+      digestLeftBehind();
       // L’issue, suivie de ce que la fenêtre a dit perdre (retenu par digestWindowGone) : un seul message.
       notify(withLoss(done));
       return;
@@ -2378,7 +2383,7 @@ export async function saveDigest() {
       if (wizard) digestActivating = true;
       const said = `Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte (${errorText(e)})\u00a0: «\u00a0Rouvrir la fenêtre de confirmation\u00a0» la rouvre.`;
       if (!live()) {
-        leftBehind();
+        digestLeftBehind();
         // Comme une réussite fenêtre fermée : ce que la fenêtre a dit perdre en se fermant suit.
         notify(withLoss(said));
         return;
@@ -2494,6 +2499,7 @@ export async function disableDigest() {
   const events = digestEvents;
   const live = digestTicket();
   const sameAccount = () => target === backend && session === digestSession;
+  digestSentFrom = setup.opening;
   patchSetup({ saving: true, error: null, notice: null });
   try {
     const digest = checkedDigest(await target.digestDisable());
@@ -2509,8 +2515,7 @@ export async function disableDigest() {
     // L’issue d’abord : ce que la fenêtre rebâtie dit perdre s’y ajoute, au lieu d’être effacé.
     notify(done);
     // Rouverte entre-temps, la fenêtre repart de ce qui reste : l’assistant, vide.
-    if (state.modal === "digest") openDigestSetup();
-    else setState({ digestSetup: null });
+    digestLeftBehind();
   } catch (e) {
     if (live()) patchSetup({ saving: false, error: errorText(e) });
     else if (sameAccount()) notify(`Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`);

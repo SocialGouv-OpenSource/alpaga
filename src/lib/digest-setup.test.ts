@@ -146,6 +146,23 @@ describe("brouillon de la Synthèse (#1023)", () => {
     expect(sameStored({ ...sent, answers: reversed(sent.answers), schedule: reversed(sent.schedule) }, kept)).toBe(true);
     expect(sameStored({ ...sent, answers: reversed({ ...sent.answers, grouping: "channel" }) }, kept)).toBe(false);
     expect(sameStored({ ...sent, schedule: reversed({ kind: "every", hours: 4 }) }, kept)).toBe(false);
+    // Chaque réponse, et l'heure du rythme quotidien, compte ; l'ordre des choix aussi, que le moteur garde.
+    const answers = { ...sent.answers, matters: ["Décisions", "Échéances"], ignore: ["Bavardages", "Annonces"] };
+    const kept2: DigestConfig = { ...kept, answers, schedule: { kind: "daily", at: "08:30" } };
+    const sent2 = draftConfig(draftFromConfig(kept2), kept2);
+    expect(sameStored(sent2, kept2)).toBe(true);
+    for (const [what, changed] of [
+      ["matters", { answers: { ...answers, matters: ["Décisions"] } }],
+      ["ordre de matters", { answers: { ...answers, matters: ["Échéances", "Décisions"] } }],
+      ["mattersMore", { answers: { ...answers, mattersMore: "Les incidents" } }],
+      ["ignore", { answers: { ...answers, ignore: ["Bavardages"] } }],
+      ["ignoreMore", { answers: { ...answers, ignoreMore: "Les blagues" } }],
+      ["length", { answers: { ...answers, length: "detailed" } }],
+      ["grouping", { answers: { ...answers, grouping: "channel" } }],
+      ["at", { schedule: { kind: "daily", at: "09:00" } }],
+    ] as const) {
+      expect(sameStored({ ...sent2, ...changed }, kept2), what).toBe(false);
+    }
     // Un canal, une réponse, la bannière ou l'effort de différence : pas les mêmes.
     expect(sameStored({ ...sent, scope: { kind: "selected", rooms: ["a"] } }, kept)).toBe(false);
     expect(sameStored({ ...sent, answers: { ...sent.answers, role: "Autre" } }, kept)).toBe(false);

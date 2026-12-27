@@ -2060,4 +2060,126 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await settle();
     expect(setup()).toMatchObject({ saving: false, error: "le service a refusé.", draft: expect.objectContaining({ model: "modele-b" }) });
   });
+  /** Réglages ouverts, A enregistrée (w1) ; rouverts, B enregistrée (w2) ; rouverts encore (w3), d'où rien ne part. */
+  async function aThenBThenIdleWindow(changeA: () => void) {
+    await open(enabled());
+    openDigestSetup();
+    changeA();
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    return first;
+  }
+
+  it("rouverte une troisième fois, sans rien enregistrer : la réponse de A la rebâtit sur ce qui est rangé, même après le refus de B", async () => {
+    const first = await aThenBThenIdleWindow(() => editDigestDraft({ model: "modele-a" }));
+    engine.events?.digest(enabled({ config: first }));
+    engine.configures[0].resolve(enabled({ config: first }));
+    await settle();
+    engine.configures[1].reject("le service a refusé.");
+    await settle();
+    expect(setup().draft.model).toBe("modele-a");
+    // « Enregistrer » depuis cette fenêtre envoie ce qui est rangé, pas l'état d'avant A.
+    void saveDigest();
+    expect((engine.configures[2].args[0] as DigestConfig).service.model).toBe("modele-a");
+  });
+
+  it("rouverte une troisième fois, sans rien enregistrer : A rangée malgré la fenêtre de confirmation la rebâtit sur l'adresse rangée", async () => {
+    const first = await aThenBThenIdleWindow(() => editDigestDraft({ baseUrl: URL_B }));
+    engine.events?.digest(waiting({ config: first, pendingAddress: first.service.baseUrl }));
+    engine.configures[0].reject("fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.");
+    await settle();
+    engine.configures[1].reject("le service a refusé.");
+    await settle();
+    expect(setup().draft.baseUrl).toBe(URL_B);
+    void saveDigest();
+    expect((engine.configures[2].args[0] as DigestConfig).service.baseUrl).toBe(URL_B);
+  });
+
+  it("B refusée dans la fenêtre rouverte avant la réponse de A : la fenêtre garde la saisie et le refus de B", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-a" });
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    engine.configures[1].reject("le service a refusé.");
+    await settle();
+    engine.events?.digest(enabled({ config: first }));
+    engine.configures[0].resolve(enabled({ config: first }));
+    await settle();
+    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé.", draft: expect.objectContaining({ model: "modele-b" }) });
+  });
+
+  it("A répond pendant B ; la fenêtre de B changée puis fermée, rouverte : la perte est dite, et la fenêtre repart de B une fois rangée", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-a" });
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    const second = engine.configures[1].args[0] as DigestConfig;
+    engine.events?.digest(enabled({ config: first }));
+    engine.configures[0].resolve(enabled({ config: first }));
+    await settle();
+    editDigestDraft({ model: "modele-c" });
+    setState({ toast: null });
+    closeModal();
+    digestWindowGone();
+    expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte.");
+    openDigestSetup();
+    engine.events?.digest(enabled({ config: second }));
+    engine.configures[1].resolve(enabled({ config: second }));
+    await settle();
+    expect(setup().draft.model).toBe("modele-b");
+  });
+
+  it("« Désactiver », puis réglages rouverts et « Enregistrer » : la réponse de l'effacement ne rebâtit pas la fenêtre sous l'enregistrement", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    engine.events?.digest(offered());
+    engine.disables[0].resolve(offered());
+    await settle();
+    expect(setup()).toMatchObject({ saving: true, draft: expect.objectContaining({ model: "modele-b" }) });
+    engine.configures[0].reject("le service a refusé.");
+    await settle();
+    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé." });
+  });
+
+  it("« Enregistrer », puis réglages rouverts et « Désactiver » : la réponse de l'enregistrement ne rebâtit pas la fenêtre sous l'effacement", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-a" });
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    void disableDigest();
+    engine.events?.digest(enabled({ config: first }));
+    engine.configures[0].resolve(enabled({ config: first }));
+    await settle();
+    expect(setup().saving).toBe(true);
+  });
 });
