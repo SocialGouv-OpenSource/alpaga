@@ -20,6 +20,8 @@ de description à la version publiée.
 - **Taille du texte.** Sous Windows et Linux, Ctrl et la touche « à 0 » d’un clavier français remettent la taille normale. Le zoom au pavé tactile ne s’emballe plus. Sur Mac, ⌘ + agrandit le texte, comme ⌘ =.
 - **Connexion.** Après un court moment sans rien faire, une action risque moins d’échouer. Sur l’écran de connexion, vous vous connectez bien au serveur affiché dans la liste.
 - **Image en grand.** Ses raccourcis figurent maintenant dans la fenêtre « Raccourcis clavier ». Quand vous zoomez au clavier, aux boutons ou d’un double clic, les lecteurs d’écran annoncent le niveau de zoom.
+- **Lecteurs d’écran.** Au lancement, « Chargement de vos salons… » est annoncé si l’attente dure. La liste de « Aller à… » est annoncée avec son nom, et votre signature mail n’est plus lue comme un tableau.
+- **Champs de saisie.** Laissez la souris sur un champ de recherche ou de filtre : son nom s’affiche, même quand vous avez commencé à taper.
 - **Version terminal.** Avec « t » sur un message, vous pouvez le transférer dans un canal ou une conversation.
 
 ## 0.4.27 — 26 décembre 2026
