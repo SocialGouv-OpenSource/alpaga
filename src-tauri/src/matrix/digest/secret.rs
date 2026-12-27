@@ -62,13 +62,20 @@ pub(super) async fn service(store: &SavedStore<'_>, base_url: &str) -> Result<Op
 pub(super) const SETTINGS_HOLD_KEY: &str =
     "Réglages refusés\u{a0}: la consigne ou une réponse contient la clé du service.";
 
+/// Le refus de réglages dont l'adresse du service porte une clé.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) const ADDRESS_HOLDS_KEY: &str = "Adresse du service refusée\u{a0}: elle contient la clé du service.";
+
 /// Le refus de réglages dont un texte saisi porte la clé `key` du service de
-/// `base_url` ; rien sinon. Le nom du modèle va à la page, et en argument à
-/// iterion ; la consigne et les réponses de l'assistant vont à la page, à
-/// chaque état. Aucun ne doit la porter.
+/// `base_url` ; rien sinon. L'adresse du service et le nom du modèle vont à la
+/// page, le second aussi en argument à iterion ; la consigne et les réponses
+/// de l'assistant vont à la page, à chaque état. Aucun ne doit la porter.
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) fn key_refusal(base_url: &str, key: &str, config: &super::DigestConfig) -> Option<&'static str> {
     let service = Service::new(base_url.to_owned(), key.to_owned());
+    if service.names_key(&config.service.base_url) {
+        return Some(ADDRESS_HOLDS_KEY);
+    }
     if service.names_key(&config.service.model) {
         return Some(crate::iterion::workflow::MODEL_HOLDS_KEY);
     }
