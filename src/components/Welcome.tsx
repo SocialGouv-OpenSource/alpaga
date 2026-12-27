@@ -73,13 +73,31 @@ export function ErrorBox({ text }: { text?: string | null }) {
   );
 }
 
-export function LoadingScreen({ text = "Ouverture de votre session…" }: { text?: string }) {
+export function LoadingScreen() {
   return (
     <Card>
       <div className="waiting">
         <div className="spinner" />
-        <span>{text}</span>
+        <span>Ouverture de votre session…</span>
       </div>
+    </Card>
+  );
+}
+
+/** Serveur en panne au lancement (#1544) : l’app reste ici tant qu’elle ignore s’il faut la clé. */
+export const SERVER_DOWN = "Le serveur Tchap ne répond pas. Alpaga réessaie de lui-même et s’ouvrira à son retour.";
+
+/** « Synchronisation de vos salons… », et la panne du serveur si elle dure. */
+export function SyncingScreen() {
+  const down = useStore((s) => s.syncDown);
+  return (
+    <Card>
+      <div className="waiting">
+        <div className="spinner" />
+        <span>Synchronisation de vos salons…</span>
+      </div>
+      {/* En place avant son texte : une zone insérée déjà remplie n’est pas toujours lue. */}
+      <div role="status">{down && <p className="welcome-hint">{SERVER_DOWN}</p>}</div>
     </Card>
   );
 }

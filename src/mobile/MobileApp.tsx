@@ -8,7 +8,7 @@ import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
 import { panelTitle, RightPanel } from "../components/RightPanel";
 import { RescueScreen } from "../components/Rescue";
-import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
+import { LoginScreen, RecoveryDialog, RecoveryScreen, SERVER_DOWN, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
 import { plural } from "../lib/format";
 import { parsePermalink } from "../lib/permalinks";
@@ -492,16 +492,23 @@ function Shell() {
  * Ouverture et synchronisation : l’icône d’Alpaga au centre, à la place et à la
  * taille de celle de l’écran de lancement (iOS et Android), qui s’efface sans saut.
  */
-function SplashScreen({ text }: { text: string }) {
+function SplashScreen({ text, down = false }: { text: string; down?: boolean }) {
   return (
     <div className="m-splash" role="status">
       <img className="m-splash-icon" src={icone} width={120} height={120} alt="" draggable={false} />
       <div className="m-splash-wait">
         <div className="spinner" />
         <span>{text}</span>
+        {down && <span>{SERVER_DOWN}</span>}
       </div>
     </div>
   );
+}
+
+/** La synchronisation avant l’ouverture, et la panne du serveur si elle dure (#1544). */
+function SyncingSplash() {
+  const down = useStore((s) => s.syncDown);
+  return <SplashScreen text="Synchronisation de vos salons…" down={down} />;
 }
 
 export default function MobileApp() {
@@ -543,7 +550,7 @@ function SessionScreen({ session }: { session: Exclude<SessionState, { kind: "re
     case "loggingIn":
       return <WaitingBrowser homeserver={session.homeserver} />;
     case "syncing":
-      return <SplashScreen text="Synchronisation de vos salons…" />;
+      return <SyncingSplash />;
     case "rescue":
       return <RescueScreen />;
     case "needsRecovery":

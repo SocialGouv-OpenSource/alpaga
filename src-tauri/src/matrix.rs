@@ -153,6 +153,8 @@ pub(crate) mod opengraph;
 mod other_server;
 #[cfg(test)]
 mod other_server_tests;
+#[cfg(test)]
+mod panne_tests;
 mod photos;
 #[cfg(test)]
 mod polls_tests;
@@ -958,8 +960,15 @@ impl MatrixService {
         // Relevées avant la synchronisation : celles que la base gardait (#1169).
         let invitations = client.invited_rooms();
         sync.start().await;
-        let display_name = person_name(client.account().get_display_name().await.ok().flatten().as_deref(), &user_id);
-        let avatar = client.account().get_avatar_url().await.ok().flatten().map(|url| url.to_string());
+        // Les deux à la fois : serveur en panne, chacune fait trois essais (#1544).
+        let account = client.account();
+        let (name, avatar) = tokio::join!(account.get_display_name(), account.get_avatar_url());
+        let display_name = person_name(name.ok().flatten().as_deref(), &user_id);
+        let avatar = match avatar {
+            Ok(avatar) => avatar,
+            Err(_) => account.get_cached_avatar_url().await.ok().flatten(),
+        };
+        let avatar = avatar.map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
         // Réglages des notifications par canal : Tchap web et Element les
         // changent aussi, dans les règles de notification du compte.
@@ -1072,7 +1081,30 @@ impl MatrixService {
     /// autres appareils n'envoient plus les clés des nouveaux messages.
     async fn verification_task(self: Arc<Self>, client: Client) {
         let encryption = client.encryption();
-        encryption.wait_for_e2ee_initialization_tasks().await;
+        // Le SDK lit d'abord l'appareil dans la base locale, puis interroge le
+        // serveur. En panne (503), celui-ci le ferait attendre un quart d'heure
+        // (#1544) : une session vérifiée s'ouvre sans lui. Les autres attendent
+        // sa réponse, qui dit s'il faut demander la clé de récupération.
+        {
+            let mut verification = encryption.verification_state();
+            let initialized = encryption.wait_for_e2ee_initialization_tasks();
+            pin_mut!(initialized);
+            let answered = loop {
+                if verification.get() == VerificationState::Verified {
+                    break false;
+                }
+                tokio::select! {
+                    () = &mut initialized => break true,
+                    Some(_) = verification.next() => {}
+                }
+            };
+            if !answered {
+                self.apply_verification(VerificationState::Verified, encryption.recovery().state());
+                initialized.await;
+            }
+        }
+        // Nouvel abonnement : ce que l'initialisation a changé est déjà lu, et
+        // n'abrège pas l'attente ci-dessous.
         let mut verification = encryption.verification_state();
         let recovery_states = encryption.recovery().state_stream();
         let backup_states = encryption.backups().state_stream();
