@@ -426,6 +426,9 @@ export function QuickSwitcher() {
             autoFocus
             autoComplete="off"
             spellCheck={false}
+            // L’étiquette est masquée et le texte indicatif s’efface à la saisie : le title
+            // la reprend, au survol (RGAA 11.1.3, #1471).
+            title={title}
             placeholder={
               scoped
                 ? "Mot ou expression…"
@@ -625,6 +628,9 @@ export function QuickSwitcher() {
 
 // ---------------------------------------------------------------- parcourir
 
+/** L’étiquette du filtre de « Parcourir les canaux », pour le lecteur d’écran et l’infobulle (#1471). */
+const FILTRE_CANAUX = "Filtrer les canaux";
+
 export function BrowseDialog() {
   const teamId = useStore((s) => s.teamId);
   const team = useStore((s) => railTeams(s.teams, s.channels).find((t) => t.id === s.teamId)?.name ?? "");
@@ -669,7 +675,7 @@ export function BrowseDialog() {
           <>
             <div style={{ padding: "0 20px 12px" }}>
               <label htmlFor="browse" className="sr-only">
-                Filtrer les canaux
+                {FILTRE_CANAUX}
               </label>
               <input
                 id="browse"
@@ -678,6 +684,9 @@ export function BrowseDialog() {
                 value={query}
                 autoFocus
                 autoComplete="off"
+                // L’étiquette est masquée et le texte indicatif s’efface à la saisie : le title
+                // la reprend, au survol (RGAA 11.1.3, #1471).
+                title={FILTRE_CANAUX}
                 placeholder="Filtrer par nom ou par objet"
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -977,6 +986,9 @@ export function InviteDialog() {
             value={query}
             autoFocus
             autoComplete="off"
+            // L’étiquette est masquée et le texte indicatif s’efface à la saisie : le title
+            // la reprend, au survol (RGAA 11.1.3, #1471).
+            title={peopleField(other)}
             placeholder={peopleField(other)}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -1400,6 +1412,9 @@ export function AppearanceDialog() {
  * message qui en contient un prévient comme une mention. Ce sont des règles du compte Tchap :
  * elles valent aussi dans Tchap, et sur les autres appareils.
  */
+/** L’étiquette du champ d’ajout de mot-clé, pour le lecteur d’écran et l’infobulle (#1471). */
+const NOUVEAU_MOT_CLE = "Nouveau mot-clé";
+
 function NotifyKeywords() {
   const [keywords, setKeywords] = useState<string[] | null>(null);
   const [draft, setDraft] = useState("");
@@ -1480,7 +1495,7 @@ function NotifyKeywords() {
         }}
       >
         <label htmlFor={`${id}-mot`} className="sr-only">
-          Nouveau mot-clé
+          {NOUVEAU_MOT_CLE}
         </label>
         <input
           id={`${id}-mot`}
@@ -1489,6 +1504,9 @@ function NotifyKeywords() {
           value={draft}
           maxLength={60}
           autoComplete="off"
+          // L’étiquette est masquée et le texte indicatif s’efface à la saisie : le title
+          // la reprend, au survol (RGAA 11.1.3, #1471).
+          title={NOUVEAU_MOT_CLE}
           placeholder="ex. : astreinte"
           aria-describedby={`${id}-aide`}
           disabled={!keywords}
@@ -3094,6 +3112,9 @@ export function NewMessageDialog() {
             value={query}
             autoFocus
             autoComplete="off"
+            // L’étiquette est masquée et le texte indicatif s’efface à la saisie : le title
+            // la reprend, au survol (RGAA 11.1.3, #1471).
+            title={peopleField(other)}
             placeholder={peopleField(other)}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -3698,6 +3719,9 @@ function MarkAllReadDialog() {
 const POLL_MIN = 2;
 const POLL_MAX = 20;
 
+/** L’étiquette d’un champ de réponse du sondage, pour le lecteur d’écran et l’infobulle (#1471). */
+const reponse = (n: number) => `Réponse ${n}`;
+
 /**
  * Créer un sondage (#637), comme dans Tchap : une question, de 2 à 20 réponses, des votes
  * visibles tout de suite ou à la clôture, une ou plusieurs réponses possibles.
@@ -3780,8 +3804,11 @@ function PollCreateDialog() {
                     value={a}
                     autoComplete="off"
                     maxLength={340}
-                    aria-label={`Réponse ${i + 1}`}
-                    placeholder={`Réponse ${i + 1}`}
+                    aria-label={reponse(i + 1)}
+                    // Le nom vient de l’attribut seul : le texte indicatif s’efface à la saisie,
+                    // le title reprend l’étiquette, au survol (RGAA 11.1.3, #1471).
+                    title={reponse(i + 1)}
+                    placeholder={reponse(i + 1)}
                     onChange={(e) => setAnswer(i, e.target.value)}
                   />
                   {answers.length > POLL_MIN && (
@@ -3906,6 +3933,9 @@ export function ChannelPicker({
           autoFocus
           autoComplete="off"
           spellCheck={false}
+          // L’étiquette est masquée et le texte indicatif s’efface à la saisie : le title
+          // la reprend, au survol (RGAA 11.1.3, #1471).
+          title={label}
           placeholder={placeholder}
           role="combobox"
           aria-expanded="true"
