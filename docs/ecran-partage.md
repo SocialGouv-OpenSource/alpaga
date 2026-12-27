@@ -156,6 +156,8 @@ Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre c
 
 Trente secondes avant cette coupure, la page prévient, une fois, et montre le bouton « Continuer l'écoute ». Un ordre compris, un nom que la page fait relire ou ce bouton font repartir les trois minutes. Une conversation à côté du micro, non. Au bout de trente minutes, l'écoute se coupe dans tous les cas.
 
+L'aide ouverte porte les deux mêmes boutons, « Micro ouvert, couper » et « Continuer l'écoute », avant ses exemples : ils s'atteignent au clavier sans la fermer.
+
 #### Prévenir les personnes de la salle
 
 Ce micro entend des personnes qui n'ont rien demandé. Avant d'ouvrir la voix dans une salle, deux gestes :

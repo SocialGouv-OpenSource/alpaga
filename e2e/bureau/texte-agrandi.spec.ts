@@ -1,0 +1,56 @@
+// Bureau, texte grossi ou fenêtre étroite (#1461, RGAA 10.4 et 10.11) : les boutons des
+// fenêtres et les sous-titres des volets se lisent en entier. Le zoom de l’app divise la
+// largeur de la page : une fenêtre de 1280 × 800 à 200 % en compte 640 × 400.
+import type { Page } from "@playwright/test";
+import { expect, ouvrirDemo, test } from "../outils";
+
+/** Les boutons de la fenêtre ouverte qui en sortent, même en partie. */
+const sortis = (page: Page) =>
+  page.getByRole("dialog").evaluate((fenetre) => {
+    const f = fenetre.getBoundingClientRect();
+    return [...fenetre.querySelectorAll("button")]
+      .filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && (r.left < f.left || r.right > f.right);
+      })
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+  });
+
+test("à 320 px, les boutons de « Notifications » tiennent dans la fenêtre", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: /^Mon compte/ }).first().click();
+  await page.getByRole("menuitem", { name: /^Notifications/ }).click();
+  await expect(page.getByRole("dialog", { name: "Notifications" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect.poll(() => sortis(page)).toEqual([]);
+});
+
+test("à 320 px, « Programmer » tient dans la fenêtre du rappel", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const message = page.locator("main .msg[data-id]").last();
+  await message.hover();
+  await message.getByRole("button", { name: "Plus d’actions" }).click();
+  await page.getByRole("menuitem", { name: "Me le rappeler…" }).click();
+  await expect(page.getByRole("dialog", { name: "Me le rappeler" })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect.poll(() => sortis(page)).toEqual([]);
+});
+
+for (const [volet, phrase] of [
+  ["Enregistrés", /^Visibles de vous seul/],
+  ["Brouillons", /^Messages commencés/],
+] as const)
+  test(`à 200 %, le sous-titre du volet « ${volet} » se lit en entier`, async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${volet}`) }).click();
+    await page.setViewportSize({ width: 640, height: 400 });
+    const entete = page.locator("aside .rhs-head");
+    const phraseEntiere = entete.getByText(phrase);
+    await expect(phraseEntiere).toBeVisible();
+    await expect
+      .poll(() => phraseEntiere.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight))
+      .toBe(true);
+    // Le texte reste dans l’en-tête, qui a grandi avec lui.
+    const [e, p] = [await entete.boundingBox(), await phraseEntiere.boundingBox()];
+    expect(p!.y + p!.height).toBeLessThanOrEqual(e!.y + e!.height);
+  });

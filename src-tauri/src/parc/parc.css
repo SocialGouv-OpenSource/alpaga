@@ -139,6 +139,12 @@ dialog{background:#131e30;color:var(--texte);width:min(700px,92vw);overflow:auto
 /* Micro ouvert, `mur.js` donne la hauteur du pied : l'aide reste au-dessus, et le voile aussi. */
 dialog{bottom:var(--pied,0px);max-height:max(50dvh,calc(92dvh - var(--pied,0px)))}
 dialog::backdrop{background:linear-gradient(#040911be calc(100% - var(--pied,0px)),transparent 0)}
+/* Les deux boutons du pied, que l'aide rend inerte : ceux-ci s'atteignent au clavier. */
+#guide-micro{display:flex;flex-wrap:wrap;gap:.8em;margin-top:1em}
+#guide-micro button{min-height:44px;padding:.2em 1.1em;border-radius:1em;border:1px solid var(--bord);font-weight:650}
+#guide-micro .couper{background:#ffd479;border-color:#ffd479;color:#2b1c00}
+/* Annoncé seulement : le pied l'écrit déjà. */
+#guide-etat{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #salle{margin-top:1em;border-top:1px solid var(--trait)}
 #salle h3{margin:1em 0 0;font-size:1em}
 #salle p{margin-top:.4em}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText } from "../lib/clipboard";
 import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
+import { DOWN_WAITING } from "../lib/panne";
 import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
 import { sasLabel } from "../lib/sas";
@@ -73,13 +74,28 @@ export function ErrorBox({ text }: { text?: string | null }) {
   );
 }
 
-export function LoadingScreen({ text = "Ouverture de votre session…" }: { text?: string }) {
+export function LoadingScreen() {
   return (
     <Card>
       <div className="waiting">
         <div className="spinner" />
-        <span>{text}</span>
+        <span>Ouverture de votre session…</span>
       </div>
+    </Card>
+  );
+}
+
+/** « Synchronisation de vos salons… », et la panne du serveur si elle dure. */
+export function SyncingScreen() {
+  const down = useStore((s) => s.syncDown);
+  return (
+    <Card>
+      <div className="waiting">
+        <div className="spinner" />
+        <span>Synchronisation de vos salons…</span>
+      </div>
+      {/* En place avant son texte : une zone insérée déjà remplie n’est pas toujours lue. */}
+      <div role="status">{down && <p className="welcome-hint">{DOWN_WAITING[down]}</p>}</div>
     </Card>
   );
 }
