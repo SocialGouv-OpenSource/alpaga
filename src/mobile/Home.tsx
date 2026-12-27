@@ -2,7 +2,7 @@
 // Les équipes (espaces Tchap), s’il y en a plusieurs, attendent dans un tiroir caché
 // par défaut (#269) : le bouton de l’en-tête ou un glissement vers la droite l’ouvre.
 
-import { useCallback, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type PointerEvent } from "react";
 import {
   IconAlert,
   IconBellOff,
@@ -23,6 +23,7 @@ import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import { buildSections, withTeamInvites } from "../components/Navigation";
 import {
+  announce,
   canCreateChannels,
   inTeam,
   isDirect,
@@ -370,6 +371,24 @@ export function SyncBanner() {
   );
 }
 
+/**
+ * « Chargement de vos salons… », au lancement, tant que la liste n’est pas arrivée (RGAA 7.5,
+ * #1474). La phrase est dite par la région `status` de l’app, déjà en place (`announce`) : une
+ * région montée en même temps que son texte n’est pas toujours lue, et l’élément visible n’en
+ * porte pas, pour ne pas risquer de la dire deux fois. Même remède que #1462.
+ */
+function ChargementSalons() {
+  useEffect(() => {
+    announce("Chargement de vos salons…");
+  }, []);
+  return (
+    <div className="m-empty">
+      <div className="spinner" />
+      Chargement de vos salons…
+    </div>
+  );
+}
+
 export function Home() {
   const teams = useStore((s) => s.teams);
   const channels = useStore((s) => s.channels);
@@ -477,12 +496,7 @@ export function Home() {
               </div>
             );
           })}
-          {channels.length === 0 && teamInvites.length === 0 && (
-            <div className="m-empty">
-              <div className="spinner" />
-              Chargement de vos salons…
-            </div>
-          )}
+          {channels.length === 0 && teamInvites.length === 0 && <ChargementSalons />}
           {realTeam && (
             <button type="button" className="m-row m-row-action" onClick={() => openModal("browse")}>
               <span className="m-room-icon">

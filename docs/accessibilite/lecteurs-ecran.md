@@ -44,6 +44,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 1. **Se connecter.**
    - L’écran « Connexion » : le titre, puis le choix du serveur, lu avec son libellé (« Votre serveur Tchap ») et sa valeur.
    - « Se connecter » ouvre la page de Tchap dans le navigateur. Au retour dans Alpaga, on lit « Connexion en cours », puis la synchronisation, puis l’app.
+   - À l’arrivée dans l’app (#1474) : « Chargement de vos salons… » est annoncé tant que la liste des salons n’est pas arrivée.
 2. **Repères et titres.**
    - Repères : « Équipes », « Canaux » et le canal ouvert, par exemple « #général ». Sur Mac, il y a aussi « Barre du haut ».
    - Titres, avec #170 :
