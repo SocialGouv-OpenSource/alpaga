@@ -249,6 +249,28 @@ function personInfo(p: Person, noAccount: string) {
   return p.email ? "Compte Tchap trouvé pour cette adresse" : p.userId;
 }
 
+/** Une personne trouvée dans l’annuaire, son nom en entier (#1485), puis ce qu’on peut lui faire : `children`. */
+function PersonRow({ p, noAccount, error, children }: { p: Person; noAccount: string; error?: string | null; children: ReactNode }) {
+  return (
+    <div className="browse-row">
+      <Avatar id={personKey(p)} name={p.name} size={32} avatar={p.avatar} />
+      <div className="grow">
+        <div className="full-text" style={{ fontWeight: 700 }}>
+          {isolated(p.name)}
+          {p.external && (
+            <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
+              EXT
+            </span>
+          )}
+        </div>
+        <div className="browse-info full-text">{personInfo(p, noAccount)}</div>
+        {error && <div className="row-error" role="alert">{error}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- Aller à…
 
 const score = (c: Channel | Team, q: string) => nameScore(c.name, q);
@@ -1038,22 +1060,12 @@ export function InviteDialog() {
               const state = rows[key];
               const member = p.userId ? known.get(p.userId) : undefined;
               return (
-                <div className="browse-row" key={key}>
-                  <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
-                  <div className="grow">
-                    <div className="full-text" style={{ fontWeight: 700 }}>
-                      {isolated(p.name)}
-                      {p.external && (
-                        <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
-                          EXT
-                        </span>
-                      )}
-                    </div>
-                    <div className="browse-info full-text">
-                      {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
-                    </div>
-                    {state && state !== "busy" && state !== "done" && <div className="row-error" role="alert">{state}</div>}
-                  </div>
+                <PersonRow
+                  key={key}
+                  p={p}
+                  noAccount="Pas encore de compte Tchap : l’invitation partira par e-mail"
+                  error={state && state !== "busy" && state !== "done" ? state : null}
+                >
                   {member ? (
                     <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
                   ) : state === "done" ? (
@@ -1070,7 +1082,7 @@ export function InviteDialog() {
                       {state === "busy" ? "…" : "Inviter"}
                     </button>
                   )}
-                </div>
+                </PersonRow>
               );
             })}
         </div>
@@ -3119,32 +3131,19 @@ export function NewMessageDialog() {
             <p className="empty">{nobodyFound(other)}</p>
           )}
           {!searching &&
-            people.map((p) => {
-              const key = personKey(p);
-              return (
-                <div className="browse-row" key={key}>
-                  <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
-                  <div className="grow">
-                    <div className="full-text" style={{ fontWeight: 700 }}>
-                      {isolated(p.name)}
-                      {p.external && (
-                        <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
-                          EXT
-                        </span>
-                      )}
-                    </div>
-                    <div className="browse-info full-text">
-                      {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
-                    </div>
-                  </div>
-                  {p.userId && (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
-                      {open.has(p.userId) ? "Ouvrir" : "Écrire"}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            people.map((p) => (
+              <PersonRow
+                key={personKey(p)}
+                p={p}
+                noAccount="Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail"
+              >
+                {p.userId && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
+                    {open.has(p.userId) ? "Ouvrir" : "Écrire"}
+                  </button>
+                )}
+              </PersonRow>
+            ))}
         </div>
         <div className="dialog-foot">
           <span className="grow">Les conversations directes sont chiffrées.</span>
