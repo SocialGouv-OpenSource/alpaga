@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::{
     MatrixService,
     compose::OutgoingMentions,
-    session_tests::{Bench, open_for, quiet_sliding_sync, user_id},
+    session_tests::{Bench, open_for, user_id},
 };
 use crate::model::Focus;
 
@@ -67,12 +67,11 @@ fn sync_response() -> Value {
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé et
 /// affiché comme à l'écran : ses deux messages sont dans la timeline.
 ///
-/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
-/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// La synchronisation glissante de l'app y reçoit la réponse sans rien de
+/// neuf du banc (`mock_server()`) : refusée, elle ferait vider le cache
 /// d'événements au bout de 5 s : sur une machine lente, avant que la timeline
 /// montre les messages, qui ne reviendraient plus (#1298).
 pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
-    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;

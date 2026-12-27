@@ -12,45 +12,13 @@ on:
 permissions: {}
 
 jobs:
-  # Comme « choix-mac » de build.yml, en court : une version se construit sur une machine neuve, un
-  # Mac Intel de GitHub. À la demande sur main, le Mac de l'utilisateur, libre ou occupé : un job de
-  # la file l'occupe une à deux minutes.
-  choix-mac:
-    name: Mac de l'utilisateur ou de GitHub
-    runs-on: ubuntu-latest
-    permissions: {}
-    timeout-minutes: 2
-    outputs:
-      machine: ${{ steps.choix.outputs.machine }}
-    steps:
-      - name: Choisir
-        id: choix
-        env:
-          MAC_LOCAL: ${{ vars.MAC_LOCAL }}
-          REF: ${{ github.ref }}
-        run: |
-          machine='"macos-26-intel"'
-          read -r heure libres raison <<< "${MAC_LOCAL:-0 0 absent}"
-          [[ "$heure" =~ ^[0-9]+$ ]] || heure=0
-          [[ "$libres" =~ ^[0-9]+$ ]] || libres=0
-          age=$(( $(date +%s) - heure ))
-          case "$REF" in
-            refs/heads/main)
-              if [ "$age" -ge 0 ] && [ "$age" -lt 300 ] && { [ "$libres" -ge 1 ] || [ "$raison" = occupé ]; }; then
-                machine='["self-hosted","alpaga-mac"]'
-              fi ;;
-          esac
-          echo "Choix du Mac : $machine (signal « ${MAC_LOCAL:-absent} », il y a ${age} s, sur $REF)" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "machine=$machine" >> "$GITHUB_OUTPUT"
-
   # Linux x86-64 sous Ubuntu 22.04, comme l'AppImage (glibc). Mac Apple Silicon : en
-  # croisé depuis un Mac Intel de GitHub (sur main, sur le Mac de l'utilisateur), un autre
+  # croisé depuis un Mac Intel de GitHub, une machine neuve, d'un autre
   # réservoir que les Mac arm64, qui manquent : compter une heure (0.4.12, 0.4.19), d'où la limite
   # de 110 min. Sans cache de Rust : rien n'en écrit pour elle, et la place manque au dépôt (10 Go
   # en tout).
   tui:
     name: TUI (${{ matrix.nom }})
-    needs: choix-mac
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +27,7 @@ jobs:
             cible: x86_64-unknown-linux-gnu
           - nom: alpaga-tui-macos-arm64
             cible: aarch64-apple-darwin
-    runs-on: ${{ matrix.nom == 'alpaga-tui-linux-x64' && 'ubuntu-22.04' || fromJSON(needs.choix-mac.outputs.machine) }}
+    runs-on: ${{ matrix.nom == 'alpaga-tui-linux-x64' && 'ubuntu-22.04' || 'macos-26-intel' }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 110
@@ -73,12 +41,6 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.cible }}
 
-      - name: Dossier de compilation du Mac de l'utilisateur
-        if: runner.environment == 'self-hosted'
-        env:
-          CIBLE: ${{ matrix.cible }}
-        run: echo "CARGO_TARGET_DIR=/Users/$(id -un)/cibles/tui-$CIBLE" >> "$GITHUB_ENV"
-
       # Le trousseau du bureau (Secret Service) passe par D-Bus.
       - name: Bibliothèques du système
         if: runner.os == 'Linux'
@@ -91,7 +53,7 @@ jobs:
         run: |
           cargo build --manifest-path tui/Cargo.toml --locked --release -p alpaga-tui --target "$CIBLE"
           mkdir -p sortie
-          cp "${CARGO_TARGET_DIR:-tui/target}/$CIBLE/release/alpaga-tui" "sortie/$NOM"
+          cp "tui/target/$CIBLE/release/alpaga-tui" "sortie/$NOM"
           file "sortie/$NOM"
 
       # Avant l'envoi (#1180) : le binaire se lance, et répond le numéro du tag ; à la demande sur

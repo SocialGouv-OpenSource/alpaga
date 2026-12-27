@@ -1,0 +1,106 @@
+# L'app d'essai « Alpaga Essai Voix » pour Windows : Le PARC avec la voix (#1264), pour l'essayer sur
+# un PC avant de décider de la livrer. Aucune version publiée ne la porte.
+# - Elle vit à côté d'Alpaga sans rien partager : son nom, son identifiant, ses dossiers, sa clé
+#   (`src-tauri/tauri.essai-voix.conf.json`). Elle ne se met pas à jour.
+# - Lancée à la main, seulement. L'installateur est un artefact du lancement, gardé deux jours : ni
+#   version, ni étiquette. Il n'est pas signé, et ne porte ni modèle, ni réglage, ni produit.
+# - Le cache de Rust est celui du job `windows` de build.yml, relu et jamais réécrit : ce job porte
+#   donc le même nom et les mêmes variables, qui entrent dans la clé.
+# Dépôt public : aucun droit par défaut, lecture du dépôt seulement, aucun secret, jeton non gardé.
+# Actions épinglées par SHA, comme dans build.yml.
+name: App d'essai avec la voix (Windows)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: essai-voix-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Installateur d'essai (Windows)
+    runs-on: windows-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 90
+    env:
+      # Comme build.yml.
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          save-if: false
+
+      - run: npm ci
+
+      # Tauri lie la bibliothèque d'exécution de Microsoft dans l'app. `-MT` le demande aussi au C++
+      # de la voix : sans lui, l'édition de liens échoue. Posé ici et pas sur le job, où il
+      # changerait la clé du cache. L'avertissement LNK4098 est connu, et sans effet vu.
+      - name: Construire l'installateur
+        shell: bash
+        env:
+          CXXFLAGS_x86_64_pc_windows_msvc: -MT
+        run: |
+          # Sans générateur nommé, la crate `cmake` retire l'optimisation du C++ de la voix, qui
+          # devient bien plus lente. Celui-ci est celui qu'elle aurait pris.
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          version=$("$vswhere" -latest -property installationVersion | tr -d '\r')
+          case $version in
+            18.*) generateur="Visual Studio 18 2026" ;;
+            17.*) generateur="Visual Studio 17 2022" ;;
+            *) echo "::error::Visual Studio « $version », sans générateur connu ici."; exit 1 ;;
+          esac
+          echo "Générateur : $generateur ($version)"
+          export CMAKE_GENERATOR_x86_64_pc_windows_msvc=$generateur
+          npm run tauri build -- --config src-tauri/tauri.essai-voix.conf.json --features voix
+
+      # Lu dans les lignes que le compilateur a reçues, pas dans le réglage demandé.
+      - name: Vérifier que la voix est optimisée
+        shell: bash
+        run: outils/voix-optimisee.sh src-tauri/target/release
+
+      # Un PC sans les bibliothèques de Visual C++ ne lancerait pas l'app si elle les demandait.
+      - name: Vérifier que l'app se suffit
+        shell: bash
+        run: |
+          app=src-tauri/target/release/alpaga-essai-voix.exe
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          dumpbin=$("$vswhere" -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | tr -d '\r' | tail -1)
+          "$dumpbin" -dependents "$app" > dependances.txt
+          grep -qi 'kernel32.dll' dependances.txt
+          if grep -iE 'msvcp|vcruntime|vcomp' dependances.txt; then
+            echo "::error::L'app demande une bibliothèque de Visual C++."
+            exit 1
+          fi
+          (cd src-tauri/target/release/bundle/nsis && sha256sum *.exe) | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Les licences du C++ embarqué demandent que leur texte l'accompagne.
+      - run: cp src-tauri/src/parc/voix/licences-tierces.txt src-tauri/target/release/bundle/nsis/
+        shell: bash
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpaga-essai-voix-windows
+          if-no-files-found: error
+          retention-days: 2
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/licences-tierces.txt

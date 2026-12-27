@@ -11,6 +11,7 @@ pub mod etat;
 pub mod fichiers;
 pub mod gardes;
 pub mod hote;
+pub mod lecteurs;
 pub mod liens;
 pub mod membres;
 pub mod mentionner;

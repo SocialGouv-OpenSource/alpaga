@@ -9,6 +9,7 @@ import { creerRelecture } from "./relecture.js";
 
 const $ = (id) => document.getElementById(id);
 const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "panneau", "commande", "guide", "scene", "cible"].map($);
+const guideMicro = $("guide-micro");
 const immobile = matchMedia("(prefers-reduced-motion: reduce)");
 /** Un écran que l'on touche, sans souris. */
 const tactile = matchMedia("(pointer: coarse)");
@@ -86,7 +87,7 @@ const cesures = (nom) =>
 function mesurer() {
   const regle = el("div", "mesure");
   const ajouter = (nom, classe) => {
-    for (const bout of nom.match(/[^\s-]*[\s-]|[^\s-]+/gu))
+    for (const bout of nom.match(/[^\s-]+[\s-]?|[\s-]/gu))
       bout.split("\u00ad").forEach((morceau, i, tous) => regle.append(el("span", classe, morceau.trim() + (i < tous.length - 1 ? "\u2010" : ""))));
   };
   produits.forEach((p) => ajouter(cesures(p.nom), "nom"));
@@ -100,10 +101,41 @@ function mesurer() {
   return vu;
 }
 
+/** Un refus répété attend de s'annoncer de nouveau (`repondre`). */
+let redire;
+/** La phrase d'état : un lecteur d'écran l'annonce. */
 function dire(texte, genre = "") {
-  $("etat").textContent = texte;
-  $("etat").dataset.genre = genre;
+  clearTimeout(redire);
+  [$("etape").textContent, $("etat").textContent, $("phrase").dataset.genre] = ["", texte, genre];
+  dite = texte;
+  direDansLAide();
 }
+/**
+ * L'aide ouverte rend inerte tout le reste, l'état compris : un lecteur d'écran n'en dirait rien.
+ * Elle a donc le sien, qui reste vide tant qu'elle est fermée.
+ */
+function direDansLAide() {
+  $("guide-etat").textContent = guide.open ? $("etat").textContent : "";
+}
+/**
+ * Se lit à la même place, sans s'annoncer : une étape de l'écoute, sinon chaque bruit parlerait ; et
+ * ce que le focus vient d'annoncer.
+ */
+function afficher(texte, genre = "") {
+  dire("", genre);
+  $("etape").textContent = texte;
+}
+/**
+ * Répond à un ordre qui n'a rien donné. Un lecteur d'écran n'annonce que ce qui change (NVDA, #1241) :
+ * la même réponse, deux fois de suite, quitte l'état un instant. Elle reste écrite à sa place.
+ */
+function repondre(texte, genre) {
+  if ($("etat").textContent !== texte) return dire(texte, genre);
+  afficher(texte, genre);
+  redire = setTimeout(dire, 150, texte, genre);
+}
+/** Ce que `dire` a dit en dernier, sans ce qui a été entendu. */
+let dite = "";
 const repos = () => dire(tactile.matches ? "Touchez un produit ou un département  ·  balayez pour passer au suivant" : `Choisissez un produit ou un département, ou écrivez une commande  ·  Échap ${plein ? "quitte le plein écran" : "remonte d’un niveau"}`);
 
 /** Pendant que la page retrouve sa place, rien ne bouge : c'est la même page qui continue. */
@@ -178,7 +210,7 @@ function placeSansZoom() {
   // La mise en page étroite (`parc.css`).
   if (largeur <= 820) return [0.96 * largeur, Math.max(0.62 * hauteur, 280)];
   const corps = getComputedStyle(document.body);
-  const lire = (nom) => parseFloat(corps[nom]);
+  const lire = (nom) => Number.parseFloat(corps[nom]);
   const bandeau = $("demonstration").hidden ? 0 : 2.1 * lire("fontSize") + lire("rowGap");
   const tete = Math.max(...[...document.querySelectorAll(".marque,#accueil,#plein,#aide")].map((quoi) => quoi.offsetHeight));
   const pied = $("formulaire").offsetHeight + 1.85 * lire("fontSize");
@@ -195,9 +227,9 @@ function placeSansZoom() {
 function disposer(encore = true) {
   const cases = produits.length + departements.length;
   const style = getComputedStyle(mur);
-  const ecart = parseFloat(style.columnGap);
+  const ecart = Number.parseFloat(style.columnGap);
   const dedans = mur.clientWidth;
-  const [largeur, hauteur] = [dedans - 2 * parseFloat(style.paddingLeft), mur.clientHeight - 2 * parseFloat(style.paddingTop)];
+  const [largeur, hauteur] = [dedans - 2 * Number.parseFloat(style.paddingLeft), mur.clientHeight - 2 * Number.parseFloat(style.paddingTop)];
   if (!cases || largeur <= 0) return;
   const colonnes = (taille, large = largeur) => Math.max(1, Math.floor((large + ecart) / (Math.max(LARGE * taille, morceau * taille + BORD) + ecart)));
   // En plein écran, ou sur un écran que l'on touche : 44 px de haut au moins (`parc.css`).
@@ -283,7 +315,8 @@ function remplirLePanneau() {
     const p = produits[choisi];
     panneau.dataset.ton = ton(p.departement);
     titre.textContent = p.nom;
-    entete.append(el("span", "etiquette", p.departement), el("span", "discret", "Fiche produit"), fermer);
+    // Des paragraphes : côte à côte dans des `span`, NVDA lit « ForêtFiche produit ».
+    entete.append(el("p", "etiquette", p.departement), el("p", "discret", "Fiche produit"), fermer);
     const faits = el("dl", "faits");
     faits.id = "panneau-faits";
     for (const [nom, valeur] of [
@@ -326,6 +359,8 @@ function remplirLePanneau() {
  * Montre le niveau courant. `source` : la tuile d'où part, ou revient, l'agrandissement.
  * `viser` : ce qui prend le focus dans le panneau refait, au lieu du panneau lui-même.
  * `hauteur` : son défilement à garder ; sinon, il repart du haut.
+ * Rend vrai si le focus vient d'entrer sur le panneau lui-même : un lecteur d'écran en dit alors le
+ * nom et les faits. S'il y était déjà, il ne dit rien.
  */
 function montrer(source = -1, { viser, hauteur } = {}) {
   const ouvert = choisi >= 0 || groupe !== null;
@@ -334,6 +369,7 @@ function montrer(source = -1, { viser, hauteur } = {}) {
   const etaitFiche = panneau.classList.contains("fiche");
   // Une fiche en remplace une autre, ou une page de liste : le panneau est déjà là.
   const enPlace = ouvert && etaitOuvert && etaitFiche === choisi >= 0;
+  let entre = false;
   for (const noeud of [voile, panneau, cible]) noeud.getAnimations().forEach((a) => a.cancel());
   laisserLesAppuis();
   cible.hidden = true;
@@ -361,6 +397,7 @@ function montrer(source = -1, { viser, hauteur } = {}) {
     // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
     if (!dansLeChamp && !guide.open) {
       const vise = viser?.();
+      entre = !vise && document.activeElement !== panneau;
       (vise ?? panneau).focus({ preventScroll: true });
       if (hauteur === undefined) vise?.scrollIntoView({ block: "nearest" });
     }
@@ -369,11 +406,12 @@ function montrer(source = -1, { viser, hauteur } = {}) {
     depart = null;
     if (!etaitOuvert) {
       voile.hidden = true;
-      return;
+      return entre;
     }
   }
   if (enPlace) animer(panneau, [{ opacity: 0.4 }, { opacity: 1 }], 200);
   else agrandir(tuiles[source], !ouvert);
+  return entre;
 }
 
 /**
@@ -440,8 +478,9 @@ function ouvrir(i) {
   if (!produits[i]) return;
   choisi = i;
   if (groupe) page = Math.floor(groupe.ids.indexOf(i) / PAR_PAGE);
-  montrer(i);
-  dire(`Fiche ouverte\u00a0: ${decrire(produits[i])}, utilisateurs par an\u00a0: ${AUDIENCES[produits[i].audience]}`);
+  // Annoncée une fois : par le focus, s'il vient d'y entrer ; sinon par l'état.
+  const annoncer = montrer(i) ? afficher : dire;
+  annoncer(`Fiche ouverte\u00a0: ${decrire(produits[i])}, utilisateurs par an\u00a0: ${AUDIENCES[produits[i].audience]}`);
 }
 function ouvrirGroupe(suite) {
   choisi = -1;
@@ -484,6 +523,8 @@ function bouger(sens) {
 }
 
 const INCONNUE = "Aucun résultat. Essayez un nom de produit, un département, ou «\u00a0retour au mur\u00a0».";
+/** Le même refus, dicté : sans un mot de ce qui a été entendu. Ce n'était peut-être pas pour la page. */
+const PAS_COMPRIS = "Je n’ai pas compris l’ordre.";
 
 /** Fait ce que dit un texte, écrit ou dicté. Rend vrai si l'ordre a eu un effet. */
 function lancer(texte, options) {
@@ -502,7 +543,7 @@ function lancer(texte, options) {
     case "silence":
       // Sans micro ici, c'est une commande comme une autre, inconnue.
       if (!ecoute) return echouer(INCONNUE);
-      if (ecoute.etat === "ferme") dire("Le micro est déjà coupé.");
+      if (ecoute.etat === "ferme") repondre("Le micro est déjà coupé.");
       else ecoute.basculer();
       return true;
     case "choisir": {
@@ -521,18 +562,21 @@ function lancer(texte, options) {
     case "vide":
       return echouer("Précisez le nom du produit après la commande.");
     default:
-      return echouer(INCONNUE);
+      return echouer(options?.dicte ? PAS_COMPRIS : INCONNUE);
   }
 }
 
 function echouer(texte) {
-  dire(texte, "erreur");
+  repondre(texte, "erreur");
   return false;
 }
 
 // ----------------------------------------------------------------- la voix
 
 let ecoute = null;
+/** Le dernier ordre dicté qui a eu un effet : ce qu'il demandait, l'écran et la phrase qu'il a laissés. */
+let obei = null;
+const ecran = () => [choisi, groupe, page];
 let proches = (_texte) => [];
 /** Le rang de chaque produit dans la liste du moteur, qui n'est pas rangée par département. */
 let rangs = [];
@@ -540,15 +584,33 @@ let rangs = [];
 /** Le bouton du micro, s'il y a de quoi écouter. Son signe reste visible à tous les niveaux. */
 function preparerLaVoix() {
   const micro = $("micro");
-  micro.hidden = false;
+  const continuer = $("continuer");
+  // Les mêmes dans l'aide, pour le clavier. S'ils s'en vont avec le focus, il va au bouton d'avant :
+  // celui d'après est un exemple, qu'un second appui lancerait.
+  const [couperIci, continuerIci] = guideMicro.children;
+  micro.hidden = $("aide-voix").hidden = $("salle").hidden = $("guide-etat").hidden = false;
   ecoute = new Ecoute({
     dire,
-    montrer(etat, niveau) {
+    afficher,
+    // Le bouton ne prend pas le focus en venant ; s'il l'a quand il s'en va, le micro le reçoit.
+    prevenir(oui) {
+      const laDessus = document.activeElement === continuer;
+      continuer.hidden = !oui;
+      if (laDessus && !oui) micro.focus({ preventScroll: true });
+      if (!oui && document.activeElement === continuerIci) couperIci.focus();
+      continuerIci.hidden = !oui;
+    },
+    montrer(etat, niveau, attente) {
+      const change = micro.dataset.etat !== etat;
       micro.dataset.etat = etat;
+      micro.toggleAttribute("data-attente", attente);
       micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
       micro.style.setProperty("--niveau", niveau);
+      if (etat !== "ouvert" && guideMicro.contains(document.activeElement)) guide.querySelector(".fermer").focus();
+      guideMicro.hidden = etat !== "ouvert";
+      if (change) degager();
     },
-    comprendre(texte, seconde) {
+    comprendre(texte, { seconde, redite }) {
       const suite = interpreter(texte, { dicte: true });
       // Un nom rare, mal écrit : le moteur relit la phrase avec les noms qui lui ressemblent.
       const incertain = suite.action === "inconnu" || suite.confirmer;
@@ -556,17 +618,57 @@ function preparerLaVoix() {
       if (relus.length) return relus;
       // Une conversation autour du micro ne doit pas effacer ce qui est affiché.
       if (suite.action === "inconnu" && !merite(texte)) return null;
-      const fait = lancer(texte, { dicte: true });
-      $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
-      return fait;
+      const demande = JSON.stringify([suite.action, suite.sens, suite.n, suite.ids]);
+      // Le même ordre, répété en attendant : l'écran le montre déjà, il ne se rouvre pas. Deux
+      // « suivant » dits de suite restent deux ordres, sauf si la page a dit qu'elle vérifiait.
+      const repete = redite && obei?.demande === demande && obei.ecran.every((quoi, i) => quoi === ecran()[i]);
+      if (repete && (obei.seconde || !["bouger", "retour"].includes(suite.action))) {
+        if ($("phrase").dataset.genre === "attente") dire(obei.phrase);
+        return true;
+      }
+      const reussi = lancer(texte, { dicte: true });
+      // Toute la salle le lit : seul un ordre compris en entier s'écrit. Un nom à confirmer, ou
+      // rien de compris : jamais les mots entendus.
+      // Là où l'ordre a écrit sa réponse, annoncée ou non.
+      if (reussi && !suite.confirmer) {
+        ($("etat").textContent ? $("etat") : $("etape")).prepend(`Entendu «\u00a0${texte}\u00a0». `);
+        direDansLAide();
+      }
+      if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("phrase").textContent };
+      return reussi;
     },
     libre() {
       const [detail, coupee] = [retenus, ecoute?.etat === "ferme"];
       retenus = null;
       if (detail) recevoirLesProduits(detail, coupee);
+      // Une conversation, lue sans rien donner : plus rien n'attend, la page ne le dit plus.
+      if (!coupee && $("phrase").dataset.genre === "attente") ecoute.etape("À l’écoute.");
     },
   });
   micro.onclick = () => ecoute.basculer();
+  continuer.onclick = () => ecoute.continuer();
+  couperIci.onclick = micro.onclick;
+  continuerIci.onclick = continuer.onclick;
+  // L'aide est modale : tout ce qui est derrière elle est inerte, et ces deux boutons se voient.
+  // Un appui sur l'un d'eux arrive à l'aide, qui le leur passe.
+  guide.addEventListener("click", (e) => {
+    if (e.target !== guide || ecoute.etat !== "ouvert" || sous(guide, e)) return;
+    [micro, continuer].find((bouton) => !bouton.hidden && sous(bouton, e))?.click();
+  });
+  new ResizeObserver(degager).observe(document.querySelector("footer"));
+  addEventListener("resize", degager);
+  // Sur un écran étroit, la page défile, même derrière l'aide.
+  addEventListener("scroll", degager, { passive: true });
+}
+const sous = (noeud, { clientX, clientY }) => {
+  const { left, right, top, bottom } = noeud.getBoundingClientRect();
+  return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom;
+};
+/** Micro ouvert, l'aide et son voile laissent voir le pied de la page (`parc.css`). */
+function degager() {
+  const haut = document.querySelector("footer").getBoundingClientRect().top;
+  const pied = guide.open && ecoute?.etat === "ouvert" ? Math.max(0, innerHeight - haut) : 0;
+  guide.style.setProperty("--pied", `${pied}px`);
 }
 
 // ---------------------------------------------------------- le plein écran
@@ -590,11 +692,19 @@ window.addEventListener("alpaga-plein-ecran", (e) => {
   disposer();
   if (choisi < 0 && !groupe) repos();
 });
-/** Le centième de la largeur que la page aurait à 100 %, pour ses tailles de texte (`parc.css`). */
+/**
+ * Pour les tailles de texte (`parc.css`) : le centième de la largeur et de la hauteur que la page
+ * aurait à 100 %, et `--large`, celui de sa largeur du moment. Ce dernier devrait valoir `1vw`, mais
+ * WebKit ne réduit pas `1vw` dans une taille de texte quand la page est agrandie : le signe du
+ * micro sortirait de l'écran.
+ */
 function suivreLaLargeur() {
   const { style } = document.documentElement;
-  if (zoom === 1) style.removeProperty("--centieme");
-  else style.setProperty("--centieme", `${(innerWidth * zoom) / 100}px`);
+  const mesures = { "--centieme": innerWidth * zoom, "--haut": innerHeight * zoom, "--large": innerWidth };
+  for (const [nom, mesure] of Object.entries(mesures)) {
+    if (zoom === 1) style.removeProperty(nom);
+    else style.setProperty(nom, `${mesure / 100}px`);
+  }
   disposer();
 }
 // La page change de largeur avant ou après ce message : elle se remesure les deux fois.
@@ -612,7 +722,12 @@ for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
 // ------------------------------------------------------------ les commandes
 
 $("accueil").onclick = allerAuMur;
-$("aide").onclick = () => guide.showModal();
+$("aide").onclick = () => {
+  // Ce qui s'est dit la fois d'avant ne se redit pas.
+  $("guide-etat").textContent = "";
+  guide.showModal();
+  degager();
+};
 guide.querySelector(".fermer").onclick = () => guide.close();
 // Ni `submit`, ni bouton d'envoi : sous Windows, la page n'a pas le droit d'envoyer un formulaire
 // (`sandbox`, `coque/reseau.rs`), et le moteur ne prévient même pas la page.
@@ -749,13 +864,16 @@ function refaireLaListe(liste) {
 /** De quoi retrouver un élément dans la page refaite. */
 function reperer(noeud) {
   if (!noeud || noeud === document.body) return null;
-  if (noeud.id) return { id: noeud.id };
+  // « Continuer l'écoute » ne survit pas à la page : le micro tient sa place.
+  if (noeud.id) return { id: noeud.id === "continuer" ? "micro" : noeud.id };
   if (tuiles.includes(noeud)) return { tuile: signaler(tuiles.indexOf(noeud)) };
   if (noeud.dataset.departement) return { departement: noeud.dataset.departement };
   // Dans le panneau : le produit d'une liste, « Précédent » ou « Suivant », le bouton qui remonte.
   if (noeud.dataset.produit) return { option: signaler(Number(noeud.dataset.produit)) };
   if (noeud.dataset.sens) return { sens: noeud.dataset.sens };
   if (panneau.contains(noeud) && noeud.classList.contains("fermer")) return { fermer: true };
+  // La page refaite n'écoute plus : ces boutons n'y sont plus, le premier de l'aide tient leur place.
+  if (guideMicro.contains(noeud)) return { rang: 0 };
   const rang = [...guide.querySelectorAll("button")].indexOf(noeud);
   return rang >= 0 ? { rang } : null;
 }
@@ -799,7 +917,8 @@ window.addEventListener("pagehide", () => {
     // Elle écoutait encore : la coque dira pourquoi elle a coupé. Sinon, la page a fermé
     // d'elle-même, et sa phrase reste.
     ecoutait: !!ecoute && (ecoute.etat !== "ferme" || ecoute.reprise === true),
-    adieu: ecoute?.adieu?.[0] === $("etat").textContent ? ecoute.adieu : null,
+    // Dictée, la commande laisse « Entendu… » devant sa phrase : seule la phrase est gardée.
+    adieu: ecoute?.adieu?.[0] === dite ? ecoute.adieu : null,
   };
   try {
     sessionStorage.setItem(PLACE, JSON.stringify(place));
@@ -843,7 +962,11 @@ function reprendre(place) {
     tailleDuDecalage = tailleDeLaScene();
     panneau.style.translate = place.decale ?? "";
     depart = retrouver(place.depart);
-    if (place.aide) guide.showModal();
+    if (place.aide) {
+      // Refermée, l'aide rend le focus à qui l'avait quand elle s'est ouverte.
+      $("aide").focus({ preventScroll: true });
+      guide.showModal();
+    }
     retrouver(place.focus)?.focus({ preventScroll: true });
     if (document.activeElement === champ) champ.setSelectionRange(debut, fin);
     [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop] = place.defile;
@@ -1044,6 +1167,8 @@ function recevoirLesProduits(detail, coupee = false) {
   const erreur = detail.lecture?.erreur;
   const compte = detail.lecture && !(tardive && erreur);
   const premier = compte && rythme.finie(!erreur);
+  // Même en retard : la personne vient de refuser la demande du système, elle ne revient pas seule.
+  if (detail.lecture?.suspendue) rythme.suspendre();
   if (erreur) compte && !muette && !coupee && (premier || demandee) && dire(`Produits non relus\u00a0: ${erreur}.`, "erreur");
   else if (partie) dire(`Produits à jour\u00a0: ${partie} n’y figure plus, sa fiche est fermée.`);
   else if (demandee) dire(`Produits à jour\u00a0: ${pluriel(produits.length)}.`);

@@ -1265,6 +1265,84 @@ fn une_ecoute_ne_dure_pas_sans_personne() {
     assert_eq!(MAX_LISTENING, 1800 * second);
 }
 
+const NEVER: u64 = u64::MAX;
+
+/// Quand la session et la fenêtre ont été relues, et ce qui a coupé. En millisecondes, à une
+/// horloge que seules les pauses font avancer. `closes` : l'écoute se ferme ; `leaves` : la
+/// session part ; `hides` : la fenêtre se masque ; `slow` : le temps qu'elle met à répondre.
+async fn watched(closes: u64, leaves: u64, hides: u64, slow: u64) -> (Vec<u64>, Vec<u64>, Option<&'static str>) {
+    use std::cell::{Cell, RefCell};
+    let (clock, sessions, windows) = (Cell::new(0), RefCell::new(vec![]), RefCell::new(vec![]));
+    let waiting = RefCell::new(vec![]);
+    let answer = || {
+        for (asked, answer) in waiting.borrow_mut().extract_if(.., |(asked, _)| clock.get() - *asked >= slow) {
+            let answer: tokio::sync::oneshot::Sender<bool> = answer;
+            answer.send(asked >= hides).unwrap();
+        }
+    };
+    let watch = super::watch(
+        async |pause| {
+            clock.set(clock.get() + pause.as_millis() as u64);
+            answer();
+        },
+        || clock.get() < closes,
+        || {
+            sessions.borrow_mut().push(clock.get());
+            clock.get() < leaves
+        },
+        || {
+            let (sender, asked) = tokio::sync::oneshot::channel();
+            windows.borrow_mut().push(clock.get());
+            waiting.borrow_mut().push((clock.get(), sender));
+            assert_eq!(waiting.borrow().len(), 1, "deux questions à la fois");
+            answer();
+            asked
+        },
+    );
+    let why = tokio::time::timeout(Duration::from_secs(5), watch).await.expect("la garde attend la fenêtre");
+    (sessions.into_inner(), windows.into_inner(), why)
+}
+
+/// Pendant une écoute, la session se relit quatre fois par seconde, et la fenêtre une fois. Dès
+/// que l'écoute se ferme, plus rien ne se relit.
+#[tokio::test]
+async fn la_session_se_relit_quatre_fois_par_seconde() {
+    let watched = async |closes, leaves, hides| watched(closes, leaves, hides, 0).await;
+    let quarters: Vec<_> = (1..=10).map(|quarter| quarter * 250).collect();
+    // Fermée à 2,6 s : la relecture suivante n'a pas lieu.
+    assert_eq!(watched(2_600, NEVER, NEVER).await, (quarters, vec![1_000, 2_000], None));
+    assert_eq!(watched(0, 0, 0).await, (vec![], vec![], None));
+    // Session verrouillée à 1,1 s, puis fenêtre masquée à 1,1 s.
+    let (sessions, _, why) = watched(NEVER, 1_100, NEVER).await;
+    assert_eq!((sessions.last(), why), (Some(&1_250), Some("session verrouillée ou quittée")));
+    // La réponse de la fenêtre se lit au tour suivant.
+    let (sessions, windows, why) = watched(NEVER, NEVER, 1_100).await;
+    assert_eq!((windows, why), (vec![1_000, 2_000], Some("fenêtre réduite ou masquée")));
+    assert_eq!(sessions.last(), Some(&2_250));
+}
+
+/// Une fenêtre qui tarde à répondre, ou ne répond jamais, ne retient ni la lecture de la session
+/// ni sa coupure. Une seule question l'attend à la fois. Sa réponse tardive coupe encore.
+#[tokio::test]
+async fn une_fenetre_muette_ne_retient_pas_la_coupure() {
+    let (sessions, windows, why) = watched(NEVER, 5_100, NEVER, NEVER).await;
+    assert_eq!(sessions, (1..=21).map(|quarter| quarter * 250).collect::<Vec<_>>());
+    assert_eq!((windows, why), (vec![1_000], Some("session verrouillée ou quittée")));
+    // 2,3 s pour répondre : lue à 3,5 s, puis redemandée au rythme d'avant.
+    assert_eq!(watched(7_100, NEVER, NEVER, 2_300).await.1, vec![1_000, 4_000, 7_000]);
+    let (sessions, windows, why) = watched(NEVER, NEVER, 1_000, 2_300).await;
+    assert_eq!((sessions.last(), windows), (Some(&3_500), vec![1_000]));
+    assert_eq!(why, Some("fenêtre réduite ou masquée"));
+}
+
+/// Une question perdue sans réponse : dans le doute, l'écoute se coupe.
+#[tokio::test]
+async fn une_question_perdue_coupe_l_ecoute() {
+    let lost = || tokio::sync::oneshot::channel().1;
+    let why = super::watch(async |_| (), || true, || true, lost).await;
+    assert_eq!(why, Some("fenêtre réduite ou masquée"));
+}
+
 /// Un micro coupé se prouve : sans preuve, la page se ferme, et l'onglet dit pourquoi. Une
 /// page rouverte ou un micro rouvert entre-temps ne paient pas pour la précédente.
 #[test]
@@ -1274,26 +1352,26 @@ fn un_micro_qui_ne_se_coupe_pas_ferme_la_page() {
     let page = shell.reserve(&EAR, notes()).unwrap();
     assert_eq!(shell.page("tableau"), Some(page));
     shell.bring("tableau");
-    shell.listen("tableau", false).unwrap();
+    let turn = shell.listen("tableau", false).unwrap();
     // Le micro est ouvert parce que la personne écoute : rien à prouver.
-    assert_eq!(shell.still_captures("tableau", page, true), None);
+    assert_eq!(shell.still_captures("tableau", page, turn, true), None);
     shell.stop_listening(Stop::Now).unwrap();
     for captures in [true, false] {
-        assert_eq!(shell.still_captures("tableau", page, captures), Some(captures));
+        assert_eq!(shell.still_captures("tableau", page, turn, captures), Some(captures));
     }
     // Rechargée pour couper : la preuve est son retour.
     shell.reload("tableau");
-    assert_eq!(shell.still_captures("tableau", page, false), Some(true));
+    assert_eq!(shell.still_captures("tableau", page, turn, false), Some(true));
     shell.reloaded("tableau");
-    assert_eq!(shell.still_captures("tableau", page, false), Some(false));
+    assert_eq!(shell.still_captures("tableau", page, turn, false), Some(false));
 
-    assert_eq!(shell.still_captures("tableau", page + 1, true), None);
+    assert_eq!(shell.still_captures("tableau", page + 1, turn, true), None);
     assert!(shell.fail_page("tableau", page + 1, "non".into()).is_none());
     assert!(shell.fail_page("tableau", page, "micro".into()).is_some());
     assert_eq!((shell.page("tableau"), shell.listening()), (None, None));
     assert_eq!(shell.0.lock().unwrap().tabs[0].failure.as_deref(), Some("micro"));
     let next = shell.reserve(&EAR, notes()).unwrap();
-    assert!(next != page && shell.still_captures("tableau", page, true).is_none());
+    assert!(next != page && shell.still_captures("tableau", page, turn, true).is_none());
 }
 
 /// Une coupure lente mais réussie ne ferme pas la page. Une coupure qui ne prend jamais la
@@ -1301,6 +1379,7 @@ fn un_micro_qui_ne_se_coupe_pas_ferme_la_page() {
 #[test]
 fn une_coupure_lente_ne_ferme_pas_la_page() {
     use super::{BY_RELOADING, IN_PLACE, Muting, Patience, Step};
+    const LATER: Step = Step::Later(Duration::from_secs(1));
     // Relu toutes les 100 ms, avec un micro ouvert aux instants que dit `open` : le dernier
     // pas, son heure, et le nombre de fois où la coupure est refaite.
     let play = |patience: Patience, open: fn(u64) -> bool| {
@@ -1319,14 +1398,63 @@ fn une_coupure_lente_ne_ferme_pas_la_page() {
     assert_eq!(play(BY_RELOADING, |at| at < 9_900), (Step::Done, 9_900, 99));
     assert_eq!(play(BY_RELOADING, |_| true), (Step::Close, 10_000, 100));
     // Sur Mac, WebKit dit le micro ouvert 3 s de trop ; ou il ne se coupe jamais.
-    assert_eq!(play(IN_PLACE, |at| at < 3_000), (Step::Done, 5_000, 30));
+    assert_eq!(play(IN_PLACE, |at| at < 3_000), (LATER, 5_000, 30));
     assert_eq!(play(IN_PLACE, |_| true), (Step::Close, 5_000, 50));
     // Le micro s'ouvre après la coupure : recoupé. S'il y reste, la page se ferme.
-    assert_eq!(play(IN_PLACE, |at| (300..500).contains(&at)), (Step::Done, 5_000, 2));
+    assert_eq!(play(IN_PLACE, |at| (300..500).contains(&at)), (LATER, 5_000, 2));
     assert_eq!(play(IN_PLACE, |at| at >= 4_900), (Step::Close, 9_900, 50));
     // La personne a rouvert, ou la page a fini : plus rien à prouver.
     let now = std::time::Instant::now();
     assert_eq!(Muting::new(now).next(None, now, IN_PLACE), Step::Done);
+}
+
+/// Sur Mac, l'état se relit encore après les premières secondes, une fois par seconde : un micro
+/// rouvert à 8 s se recoupe. S'il reste ouvert, la page se ferme cinq secondes plus tard.
+#[test]
+fn un_micro_rouvert_plus_tard_se_recoupe() {
+    use super::{IN_PLACE, Muting, Step};
+    // Relu au rythme que dit chaque pas, pendant 30 s : l'heure de chaque coupure refaite, et
+    // celle où la page se ferme.
+    let play = |open: fn(u64) -> bool| {
+        let start = std::time::Instant::now();
+        let (mut muting, mut at, mut again) = (Muting::new(start), 0, Vec::new());
+        while at < 30_000 {
+            match muting.next(Some(open(at)), start + Duration::from_millis(at), IN_PLACE) {
+                Step::Later(pause) => at += u64::try_from(pause.as_millis()).unwrap(),
+                Step::Close => return (again, Some(at)),
+                step => {
+                    again.extend((step == Step::Again).then_some(at));
+                    assert_ne!(step, Step::Done);
+                    at += 100;
+                }
+            }
+        }
+        (again, None)
+    };
+    assert_eq!(play(|_| false), (vec![], None));
+    assert_eq!(play(|at| (8_000..8_150).contains(&at)), (vec![8_000, 8_100], None));
+    // Rouvert juste après une relecture : vu à la suivante. Rouvert deux fois : recoupé deux fois.
+    assert_eq!(play(|at| (8_010..9_050).contains(&at)), (vec![9_000], None));
+    assert_eq!(play(|at| at == 8_000 || at == 20_100), (vec![8_000, 20_100], None));
+    let (again, closed) = play(|at| at >= 8_000);
+    assert_eq!((again.len(), closed), (50, Some(13_000)));
+}
+
+/// Une nouvelle coupure ne laisse pas deux relectures : celle d'avant s'arrête, même si l'écoute
+/// s'est rouverte et recoupée entre deux de ses pas.
+#[test]
+fn une_seule_relecture_a_la_fois() {
+    use super::Stop;
+    let shell = Shell::new();
+    let page = shell.reserve(&EAR, notes()).unwrap();
+    shell.bring("tableau");
+    let first = shell.listen("tableau", false).unwrap();
+    shell.stop_listening(Stop::Now).unwrap();
+    assert_eq!(shell.still_captures("tableau", page, first, false), Some(false));
+    let second = shell.listen("tableau", false).unwrap();
+    shell.stop_listening(Stop::Now).unwrap();
+    assert_eq!(shell.still_captures("tableau", page, first, true), None);
+    assert_eq!(shell.still_captures("tableau", page, second, true), Some(true));
 }
 
 /// Un rechargement refusé par WebView2, ou une vue sans moyen de couper, ferme la page tout de
