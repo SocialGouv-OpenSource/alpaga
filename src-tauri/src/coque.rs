@@ -70,6 +70,7 @@ use std::{
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
+use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, REFRESH_GENRE, SHELL_GENRE};
 use epingles::Pins;
@@ -1333,8 +1334,8 @@ fn prove_muted(app: &AppHandle, key: &'static str, (page, turn): (u64, u64), mut
 /// Une écoute ne dure jamais plus, quoi que dise la page.
 const MAX_LISTENING: Duration = Duration::from_secs(30 * 60);
 
-/// Deux relectures de l'écoute, d'une seconde, plus éloignées que cela à l'horloge murale : le
-/// poste s'est mis en veille. Une horloge remise à l'heure coupe aussi, pour rien.
+/// Deux relectures de l'écoute plus éloignées que cela à l'horloge murale : le poste s'est mis en
+/// veille. Une horloge remise à l'heure coupe aussi, pour rien.
 const ASLEEP: Duration = Duration::from_secs(5);
 
 /// Ce qu'une relecture de l'écoute a vu.
@@ -1366,30 +1367,67 @@ fn must_stop(seen: Seen) -> Option<&'static str> {
     }
 }
 
-/// Regarde chaque seconde si cette écoute doit s'arrêter, tant qu'elle dure.
+/// Regarde si cette écoute doit s'arrêter, tant qu'elle dure.
 fn watch_listening(app: &AppHandle, turn: u64) {
-    let (app, since, mut last) = (app.clone(), Instant::now(), SystemTime::now());
+    let (app, handle) = (app.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            if SHELL.listening().is_none_or(|(_, now)| now != turn) {
-                return;
-            }
-            let now = SystemTime::now();
-            let seen = Seen {
-                gap: now.duration_since(last).unwrap_or_else(|back| back.duration()),
-                attended: presence::attended(),
-                hidden: app.get_webview_window("main").is_none_or(|window| {
+        let listening = || SHELL.listening().is_some_and(|(_, now)| now == turn);
+        let hidden = move || {
+            let (answer, asked) = oneshot::channel();
+            let window = handle.get_webview_window("main");
+            // C'est le fil principal qui répond : bloqué, il retient celui qui demande.
+            tauri::async_runtime::spawn_blocking(move || {
+                answer.send(window.is_none_or(|window| {
                     window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false)
-                }),
-                since: since.elapsed(),
-            };
-            last = now;
-            if let Some(why) = must_stop(seen) {
-                return cut(&app, Stop::Turn(turn), why);
-            }
+                }))
+            });
+            asked
+        };
+        if let Some(why) = watch(tokio::time::sleep, listening, presence::attended, hidden).await {
+            cut(&app, Stop::Turn(turn), why);
         }
     });
+}
+
+/// Relit la session quatre fois par seconde : verrouillée, elle ne doit pas garder un micro ouvert.
+/// La fenêtre, une fois : un passage en plein écran pourrait la dire masquée un instant. Sa
+/// réponse se lit au tour suivant, ou quand elle vient : rien ne l'attend, et la question ne se
+/// repose pas avant (#1443). Finit quand l'écoute se ferme, ou doit se couper : rend alors la raison.
+async fn watch<P: Future<Output = ()>>(
+    pause: impl Fn(Duration) -> P,
+    listening: impl Fn() -> bool,
+    attended: impl Fn() -> bool,
+    hidden: impl Fn() -> oneshot::Receiver<bool>,
+) -> Option<&'static str> {
+    let (since, mut last) = (Instant::now(), SystemTime::now());
+    let mut asked: Option<oneshot::Receiver<bool>> = None;
+    for look in (1..=4).cycle() {
+        pause(Duration::from_millis(250)).await;
+        if !listening() {
+            return None;
+        }
+        let now = SystemTime::now();
+        let gap = now.duration_since(last).unwrap_or_else(|back| back.duration());
+        last = now;
+        let answer = match asked.as_mut().map(oneshot::Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => None,
+            Some(Ok(hidden)) => Some(hidden),
+            // Personne ne répondra plus : dans le doute, masquée.
+            Some(Err(TryRecvError::Closed)) => Some(true),
+        };
+        let seen = Seen { gap, attended: attended(), hidden: answer == Some(true), since: since.elapsed() };
+        let why = must_stop(seen);
+        if why.is_some() {
+            return why;
+        }
+        if answer.is_some() {
+            asked = None;
+        }
+        if look == 4 && asked.is_none() {
+            asked = Some(hidden());
+        }
+    }
+    None
 }
 
 /// Le micro ne se coupe pas : détruire la vue le ferme à coup sûr, et l'onglet dit pourquoi.

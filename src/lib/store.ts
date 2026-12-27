@@ -21,6 +21,7 @@ import {
   soundName,
   stopSound,
 } from "./notifySound";
+import { syncDownCause, type SyncDown } from "./panne";
 import {
   isExternalUser,
   isPermalinkTo,
@@ -399,8 +400,8 @@ export interface State {
   toast: string | null;
   /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
   doNotDisturb: DoNotDisturb | null;
-  /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
-  syncDown: boolean;
+  /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563), et sa cause : un bandeau le dit. */
+  syncDown: SyncDown | false;
   /** Bureau (#700) : mise à jour après la veille ou un changement de réseau, jusqu’à la réponse du serveur. */
   syncResuming: SyncResuming | null;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
@@ -1342,6 +1343,7 @@ function forgetAccount() {
   resetSaved();
   resetDrafts();
   resetThreads();
+  onSyncStatus(true);
   digestSession++;
   digestSeenAsked = 0;
   pendingOpen = null;
@@ -1720,13 +1722,29 @@ let syncDownTimer: number | undefined;
 
 /** La synchronisation marche, ou tombe (#563) : le bandeau vient après `SYNC_DOWN_DELAY`. */
 export function onSyncStatus(online: boolean) {
-  window.clearTimeout(syncDownTimer);
-  syncDownTimer = undefined;
   if (online) {
+    window.clearTimeout(syncDownTimer);
+    syncDownTimer = undefined;
     if (state.syncDown) setState({ syncDown: false });
-    return;
-  }
-  syncDownTimer = window.setTimeout(() => setState({ syncDown: true }), SYNC_DOWN_DELAY);
+  } else if (!state.syncDown) waitSyncDown();
+}
+
+/** Dit la panne après `SYNC_DOWN_DELAY`. Une panne redite entre-temps ne repousse pas l’échéance. */
+function waitSyncDown() {
+  syncDownTimer ??= window.setTimeout(() => {
+    syncDownTimer = undefined;
+    setState({ syncDown: syncDownCause() });
+  }, SYNC_DOWN_DELAY);
+}
+
+/**
+ * Le réseau de l’appareil part ou revient pendant la panne (#1544). Parti, la phrase le dit aussitôt.
+ * Revenu, elle attend : la synchronisation repart d’ordinaire avant, et le serveur n’est pas en cause.
+ */
+export function onNetworkChange() {
+  if (!state.syncDown) return;
+  if (syncDownCause() === "serveur") waitSyncDown();
+  else if (state.syncDown !== "reseau") setState({ syncDown: "reseau" });
 }
 
 /**
@@ -2608,6 +2626,8 @@ const flushDrafts = () => [...draftTimers.keys()].forEach(writeDraft);
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flushDrafts());
+  window.addEventListener("offline", onNetworkChange);
+  window.addEventListener("online", onNetworkChange);
 }
 
 function resetDrafts() {

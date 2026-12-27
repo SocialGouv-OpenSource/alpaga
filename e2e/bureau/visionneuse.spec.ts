@@ -1,8 +1,9 @@
 // Image en grand (#781) : ← et →, ou deux boutons, passent aux images voisines du canal
 // sans refermer la vue ; + − et 0, ou deux boutons, zooment ; l'auteur et la date s'affichent.
-// Zoomée, l'image défile avec les quatre flèches (#882).
+// Zoomée, l'image défile avec les quatre flèches (#882). Chaque cran de zoom annonce son
+// niveau (#883).
 import type { Locator } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 /** Joint des images PNG faites à la volée, d'une couleur chacune, par le champ du trombone. */
 async function joindreImages(zone: Locator, noms: string[]) {
@@ -116,4 +117,44 @@ test("zoomée, l'image se déplace avec les quatre flèches (#882)", async ({ pa
   expect(await decalage(vue)).toEqual({ x: 0, y: 0 });
   await page.keyboard.press("ArrowLeft");
   await expect(page.getByRole("dialog", { name: "rouge.png" })).toBeVisible();
+});
+
+test("chaque cran de zoom annonce le niveau (#883)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const zone = page.getByRole("main");
+  await joindreImages(zone, ["zoom.png"]);
+  await zone.getByRole("textbox", { name: /^Message dans / }).press("Enter");
+
+  await zone.getByRole("button", { name: "Ouvrir zoom.png" }).click();
+  const vue = page.getByRole("dialog", { name: "zoom.png" });
+  await expect(vue).toBeVisible();
+  await expect
+    .poll(() => vue.locator("img:not([hidden])").first().evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+
+  // Les annonces passent dans la région vive de la page et s'effacent au bout de quelques
+  // secondes : les noter dès maintenant, avant le geste (#1135).
+  const annonces = await guetter(page.locator(".live-region"), ".sr-only");
+
+  // Deux crans de 1,5 (ZOOM_STEP) : 150 %, puis 225 %.
+  await page.keyboard.press("+");
+  await page.keyboard.press("+");
+  await expect.poll(async () => (await annonces()).slice(-2)).toEqual(["Zoom 150\u00a0%", "Zoom 225\u00a0%"]);
+
+  // − rend à 150 %.
+  await page.keyboard.press("-");
+  await expect.poll(async () => (await annonces()).at(-1)).toBe("Zoom 150\u00a0%");
+
+  // « 0 » rend l'image entière.
+  await page.keyboard.press("0");
+  await expect.poll(async () => (await annonces()).at(-1)).toBe("Taille d’origine");
+
+  // Les boutons annoncent de même ; Dézoomer ramène lui aussi à la taille d'origine.
+  await vue.getByRole("button", { name: "Zoomer", exact: true }).click();
+  await expect.poll(async () => (await annonces()).at(-1)).toBe("Zoom 150\u00a0%");
+  await vue.getByRole("button", { name: "Dézoomer", exact: true }).click();
+  await expect.poll(async () => (await annonces()).at(-1)).toBe("Taille d’origine");
+
+  await page.keyboard.press("Escape");
+  await expect(vue).toHaveCount(0);
 });

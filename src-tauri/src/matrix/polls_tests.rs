@@ -70,6 +70,11 @@ async fn sync(bench: &Bench, server: &MatrixMockServer, response: Value) {
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé : le
 /// sondage de l'autre membre (votes visibles), et le vote du troisième.
+///
+/// La synchronisation glissante de l'app y reçoit la réponse sans rien de
+/// neuf du banc (`mock_server()`) : refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : le sondage disparaîtrait de la conversation
+/// (#1425).
 async fn session_with_poll(server: &MatrixMockServer) -> Bench {
     server.mock_versions().ok().mount().await;
     server.mock_room_state_encryption().plain().mount().await;

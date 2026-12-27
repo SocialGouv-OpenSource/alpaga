@@ -5,7 +5,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useDrawer } from "../lib/drawer";
 import { focusBeforeRemoval, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
-import { errorText, fold, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
+import { filterPeople } from "../lib/mentions";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
 import {
   channelById,
@@ -583,6 +584,9 @@ function RemindersPanel() {
   );
 }
 
+/** L’étiquette du filtre des membres, pour le lecteur d’écran et l’infobulle (#1471). */
+const FILTRE_MEMBRES = "Filtrer les membres";
+
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
@@ -732,8 +736,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   }, [roomId, version]);
 
   const info = data?.roomId === roomId ? data.members : null;
-  const q = fold(query.trim());
-  const shown = (info?.members ?? []).filter((m) => !q || fold(m.name).includes(q) || m.userId.includes(q));
+  const shown = filterPeople(info?.members ?? [], query);
   const present = shown.filter((m) => !m.invited);
   const invited = shown.filter((m) => m.invited);
   const presentId = useId();
@@ -755,8 +758,11 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
               className="field"
               type="search"
               value={query}
-              aria-label="Filtrer les membres"
+              aria-label={FILTRE_MEMBRES}
               autoComplete="off"
+              // Le nom vient de l’attribut seul : le texte indicatif s’efface à la saisie, le
+              // title reprend l’étiquette, au survol (RGAA 11.1.3, #1471).
+              title={FILTRE_MEMBRES}
               placeholder="Filtrer les membres"
               onChange={(e) => setQuery(e.target.value)}
             />
