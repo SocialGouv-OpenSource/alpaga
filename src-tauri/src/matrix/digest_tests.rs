@@ -868,6 +868,37 @@ async fn desactiver_efface_tout() {
     assert_eq!(raw(&bench, b"alpaga.digest.seen").await, None, "repère recréé après l'effacement");
 }
 
+/// Une écriture des réglages en panne derrière l'attente d'une nouvelle
+/// adresse : les réglages gardent l'ancienne adresse et leurs textes. Une clé
+/// que ces textes portent est refusée à la confirmation de la nouvelle
+/// adresse, comme à l'enregistrement : elle irait sinon à la page avec eux.
+#[cfg(all(desktop, not(sans_tauri)))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_que_portent_des_reglages_restes_a_une_autre_adresse_est_refusee() {
+    const NEW_KEY: &str = "cle-factice-de-l-autre-adresse-1353";
+    const ELSEWHERE: &str = "https://ailleurs.exemple.fr/v1";
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    let carrying = DigestConfig { brief: format!("Retenir {NEW_KEY}"), ..config() };
+    activate(&bench, carrying.clone(), KEY).await;
+    let moved = DigestConfig {
+        service: DigestService { base_url: ELSEWHERE.to_owned(), ..carrying.service.clone() },
+        ..carrying.clone()
+    };
+    let failure = super::super::saved::failure::on(&bench.service, b"alpaga.digest.config");
+    bench.service.clone().digest_configure(moved).await.expect_err("l'écriture des réglages en panne");
+    drop(failure);
+    assert_eq!(
+        shown(&bench).await.map(|shown| shown.base_url).as_deref(),
+        Some(ELSEWHERE),
+        "l'attente n'est pas écrite"
+    );
+
+    let refused = decide(&bench, true, Some(NEW_KEY)).await.expect_err("clé rangée");
+    assert_eq!(format!("{refused:#}"), secret::SETTINGS_HOLD_KEY);
+    assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())), "la clé rangée a changé");
+}
+
 /// Une panne de la base pendant « Désactiver et effacer » : la clé part la
 /// première, les autres valeurs sont tentées, et l'interface reçoit l'état
 /// réel avant l'erreur.

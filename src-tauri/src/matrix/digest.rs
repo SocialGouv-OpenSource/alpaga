@@ -751,13 +751,12 @@ impl MatrixService {
             }
             (true, Some(key)) => {
                 let key = checked_key(key)?;
-                // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la clé.
+                // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la
+                // clé, quelle que soit l'adresse que gardent les réglages (une écriture en panne
+                // derrière l'attente leur laisse l'ancienne).
                 #[cfg(all(desktop, not(sans_tauri)))]
-                if let Some(refusal) = kept
-                    .config
-                    .as_ref()
-                    .filter(|config| config.service.base_url == pending.base_url)
-                    .and_then(|config| secret::key_refusal(&pending.base_url, key, config))
+                if let Some(refusal) =
+                    kept.config.as_ref().and_then(|config| secret::key_refusal(&pending.base_url, key, config))
                 {
                     return Err(anyhow::anyhow!(refusal));
                 }
