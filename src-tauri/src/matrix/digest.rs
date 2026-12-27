@@ -548,7 +548,8 @@ impl MatrixService {
         let store = self.saved_store().await?;
         // Les listes des modèles en cours tiennent la clé : elles s'arrêtent avant
         // même son effacement. Une liste qui arrive ensuite attend la base, que
-        // cette commande tient, et y trouve la clé effacée.
+        // cette commande tient, et y trouve la clé effacée, sauf si son effacement
+        // échoue : l'erreur le dit.
         #[cfg(all(desktop, not(sans_tauri)))]
         self.digest_erasures.send_modify(|erasures| *erasures += 1);
         // Avant l'arrêt de l'exécution, qui peut attendre iterion quelques secondes.

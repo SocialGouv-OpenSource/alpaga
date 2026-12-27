@@ -85,7 +85,8 @@ const NO_CONFIRMED_KEY: &str = "Aucune clé n'est confirmée pour cette adresse\
 const BUSY: &str = "Une synthèse est déjà en cours.";
 const DISABLED: &str = "La synthèse n'est pas activée.";
 /// Une liste des modèles arrêtée par « Désactiver et effacer » ou la déconnexion.
-const ERASED: &str = "La liste des modèles est arrêtée\u{a0}: la clé du service a été effacée de cet appareil.";
+const ERASED: &str =
+    "La liste des modèles est arrêtée\u{a0}: la synthèse est en cours d'effacement, ou la session a pris fin.";
 /// Un rythme rangé que les réglages refuseraient.
 const BAD_SCHEDULE: &str = "Le rythme de la synthèse est illisible\u{a0}: enregistrez de nouveau ses réglages.";
 /// Un mot qu'iterion ne donne pas.
