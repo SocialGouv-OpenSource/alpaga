@@ -554,7 +554,7 @@ let rangs = [];
 function preparerLaVoix() {
   const micro = $("micro");
   const continuer = $("continuer");
-  micro.hidden = $("aide-voix").hidden = false;
+  micro.hidden = $("aide-voix").hidden = $("salle").hidden = false;
   ecoute = new Ecoute({
     dire,
     afficher,
@@ -565,10 +565,12 @@ function preparerLaVoix() {
       if (laDessus && !oui) micro.focus({ preventScroll: true });
     },
     montrer(etat, niveau, attente) {
+      const change = micro.dataset.etat !== etat;
       micro.dataset.etat = etat;
       micro.toggleAttribute("data-attente", attente);
       micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
       micro.style.setProperty("--niveau", niveau);
+      if (change) degager();
     },
     comprendre(texte, { seconde, redite }) {
       const suite = interpreter(texte, { dicte: true });
@@ -603,6 +605,26 @@ function preparerLaVoix() {
   });
   micro.onclick = () => ecoute.basculer();
   continuer.onclick = () => ecoute.continuer();
+  // L'aide est modale : tout ce qui est derrière elle est inerte, et ces deux boutons se voient.
+  // Un appui sur l'un d'eux arrive à l'aide, qui le leur passe.
+  guide.addEventListener("click", (e) => {
+    if (e.target !== guide || ecoute.etat !== "ouvert" || sous(guide, e)) return;
+    [micro, continuer].find((bouton) => !bouton.hidden && sous(bouton, e))?.click();
+  });
+  new ResizeObserver(degager).observe(document.querySelector("footer"));
+  addEventListener("resize", degager);
+  // Sur un écran étroit, la page défile, même derrière l'aide.
+  addEventListener("scroll", degager, { passive: true });
+}
+const sous = (noeud, { clientX, clientY }) => {
+  const { left, right, top, bottom } = noeud.getBoundingClientRect();
+  return clientX >= left && clientX <= right && clientY >= top && clientY <= bottom;
+};
+/** Micro ouvert, l'aide et son voile laissent voir le pied de la page (`parc.css`). */
+function degager() {
+  const haut = document.querySelector("footer").getBoundingClientRect().top;
+  const pied = guide.open && ecoute?.etat === "ouvert" ? Math.max(0, innerHeight - haut) : 0;
+  guide.style.setProperty("--pied", `${pied}px`);
 }
 
 // ---------------------------------------------------------- le plein écran
@@ -626,11 +648,19 @@ window.addEventListener("alpaga-plein-ecran", (e) => {
   disposer();
   if (choisi < 0 && !groupe) repos();
 });
-/** Le centième de la largeur que la page aurait à 100 %, pour ses tailles de texte (`parc.css`). */
+/**
+ * Pour les tailles de texte (`parc.css`) : le centième de la largeur et de la hauteur que la page
+ * aurait à 100 %, et `--large`, celui de sa largeur du moment. Ce dernier devrait valoir `1vw`, mais
+ * WebKit ne réduit pas `1vw` dans une taille de texte quand la page est agrandie : le signe du
+ * micro sortirait de l'écran.
+ */
 function suivreLaLargeur() {
   const { style } = document.documentElement;
-  if (zoom === 1) style.removeProperty("--centieme");
-  else style.setProperty("--centieme", `${(innerWidth * zoom) / 100}px`);
+  const mesures = { "--centieme": innerWidth * zoom, "--haut": innerHeight * zoom, "--large": innerWidth };
+  for (const [nom, mesure] of Object.entries(mesures)) {
+    if (zoom === 1) style.removeProperty(nom);
+    else style.setProperty(nom, `${mesure / 100}px`);
+  }
   disposer();
 }
 // La page change de largeur avant ou après ce message : elle se remesure les deux fois.
@@ -648,7 +678,10 @@ for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
 // ------------------------------------------------------------ les commandes
 
 $("accueil").onclick = allerAuMur;
-$("aide").onclick = () => guide.showModal();
+$("aide").onclick = () => {
+  guide.showModal();
+  degager();
+};
 guide.querySelector(".fermer").onclick = () => guide.close();
 // Ni `submit`, ni bouton d'envoi : sous Windows, la page n'a pas le droit d'envoyer un formulaire
 // (`sandbox`, `coque/reseau.rs`), et le moteur ne prévient même pas la page.

@@ -3,19 +3,23 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, champ, commander, dicter, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, simulerLeMicro } from "./parc-page";
+import { DEMO, accorder, champ, commander, dicter, direLaTaille, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, simulerLeMicro } from "./parc-page";
 
 const ENTENDU = "Zoom sur, Bel vais d’air";
 const VERIFIE = "Je vérifie le nom, un instant…";
 const REFUSEE = "Phrase non lue\u00a0: j’en lis encore d’autres. Attendez un instant.";
 const micro = (page: Page) => page.locator("#micro");
 
-async function ecouter(page: Page) {
+/** Aussi large que celle de Linux, sur tous les postes : celle du Mac cache ce qui déborde ailleurs. */
+const LARGE = 'Verdana, "DejaVu Sans", sans-serif';
+
+async function ecouter(page: Page, police = "") {
   await simulerLeMicro(page);
   await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
   await micro(page).click();
   await moteurDe(page)({ etat: "pret" });
   await expect(etat(page)).toContainText("À l’écoute");
+  if (police) await page.evaluate((police) => void (document.body.style.fontFamily = police), police);
   // Ce que la page dit et refait à partir d'ici : ses messages, et chaque remplissage du panneau.
   await page.evaluate(() => {
     const vu = window as unknown as { dits: string[]; remplis: number };
@@ -360,16 +364,140 @@ test("sous Windows, la coupure recharge la page : le focus du bouton revient au 
   await expect(micro(page)).toBeFocused();
 });
 
-for (const [width, height] of [[1280, 720], [640, 480], [320, 560]] as const)
-  test(`à ${width} × ${height}, « Continuer l'écoute » laisse sa place au champ, sans défilement de côté`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await ecouter(page);
-    await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
-    await expect(continuer(page)).toBeVisible();
-    expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await contraste(phrase(page))).toBeGreaterThanOrEqual(7);
+for (const [nom, police] of [["", ""], [", police large", LARGE]] as const)
+  for (const [width, height] of [[1280, 720], [640, 480], [320, 560]] as const)
+    test(`à ${width} × ${height}${nom}, « Continuer l'écoute » laisse sa place au champ, sans défilement de côté`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await ecouter(page, police);
+      await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
+      await expect(continuer(page)).toBeVisible();
+      expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect((await signe(page)).entier).toBe(true);
+      expect(await contraste(phrase(page))).toBeGreaterThanOrEqual(7);
+    });
+
+/** La hauteur d'une capitale du bouton, en points de l'écran, et sa place. */
+const signe = (page: Page) =>
+  micro(page).evaluate((el) => {
+    const { fontWeight, fontSize, fontFamily } = getComputedStyle(el);
+    const toile = document.createElement("canvas").getContext("2d")!;
+    toile.font = `${fontWeight} ${fontSize} ${fontFamily}`;
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    const dedans = [...el.querySelectorAll("svg, span, i")].map((bout) => bout.getBoundingClientRect());
+    return {
+      police: parseFloat(fontSize),
+      capitale: toile.measureText("M").actualBoundingBoxAscent,
+      entier: left >= 0 && right <= innerWidth + 0.5 && dedans.every((b) => b.left >= left && b.right <= right && b.top >= top - 0.5 && b.bottom <= bottom + 0.5),
+    };
   });
+const ouvrirLAide = (page: Page) => page.getByRole("button", { name: "Aide et exemples" }).click();
+
+test("micro ouvert : le signe se lit du fond de la salle, dans toutes les vues, et ne cache aucun produit", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, voix: true });
+  await accorder(page, true);
+  const arrets = () => page.locator("button:visible, input:visible").count();
+  const [ferme, avant] = [await signe(page), await arrets()];
+  await micro(page).click();
+  await moteurDe(page)({ etat: "pret" });
+  await expect(micro(page)).toHaveAccessibleName("Micro ouvert, couper");
+  const lisible = async () => {
+    const vu = await signe(page);
+    expect(vu.entier).toBe(true);
+    expect(vu.capitale).toBeGreaterThanOrEqual(38);
+  };
+  await lisible();
+  expect(await arrets()).toBe(avant);
+  expect(await page.locator("#mur").evaluate((mur) => mur.scrollHeight <= mur.clientHeight + 1)).toBe(true);
+  const [bas, haut] = [await page.locator(".tuile").last().boundingBox(), await micro(page).boundingBox()];
+  expect(bas!.y + bas!.height).toBeLessThanOrEqual(haut!.y);
+  await page.locator(".tuile").first().click();
+  await expect(panneau(page)).toBeFocused();
+  await lisible();
+  await micro(page).click();
+  expect((await signe(page)).police).toBe(ferme.police);
+});
+
+for (const [nom, width, height, police] of [
+  ["une fenêtre", 1280, 760, ""],
+  ["un mur tactile", 1920, 1080, ""],
+  ["une petite fenêtre", 800, 600, ""],
+  ["un écran étroit", 320, 640, ""],
+  ["un écran étroit, police large", 320, 640, LARGE],
+] as const)
+  test(`aide ouverte dans ${nom} : le bouton du micro se voit, et un appui le coupe`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await ecouter(page, police);
+    await ouvrirLAide(page);
+    const aide = page.getByRole("dialog");
+    await expect(aide).toBeVisible();
+    await micro(page).evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+    // La page qui défile prévient à l'image suivante.
+    await page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
+    const [b, a] = [(await micro(page).boundingBox())!, (await aide.boundingBox())!];
+    expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+    // Le voile s'arrête au-dessus de lui.
+    const voile = await aide.evaluate((el) => [getComputedStyle(el, "::backdrop").backgroundImage, el.style.getPropertyValue("--pied")]);
+    expect(voile[0]).toContain("gradient");
+    expect(height - parseFloat(voile[1])).toBeLessThanOrEqual(b.y);
+    // À côté, ni dans l'aide ni ailleurs, un appui ne coupe rien.
+    await page.mouse.click(a.x + 4, a.y + a.height / 2);
+    await page.mouse.click(2, 2);
+    await expect(micro(page)).toHaveAccessibleName("Micro ouvert, couper");
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await expect(etat(page)).toHaveText("Micro coupé.");
+    await expect(micro(page)).toHaveAccessibleName("Parler");
+    expect((await messages(page)).at(-1)).toMatchObject({ contenu: "fermer" });
+    await expect(aide).toBeVisible();
+    // Fermé, il est de nouveau sous le voile, et ne répond pas.
+    const c = (await micro(page).boundingBox())!;
+    await page.mouse.click(c.x + c.width / 2, c.y + c.height / 2);
+    await expect(micro(page)).toHaveAccessibleName("Parler");
+  });
+
+test("aide ouverte : « Continuer l'écoute » répond aussi", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await ecouter(page);
+  const ecoute = await numero(page);
+  await ouvrirLAide(page);
+  await moteurDe(page)({ etat: "bientot", ecoute });
+  const { x, y, width, height } = (await page.locator("#continuer").boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  expect((await messages(page)).at(-1)).toMatchObject({ rang: ecoute, contenu: "continuer" });
+  await expect(micro(page)).toHaveAccessibleName("Micro ouvert, couper");
+});
+
+for (const [nom, police] of [["", ""], [", police large", LARGE]] as const)
+  for (const [largeur, hauteur] of [[1920, 1080], [1280, 760], [1100, 1000]] as const)
+    test(`le signe double quand le texte est agrandi à 200 %, sur ${largeur} × ${hauteur}${nom}`, async ({ page }) => {
+      await page.setViewportSize({ width: largeur, height: hauteur });
+      await ecouter(page, police);
+      const avant = await signe(page);
+      await page.setViewportSize({ width: largeur / 2, height: hauteur / 2 });
+      await direLaTaille(page, 2);
+      await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
+      const apres = await signe(page);
+      expect(apres.police * 2).toBeGreaterThanOrEqual(2 * avant.police - 0.1);
+      expect(apres.entier).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
+    });
+
+test("le signe garde sa forme : contrastes forcés, et sans mouvement", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });
+  await ecouter(page);
+  await commencer(page);
+  const forme = () =>
+    micro(page).locator("i").evaluate((el) => {
+      const [i, bouton] = [getComputedStyle(el), getComputedStyle(el.parentElement!)];
+      return { bouge: i.transform !== "none", plein: ![bouton.backgroundColor, "rgba(0, 0, 0, 0)"].includes(i.backgroundColor), trait: parseFloat(bouton.borderTopWidth) };
+    });
+  const vu = await forme();
+  expect(vu).toMatchObject({ bouge: false, plein: true });
+  expect(vu.trait).toBeGreaterThan(1);
+});
 
 for (const voix of [true, false])
   test(`l'aide ${voix ? "dit la règle de la coupure" : "n'en dit rien sans la voix"}`, async ({ page }) => {
@@ -377,4 +505,5 @@ for (const voix of [true, false])
     await page.getByRole("button", { name: "Aide et exemples" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByText("se coupe après trois minutes sans ordre compris")).toBeVisible({ visible: voix });
+    await expect(page.getByText("il écoute toute la salle")).toBeVisible({ visible: voix });
   });
