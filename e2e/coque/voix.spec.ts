@@ -611,6 +611,23 @@ test("aide ouverte, la coque coupe et recharge la page : la raison s'annonce dan
   await expect(page.locator("#guide-micro")).toBeHidden();
 });
 
+for (const qui of ["la personne", "la coque"])
+  test(`${qui} coupe aide ouverte, la page se recharge : Échap rend le focus à « Aide et exemples »`, async ({ page, suivant }) => {
+    await ecouter(page);
+    await page.locator("#aide").focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press(suivant);
+    expect(await dansLAide(page)).toBe("Micro ouvert, couper");
+    if (qui === "la personne") await page.keyboard.press("Enter");
+    await recharger(page);
+    if (qui === "la coque") await moteurDe(page)({ etat: "coupe", raison: "trois minutes sans ordre" });
+    await expect(etat(page)).toContainText("Micro coupé");
+    expect(await dansLAide(page)).toBe("Fermer l’aide");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#guide")).toBeHidden();
+    await expect(page.locator("#aide")).toBeFocused();
+  });
+
 test("un lecteur d'écran trouve un seul bouton du micro et un seul état, aide ouverte ou non", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Seul Chromium, le moteur de Windows, montre cet arbre.");
   await ecouter(page);

@@ -962,7 +962,11 @@ function reprendre(place) {
     tailleDuDecalage = tailleDeLaScene();
     panneau.style.translate = place.decale ?? "";
     depart = retrouver(place.depart);
-    if (place.aide) guide.showModal();
+    if (place.aide) {
+      // Refermée, l'aide rend le focus à qui l'avait quand elle s'est ouverte.
+      $("aide").focus({ preventScroll: true });
+      guide.showModal();
+    }
     retrouver(place.focus)?.focus({ preventScroll: true });
     if (document.activeElement === champ) champ.setSelectionRange(debut, fin);
     [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop] = place.defile;
