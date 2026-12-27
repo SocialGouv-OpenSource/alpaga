@@ -63,6 +63,18 @@ export async function ouvrirDemo(page: Page, depart: string) {
   await expect(page.locator(".m-app, main .msg[data-id]").first()).toBeVisible();
 }
 
+/** Joint des fichiers par le champ du trombone. `base64` : leur contenu, si l'essai les affiche. */
+export const joindre = (champ: Locator, fichiers: { nom: string; type: string; base64?: string }[]) =>
+  champ.evaluate((el, fichiers) => {
+    const transfert = new DataTransfer();
+    for (const { nom, type, base64 } of fichiers) {
+      const octets = Uint8Array.from(atob(base64 ?? "QWxwYWdh"), (c) => c.charCodeAt(0));
+      transfert.items.add(new File([octets], nom, { type }));
+    }
+    (el as HTMLInputElement).files = transfert.files;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }, fichiers);
+
 /** Le texte de `element` est coupé : par des points de suspension, un cadre trop court, ou le bord de l'écran (#1485). */
 export const coupe = (element: Locator) =>
   element.evaluate((el) => {

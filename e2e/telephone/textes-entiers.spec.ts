@@ -1,16 +1,13 @@
 // Noms longs lisibles en entier au doigt (#1485, RGAA 10.4) : un fichier avant et après l'envoi,
 // puis dans la feuille du message ; les personnes qui ont réagi.
-import { appuiLong, coupe, expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, coupe, expect, joindre, ouvrirDemo, test } from "../outils";
 
 const FICHIER = "compte-rendu-de-la-reunion-de-preparation-du-seminaire-de-direction-version-relue-et-corrigee.zip";
 
 test("fichier : son nom entier avant et après l'envoi, et dans la feuille du message (#1485)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await page.getByRole("region", { name: "Canaux" }).getByRole("button", { name: /^général(,|$)/ }).first().tap();
-  await page
-    .locator('.m-channel input[type="file"]')
-    .first()
-    .setInputFiles({ name: FICHIER, mimeType: "application/zip", buffer: Buffer.alloc(300) });
+  await joindre(page.locator('.m-channel input[type="file"]').first(), [{ nom: FICHIER, type: "application/zip" }]);
   const joint = page.locator(".composer-file .attachment-name");
   await expect(joint).toHaveText(FICHIER);
   await expect.poll(() => coupe(joint), "joint à la saisie").toBe(false);

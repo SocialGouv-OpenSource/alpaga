@@ -1,7 +1,7 @@
 // Noms longs lisibles en entier sans souris (#1485, RGAA 10.4) : ce qu'on envoie, à qui, et ce
 // qu'on ne lit en entier nulle part ailleurs. Fenêtre courante, puis 640 × 400 : 1280 × 800 à 200 %.
 import type { Locator, Page } from "@playwright/test";
-import { coupe, expect, ouvrirDemo, test } from "../outils";
+import { coupe, expect, joindre, ouvrirDemo, test } from "../outils";
 
 const FICHIER = "compte-rendu-de-la-reunion-de-preparation-du-seminaire-de-direction-version-relue-et-corrigee";
 const CANAL = "prestataires-du-programme-national-de-modernisation-des-outils-collaboratifs-des-agents-2027";
@@ -41,12 +41,10 @@ for (const [largeur, hauteur] of [
   test(`fichier : son nom entier avant et après l'envoi, dans « Fichiers » et en grand, ${taille} (#1485)`, async ({ page, depart }) => {
     await ouvrirDemo(page, depart);
     const nom = `${FICHIER}.png`;
-    await page
-      .locator('main input[type="file"]')
-      .setInputFiles([
-        { name: nom, mimeType: "image/png", buffer: Buffer.from(PIXEL, "base64") },
-        { name: `${FICHIER}.zip`, mimeType: "application/zip", buffer: Buffer.alloc(300) },
-      ]);
+    await joindre(page.locator('main input[type="file"]'), [
+      { nom, type: "image/png", base64: PIXEL },
+      { nom: `${FICHIER}.zip`, type: "application/zip" },
+    ]);
     await entier(page, page.locator("main .composer-file .attachment-name", { hasText: ".zip" }), "joint à la saisie");
     // Deux noms sur plusieurs lignes ne poussent pas « Envoyer » sous le bas de la fenêtre.
     await page.setViewportSize({ width: largeur, height: hauteur });
