@@ -122,6 +122,34 @@ export async function simulerLeMicro(page: Page) {
     );
   });
 }
+/**
+ * Ce qu'un lecteur d'écran annonce vraiment, à partir d'ici : l'état, quand son texte a changé d'une
+ * image à l'autre. Le même texte, reposé d'un coup, ne s'annonce pas (NVDA, #1241). Rend aussi ce
+ * qui s'est lu à cette place : un vide y serait un clignotement.
+ */
+export async function guetter(page: Page) {
+  await page.evaluate(() => {
+    const lire = (id: string) => document.getElementById(id)!.textContent!;
+    const vu = { annonces: [] as string[], lus: [lire("phrase")] };
+    Object.assign(window, { guet: vu });
+    let avant = lire("etat");
+    const regarder = () => {
+      const [ici, ecrit] = [lire("etat"), lire("phrase")];
+      if (ici !== avant && ici) vu.annonces.push(ici);
+      if (ecrit !== vu.lus.at(-1)) vu.lus.push(ecrit);
+      avant = ici;
+      requestAnimationFrame(regarder);
+    };
+    requestAnimationFrame(regarder);
+  });
+  // Trois images de plus : ce qui vient d'être écrit a eu le temps d'être vu.
+  const guet = () =>
+    page.evaluate(async () => {
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+      return (window as unknown as { guet: { annonces: string[]; lus: string[] } }).guet;
+    });
+  return { annonces: async () => (await guet()).annonces, lus: async () => (await guet()).lus };
+}
 /** Une phrase dite dans ce micro : une demi-seconde de son, puis le silence qui la finit. */
 export const dicter = (page: Page) =>
   page.evaluate(() => {

@@ -100,15 +100,30 @@ function mesurer() {
   return vu;
 }
 
+/** Un refus répété attend de s'annoncer de nouveau (`repondre`). */
+let redire;
 /** La phrase d'état : un lecteur d'écran l'annonce. */
 function dire(texte, genre = "") {
+  clearTimeout(redire);
   [$("etape").textContent, $("etat").textContent, $("phrase").dataset.genre] = ["", texte, genre];
   dite = texte;
 }
-/** Une étape de l'écoute : elle se lit à la même place, sans s'annoncer. Sinon, chaque bruit parlerait. */
+/**
+ * Se lit à la même place, sans s'annoncer : une étape de l'écoute, sinon chaque bruit parlerait ; et
+ * ce que le focus vient d'annoncer.
+ */
 function afficher(texte, genre = "") {
   dire("", genre);
   $("etape").textContent = texte;
+}
+/**
+ * Répond à un ordre qui n'a rien donné. Un lecteur d'écran n'annonce que ce qui change (NVDA, #1241) :
+ * la même réponse, deux fois de suite, quitte l'état un instant. Elle reste écrite à sa place.
+ */
+function repondre(texte, genre) {
+  if ($("etat").textContent !== texte) return dire(texte, genre);
+  afficher(texte, genre);
+  redire = setTimeout(dire, 150, texte, genre);
 }
 /** Ce que `dire` a dit en dernier, sans ce qui a été entendu. */
 let dite = "";
@@ -291,7 +306,8 @@ function remplirLePanneau() {
     const p = produits[choisi];
     panneau.dataset.ton = ton(p.departement);
     titre.textContent = p.nom;
-    entete.append(el("span", "etiquette", p.departement), el("span", "discret", "Fiche produit"), fermer);
+    // Des paragraphes : côte à côte dans des `span`, NVDA lit « ForêtFiche produit ».
+    entete.append(el("p", "etiquette", p.departement), el("p", "discret", "Fiche produit"), fermer);
     const faits = el("dl", "faits");
     faits.id = "panneau-faits";
     for (const [nom, valeur] of [
@@ -334,6 +350,8 @@ function remplirLePanneau() {
  * Montre le niveau courant. `source` : la tuile d'où part, ou revient, l'agrandissement.
  * `viser` : ce qui prend le focus dans le panneau refait, au lieu du panneau lui-même.
  * `hauteur` : son défilement à garder ; sinon, il repart du haut.
+ * Rend vrai si le focus vient d'entrer sur le panneau lui-même : un lecteur d'écran en dit alors le
+ * nom et les faits. S'il y était déjà, il ne dit rien.
  */
 function montrer(source = -1, { viser, hauteur } = {}) {
   const ouvert = choisi >= 0 || groupe !== null;
@@ -342,6 +360,7 @@ function montrer(source = -1, { viser, hauteur } = {}) {
   const etaitFiche = panneau.classList.contains("fiche");
   // Une fiche en remplace une autre, ou une page de liste : le panneau est déjà là.
   const enPlace = ouvert && etaitOuvert && etaitFiche === choisi >= 0;
+  let entre = false;
   for (const noeud of [voile, panneau, cible]) noeud.getAnimations().forEach((a) => a.cancel());
   laisserLesAppuis();
   cible.hidden = true;
@@ -369,6 +388,7 @@ function montrer(source = -1, { viser, hauteur } = {}) {
     // Une commande écrite laisse le focus au champ, pour la suivante : l'état la dit.
     if (!dansLeChamp && !guide.open) {
       const vise = viser?.();
+      entre = !vise && document.activeElement !== panneau;
       (vise ?? panneau).focus({ preventScroll: true });
       if (hauteur === undefined) vise?.scrollIntoView({ block: "nearest" });
     }
@@ -377,11 +397,12 @@ function montrer(source = -1, { viser, hauteur } = {}) {
     depart = null;
     if (!etaitOuvert) {
       voile.hidden = true;
-      return;
+      return entre;
     }
   }
   if (enPlace) animer(panneau, [{ opacity: 0.4 }, { opacity: 1 }], 200);
   else agrandir(tuiles[source], !ouvert);
+  return entre;
 }
 
 /**
@@ -448,8 +469,9 @@ function ouvrir(i) {
   if (!produits[i]) return;
   choisi = i;
   if (groupe) page = Math.floor(groupe.ids.indexOf(i) / PAR_PAGE);
-  montrer(i);
-  dire(`Fiche ouverte\u00a0: ${decrire(produits[i])}, utilisateurs par an\u00a0: ${AUDIENCES[produits[i].audience]}`);
+  // Annoncée une fois : par le focus, s'il vient d'y entrer ; sinon par l'état.
+  const annoncer = montrer(i) ? afficher : dire;
+  annoncer(`Fiche ouverte\u00a0: ${decrire(produits[i])}, utilisateurs par an\u00a0: ${AUDIENCES[produits[i].audience]}`);
 }
 function ouvrirGroupe(suite) {
   choisi = -1;
@@ -512,7 +534,7 @@ function lancer(texte, options) {
     case "silence":
       // Sans micro ici, c'est une commande comme une autre, inconnue.
       if (!ecoute) return echouer(INCONNUE);
-      if (ecoute.etat === "ferme") dire("Le micro est déjà coupé.");
+      if (ecoute.etat === "ferme") repondre("Le micro est déjà coupé.");
       else ecoute.basculer();
       return true;
     case "choisir": {
@@ -536,7 +558,7 @@ function lancer(texte, options) {
 }
 
 function echouer(texte) {
-  dire(texte, "erreur");
+  repondre(texte, "erreur");
   return false;
 }
 
@@ -591,8 +613,9 @@ function preparerLaVoix() {
       const reussi = lancer(texte, { dicte: true });
       // Toute la salle le lit : seul un ordre compris en entier s'écrit. Un nom à confirmer, ou
       // rien de compris : jamais les mots entendus.
-      if (reussi && !suite.confirmer) $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
-      if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("etat").textContent };
+      // Là où l'ordre a écrit sa réponse, annoncée ou non.
+      if (reussi && !suite.confirmer) ($("etat").textContent ? $("etat") : $("etape")).prepend(`Entendu «\u00a0${texte}\u00a0». `);
+      if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("phrase").textContent };
       return reussi;
     },
     libre() {
