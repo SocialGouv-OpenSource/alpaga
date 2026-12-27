@@ -89,7 +89,7 @@ import type {
   UpdateMode,
   VerificationUpdate,
 } from "./types";
-import { trimTimelines, visitedFirst } from "./timelines";
+import { reopened, trimTimelines, visitedFirst } from "./timelines";
 
 /** Équipe virtuelle pour les salons rangés dans aucun espace. */
 export const OTHER_TEAM = "__autres__";
@@ -1297,6 +1297,7 @@ function forgetAccount() {
   pendingTeam = null;
   pendingPlaces.clear();
   pendingLayout = null;
+  openInEngine.clear();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -2152,6 +2153,17 @@ const EMPTY_TIMELINE: TimelineState = { items: [], atStart: false, loading: fals
 let visited: string[] = [];
 
 /**
+ * Canaux que le moteur tient ouverts. Rouvrir l’un d’eux (retour d’une autre vue, équipe sans
+ * canal) redonne tout ce qui y est chargé : la page n’en raccourcit rien (#1489).
+ */
+const openInEngine = new Set<string>();
+
+function closeInEngine(roomId: string): Promise<void> {
+  openInEngine.delete(roomId);
+  return backend.timelineClose(roomId, null);
+}
+
+/**
  * Un fil s’ouvre : il passe en tête des visites, et les fils quittés depuis longtemps sont
  * raccourcis à leurs derniers messages (#703).
  */
@@ -2205,7 +2217,7 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   }));
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {
-    void backend.timelineClose(previous, null).catch(() => {});
+    void closeInEngine(previous).catch(() => {});
     // Marque « non lu à partir d’ici » relue pendant cette visite : elle tombe (#741).
     if (unreadFromSeen.has(previous)) forgetUnreadFrom(previous);
   }
@@ -2214,10 +2226,14 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   const key = tlKey(roomId, null);
   restoreDraft(roomId, null);
   visitTimeline(key);
-  if (!state.timelines[key]) setTimeline(key, { loading: true });
+  const kept = state.timelines[key];
+  if (!kept) setTimeline(key, { loading: true });
+  else if (!openInEngine.has(roomId)) setTimeline(key, reopened(kept));
+  openInEngine.add(roomId);
   try {
     await backend.timelineOpen(roomId, null);
   } catch (e) {
+    openInEngine.delete(roomId);
     setTimeline(key, { loading: false, error: errorText(e) });
   }
   void loadRights(roomId);
@@ -3310,6 +3326,20 @@ const paginating = new Map<string, Promise<void>>();
 // ---------------------------------------------------------------- aller au message (#614)
 
 /**
+ * Un canal qui se rouvre montre ses derniers messages gardés, puis ceux du moteur, qui les
+ * remplacent (#1489). Avant d’y chercher un message, on attend cette réponse, 5 secondes au
+ * plus : trouvé parmi les messages gardés, il disparaîtrait avec eux (#1501). Faux si l’on a
+ * quitté le canal entre-temps.
+ */
+async function answered(roomId: string): Promise<boolean> {
+  const key = tlKey(roomId, null);
+  for (let tries = 0; tries < 100 && state.timelines[key]?.loading && state.timelines[key].items.length; tries++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+  return state.channelId === roomId;
+}
+
+/**
  * Ouvre le canal (ou le fil) sur un message : résultat de recherche, lien, citation d’une
  * réponse. Déjà chargé, il est montré tout de suite ; sinon, au bureau, le moteur ouvre le canal
  * centré sur lui, et « Aller aux messages récents » ramène au direct.
@@ -3317,6 +3347,7 @@ const paginating = new Map<string, Promise<void>>();
 export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
   if (threadRoot) await openThread(roomId, threadRoot);
   else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
+  if (!threadRoot && !(await answered(roomId))) return;
   const key = tlKey(roomId, threadRoot);
   const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
   // Le téléphone n’a pas encore de quoi revenir au direct : il garde le canal tel quel.
@@ -3347,6 +3378,7 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
     return `Date introuvable : ${errorText(e)}`;
   }
   if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
+  if (!(await answered(roomId))) return null;
   const key = tlKey(roomId, null);
   const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
   // Le téléphone n’a pas de quoi revenir au direct : il cherche dans ce qui est chargé.
@@ -4386,7 +4418,7 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId) void backend.timelineClose(s.channelId, null).catch(() => {});
+  if (s.channelId) void closeInEngine(s.channelId).catch(() => {});
   setState({ channelId: null });
 }
 
