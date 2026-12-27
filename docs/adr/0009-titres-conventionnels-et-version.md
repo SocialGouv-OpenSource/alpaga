@@ -1,4 +1,4 @@
-# 0009. Les titres suivent Conventional Commits, et la version se propose depuis eux
+# 0009. Les titres suivent Conventional Commits, et RELEASE choisit la version avec leur décompte
 
 - **Date** : 2026-12-26
 - **Statut** : proposé
@@ -24,28 +24,31 @@
    - c'est un script du dépôt, sans action tierce ;
    - celui qui juge est le script de `main` (lu par `git show`), pas celui de la PR ;
    - il reçoit le titre par une variable ;
-   - il se relance quand on corrige le titre (`pull_request`, type `edited`) ;
-   - il signale sans être exigé, le temps que toutes les sessions changent d'habitude.
-3. **La version se propose depuis les titres** :
-   - `outils/preparer-version.sh` lit les types des commits fusionnés depuis la dernière étiquette ;
-   - tant que l'app est en 0.x, une rupture donne une mineure, et le reste une corrective ;
+   - il a son propre workflow, qui ne lit que le titre et se relance quand on le corrige (`pull_request`, type `edited`) : corriger un titre ne relance pas `checks.yml` ;
+   - il signale sans être exigé pour fusionner : une vérification exigée qui ne tourne pas dans la file y bloque la PR ;
+   - il laisse passer deux titres écrits par des outils : « Version X.Y.Z » (`outils/preparer-version.sh`) et le retour arrière de GitHub (`Revert "…"`). Ceux de Dependabot prennent la forme commune, par le préfixe réglé dans `.github/dependabot.yml`.
+3. **La version se propose, et RELEASE la choisit** :
+   - tant que l'app est en 0.x, `outils/preparer-version.sh` propose toujours une corrective ;
+   - il affiche à côté, depuis la dernière étiquette, le nombre de `feat`, de ruptures et de lignes « Pour les agents » ;
+   - RELEASE choisit une mineure si les agents gagnent vraiment une fonction. Le numéro leur est destiné, et le type d'un commit ne dit pas s'ils voient quelque chose : beaucoup de fonctions entrent éteintes ;
    - la majeure, donc le passage à la 1.0, ne se propose jamais seule : publier la 1.0 aux agents est une décision de RELEASE ;
-   - RELEASE peut toujours forcer le numéro ;
-   - le script ajoute au CHANGELOG une section technique, tirée des titres, et garde telles quelles les notes pour les utilisateurs ;
+   - la section technique, tirée des titres, va dans la page de la version sur GitHub, sous les notes. `CHANGELOG.md` ne garde que les notes pour les utilisateurs : `outils/assembler-latest-json.sh` le recopie dans `latest.json`, dans une limite de 30 000 octets, et la fenêtre « Nouveautés » l'affiche aux agents ;
    - un `feat` livré éteint (fonction Cargo ou réglage éteints) n'écrit pas de ligne « Pour les agents » : la nouveauté paraît avec la PR qui l'allume, et RELEASE y veille à la PR de version ;
    - aucun outil tiers de release.
 
 ## Conséquences
 
-- **Ce qui devient possible.** Un outil sait si une PR corrige, ajoute ou casse, et la version se propose seule.
-- **Les textes à changer** : CONTRIBUTING, CLAUDE.md, AGENTS.md. L'historique sera mixte, avec l'ancien format avant la date d'acceptation.
-- **Le coût.** `outils/preparer-version.sh` grossit. Une fois le contrôle exigé, une PR au titre mal formé sera rouge.
+- **Ce qui devient possible.** Un outil sait si une PR corrige, ajoute ou casse. RELEASE choisit le numéro avec le décompte sous les yeux, et la page de la version liste les changements techniques.
+- **Les textes à changer** : CONTRIBUTING (la forme des titres, et RELEASE qui relit les types), CLAUDE.md, AGENTS.md. L'historique sera mixte, avec l'ancien format avant la date d'acceptation. Les PR déjà ouvertes gardent leur titre.
+- **Le coût.** `outils/preparer-version.sh` grossit, et la publication ajoute la section technique à la page de la version. Une PR au titre mal formé porte une vérification rouge, qui ne l'empêche pas d'entrer.
 - **Ce qu'il faut surveiller.**
-  - Le type est déclaré par l'auteur, pas vérifié : le contrôle voit la forme, pas la vérité. Un `fix` qui ajoute une fonction proposerait la mauvaise version. RELEASE relit les types à la PR de version.
+  - Le type est déclaré par l'auteur, pas vérifié : le contrôle voit la forme, pas la vérité. Un `fix` qui ajoute une fonction fausse le décompte. RELEASE relit les types à la PR de version.
   - Le suffixe `(#N)`, que le script de version lit, doit rester en fin de titre.
 
 ## Options écartées
 
+- **Une mineure proposée dès qu'il y a un `feat` ou une rupture** : les fonctions livrées éteintes suffiraient à la faire proposer. Sur les 59 PR fusionnées après la 0.4.26, deux seulement annoncent un changement aux agents.
+- **Une section technique dans `CHANGELOG.md`** : elle s'afficherait aux agents avant une mise à jour et prendrait la place des notes. Pour la 0.4.27, elle pèse 5,4 Ko contre 0,8 Ko pour les notes, et la fenêtre « Nouveautés » ne couvre plus que 24 versions au lieu de 27.
 - **Garder « Zone : phrase »** : aucun outil ne lit la nature d'un changement, et le numéro reste choisi à la main.
 - **Tout en anglais** : contraire à la règle du dépôt pour le texte des commits et des PR.
 - **Des types en français** (`fonction`, `correctif`…) : possible, puisque c'est notre script qui les lit. Mais ils sont inconnus des outils et des habitudes, pour un gain de lecture faible sur un mot-clé.
