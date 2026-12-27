@@ -1154,6 +1154,8 @@ function Notice({ text }: { text: string | null }) {
 /** Ce que dit une fenêtre rouverte pendant qu’une demande partie d’une autre ouverture attend le moteur. */
 const WAITING = "Une demande partie d’une autre ouverture de cette fenêtre attend la réponse du moteur\u00a0: rien d’autre ne part avant elle.";
 
+const SAVING_HERE = "«\u00a0Enregistrer\u00a0» attend la réponse du moteur\u00a0: rien d’autre ne part avant elle.";
+
 /** L’assistant d’activation : une étape à la fois, « Précédent » et « Suivant », « Activer » à la fin. */
 function DigestWizard({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
@@ -1285,6 +1287,7 @@ function DigestSettings({ setup }: FieldsProps) {
   const waiting = useStore((s) => s.digestPending && !setup.saving);
   const { draft } = setup;
   const [erasing, setErasing] = useState(false);
+  const [erased, setErased] = useState(false);
   const id = useId();
   const changed = !!digest.config && draftChanged(draft, digest.config, digest);
   const escape = useRef<() => boolean>(() => false);
@@ -1372,10 +1375,13 @@ function DigestSettings({ setup }: FieldsProps) {
               confirm="Désactiver et effacer"
               danger
               busy={busy}
-              locked={setup.saving}
-              note={waiting ? WAITING : null}
+              locked={setup.saving && erased}
+              note={waiting ? WAITING : setup.saving && !erased ? SAVING_HERE : null}
               onCancel={() => setErasing(false)}
-              onConfirm={() => void disableDigest()}
+              onConfirm={() => {
+                if (!busy) setErased(true);
+                void disableDigest();
+              }}
             />
           )}
           {!erasing && close.asking && close.loss !== null && (
@@ -1392,7 +1398,15 @@ function DigestSettings({ setup }: FieldsProps) {
             className="dialog-foot"
             style={{ padding: "4px 0 20px", flexWrap: "wrap", display: question ? "none" : undefined }}
           >
-            <button type="button" className="btn btn-secondary" onClick={() => setErasing(true)}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                // Une question neuve : rien n’en est encore parti.
+                setErased(false);
+                setErasing(true);
+              }}
+            >
               Désactiver et effacer…
             </button>
             <span className="grow" />

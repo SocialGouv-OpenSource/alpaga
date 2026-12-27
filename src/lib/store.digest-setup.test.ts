@@ -2112,11 +2112,11 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
   });
   // ------------------------------------------- garantie : tous les entrelacements courts d'actions et de réponses
 
-  it("garantie : depuis l'assistant ou les réglages, toutes les suites de cinq pas (saisir, enregistrer, désactiver, rouvrir, fermer, accepter, refuser, refus annoncé) : une demande à la fois, l'attente suit la file, et à chaque pas la fenêtre inactive dit ce qui est rangé", { timeout: 300_000 }, async () => {
+  it("garantie : depuis l'assistant, les réglages ou la vue illisible, toutes les suites de cinq pas (saisir, enregistrer, désactiver, rouvrir, fermer, accepter, refuser, refus annoncé) : une demande à la fois, l'attente suit la file, et à chaque pas la fenêtre inactive dit ce qui est rangé", { timeout: 300_000 }, async () => {
     type Step = "saisir" | "enregistrer" | "désactiver" | "rouvrir" | "fermer" | "accepter" | "refuser" | "refuser-annoncé";
     const ALL: Step[] = ["saisir", "enregistrer", "désactiver", "rouvrir", "fermer", "accepter", "refuser", "refuser-annoncé"];
     const LENGTH = 5;
-    const STARTS = ["réglages", "assistant"];
+    const STARTS = ["réglages", "assistant", "illisible"];
     const fails = new Map<string, { n: number; example: string }>();
     let explored = 0;
     const note = (what: string, where: string) => {
@@ -2167,6 +2167,16 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
           engine.disables[head.at].reject("écriture\u00a0: base verrouillée.");
         }
         await settle();
+        // Un effacement refusé est dit : par un message, ou dans une fenêtre à l'écran qui affiche son refus
+        // (les réglages, la vue illisible ; l'assistant ne l'affiche pas).
+        if (head.kind === "disable" && mode !== "ok") {
+          // Un message identique au précédent est vidé, puis réécrit 100 ms plus tard (pour qu'un lecteur d'écran le relise).
+          await vi.advanceTimersByTimeAsync(150);
+          const st = getState();
+          const shown = st.modal === "digest" ? st.digestSetup : null;
+          const inWindow = !!shown?.error && (shown.kind === "settings" || st.digestUnreadable !== null);
+          if (!/désactivation a échoué/.test(st.toast ?? "") && !inWindow) note("refus d'effacement tu", where);
+        }
       };
       for (const step of steps) {
         const s = getState().digestSetup;
@@ -2176,7 +2186,8 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
           editDigestDraft({ model: `modele-${++typed}` });
           edited.add(s.opening);
         } else if (step === "enregistrer" && open) void saveDigest();
-        else if (step === "désactiver" && open) void disableDigest();
+        // « Désactiver et effacer » ne s'offre que dans les réglages et la vue illisible.
+        else if (step === "désactiver" && open && (s.kind === "settings" || getState().digestUnreadable !== null)) void disableDigest();
         else if (step === "rouvrir") {
           closeModal();
           digestWindowGone();
@@ -2207,6 +2218,11 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
       if (prefix.length === LENGTH) {
         if (start === "réglages") {
           await open(enabled());
+          openDigestSetup();
+        } else if (start === "illisible") {
+          engine.unreadable = "synthèses rangées illisibles.";
+          await open(enabled());
+          engine.unreadable = null;
           openDigestSetup();
         } else {
           await open();
@@ -2299,7 +2315,6 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué \(écriture\u00a0: base verrouillée\.\)/);
   });
 
-
   it("« Désactiver et effacer » refusé à mi-chemin dans sa fenêtre (désactivée) : l'assistant prend la place des réglages, et le refus est dit", async () => {
     await open(enabled());
     openDigestSetup();
@@ -2318,5 +2333,41 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.disables[0].reject("écriture\u00a0: base verrouillée.");
     await settle();
     expect(setup()).toMatchObject({ kind: "settings", saving: false, error: "écriture\u00a0: base verrouillée." });
+  });
+  // ------------------------------------------- effacement à mi-chemin : l'issue, puis la perte
+
+  it("réglages rouverts pendant l'effacement, modèle changé, refus à mi-chemin : l'assistant prend la place, et le refus est dit", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-x" });
+    engine.events?.digest(offered());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(setup().kind).toBe("setup");
+    expect(getState().toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué \(écriture\u00a0: base verrouillée\.\)/);
+  });
+
+  it("illisible jamais lue (setup), rouverte et saisie ; refus annoncé ACTIVÉE : le refus, puis la perte", async () => {
+    engine.unreadable = "synthèses rangées illisibles.";
+    await open(enabled());
+    openDigestSetup();
+    expect(getState().digestUnreadable).not.toBeNull();
+    expect(setup().kind).toBe("setup");
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.unreadable = null;
+    editDigestDraft({ model: "modele-x" });
+    engine.events?.digest(enabled());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    const toast = getState().toast ?? "";
+    expect(setup().kind).toBe("settings");
+    expect(toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué .*n’a pas été gardé\.$/);
   });
 });

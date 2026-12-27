@@ -2509,6 +2509,7 @@ export async function disableDigest() {
   const events = digestEvents;
   const live = digestTicket();
   const sameAccount = () => target === backend && session === digestSession;
+  const unreadable = state.digestUnreadable !== null;
   const request = ++digestRequest;
   setState({ digestPending: true });
   patchSetup({ saving: true, error: null, notice: null });
@@ -2534,7 +2535,7 @@ export async function disableDigest() {
     // partir d’elle : `digestPending`), et le refus est dit par un message, que l’assistant n’affiche pas.
     const shown = sameAccount() && state.modal === "digest" ? state.digestSetup : null;
     const stale =
-      !!shown && state.digestUnreadable === null && (shown.kind === "settings") !== (state.digest.enabled && !!state.digest.config);
+      !!shown && state.digestUnreadable === null && (unreadable || (shown.kind === "settings") !== (state.digest.enabled && !!state.digest.config));
     if (live() && !stale) patchSetup({ saving: false, error: errorText(e) });
     else if (sameAccount()) {
       if (live()) patchSetup({ saving: false });
