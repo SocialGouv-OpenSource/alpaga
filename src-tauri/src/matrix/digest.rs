@@ -752,6 +752,12 @@ impl MatrixService {
             }
             (true, Some(key)) => {
                 let key = checked_key(key)?;
+                // La clé se range liée à l'adresse en attente : elle ne la porte pas. Les réglages,
+                // eux, peuvent garder une autre adresse (une écriture en panne derrière l'attente).
+                #[cfg(all(desktop, not(sans_tauri)))]
+                if secret::address_holds_key(&pending.base_url, key) {
+                    return Err(anyhow::anyhow!(secret::ADDRESS_HOLDS_KEY));
+                }
                 // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la
                 // clé, quelle que soit l'adresse que gardent les réglages (une écriture en panne
                 // derrière l'attente leur laisse l'ancienne).
