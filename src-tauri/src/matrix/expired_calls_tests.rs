@@ -17,7 +17,7 @@ use matrix_sdk::{
     test_utils::{
         mocks::MatrixMockServer,
         wiremock::{
-            Mock, MockServer, Request, ResponseTemplate,
+            Mock, Request, ResponseTemplate,
             matchers::{method, path},
         },
     },
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use super::{
     rooms_tests::{channel, rooms_when, state},
-    session_tests::{Bench, user_id},
+    session_tests::{Bench, FauxServeur, mock_server, user_id},
 };
 
 pub(super) const ROOM: &str = "!reunion:localhost";
@@ -80,11 +80,8 @@ const SENT: &str = "envoye";
 /// Un serveur qui envoie le salon, avec ces états et ces messages en plus,
 /// quand le drapeau rendu est levé, et jusqu'à ce que l'app dise l'avoir reçu,
 /// comme Synapse : une demande abandonnée ne perd rien. Le texte « 1e999 » y devient un nombre, que `Value` ne sait pas porter.
-pub(super) async fn server(states: Vec<Value>, timeline: Vec<Value>) -> (MatrixMockServer, Arc<AtomicBool>) {
-    // Un serveur neuf. `MatrixMockServer::new` en reprend un d'un essai fini, que
-    // l'app de cet essai interroge parfois encore : elle recevrait le salon à la
-    // place de celle d'ici.
-    let server = MatrixMockServer::from_server(MockServer::builder().start().await);
+pub(super) async fn server(states: Vec<Value>, timeline: Vec<Value>) -> (FauxServeur, Arc<AtomicBool>) {
+    let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     let me = user_id();
     let mut required = vec![
