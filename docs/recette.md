@@ -222,6 +222,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 ### Apparence
 
 - [ ] Thème clair, sombre et celui du système (menu du compte, Apparence) : textes lisibles, pas de couleur oubliée.
+- [ ] Mac, le lecteur des sons (#1484) : « Écouter » sur un son reçu, puis réécouter un message vocal avant de l’envoyer. Dans une fenêtre large, le lecteur montre le bouton du son et les sauts de 15 secondes ; Tab les atteint, Espace les actionne.
 - [ ] Mac, contraste renforcé (#956) : Réglages Système › Accessibilité › Affichage › « Augmenter le contraste ». En clair puis en sombre, l’heure des messages, les canaux lus et la description du canal sont plus marqués, comme le trait « Aujourd’hui » et le bord de la zone de saisie. Réglage coupé : les couleurs habituelles reviennent.
 - [ ] Contraste choisi dans Alpaga (#1009), au bureau et au téléphone : sans le réglage du système, « Apparence », « Contraste », « Renforcé ». Les couleurs se renforcent aussitôt, en clair comme en sombre. Alpaga relancé les affiche dès l’ouverture. « Système » revient aux couleurs habituelles.
 - [ ] Bureau, densité compacte (#793) : « Apparence », « Compact ». Les messages passent sur une ligne, l’heure au début à la place de l’avatar, le nom sur la ligne du texte ; bien plus de messages à l’écran, aussi dans un fil. Gardé après avoir quitté et rouvert Alpaga. VoiceOver, sur un message : l’auteur, l’heure, puis le texte. « Standard » remet l’affichage d’avant.
