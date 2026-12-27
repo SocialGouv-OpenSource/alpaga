@@ -1265,30 +1265,49 @@ fn une_ecoute_ne_dure_pas_sans_personne() {
     assert_eq!(MAX_LISTENING, 1800 * second);
 }
 
+const NEVER: u64 = u64::MAX;
+
+/// Quand la session et la fenêtre ont été relues, et ce qui a coupé. En millisecondes, à une
+/// horloge que seules les pauses font avancer. `closes` : l'écoute se ferme ; `leaves` : la
+/// session part ; `hides` : la fenêtre se masque ; `slow` : le temps qu'elle met à répondre.
+async fn watched(closes: u64, leaves: u64, hides: u64, slow: u64) -> (Vec<u64>, Vec<u64>, Option<&'static str>) {
+    use std::cell::{Cell, RefCell};
+    let (clock, sessions, windows) = (Cell::new(0), RefCell::new(vec![]), RefCell::new(vec![]));
+    let waiting = RefCell::new(vec![]);
+    let answer = || {
+        for (asked, answer) in waiting.borrow_mut().extract_if(.., |(asked, _)| clock.get() - *asked >= slow) {
+            let answer: tokio::sync::oneshot::Sender<bool> = answer;
+            answer.send(asked >= hides).unwrap();
+        }
+    };
+    let watch = super::watch(
+        async |pause| {
+            clock.set(clock.get() + pause.as_millis() as u64);
+            answer();
+        },
+        || clock.get() < closes,
+        || {
+            sessions.borrow_mut().push(clock.get());
+            clock.get() < leaves
+        },
+        || {
+            let (sender, asked) = tokio::sync::oneshot::channel();
+            windows.borrow_mut().push(clock.get());
+            waiting.borrow_mut().push((clock.get(), sender));
+            assert_eq!(waiting.borrow().len(), 1, "deux questions à la fois");
+            answer();
+            asked
+        },
+    );
+    let why = tokio::time::timeout(Duration::from_secs(5), watch).await.expect("la garde attend la fenêtre");
+    (sessions.into_inner(), windows.into_inner(), why)
+}
+
 /// Pendant une écoute, la session se relit quatre fois par seconde, et la fenêtre une fois. Dès
 /// que l'écoute se ferme, plus rien ne se relit.
 #[tokio::test]
 async fn la_session_se_relit_quatre_fois_par_seconde() {
-    use std::cell::{Cell, RefCell};
-    /// Quand la session et la fenêtre ont été relues, et ce qui a coupé. En millisecondes, à une
-    /// horloge que seules les pauses font avancer.
-    async fn watched(closes: u64, leaves: u64, hides: u64) -> (Vec<u64>, Vec<u64>, Option<&'static str>) {
-        let (clock, sessions, windows) = (Cell::new(0), RefCell::default(), RefCell::default());
-        let read = |times: &RefCell<Vec<u64>>| {
-            times.borrow_mut().push(clock.get());
-            clock.get()
-        };
-        let why = super::watch(
-            async |pause| clock.set(clock.get() + pause.as_millis() as u64),
-            || clock.get() < closes,
-            || read(&sessions) < leaves,
-            || read(&windows) >= hides,
-        )
-        .await;
-        (sessions.into_inner(), windows.into_inner(), why)
-    }
-    const NEVER: u64 = u64::MAX;
-
+    let watched = async |closes, leaves, hides| watched(closes, leaves, hides, 0).await;
     let quarters: Vec<_> = (1..=10).map(|quarter| quarter * 250).collect();
     // Fermée à 2,6 s : la relecture suivante n'a pas lieu.
     assert_eq!(watched(2_600, NEVER, NEVER).await, (quarters, vec![1_000, 2_000], None));
@@ -1296,8 +1315,32 @@ async fn la_session_se_relit_quatre_fois_par_seconde() {
     // Session verrouillée à 1,1 s, puis fenêtre masquée à 1,1 s.
     let (sessions, _, why) = watched(NEVER, 1_100, NEVER).await;
     assert_eq!((sessions.last(), why), (Some(&1_250), Some("session verrouillée ou quittée")));
-    let (_, windows, why) = watched(NEVER, NEVER, 1_100).await;
+    // La réponse de la fenêtre se lit au tour suivant.
+    let (sessions, windows, why) = watched(NEVER, NEVER, 1_100).await;
     assert_eq!((windows, why), (vec![1_000, 2_000], Some("fenêtre réduite ou masquée")));
+    assert_eq!(sessions.last(), Some(&2_250));
+}
+
+/// Une fenêtre qui tarde à répondre, ou ne répond jamais, ne retient ni la lecture de la session
+/// ni sa coupure. Une seule question l'attend à la fois. Sa réponse tardive coupe encore.
+#[tokio::test]
+async fn une_fenetre_muette_ne_retient_pas_la_coupure() {
+    let (sessions, windows, why) = watched(NEVER, 5_100, NEVER, NEVER).await;
+    assert_eq!(sessions, (1..=21).map(|quarter| quarter * 250).collect::<Vec<_>>());
+    assert_eq!((windows, why), (vec![1_000], Some("session verrouillée ou quittée")));
+    // 2,3 s pour répondre : lue à 3,5 s, puis redemandée au rythme d'avant.
+    assert_eq!(watched(7_100, NEVER, NEVER, 2_300).await.1, vec![1_000, 4_000, 7_000]);
+    let (sessions, windows, why) = watched(NEVER, NEVER, 1_000, 2_300).await;
+    assert_eq!((sessions.last(), windows), (Some(&3_500), vec![1_000]));
+    assert_eq!(why, Some("fenêtre réduite ou masquée"));
+}
+
+/// Une question perdue sans réponse : dans le doute, l'écoute se coupe.
+#[tokio::test]
+async fn une_question_perdue_coupe_l_ecoute() {
+    let lost = || tokio::sync::oneshot::channel().1;
+    let why = super::watch(async |_| (), || true, || true, lost).await;
+    assert_eq!(why, Some("fenêtre réduite ou masquée"));
 }
 
 /// Un micro coupé se prouve : sans preuve, la page se ferme, et l'onglet dit pourquoi. Une

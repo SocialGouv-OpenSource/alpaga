@@ -4,6 +4,28 @@
 /// La session est-elle à l'écran, et ouverte ?
 #[cfg(target_os = "macos")]
 pub fn attended() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    unsafe extern "C" {
+        safe fn getuid() -> u32;
+    }
+    ours(std::fs::metadata("/dev/console").ok().map(|console| console.uid()), getuid(), shown)
+}
+
+/// La console se lit d'abord. À l'écran de connexion, elle n'est plus à nous bien avant que macOS
+/// ne dise la session partie, et avant que le fil principal, qui coupe le micro, ne se bloque
+/// (#1443). À un autre, ou illisible : non, sans rien demander à macOS.
+///
+/// Apple ne donne pas `/dev/console` comme un moyen de le savoir. S'il cessait de dire vrai :
+/// - jamais à nous, toute écoute se couperait aussitôt ouverte, et cela se verrait ;
+/// - toujours à nous, resterait ce que dit macOS, plus tard.
+#[cfg(any(target_os = "macos", test))]
+fn ours(console: Option<u32>, us: u32, shown: impl FnOnce() -> bool) -> bool {
+    console == Some(us) && shown()
+}
+
+/// Ce que macOS dit de la session : à l'écran, et pas verrouillée.
+#[cfg(target_os = "macos")]
+fn shown() -> bool {
     use objc2::runtime::AnyObject;
     use objc2_core_graphics::CGSessionCopyCurrentDictionary;
     use objc2_foundation::{NSDictionary, NSNumber, NSString, ns_string};
@@ -67,6 +89,16 @@ pub fn attended() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La console à un autre, ou illisible : non, sans interroger macOS, qui répond tard. À nous,
+    /// c'est lui qui dit si l'écran est verrouillé.
+    #[test]
+    fn la_console_a_un_autre_suffit() {
+        for console in [Some(0), Some(502), None] {
+            assert!(!ours(console, 501, || panic!("macOS interrogé, console à {console:?}")));
+        }
+        assert!(ours(Some(501), 501, || true) && !ours(Some(501), 501, || false));
+    }
 
     /// À l'écran et pas verrouillée ; une clé de verrouillage absente veut dire ouverte.
     #[test]
