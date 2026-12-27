@@ -9,6 +9,7 @@ import { creerRelecture } from "./relecture.js";
 
 const $ = (id) => document.getElementById(id);
 const [mur, voile, panneau, champ, guide, scene, cible] = ["mur", "voile", "panneau", "commande", "guide", "scene", "cible"].map($);
+const guideMicro = $("guide-micro");
 const immobile = matchMedia("(prefers-reduced-motion: reduce)");
 /** Un écran que l'on touche, sans souris. */
 const tactile = matchMedia("(pointer: coarse)");
@@ -107,6 +108,14 @@ function dire(texte, genre = "") {
   clearTimeout(redire);
   [$("etape").textContent, $("etat").textContent, $("phrase").dataset.genre] = ["", texte, genre];
   dite = texte;
+  direDansLAide();
+}
+/**
+ * L'aide ouverte rend inerte tout le reste, l'état compris : un lecteur d'écran n'en dirait rien.
+ * Elle a donc le sien, qui reste vide tant qu'elle est fermée.
+ */
+function direDansLAide() {
+  $("guide-etat").textContent = guide.open ? $("etat").textContent : "";
 }
 /**
  * Se lit à la même place, sans s'annoncer : une étape de l'écoute, sinon chaque bruit parlerait ; et
@@ -576,7 +585,10 @@ let rangs = [];
 function preparerLaVoix() {
   const micro = $("micro");
   const continuer = $("continuer");
-  micro.hidden = $("aide-voix").hidden = $("salle").hidden = false;
+  // Les mêmes dans l'aide, pour le clavier. S'ils s'en vont avec le focus, il va au bouton d'avant :
+  // celui d'après est un exemple, qu'un second appui lancerait.
+  const [couperIci, continuerIci] = guideMicro.children;
+  micro.hidden = $("aide-voix").hidden = $("salle").hidden = $("guide-etat").hidden = false;
   ecoute = new Ecoute({
     dire,
     afficher,
@@ -585,6 +597,8 @@ function preparerLaVoix() {
       const laDessus = document.activeElement === continuer;
       continuer.hidden = !oui;
       if (laDessus && !oui) micro.focus({ preventScroll: true });
+      if (!oui && document.activeElement === continuerIci) couperIci.focus();
+      continuerIci.hidden = !oui;
     },
     montrer(etat, niveau, attente) {
       const change = micro.dataset.etat !== etat;
@@ -592,6 +606,8 @@ function preparerLaVoix() {
       micro.toggleAttribute("data-attente", attente);
       micro.querySelector("span").textContent = { ferme: "Parler", ouverture: "Ouverture…", ouvert: "Micro ouvert, couper" }[etat];
       micro.style.setProperty("--niveau", niveau);
+      if (etat !== "ouvert" && guideMicro.contains(document.activeElement)) guide.querySelector(".fermer").focus();
+      guideMicro.hidden = etat !== "ouvert";
       if (change) degager();
     },
     comprendre(texte, { seconde, redite }) {
@@ -614,7 +630,10 @@ function preparerLaVoix() {
       // Toute la salle le lit : seul un ordre compris en entier s'écrit. Un nom à confirmer, ou
       // rien de compris : jamais les mots entendus.
       // Là où l'ordre a écrit sa réponse, annoncée ou non.
-      if (reussi && !suite.confirmer) ($("etat").textContent ? $("etat") : $("etape")).prepend(`Entendu «\u00a0${texte}\u00a0». `);
+      if (reussi && !suite.confirmer) {
+        ($("etat").textContent ? $("etat") : $("etape")).prepend(`Entendu «\u00a0${texte}\u00a0». `);
+        direDansLAide();
+      }
       if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("phrase").textContent };
       return reussi;
     },
@@ -628,6 +647,8 @@ function preparerLaVoix() {
   });
   micro.onclick = () => ecoute.basculer();
   continuer.onclick = () => ecoute.continuer();
+  couperIci.onclick = micro.onclick;
+  continuerIci.onclick = continuer.onclick;
   // L'aide est modale : tout ce qui est derrière elle est inerte, et ces deux boutons se voient.
   // Un appui sur l'un d'eux arrive à l'aide, qui le leur passe.
   guide.addEventListener("click", (e) => {
@@ -702,6 +723,8 @@ for (const geste of ["gesturestart", "gesturechange", "contextmenu"])
 
 $("accueil").onclick = allerAuMur;
 $("aide").onclick = () => {
+  // Ce qui s'est dit la fois d'avant ne se redit pas.
+  $("guide-etat").textContent = "";
   guide.showModal();
   degager();
 };
@@ -849,6 +872,8 @@ function reperer(noeud) {
   if (noeud.dataset.produit) return { option: signaler(Number(noeud.dataset.produit)) };
   if (noeud.dataset.sens) return { sens: noeud.dataset.sens };
   if (panneau.contains(noeud) && noeud.classList.contains("fermer")) return { fermer: true };
+  // La page refaite n'écoute plus : ces boutons n'y sont plus, le premier de l'aide tient leur place.
+  if (guideMicro.contains(noeud)) return { rang: 0 };
   const rang = [...guide.querySelectorAll("button")].indexOf(noeud);
   return rang >= 0 ? { rang } : null;
 }
@@ -937,7 +962,11 @@ function reprendre(place) {
     tailleDuDecalage = tailleDeLaScene();
     panneau.style.translate = place.decale ?? "";
     depart = retrouver(place.depart);
-    if (place.aide) guide.showModal();
+    if (place.aide) {
+      // Refermée, l'aide rend le focus à qui l'avait quand elle s'est ouverte.
+      $("aide").focus({ preventScroll: true });
+      guide.showModal();
+    }
     retrouver(place.focus)?.focus({ preventScroll: true });
     if (document.activeElement === champ) champ.setSelectionRange(debut, fin);
     [mur.scrollTop, panneau.scrollTop, document.documentElement.scrollTop] = place.defile;

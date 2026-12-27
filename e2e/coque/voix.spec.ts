@@ -542,6 +542,142 @@ test("aide ouverte : « Continuer l'écoute » répond aussi", async ({ page }) 
   await expect(micro(page)).toHaveAccessibleName("Micro ouvert, couper");
 });
 
+const AVERTI = "Le micro se coupe dans moins de trente secondes, sans ordre compris. «\u00a0Continuer l’écoute\u00a0» le garde ouvert.";
+/** Le bouton de l'aide qui a le focus. */
+const dansLAide = (page: Page) => page.evaluate(() => (document.getElementById("guide")!.contains(document.activeElement) ? document.activeElement!.getAttribute("aria-label") ?? document.activeElement!.textContent : null));
+
+test("aide ouverte, au clavier : le micro se coupe, s'annonce une fois, et le focus reste dans l'aide", async ({ page, suivant }) => {
+  await ecouter(page);
+  const { annonces } = await guetter(page);
+  await page.locator("#aide").focus();
+  await page.keyboard.press("Enter");
+  expect(await dansLAide(page)).toBe("Fermer l’aide");
+  await page.keyboard.press(suivant);
+  expect(await dansLAide(page)).toBe("Micro ouvert, couper");
+  // Un bruit s'écrit dans le pied sans s'annoncer, ici non plus.
+  await dicter(page);
+  await expect(phrase(page)).toHaveText("Lecture de la phrase…");
+  expect(await annonces()).toEqual([]);
+  await page.keyboard.press("Enter");
+  expect((await messages(page)).at(-1)).toMatchObject({ contenu: "fermer" });
+  expect(await annonces()).toEqual(["Micro coupé."]);
+  // Un second appui, de trop, ne lance pas un exemple.
+  expect(await dansLAide(page)).toBe("Fermer l’aide");
+  await expect(page.locator("#guide-micro")).toBeHidden();
+  await page.keyboard.press(suivant);
+  expect(await dansLAide(page)).toMatch(/^Zoome sur /);
+  // Refermée puis rouverte, l'aide ne répète rien.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#guide")).toBeHidden();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#guide")).toBeVisible();
+  await expect(page.locator("#guide-etat")).toHaveText("");
+  expect(await annonces()).toEqual(["Micro coupé."]);
+});
+
+test("aide ouverte, au clavier : l'avertissement s'annonce une fois, et « Continuer l'écoute » s'atteint", async ({ page, suivant }) => {
+  await ecouter(page);
+  const ecoute = await numero(page);
+  const { annonces } = await guetter(page);
+  await ouvrirLAide(page);
+  expect(await annonces()).toEqual([]);
+  await moteurDe(page)({ etat: "bientot", ecoute });
+  expect(await annonces()).toEqual([AVERTI]);
+  for (const nom of ["Micro ouvert, couper", "Continuer l’écoute"]) {
+    await page.keyboard.press(suivant);
+    expect(await dansLAide(page)).toBe(nom);
+  }
+  await page.keyboard.press("Enter");
+  expect((await messages(page)).at(-1)).toMatchObject({ rang: ecoute, contenu: "continuer" });
+  await moteurDe(page)({ etat: "prolonge", ecoute });
+  expect(await annonces()).toEqual([AVERTI, "L’écoute continue."]);
+  // Il s'en va : le focus passe à celui d'à côté, comme dans le pied.
+  expect(await dansLAide(page)).toBe("Micro ouvert, couper");
+  await expect(page.locator("#guide .continuer")).toBeHidden();
+});
+
+test("aide ouverte, la coque coupe et recharge la page : la raison s'annonce dans l'aide, qui garde le focus", async ({ page, suivant }) => {
+  await ecouter(page);
+  const ecoute = await numero(page);
+  await ouvrirLAide(page);
+  await page.keyboard.press(suivant);
+  expect(await dansLAide(page)).toBe("Micro ouvert, couper");
+  await recharger(page);
+  await expect(page.locator("#guide")).toBeVisible();
+  expect(await dansLAide(page)).toBe("Fermer l’aide");
+  const { annonces } = await guetter(page);
+  await moteurDe(page)({ etat: "coupe", raison: "trois minutes sans ordre", ecoute });
+  expect(await annonces()).toEqual(["Micro coupé\u00a0: trois minutes sans ordre."]);
+  await expect(page.locator("#guide-micro")).toBeHidden();
+});
+
+for (const qui of ["la personne", "la coque"])
+  test(`${qui} coupe aide ouverte, la page se recharge : Échap rend le focus à « Aide et exemples »`, async ({ page, suivant }) => {
+    await ecouter(page);
+    await page.locator("#aide").focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press(suivant);
+    expect(await dansLAide(page)).toBe("Micro ouvert, couper");
+    if (qui === "la personne") await page.keyboard.press("Enter");
+    await recharger(page);
+    if (qui === "la coque") await moteurDe(page)({ etat: "coupe", raison: "trois minutes sans ordre" });
+    await expect(etat(page)).toContainText("Micro coupé");
+    expect(await dansLAide(page)).toBe("Fermer l’aide");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#guide")).toBeHidden();
+    await expect(page.locator("#aide")).toBeFocused();
+  });
+
+test("un lecteur d'écran trouve un seul bouton du micro et un seul état, aide ouverte ou non", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Seul Chromium, le moteur de Windows, montre cet arbre.");
+  await ecouter(page);
+  const cdp = await page.context().newCDPSession(page);
+  const exposes = async () => {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    const vus = nodes.filter((noeud) => !noeud.ignored).map((noeud) => [noeud.role?.value, noeud.name?.value]);
+    return [vus.filter(([role, nom]) => role === "button" && nom === "Micro ouvert, couper").length, vus.filter(([role]) => role === "status").length];
+  };
+  expect(await exposes()).toEqual([1, 1]);
+  await ouvrirLAide(page);
+  expect(await exposes()).toEqual([1, 1]);
+});
+
+for (const [nom, voix] of [["micro fermé", true], ["sans la voix", false]] as const)
+  test(`${nom}, l'aide n'a ni bouton ni place de plus`, async ({ page }) => {
+    await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix });
+    await ouvrirLAide(page);
+    const places = () =>
+      page.locator("#guide").evaluate((aide) =>
+        [aide, ...aide.querySelectorAll("*:not(#guide-micro, #guide-micro *, #guide-etat)")].map((el) => [aide.scrollHeight, ...Object.values(el.getBoundingClientRect().toJSON())]),
+      );
+    const avec = await places();
+    await expect(page.locator("#guide").getByRole("button", { name: /Micro|Continuer/ })).toHaveCount(0);
+    await page.evaluate(() => ["guide-micro", "guide-etat"].forEach((id) => document.getElementById(id)!.remove()));
+    expect(avec).toEqual(await places());
+  });
+
+for (const [nom, width, height, police] of [
+  ["320 px", 320, 640, ""],
+  ["320 px, police large", 320, 640, LARGE],
+  ["1280 px, texte à 200 %", 640, 380, LARGE],
+] as const)
+  test(`à ${nom}, les boutons de l'aide tiennent dans sa largeur et se lisent`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await ecouter(page, police);
+    if (width === 640) await direLaTaille(page, 2);
+    await ouvrirLAide(page);
+    await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
+    const aide = page.locator("#guide");
+    expect(await aide.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    for (const bouton of await page.locator("#guide-micro button").all()) {
+      await bouton.scrollIntoViewIfNeeded();
+      await expect(bouton).toBeInViewport({ ratio: 1 });
+      expect(await bouton.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect((await bouton.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(await contraste(bouton)).toBeGreaterThanOrEqual(7);
+    }
+  });
+
 for (const [nom, police] of [["", ""], [", police large", LARGE]] as const)
   for (const [largeur, hauteur] of [[1920, 1080], [1280, 760], [1100, 1000]] as const)
     test(`le signe double quand le texte est agrandi à 200 %, sur ${largeur} × ${hauteur}${nom}`, async ({ page }) => {

@@ -53,7 +53,8 @@ export async function ouvrirParc(page: Page, donnees?: unknown) {
 export const tuile = (page: Page, nom: string) => page.locator("#mur").getByRole("button", { name: new RegExp(`^${nom},`) });
 export const panneau = (page: Page) => page.locator("#panneau");
 export const champ = (page: Page) => page.getByRole("textbox", { name: "Commande ou nom de produit" });
-export const etat = (page: Page) => page.getByRole("status");
+/** Celui du pied. L'aide ouverte a le sien (`guetter`). */
+export const etat = (page: Page) => page.locator("#etat");
 /** Ce qui se lit à la place de l'état, annoncé ou non. */
 export const phrase = (page: Page) => page.locator("#phrase");
 export const commander = async (page: Page, texte: string) => {
@@ -124,18 +125,22 @@ export async function simulerLeMicro(page: Page) {
 }
 /**
  * Ce qu'un lecteur d'écran annonce vraiment, à partir d'ici : l'état, quand son texte a changé d'une
- * image à l'autre. Le même texte, reposé d'un coup, ne s'annonce pas (NVDA, #1241). Rend aussi ce
- * qui s'est lu à cette place : un vide y serait un clignotement.
+ * image à l'autre. Le même texte, reposé d'un coup, ne s'annonce pas (NVDA, #1241). L'aide ouverte,
+ * celui du pied est inerte, et se tait : c'est le sien qui parle. Rend aussi ce qui s'est lu dans le
+ * pied : un vide y serait un clignotement.
  */
 export async function guetter(page: Page) {
   await page.evaluate(() => {
     const lire = (id: string) => document.getElementById(id)!.textContent!;
     const vu = { annonces: [] as string[], lus: [lire("phrase")] };
     Object.assign(window, { guet: vu });
-    let avant = lire("etat");
+    const guide = document.getElementById("guide") as HTMLDialogElement;
+    const dit = () => (guide.open ? "guide-etat" : "etat");
+    let [qui, avant] = [dit(), lire(dit())];
     const regarder = () => {
-      const [ici, ecrit] = [lire("etat"), lire("phrase")];
-      if (ici !== avant && ici) vu.annonces.push(ici);
+      const [ici, ecrit] = [lire(dit()), lire("phrase")];
+      if (qui === dit() && ici !== avant && ici) vu.annonces.push(ici);
+      qui = dit();
       if (ecrit !== vu.lus.at(-1)) vu.lus.push(ecrit);
       avant = ici;
       requestAnimationFrame(regarder);
