@@ -44,4 +44,4 @@ Le dépôt est public : ni nom de personne, ni adresse de serveur, ni secret, ni
 | [0007](0007-donnees-lues-par-le-moteur.md) | Les données d'un service sont lues par le moteur, pas par la page | accepté | onglets |
 | [0008](0008-voix-derriere-une-fonction-eteinte.md) | La voix du PARC tourne sur le poste, derrière une fonction Cargo éteinte | accepté | onglets |
 | [0011](0011-etiquettes-de-version.md) | Seule la publication automatique pose une étiquette de version | accepté | toutes |
-| [0012](0012-pas-de-relecture-exigee.md) | Pas de relecture exigée par GitHub tant que deux équipes partagent un compte | proposé | toutes |
+| [0012](0012-pas-de-relecture-exigee.md) | Pas de relecture exigée par GitHub pour l'instant | proposé | toutes |

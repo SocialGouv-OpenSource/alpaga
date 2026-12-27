@@ -1,16 +1,18 @@
-# 0012. Pas de relecture exigée par GitHub tant que deux équipes partagent un compte
+# 0012. Pas de relecture exigée par GitHub pour l'instant
 
 - **Date** : 2026-12-27
 - **Statut** : proposé
 - **Équipe** : DEVOPS
 - **Équipes engagées** : toutes
-- **Tickets et PR** : #1329 (point 4), #820
+- **Tickets et PR** : #1329 (point 4), #820, #1478
 
 ## Contexte
 
-Un fichier `CODEOWNERS` dit à qui appartient un chemin. Avec la règle qui va avec, GitHub refuse une PR sur ce chemin tant qu'un de ses propriétaires ne l'a pas approuvée.
+Un fichier `CODEOWNERS` dit à qui appartient un chemin. Avec la règle qui va avec, GitHub refuse une PR sur ce chemin tant qu'un de ses propriétaires ne l'a pas approuvée. L'auteur d'une PR ne peut pas l'approuver lui-même.
 
-GitHub ne laisse pas l'auteur d'une PR l'approuver. Or l'équipe principale et la maintenance ouvrent leurs PR sous le même compte : aucune des deux ne pourrait approuver l'autre. Chaque PR sur un fichier sensible attendrait une personne d'une autre équipe.
+Les équipes ne se confondent pas avec les comptes GitHub. L'équipe principale et les onglets ouvrent leurs PR sous un même compte, la maintenance et la synthèse sous un autre. Une relecture croisée est donc possible, mais seulement d'un compte à l'autre.
+
+Du 20 au 26 décembre 2026, 137 PR fusionnées touchaient `.github/` ou un fichier suivi en entier par `outils/chemins-sensibles.txt`. 126 venaient du compte de l'équipe principale, soit 18 par jour.
 
 Ce qui existe déjà :
 
@@ -22,7 +24,9 @@ Ce qui existe déjà :
 
 Le dépôt n'a pas de fichier `CODEOWNERS`, et aucune approbation n'est exigée pour fusionner.
 
-La décision se revoit dès que chaque équipe a son propre compte GitHub.
+La raison est le coût, pas une impossibilité : à ce rythme, une équipe d'un autre compte aurait 18 PR par jour à relire, et chacune attendrait sa réponse, une correction urgente comprise. Une approbation donnée à la chaîne pour débloquer la file ne serait pas une relecture.
+
+La décision se revoit dès qu'une équipe d'un autre compte s'engage à relire dans la journée, en commençant par une liste courte : la signature, les versions et la mise à jour automatique.
 
 ## Conséquences
 
@@ -35,7 +39,8 @@ La décision se revoit dès que chaque équipe a son propre compte GitHub.
 
 ## Options écartées
 
-- **`CODEOWNERS` sur les seuls chemins sensibles** : bloque les deux équipes qui partagent un compte, pour la raison ci-dessus.
+- **`CODEOWNERS` sur tous les chemins sensibles** : possible, avec un propriétaire dans chaque compte. Écartée pour l'attente à chaque PR, chiffrée ci-dessus.
+- **`CODEOWNERS` sur une liste courte** : la voie la plus raisonnable si l'on veut une relecture. Écartée tant qu'aucune équipe ne s'est engagée à répondre dans la journée.
 - **`CODEOWNERS` sans l'exiger** : GitHub demande la relecture au propriétaire, mais n'attend pas sa réponse. Quand le propriétaire est l'auteur, il ne demande rien.
-- **Un second compte pour l'équipe de maintenance** : c'est ce qui lèverait l'obstacle. Il demande un compte de plus à tenir, et une décision qui n'est pas celle de la CI.
+- **Un compte par équipe** : dirait mieux qui a écrit et qui a relu, mais ne réduit pas l'attente.
 - **Étendre « Garde de maintenance » à toutes les PR** : l'équipe principale poserait elle-même l'étiquette sur ses propres PR. Un geste de plus, sans relecture de plus.
