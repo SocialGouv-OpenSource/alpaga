@@ -425,6 +425,23 @@ fn announced(bench: &Bench) -> Vec<bool> {
     bench.emitted("digest").iter().map(|state| state["running"] == json!(true)).collect()
 }
 
+/// Une exécution a annoncé son départ, puis sa fin en dernier. D'autres
+/// annonces de l'état peuvent tomber avant, entre ou après : la liste des
+/// salons l'annonce aussi, depuis une tâche à part (`digest_rooms_listed`).
+fn start_then_end(announced: &[bool]) -> bool {
+    announced.iter().position(|running| *running).is_some_and(|start| start + 1 < announced.len())
+        && announced.last() == Some(&false)
+}
+
+/// Ce que la tâche de la liste des salons (`digest_rooms_listed`, lancée à
+/// part à chaque liste) annonce, fait ici : des réglages rangés sans annonce
+/// (`put`) sont annoncés une fois, maintenant. Une tâche de la liste qui
+/// passe plus tard n'a plus rien à annoncer.
+async fn rooms_listed(bench: &Bench) {
+    let client = bench.service.client().await.unwrap();
+    bench.service.clone().digest_rooms_listed(client).await;
+}
+
 /// Tout ce que le moteur a envoyé à la page, en texte.
 fn sent(bench: &Bench) -> String {
     bench.all_emitted().iter().map(|(name, payload)| format!("{name} {payload}\n")).collect()
@@ -1203,10 +1220,15 @@ async fn un_echec_apres_la_prise_de_la_place_la_libere() {
     let bench = session(&server).await;
     history(&server, two_messages()).await;
 
-    // Des réglages sans clé rangée.
+    // Des réglages sans clé rangée, rangés sans annonce : la tâche de la liste
+    // des salons les annonce, ici avant l'exécution (sous charge, elle peut
+    // tomber avant, pendant ou après).
     put(&bench, CONFIG_KEY, &config()).await;
+    rooms_listed(&bench).await;
     let without_key = run(&bench).await;
-    assert_eq!(announced(&bench), [true, false], "la fin de l'exécution est annoncée");
+    let said = announced(&bench);
+    assert_eq!(said.first(), Some(&false), "la liste des salons annonce les réglages : {said:?}");
+    assert!(start_then_end(&said), "le départ, puis la fin de l'exécution, sont annoncés : {said:?}");
     assert!(!read_state(&bench).await.running, "la place est libre");
     let without_key = without_key.expect("un échec de l'exécution n'est pas une erreur de la commande");
     assert_eq!(without_key.last_run.and_then(|run| run.error).as_deref(), Some(NO_CONFIRMED_KEY));
@@ -2424,6 +2446,8 @@ async fn un_rythme_range_invalide_se_dit_et_ne_lance_rien() {
         history(&server, two_messages()).await;
         configure(&bench, config()).await;
         put(&bench, CONFIG_KEY, &DigestConfig { schedule, ..config() }).await;
+        // Annoncés une fois par la liste des salons, avant le compte des annonces.
+        rooms_listed(&bench).await;
         let dir = Dir::new();
         let launched = dir.0.join("recette-recue.json");
         install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
