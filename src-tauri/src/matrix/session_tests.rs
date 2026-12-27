@@ -419,6 +419,15 @@ pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
 /// autre chose sur cette adresse remet le serveur à zéro (`sans_reponse_commune`)
 /// et monte le sien, visible chez lui.
 ///
+/// Même règle pour tout mock scopé d'un essai (`mount_as_scoped`) : tant que sa
+/// garde vit, son serveur ne porte aucune réponse moins prioritaire qu'elle, et
+/// on n'en monte aucune plus prioritaire. Une garde désactive « sa » position
+/// d'enregistrement : une réponse moins prioritaire, montée avant elle, passe au
+/// tri derrière elle et prend sa place ; une réponse plus prioritaire, montée
+/// après elle, la décale d'un rang. Une réponse prioritaire montée avant la garde
+/// la laisse en place : c'est le cas des aides partagées (`unread_tests::sync`,
+/// `rooms_tests::sync`) appelées après une réponse en priorité 1.
+///
 /// Tous les essais passent par ici : la garde `aucun_serveur_du_lot_partage`
 /// échoue si l'un rappelle `MatrixMockServer::new` directement.
 pub(crate) async fn mock_server() -> FauxServeur {
