@@ -17,7 +17,7 @@ use matrix_sdk::test_utils::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, mock_server, quiet_sliding_sync};
+use super::session_tests::{Bench, FauxServeur, mock_server, quiet_sliding_sync};
 
 const USER: &str = "camille";
 const PASSWORD: &str = "mot-de-passe-fictif-1179";
@@ -77,7 +77,7 @@ async fn announces(server: &MatrixMockServer, flows: Value) {
         .await;
 }
 
-async fn ordinary() -> MatrixMockServer {
+async fn ordinary() -> FauxServeur {
     let server = mock_server().await;
     server.mock_versions().with_simplified_sliding_sync().ok().mount().await;
     announces(&server, json!([{ "type": "m.login.password" }])).await;

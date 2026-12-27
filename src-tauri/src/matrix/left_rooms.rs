@@ -162,7 +162,7 @@ fn missing(believed: Vec<Room>, joined: &[OwnedRoomId]) -> Vec<Room> {
 
 #[cfg(test)]
 mod tests {
-    use crate::matrix::session_tests::mock_server;
+    use crate::matrix::session_tests::{FauxServeur, mock_server};
     use std::{
         sync::{
             Arc,
@@ -173,12 +173,9 @@ mod tests {
 
     use matrix_sdk::{
         RoomState,
-        test_utils::{
-            mocks::MatrixMockServer,
-            wiremock::{
-                Mock, Request, ResponseTemplate,
-                matchers::{method, path},
-            },
+        test_utils::wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{method, path},
         },
     };
     use serde_json::{Value, json};
@@ -193,7 +190,7 @@ mod tests {
 
     /// Un faux serveur, et si l'app a été relancée.
     struct Fake {
-        server: MatrixMockServer,
+        server: FauxServeur,
         relaunched: Arc<AtomicBool>,
     }
 

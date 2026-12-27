@@ -422,8 +422,54 @@ pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
 ///
 /// Tous les essais passent par ici : la garde `aucun_serveur_du_lot_partage`
 /// échoue si l'un rappelle `MatrixMockServer::new` directement.
-pub(crate) async fn mock_server() -> MatrixMockServer {
-    MatrixMockServer::from_server(MockServer::builder().start().await)
+pub(crate) async fn mock_server() -> FauxServeur {
+    FauxServeur(Some(MatrixMockServer::from_server(MockServer::builder().start().await)))
+}
+
+/// Un faux serveur d'essai, détruit hors du budget de coopération de tokio
+/// (#1427).
+///
+/// À la fin d'un essai, le serveur est libéré dans le dernier sondage de
+/// l'essai, sur un fil de runtime. Le `Drop` de wiremock y appelle
+/// `futures::executor::block_on(verify)` : `verify` prend deux fois le verrou
+/// de l'état du serveur, et chaque prise demande une unité du budget de
+/// coopération du fil. S'il en reste une, la seconde prise échoue ; s'il n'en
+/// reste aucune, la première. `poll_proceed` rend alors `Pending` en
+/// réveillant aussitôt : c'est le signal d'un rendement au runtime. Mais la
+/// boucle de `futures` n'est pas celle de tokio, elle ne renouvelle jamais ce
+/// budget, et elle resonde sans fin : l'essai ne se termine plus. Sur un fil
+/// neuf, ce budget est sans contrainte.
+pub(crate) struct FauxServeur(Option<MatrixMockServer>);
+
+impl std::ops::Deref for FauxServeur {
+    type Target = MatrixMockServer;
+
+    fn deref(&self) -> &MatrixMockServer {
+        self.0.as_ref().expect("le faux serveur n'est libéré qu'à la destruction")
+    }
+}
+
+impl std::ops::DerefMut for FauxServeur {
+    fn deref_mut(&mut self) -> &mut MatrixMockServer {
+        self.0.as_mut().expect("le faux serveur n'est libéré qu'à la destruction")
+    }
+}
+
+impl Drop for FauxServeur {
+    fn drop(&mut self) {
+        let Some(serveur) = self.0.take() else { return };
+        // En se détruisant, le serveur vérifie ses attentes (`.expect`) : l'une
+        // qui n'est pas tenue panique. Lancée dans le fil neuf, cette panique
+        // est rendue à l'essai telle quelle — sinon toute attente non tenue
+        // deviendrait muette. Si l'essai panique déjà, elle n'est pas relancée :
+        // deux paniques arrêteraient le processus, et le message d'origine
+        // serait perdu.
+        match std::thread::spawn(move || drop(serveur)).join() {
+            Ok(()) => {}
+            Err(panique) if !std::thread::panicking() => std::panic::resume_unwind(panique),
+            Err(_) => {}
+        }
+    }
 }
 
 /// Garde des essais instables : aucun essai ne doit tirer un serveur du lot
@@ -454,6 +500,145 @@ fn aucun_serveur_du_lot_partage() {
         "Ces essais ramènent le serveur d'un essai fini, d'où des essais instables : {fautifs:?}. \
          Utiliser le serveur partagé « crate::matrix::session_tests::mock_server() » à la place."
     );
+}
+
+/// Ce que devient un essai fille : sa sortie, et s'il a fallu le tuer.
+struct FinFille {
+    sortie: std::process::Output,
+    tuee: bool,
+}
+
+impl FinFille {
+    /// Ses sorties standard et d'erreur, bout à bout.
+    fn texte(&self) -> String {
+        format!("{}{}", String::from_utf8_lossy(&self.sortie.stdout), String::from_utf8_lossy(&self.sortie.stderr))
+    }
+
+    /// Elle s'est terminée normalement, et un essai a passé : zéro essai trouvé
+    /// ne prouve rien.
+    fn a_passe(&self) -> bool {
+        self.sortie.status.success() && String::from_utf8_lossy(&self.sortie.stdout).contains("1 passed")
+    }
+}
+
+/// Lance l'essai fille `nom` de ce fichier dans un processus à part, et attend
+/// sa fin au plus `PATIENCE`. Ce qui ne finit pas est tué : un blocage devient
+/// un échec, jamais une suite arrêtée. Les filles sont ignorées : elles ne
+/// tournent qu'ici.
+fn fille(nom: &str) -> FinFille {
+    // Le nom que libtest donne à l'essai : sans celui de la caisse.
+    let exact = format!("matrix::session_tests::{nom}");
+    let mut processus = std::process::Command::new(std::env::current_exe().expect("chemin de l'essai"))
+        .args(["--exact", &exact, "--ignored", "--nocapture", "--test-threads=1"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("essai fille lancé");
+    let debut = Instant::now();
+    let tuee = loop {
+        if processus.try_wait().expect("fille interrogée").is_some() {
+            break false;
+        }
+        if debut.elapsed() >= PATIENCE {
+            processus.kill().expect("fille tuée");
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    FinFille { sortie: processus.wait_with_output().expect("sortie de la fille lue"), tuee }
+}
+
+/// Preuve de #1427 : le faux serveur se détruit même quand le fil de l'essai
+/// n'a plus de budget de coopération. L'essai fille épuise ce budget avant de
+/// libérer son serveur ; sans la parade, cette destruction ne finit jamais, et
+/// rien ne peut l'observer depuis son propre fil.
+#[test]
+fn faux_serveur_detruit_meme_budget_epuise() {
+    let fin = fille("faux_serveur_budget_epuise_fille");
+    assert!(!fin.tuee, "la destruction du faux serveur ne finit pas (#1427)");
+    assert!(fin.a_passe(), "l'essai fille n'a pas passé :\n{}", fin.texte());
+}
+
+/// L'essai fille de la preuve de #1427. Ignoré : il ne tourne qu'à sa demande.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn faux_serveur_budget_epuise_fille() {
+    // Le budget d'un sondage vaut 128 unités, et une prise de verrou en coûte
+    // une. Juste après un rendement, le sondage est neuf : 128 prises y laissent
+    // zéro unité, 127 en laissent une. L'une des deux met le fil dans le cas
+    // qui bloquait, selon ce que coûte le rendement dans cette version de tokio.
+    for prises in [128, 127] {
+        let server = mock_server().await;
+        tokio::task::yield_now().await;
+        let mutex = tokio::sync::Mutex::new(0usize);
+        for _ in 0..prises {
+            *mutex.lock().await += 1;
+        }
+        drop(server);
+    }
+}
+
+/// Une attente que rien ne tiendra. Montée sans garde, elle vit jusqu'au
+/// serveur, qui la vérifie en se détruisant.
+async fn attente_jamais_tenue(server: &FauxServeur) {
+    Mock::given(path("/jamais-demande"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(server.server())
+        .await;
+}
+
+/// Preuve que l'enveloppe ne rend aucune attente muette : une attente non
+/// tenue panique dans le `Drop` du serveur, sur le fil neuf, et l'essai doit
+/// échouer, avec le message de wiremock. La relance de la panique retirée du
+/// `Drop`, cette garde échoue.
+#[test]
+fn attente_non_tenue_fait_echouer_l_essai() {
+    let fin = fille("attente_non_tenue_fille");
+    let texte = fin.texte();
+    assert!(!fin.tuee, "la fille ne finit pas :\n{texte}");
+    assert!(
+        !fin.sortie.status.success() && texte.contains("Verifications failed"),
+        "une attente non tenue n'a pas fait échouer l'essai :\n{texte}"
+    );
+}
+
+/// L'essai fille de la preuve des attentes. Ignoré : il ne tourne qu'à sa
+/// demande.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn attente_non_tenue_fille() {
+    let server = mock_server().await;
+    attente_jamais_tenue(&server).await;
+}
+
+/// Preuve qu'il n'y a pas de double panique : l'essai panique alors qu'une
+/// attente n'est pas tenue. L'enveloppe ne relance rien pendant que l'essai
+/// se déroule : le processus s'arrête sur la panique d'origine (code 101), non
+/// sur un arrêt brutal, et c'est son message qui reste. La garde du `Drop`
+/// retirée (relance même en panique), celle-ci échoue : le processus est tué
+/// par un signal.
+#[test]
+fn pas_de_double_panique_a_la_destruction() {
+    let fin = fille("panique_et_attente_non_tenue_fille");
+    let texte = fin.texte();
+    assert!(!fin.tuee, "la fille ne finit pas :\n{texte}");
+    assert_eq!(
+        fin.sortie.status.code(),
+        Some(101),
+        "la fille ne s'est pas arrêtée sur la panique d'origine :\n{texte}"
+    );
+    assert!(texte.contains("panique d'origine de l'essai"), "le message d'origine est absent :\n{texte}");
+}
+
+/// L'essai fille de la preuve de la double panique. Ignoré : il ne tourne qu'à
+/// sa demande.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn panique_et_attente_non_tenue_fille() {
+    let server = mock_server().await;
+    attente_jamais_tenue(&server).await;
+    panic!("panique d'origine de l'essai");
 }
 
 /// Preuve de #1428 : libérer un banc arrête ses tâches de fond, avant

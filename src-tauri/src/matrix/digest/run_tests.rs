@@ -24,7 +24,7 @@ use super::{
     super::{
         super::{
             rooms_tests::{joined, open_session, state, sync},
-            session_tests::{Bench, mock_server, open_for, quiet_sliding_sync, user_id},
+            session_tests::{Bench, FauxServeur, mock_server, open_for, quiet_sliding_sync, user_id},
         },
         DigestAnswers, DigestItem, DigestScope, DigestService, DigestSource, SEEN_KEY,
         model::{Cursor, Kind, Message},
@@ -2655,7 +2655,7 @@ enum Exclude {
 /// dans les réglages, comme la page les a rangés quand ils étaient admis. Le
 /// second canal a déjà un repère. « Lancer maintenant », puis : ce qui est
 /// parti vers iterion, l'état rendu, et le journal.
-async fn run_with_excluded(how: Exclude) -> (Bench, MatrixMockServer, Vec<String>, DigestState, String) {
+async fn run_with_excluded(how: Exclude) -> (Bench, FauxServeur, Vec<String>, DigestState, String) {
     let server = mock_server().await;
     rules_on_server(&server).await;
     let bench = open_session(&server).await;
