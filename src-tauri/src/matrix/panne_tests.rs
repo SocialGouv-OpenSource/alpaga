@@ -1,0 +1,309 @@
+//! Alpaga lancé pendant une panne du serveur (#1544). Le serveur répond, mais par
+//! une erreur 503 : le SDK relance alors ses requêtes pendant un quart d'heure, là
+//! où il abandonne tout de suite sans réseau. Une session vérifiée s'ouvre quand
+//! même, avec ce que garde la base locale. Une session qui ne l'est pas attend : sa
+//! clé de récupération est demandée avant que l'app ne s'ouvre.
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use matrix_sdk::{
+    Client,
+    authentication::matrix::MatrixSession,
+    encryption::VerificationState,
+    ruma::{OwnedUserId, UserId},
+    test_utils::wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{any, method, path_regex},
+    },
+};
+use serde_json::{Value, json};
+
+use super::{
+    first_sync,
+    session_tests::{Bench, FauxServeur, PATIENCE, mock_server, user_id},
+    unread_tests::{channel, message, room, rooms_when, state, sync, timeline_with},
+};
+use crate::storage::StoredSession;
+
+const CANAL: &str = "!canal:localhost";
+/// Le temps laissé à une session non vérifiée pour s'ouvrir à tort.
+const ATTENTE: Duration = Duration::from_secs(5);
+
+/// Un serveur qui tient les clés du compte, et répond 503 pendant sa panne.
+struct Serveur {
+    faux: FauxServeur,
+    panne: Arc<AtomicBool>,
+}
+
+/// Ce que la panne touche : tout, ou les requêtes dont le chemin contient l'un de
+/// ces mots.
+const TOUT: &[&str] = &[""];
+
+impl Serveur {
+    /// `sauvegarde` : le compte a une sauvegarde des clés.
+    async fn new(sauvegarde: bool) -> Self {
+        let faux = mock_server().await;
+        faux.mock_versions().ok().mount().await;
+        faux.mock_crypto_endpoints_preset().await;
+        // Pas `mock_room_keys_version` : elle n'accepte que le jeton par défaut du SDK.
+        let version = if sauvegarde {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "algorithm": "m.megolm_backup.v1.curve25519-aes-sha2",
+                "auth_data": { "public_key": "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo", "signatures": {} },
+                "count": 1, "etag": "1", "version": "1",
+            }))
+        } else {
+            ResponseTemplate::new(404).set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "No backup found" }))
+        };
+        Mock::given(method("GET"))
+            .and(path_regex("/room_keys/version$"))
+            .respond_with(version)
+            .mount(faux.server())
+            .await;
+        Self { faux, panne: Arc::new(AtomicBool::new(false)) }
+    }
+
+    /// Un appareil du compte. Le faux serveur ne range les clés que d'un jeton qu'il
+    /// a donné lui-même.
+    async fn appareil(&self, id: &str) -> Client {
+        self.faux.client_builder_for_crypto_end_to_end(&compte(), id.into()).build().await
+    }
+
+    /// La panne commence. À monter après les réponses propres à l'essai : wiremock
+    /// décale les réponses qu'on retire quand leurs priorités diffèrent.
+    async fn tombe(&self, touche: &'static [&'static str]) {
+        self.panne.store(true, Ordering::Relaxed);
+        let panne = self.panne.clone();
+        Mock::given(any())
+            .and(move |requete: &Request| {
+                panne.load(Ordering::Relaxed) && touche.iter().any(|mot| requete.url.path().contains(mot))
+            })
+            .respond_with(ResponseTemplate::new(503).set_body_string("Service Unavailable"))
+            .with_priority(1)
+            .mount(self.faux.server())
+            .await;
+    }
+
+    fn revient(&self) {
+        self.panne.store(false, Ordering::Relaxed);
+    }
+}
+
+fn compte() -> OwnedUserId {
+    UserId::parse(user_id()).unwrap()
+}
+
+/// Une session d'Alpaga rangée dans le trousseau, et ouverte sur ce serveur.
+async fn ouvrir_session(serveur: &Serveur) -> Bench {
+    let session: MatrixSession = serveur.appareil("ALPAGA").await.matrix_auth().session().unwrap();
+    let bench = Bench::new();
+    bench.set_stored(StoredSession {
+        homeserver: serveur.faux.uri(),
+        session,
+        passphrase: "phrase-d-essai".into(),
+        store_id: "base".into(),
+        other_server: false,
+    });
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    bench
+}
+
+/// Les états de session envoyés à l'interface, dans l'ordre.
+fn etats(bench: &Bench) -> Vec<String> {
+    bench.emitted("session").iter().map(|etat| etat["kind"].as_str().unwrap().to_owned()).collect()
+}
+
+/// Attend un état de session, parmi ceux envoyés après les `deja` premiers.
+async fn attendre_etat(bench: &Bench, deja: usize, attendu: &str) {
+    bench
+        .until_emitted(|| {
+            let recus = etats(bench).split_off(deja);
+            recus.iter().any(|etat| etat == attendu).then_some(()).ok_or(format!("{attendu} attendu : {recus:?}"))
+        })
+        .await;
+}
+
+/// Une session vérifiée, avec un canal chiffré et son message, puis l'app fermée. La
+/// sauvegarde des clés, s'il y en a une, n'est pas ouverte sur cet appareil.
+async fn session_verifiee(serveur: &Serveur) -> Bench {
+    let bench = ouvrir_session(serveur).await;
+    let me = user_id();
+    let mut canal = room(vec![message(&me, "$bonjour", 2, "Bonjour")], 0, vec![], vec![]);
+    // La synchronisation de l'app demande toujours cet état : sans lui, l'ouverture
+    // du canal irait le chercher sur le serveur.
+    let chiffrement = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+    let etat_du_canal = canal["state"]["events"].as_array_mut().unwrap();
+    etat_du_canal.push(state("m.room.encryption", "", &me, "$chiffrement", chiffrement));
+    sync(&bench, &serveur.faux, json!({ "next_batch": "s1", "rooms": { "join": { CANAL: canal } } })).await;
+    let client = bench.service.client().await.unwrap();
+    client.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
+    serveur
+        .faux
+        .mock_sync()
+        .ok_and_run(&client, |builder| {
+            builder.add_change_device(&compte());
+        })
+        .await;
+    assert_eq!(client.encryption().verification_state().get(), VerificationState::Verified);
+    drop(client);
+    bench.close_app().await;
+    bench
+}
+
+/// Relance l'app et attend son ouverture. La durée s'écrit sans être vérifiée : elle
+/// dépend de la machine. La preuve est l'ordre : la panne dure encore. Rend le nombre d'états de session et
+/// d'états de synchronisation envoyés avant la relance.
+async fn relancer(bench: &mut Bench) -> (usize, usize) {
+    let deja = (etats(bench).len(), bench.emitted("sync-status").len());
+    bench.reopen_app();
+    let debut = Instant::now();
+    tauri::async_runtime::spawn(bench.service.clone().restore());
+    attendre_etat(bench, deja.0, "ready").await;
+    // Dès cet instant l'interface ouvre un canal : la session doit être en place.
+    bench.service.client().await.expect("ouverte avant que la session soit en place");
+    println!("ouverte en {:?}", debut.elapsed());
+    deja
+}
+
+/// Attend un état `ready` dont ces deux champs ont ces valeurs, le dernier envoyé.
+async fn attendre_ouverte(bench: &Bench, verifiee: bool, sans_cles: bool) {
+    bench
+        .until_emitted(|| {
+            let etat = bench.emitted("session").pop().unwrap();
+            (etat["kind"] == "ready" && etat["verified"] == verifiee && etat["keysMissing"] == sans_cles)
+                .then_some(())
+                .ok_or(format!("vérifiée {verifiee}, sans clés {sans_cles} attendus : {etat}"))
+        })
+        .await;
+}
+
+async fn message_lisible(bench: &Bench) {
+    tokio::time::timeout(PATIENCE, bench.service.clone().timeline_open(CANAL.into(), None))
+        .await
+        .expect("le canal attend le serveur")
+        .unwrap();
+    let (messages, _) = timeline_with(bench, CANAL, None, 1).await;
+    assert_eq!(messages[0].1, "$bonjour");
+}
+
+/// Une session vérifiée s'ouvre sans attendre le serveur, avec ses salons et leurs
+/// messages, même si sa sauvegarde des clés n'est pas ouverte ici. L'interface sait
+/// que la synchronisation est en panne, puis qu'elle repart, sans relancer l'app.
+/// L'ordre fait la preuve : `ready` arrive avant `revient()`, quand le serveur répond
+/// encore 503 à tout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_verifiee_lancee_pendant_une_panne() {
+    let serveur = Serveur::new(true).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe(TOUT).await;
+    let (deja, pannes_deja) = relancer(&mut bench).await;
+    attendre_ouverte(&bench, true, false).await;
+    rooms_when(&bench, "canal de la base locale", |rooms| channel(rooms, CANAL).is_some()).await;
+
+    let synchronisation = |attendu: bool| {
+        let recus = bench.emitted("sync-status").split_off(pannes_deja);
+        (recus.last() == Some(&json!(attendu))).then_some(()).ok_or(format!("dernier {attendu} attendu : {recus:?}"))
+    };
+    bench.until_emitted(|| synchronisation(false)).await;
+    message_lisible(&bench).await;
+
+    serveur.revient();
+    bench.until_emitted(|| synchronisation(true)).await;
+    // La sauvegarde pas ouverte ici se dit dès que le serveur la dit.
+    attendre_ouverte(&bench, true, true).await;
+    let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
+    let repond = tokio::time::timeout(PATIENCE, first_sync(&sync)).await;
+    assert_eq!(repond, Ok(true), "le serveur est revenu, la synchronisation non");
+    assert!(!etats(&bench)[deja..].contains(&"needsRecovery".to_owned()), "{:?}", etats(&bench));
+}
+
+/// Le serveur répond, sauf sur la sauvegarde des clés, qui n'est pas ouverte sur cet
+/// appareil. Sa réponse ne retient ni l'ouverture, ni la perte de la vérification :
+/// la clé est demandée aussitôt.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn verification_perdue_pendant_que_la_sauvegarde_se_tait() {
+    let serveur = Serveur::new(true).await;
+    coffre(&serveur).await;
+    let mut bench = session_verifiee(&serveur).await;
+    let autre = serveur.appareil("AUTRE").await;
+    serveur.faux.mock_sync().ok_and_run(&autre, |_| {}).await;
+    serveur.tombe(&["/room_keys/version"]).await;
+    let (deja, _) = relancer(&mut bench).await;
+    attendre_ouverte(&bench, true, false).await;
+
+    // L'autre appareil refait les clés de signature du compte.
+    autre.encryption().bootstrap_cross_signing(None).await.expect("nouvelles clés de signature");
+    let client = bench.service.client().await.unwrap();
+    let (cles, moi) = (client.encryption(), compte());
+    tokio::time::timeout(PATIENCE, cles.request_user_identity(&moi)).await.expect("clés du compte non relues").unwrap();
+    drop(client);
+    attendre_etat(&bench, deja, "needsRecovery").await;
+}
+
+/// Le serveur répond, mais refuse la synchronisation à chaque reprise : l'interface
+/// ne reçoit que la panne, sans retour annoncé pour une seconde.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn synchronisation_refusee_a_chaque_reprise() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    let recus = || bench.emitted("sync-status").split_off(deja);
+    bench
+        .until_emitted(|| (recus().len() >= 3).then_some(()).ok_or(format!("trois pannes attendues : {:?}", recus())))
+        .await;
+    assert!(recus().iter().all(|marche| marche == &json!(false)), "{:?}", recus());
+}
+
+/// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de
+/// savoir s'il faut demander la clé, et la demande au retour du serveur. L'app ne
+/// s'est montrée à aucun moment avant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_non_verifiee_lancee_pendant_une_panne() {
+    let serveur = Serveur::new(false).await;
+    let autre = serveur.appareil("ANCIEN").await;
+    serveur.faux.mock_sync().ok_and_run(&autre, |_| {}).await;
+    autre.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
+    coffre(&serveur).await;
+
+    // Première ouverture, serveur en marche : la base locale apprend que l'appareil
+    // n'est pas vérifié, et la clé est demandée. Fermée sans y répondre.
+    let mut bench = ouvrir_session(&serveur).await;
+    attendre_etat(&bench, 0, "needsRecovery").await;
+    bench.close_app().await;
+
+    serveur.tombe(TOUT).await;
+    let deja = etats(&bench).len();
+    bench.reopen_app();
+    tauri::async_runtime::spawn(bench.service.clone().restore());
+    attendre_etat(&bench, deja, "syncing").await;
+    tokio::time::sleep(ATTENTE).await;
+    assert_eq!(etats(&bench)[deja..], ["loading", "syncing"], "l'app s'est ouverte sans demander la clé");
+
+    serveur.revient();
+    attendre_etat(&bench, deja, "needsRecovery").await;
+    assert_eq!(etats(&bench)[deja..], ["loading", "syncing", "needsRecovery"]);
+}
+
+/// Un coffre de secrets, dont seule la clé par défaut compte ici.
+async fn coffre(serveur: &Serveur) {
+    let reponse = |chemin: &str, statut: u16, corps: Value| {
+        Mock::given(method("GET"))
+            .and(path_regex(chemin))
+            .respond_with(ResponseTemplate::new(statut).set_body_json(corps))
+    };
+    let cle = json!({ "algorithm": "m.secret_storage.v1.aes-hmac-sha2" });
+    let absente = json!({ "errcode": "M_NOT_FOUND", "error": "Account data not found" });
+    reponse("/account_data/m.secret_storage.default_key$", 200, json!({ "key": "abc" }))
+        .mount(serveur.faux.server())
+        .await;
+    reponse("/account_data/m.secret_storage.key.abc$", 200, cle).mount(serveur.faux.server()).await;
+    reponse("/account_data/", 404, absente).mount(serveur.faux.server()).await;
+}
