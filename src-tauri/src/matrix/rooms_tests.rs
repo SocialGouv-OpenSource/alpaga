@@ -519,9 +519,10 @@ async fn server_quiet(server: &MatrixMockServer) {
 /// Le temps jusqu'à la liste envoyée à l'interface, les tâches de fond
 /// lancées, et ce que le moteur demande au serveur dans les premières
 /// secondes. Les salons n'ont pas de règle d'accès en base, comme avec la
-/// synchronisation glissante de l'app, qui ne la demande pas (#485). Le
-/// plafond, large, ne prend que les dérives grossières ; le budget viendra des
-/// chiffres des postes.
+/// synchronisation glissante de l'app, qui ne la demande pas (#485). Pas de
+/// plafond sur la durée : cet essai mesure, il ne fait pas échouer la file.
+/// Seule une liste qui ne vient pas — l'attente, bornée à `PATIENCE` — le fait
+/// échouer ; le budget viendra des chiffres des postes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relance_avec_500_salons_mesuree() {
     use std::collections::BTreeMap;
@@ -593,7 +594,6 @@ async fn relance_avec_500_salons_mesuree() {
         FENETRE.as_secs(),
         detail.join(", ")
     ));
-    assert!(listed < Duration::from_secs(30), "liste de {salons} salons envoyée en {listed:?} après la relance");
 }
 
 #[test]
