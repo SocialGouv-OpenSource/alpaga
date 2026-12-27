@@ -85,10 +85,10 @@ const NO_CHANNEL_NAME: &str = "Canal sans nom";
 /// depuis 24 h environ avant `now` (ms). Juste avant de lire un canal, dans
 /// le même futur et sans attente entre les deux, `judge` dit ce qui l'exclut
 /// à cet instant (`run.rs` y relit sa règle d'accès sur le serveur) : un canal
-/// exclu n'est pas lu, et
-/// compte sous sa raison ([`Batch::excluded`]). Un canal en échec ou trop
-/// lent est sauté, compté, journalisé sans contenu. La clé de `service` est
-/// retirée du texte et des noms de chaque message. N'écrit rien.
+/// exclu n'est pas lu, et compte sous sa raison ([`Batch::excluded`]). Un
+/// canal en échec ou trop lent est sauté, compté, journalisé sans contenu. La
+/// clé de `service` est retirée du texte et des noms de chaque message.
+/// N'écrit rien.
 pub(super) async fn collect<J, F>(
     rooms: Vec<Room>,
     judge: J,

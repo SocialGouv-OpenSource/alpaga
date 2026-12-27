@@ -1138,8 +1138,8 @@ async fn un_canal_plus_lent_que_son_delai_est_saute() {
 }
 
 /// La règle d'un canal se juge juste avant sa lecture, et non pour tous les
-/// canaux avant la collecte : un canal dont la
-/// règle change pendant la lecture d'un autre est jugé sur la règle nouvelle.
+/// canaux avant la collecte : un canal dont la règle change pendant la lecture
+/// d'un autre est jugé sur la règle nouvelle.
 /// Un canal à la fois : le second attend la fin de la lecture du premier.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_regle_d_un_canal_se_juge_juste_avant_sa_lecture() {
@@ -1175,9 +1175,11 @@ async fn la_regle_d_un_canal_se_juge_juste_avant_sa_lecture() {
 
 /// À plusieurs canaux à la fois, comme en production, chaque canal se lit
 /// aussitôt sa règle jugée : aucun verdict n'attend en file qu'une lecture se
-/// libère. La lecture du premier canal est lente et le juge du deuxième
-/// tarde ; pour chacun, l'écart entre son verdict et l'arrivée de sa lecture
-/// au serveur reste court.
+/// libère, ni la fin des autres jugements. Les trois lectures sont lentes, et
+/// le juge du deuxième tarde au-delà du seuil. L'instant d'un verdict est
+/// celui où le juge répond (son appel, plus son délai), pas celui où l'on
+/// reprend son futur ; pour chaque canal, sa lecture arrive au serveur moins
+/// d'une seconde après.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_plusieurs_chaque_canal_se_lit_aussitot_juge() {
     let server = mock_server().await;
@@ -1187,25 +1189,25 @@ async fn a_plusieurs_chaque_canal_se_lit_aussitot_juge() {
         THIRD_ROOM: channel("conseil", "Conseil"),
     });
     let (_bench, client) = session(&server, rooms).await;
-    let slow = Duration::from_secs(2);
+    let reading_time = Duration::from_secs(3);
+    let late_rule = Duration::from_millis(1500);
+    let threshold = Duration::from_secs(1);
     let read_at: Noted = Arc::default();
-    for (room, id, body, delay) in [
-        (ROOM, "$atlas", "Atlas avance", slow),
-        (SECOND_ROOM, "$budget", "Budget voté", Duration::ZERO),
-        (THIRD_ROOM, "$conseil", "Conseil lundi", Duration::ZERO),
+    for (room, id, body) in [
+        (ROOM, "$atlas", "Atlas avance"),
+        (SECOND_ROOM, "$budget", "Budget voté"),
+        (THIRD_ROOM, "$conseil", "Conseil lundi"),
     ] {
-        let page = chunk(room, vec![text(OTHER, id, NOW - MINUTE, body)], None).set_delay(delay);
+        let page = chunk(room, vec![text(OTHER, id, NOW - MINUTE, body)], None).set_delay(reading_time);
         let noting = Noting { room: room.to_owned(), page, at: read_at.clone() };
         asked(room, None).respond_with(noting).mount(server.server()).await;
     }
     let judged_at: Noted = Arc::default();
     let judge = |room_id: OwnedRoomId| {
-        let judged_at = judged_at.clone();
+        let delay = if room_id.as_str() == SECOND_ROOM { late_rule } else { Duration::ZERO };
+        judged_at.lock().unwrap().push((room_id.to_string(), std::time::Instant::now() + delay));
         async move {
-            if room_id.as_str() == SECOND_ROOM {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-            }
-            judged_at.lock().unwrap().push((room_id.to_string(), std::time::Instant::now()));
+            tokio::time::sleep(delay).await;
             None
         }
     };
@@ -1223,7 +1225,7 @@ async fn a_plusieurs_chaque_canal_se_lit_aussitot_juge() {
     };
     for room in [ROOM, SECOND_ROOM, THIRD_ROOM] {
         let waited = at(&read_at, room).saturating_duration_since(at(&judged_at, room));
-        assert!(waited < slow / 2, "{room} : lu {waited:?} après son verdict, qui attendait en file");
+        assert!(waited < threshold, "{room} : lu {waited:?} après son verdict, qui attendait en file");
     }
 }
 
