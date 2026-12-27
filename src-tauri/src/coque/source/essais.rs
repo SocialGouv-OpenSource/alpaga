@@ -94,6 +94,7 @@ fn shown(_: &Path, state: &State) -> Value {
         "marees": state.kept.as_ref().map(|kept| &kept.donnees),
         "lues": state.kept.as_ref().map(|kept| kept.quand),
         "erreur": state.failed,
+        "suspendue": state.held,
     })
 }
 
@@ -116,8 +117,13 @@ const TIDES: Integration = {
 struct Memory {
     /// Il attend la personne avant de répondre.
     slow: AtomicBool,
+    /// Ce que rend la prochaine lecture à répondre, à la place de ce qu'il porte.
+    held: Mutex<Option<String>>,
     content: Mutex<Option<String>>,
     read: AtomicUsize,
+    /// Les lectures qui l'attendent en ce moment, et le plus qu'il y en ait eu à la fois.
+    waiting: AtomicUsize,
+    most: AtomicUsize,
     mute: AtomicBool,
     refuse: Mutex<Option<Unwritten>>,
     /// Combien de fois on lui a demandé d'effacer.
@@ -129,10 +135,15 @@ struct Memory {
 impl Vault for Memory {
     fn read(&self, _: &str) -> Result<Option<String>, ()> {
         self.read.fetch_add(1, Ordering::SeqCst);
+        self.most.fetch_max(self.waiting.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
         while self.slow.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(5));
         }
-        if self.mute.load(Ordering::SeqCst) { Err(()) } else { Ok(self.content.lock().unwrap().clone()) }
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+        if self.mute.load(Ordering::SeqCst) {
+            return Err(());
+        }
+        Ok(self.held.lock().unwrap().take().or_else(|| self.content.lock().unwrap().clone()))
     }
     fn write(&self, _: &str, content: &str) -> Result<(), Unwritten> {
         if self.mute.load(Ordering::SeqCst) {
@@ -213,6 +224,7 @@ impl Bench {
             gap: Duration::ZERO,
             retries: &[],
             later: Duration::from_millis(20),
+            asks_again: false,
         };
         Self { reader, vault, account, unsure, open: Arc::new(AtomicBool::new(true)), given, give, dir }
     }
@@ -532,7 +544,7 @@ async fn les_donnees_sont_lues_montrees_et_gardees() {
 async fn sans_configuration_rien_ne_part() {
     let server = service(fine()).await;
     let mut bench = Bench::bare("sans");
-    let nothing = json!({ "source": false, "marees": null, "lues": null, "erreur": null });
+    let nothing = json!({ "source": false, "marees": null, "lues": null, "erreur": null, "suspendue": false });
     assert_eq!(bench.opened(), nothing);
     assert_eq!(bench.refresh().await, nothing);
     assert_eq!(bench.reader.secret(true), None);
@@ -612,6 +624,133 @@ async fn le_trousseau_repond_apres_la_fermeture() {
         asked(&server).await.exactly(0);
         assert_eq!(bench.files(), if logs_out { vec![] } else { vec!["trace-marees.json"] });
     }
+}
+
+impl Bench {
+    /// Combien de fois la clé a été lue, et combien de lectures ont attendu à la fois, au plus.
+    fn vault_reads(&self) -> (usize, usize) {
+        (self.vault.read.load(Ordering::SeqCst), self.vault.most.load(Ordering::SeqCst))
+    }
+
+    /// La page demande à relire, et le trousseau attend la personne.
+    async fn waits_for_someone(&self) {
+        self.vault.slow.store(true, Ordering::SeqCst);
+        self.ask();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while self.vault.waiting.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("le trousseau n'est pas lu");
+    }
+
+    /// L'onglet se ferme, puis se rouvre. Laisse à une lecture de trop le temps de partir.
+    async fn reopened(&self) {
+        self.reader.reads.abandon("marees");
+        self.ask();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Sur un trousseau verrouillé, chaque lecture peut faire venir une demande du système. L'onglet
+/// fermé puis rouvert pendant qu'elle attend n'en ouvre pas d'autre, et sa réponse sert à la
+/// page ouverte, une seule fois.
+#[tokio::test]
+async fn rouvrir_ne_redemande_pas_la_cle_qui_attend() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("rouvert", &server.uri());
+    bench.waits_for_someone().await;
+    for _ in 0..3 {
+        bench.reopened().await;
+    }
+    let reads = bench.vault_reads();
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    assert_eq!(reads, (1, 1));
+    assert_eq!(bench.next().await["marees"], json!([["Port-Neuf", "4,2"], ["La Crique", "1,1"]]));
+    assert!(bench.silent().await);
+    asked(&server).await.exactly(1);
+    assert_eq!(bench.vault_reads(), (1, 1));
+}
+
+/// Refusée, la même demande le dit à la page rouverte, sans revenir.
+#[tokio::test]
+async fn un_refus_vaut_pour_la_page_rouverte() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("refus-rouvert", &server.uri());
+    bench.waits_for_someone().await;
+    bench.reopened().await;
+    bench.vault.mute.store(true, Ordering::SeqCst);
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    assert!(bench.next().await["erreur"].as_str().unwrap().starts_with("le trousseau de ce poste n’a pas répondu"));
+    assert!(bench.silent().await);
+    assert_eq!(bench.vault_reads(), (1, 1));
+    asked(&server).await.exactly(0);
+}
+
+/// Le trousseau muet : là où relire refait sa demande, la page ne relit plus d'elle-même, et la
+/// phrase dit quoi faire. Ailleurs, et pour tout autre échec, ses relectures continuent.
+#[tokio::test]
+async fn seul_le_trousseau_qui_redemande_arrete_les_relectures() {
+    let server = service(ResponseTemplate::new(500)).await;
+    for asks_again in [true, false] {
+        let mut bench = Bench::new("redemande", &server.uri());
+        bench.reader.asks_again = asks_again;
+        let page = bench.refresh().await;
+        assert_eq!(page["suspendue"], false, "{page}");
+        bench.vault.mute.store(true, Ordering::SeqCst);
+        let page = bench.refresh().await;
+        let then = if asks_again { "choisissez «\u{a0}Actualiser\u{a0}»" } else { "réessayez" };
+        let said = format!("le trousseau de ce poste n’a pas répondu. Déverrouillez-le, puis {then}");
+        assert_eq!((&page["erreur"], &page["suspendue"]), (&json!(said), &json!(asks_again)));
+        // Redonné sans relire, l'arrêt reste.
+        bench.reader.gap = Duration::from_secs(60);
+        assert_eq!(bench.refresh().await, page);
+    }
+    let mac = include_str!("../source.rs");
+    assert!(mac.contains("asks_again: cfg!(target_os = \"macos\"),"));
+}
+
+/// Les réglages ouverts pendant qu'elle attend : pas d'autre demande, et ils se montrent quand même.
+#[tokio::test]
+async fn les_reglages_n_attendent_pas_la_demande_de_la_page() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("reglages-attente", &server.uri());
+    bench.waits_for_someone().await;
+    let (reader, (tell, told)) = (bench.reader.clone(), std::sync::mpsc::channel());
+    std::thread::spawn(move || tell.send(reader.secret(true).unwrap().etat));
+    let seen = tokio::task::spawn_blocking(move || told.recv_timeout(Duration::from_secs(8))).await.unwrap();
+    let reads = bench.vault_reads();
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    assert_eq!((seen, reads), (Ok(SecretState::Unreadable), (1, 1)));
+    assert!(bench.next().await["marees"].is_array());
+    assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Kept);
+}
+
+/// Un autre compte s'ouvre et saisit sa clé pendant qu'elle attend : la réponse, qui porte
+/// l'ancienne, ne lui sert pas. La sienne se lit ensuite, jamais en même temps.
+#[tokio::test]
+async fn la_reponse_attendue_ne_sert_pas_a_un_autre_compte() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("autre-attente", &server.uri());
+    bench.waits_for_someone().await;
+    let old = bench.vault.content.lock().unwrap().clone();
+    bench.reader.reads.abandon("marees");
+    clearing(vec![bench.reader.clone()], Turn::Left)();
+    bench.signed_in(Some("@autre:exemple.fr"));
+    // Sans clé à lui, il n'attend rien, et le trousseau n'est pas rappelé.
+    assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("aucune clé n’est enregistrée"));
+    bench.typed("cle-de-l-autre").unwrap();
+    bench.reopened().await;
+    let (reads, new) = (bench.vault_reads(), bench.vault.content.lock().unwrap().clone());
+    // Le système rend ce qu'il avait trouvé en arrivant : la clé d'avant.
+    *bench.vault.held.lock().unwrap() = old;
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    assert!(bench.next().await["marees"].is_array());
+    assert_eq!((reads, new.unwrap().contains("cle-de-l-autre")), ((1, 1), true));
+    assert_eq!(bench.vault_reads(), (2, 1));
+    let sent: Vec<_> = asked(&server).await.iter().map(|one| one.headers["authorization"].clone()).collect();
+    assert_eq!(sent, ["Bearer cle-de-l-autre"]);
 }
 
 /// « Relis » juste après une lecture : ce qui vient d'être lu est relu et redonné sur un

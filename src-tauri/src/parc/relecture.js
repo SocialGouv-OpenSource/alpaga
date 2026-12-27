@@ -15,11 +15,13 @@ export function creerRelecture(relire) {
   /** Fin de la dernière lecture, réussie ou non ; `null` : aucune, ou une est en cours. */
   let fin = null;
   let minuteur = 0;
+  /** Plus rien ne part seul, jusqu'à la prochaine lecture demandée. */
+  let suspendue = false;
 
   /** Attend ce qu'il reste de `attente` depuis la dernière lecture. */
   function armer(attente) {
     clearTimeout(minuteur);
-    if (vue && fin !== null) minuteur = setTimeout(relire, Math.max(0, fin + attente - Date.now()));
+    if (vue && fin !== null && !suspendue) minuteur = setTimeout(relire, Math.max(0, fin + attente - Date.now()));
   }
   return {
     /** La page est-elle regardée ? Au retour, une lecture de plus de 5 min est refaite, même après un échec. */
@@ -32,15 +34,22 @@ export function creerRelecture(relire) {
     /** `demandee` : la personne l'a voulue. Les échecs d'avant ne comptent plus. */
     partie(demandee) {
       if (demandee) echecs = 0;
+      suspendue = false;
       fin = null;
       clearTimeout(minuteur);
     },
     /** Rend vrai pour un premier échec : le seul à annoncer. */
     finie(reussie) {
       echecs = reussie ? 0 : echecs + 1;
+      suspendue = false;
       fin = Date.now();
       armer(ATTENTES[Math.min(echecs, ATTENTES.length - 1)]);
       return echecs === 1;
+    },
+    /** Relire ferait revenir une demande du système, un trousseau verrouillé par exemple : à la personne de le vouloir. */
+    suspendre() {
+      suspendue = true;
+      clearTimeout(minuteur);
     },
   };
 }

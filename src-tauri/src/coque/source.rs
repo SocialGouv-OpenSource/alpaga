@@ -76,7 +76,10 @@ use std::{
     io::{Read as _, Write as _},
     ops::ControlFlow,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Once},
+    sync::{
+        Arc, Condvar, Mutex, Once,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -98,6 +101,8 @@ use crate::{identite::IDENTIFIER, matrix::MatrixService, model::SessionState, st
 const DELAY: Duration = Duration::from_secs(10);
 /// Temps entre deux demandes. Relire plus tôt redonne ce qui vient d'être lu.
 const GAP: Duration = Duration::from_secs(5);
+/// Temps que les réglages laissent à une lecture de la clé déjà en cours, avant de se montrer sans elle.
+const PATIENCE: Duration = Duration::from_secs(2);
 /// Attentes avant de relire une trace illisible, ou de réessayer un effacement : un antivirus peut
 /// tenir le fichier un moment.
 const RETRIES: &[Duration] = &[
@@ -171,6 +176,15 @@ pub struct State {
     pub kept: Option<Kept>,
     /// Pourquoi la dernière lecture n'a rien donné.
     pub failed: Option<String>,
+    /// La page ne doit plus relire d'elle-même : chaque lecture ferait revenir une demande du système.
+    pub held: bool,
+}
+
+/// Ce que la page dit d'une lecture qui n'a rien donné.
+#[derive(Clone, Debug, PartialEq)]
+struct Missed {
+    said: String,
+    held: bool,
 }
 
 /// Des données lues, telles que le poste les garde.
@@ -543,6 +557,18 @@ struct Locks {
     retried: Mutex<BTreeMap<&'static str, Arc<()>>>,
     /// Celles dont le trousseau a refusé le dernier effacement, et quand.
     refused: Mutex<BTreeMap<&'static str, Instant>>,
+    /// La lecture de chaque clé que le trousseau n'a pas encore rendue.
+    openings: Mutex<BTreeMap<&'static str, Arc<Opening>>>,
+}
+
+/// Une lecture du trousseau en cours. Verrouillé, il demande à la personne de l'ouvrir : une autre
+/// lecture ferait une demande de plus. Elle attend donc la réponse de celle-ci.
+#[derive(Default)]
+struct Opening {
+    answer: Mutex<Option<Result<Option<String>, ()>>>,
+    given: Condvar,
+    /// La clé a changé depuis : la réponse peut porter celle d'avant.
+    outdated: AtomicBool,
 }
 
 static LOCKS: Locks = Locks {
@@ -552,6 +578,7 @@ static LOCKS: Locks = Locks {
     unwritten: Mutex::new(BTreeSet::new()),
     retried: Mutex::new(BTreeMap::new()),
     refused: Mutex::new(BTreeMap::new()),
+    openings: Mutex::new(BTreeMap::new()),
 };
 
 /// Écrit un fichier par son voisin : une coupure n'abîme pas celui d'avant.
@@ -623,7 +650,7 @@ struct Progress {
     last: u64,
     /// Quand la dernière demande est partie, et ce qu'elle a donné.
     asked: Option<Instant>,
-    given: Option<Result<(), String>>,
+    given: Option<Result<(), Missed>>,
 }
 
 impl Progress {
@@ -656,6 +683,8 @@ struct Reader {
     gap: Duration,
     retries: &'static [Duration],
     later: Duration,
+    /// Un trousseau qui n'a pas répondu refera sa demande à chaque lecture : c'est le cas sur Mac.
+    asks_again: bool,
 }
 
 impl Reader {
@@ -730,15 +759,55 @@ impl Reader {
     }
 
     /// Le secret de ce serveur, et d'aucun autre, si l'entrée du trousseau le dit à nous.
-    /// Bloquant.
-    fn secret_for(&self, origin: &str) -> Result<String, Failure> {
-        let content = self.vault.read(self.key).map_err(|()| Failure::NoVault)?.ok_or(Failure::NoKey)?;
+    /// Bloquant ; `patience` : combien de temps attendre une lecture déjà en cours.
+    fn secret_for(&self, origin: &str, patience: Option<Duration>) -> Result<String, Failure> {
+        let content = self.entry(patience).map_err(|()| Failure::NoVault)?.ok_or(Failure::NoKey)?;
         let stored: Stored = serde_json::from_str(&content).map_err(|_| Failure::NotOurs)?;
         if self.whose(&(self.account)(), &stored.signe) != Owner::Us {
             // La session a pu changer pendant que le trousseau répondait : c'est alors la raison.
             return Err(self.ours().err().filter(|why| *why != Failure::NoKey).unwrap_or(Failure::NotOurs));
         }
         if stored.origine == origin { Ok(stored.cle) } else { Err(Failure::OtherServer) }
+    }
+
+    /// L'entrée du trousseau, par une seule lecture à la fois : pendant qu'elle attend, les autres
+    /// prennent sa réponse. Bloquant.
+    fn entry(&self, patience: Option<Duration>) -> Result<Option<String>, ()> {
+        loop {
+            let mut openings = self.locks.openings.lock().unwrap();
+            let Some(opening) = openings.get(self.key).cloned() else {
+                let opening = openings.entry(self.key).or_default().clone();
+                drop(openings);
+                let content = self.vault.read(self.key);
+                self.locks.openings.lock().unwrap().remove(self.key);
+                *opening.answer.lock().unwrap() = Some(content.clone());
+                opening.given.notify_all();
+                return content;
+            };
+            drop(openings);
+            let answer = opening.answer.lock().unwrap();
+            let answer = match patience {
+                Some(patience) => opening.given.wait_timeout_while(answer, patience, |one| one.is_none()).unwrap().0,
+                None => opening.given.wait_while(answer, |one| one.is_none()).unwrap(),
+            };
+            let content = answer.clone().ok_or(())?;
+            if !opening.outdated.load(Ordering::SeqCst) {
+                return content;
+            }
+        }
+    }
+
+    fn erase_entry(&self) -> Result<(), ()> {
+        let erased = self.vault.erase(self.key);
+        self.entry_changed();
+        erased
+    }
+
+    /// La clé vient de changer au trousseau.
+    fn entry_changed(&self) {
+        if let Some(opening) = self.locks.openings.lock().unwrap().get(self.key) {
+            opening.outdated.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Dès maintenant, le secret ne sert plus et les données ne se montrent plus, même si
@@ -886,11 +955,12 @@ impl Reader {
     }
 
     /// Ce que la page montre, sans rien demander au réseau.
-    fn state(&self, failed: Option<String>) -> State {
+    fn state(&self, missed: Option<Missed>) -> State {
+        let (failed, held) = missed.map_or((None, false), |missed| (Some(missed.said), missed.held));
         match self.query() {
             Ok(None) => State::default(),
-            Ok(Some(query)) => State { configured: true, kept: self.kept(query.as_ref()), failed },
-            Err(why) => State { configured: true, kept: None, failed: Some(why.to_string()) },
+            Ok(Some(query)) => State { configured: true, kept: self.kept(query.as_ref()), failed, held },
+            Err(why) => State { configured: true, failed: Some(why.to_string()), ..State::default() },
         }
     }
 
@@ -946,7 +1016,7 @@ impl Reader {
         self.ours()?;
         // Le trousseau peut attendre une réponse de la personne : pas sur ce fil.
         let reader = self.clone();
-        let secret = tauri::async_runtime::spawn_blocking(move || reader.secret_for(&origin));
+        let secret = tauri::async_runtime::spawn_blocking(move || reader.secret_for(&origin, None));
         let secret = secret.await.map_err(|_| Failure::NoVault)??;
         self.leaving(id)?;
         let (status, body) = ask(url.clone(), &secret, self.delay).await?;
@@ -1005,10 +1075,10 @@ impl Reader {
                     tracing::warn!("coque : source de «\u{a0}{}\u{a0}»\u{a0}: données lues, non gardées", self.key);
                 }
                 progress.given = saved.is_ok().then_some(Ok(()));
-                Some(State { configured: true, kept: Some(kept), failed: None })
+                Some(State { configured: true, kept: Some(kept), ..State::default() })
             }
             Err(why) => {
-                let why = (why != Failure::Nothing).then(|| why.to_string());
+                let why = (why != Failure::Nothing).then(|| self.missed(&why));
                 progress.given = why.clone().map(Err);
                 drop(reads);
                 let _ = remove(&self.file().with_extension("nouveau"));
@@ -1017,11 +1087,23 @@ impl Reader {
         }
     }
 
+    /// Ce que la page dit de cet échec. Si relire refait la demande du système, elle ne relit plus
+    /// d'elle-même : la phrase dit alors quoi faire.
+    fn missed(&self, why: &Failure) -> Missed {
+        if self.asks_again && *why == Failure::NoVault {
+            let said =
+                "le trousseau de ce poste n’a pas répondu. Déverrouillez-le, puis choisissez «\u{a0}Actualiser\u{a0}»";
+            return Missed { said: said.into(), held: true };
+        }
+        Missed { said: why.to_string(), held: false }
+    }
+
     // --------------------------------------------------------- le secret
 
     /// Ce que les réglages en montrent. `on` : l'intégration est allumée. Éteinte, ou sans
     /// configuration sur ce poste, elle n'attend pas de secret ; il ne se montre que s'il en
-    /// reste un. Bloquant : le trousseau, ouvert seulement si le secret peut servir.
+    /// reste un. Bloquant : le trousseau, ouvert seulement si le secret peut servir. Si une page attend
+    /// déjà sa réponse, les réglages se montrent sans elle.
     fn secret(&self, on: bool) -> Option<Secret> {
         let place = self.query().ok().flatten().and_then(|query| server(query.as_ref()).ok()).filter(|_| on);
         let sans_compte = place.is_some() && (self.account)() == Chat::Nobody && self.without_account();
@@ -1029,7 +1111,7 @@ impl Reader {
             (Owner::Nobody, None) => return None,
             (Owner::Nobody, Some((_, pour))) => (pour, SecretState::Absent),
             (Owner::Unreadable, Some((_, pour))) => (pour, SecretState::Unreadable),
-            (Owner::Us, Some((origin, pour))) => match self.secret_for(&origin) {
+            (Owner::Us, Some((origin, pour))) => match self.secret_for(&origin, Some(PATIENCE)) {
                 Ok(_) => (pour, SecretState::Kept),
                 Err(Failure::OtherServer) => (pour, SecretState::Other),
                 Err(Failure::NoVault | Failure::NoDisk) => (pour, SecretState::Unreadable),
@@ -1075,13 +1157,15 @@ impl Reader {
         // vidé, et lui non. Signer d'abord la donnerait à qui signe, si l'app s'arrêtait là.
         if owner == Owner::Nobody {
             self.signature(&session)?;
-            if self.vault.erase(self.key).is_err() || self.forget(true).is_err() {
+            if self.erase_entry().is_err() || self.forget(true).is_err() {
                 return Err(self.unwritten(false, Unwritten::Intact));
             }
         }
         let stored = Stored { origine, cle: typed.to_owned(), signe: self.sign(&session)? };
         let content = serde_json::to_string(&stored).map_err(|_| Self::NOT_KEPT)?;
-        match self.vault.write(self.key, &content) {
+        let written = self.vault.write(self.key, &content);
+        self.entry_changed();
+        match written {
             Ok(()) => {
                 let _ = self.forget(false);
                 Ok(())
@@ -1217,7 +1301,7 @@ impl Reader {
             self.unmarked();
         }
         // D'abord la clé : plus rien ne peut être lu, donc gardé, après l'effacement.
-        let erased = self.vault.erase(self.key);
+        let erased = self.erase_entry();
         {
             let mut refused = self.locks.refused.lock().unwrap();
             if erased.is_err() {
@@ -1503,6 +1587,7 @@ fn reader(app: &AppHandle, integration: &'static Integration) -> Option<Reader> 
         gap: GAP,
         retries: RETRIES,
         later: LATER,
+        asks_again: cfg!(target_os = "macos"),
     })
 }
 
