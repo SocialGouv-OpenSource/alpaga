@@ -6,8 +6,8 @@
 #   `gh workflow run audit.yml`). Une faille sur main ouvre un ticket P0 (« Ticket »), ou
 #   complète celui qui est déjà ouvert : six failles de matrix-sdk sont restées sur main faute
 #   d'audit (nuit du 21 au 22/12).
-# - Sur une PR qui touche un Cargo.lock ou package-lock.json : la PR voit tout de suite la faille
-#   qu'elle apporte ou qu'elle laisse. Ce n'est pas une vérification exigée : une alerte publiée
+# - Sur une PR qui touche un Cargo.lock, package-lock.json ou package.json : la PR voit tout de
+#   suite la faille qu'elle apporte ou qu'elle laisse. Ce n'est pas une vérification exigée : une alerte publiée
 #   le jour même ne bloque pas une PR qui n'y est pour rien.
 # - Une faille Rust sans correctif peut avoir une exception écrite, dans
 #   outils/audit-exceptions.txt : un avis, une version, un motif, une date. Sur une PR, la liste
@@ -38,6 +38,8 @@ on:
     paths:
       - "**/Cargo.lock"
       - "package-lock.json"
+      - "package.json"
+      - "npm-shrinkwrap.json"
       - ".github/workflows/audit.yml"
       # Pour « Licences des dépendances ».
       - "**/Cargo.toml"
@@ -77,11 +79,13 @@ jobs:
       # leur configuration dans le dossier courant (`.cargo/config.toml`, `.cargo/audit.toml`,
       # `rust-toolchain.toml`, `.npmrc`), et une PR y changerait le verdict. De la copie, seuls
       # comptent les fichiers de verrouillage, et package.json, que npm demande à côté du sien.
-      # npm audit n'installe rien. Il préfère npm-shrinkwrap.json à package-lock.json : refusé.
+      # npm audit n'installe rien. npm préfère npm-shrinkwrap.json à package-lock.json : refusé, ici
+      # et par « Fichiers changés » (checks.yml), que la fusion exige.
       - name: npm audit
         run: |
           set -euo pipefail
-          if [ -e npm-shrinkwrap.json ] || [ -L npm-shrinkwrap.json ]; then
+          trouve=$(git ls-files ':(icase)npm-shrinkwrap.json')
+          if [ -n "$trouve" ]; then
             echo "::error title=npm-shrinkwrap.json::npm le lirait à la place de package-lock.json, le seul fichier contrôlé ici."
             exit 1
           fi
