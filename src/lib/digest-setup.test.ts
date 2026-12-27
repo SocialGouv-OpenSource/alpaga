@@ -141,6 +141,11 @@ describe("brouillon de la Synthèse (#1023)", () => {
     // « Tous » au passage : les canaux montrés, que le moteur range triés, sans canal écarté.
     const all: DigestConfig = { ...kept, scope: { kind: "all", rooms: ["a", "b"], dismissed: [] } };
     expect(sameStored({ ...sent, scope: { kind: "all", rooms: ["b", "a"] } }, all)).toBe(true);
+    // Les réponses et le rythme, leurs champs dans l'ordre inverse : les mêmes. Un champ de différence : pas les mêmes.
+    const reversed = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).reverse()) as T;
+    expect(sameStored({ ...sent, answers: reversed(sent.answers), schedule: reversed(sent.schedule) }, kept)).toBe(true);
+    expect(sameStored({ ...sent, answers: reversed({ ...sent.answers, grouping: "channel" }) }, kept)).toBe(false);
+    expect(sameStored({ ...sent, schedule: reversed({ kind: "every", hours: 4 }) }, kept)).toBe(false);
     // Un canal, une réponse, la bannière ou l'effort de différence : pas les mêmes.
     expect(sameStored({ ...sent, scope: { kind: "selected", rooms: ["a"] } }, kept)).toBe(false);
     expect(sameStored({ ...sent, answers: { ...sent.answers, role: "Autre" } }, kept)).toBe(false);

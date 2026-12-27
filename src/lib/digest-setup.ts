@@ -243,8 +243,9 @@ export function sameStored(sent: DigestConfigSent, stored: DigestConfig): boolea
     service: { baseUrl: serviceUrl(c.service.baseUrl), model: c.service.model, effort: c.service.effort },
     scope: scope(c.scope),
     brief: c.brief,
-    answers: c.answers,
-    schedule: c.schedule,
+    // Champ par champ : l'ordre des clés d'un objet venu du moteur ou de la page ne compte pas.
+    answers: [c.answers.role, c.answers.matters, c.answers.mattersMore, c.answers.ignore, c.answers.ignoreMore, c.answers.length, c.answers.grouping],
+    schedule: [c.schedule.kind, "hours" in c.schedule ? c.schedule.hours : null, "at" in c.schedule ? c.schedule.at : null],
     banner: c.banner,
   });
   return JSON.stringify(shape(sent)) === JSON.stringify(shape(stored));

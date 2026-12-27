@@ -2327,6 +2327,13 @@ export async function saveDigest() {
   digestLostWhileSaving = null;
   // L’issue dite fenêtre fermée, suivie de ce que la fenêtre a dit perdre en se fermant.
   const withLoss = (outcome: string) => (digestLostWhileSaving ? `${outcome} ${digestLostWhileSaving}` : outcome);
+  // Rouverte entre-temps, la fenêtre repart de ce qui vient d’être rangé ; fermée, sa saisie n’a plus à revenir.
+  // Un enregistrement parti depuis, de la fenêtre rouverte, la tient : elle ne se rebâtit pas sous lui.
+  const leftBehind = () => {
+    if (digestSaving !== saving) return;
+    if (state.modal === "digest") openDigestSetup();
+    else setState({ digestSetup: null });
+  };
   patchSetup({ saving: true, error: null, notice: null });
   try {
     const digest = checkedDigest(await target.digestConfigure(sent));
@@ -2340,9 +2347,7 @@ export async function saveDigest() {
     const keyWindow = digest.pendingAddress !== null ? ` ${DIGEST_KEY_WINDOW}` : "";
     const done = wizard ? (waiting ? `Synthèse enregistrée.${keyWindow}` : "Synthèse activée.") : `Réglages de la Synthèse enregistrés.${keyWindow}`;
     if (!live()) {
-      // Rouverte entre-temps, la fenêtre repart de ce qui vient d’être rangé ; fermée, sa saisie n’a plus à revenir.
-      if (state.modal === "digest") openDigestSetup();
-      else setState({ digestSetup: null });
+      leftBehind();
       // L’issue, suivie de ce que la fenêtre a dit perdre (retenu par digestWindowGone) : un seul message.
       notify(withLoss(done));
       return;
@@ -2373,8 +2378,7 @@ export async function saveDigest() {
       if (wizard) digestActivating = true;
       const said = `Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte (${errorText(e)})\u00a0: «\u00a0Rouvrir la fenêtre de confirmation\u00a0» la rouvre.`;
       if (!live()) {
-        if (state.modal === "digest") openDigestSetup();
-        else setState({ digestSetup: null });
+        leftBehind();
         // Comme une réussite fenêtre fermée : ce que la fenêtre a dit perdre en se fermant suit.
         notify(withLoss(said));
         return;

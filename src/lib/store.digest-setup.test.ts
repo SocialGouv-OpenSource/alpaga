@@ -2018,4 +2018,46 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
       engine.configures.length = 0;
     }
   });
+  // ----------------------------- une réponse arrivée après un nouvel enregistrement de la fenêtre rouverte
+
+  it("rouverte pendant « Enregistrer », de nouveau enregistrée : la réponse de la première demande ne rebâtit pas la fenêtre sous la seconde", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-a" });
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    engine.configures[0].resolve(enabled({ config: first }));
+    await settle();
+    expect(setup()).toMatchObject({ saving: true, draft: expect.objectContaining({ model: "modele-b" }) });
+    engine.configures[1].reject("le service a refusé.");
+    await settle();
+    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé.", draft: expect.objectContaining({ model: "modele-b" }) });
+  });
+
+  it("rouverte pendant « Enregistrer », de nouveau enregistrée : la première rangée malgré la fenêtre de confirmation ne rebâtit pas la fenêtre sous la seconde", async () => {
+    const notOpened = "fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.";
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    engine.events?.digest(waiting({ config: first, pendingAddress: first.service.baseUrl }));
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    engine.configures[0].reject(notOpened);
+    await settle();
+    expect(getState().toast).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte/);
+    expect(setup()).toMatchObject({ saving: true, draft: expect.objectContaining({ model: "modele-b" }) });
+    engine.configures[1].reject("le service a refusé.");
+    await settle();
+    expect(setup()).toMatchObject({ saving: false, error: "le service a refusé.", draft: expect.objectContaining({ model: "modele-b" }) });
+  });
 });
