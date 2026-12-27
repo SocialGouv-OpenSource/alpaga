@@ -55,6 +55,8 @@
 .composer-bar {
   display: flex;
   align-items: center;
+  /* Texte grossi ou fenêtre étroite (#1460) : la barre passe à la ligne, aucun bouton ne sort. */
+  flex-wrap: wrap;
   gap: 2px;
   padding: 4px 6px;
   border-top: 1px solid var(--line-soft);
@@ -81,15 +83,13 @@
   margin: 0 4px;
   background: var(--line);
 }
-/* Pousse « Envoyer » au bout de la barre. */
-.composer-bar .bar-grow {
-  flex: 1;
+/* « Envoyer » au bout de la barre, même seul sur sa ligne. */
+.composer-bar .btn-icon {
+  flex: none;
+  margin-left: auto;
 }
-/* Saisie étroite (panneau du fil) : l'essentiel de la barre seulement. */
-@container (max-width: 480px) {
-  .composer-bar .wide-only {
-    display: none;
-  }
+/* Texte à 150 % dans une fenêtre courante : des boutons plus serrés tiennent sur une ligne. */
+@container (max-width: 550px) {
   .composer-bar .icon-btn {
     width: 28px;
   }
@@ -97,9 +97,17 @@
     margin: 0 2px;
   }
 }
+/* Saisie étroite (panneau du fil) : l'essentiel de la barre seulement. */
+@container (max-width: 480px) {
+  .composer-bar .wide-only {
+    display: none;
+  }
+}
+/* L’aide prend la place qui reste, sans jamais pousser « Envoyer » à la ligne. */
 .composer .hint {
-  flex: 0 1 auto;
+  flex: 1 1 0;
   min-width: 0;
+  text-align: right;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -112,11 +120,10 @@
     display: none;
   }
 }
-/* Saisie très étroite (fenêtre de 320 px, #160) : la barre passe sur deux
-   lignes plutôt que de couper « Envoyer ». */
-@container (max-width: 300px) {
-  .composer-bar {
-    flex-wrap: wrap;
+/* À côté de tous les boutons, il ne resterait de l’aide que des points de suspension. */
+@container (max-width: 680px) {
+  .composer .send-hint {
+    display: none;
   }
 }
 .composer-disabled {
@@ -134,9 +141,6 @@
 }
 .msg-edit .composer-bar .btn {
   flex: none;
-}
-.msg-edit .composer-bar .btn + .btn {
-  margin-left: 4px;
 }
 .composer-context {
   display: flex;
@@ -167,15 +171,22 @@
 /* Modification sur place dans une zone étroite (panneau du fil) : Annuler et
    Enregistrer passent ensemble à la ligne, à droite ; l'aide se coupe avant. */
 .msg-edit .composer-bar {
-  flex-wrap: wrap;
   row-gap: 4px;
 }
-.msg-edit .composer-bar .hint {
-  flex: 1 1 0;
-  text-align: right;
-}
 .msg-edit-actions {
-  flex: none;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
   margin-left: auto;
+}
+/* Fenêtre très étroite ou zoomée (#1460) : la modification prend aussi la place des lecteurs,
+   sans quoi « Enregistrer » serait plus large que son cadre. Ils reviennent ensuite. */
+@media (max-width: 600px) {
+  .msg.editing .msg-body {
+    padding-right: 0;
+  }
+  .msg.editing .readers {
+    visibility: hidden;
+  }
 }
