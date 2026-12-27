@@ -344,23 +344,66 @@ async fn cache_abime_vide_et_synchronisation_repartie() {
     assert_eq!(messages.last().unwrap().1, "$nouveau");
 }
 
-/// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de
-/// savoir s'il faut demander la clé, et la demande au retour du serveur. L'app ne
-/// s'est montrée à aucun moment avant.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn session_non_verifiee_lancee_pendant_une_panne() {
+/// Un compte dont un ancien appareil a créé les clés, puis la première connexion de
+/// l'app, serveur en marche : la clé de récupération est demandée. L'app se ferme sans
+/// qu'on y réponde.
+async fn session_non_verifiee() -> (Serveur, Bench) {
     let serveur = Serveur::new(false).await;
     let autre = serveur.appareil("ANCIEN").await;
     serveur.faux.mock_sync().ok_and_run(&autre, |_| {}).await;
     autre.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
     coffre(&serveur).await;
-
-    // Première ouverture, serveur en marche : la base locale apprend que l'appareil
-    // n'est pas vérifié, et la clé est demandée. Fermée sans y répondre.
-    let mut bench = ouvrir_session(&serveur).await;
+    let bench = ouvrir_session(&serveur).await;
     attendre_etat(&bench, 0, "needsRecovery").await;
     bench.close_app().await;
+    (serveur, bench)
+}
 
+/// À la première connexion, l'écran de la clé suit directement l'attente (#1547) : l'app
+/// ne se montre pas entre les deux.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn premiere_connexion_la_cle_est_demandee_sans_montrer_l_app() {
+    let (_serveur, bench) = session_non_verifiee().await;
+    let etats = etats(&bench);
+    assert!(!etats.contains(&"ready".to_owned()), "l'app s'est montrée avant l'écran de la clé : {etats:?}");
+}
+
+/// Un état de vérification qui reste inconnu ne bloque personne (#1547) : l'app s'ouvre
+/// si le serveur ne répond pas sur les clés du compte, et si le compte n'en a pas. La
+/// durée s'écrit sans être vérifiée : le compte sans clés ne paie pas toute la limite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn etat_de_verification_inconnu_l_app_s_ouvre() {
+    for (cas, touche) in [("compte sans clés de signature", &[][..]), ("clés du compte sans réponse", &["/keys/query"])]
+    {
+        let serveur = Serveur::new(false).await;
+        serveur.tombe(touche).await;
+        let debut = Instant::now();
+        let bench = ouvrir_session(&serveur).await;
+        attendre_etat(&bench, 0, "ready").await;
+        println!("{cas} : ouverte en {:?}", debut.elapsed());
+        attendre_ouverte(&bench, false, false).await;
+        bench.close_app().await;
+    }
+}
+
+/// Sans réseau, le SDK renonce aussitôt à lire le coffre : l'app s'ouvre, personne ne
+/// reste bloqué. La clé est demandée au retour du serveur (#1547).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_non_verifiee_lancee_sans_reseau() {
+    let (serveur, mut bench) = session_non_verifiee().await;
+    serveur.coupe(TOUT).await;
+    let (deja, _) = relancer(&mut bench).await;
+    assert!(!etats(&bench)[deja..].contains(&"needsRecovery".to_owned()), "{:?}", etats(&bench));
+    serveur.revient();
+    attendre_etat(&bench, deja, "needsRecovery").await;
+}
+
+/// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de
+/// savoir s'il faut demander la clé, et la demande au retour du serveur. L'app ne
+/// s'est montrée à aucun moment avant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_non_verifiee_lancee_pendant_une_panne() {
+    let (serveur, mut bench) = session_non_verifiee().await;
     serveur.tombe(TOUT).await;
     let deja = etats(&bench).len();
     bench.reopen_app();

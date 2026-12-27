@@ -300,6 +300,9 @@ struct Focused {
     focus: Focus,
 }
 
+/// Attente de l'état de vérification, au plus : ensuite, l'app s'ouvre sans lui.
+const VERIFICATION_KNOWN: Duration = Duration::from_secs(10);
+
 /// Messages chargés autour du message visé (#614), de chaque côté.
 const FOCUS_CONTEXT: u16 = 20;
 
@@ -1104,8 +1107,21 @@ impl MatrixService {
         let recovery_states = encryption.recovery().state_stream();
         let backup_states = backups.state_stream();
         pin_mut!(recovery_states, backup_states);
+        // Encore inconnu à la première connexion : l'app se montrerait un instant avant
+        // l'écran de la clé (#1547). Le SDK signale un état même quand il n'a pas changé,
+        // et un compte sans clés de signature reste inconnu : la réponse du serveur sur les
+        // clés du compte tranche dans les deux cas. Sans elle, l'app s'ouvre au bout de la
+        // limite, et la clé est demandée dès que l'état est connu.
         if verification.get() == VerificationState::Unknown {
-            let _ = tokio::time::timeout(Duration::from_secs(10), verification.next()).await;
+            let known = async {
+                if let Some(me) = client.user_id()
+                    && encryption.request_user_identity(me).await.is_ok()
+                {
+                    return;
+                }
+                while verification.get() == VerificationState::Unknown && verification.next().await.is_some() {}
+            };
+            let _ = tokio::time::timeout(VERIFICATION_KNOWN, known).await;
         }
         // Le serveur a-t-il une sauvegarde des clés ? La réponse peut tarder autant :
         // elle ne retient ni l'ouverture, ni les changements qui suivent.
