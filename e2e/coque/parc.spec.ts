@@ -4,7 +4,7 @@
 
 import { type Browser, type Page } from "@playwright/test";
 import { contraste, expect, focus, test } from "./outils";
-import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, direLaTaille, etat, moteurDe, ouvrirParc, panneau, recharger, recus, simulerLeMicro, tuile, viser } from "./parc-page";
+import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, direLaTaille, etat, guetter, moteurDe, ouvrirParc, panneau, phrase, recharger, recus, simulerLeMicro, tuile, viser } from "./parc-page";
 
 test("le mur : chaque tuile dit produit, département et phase ; rien n'est demandé ailleurs", async ({ page }) => {
   const { ailleurs, erreurs } = await ouvrirParc(page);
@@ -205,6 +205,82 @@ test("le champ de commande garde le focus, et l'état dit le résultat", async (
   await expect(etat(page)).toHaveText(/^Aucun résultat/);
   await commander(page, "retour au mur");
   await expect(page.locator("#voile")).toBeHidden();
+});
+
+test("la fiche s'annonce une fois : par le focus qui y entre, sinon par l'état", async ({ page }) => {
+  await ouvrirParc(page);
+  const { annonces } = await guetter(page);
+  // Le focus entre dans la fiche : elle porte son nom et ses faits. L'état s'écrit, sans parler.
+  await tuile(page, "Bigorneau").focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toBeFocused();
+  await expect(phrase(page)).toHaveText(/^Fiche ouverte\s?: Bigorneau, département Littoral/);
+  expect(await annonces()).toEqual([]);
+  // Il y est déjà : une flèche change la fiche sous lui, et c'est l'état qui le dit.
+  await page.keyboard.press("ArrowRight");
+  await expect(panneau(page)).toHaveAccessibleName("Marée");
+  await expect.poll(annonces).toEqual([expect.stringMatching(/^Fiche ouverte\s?: Marée/)]);
+  // « Suivant » et « Précédent » le gardent.
+  for (const [bouton, nom] of [["Suivant", "Coquillage"], ["Précédent", "Marée"]]) {
+    const avant = (await annonces()).length;
+    await panneau(page).getByRole("button", { name: bouton }).focus();
+    await page.keyboard.press("Enter");
+    await expect(panneau(page)).toHaveAccessibleName(nom);
+    await expect(panneau(page).getByRole("button", { name: bouton })).toBeFocused();
+    await expect.poll(async () => (await annonces()).slice(avant)).toEqual([expect.stringMatching(new RegExp(`^Fiche ouverte\\s?: ${nom}`))]);
+  }
+  // Une commande écrite le laisse au champ.
+  const avant = (await annonces()).length;
+  await commander(page, "zoome sur le bigorneau");
+  await expect(champ(page)).toBeFocused();
+  await expect.poll(async () => (await annonces()).slice(avant)).toEqual([expect.stringMatching(/^Fiche ouverte\s?: Bigorneau/)]);
+});
+
+test("depuis une liste, le focus entre dans la fiche : elle non plus ne s'annonce pas deux fois", async ({ page }) => {
+  await ouvrirParc(page);
+  await page.locator("#departements button", { hasText: "Rivière" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(etat(page)).toHaveText(/^Rivière\s?: 7 produits/);
+  const { annonces } = await guetter(page);
+  await panneau(page).getByRole("button", { name: /Méandre/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toHaveAccessibleName("Méandre");
+  await expect(panneau(page)).toBeFocused();
+  await expect(phrase(page)).toHaveText(/^Fiche ouverte\s?: Méandre/);
+  expect(await annonces()).toEqual([]);
+});
+
+test("un refus répété s'annonce à chaque fois, sans clignoter ; la phrase de repos, une seule", async ({ page }) => {
+  await ouvrirParc(page);
+  const { annonces, lus } = await guetter(page);
+  const refus = expect.stringMatching(/^Aucun résultat\./);
+  for (let i = 1; i <= 3; i++) {
+    await commander(page, "xvw".repeat(i));
+    await expect.poll(annonces).toEqual(Array(i).fill(refus));
+  }
+  await expect(phrase(page)).toHaveAttribute("data-genre", "erreur");
+  // La phrase d'avant, puis le refus : il n'a jamais disparu de l'écran.
+  expect(await lus()).toEqual([expect.stringMatching(/^Choisissez/), refus]);
+  // Un ordre qui aboutit aussitôt après prend la place, et le refus ne revient pas.
+  await commander(page, "xvw");
+  await commander(page, "retour au mur");
+  await page.waitForTimeout(400);
+  await expect(phrase(page)).toHaveText(/^Choisissez/);
+  const avant = (await annonces()).length;
+  await commander(page, "retour au mur");
+  await page.waitForTimeout(400);
+  expect((await annonces()).slice(avant)).toEqual([]);
+});
+
+test("la fiche : le département et « Fiche produit » se lisent séparés", async ({ page }) => {
+  await ouvrirParc(page);
+  await commander(page, "bigorneau");
+  await expect(panneau(page)).toMatchAriaSnapshot(`
+    - paragraph: Littoral
+    - paragraph: Fiche produit
+    - button "Remonter d’un niveau (Échap)"
+    - heading "Bigorneau"
+  `);
 });
 
 test("Entrée et « Valider » lancent la commande ; l'Entrée qui valide une composition, non", async ({ page }) => {
@@ -588,7 +664,7 @@ test("la voix : ouverte par la coque, coupée par elle, et rien ne part sans ges
   await expect(micro).toHaveText("Micro ouvert, couper");
   await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau." });
   await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
-  await expect(etat(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
+  await expect(phrase(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
   await expect(micro).toBeInViewport();
   expect((await recus(page)).at(-1)).toBe("compris");
   // Une conversation n'efface rien ; un nom mal écrit demande une seconde lecture.
@@ -777,7 +853,7 @@ test("le micro coupé par un rechargement : la raison est dite une fois, et rien
     await moteur({ etat: "pret" });
     await expect(micro).toHaveText("Micro ouvert, couper");
     await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau s’il vous plaît" });
-    await expect(etat(page)).toContainText("Entendu");
+    await expect(phrase(page)).toContainText("Entendu");
   };
   await ecouter();
   const sauve = await page.evaluate(() => {

@@ -4,7 +4,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, commander, champ, devant, dicter, etat, lus, messages, moteurDe, ouvrirParc, panneau, recharger, rendre, simulerLeMicro, tuile } from "./parc-page";
+import { DEMO, commander, champ, devant, dicter, etat, lus, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, rendre, simulerLeMicro, tuile } from "./parc-page";
 
 const MOT = { genre: "actualiser", rang: 0, contenu: "" };
 const ERREUR = "le serveur est injoignable. Vérifiez votre connexion, puis réessayez";
@@ -483,7 +483,7 @@ test("une phrase attend son texte : les produits ne changent pas sous elle, mais
   await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau." });
   await expect(tuiles).toHaveCount(DEMO.length + 1);
   await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
-  await expect(etat(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
+  await expect(phrase(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
   // Sans phrase en attente, micro ouvert ou non, le remplacement est immédiat.
   await rendre(page, lus(DEMO));
   await expect(tuiles).toHaveCount(DEMO.length);

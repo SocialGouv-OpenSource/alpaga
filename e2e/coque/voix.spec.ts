@@ -3,7 +3,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, accorder, champ, commander, dicter, direLaTaille, etat, GRAND_MUR, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, simulerLeMicro } from "./parc-page";
+import { DEMO, accorder, champ, commander, dicter, direLaTaille, etat, GRAND_MUR, guetter, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, simulerLeMicro } from "./parc-page";
 
 const ENTENDU = "Zoom sur, Bel vais d’air";
 const VERIFIE = "Je vérifie le nom, un instant…";
@@ -65,9 +65,11 @@ for (const [width, height] of [[1280, 760], [3840, 2160]] as const)
       await expect(etat(page)).toHaveText(VERIFIE);
       await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère.", seconde: true });
       await expect(panneau(page)).toHaveAccessibleName("Belvédère");
-      // Chaque annonce une fois, dans l'ordre. « Lecture de la phrase… » se lit, sans s'annoncer.
-      const suite = await dits(page);
-      expect(suite).toEqual([VERIFIE, expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/)]);
+      // L'attente s'annonce une fois. « Lecture de la phrase… » se lit, sans s'annoncer ; la fiche
+      // aussi, que le focus annonce en y entrant.
+      await expect(phrase(page)).toHaveText(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/);
+      await expect(panneau(page)).toBeFocused();
+      expect(await dits(page)).toEqual([VERIFIE]);
     });
 
     test("le bouton du micro montre l'attente par une forme, et garde son libellé", async ({ page }) => {
@@ -103,13 +105,14 @@ for (const [width, height] of [[1280, 760], [3840, 2160]] as const)
       await dicter(page);
       await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère.", seconde: true });
       await expect(panneau(page)).toHaveAccessibleName("Belvédère");
-      const [ouverte, phrase] = [await remplis(page), await etat(page).textContent()];
+      const [ouverte, reponse] = [await remplis(page), await phrase(page).textContent()];
       expect(ouverte).toBe(1);
       // Mal entendu lui aussi, il se vérifie, puis la phrase d'avant revient.
       await moteur({ etat: "texte", rang: 2, texte: ENTENDU, seconde: false });
       await expect(etat(page)).toHaveText(VERIFIE);
       await moteur({ etat: "texte", rang: 2, texte: "Belvédère.", seconde: true });
-      await expect(etat(page)).toHaveText(phrase!);
+      // Le focus est déjà dans la fiche : c'est l'état qui répond.
+      await expect(etat(page)).toHaveText(reponse!);
       expect(await remplis(page)).toBe(1);
       await expect(panneau(page)).toHaveAccessibleName("Belvédère");
       // Redit plus tard, un autre ordre s'exécute comme avant.
@@ -126,10 +129,10 @@ test("l'ordre répété, commencé avant que la fiche s'ouvre et fini après, ne
   await commencer(page);
   await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère.", seconde: true });
   await expect(panneau(page)).toHaveAccessibleName("Belvédère");
-  const phrase = await etat(page).textContent();
+  const reponse = await phrase(page).textContent();
   await dicter(page);
   await moteur({ etat: "texte", rang: 2, texte: "Zoome sur Belvédère.", seconde: false });
-  await expect(etat(page)).toHaveText(phrase!);
+  await expect(etat(page)).toHaveText(reponse!);
   expect(await remplis(page)).toBe(1);
 });
 
@@ -213,6 +216,44 @@ test("sans ordre compris, aucun mot entendu n'est dans la page", async ({ page }
   await expect(champ(page)).toHaveValue("girafe");
 });
 
+test("la fiche dictée : le focus l'annonce, l'état se tait ; l'aide ouverte, ou depuis le champ, l'état la dit", async ({ page }) => {
+  await ecouter(page);
+  const { annonces } = await guetter(page);
+  let rang = 0;
+  const ouvre = async (nom: string) => {
+    const avant = (await annonces()).length;
+    await dicter(page);
+    await moteurDe(page)({ etat: "texte", rang: ++rang, texte: `Zoome sur ${nom}.`, seconde: false });
+    await expect(panneau(page)).toHaveAccessibleName(nom);
+    await expect(phrase(page)).toHaveText(new RegExp(`^Entendu «\\s?Zoome sur ${nom}\\.\\s?»\\. Fiche ouverte\\s?: ${nom}`));
+    return (await annonces()).slice(avant);
+  };
+  const dite = (nom: string) => [expect.stringMatching(new RegExp(`^Entendu .*Fiche ouverte\\s?: ${nom}`))];
+  expect(await ouvre("Belvédère")).toEqual([]);
+  await expect(panneau(page)).toBeFocused();
+  // Le focus est déjà dans le panneau : il n'annonce plus rien.
+  expect(await ouvre("Bigorneau")).toEqual(dite("Bigorneau"));
+  await champ(page).focus();
+  expect(await ouvre("Clairière")).toEqual(dite("Clairière"));
+  await page.locator("#aide").click();
+  await expect(page.locator("#guide")).toBeVisible();
+  expect(await ouvre("Belvédère")).toEqual(dite("Belvédère"));
+});
+
+test("un refus dicté deux fois s'annonce deux fois, même si la seconde phrase attendait déjà", async ({ page }) => {
+  await ecouter(page);
+  const { annonces } = await guetter(page);
+  const refus = "Je n’ai pas compris l’ordre.";
+  const texte = "Ouvre la girafe du trombone";
+  await dicter(page);
+  await dicter(page);
+  for (const rang of [1, 2]) {
+    await moteurDe(page)({ etat: "texte", rang, texte, seconde: true });
+    await expect.poll(annonces).toEqual(Array(rang).fill(refus));
+  }
+  await expect(phrase(page)).toHaveText(refus);
+});
+
 test("« plus d'un million » : un ordre ouvre la liste, une conversation ne change pas l'écran", async ({ page }) => {
   await ecouter(page);
   const moteur = moteurDe(page);
@@ -277,7 +318,8 @@ test("un bruit ou une conversation n'annoncent rien ; un ordre, un refus et une 
   }
   expect(await dits(page)).toEqual([]);
   await expect(etat(page)).toBeEmpty();
-  // Le même ordre, dit deux fois de suite : chaque résultat s'annonce.
+  // Le même ordre, dit deux fois de suite : le focus annonce la fiche en y entrant ; il y est
+  // déjà la seconde fois, et c'est l'état qui répond.
   for (const rang of [4, 5]) {
     await dicter(page);
     await moteur({ etat: "texte", rang, texte: "Zoome sur Belvédère.", seconde: false });
@@ -286,7 +328,7 @@ test("un bruit ou une conversation n'annoncent rien ; un ordre, un refus et une 
   await moteur({ etat: "texte", rang: 6, texte: "", seconde: false });
   await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: (await messages(page)).find((m) => m.contenu === "ouvrir").rang });
   const ouverte = expect.stringMatching(/^Entendu «\s?Zoome sur Belvédère\.\s?»\. Fiche ouverte/);
-  expect(await dits(page)).toEqual([ouverte, ouverte, "Je n’ai pas entendu d’ordre.", "Micro coupé\u00a0: trois minutes sans ordre."]);
+  expect(await dits(page)).toEqual([ouverte, "Je n’ai pas entendu d’ordre.", "Micro coupé\u00a0: trois minutes sans ordre."]);
 });
 
 const VAIN = "Je n’ai pas entendu d’ordre.";
@@ -318,7 +360,7 @@ test("« Je n'ai pas entendu d'ordre. » : annoncé une fois pour un bruit, puis
   await moteur({ etat: "texte", rang: ++rang, texte: "Zoome sur Belvédère.", seconde: false });
   await bruit();
   await bruit();
-  expect((await dits(page)).slice(4)).toEqual([VAIN]);
+  expect((await dits(page)).slice(3)).toEqual([VAIN]);
   await micro(page).click();
   await micro(page).click();
   await moteur({ etat: "pret" });
@@ -377,7 +419,7 @@ test("un ordre compris retire l'avertissement sans un mot de plus ; la coupure l
   await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Belvédère.", seconde: false });
   await moteur({ etat: "prolonge", ecoute });
   await expect(continuer(page)).toBeHidden();
-  expect(await dits(page)).toEqual([BIENTOT, expect.stringMatching(/Fiche ouverte/)]);
+  expect(await dits(page)).toEqual([BIENTOT]);
   await moteur({ etat: "bientot", ecoute });
   await continuer(page).focus();
   await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute });
