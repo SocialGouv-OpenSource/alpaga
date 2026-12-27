@@ -815,6 +815,11 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Alpaga reste caché dans la barre des menus.
     #[cfg(desktop)]
     let builder = builder.visible(false);
+    // Windows : créée avec le focus, la page le prend même dans une fenêtre
+    // cachée (`MoveFocus`, wry), et ce que la personne tape ailleurs se perd
+    // (#1380). `show_main` le lui donne quand la fenêtre s'ouvre.
+    #[cfg(windows)]
+    let builder = builder.focused(!autostart::at_login());
     let _window = builder.build()?;
     #[cfg(desktop)]
     if !autostart::at_login() {
