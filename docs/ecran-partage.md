@@ -43,7 +43,7 @@ Tous les noms et toutes les valeurs des exemples sont inventés.
 - **Après plusieurs ouvertures mal finies**, Alpaga pose une question et attend. Tant que personne n'y répond, la salle voit cette question, pas le mur. « Ouvrir quand même » le fait revenir.
 - **Sans cette clé**, Alpaga revient fenêtre fermée. Il faut ouvrir sa fenêtre depuis son icône, dans la barre des tâches, puis trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ». L'onglet s'ouvre depuis l'écran de connexion, sans passer par le mode démo.
 
-**Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite.
+**Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite. Sur un Mac au trousseau verrouillé, la page ne relit plus d'elle-même, pour ne pas refaire la demande du système : déverrouillez le trousseau, puis choisissez « Actualiser ».
 
 ## Les fichiers
 

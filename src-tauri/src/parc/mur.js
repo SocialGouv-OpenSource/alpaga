@@ -1115,6 +1115,8 @@ function recevoirLesProduits(detail, coupee = false) {
   const erreur = detail.lecture?.erreur;
   const compte = detail.lecture && !(tardive && erreur);
   const premier = compte && rythme.finie(!erreur);
+  // Même en retard : la personne vient de refuser la demande du système, elle ne revient pas seule.
+  if (detail.lecture?.suspendue) rythme.suspendre();
   if (erreur) compte && !muette && !coupee && (premier || demandee) && dire(`Produits non relus\u00a0: ${erreur}.`, "erreur");
   else if (partie) dire(`Produits à jour\u00a0: ${partie} n’y figure plus, sa fiche est fermée.`);
   else if (demandee) dire(`Produits à jour\u00a0: ${pluriel(produits.length)}.`);
