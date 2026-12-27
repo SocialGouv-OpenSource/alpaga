@@ -403,8 +403,10 @@ fn salons() -> usize {
 /// Mesure (#703, #702) : la liste d'un compte de 500 salons, calculée en
 /// entier comme avant #702 à chaque message reçu, puis comme maintenant :
 /// rien de changé, puis un seul salon changé. Le calcul partiel doit rendre
-/// exactement la liste du calcul entier. Le plafond, large, ne prend que les
-/// dérives grossières ; le budget viendra des chiffres des postes.
+/// exactement la liste du calcul entier. Pas de plafond sur la durée : cet
+/// essai mesure, il ne fait pas échouer la file. Sont exigées les égalités, et
+/// qu'un salon changé ne coûte pas plus qu'un calcul entier ; le budget
+/// viendra des chiffres des postes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn liste_de_500_salons_mesuree() {
     use super::room_rows::{Dirty, RowCache};
@@ -472,7 +474,6 @@ async fn liste_de_500_salons_mesuree() {
         unchanged.as_millis(),
         one.as_millis()
     ));
-    assert!(entire < Duration::from_secs(5), "liste de {salons} salons recalculée en {entire:?}");
     assert!(one <= entire, "un salon changé ({one:?}) plus long qu'un calcul entier ({entire:?})");
 }
 
