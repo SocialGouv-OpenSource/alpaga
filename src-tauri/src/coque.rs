@@ -1333,8 +1333,8 @@ fn prove_muted(app: &AppHandle, key: &'static str, (page, turn): (u64, u64), mut
 /// Une écoute ne dure jamais plus, quoi que dise la page.
 const MAX_LISTENING: Duration = Duration::from_secs(30 * 60);
 
-/// Deux relectures de l'écoute, d'une seconde, plus éloignées que cela à l'horloge murale : le
-/// poste s'est mis en veille. Une horloge remise à l'heure coupe aussi, pour rien.
+/// Deux relectures de l'écoute plus éloignées que cela à l'horloge murale : le poste s'est mis en
+/// veille. Une horloge remise à l'heure coupe aussi, pour rien.
 const ASLEEP: Duration = Duration::from_secs(5);
 
 /// Ce qu'une relecture de l'écoute a vu.
@@ -1366,30 +1366,47 @@ fn must_stop(seen: Seen) -> Option<&'static str> {
     }
 }
 
-/// Regarde chaque seconde si cette écoute doit s'arrêter, tant qu'elle dure.
+/// Regarde si cette écoute doit s'arrêter, tant qu'elle dure.
 fn watch_listening(app: &AppHandle, turn: u64) {
-    let (app, since, mut last) = (app.clone(), Instant::now(), SystemTime::now());
+    let (app, handle) = (app.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            if SHELL.listening().is_none_or(|(_, now)| now != turn) {
-                return;
-            }
-            let now = SystemTime::now();
-            let seen = Seen {
-                gap: now.duration_since(last).unwrap_or_else(|back| back.duration()),
-                attended: presence::attended(),
-                hidden: app.get_webview_window("main").is_none_or(|window| {
-                    window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false)
-                }),
-                since: since.elapsed(),
-            };
-            last = now;
-            if let Some(why) = must_stop(seen) {
-                return cut(&app, Stop::Turn(turn), why);
-            }
+        let listening = || SHELL.listening().is_some_and(|(_, now)| now == turn);
+        let hidden = move || {
+            handle
+                .get_webview_window("main")
+                .is_none_or(|window| window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false))
+        };
+        if let Some(why) = watch(tokio::time::sleep, listening, presence::attended, hidden).await {
+            cut(&app, Stop::Turn(turn), why);
         }
     });
+}
+
+/// Relit la session quatre fois par seconde : verrouillée, elle ne doit pas garder un micro ouvert.
+/// La fenêtre, une fois : un passage en plein écran pourrait la dire masquée un instant. Finit
+/// quand l'écoute se ferme, ou doit se couper : rend alors la raison.
+async fn watch<P: Future<Output = ()>>(
+    pause: impl Fn(Duration) -> P,
+    listening: impl Fn() -> bool,
+    attended: impl Fn() -> bool,
+    hidden: impl Fn() -> bool,
+) -> Option<&'static str> {
+    let (since, mut last) = (Instant::now(), SystemTime::now());
+    for look in (1..=4).cycle() {
+        pause(Duration::from_millis(250)).await;
+        if !listening() {
+            return None;
+        }
+        let now = SystemTime::now();
+        let gap = now.duration_since(last).unwrap_or_else(|back| back.duration());
+        last = now;
+        let hidden = look == 4 && hidden();
+        let why = must_stop(Seen { gap, attended: attended(), hidden, since: since.elapsed() });
+        if why.is_some() {
+            return why;
+        }
+    }
+    None
 }
 
 /// Le micro ne se coupe pas : détruire la vue le ferme à coup sûr, et l'onglet dit pourquoi.
