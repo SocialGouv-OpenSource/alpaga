@@ -1317,6 +1317,31 @@ async fn la_deconnexion_arrete_une_liste_des_modeles_en_cours() {
     stops_listing_before_iterion(|service| tokio::spawn(service.logout())).await;
 }
 
+/// Un effacement de la clé en panne arrête quand même la liste des modèles en
+/// cours : « Désactiver et effacer » rend l'erreur, la clé reste, et la phrase
+/// d'arrêt ne dit pas qu'elle est effacée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_effacement_en_panne_arrete_quand_meme_la_liste() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let (base, mut sent) = silent_service().await;
+    secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
+    let list = tokio::spawn(bench.service.clone().digest_models(base.clone()));
+    connecting(&mut sent, 1).await;
+
+    let failure = crate::matrix::saved::failure::on(&bench.service, b"alpaga.digest.key");
+    let refused = bench.service.clone().digest_disable().await;
+    drop(failure);
+    assert!(refused.is_err(), "l'effacement en panne est dit");
+    let said = stopped(list).await;
+    assert_eq!(said, ERASED);
+    assert!(!said.contains("clé"), "la phrase d'arrêt parle de la clé, restée : {said}");
+    closed(&mut sent, 1).await;
+    let kept = secret::service(&bench.service.saved_store().await.unwrap(), &base).await.unwrap();
+    assert!(kept.is_some(), "la clé devait rester : l'essai ne prouve rien");
+}
+
 /// Une liste des modèles s'abonne au signal avant de lire la clé : abonnée,
 /// puis retenue par la base que l'essai tient, elle lit la clé après le
 /// signal, et s'arrête sans joindre le service.
