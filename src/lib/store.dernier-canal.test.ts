@@ -113,6 +113,8 @@ describe("dernier canal ouvert, au lancement (#1483)", () => {
     engine.replaced = [];
     engine.read.length = 0;
     vi.stubGlobal("window", globalThis);
+    // Le store y écoute la perte et le retour du réseau (#1544) ; `globalThis`, sous Node, n'en a pas.
+    vi.stubGlobal("addEventListener", () => {});
     vi.stubGlobal("document", { hasFocus: () => focused, addEventListener: () => {}, querySelector: () => null });
     vi.stubGlobal("localStorage", {
       getItem: (key: string) => stored.get(key) ?? null,
