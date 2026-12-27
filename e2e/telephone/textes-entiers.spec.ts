@@ -1,6 +1,6 @@
 // Noms longs lisibles en entier au doigt (#1485, RGAA 10.4) : un fichier avant et après l'envoi,
 // puis dans la feuille du message ; les personnes qui ont réagi.
-import { appuiLong, coupe, expect, joindre, ouvrirDemo, test } from "../outils";
+import { appuiLong, coupe, expect, immobile, joindre, ouvrirDemo, test } from "../outils";
 
 const FICHIER = "compte-rendu-de-la-reunion-de-preparation-du-seminaire-de-direction-version-relue-et-corrigee.zip";
 
@@ -20,6 +20,35 @@ test("fichier : son nom entier avant et après l'envoi, et dans la feuille du me
   const apercu = page.locator(".m-sheet-preview", { hasText: FICHIER }).locator("span");
   await expect(apercu).toBeVisible();
   await expect.poll(() => coupe(apercu), "feuille du message").toBe(false);
+});
+
+// À 200 %, le nom dépasse la zone des fichiers joints : il s'y fait défiler, du premier au dernier mot.
+test("fichier joint, texte à 200 % : le nom se parcourt en entier, « Envoyer » reste visible (#1485)", async ({ page, depart }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await ouvrirDemo(page, depart);
+  await page.getByRole("region", { name: "Canaux" }).getByRole("button", { name: /^général(,|$)/ }).first().tap();
+  await joindre(page.locator('.m-channel input[type="file"]').first(), [{ nom: FICHIER, type: "application/zip" }]);
+  const nom = page.locator(".composer-file .attachment-name");
+  await expect(nom).toHaveText(FICHIER);
+  await page.evaluate(() => (document.documentElement.dataset.textScale = "large"));
+  await page.addStyleTag({ content: ".composer-file .attachment-text { font-size: 26px !important }" });
+  await immobile(page);
+  // Sans clavier, puis clavier ouvert : l'app ne garde que la hauteur visible (`--app-h`).
+  for (const hauteur of [667, 400]) {
+    await page.evaluate((h) => document.documentElement.style.setProperty("--app-h", `${h}px`), hauteur);
+    const cache = await page.locator(".composer-files").evaluate((zone) => {
+      const texte = document.createRange();
+      texte.selectNodeContents(zone.querySelector(".attachment-name")!);
+      zone.scrollTop = 0;
+      const haut = zone.getBoundingClientRect().top - texte.getBoundingClientRect().top;
+      zone.scrollTop = zone.scrollHeight;
+      const bas = texte.getBoundingClientRect().bottom - zone.getBoundingClientRect().bottom;
+      return { haut: Math.max(0, Math.round(haut)), bas: Math.max(0, Math.round(bas)) };
+    });
+    expect(cache, `hauteur ${hauteur}`).toEqual({ haut: 0, bas: 0 });
+    const envoyer = await page.getByRole("button", { name: "Envoyer", exact: true }).boundingBox();
+    expect(envoyer!.y + envoyer!.height, `« Envoyer », hauteur ${hauteur}`).toBeLessThanOrEqual(hauteur);
+  }
 });
 
 test("réaction : le nom entier de chaque personne qui a réagi (#1485)", async ({ page, depart }) => {
