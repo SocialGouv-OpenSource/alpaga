@@ -991,7 +991,6 @@ impl MatrixService {
                     refresh.notify_one();
                 }
             }),
-            tauri::async_runtime::spawn(self.clone().verification_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
@@ -1025,6 +1024,9 @@ impl MatrixService {
             digest,
         });
         active.tasks.push(tauri::async_runtime::spawn(self.clone().session_watch_task(session_changes)));
+        // De même pour la vérification : elle ouvre l'app, parfois aussitôt (#1544),
+        // et l'interface demande alors un canal à la session.
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().verification_task(active.client.clone())));
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
