@@ -70,6 +70,7 @@ use std::{
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
+use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, REFRESH_GENRE, SHELL_GENRE};
 use epingles::Pins;
@@ -1372,9 +1373,15 @@ fn watch_listening(app: &AppHandle, turn: u64) {
     tauri::async_runtime::spawn(async move {
         let listening = || SHELL.listening().is_some_and(|(_, now)| now == turn);
         let hidden = move || {
-            handle
-                .get_webview_window("main")
-                .is_none_or(|window| window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false))
+            let (answer, asked) = oneshot::channel();
+            let window = handle.get_webview_window("main");
+            // C'est le fil principal qui répond : bloqué, il retient celui qui demande.
+            tauri::async_runtime::spawn_blocking(move || {
+                answer.send(window.is_none_or(|window| {
+                    window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false)
+                }))
+            });
+            asked
         };
         if let Some(why) = watch(tokio::time::sleep, listening, presence::attended, hidden).await {
             cut(&app, Stop::Turn(turn), why);
@@ -1383,15 +1390,17 @@ fn watch_listening(app: &AppHandle, turn: u64) {
 }
 
 /// Relit la session quatre fois par seconde : verrouillée, elle ne doit pas garder un micro ouvert.
-/// La fenêtre, une fois : un passage en plein écran pourrait la dire masquée un instant. Finit
-/// quand l'écoute se ferme, ou doit se couper : rend alors la raison.
+/// La fenêtre, une fois : un passage en plein écran pourrait la dire masquée un instant. Sa
+/// réponse se lit au tour suivant, ou quand elle vient : rien ne l'attend, et la question ne se
+/// repose pas avant (#1443). Finit quand l'écoute se ferme, ou doit se couper : rend alors la raison.
 async fn watch<P: Future<Output = ()>>(
     pause: impl Fn(Duration) -> P,
     listening: impl Fn() -> bool,
     attended: impl Fn() -> bool,
-    hidden: impl Fn() -> bool,
+    hidden: impl Fn() -> oneshot::Receiver<bool>,
 ) -> Option<&'static str> {
     let (since, mut last) = (Instant::now(), SystemTime::now());
+    let mut asked: Option<oneshot::Receiver<bool>> = None;
     for look in (1..=4).cycle() {
         pause(Duration::from_millis(250)).await;
         if !listening() {
@@ -1400,10 +1409,22 @@ async fn watch<P: Future<Output = ()>>(
         let now = SystemTime::now();
         let gap = now.duration_since(last).unwrap_or_else(|back| back.duration());
         last = now;
-        let hidden = look == 4 && hidden();
-        let why = must_stop(Seen { gap, attended: attended(), hidden, since: since.elapsed() });
+        let answer = match asked.as_mut().map(oneshot::Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => None,
+            Some(Ok(hidden)) => Some(hidden),
+            // Personne ne répondra plus : dans le doute, masquée.
+            Some(Err(TryRecvError::Closed)) => Some(true),
+        };
+        let seen = Seen { gap, attended: attended(), hidden: answer == Some(true), since: since.elapsed() };
+        let why = must_stop(seen);
         if why.is_some() {
             return why;
+        }
+        if answer.is_some() {
+            asked = None;
+        }
+        if look == 4 && asked.is_none() {
+            asked = Some(hidden());
         }
     }
     None
