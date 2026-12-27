@@ -211,6 +211,7 @@ Cela ne ferme pas tout :
 
 - **Les dernières données lues sont en clair** dans le même dossier (`source-….json`), et seul le fichier de trace dit à qui les montrer. Qui peut écrire dans ce dossier peut déjà les y lire.
 - **Un programme lancé dans la même session de l'ordinateur** n'est pas arrêté : sous Windows, il peut lire l'entrée du trousseau lui-même.
+- **Une clé enregistrée pendant qu'une demande d'ouvrir le trousseau est affichée** reste dans la mémoire d'Alpaga jusqu'à la réponse à cette demande, même si elle est effacée entre-temps. Effacée, elle ne part plus vers le service.
 
 **Un poste peut demander à garder la clé lui-même, sans compte** : `"sans_compte": true` dans la configuration de la source, par exemple `grist.json`. C'est fait pour un écran partagé, où aucun compte n'est ouvert. Avant la saisie, les réglages le disent.
 

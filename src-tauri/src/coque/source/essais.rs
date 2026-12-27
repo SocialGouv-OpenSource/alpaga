@@ -119,6 +119,8 @@ struct Memory {
     slow: AtomicBool,
     /// Ses premières lectures, tant : elles attendent encore quand les suivantes ont leur réponse.
     stuck: AtomicUsize,
+    /// Ses premières lectures, tant : elles ont leur réponse quand les suivantes attendent encore.
+    freed: AtomicUsize,
     /// Ce que rend la prochaine lecture à répondre, à la place de ce qu'il porte.
     held: Mutex<Option<String>>,
     content: Mutex<Option<String>>,
@@ -140,7 +142,8 @@ impl Vault for Memory {
         self.most.fetch_max(self.waiting.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
         // Borné : un essai manqué se dit, au lieu de tout retenir.
         let asked = Instant::now();
-        while (self.slow.load(Ordering::SeqCst) || rank < self.stuck.load(Ordering::SeqCst))
+        while rank >= self.freed.load(Ordering::SeqCst)
+            && (self.slow.load(Ordering::SeqCst) || rank < self.stuck.load(Ordering::SeqCst))
             && asked.elapsed() < Duration::from_secs(60)
         {
             std::thread::sleep(Duration::from_millis(5));
@@ -787,6 +790,28 @@ async fn une_cle_enregistree_n_attend_pas_l_ancienne_demande() {
     assert_eq!(bench.reader.secret(true).unwrap().etat, SecretState::Kept);
 }
 
+/// L'ancienne demande répond pendant que la lecture de la nouvelle clé attend à son tour : elle ne
+/// la fait pas oublier, et une autre lecture la rejoint au lieu de rappeler le trousseau.
+#[tokio::test]
+async fn l_ancienne_demande_ne_fait_pas_oublier_la_nouvelle() {
+    let server = service(fine()).await;
+    let mut bench = Bench::new("nouvelle-attente", &server.uri());
+    bench.waits_for_someone().await;
+    let old = Arc::downgrade(&bench.reader.locks.openings.lock().unwrap()["marees"]);
+    bench.typed("cle-neuve").unwrap();
+    bench.ask();
+    bench.until("la nouvelle clé ne se lit pas", || bench.vault.waiting.load(Ordering::SeqCst) == 2).await;
+    bench.vault.freed.store(1, Ordering::SeqCst);
+    bench.until("l'ancienne demande n'a pas fini", || old.strong_count() == 0).await;
+    let kept = bench.holders() > 0;
+    let told = bench.someone_waits().await;
+    bench.vault.slow.store(false, Ordering::SeqCst);
+    let told = told.await.unwrap().expect("il attend encore");
+    assert_eq!((kept, bench.vault_reads()), (true, (2, 2)));
+    assert!(told.unwrap().unwrap().contains("cle-neuve"));
+    assert!(bench.next().await["marees"].is_array());
+}
+
 /// Refusée après que l'ancienne a été effacée : il n'y a plus de clé à attendre.
 #[tokio::test]
 async fn une_cle_perdue_n_est_plus_attendue() {
@@ -835,6 +860,7 @@ async fn la_reponse_attendue_ne_sert_pas_a_un_autre_compte() {
     assert!(bench.refresh().await["erreur"].as_str().unwrap().starts_with("aucune clé n’est enregistrée"));
     bench.typed("cle-de-l-autre").unwrap();
     bench.reopened().await;
+    bench.until("la clé de l'autre ne se lit pas", || bench.vault.waiting.load(Ordering::SeqCst) == 2).await;
     let (reads, new) = (bench.vault_reads(), bench.vault.content.lock().unwrap().clone());
     bench.vault.stuck.store(1, Ordering::SeqCst);
     bench.vault.slow.store(false, Ordering::SeqCst);
