@@ -310,11 +310,30 @@ Limites :
 - CodeQL lit notre code, pas celui des dépendances : leurs failles connues sont l'affaire de `audit.yml`.
 - Un signalement se vérifie avant de se corriger. Un faux positif s'écarte dans l'onglet Security, avec sa raison.
 
+### Failles connues des dépendances (2026-12-27)
+
+Le job « Dépendances vulnérables » du workflow « Audit des dépendances » (`.github/workflows/audit.yml`) lance `npm audit` et `cargo audit` chaque jour sur `main`, et sur une PR qui touche un fichier de verrouillage ou `package.json`. Une faille sur `main` ouvre un ticket.
+
+La règle est de monter la dépendance. Quand aucun correctif n'existe, ou que le code touché n'est pas compilé, une faille Rust peut avoir une **exception écrite**, dans `outils/audit-exceptions.txt` :
+
+- **Une exception vaut pour un avis et une version exacte.** Le même avis sur une autre version fait échouer l'audit.
+- **Elle a un motif et une date de révision.** Le lendemain de cette date, l'audit échoue de nouveau et rouvre un ticket. On corrige, ou on relit le motif et on repousse la date par une PR.
+- **Une PR ne s'accorde pas d'exception à elle-même.** Sur une PR, la liste et le script (`outils/audit-cargo.sh`) sont ceux de `main`. La PR qui ajoute une exception reste donc rouge ; « Essais des exceptions » montre qu'elle passe avec la sienne. Le relecteur lit les deux, puis fusionne en connaissance de cause.
+- **Une exception ne se voit pas seulement dans la liste** : chaque lancement où elle sert l'annonce.
+
+Limites :
+
+- `cargo audit` lit `Cargo.lock`, qui cite aussi des paquets jamais compilés. Avant de croire à une faille : `cargo tree --target all -i <paquet>@<version>`, dans `src-tauri/` ou `tui/`. Rien ne s'affiche si le paquet n'est pas compilé.
+- Une exception « jamais compilé » n'est pas revérifiée toute seule : elle se relit à sa date, ou quand les options de la dépendance changent.
+- Il n'y a pas d'exception pour npm.
+- Côté npm, seul `package-lock.json` est lu. npm lui préférerait un `npm-shrinkwrap.json` : le dépôt n'en a pas, et « npm run verifier » refuse une PR qui en ajoute un.
+- Le fichier du workflow reste celui de la PR, comme pour les licences.
+
 ### Licences des dépendances (2026-12-26, #1373)
 
 Alpaga est sous licence MIT. Aucun code sous GPL, AGPL ou LGPL n'y entre par une dépendance, même une dépendance des essais ou du développement.
 
-Le job « Licences des dépendances » du workflow « Audit des dépendances » (`.github/workflows/audit.yml`) le vérifie chaque jour sur `main`, et sur une PR qui touche un fichier de verrouillage, un `Cargo.toml`, `deny.toml` ou `outils/licences-npm.*`. Il ne compile et n'installe rien.
+Le job « Licences des dépendances » du workflow « Audit des dépendances » (`.github/workflows/audit.yml`) le vérifie chaque jour sur `main`, et sur une PR qui touche un fichier de verrouillage, `package.json`, un `Cargo.toml`, `deny.toml` ou `outils/licences-npm.*`. Il ne compile et n'installe rien.
 
 - **Rust** : `cargo deny check licenses`, sur `src-tauri/Cargo.toml` et sur `tui/Cargo.toml`, pour toutes les cibles. Seules passent les licences de la liste `allow` de `deny.toml` : MIT, Apache-2.0, BSD à deux ou trois clauses, ISC, Zlib, Unicode, CC0-1.0, 0BSD, BSL-1.0, et MPL-2.0, dont le copyleft s'arrête au fichier modifié. Toute autre licence fait échouer, connue ou non. Sous chaque refus, cargo-deny écrit par quel chemin le paquet entre.
 - **npm** : `outils/licences-npm.sh` lit `package-lock.json`. Il refuse GPL, AGPL et LGPL, signale sans échouer un paquet sans licence déclarée, et affiche les licences présentes avec leur nombre. `outils/licences-npm.essai.sh` l'essaie sur des cas fabriqués, chaque jour sur `main` et sur une PR qui touche à la règle.
