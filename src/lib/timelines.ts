@@ -1,6 +1,7 @@
 // Mémoire de la page (#703) : les fils des canaux quittés depuis longtemps sont raccourcis.
 
 import type { TimelineState } from "./store";
+import type { Message } from "./types";
 
 /** Fils gardés en entier : ceux ouverts, et les derniers visités. */
 export const RECENT_TIMELINES = 10;
@@ -32,6 +33,33 @@ export function trimTimelines(
     next[key] = { ...timeline, items: timeline.items.slice(-TIMELINE_TAIL), atStart: false, focus: null };
   }
   return next;
+}
+
+/**
+ * Le moteur renvoie tous les messages d’un fil à chaque changement : une page d’historique, un
+ * message reçu, une réaction. Ceux qui n’ont pas changé gardent ici leur objet d’avant : leur
+ * ligne (`MessageItem`) n’est alors pas refaite (#1489).
+ */
+export function keepUnchanged(previous: readonly Message[] | undefined, next: Message[]): Message[] {
+  if (!previous?.length) return next;
+  const known = new Map(previous.map((m) => [m.id, m]));
+  return next.map((m) => {
+    const before = known.get(m.id);
+    return before && same(before, m) ? before : m;
+  });
+}
+
+/**
+ * Même contenu, champ par champ, listes et objets compris : un champ ajouté plus tard à
+ * `Message` est donc comparé sans rien changer ici. S’arrête à la première différence.
+ */
+function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => key in right && same(left[key], right[key]));
 }
 
 /** Le fil `key` vient d’être ouvert : en tête des visites, sans doublon. */
