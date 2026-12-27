@@ -589,9 +589,9 @@ function preparerLaVoix() {
         return true;
       }
       const reussi = lancer(texte, { dicte: true });
-      // Toute la salle le lit : seul un ordre compris en entier s'écrit. Un nom à confirmer, une
-      // phrase dont quelques mots ont suffi, ou rien de compris : jamais les mots entendus.
-      if (reussi && !suite.confirmer && !suite.partiel) $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
+      // Toute la salle le lit : seul un ordre compris en entier s'écrit. Un nom à confirmer, ou
+      // rien de compris : jamais les mots entendus.
+      if (reussi && !suite.confirmer) $("etat").prepend(`Entendu «\u00a0${texte}\u00a0». `);
       if (reussi) obei = { demande, seconde, ecran: ecran(), phrase: $("etat").textContent };
       return reussi;
     },
