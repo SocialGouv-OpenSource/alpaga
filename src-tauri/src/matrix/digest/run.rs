@@ -27,8 +27,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
-use futures_util::{StreamExt, stream};
-use matrix_sdk::{Client, Room};
+use matrix_sdk::{Client, ruma::OwnedRoomId};
 use serde_json::Value;
 
 use super::{
@@ -54,11 +53,10 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(2);
 const KEPT_ENTRIES: usize = 50;
 /// Titres des dernières synthèses redonnés au modèle.
 const RECENT_TITLES: usize = 10;
-/// Règles d'accès relues sur le serveur en même temps, avant la collecte.
-const RULE_READS: usize = 8;
-/// Délai de relecture de la règle d'accès d'un canal : au-delà, le canal n'est
-/// pas lu. Il borne aussi les relances du SDK, qui insiste 15 min sur une
-/// erreur 5xx, et donc l'âge de la règle d'un canal à sa lecture.
+/// Délai de relecture de la règle d'accès d'un canal, juste avant sa lecture :
+/// au-delà, le canal n'est pas lu. Il borne aussi les relances du SDK, qui
+/// insiste 15 min sur une erreur 5xx, et donc l'âge de la règle d'un canal
+/// quand sa lecture commence.
 const RULE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Noms de modèles rendus à la page, au plus : les premiers, dans l'ordre du service.
 const MODELS: usize = 1_000;
@@ -513,10 +511,19 @@ impl MatrixService {
         // Gardé pour juger la sortie : le lancement prend le sien.
         let witness = service.clone();
         let settings = settings_print(&config).map_err(Failure::caused(NOT_LAUNCHED))?;
-        let (rooms, excluded) = self.digest_readable(&ticket.client, &config.scope).await;
+        let client = &ticket.client;
         // La clé du service ne part pas au modèle, même collée dans un message, un nom, la
         // consigne ou un titre déjà écrit : la collecte la retire des messages et des noms.
-        let batch = collect(rooms, &cursors, now_ms(), &witness).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        let batch = collect(
+            rooms_in_scope(client, &config.scope),
+            |room_id| self.digest_judge(client, room_id),
+            &cursors,
+            now_ms(),
+            &witness,
+        )
+        .await
+        .map_err(Failure::caused(NO_ROOM_READ))?;
+        let excluded = log_excluded(&batch.excluded);
         let brief = witness.redacted(&config.brief);
         let mut titles = 0;
         let recent: Vec<String> = recent
@@ -646,48 +653,34 @@ impl MatrixService {
         secret::service(&store, base_url).await?.ok_or_else(|| anyhow!(NO_CONFIRMED_KEY))
     }
 
-    /// Les canaux des réglages que la synthèse peut lire à cet instant, dans
-    /// l'ordre de leur identifiant, et le nombre des exclus. Chacun passe juste
-    /// avant la collecte par [`MatrixService::digest_read_exclusion`], qui
-    /// relit sa règle d'accès sur le serveur : un canal exclu, ou dont la
-    /// règle n'a pas pu être relue en `RULE_TIMEOUT`, n'est pas lu. Le journal
-    /// donne le nombre des exclus par raison, sans identifiant.
-    async fn digest_readable(&self, client: &Client, scope: &DigestScope) -> (Vec<Room>, u32) {
-        let judged: Vec<(Room, Option<DigestExclusion>)> = stream::iter(rooms_in_scope(client, scope))
-            .map(|room| async move {
-                let why = tokio::time::timeout(RULE_TIMEOUT, self.digest_read_exclusion(client, room.room_id()))
-                    .await
-                    .unwrap_or_else(|_| {
-                        tracing::warn!(room_id = %room.room_id(), "synthèse : règle d'accès pas relue en {RULE_TIMEOUT:?}");
-                        Some(DigestExclusion::UnknownRule)
-                    });
-                (room, why)
-            })
-            .buffered(RULE_READS)
-            .collect()
-            .await;
-        let mut readable = Vec::new();
-        let mut excluded: HashMap<DigestExclusion, u32> = HashMap::new();
-        for (room, why) in judged {
-            match why {
-                None => readable.push(room),
-                Some(why) => *excluded.entry(why).or_default() += 1,
-            }
-        }
-        let count = |why| excluded.get(&why).copied().unwrap_or(0);
-        let total: u32 = excluded.values().sum();
-        if total > 0 {
-            tracing::info!(
-                direct = count(DigestExclusion::Direct),
-                external = count(DigestExclusion::External),
-                space = count(DigestExclusion::Space),
-                unknown_rule = count(DigestExclusion::UnknownRule),
-                not_joined = count(DigestExclusion::NotJoined),
-                "synthèse : canaux exclus au moment de lire : {total}"
-            );
-        }
-        (readable, total)
+    /// Ce qui empêche la synthèse de lire `room_id` à cet instant, juste avant
+    /// sa lecture : sa règle d'accès relue sur le serveur
+    /// ([`MatrixService::digest_read_exclusion`]). Une règle qui n'a pas pu
+    /// être relue en `RULE_TIMEOUT` est inconnue, et le canal n'est pas lu.
+    async fn digest_judge(&self, client: &Client, room_id: OwnedRoomId) -> Option<DigestExclusion> {
+        tokio::time::timeout(RULE_TIMEOUT, self.digest_read_exclusion(client, &room_id)).await.unwrap_or_else(|_| {
+            tracing::warn!(room_id = %room_id, "synthèse : règle d'accès pas relue en {RULE_TIMEOUT:?}");
+            Some(DigestExclusion::UnknownRule)
+        })
     }
+}
+
+/// Journalise le nombre des canaux exclus au moment de les lire, par raison,
+/// sans identifiant, et le rend.
+fn log_excluded(excluded: &HashMap<DigestExclusion, u32>) -> u32 {
+    let count = |why| excluded.get(&why).copied().unwrap_or(0);
+    let total: u32 = excluded.values().sum();
+    if total > 0 {
+        tracing::info!(
+            direct = count(DigestExclusion::Direct),
+            external = count(DigestExclusion::External),
+            space = count(DigestExclusion::Space),
+            unknown_rule = count(DigestExclusion::UnknownRule),
+            not_joined = count(DigestExclusion::NotJoined),
+            "synthèse : canaux exclus au moment de lire : {total}"
+        );
+    }
+    total
 }
 
 /// Écrit dans la base ce que le verdict demande. La synthèse s'ajoute
