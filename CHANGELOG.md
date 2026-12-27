@@ -19,6 +19,7 @@ de description à la version publiée.
 - **Mac.** Alpaga demande maintenant macOS 13 ou une version plus récente. Sur macOS 13.0 à 13.2, téléchargez de nouveau Alpaga depuis son site : la mise à jour automatique ne s’y fait pas. Sur macOS 11 ou 12, n’installez pas cette version : elle ne s’y ouvre pas.
 - **Taille du texte.** Sous Windows et Linux, Ctrl et la touche « à 0 » d’un clavier français remettent la taille normale. Le zoom au pavé tactile ne s’emballe plus. Sur Mac, ⌘ + agrandit le texte, comme ⌘ =.
 - **Connexion.** Après un court moment sans rien faire, une action risque moins d’échouer. Sur l’écran de connexion, vous vous connectez bien au serveur affiché dans la liste.
+- **Image en grand.** Ses raccourcis figurent maintenant dans la fenêtre « Raccourcis clavier ». Quand vous zoomez au clavier, aux boutons ou d’un double clic, les lecteurs d’écran annoncent le niveau de zoom.
 - **Version terminal.** Avec « t » sur un message, vous pouvez le transférer dans un canal ou une conversation.
 
 ## 0.4.27 — 26 décembre 2026
