@@ -1790,21 +1790,10 @@ export function reminderWhen(at: number, now = Date.now()): string {
 
 /** Ouvre le message d’un rappel : son canal ou son fil, et le message en vue, signalé. */
 export async function openReminder(reminder: Reminder) {
-  if (reminder.threadRoot) await openThread(reminder.roomId, reminder.threadRoot);
-  else await openChannel(reminder.roomId, true, true);
-  let tries = 0;
-  const look = () => {
-    const key = tlKey(reminder.roomId, reminder.threadRoot);
-    const m = state.timelines[key]?.items.find((x) => x.eventId === reminder.key);
-    const el = m && document.querySelector<HTMLElement>(`.msg[data-id="${CSS.escape(m.id)}"]`);
-    if (el) {
-      unfold(el);
-      el.scrollIntoView({ block: "center" });
-      el.classList.add("found");
-      window.setTimeout(() => el.classList.remove("found"), 2000);
-    } else if (++tries < 40) window.setTimeout(look, 100);
-  };
-  window.setTimeout(look, 50);
+  // La bannière peut être touchée sous une fenêtre ouverte : ouvrir le canal la ferme.
+  if (!reminder.threadRoot) await openChannel(reminder.roomId, true, true);
+  // Même hors de ce qui est chargé, et avec le focus (#1466).
+  await goToMessage(reminder.roomId, reminder.key, reminder.threadRoot);
 }
 
 // ---------------------------------------------------------------- synthèse (#1022)

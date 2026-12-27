@@ -450,6 +450,7 @@ function SavedPanel() {
                 senderAvatar={x.senderAvatar}
                 ts={x.ts}
                 body={x.body}
+                onOpen={() => void goToMessage(x.roomId, x.key, x.threadRoot)}
                 extra={
                   <button
                     type="button"
