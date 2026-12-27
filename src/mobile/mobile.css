@@ -932,9 +932,6 @@ html.mobile .dialog-wide {
   box-shadow: none;
   padding: var(--sat) var(--sar) var(--sab) var(--sal);
 }
-html.mobile .dialog-foot {
-  flex-wrap: wrap;
-}
 /* La fenêtre suit la hauteur visible (--app-h), comme .m-sheet-backdrop : sur l’iPhone,
    le clavier ne rétrécit que la zone visible et cachait le bas de la fenêtre (#701). */
 html.mobile .overlay {
