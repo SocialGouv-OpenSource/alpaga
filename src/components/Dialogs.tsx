@@ -617,8 +617,8 @@ export function QuickSwitcher() {
             ),
           ])}
           {lookingUp && people.searching && <p className="switch-note">Recherche dans l’annuaire Tchap…</p>}
-          {lookingUp && !people.searching && people.error && <p className="switch-note">{people.error}</p>}
-          {items.length === 0 && !(lookingUp && people.searching) && <p className="empty">Aucun résultat.</p>}
+          {lookingUp && !people.searching && people.error && <NoMatch className="switch-note">{people.error}</NoMatch>}
+          {items.length === 0 && !(lookingUp && people.searching) && <NoMatch>Aucun résultat.</NoMatch>}
         </div>
         <div className="switch-foot">Flèches pour naviguer · Entrée pour ouvrir · Échap pour fermer</div>
       </div>
@@ -732,7 +732,7 @@ export function BrowseDialog() {
                   )}
                 </div>
               ))}
-              {items && shown.length === 0 && <p className="empty">Aucun canal ne correspond.</p>}
+              {items && shown.length === 0 && <NoMatch>Aucun canal ne correspond.</NoMatch>}
             </div>
           </>
         ) : (
@@ -914,6 +914,17 @@ export function CreateChannelDialog() {
 
 /** Hors Tchap (#1179), pas de recherche par adresse e-mail. */
 const peopleField = (other: boolean) => (other ? "Nom ou identifiant" : "Nom ou adresse e-mail");
+
+/**
+ * « Aucun résultat » et autres phrases d’une liste vide : montrées, et dites aux lecteurs
+ * d’écran (RGAA 7.5, #1462). Une région `status` ajoutée avec son texte n’est pas toujours lue :
+ * la phrase passe par celle de l’app, déjà en place.
+ */
+function NoMatch({ className = "empty", children }: { className?: string; children: string }) {
+  useEffect(() => announce(children), [children]);
+  return <p className={className}>{children}</p>;
+}
+
 const nobodyFound = (other: boolean) =>
   other
     ? "Personne ne correspond. Essayez avec son identifiant (@nom:serveur)."
@@ -1042,7 +1053,7 @@ export function InviteDialog() {
             </p>
           )}
           {results && results.length === 0 && !searching && (
-            <p className="empty">{nobodyFound(other)}</p>
+            <NoMatch>{nobodyFound(other)}</NoMatch>
           )}
           {!searching &&
             results?.map((p) => {
@@ -1749,7 +1760,10 @@ export function NotificationsDialog() {
   const test = () => {
     setError(null);
     sendTestNotification().then(
-      () => setTested(true),
+      () => {
+        setTested(true);
+        announce(mode === "demo" ? testedHint : `Notification envoyée. ${testedHint}`);
+      },
       (e) => setError(errorText(e)),
     );
   };
@@ -1762,6 +1776,10 @@ export function NotificationsDialog() {
     : IS_MAC
       ? "Réglages Système, puis Notifications"
       : "Paramètres, Système, puis Notifications";
+  const testedHint =
+    mode === "demo"
+      ? "En démo, aucune notification n’est envoyée."
+      : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`;
   return (
     <Overlay label="Notifications" top={56}>
       <div className="dialog">
@@ -1883,9 +1901,7 @@ export function NotificationsDialog() {
           )}
           {tested && (
             <p className="field-hint" style={{ margin: 0 }}>
-              {mode === "demo"
-                ? "En démo, aucune notification n’est envoyée."
-                : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`}
+              {testedHint}
             </p>
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
@@ -3138,7 +3154,7 @@ export function NewMessageDialog() {
             </p>
           )}
           {typing && results && results.length === 0 && !searching && (
-            <p className="empty">{nobodyFound(other)}</p>
+            <NoMatch>{nobodyFound(other)}</NoMatch>
           )}
           {!searching &&
             people.map((p) => {
@@ -3958,7 +3974,7 @@ export function ChannelPicker({
         />
       </div>
       <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
-        {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
+        {options.length === 0 && <NoMatch className="forward-empty">Aucun canal ni conversation ne correspond.</NoMatch>}
         {options.map((c, i) => (
           <button
             key={c.id}
