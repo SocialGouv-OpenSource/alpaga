@@ -76,10 +76,7 @@ use std::{
     io::{Read as _, Write as _},
     ops::ControlFlow,
     path::{Path, PathBuf},
-    sync::{
-        Arc, Condvar, Mutex, Once,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Condvar, Mutex, Once},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -567,8 +564,25 @@ struct Locks {
 struct Opening {
     answer: Mutex<Option<Result<Option<String>, ()>>>,
     given: Condvar,
-    /// La clé a changé depuis : la réponse peut porter celle d'avant.
-    outdated: AtomicBool,
+}
+
+impl Opening {
+    /// Sa réponse. La première compte : une clé enregistrée pendant l'attente passe avant ce que
+    /// l'ancienne demande rendra.
+    fn give(&self, content: Result<Option<String>, ()>) {
+        self.answer.lock().unwrap().get_or_insert(content);
+        self.given.notify_all();
+    }
+
+    /// Rien, si `patience` s'épuise avant.
+    fn wait(&self, patience: Option<Duration>) -> Option<Result<Option<String>, ()>> {
+        let answer = self.answer.lock().unwrap();
+        let answer = match patience {
+            Some(patience) => self.given.wait_timeout_while(answer, patience, |one| one.is_none()).unwrap().0,
+            None => self.given.wait_while(answer, |one| one.is_none()).unwrap(),
+        };
+        answer.clone()
+    }
 }
 
 static LOCKS: Locks = Locks {
@@ -773,41 +787,38 @@ impl Reader {
     /// L'entrée du trousseau, par une seule lecture à la fois : pendant qu'elle attend, les autres
     /// prennent sa réponse. Bloquant.
     fn entry(&self, patience: Option<Duration>) -> Result<Option<String>, ()> {
-        loop {
+        let mut openings = self.locks.openings.lock().unwrap();
+        let running = openings.get(self.key).cloned();
+        let first = running.is_none();
+        let opening = running.unwrap_or_else(|| openings.entry(self.key).or_default().clone());
+        drop(openings);
+        if first {
+            let content = self.vault.read(self.key);
             let mut openings = self.locks.openings.lock().unwrap();
-            let Some(opening) = openings.get(self.key).cloned() else {
-                let opening = openings.entry(self.key).or_default().clone();
-                drop(openings);
-                let content = self.vault.read(self.key);
-                self.locks.openings.lock().unwrap().remove(self.key);
-                *opening.answer.lock().unwrap() = Some(content.clone());
-                opening.given.notify_all();
-                return content;
-            };
-            drop(openings);
-            let answer = opening.answer.lock().unwrap();
-            let answer = match patience {
-                Some(patience) => opening.given.wait_timeout_while(answer, patience, |one| one.is_none()).unwrap().0,
-                None => opening.given.wait_while(answer, |one| one.is_none()).unwrap(),
-            };
-            let content = answer.clone().ok_or(())?;
-            if !opening.outdated.load(Ordering::SeqCst) {
-                return content;
+            // Une clé enregistrée entre-temps l'en a retirée : une autre lecture a pu prendre sa place.
+            if openings.get(self.key).is_some_and(|one| Arc::ptr_eq(one, &opening)) {
+                openings.remove(self.key);
             }
+            drop(openings);
+            opening.give(content);
+        }
+        opening.wait(patience).unwrap_or(Err(()))
+    }
+
+    /// Le trousseau vient d'accepter ce contenu, donc il répond : ceux qui attendaient une lecture
+    /// partie avant l'ont tout de suite, et la suivante n'attend plus celle-là. À chacun de vérifier
+    /// ensuite que la clé est à lui.
+    fn entry_is(&self, content: Option<String>) {
+        let opening = self.locks.openings.lock().unwrap().remove(self.key);
+        if let Some(opening) = opening {
+            opening.give(Ok(content));
         }
     }
 
     fn erase_entry(&self) -> Result<(), ()> {
-        let erased = self.vault.erase(self.key);
-        self.entry_changed();
-        erased
-    }
-
-    /// La clé vient de changer au trousseau.
-    fn entry_changed(&self) {
-        if let Some(opening) = self.locks.openings.lock().unwrap().get(self.key) {
-            opening.outdated.store(true, Ordering::SeqCst);
-        }
+        self.vault.erase(self.key)?;
+        self.entry_is(None);
+        Ok(())
     }
 
     /// Dès maintenant, le secret ne sert plus et les données ne se montrent plus, même si
@@ -1163,14 +1174,18 @@ impl Reader {
         }
         let stored = Stored { origine, cle: typed.to_owned(), signe: self.sign(&session)? };
         let content = serde_json::to_string(&stored).map_err(|_| Self::NOT_KEPT)?;
-        let written = self.vault.write(self.key, &content);
-        self.entry_changed();
-        match written {
+        match self.vault.write(self.key, &content) {
             Ok(()) => {
+                self.entry_is(Some(content));
                 let _ = self.forget(false);
                 Ok(())
             }
-            Err(before) => Err(self.unwritten(owner == Owner::Us, before)),
+            Err(before) => {
+                if before == Unwritten::Gone {
+                    self.entry_is(None);
+                }
+                Err(self.unwritten(owner == Owner::Us, before))
+            }
         }
     }
 

@@ -203,7 +203,7 @@ Un onglet peut montrer les données d'un service. C'est le moteur qui les lit : 
 
 **Par défaut, la clé est au compte du chat qui l'a saisie.** Se déconnecter l'efface, avec les données gardées. Un autre compte ne la retrouve pas.
 
-**Elle se lit une fois à la fois.** Un trousseau verrouillé peut demander à la personne de l'ouvrir. Pendant qu'il attend, un onglet rouvert prend sa réponse au lieu de refaire la demande, et les réglages se montrent sans elle au bout de deux secondes. Sur Mac, s'il ne répond pas, la page ne relit plus d'elle-même : seuls « Actualiser », l'onglet rouvert, les réglages ou une session du chat qui s'ouvre relisent la clé.
+**Elle se lit une fois à la fois.** Un trousseau verrouillé peut demander à la personne de l'ouvrir. Pendant qu'il attend, un onglet rouvert prend sa réponse au lieu de refaire la demande, et les réglages se montrent sans elle au bout de deux secondes. Une exception : une clé enregistrée ou effacée pendant l'attente. Le trousseau vient alors de répondre, et l'ancienne demande ne sert plus : l'onglet et les réglages relisent sans l'attendre. Sur Mac, s'il ne répond pas, la page ne relit plus d'elle-même : seuls « Actualiser », l'onglet rouvert, les réglages ou une session du chat qui s'ouvre relisent la clé.
 
 **À qui est la clé** se lit à deux endroits : un fichier du dossier d'Alpaga, `trace-….json`, et l'entrée du trousseau, à côté de la clé. Elle ne sert que si les deux la disent à la session du moment. Changer le fichier à la main peut donc l'empêcher de servir, pas la donner à quelqu'un d'autre. Une clé est à la session où elle a été saisie : si celle-ci change avant que la clé soit signée, rien n'est gardé.
 
