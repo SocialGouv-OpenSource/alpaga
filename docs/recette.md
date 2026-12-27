@@ -276,6 +276,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 - [ ] La déconnexion ramène à l’écran de connexion ; après une relance, aucune session n’est reprise.
 - [ ] Téléphone (#999) : se déconnecter depuis l’onglet Compte, puis se reconnecter. Alpaga s’ouvre sur la liste des canaux, et sur Android un seul Retour referme l’onglet ouvert ensuite.
+- [ ] Noms de canal en très grand texte (#1470), sur l’iPhone et sur Android, taille du texte du téléphone au maximum : dans « Aller à… », « Transférer » et « Parcourir les canaux », chaque nom se lit en entier. L’équipe et les boutons « Rejoindre » et « Ouvrir » passent dessous, sans rien recouvrir.
 - [ ] Après une reconnexion, le thème choisi est gardé, et les messages enregistrés reviennent, puisqu’ils sont dans le compte ; les sections repliées de la barre latérale ne sont pas gardées (#148, #26).
 - [ ] Dans Tchap web, l’appareil d’Alpaga a disparu de la liste des appareils connectés.
 - [ ] Session d’Alpaga fermée depuis Tchap web (liste des appareils connectés) : Alpaga revient à l’écran de connexion, avec « Votre session a été fermée ». Après une relance, aucune session n’est reprise.
