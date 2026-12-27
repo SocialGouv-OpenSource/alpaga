@@ -13,7 +13,7 @@ use std::{
 use matrix_sdk::test_utils::{
     mocks::MatrixMockServer,
     wiremock::{
-        Mock, MockBuilder, ResponseTemplate,
+        Mock, MockBuilder, Request, Respond, ResponseTemplate,
         matchers::{method, path, query_param, query_param_is_missing},
     },
 };
@@ -185,11 +185,18 @@ fn service() -> Service {
     Service::new("https://modeles.exemple.invalid/v1".to_owned(), "sk-FACTICE-essai-1021-collecte-7c2e9a".to_owned())
 }
 
-/// Le lot collecté à `NOW`, sur les canaux de `scope` encore rejoints. Les
-/// exclusions se jugent dans l'exécution (`run.rs`) : la collecte lit les
-/// canaux qu'on lui donne.
+/// Un juge qui n'exclut aucun canal. Les vraies exclusions, la règle relue
+/// sur le serveur, s'essaient dans l'exécution (`run_tests.rs`).
+fn admitted(_: OwnedRoomId) -> std::future::Ready<Option<DigestExclusion>> {
+    std::future::ready(None)
+}
+
+/// Le lot collecté à `NOW`, sur les canaux de `scope` encore rejoints, sans
+/// exclusion.
 async fn collected(client: &Client, scope: &DigestScope, cursors: &Cursors) -> Batch {
-    sendable(collect(rooms_in_scope(client, scope), cursors, NOW, &service())).await.expect("la collecte rend un lot")
+    sendable(collect(rooms_in_scope(client, scope), admitted, cursors, NOW, &service()))
+        .await
+        .expect("la collecte rend un lot")
 }
 
 /// Le texte de chaque message du lot, dans son ordre.
@@ -1091,7 +1098,7 @@ async fn un_canal_en_echec_est_saute_et_les_autres_restent() {
     let scope = only(&[ROOM, SECOND_ROOM, THIRD_ROOM]);
     let cursors = Cursors::new();
     let service = service();
-    let reading = async { sendable(collect(rooms_in_scope(&client, &scope), &cursors, NOW, &service)).await };
+    let reading = async { sendable(collect(rooms_in_scope(&client, &scope), admitted, &cursors, NOW, &service)).await };
     let (batch, journal) = with_journal(reading).await;
     let batch = batch.expect("un canal en échec arrête toute la collecte");
     assert_eq!((batch.rooms, batch.skipped, batch.truncated), (1, 2, false));
@@ -1114,12 +1121,129 @@ async fn un_canal_plus_lent_que_son_delai_est_saute() {
     let scope = only(&[ROOM]);
     let cursors = Cursors::new();
     let service = service();
-    let reading = collect_within(rooms_in_scope(&client, &scope), &cursors, NOW, Duration::from_millis(200), &service);
+    let reading = collect_within(
+        rooms_in_scope(&client, &scope),
+        admitted,
+        &cursors,
+        NOW,
+        Duration::from_millis(200),
+        READS,
+        &service,
+    );
     let (batch, journal) = with_journal(reading).await;
     let batch = batch.expect("la collecte rend un lot");
     assert_eq!((batch.rooms, batch.skipped), (0, 1));
     assert!(batch.messages.is_empty() && batch.cursors.is_empty(), "{batch:?}");
     assert_eq!(journal.matches("canal sauté").count(), 1, "{journal}");
+}
+
+/// La règle d'un canal se juge juste avant sa lecture, et non pour tous les
+/// canaux avant la collecte : un canal dont la règle change pendant la lecture
+/// d'un autre est jugé sur la règle nouvelle.
+/// Un canal à la fois : le second attend la fin de la lecture du premier.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_regle_d_un_canal_se_juge_juste_avant_sa_lecture() {
+    let server = mock_server().await;
+    let rooms = json!({ ROOM: channel("atlas", "Projet Atlas"), SECOND_ROOM: channel("budget", "Budget") });
+    let (_bench, client) = session(&server, rooms).await;
+    let first = chunk(ROOM, vec![text(OTHER, "$atlas", NOW - MINUTE, "Atlas avance")], None);
+    asked(ROOM, None).respond_with(first).mount(server.server()).await;
+    let second = chunk(SECOND_ROOM, vec![text(OTHER, "$budget", NOW - MINUTE, "Budget à huis clos")], None);
+    asked(SECOND_ROOM, None).respond_with(second).mount(server.server()).await;
+    let pages = |room: &str| format!("/_matrix/client/v3/rooms/{room}/messages");
+    let read = |requests: &[Request], room: &str| requests.iter().any(|request| request.url.path() == pages(room));
+    // Le second canal s'ouvre aux externes une fois le premier lu : sa règle le dit dès lors.
+    let server = &server;
+    let judge = |room_id: OwnedRoomId| async move {
+        let requests = server.server().received_requests().await.expect("le faux serveur garde ses requêtes");
+        (room_id.as_str() == SECOND_ROOM && read(&requests, ROOM)).then_some(DigestExclusion::External)
+    };
+
+    let scope = only(&[ROOM, SECOND_ROOM]);
+    let cursors = Cursors::new();
+    let service = service();
+    let reading =
+        collect_within(rooms_in_scope(&client, &scope), judge, &cursors, NOW, Duration::from_secs(5), 1, &service);
+    let batch = sendable(reading).await.expect("la collecte rend un lot");
+    let requests = server.server().received_requests().await.expect("le faux serveur garde ses requêtes");
+    assert!(!read(&requests, SECOND_ROOM), "le second canal a été lu sur une règle d'avant la lecture du premier");
+    assert_eq!(texts(&batch), ["Atlas avance"]);
+    assert_eq!((batch.rooms, batch.skipped), (1, 0));
+    assert_eq!(batch.excluded, HashMap::from([(DigestExclusion::External, 1)]));
+    assert_eq!(read_rooms(&batch), [ROOM]);
+}
+
+/// À plusieurs canaux à la fois, comme en production, chaque canal se lit
+/// aussitôt sa règle jugée : aucun verdict n'attend en file qu'une lecture se
+/// libère, ni la fin des autres jugements. Les trois lectures sont lentes, et
+/// le juge du deuxième tarde au-delà du seuil. L'instant d'un verdict est
+/// celui où le juge répond (son appel, plus son délai), pas celui où l'on
+/// reprend son futur ; pour chaque canal, sa lecture arrive au serveur moins
+/// d'une seconde après.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plusieurs_chaque_canal_se_lit_aussitot_juge() {
+    let server = mock_server().await;
+    let rooms = json!({
+        ROOM: channel("atlas", "Projet Atlas"),
+        SECOND_ROOM: channel("budget", "Budget"),
+        THIRD_ROOM: channel("conseil", "Conseil"),
+    });
+    let (_bench, client) = session(&server, rooms).await;
+    let reading_time = Duration::from_secs(3);
+    let late_rule = Duration::from_millis(1500);
+    let threshold = Duration::from_secs(1);
+    let read_at: Noted = Arc::default();
+    for (room, id, body) in [
+        (ROOM, "$atlas", "Atlas avance"),
+        (SECOND_ROOM, "$budget", "Budget voté"),
+        (THIRD_ROOM, "$conseil", "Conseil lundi"),
+    ] {
+        let page = chunk(room, vec![text(OTHER, id, NOW - MINUTE, body)], None).set_delay(reading_time);
+        let noting = Noting { room: room.to_owned(), page, at: read_at.clone() };
+        asked(room, None).respond_with(noting).mount(server.server()).await;
+    }
+    let judged_at: Noted = Arc::default();
+    let judge = |room_id: OwnedRoomId| {
+        let delay = if room_id.as_str() == SECOND_ROOM { late_rule } else { Duration::ZERO };
+        judged_at.lock().unwrap().push((room_id.to_string(), std::time::Instant::now() + delay));
+        async move {
+            tokio::time::sleep(delay).await;
+            None
+        }
+    };
+
+    let scope = only(&[ROOM, SECOND_ROOM, THIRD_ROOM]);
+    let cursors = Cursors::new();
+    let service = service();
+    let reading =
+        collect_within(rooms_in_scope(&client, &scope), judge, &cursors, NOW, Duration::from_secs(10), 2, &service);
+    let batch = sendable(reading).await.expect("la collecte rend un lot");
+    assert_eq!(batch.rooms, 3);
+    let at = |noted: &Noted, room: &str| {
+        let noted = noted.lock().unwrap();
+        noted.iter().find(|(seen, _)| seen == room).map(|(_, at)| *at).expect("noté")
+    };
+    for room in [ROOM, SECOND_ROOM, THIRD_ROOM] {
+        let waited = at(&read_at, room).saturating_duration_since(at(&judged_at, room));
+        assert!(waited < threshold, "{room} : lu {waited:?} après son verdict, qui attendait en file");
+    }
+}
+
+/// Des instants notés, par salon.
+type Noted = Arc<Mutex<Vec<(String, std::time::Instant)>>>;
+
+/// Une page de messages, qui note l'instant où le serveur reçoit sa demande.
+struct Noting {
+    room: String,
+    page: ResponseTemplate,
+    at: Noted,
+}
+
+impl Respond for Noting {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        self.at.lock().unwrap().push((self.room.clone(), std::time::Instant::now()));
+        self.page.clone()
+    }
 }
 
 /// La citation de repli d'une réponse à une action (`m.emote`), qui porte

@@ -2780,8 +2780,9 @@ async fn un_echec_de_relecture_de_la_regle_saute_le_canal() {
 }
 
 /// Une règle d'accès qui tarde au-delà de son délai exclut son canal, sans
-/// retenir la lecture des autres : la règle d'un canal lu ne date que de la
-/// relecture des règles, 20 secondes au plus par vague.
+/// retenir la lecture des autres : la règle d'un canal lu ne date que de sa
+/// relecture, juste avant sa lecture. Le journal compte le canal exclu, sans
+/// dire lequel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_regle_d_acces_trop_lente_exclut_son_canal() {
     const ZETA: &str = "!zeta:localhost";
@@ -2813,6 +2814,8 @@ async fn une_regle_d_acces_trop_lente_exclut_son_canal() {
     assert_eq!(recipe_texts(&received), ["La mise en production est jeudi.", "La recette est finie."]);
     assert!(journal.contains("règle d'accès pas relue"), "{journal}");
     assert!(journal.contains("unknown_rule=1"), "{journal}");
+    let ours: String = journal.lines().filter(|line| line.contains("synthèse")).collect();
+    assert_eq!(leaks(&[("journal", ours.as_str())], &["zeta:localhost", "zeta%3A"]), Vec::<String>::new());
     assert!(took < Duration::from_secs(40), "la lecture a attendu la règle trop lente : {took:?}");
 }
 
