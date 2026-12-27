@@ -61,6 +61,11 @@ export async function ouvrirDemo(page: Page, depart: string) {
   await page.goto(depart);
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
   await expect(page.locator(".m-app, main .msg[data-id]").first()).toBeVisible();
+  // La police web (Inter) chargée avant toute mesure de mise en page (#1559) : avant elle, le
+  // repli (system-ui) a d'autres métriques, et un texte se mesure un peu plus large ou plus haut.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
 }
 
 /** Joint des fichiers par le champ du trombone. `base64` : leur contenu, si l'essai les affiche. */
