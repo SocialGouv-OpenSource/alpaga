@@ -374,6 +374,8 @@ export interface PinsUpdate {
   items: Message[];
   /** L’utilisateur peut épingler (sur Tchap, par défaut : les administrateurs du canal). */
   canPin: boolean;
+  /** La lecture est finie : chaque épinglé du canal est dans `items`. Faux tant qu’il en manque un (#1382). */
+  complete: boolean;
 }
 
 /** Droits de suppression dans un canal, d’après ses niveaux de pouvoir Matrix. */

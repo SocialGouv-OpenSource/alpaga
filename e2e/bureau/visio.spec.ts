@@ -2,9 +2,10 @@
 // posent dans la conversation le lien d'une nouvelle salle Visio, trois lettres, quatre, trois.
 // Le lien vaut clé d'accès : son tirage vient de crypto.getRandomValues, ce que l'essai vérifie
 // en imposant les octets tirés.
-// Épinglés en retard (#1382) : la fenêtre s'ouvre avant que le moteur ait lu les épinglés du canal,
-// où se trouve sa salle Visio. `?epingles-retardes` les retient jusqu'à l'événement « epingles »,
-// qui peut ne jamais venir : c'est la lecture refusée.
+// Épinglés en retard (#1382) : la fenêtre s'ouvre avant que le moteur ait fini de lire les épinglés
+// du canal, où se trouve sa salle Visio. Il envoie d'abord une liste vide, à la lecture inachevée ;
+// `?epingles-retardes` fait de même dans la démo, et retient la bonne jusqu'à l'événement
+// « epingles », qui peut ne jamais venir : c'est la lecture refusée.
 import type { Page } from "@playwright/test";
 import { expect, guetter, ouvrirDemo, test } from "../outils";
 
@@ -17,6 +18,8 @@ const lancerUneReunion = (page: Page) => fenetreVisio(page).getByRole("button", 
 
 const avec = (depart: string, param: string) => `${depart}${depart.includes("?") ? "&" : "?"}${param}`;
 const rendreLesEpingles = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("epingles")));
+/** La fenêtre cesse d'attendre les épinglés au bout de cinq secondes. */
+const ATTENTE_DE_LA_FENETRE = { timeout: 10_000 };
 
 async function ouvrirMigration(page: Page) {
   await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^migration-tchap(,|$)/ }).click();
@@ -25,6 +28,8 @@ async function ouvrirMigration(page: Page) {
 
 /** Ce qu'a dit la fenêtre, dans l'ordre : son premier texte ne dure que jusqu'aux épinglés, ou un temps. */
 const textesDeLaFenetre = (page: Page) => guetter(page.locator("body"), "[role=dialog]");
+/** Ce que la région de l'app a dit à un lecteur d'écran, dans l'ordre. */
+const textesDits = (page: Page) => guetter(page.locator(".live-region"));
 
 /** Le lien de salle Visio du dernier message de la conversation. */
 async function lienPose(page: Page) {
@@ -71,13 +76,14 @@ test("« Lancer une réunion Visio », dans la fenêtre « Réunion Visio du can
   expect(liens[1]).not.toBe(liens[0]);
 });
 
-test("épinglés en retard et salle déjà associée : rien ne propose de lancer une salle tant qu’on ne sait pas, et leur arrivée laisse le focus au champ, pas à « Fermer » (#1382)", async ({
+test("épinglés en retard et salle déjà associée : rien ne propose de lancer une salle tant qu’on ne sait pas, leur arrivée laisse le focus au champ et se dit (#1382)", async ({
   page,
   depart,
 }) => {
   await ouvrirDemo(page, avec(depart, "epingles-retardes"));
   await ouvrirMigration(page);
   const vus = await textesDeLaFenetre(page);
+  const dits = await textesDits(page);
   await boutonVisio(page).click();
   await rendreLesEpingles(page);
 
@@ -89,10 +95,12 @@ test("épinglés en retard et salle déjà associée : rien ne propose de lancer
   await expect(lancerUneReunion(page)).toHaveCount(0);
   await expect(fenetre.getByRole("textbox", { name: "Lien de la salle Visio" })).toBeFocused();
   await expect(fenetre.getByRole("button", { name: "Fermer" })).not.toBeFocused();
+  // La fenêtre a attendu : son résultat est dit à un lecteur d’écran (RGAA 7.5).
+  await expect.poll(dits).toContain("Salle mig-tcha-pdx déjà associée à ce canal.");
 
   // Avant les épinglés, la fenêtre cherchait la salle du canal : elle n’en proposait pas une nouvelle.
   const textes = await vus();
-  expect(textes[0]).toContain("Recherche d’une salle Visio déjà associée à #migration-tchap");
+  expect(textes[0]).toContain("Recherche d’une salle Visio déjà associée…");
   expect(textes[0]).not.toContain("Lancer une réunion Visio");
 });
 
@@ -104,21 +112,23 @@ test("« Lancer » avait le focus quand la salle arrive : « Rejoindre » le pre
   await ouvrirMigration(page);
   await boutonVisio(page).click();
   // Sans nouvelle des épinglés, la fenêtre finit par proposer de lancer une salle ; l’agent s’y met.
-  await expect(lancerUneReunion(page)).toBeEnabled();
+  await expect(lancerUneReunion(page)).toBeEnabled(ATTENTE_DE_LA_FENETRE);
   await lancerUneReunion(page).focus();
   await rendreLesEpingles(page);
   // La salle était là : « Lancer » disparaît, et le bouton qui prend sa place prend le focus.
   await expect(fenetreVisio(page).getByRole("button", { name: "Rejoindre" })).toBeFocused();
 });
 
-test("les épinglés n’arrivent jamais : au bout d’un temps, « Lancer une réunion Visio » se propose et répond au clavier (#1382)", async ({
+test("les épinglés n’arrivent jamais : au bout de cinq secondes, « Lancer une réunion Visio » se propose, se dit et répond au clavier (#1382)", async ({
   page,
   depart,
 }) => {
   await ouvrirDemo(page, avec(depart, "epingles-retardes"));
   const vus = await textesDeLaFenetre(page);
+  const dits = await textesDits(page);
   await boutonVisio(page).click();
-  await expect(lancerUneReunion(page)).toBeEnabled();
+  // L’attente dure : la recherche est dite, puis ce qu’il en est.
+  await expect(lancerUneReunion(page)).toBeEnabled(ATTENTE_DE_LA_FENETRE);
   await lancerUneReunion(page).focus();
   await page.keyboard.press("Enter");
   await expect(fenetreVisio(page)).toBeHidden();
@@ -127,6 +137,11 @@ test("les épinglés n’arrivent jamais : au bout d’un temps, « Lancer une r
 
   // Avant cela, la fenêtre a cherché la salle du canal sans en proposer une nouvelle.
   const textes = await vus();
-  expect(textes[0]).toContain("Recherche d’une salle Visio déjà associée");
+  expect(textes[0]).toContain("Recherche d’une salle Visio déjà associée…");
   expect(textes[0]).not.toContain("Lancer une réunion Visio");
+  const dit = await dits();
+  expect(dit[0]).toContain("Recherche d’une salle Visio déjà associée…");
+  expect(dit.at(-1)).toContain(
+    "Les messages épinglés de ce canal tardent à arriver. Vous pouvez lancer une réunion Visio.",
+  );
 });

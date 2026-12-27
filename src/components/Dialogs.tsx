@@ -4228,8 +4228,10 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
   );
 }
 
-/** Épinglés d’un canal pas arrivés au bout de ce temps : on fait comme s’il n’avait pas de salle (#1382). */
-const PINS_WAIT_MS = 1500;
+/** Épinglés d’un canal pas encore tous lus au bout de ce temps : la fenêtre fait comme s’il n’avait pas de salle (#1382). */
+const PINS_WAIT_MS = 5000;
+/** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
+const RECHERCHE = "Recherche d’une salle Visio déjà associée…";
 
 /**
  * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
@@ -4238,7 +4240,7 @@ const PINS_WAIT_MS = 1500;
  */
 export function VisioDialog() {
   const { roomId, where, direct } = useModalChannel();
-  const { visio, canPin, loaded } = useChannelLinks(roomId);
+  const { visio, canPin, loaded, complete } = useChannelLinks(roomId);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -4248,19 +4250,44 @@ export function VisioDialog() {
   const room = visio?.suite?.room ?? null;
   const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
   // À l’ouverture, le focus va au bouton « Lancer » quand on sait qu’aucune salle n’est associée,
-  // et au champ sinon : salle connue, ou épinglés pas encore arrivés — un bouton qui se montrerait
+  // et au champ sinon : salle connue, ou épinglés pas encore tous lus — un bouton qui se montrerait
   // alors pourrait disparaître, et le focus avec lui (#1382).
-  const [launchAtOpen] = useState(() => loaded && !room);
-  // Épinglés pas encore arrivés (#1382) : une salle est peut-être déjà associée, on ne propose
+  const [launchAtOpen] = useState(() => complete && !room);
+  // Épinglés pas encore tous lus (#1382) : une salle est peut-être déjà associée, on ne propose
   // pas d’en lancer une autre tant qu’on ne sait pas. Si leur lecture échoue, ils n’arrivent
   // jamais : lancer redevient possible au bout d’un temps.
   const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
   useEffect(() => {
-    if (loaded) return;
+    if (complete) return;
     const timer = window.setTimeout(() => setGaveUpOn(roomId), PINS_WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [loaded, roomId]);
-  const waiting = !!roomId && !loaded && gaveUpOn !== roomId;
+  }, [complete, roomId]);
+  const waiting = !!roomId && !complete && gaveUpOn !== roomId;
+  // Ce qu’il y a à dire du résultat, une fois qu’on le connaît ou qu’on a cessé de l’attendre.
+  const result = complete
+    ? room
+      ? `Salle ${room} déjà associée à ${direct ? "cette conversation" : "ce canal"}.`
+      : "Vous pouvez lancer une réunion Visio."
+    : gaveUpOn === roomId
+      ? `Les messages épinglés de ${direct ? "cette conversation" : "ce canal"} tardent à arriver. Vous pouvez lancer une réunion Visio.`
+      : null;
+  // Annonces (RGAA 7.5), par la région de l’app : la recherche si elle dure, puis son résultat,
+  // seulement quand la fenêtre a attendu. Le paragraphe visible n’est pas une région `status` :
+  // montée avec son texte, elle n’est pas toujours lue, ou l’est deux fois (#1474).
+  const waited = useRef(false);
+  useEffect(() => {
+    if (!waiting) return;
+    waited.current = true;
+    const dit = window.setTimeout(() => announce(RECHERCHE), 500);
+    return () => window.clearTimeout(dit);
+  }, [waiting]);
+  useEffect(() => {
+    if (waiting || !waited.current || result === null) return;
+    announce(result);
+    // Lu : le résultat est dit une fois, ce qui suit est l’affaire de l’agent. Sans réponse, la
+    // salle qui arrive encore se dit.
+    waited.current = !complete;
+  }, [result, waiting, complete]);
   // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
   // de « Fermer », premier bouton de la fenêtre.
   const join = useRef<HTMLButtonElement>(null);
@@ -4326,11 +4353,7 @@ export function VisioDialog() {
               )}
             </div>
           )}
-          {waiting && (
-            <p role="status" className="field-hint" style={{ margin: 0 }}>
-              Recherche d’une salle Visio déjà associée à {where}…
-            </p>
-          )}
+          {waiting && <p style={{ margin: 0 }}>{RECHERCHE}</p>}
           {!room && !waiting && (
             <div className="link-card">
               <div className="link-card-text">

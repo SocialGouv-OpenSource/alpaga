@@ -213,9 +213,10 @@ const slowSending = () =>
   });
 
 /**
- * `?epingles-retardes` dans l'adresse (essais) : les épinglés d'un canal sont retenus, comme quand
- * le moteur tarde à les lire, jusqu'à ce que la fenêtre reçoive l'événement « epingles ». Sans
- * cet événement, ils n'arrivent jamais : c'est la lecture refusée (#1382).
+ * `?epingles-retardes` dans l'adresse (essais) : comme quand le moteur tarde à lire les épinglés
+ * d'un canal (#1382), la démo envoie d'abord une liste vide, à la lecture inachevée, et retient
+ * la bonne jusqu'à ce que la fenêtre reçoive l'événement « epingles ». Sans cet événement, elle
+ * n'arrive jamais : c'est la lecture refusée.
  */
 const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
 
@@ -1274,9 +1275,12 @@ export function createDemoBackend(): Backend {
       // Salon inconnu de la démo.
     }
     const items = (pins[roomId] ?? []).map((id) => findMessage(roomId, id)).filter((m): m is Message => !!m);
-    const update: PinsUpdate = { roomId, items: items.map((m) => ({ ...m })), canPin };
-    if (PINS_HELD) heldPins.set(roomId, update);
-    else handlers?.pins(update);
+    const update: PinsUpdate = { roomId, items: items.map((m) => ({ ...m })), canPin, complete: true };
+    if (PINS_HELD) {
+      // La première liste du moteur, avant sa lecture finie : vide, et pas finie.
+      handlers?.pins({ roomId, items: [], canPin, complete: false });
+      heldPins.set(roomId, update);
+    } else handlers?.pins(update);
   }
 
   return {

@@ -173,6 +173,8 @@ mod ouverture_tests;
 mod panne_tests;
 mod photos;
 #[cfg(test)]
+mod pins_tests;
+#[cfg(test)]
 mod polls_tests;
 pub(crate) mod previews;
 pub(crate) mod pushers;
@@ -3545,7 +3547,18 @@ impl MatrixService {
                 })
                 .collect()
         };
-        let _ = self.app.emit("pins", PinsUpdate { room_id: room.room_id().to_string(), items: messages, can_pin });
+        let complete = match known_pins(room).await {
+            Ok(known) => known
+                .iter()
+                .all(|id| items.iter().any(|item| item.as_event().is_some_and(|event| event.event_id() == Some(id)))),
+            Err(error) => {
+                tracing::warn!("messages épinglés de {} : lecture inachevée : {error:#}", room.room_id());
+                false
+            }
+        };
+        let _ = self
+            .app
+            .emit("pins", PinsUpdate { room_id: room.room_id().to_string(), items: messages, can_pin, complete });
     }
 
     /// Envoie un lien dans le canal et l'épingle : visio du canal ou signet.
@@ -4542,14 +4555,21 @@ where
     }
 }
 
+/// Les messages épinglés que le salon connaît : ceux de son état. Sans état
+/// d'épinglage — pas encore arrivé, ou rien d'épinglé jamais —, ce que le
+/// serveur en dit, et rien sinon.
+async fn known_pins(room: &Room) -> Result<Vec<OwnedEventId>> {
+    match room.pinned_event_ids() {
+        Some(ids) => Ok(ids),
+        None => Ok(room.load_pinned_events().await.context("lecture des messages épinglés")?.unwrap_or_default()),
+    }
+}
+
 /// Change la liste des messages épinglés, en un seul événement d'état, puis
 /// attend que la synchronisation la rapporte (5 s au plus) : le changement
 /// suivant part de la bonne liste.
 async fn update_pins(room: &Room, change: impl FnOnce(&mut Vec<OwnedEventId>)) -> Result<()> {
-    let mut pinned = match room.pinned_event_ids() {
-        Some(ids) => ids,
-        None => room.load_pinned_events().await.context("lecture des messages épinglés")?.unwrap_or_default(),
-    };
+    let mut pinned = known_pins(room).await?;
     let before = pinned.clone();
     change(&mut pinned);
     if pinned == before {
