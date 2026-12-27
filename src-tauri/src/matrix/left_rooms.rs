@@ -162,7 +162,7 @@ fn missing(believed: Vec<Room>, joined: &[OwnedRoomId]) -> Vec<Room> {
 
 #[cfg(test)]
 mod tests {
-    use crate::matrix::session_tests::{FauxServeur, mock_server};
+    use crate::matrix::session_tests::{FauxServeur, mock_server, sans_reponse_commune};
     use std::{
         sync::{
             Arc,
@@ -200,6 +200,8 @@ mod tests {
     /// session ouvre le canal, donc s'y abonne, et doit le garder rejoint.
     async fn server(joined: Value) -> Fake {
         let server = mock_server().await;
+        // Ce serveur répond lui-même à la synchronisation glissante, avec un état.
+        sans_reponse_commune(&server).await;
         let relaunched = Arc::new(AtomicBool::new(false));
         let left = relaunched.clone();
         Mock::given(method("POST"))
@@ -319,6 +321,8 @@ mod tests {
         const REFUSED: &str = "!refusee:localhost";
         const PENDING: &str = "!attente:localhost";
         let server = mock_server().await;
+        // Ce serveur répond lui-même à la synchronisation glissante, avec un état.
+        sans_reponse_commune(&server).await;
         Mock::given(method("POST"))
             .and(path(SLIDING_SYNC))
             .respond_with(|request: &Request| {

@@ -52,21 +52,6 @@ use crate::{
 /// quelques secondes sur une machine saturée (#405).
 pub(super) const PATIENCE: Duration = Duration::from_secs(120);
 
-/// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
-/// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
-/// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
-pub(super) async fn quiet_sliding_sync(server: &MatrixMockServer) {
-    Mock::given(method("POST"))
-        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
-                .set_delay(Duration::from_millis(300)),
-        )
-        .mount(server.server())
-        .await;
-}
-
 /// Ce que le faux hôte a vu passer.
 #[derive(Default)]
 struct Seen {
@@ -409,7 +394,7 @@ pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
 }
 
 /// Un faux serveur Matrix pour un essai, qui **ne reprend pas** le serveur d'un
-/// essai fini.
+/// essai fini, et qui répond à la synchronisation glissante de l'app.
 ///
 /// `MatrixMockServer::new` tire un serveur du lot partagé de wiremock : il
 /// reprend donc, à coup sûr, le port d'un essai déjà terminé. Si l'app de cet
@@ -420,10 +405,41 @@ pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
 /// ouvre un serveur neuf ; le système peut encore redonner un port tout juste
 /// libéré, mais rarement, et jamais le serveur encore interrogé.
 ///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de neuf.
+/// Refusée deux fois, elle ferait vider le cache d'événements au bout de 5 s
+/// (`sending.rs`), et l'essai perdrait ses messages (#1125, #1126, #1298,
+/// #1425). Posée une fois ici, la réponse vaut pour tous les essais.
+///
+/// Elle est montée en premier, à la priorité par défaut de wiremock : à priorité
+/// égale, le premier monté gagne, et aucun essai ne peut s'en plaindre par une
+/// priorité. Une priorité différente est interdite ici : wiremock 0.6.5 retrie
+/// ses mocks à chaque requête, mais les désigne par leur position
+/// d'enregistrement ; le premier décalage fait tomber la chute d'une garde
+/// scopée sur un autre mock, la réponse commune la première. Un essai qui veut
+/// autre chose sur cette adresse remet le serveur à zéro (`sans_reponse_commune`)
+/// et monte le sien, visible chez lui.
+///
 /// Tous les essais passent par ici : la garde `aucun_serveur_du_lot_partage`
 /// échoue si l'un rappelle `MatrixMockServer::new` directement.
 pub(crate) async fn mock_server() -> FauxServeur {
-    FauxServeur(Some(MatrixMockServer::from_server(MockServer::builder().start().await)))
+    let server = MatrixMockServer::from_server(MockServer::builder().start().await);
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .mount(server.server())
+        .await;
+    FauxServeur(Some(server))
+}
+
+/// Retire la réponse commune à la synchronisation glissante, et tout ce que le
+/// faux serveur portait : l'essai monte ensuite ce qu'il veut sur cette
+/// adresse. À appeler juste après `mock_server()`, avant tout autre mock.
+pub(crate) async fn sans_reponse_commune(server: &FauxServeur) {
+    server.server().reset().await;
 }
 
 /// Un faux serveur d'essai, détruit hors du budget de coopération de tokio
@@ -652,7 +668,6 @@ async fn panique_et_attente_non_tenue_fille() {
 async fn liberer_le_banc_arrete_les_taches_de_fond() {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
-    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -677,7 +692,6 @@ async fn liberer_le_banc_arrete_les_taches_de_fond() {
 async fn le_banc_garde_continue_de_marcher_apres_sa_liberation() {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
-    quiet_sliding_sync(&server).await;
     let root = std::env::temp_dir().join(format!("alpaga-essai-{}", random_hex(8).unwrap()));
     let bench = Bench::sur(root.clone());
     bench.store_session(&server.uri(), "base-actuelle");
@@ -830,10 +844,6 @@ async fn reprise_de_la_session_puis_deconnexion() {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
-    // La synchronisation glissante de l'app reçoit une réponse sans rien de
-    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
-    // (#1425).
-    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -926,6 +936,8 @@ async fn reprise_impossible_base_illisible() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jeton_refuse_par_le_serveur() {
     let server = mock_server().await;
+    // Le refus vient du fourre-tout ci-dessous, sur cette adresse aussi.
+    sans_reponse_commune(&server).await;
     server.mock_versions().ok().mount().await;
     // Fin de session décidée par le serveur : pas de déconnexion à lui demander.
     server.mock_logout().ok().never().named("déconnexion").mount().await;
@@ -1011,10 +1023,6 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
         .named("fichier demandé comme image")
         .mount(server.server())
         .await;
-    // La synchronisation glissante de l'app reçoit une réponse sans rien de
-    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
-    // (#1425).
-    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -1077,10 +1085,6 @@ async fn piece_jointe_enregistree_dans_telechargements() {
         .named("fichier infecté téléchargé")
         .mount(server.server())
         .await;
-    // La synchronisation glissante de l'app reçoit une réponse sans rien de
-    // neuf, comme dans `piece_jointe_analysee_avant_tout_telechargement`
-    // (#1425).
-    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -1311,10 +1315,6 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .named("téléversement de trop")
         .mount(server.server())
         .await;
-    // La synchronisation glissante de l'app reçoit une réponse sans rien de
-    // neuf, comme dans `piece_jointe_analysee_avant_tout_telechargement`
-    // (#1425).
-    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");

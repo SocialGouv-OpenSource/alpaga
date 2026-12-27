@@ -15,7 +15,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, quiet_sliding_sync, user_id};
+use super::session_tests::{Bench, open_for, user_id};
 
 const ROOM: &str = "!salon-etat:localhost";
 
@@ -67,10 +67,6 @@ fn state_texts(bench: &Bench) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nom_isole_dans_les_messages_d_etat() {
     let server = mock_server().await;
-    // La synchronisation glissante de l'app reçoit une réponse sans rien de
-    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s,
-    // et la timeline ne montrerait plus rien (#1425).
-    quiet_sliding_sync(&server).await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");

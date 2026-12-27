@@ -23,7 +23,7 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::{
-    super::session_tests::{Bench, open_for, quiet_sliding_sync, user_id},
+    super::session_tests::{Bench, open_for, user_id},
     *,
 };
 
@@ -35,11 +35,10 @@ const LIST_PATH: &str = r"^/_matrix/client/v3/user/[^/]+/account_data/fr\.gouv\.
 
 /// Une session ouverte sur le faux serveur.
 ///
-/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
-/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// La synchronisation glissante de l'app y reçoit la réponse sans rien de
+/// neuf du banc (`mock_server()`) : refusée, elle ferait vider le cache
 /// d'événements au bout de 5 s (#1425).
 async fn open_session(server: &MatrixMockServer) -> Bench {
-    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");

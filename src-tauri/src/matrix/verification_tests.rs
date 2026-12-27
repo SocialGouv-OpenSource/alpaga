@@ -26,7 +26,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, PATIENCE, quiet_sliding_sync, user_id};
+use super::session_tests::{Bench, PATIENCE, user_id};
 
 /// L'autre appareil du compte.
 const OTHER: &str = "ANCIEN";
@@ -48,7 +48,6 @@ async fn server_with_other_device(signed: bool) -> (FauxServeur, Client) {
         .await;
     server.mock_crypto_endpoints_preset().await;
     server.mock_room_keys_version().none().mount().await;
-    quiet_sliding_sync(&server).await;
     Mock::given(method("PUT"))
         .and(path_regex("/sendToDevice/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
