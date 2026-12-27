@@ -979,11 +979,28 @@ export function Main() {
           ) : (
             <>
               <div className="spinner" style={{ margin: "0 auto 16px" }} />
-              <p>Chargement de vos salons…</p>
+              <ChargementSalons />
             </>
           )}
         </div>
       )}
     </main>
   );
+}
+
+/**
+ * « Chargement de vos salons… », au lancement, tant que la liste n’est pas arrivée (RGAA 7.5,
+ * #1474). La phrase est dite par la région `status` de l’app, déjà en place (`announce`) : une
+ * région montée en même temps que son texte n’est pas toujours lue, et l’élément visible n’en
+ * porte pas, pour ne pas risquer de la dire deux fois. Même remède que #1462.
+ *
+ * Dite seulement si l’attente dure : un lancement qui n’attend pas (la démo, des salons déjà
+ * là) reste silencieux.
+ */
+function ChargementSalons() {
+  useEffect(() => {
+    const dit = window.setTimeout(() => announce("Chargement de vos salons…"), 500);
+    return () => window.clearTimeout(dit);
+  }, []);
+  return <p>Chargement de vos salons…</p>;
 }
