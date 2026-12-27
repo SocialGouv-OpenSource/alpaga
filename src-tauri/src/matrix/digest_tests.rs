@@ -796,10 +796,10 @@ async fn a_la_limite_tout_passe_et_chaque_valeur_permise_aussi() {
     let configured = configure(&bench, limits.clone()).await.unwrap();
     assert_eq!(configured.pending_address.as_ref(), Some(&limits.service.base_url));
     assert_eq!(configured.config, Some(limits.clone()), "rangés tels quels");
-    // La clé, saisie dans la fenêtre, à sa limite. Elle n'est dans aucun texte des réglages :
-    // sinon, elle les ferait refuser.
-    assert!(decide(&bench, true, Some(&"ê".repeat(512))).await.unwrap().has_key);
-    assert_eq!(stored_key(&bench).await, Some(("ê".repeat(512), limits.service.base_url)));
+    // La clé, saisie dans la fenêtre, à sa limite : elle est en ASCII, un caractère par octet.
+    // Elle n'est dans aucun texte des réglages : sinon, elle les ferait refuser.
+    assert!(decide(&bench, true, Some(&"k".repeat(512))).await.unwrap().has_key);
+    assert_eq!(stored_key(&bench).await, Some(("k".repeat(512), limits.service.base_url)));
 
     type Change = fn(&mut DigestConfig);
     let allowed: Vec<(&str, Change)> = vec![
