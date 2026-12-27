@@ -139,9 +139,10 @@ html.mobile .attach-acts {
 }
 
 /* Son ou vidéo lu dans la conversation (#779) : les contrôles du navigateur, sous la carte. */
+/* 420 px : en dessous, WebKit (app Mac) cache le bouton du son et les sauts de 15 s (#1484). */
 .attachment-player {
   display: block;
-  width: min(100%, 360px);
+  width: min(100%, 420px);
   margin-top: 6px;
 }
 .attachment-player.video {

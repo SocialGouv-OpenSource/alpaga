@@ -225,16 +225,19 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
       {phase.kind === "recorded" && (
         <>
           <audio className="voice-audio" controls src={phase.url} aria-label="Réécouter le message vocal" />
-          <span className="voice-time">{voiceDuration(phase.duration)}</span>
-          <span className="voice-grow" />
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => done.current()}>
-            <IconTrash size={14} />
-            Jeter
-          </button>
-          <button ref={first} type="button" className="btn btn-primary btn-sm" onClick={() => void send()}>
-            <IconSend size={14} />
-            Envoyer
-          </button>
+          {/* D’un bloc : dans une fenêtre étroite, tout passe sous le lecteur (#1484). */}
+          <div className="voice-after">
+            <span className="voice-time">{voiceDuration(phase.duration)}</span>
+            <span className="voice-grow" />
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => done.current()}>
+              <IconTrash size={14} />
+              Jeter
+            </button>
+            <button ref={first} type="button" className="btn btn-primary btn-sm" onClick={() => void send()}>
+              <IconSend size={14} />
+              Envoyer
+            </button>
+          </div>
         </>
       )}
       {phase.kind === "sending" && <span className="voice-status">Envoi du message vocal…</span>}

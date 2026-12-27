@@ -1,6 +1,7 @@
 /* Enregistrer un message vocal (#964) : au-dessus de la barre de la zone de saisie. */
 .voice-recorder {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 10px 10px 2px;
@@ -27,9 +28,18 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+/* 420 px : en dessous, WebKit (app Mac) cache le bouton du son (#1484). Dans une fenêtre
+   étroite, le lecteur prend sa ligne, et les boutons passent dessous. */
 .voice-audio {
+  flex: 0 1 420px;
+  min-width: 0;
   height: 32px;
-  max-width: 320px;
+}
+.voice-after {
+  flex: 1 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .voice-grow {
   flex: 1;
