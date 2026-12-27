@@ -10,12 +10,16 @@ const VERIFIE = "Je vérifie le nom, un instant…";
 const REFUSEE = "Phrase non lue\u00a0: j’en lis encore d’autres. Attendez un instant.";
 const micro = (page: Page) => page.locator("#micro");
 
-async function ecouter(page: Page) {
+/** Aussi large que celle de Linux, sur tous les postes : celle du Mac cache ce qui déborde ailleurs. */
+const LARGE = 'Verdana, "DejaVu Sans", sans-serif';
+
+async function ecouter(page: Page, police = "") {
   await simulerLeMicro(page);
   await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
   await micro(page).click();
   await moteurDe(page)({ etat: "pret" });
   await expect(etat(page)).toContainText("À l’écoute");
+  if (police) await page.evaluate((police) => void (document.body.style.fontFamily = police), police);
   // Ce que la page dit et refait à partir d'ici : ses messages, et chaque remplissage du panneau.
   await page.evaluate(() => {
     const vu = window as unknown as { dits: string[]; remplis: number };
@@ -360,16 +364,18 @@ test("sous Windows, la coupure recharge la page : le focus du bouton revient au 
   await expect(micro(page)).toBeFocused();
 });
 
-for (const [width, height] of [[1280, 720], [640, 480], [320, 560]] as const)
-  test(`à ${width} × ${height}, « Continuer l'écoute » laisse sa place au champ, sans défilement de côté`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await ecouter(page);
-    await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
-    await expect(continuer(page)).toBeVisible();
-    expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await contraste(phrase(page))).toBeGreaterThanOrEqual(7);
-  });
+for (const [nom, police] of [["", ""], [", police large", LARGE]] as const)
+  for (const [width, height] of [[1280, 720], [640, 480], [320, 560]] as const)
+    test(`à ${width} × ${height}${nom}, « Continuer l'écoute » laisse sa place au champ, sans défilement de côté`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await ecouter(page, police);
+      await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
+      await expect(continuer(page)).toBeVisible();
+      expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect((await signe(page)).entier).toBe(true);
+      expect(await contraste(phrase(page))).toBeGreaterThanOrEqual(7);
+    });
 
 /** La hauteur d'une capitale du bouton, en points de l'écran, et sa place. */
 const signe = (page: Page) =>
@@ -414,14 +420,22 @@ test("micro ouvert : le signe se lit du fond de la salle, dans toutes les vues, 
   expect((await signe(page)).police).toBe(ferme.police);
 });
 
-for (const [nom, width, height] of [["une fenêtre", 1280, 760], ["un mur tactile", 1920, 1080], ["une petite fenêtre", 800, 600], ["un écran étroit", 320, 640]] as const)
+for (const [nom, width, height, police] of [
+  ["une fenêtre", 1280, 760, ""],
+  ["un mur tactile", 1920, 1080, ""],
+  ["une petite fenêtre", 800, 600, ""],
+  ["un écran étroit", 320, 640, ""],
+  ["un écran étroit, police large", 320, 640, LARGE],
+] as const)
   test(`aide ouverte dans ${nom} : le bouton du micro se voit, et un appui le coupe`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await ecouter(page);
+    await ecouter(page, police);
     await ouvrirLAide(page);
     const aide = page.getByRole("dialog");
     await expect(aide).toBeVisible();
     await micro(page).evaluate((el) => el.scrollIntoView({ block: "nearest" }));
+    // La page qui défile prévient à l'image suivante.
+    await page.evaluate(() => new Promise((fini) => requestAnimationFrame(() => requestAnimationFrame(fini))));
     const [b, a] = [(await micro(page).boundingBox())!, (await aide.boundingBox())!];
     expect(a.y + a.height).toBeLessThanOrEqual(b.y);
     // Le voile s'arrête au-dessus de lui.
@@ -455,20 +469,21 @@ test("aide ouverte : « Continuer l'écoute » répond aussi", async ({ page }) 
   await expect(micro(page)).toHaveAccessibleName("Micro ouvert, couper");
 });
 
-for (const [largeur, hauteur] of [[1920, 1080], [1280, 760], [1100, 1000]] as const)
-  test(`le signe double quand le texte est agrandi à 200 %, sur ${largeur} × ${hauteur}`, async ({ page }) => {
-    await page.setViewportSize({ width: largeur, height: hauteur });
-    await ecouter(page);
-    const avant = await signe(page);
-    await page.setViewportSize({ width: largeur / 2, height: hauteur / 2 });
-    await direLaTaille(page, 2);
-    await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
-    const apres = await signe(page);
-    expect(apres.police * 2).toBeGreaterThanOrEqual(2 * avant.police - 0.1);
-    expect(apres.entier).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
-  });
+for (const [nom, police] of [["", ""], [", police large", LARGE]] as const)
+  for (const [largeur, hauteur] of [[1920, 1080], [1280, 760], [1100, 1000]] as const)
+    test(`le signe double quand le texte est agrandi à 200 %, sur ${largeur} × ${hauteur}${nom}`, async ({ page }) => {
+      await page.setViewportSize({ width: largeur, height: hauteur });
+      await ecouter(page, police);
+      const avant = await signe(page);
+      await page.setViewportSize({ width: largeur / 2, height: hauteur / 2 });
+      await direLaTaille(page, 2);
+      await moteurDe(page)({ etat: "bientot", ecoute: await numero(page) });
+      const apres = await signe(page);
+      expect(apres.police * 2).toBeGreaterThanOrEqual(2 * avant.police - 0.1);
+      expect(apres.entier).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      expect((await champ(page).boundingBox())!.width).toBeGreaterThan(150);
+    });
 
 test("le signe garde sa forme : contrastes forcés, et sans mouvement", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce", forcedColors: "active" });

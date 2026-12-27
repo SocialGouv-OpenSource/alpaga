@@ -613,6 +613,8 @@ function preparerLaVoix() {
   });
   new ResizeObserver(degager).observe(document.querySelector("footer"));
   addEventListener("resize", degager);
+  // Sur un écran étroit, la page défile, même derrière l'aide.
+  addEventListener("scroll", degager, { passive: true });
 }
 const sous = (noeud, { clientX, clientY }) => {
   const { left, right, top, bottom } = noeud.getBoundingClientRect();

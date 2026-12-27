@@ -108,12 +108,13 @@ footer{display:grid;gap:.5em}
 #micro[data-etat=ouverture]{border-style:dashed}
 /* Ouvert : un fond plein, un mot et un voyant. Jamais la couleur seule. Toute la salle doit le lire :
    il suit la hauteur de la page (56 px sur 1080), sans dépasser sa part de la largeur ni descendre
-   sous le texte ordinaire. `--haut` et `--large` : comme `--centieme`, voir en tête. */
-#micro[data-etat=ouvert]{background:#ffd479;border-color:#ffd479;color:#2b1c00;font-size:max(var(--u),min(5.2*var(--haut,1vh),var(--part,3.2)*var(--large,1vw)));line-height:1.2;gap:.4em;padding:0 .5em;border-radius:.35em}
+   sous le texte ordinaire. `--haut` et `--large` : comme `--centieme`, voir en tête. Si la police du
+   poste est trop large pour la page, son texte passe à la ligne : il ne sort pas, et garde sa taille. */
+#micro[data-etat=ouvert]{background:#ffd479;border-color:#ffd479;color:#2b1c00;font-size:max(var(--u),min(5.2*var(--haut,1vh),var(--part,3.2)*var(--large,1vw)));line-height:1.2;gap:.4em;padding:0 .5em;border-radius:.35em;white-space:normal}
 #micro[data-etat=ouvert] svg{width:1.2em;height:1.2em}
 /* Le champ passe à la ligne plutôt que de se serrer à côté de lui. */
 #micro[data-etat=ouvert]~form{flex-basis:14em}
-#micro i{display:none;width:.75em;height:.75em;border-radius:50%;background:#a3150c;transform:scale(calc(.8 + var(--niveau,0)*.5))}
+#micro i{display:none;flex:none;width:.75em;height:.75em;border-radius:50%;background:#a3150c;transform:scale(calc(.8 + var(--niveau,0)*.5))}
 #micro[data-etat=ouvert] i{display:block}
 /* Une phrase attend son texte : le voyant plein devient un anneau ouvert, qui tourne si rien ne l'interdit. */
 #micro[data-attente] i{width:1.05em;height:1.05em;margin:-.15em;background:none;border:.2em solid #a3150c;border-right-color:transparent;transform:none;animation:attente 1.4s linear infinite}
