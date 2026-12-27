@@ -260,6 +260,23 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* Transférer, au bureau (#1485) : la destination entière, on ne la relit pas avant l’envoi. Au
+   téléphone, la règle de toutes les listes où on choisit un canal est dans mobile.css. */
+html:not(.mobile) .switch-dest {
+  height: auto;
+  min-height: 40px;
+  padding-block: 6px;
+}
+html:not(.mobile) .switch-dest > .ellipsis {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:not(.mobile) .switch-dest > .switch-team {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
 /* Transférer (#616) : le message, puis la recherche de la destination. */
 .forward-body {
   display: flex;
