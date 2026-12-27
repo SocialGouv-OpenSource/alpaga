@@ -56,8 +56,9 @@ if partie interface || [ -n "$NAVIGATEURS" ]; then
   npm run build
 fi
 
-# Tests de l'interface, dès que package.json en déclare (#43).
-if partie interface && [ -n "$(npm pkg get scripts.test | tr -d '{}"\n ')" ]; then
+# Les essais demandés sont obligatoires. Une lecture de package.json en panne
+# ne doit pas les faire sauter en silence (#1545).
+if partie interface; then
   etape "Interface : tests (npm test)"
   # Worktree créée avant l'arrivée de Vitest : ses node_modules ne l'ont pas.
   if [ ! -d node_modules/vitest ]; then
@@ -68,7 +69,7 @@ if partie interface && [ -n "$(npm pkg get scripts.test | tr -d '{}"\n ')" ]; th
 fi
 
 # Accessibilité dans Chromium et WebKit, sur le build qui vient d'être fait (#137).
-if [ -n "$NAVIGATEURS" ] && [ -n "$(npm pkg get scripts.test:navigateurs | tr -d '{}"\n ')" ]; then
+if [ -n "$NAVIGATEURS" ]; then
   etape "Interface : accessibilité dans ${NAVIGATEURS/ / et } (Playwright)"
   if [ ! -d node_modules/@playwright/test ]; then
     echo "Playwright n'est pas installé dans cette copie : lancer « npm install », puis recommencer." >&2
