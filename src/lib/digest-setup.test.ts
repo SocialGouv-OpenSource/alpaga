@@ -151,7 +151,7 @@ describe("brouillon de la Synthèse (#1023)", () => {
     const kept2: DigestConfig = { ...kept, answers, schedule: { kind: "daily", at: "08:30" } };
     const sent2 = draftConfig(draftFromConfig(kept2), kept2);
     expect(sameStored(sent2, kept2)).toBe(true);
-    for (const [what, changed] of [
+    const changes: [string, Partial<DigestConfig>][] = [
       ["matters", { answers: { ...answers, matters: ["Décisions"] } }],
       ["ordre de matters", { answers: { ...answers, matters: ["Échéances", "Décisions"] } }],
       ["mattersMore", { answers: { ...answers, mattersMore: "Les incidents" } }],
@@ -160,7 +160,8 @@ describe("brouillon de la Synthèse (#1023)", () => {
       ["length", { answers: { ...answers, length: "detailed" } }],
       ["grouping", { answers: { ...answers, grouping: "channel" } }],
       ["at", { schedule: { kind: "daily", at: "09:00" } }],
-    ] as const) {
+    ];
+    for (const [what, changed] of changes) {
       expect(sameStored({ ...sent2, ...changed }, kept2), what).toBe(false);
     }
     // Un canal, une réponse, la bannière ou l'effort de différence : pas les mêmes.
