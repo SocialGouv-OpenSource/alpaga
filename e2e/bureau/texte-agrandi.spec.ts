@@ -2,7 +2,7 @@
 // fenêtres et les sous-titres des volets se lisent en entier. Le zoom de l’app divise la
 // largeur de la page : une fenêtre de 1280 × 800 à 200 % en compte 640 × 400.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { coupe, expect, ouvrirDemo, test } from "../outils";
 
 /** Les boutons de la fenêtre ouverte qui en sortent, même en partie. */
 const sortis = (page: Page) =>
@@ -54,3 +54,40 @@ for (const [volet, phrase] of [
     const [e, p] = [await entete.boundingBox(), await phraseEntiere.boundingBox()];
     expect(p!.y + p!.height).toBeLessThanOrEqual(e!.y + e!.height);
   });
+
+for (const [volet, phrase] of [
+  ["Enregistrés", /^Visibles de vous seul/],
+  ["Brouillons", /^Messages commencés/],
+] as const)
+  test(`texte espacé, le sous-titre du volet « ${volet} » se lit en entier (#1552, RGAA 10.12)`, async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${volet}`) }).click();
+    const phraseEntiere = page.locator("aside .rhs-head").getByText(phrase);
+    await expect(phraseEntiere).toBeVisible();
+    await page.addStyleTag({
+      content: "* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important }",
+    });
+    await expect.poll(() => coupe(phraseEntiere)).toBe(false);
+  });
+
+test("à 320 px, le nom de chaque thème se lit en entier (#1552)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: /^Mon compte/ }).first().click();
+  await page.getByRole("menuitem", { name: /^Apparence/ }).click();
+  const themes = page.getByRole("dialog", { name: "Apparence" }).locator(".theme-option-name");
+  await expect(themes.first()).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const theme of await themes.all()) await expect.poll(() => coupe(theme), (await theme.textContent()) ?? "").toBe(false);
+});
+
+test("à 320 px, « Aller à… » : chaque nom de canal se lit en entier (#1552)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.keyboard.press("ControlOrMeta+k");
+  const noms = page.getByRole("option").locator("> .ellipsis");
+  await expect(noms.first()).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const nom of await noms.all()) {
+    await nom.scrollIntoViewIfNeeded();
+    await expect.poll(() => coupe(nom), (await nom.textContent()) ?? "").toBe(false);
+  }
+});

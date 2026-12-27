@@ -164,3 +164,21 @@ test("« N réponses » sous un message se lit en entier (#1469)", async ({ page
   await expect(page.locator(".thread-link").first()).toBeAttached();
   expect(await debordements(page, ".thread-link, .thread-count, .thread-last")).toEqual([]);
 });
+
+test("boutons : un texte long passe à la ligne au lieu de sortir de l'écran (#1552)", async ({ page, depart, browserName }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  if (browserName === "chromium") await pontAndroid(page, 2);
+  for (const [fenetre, bouton] of [
+    ["Notifications", "Essayer une notification"],
+    ["Mon compte", "Ajouter une photo"],
+  ]) {
+    await ouvrirDemo(page, depart);
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /^Compte/ }).tap();
+    await page.getByRole("region", { name: "Compte" }).getByRole("button", { name: fenetre, exact: true }).tap();
+    const dialogue = page.getByRole("dialog", { name: fenetre });
+    await expect(dialogue.getByRole("button", { name: bouton })).toBeVisible();
+    await immobile(page);
+    await agrandir(page, browserName);
+    expect(await debordements(page, ".dialog .btn"), fenetre).toEqual([]);
+  }
+});

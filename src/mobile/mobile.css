@@ -1688,6 +1688,14 @@ html.mobile .m-jump {
 html.mobile[data-text-scale="large"] .theme-options {
   grid-template-columns: 1fr;
 }
+/* Un bouton prend la hauteur de son texte, au lieu de sortir de l’écran (#1552). */
+html.mobile[data-text-scale="large"] .btn {
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: 4px;
+  white-space: normal;
+}
 /* Le réglage en cours, à droite d’une action, se lit en entier (#1469). */
 html.mobile[data-text-scale="large"] .m-sheet-value {
   overflow-wrap: anywhere;
