@@ -4583,7 +4583,7 @@ export async function shareLink(roomId: string, url: string, title: string | nul
 }
 
 /** Les serveurs du lien d’un canal, pour un identifiant qui n’en porte pas (#850). */
-const linkServers = (roomId: string) =>
+export const linkServers = (roomId: string) =>
   roomServers(
     channelById(state, roomId),
     state.session.kind === "ready" ? state.session.userId : null,

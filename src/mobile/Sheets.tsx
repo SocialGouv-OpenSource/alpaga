@@ -18,6 +18,7 @@ import {
   IconFile,
   IconFolder,
   IconGrid,
+  IconLink,
   IconLogout,
   IconMessage,
   IconPen,
@@ -27,6 +28,7 @@ import {
   IconSettings,
   IconSmile,
   IconTrash,
+  IconUnread,
   IconUserPlus,
   IconUsers,
 } from "../components/icons";
@@ -36,6 +38,7 @@ import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview, stripReplyFallback } from "../lib/format";
+import { messagePermalink } from "../lib/permalinks";
 import {
   channelById,
   askDelete,
@@ -53,7 +56,9 @@ import {
   channelTitle,
   getState,
   isDirect,
+  linkServers,
   loadNotificationPrefs,
+  markUnreadFrom,
   notify,
   NOTIFY_CHOICES,
   NOTIFY_SCOPE,
@@ -241,6 +246,19 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           }
         />
       )}
+      {/* Le lien du message (#958), comme au bureau (#938) : collé dans un document, il ouvre le message dans Tchap. */}
+      {canAct && (
+        <Action
+          icon={<IconLink size={20} />}
+          label="Copier le lien"
+          onClick={() =>
+            copyText(messagePermalink(sheet.roomId, m.eventId as string, linkServers(sheet.roomId))).then(
+              () => SYSTEM_COPY_FEEDBACK || notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap."),
+              (e) => notify(errorText(e)),
+            )
+          }
+        />
+      )}
       {canForward(m) && (
         <Action icon={<IconForward size={20} />} label="Transférer…" onClick={() => askForward(sheet.roomId, threadRoot, m)} />
       )}
@@ -264,6 +282,14 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           icon={<IconHistory size={20} />}
           label="Historique des modifications"
           onClick={() => askVersions(sheet.roomId, m)}
+        />
+      )}
+      {/* « Marquer comme non lu » à partir de ce message (#741, #958), comme au bureau : dans le canal, pas dans un fil. */}
+      {canAct && !sheet.threadRoot && !m.sendState && (
+        <Action
+          icon={<IconUnread size={20} />}
+          label="Marquer comme non lu"
+          onClick={() => void markUnreadFrom(sheet.roomId, m)}
         />
       )}
       {/* Signaler à la modération de Tchap (#825), comme sur ordinateur (#784). */}
