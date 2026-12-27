@@ -148,6 +148,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Windows, index de recherche (#736) : après la mise à jour, la note du panneau de recherche dit « Index de l’historique indisponible sur cet appareil ». Le journal ne contient plus de ligne « Recreating the search index », et le dossier `recherche` de la base locale n’existe plus. Un message reçu pendant la séance se retrouve par la recherche.
 - [ ] Bureau : le panneau de droite (fil, recherche, membres) s’ouvre plus large ; son bord gauche se glisse à la souris, et au clavier (Tab, puis ← et →) ; la largeur est gardée après une relance (#344).
 - [ ] Bureau, au clavier : Maj + Tab depuis la zone de saisie va au dernier message ; ↑ et ↓ passent d’un message à l’autre ; Tab entre dans ses actions ; Échap revient à la zone de saisie (#133).
+- [ ] Bureau, texte agrandi (#1460) : dans une fenêtre d’environ 1280 px de large, ⌘ + (ou Ctrl +) jusqu’à 150 %, 200 %, puis 300 %. Sous la zone de saisie, tous les boutons restent dans le cadre, « Envoyer » compris, sur plusieurs lignes s’il le faut. Pareil en modifiant un message, avec « Annuler » et « Enregistrer ».
 
 ### Nouveaux messages
 
