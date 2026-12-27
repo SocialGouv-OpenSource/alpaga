@@ -23,7 +23,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, user_id};
+use super::session_tests::{Bench, open_for, quiet_sliding_sync, user_id};
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
 const ROOM: &str = "!fils-essai:localhost";
@@ -102,7 +102,13 @@ async fn session_with_room(server: &MatrixMockServer) -> Bench {
 
 /// Une session ouverte sur le faux serveur, après une synchronisation qui
 /// renvoie `sync`.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : sur une machine lente, avant que la timeline
+/// montre les messages, qui ne reviendraient plus (#1126).
 async fn session_synced(server: &MatrixMockServer, sync: Value) -> Bench {
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     server.mock_room_state_encryption().plain().mount().await;
     let bench = Bench::new();

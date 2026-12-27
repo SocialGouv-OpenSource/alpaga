@@ -17,7 +17,7 @@ use matrix_sdk::test_utils::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, mock_server, quiet_sliding_sync};
+use super::session_tests::{Bench, FauxServeur, mock_server, quiet_sliding_sync};
 
 const USER: &str = "camille";
 const PASSWORD: &str = "mot-de-passe-fictif-1179";
@@ -77,7 +77,7 @@ async fn announces(server: &MatrixMockServer, flows: Value) {
         .await;
 }
 
-async fn ordinary() -> MatrixMockServer {
+async fn ordinary() -> FauxServeur {
     let server = mock_server().await;
     server.mock_versions().with_simplified_sliding_sync().ok().mount().await;
     announces(&server, json!([{ "type": "m.login.password" }])).await;
@@ -280,6 +280,10 @@ async fn mot_de_passe_jamais_envoye() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_session_deja_la_n_est_pas_remplacee() {
     let server = ordinary().await;
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425), sans rapport avec ce que l'essai regarde.
+    quiet_sliding_sync(&server).await;
     server.mock_login().ok().never().named("connexion").mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");

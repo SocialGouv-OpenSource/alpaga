@@ -54,7 +54,6 @@ jobs:
       - name: Construire l'app
         env:
           APPLE_SIGNING_IDENTITY: "-"
-          VERBOSE: "1" # CMake écrit les lignes données au compilateur, relues ensuite.
         run: |
           npm run tauri build -- --features voix --bundles app \
             --config src-tauri/tauri.essai-voix.conf.json \
@@ -84,15 +83,15 @@ jobs:
       - name: Emballer
         run: |
           mkdir sortie relue
-          ditto -c -k --keepParent "$APP" sortie/Alpaga-Essai-Voix-Mac.zip
-          ditto -x -k sortie/Alpaga-Essai-Voix-Mac.zip relue
+          ditto -c -k --keepParent "$APP" sortie/Alpaga-Essai-Voix-Mac-v2.zip
+          ditto -x -k sortie/Alpaga-Essai-Voix-Mac-v2.zip relue
           outils/app-voix-mac.sh controler "relue/Alpaga Essai Voix.app"
           cp src-tauri/src/parc/voix/licences-tierces.txt sortie/
           (cd sortie && ls -l && shasum -a 256 *) | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: alpaga-essai-voix-mac
+          name: alpaga-essai-voix-mac-v2
           if-no-files-found: error
           retention-days: 7
           path: sortie/

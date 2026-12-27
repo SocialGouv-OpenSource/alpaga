@@ -203,7 +203,7 @@ Relevé dans le code le 2026-12-13 :
 
 Relevé dans le code le 2026-12-23, pour la synthèse et le moteur d’IA :
 
-- les canaux exclus au moment de lire : `digest_readable` dans `src-tauri/src/matrix/digest/run.rs`, `digest_read_exclusion` et `exclusion` dans `src-tauri/src/matrix/digest.rs` ;
+- les canaux exclus au moment de lire : `digest_judge` dans `src-tauri/src/matrix/digest/run.rs`, appelé par `collect` (`collect.rs`) juste avant la lecture de chaque canal, `digest_read_exclusion` et `exclusion` dans `src-tauri/src/matrix/digest.rs` ;
 - ce qui est lu, et les noms qui partent : `src-tauri/src/matrix/digest/collect.rs` ;
 - ce qui part avec chaque message : `sent` et `recipe` dans `src-tauri/src/matrix/digest/recipe.rs`, et le workflow `digest.bot` à côté ;
 - la clé et l’adresse : `src-tauri/src/matrix/digest/secret.rs`, puis `Service`, `invocation` et `models` dans `src-tauri/src/iterion/desktop/workflow.rs` ;

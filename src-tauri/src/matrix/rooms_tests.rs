@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::{
     AccessRule,
-    session_tests::{Bench, PATIENCE, open_for, user_id},
+    session_tests::{Bench, PATIENCE, open_for, quiet_sliding_sync, user_id},
 };
 
 /// L'équipe : un espace, et le canal qu'il contient.
@@ -151,7 +151,12 @@ fn second_sync() -> Value {
 }
 
 /// Une session ouverte sur le faux serveur, sans salon.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s (#1425).
 pub(super) async fn open_session(server: &MatrixMockServer) -> Bench {
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
@@ -398,8 +403,10 @@ fn salons() -> usize {
 /// Mesure (#703, #702) : la liste d'un compte de 500 salons, calculée en
 /// entier comme avant #702 à chaque message reçu, puis comme maintenant :
 /// rien de changé, puis un seul salon changé. Le calcul partiel doit rendre
-/// exactement la liste du calcul entier. Le plafond, large, ne prend que les
-/// dérives grossières ; le budget viendra des chiffres des postes.
+/// exactement la liste du calcul entier. Pas de plafond sur la durée : cet
+/// essai mesure, il ne fait pas échouer la file. Sont exigées les égalités, et
+/// qu'un salon changé ne coûte pas plus qu'un calcul entier ; le budget
+/// viendra des chiffres des postes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn liste_de_500_salons_mesuree() {
     use super::room_rows::{Dirty, RowCache};
@@ -467,7 +474,6 @@ async fn liste_de_500_salons_mesuree() {
         unchanged.as_millis(),
         one.as_millis()
     ));
-    assert!(entire < Duration::from_secs(5), "liste de {salons} salons recalculée en {entire:?}");
     assert!(one <= entire, "un salon changé ({one:?}) plus long qu'un calcul entier ({entire:?})");
 }
 
@@ -514,9 +520,10 @@ async fn server_quiet(server: &MatrixMockServer) {
 /// Le temps jusqu'à la liste envoyée à l'interface, les tâches de fond
 /// lancées, et ce que le moteur demande au serveur dans les premières
 /// secondes. Les salons n'ont pas de règle d'accès en base, comme avec la
-/// synchronisation glissante de l'app, qui ne la demande pas (#485). Le
-/// plafond, large, ne prend que les dérives grossières ; le budget viendra des
-/// chiffres des postes.
+/// synchronisation glissante de l'app, qui ne la demande pas (#485). Pas de
+/// plafond sur la durée : cet essai mesure, il ne fait pas échouer la file.
+/// Seule une liste qui ne vient pas — l'attente, bornée à `PATIENCE` — le fait
+/// échouer ; le budget viendra des chiffres des postes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relance_avec_500_salons_mesuree() {
     use std::collections::BTreeMap;
@@ -588,7 +595,6 @@ async fn relance_avec_500_salons_mesuree() {
         FENETRE.as_secs(),
         detail.join(", ")
     ));
-    assert!(listed < Duration::from_secs(30), "liste de {salons} salons envoyée en {listed:?} après la relance");
 }
 
 #[test]

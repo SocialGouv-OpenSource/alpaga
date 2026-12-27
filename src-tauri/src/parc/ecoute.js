@@ -225,7 +225,8 @@ export class Ecoute {
       envoyer("relire", rang, suite.join(","));
       if (rang !== this.gardee) return;
       this.attendues.add(rang);
-      this.dire(`J’ai entendu «\u00a0${texte.trim()}\u00a0». Je vérifie le nom, un instant…`, "attente");
+      // Sans les mots entendus : ce n'est peut-être pas un ordre.
+      this.dire("Je vérifie le nom, un instant…", "attente");
     } else if (suite === null && seconde) rien();
   }
 

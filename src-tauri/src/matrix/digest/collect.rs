@@ -26,7 +26,7 @@
 //! avant toute coupe, qui pourrait sinon la trancher et en laisser partir le
 //! début.
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, future::Future, time::Duration};
 
 use anyhow::{Context, Result};
 use futures_util::{StreamExt, stream};
@@ -34,13 +34,13 @@ use matrix_sdk::{
     Client, Room, RoomState,
     deserialized_responses::TimelineEvent,
     room::MessagesOptions,
-    ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedUserId, RoomId, UserId},
+    ruma::{EventId, MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, RoomId, UserId},
 };
 use serde_json::Value;
 
 use super::{
     super::{strip_reply_fallback, threads::root_content},
-    DigestScope,
+    DigestExclusion, DigestScope,
     model::{Batch, Cursor, Cursors, Kind, Message},
     recipe,
 };
@@ -80,39 +80,75 @@ const NO_DIRECT_NAME: &str = "Conversation";
 /// Nom de tout autre salon sans nom lisible.
 const NO_CHANNEL_NAME: &str = "Canal sans nom";
 
-/// Collecte le lot de `rooms`, les canaux admis par l'exécution
-/// (`run.rs`, `digest_readable`), chacun depuis son repère de `cursors` ;
-/// sans repère, depuis 24 h environ avant `now` (ms). Un canal en échec ou
-/// trop lent est sauté, compté, journalisé sans contenu. La clé de `service`
-/// est retirée du texte et des noms de chaque message. N'écrit rien.
-pub(super) async fn collect(rooms: Vec<Room>, cursors: &Cursors, now: u64, service: &Service) -> Result<Batch> {
-    collect_within(rooms, cursors, now, ROOM_TIMEOUT, service).await
+/// Collecte le lot de `rooms`, les canaux des réglages encore rejoints
+/// (`rooms_in_scope`), chacun depuis son repère de `cursors` ; sans repère,
+/// depuis 24 h environ avant `now` (ms). Juste avant de lire un canal, dans
+/// le même futur et sans attente entre les deux, `judge` dit ce qui l'exclut
+/// à cet instant (`run.rs` y relit sa règle d'accès sur le serveur) : un canal
+/// exclu n'est pas lu, et compte sous sa raison ([`Batch::excluded`]). Un
+/// canal en échec ou trop lent est sauté, compté, journalisé sans contenu. La
+/// clé de `service` est retirée du texte et des noms de chaque message.
+/// N'écrit rien.
+pub(super) async fn collect<J, F>(
+    rooms: Vec<Room>,
+    judge: J,
+    cursors: &Cursors,
+    now: u64,
+    service: &Service,
+) -> Result<Batch>
+where
+    J: Fn(OwnedRoomId) -> F,
+    F: Future<Output = Option<DigestExclusion>>,
+{
+    collect_within(rooms, judge, cursors, now, ROOM_TIMEOUT, READS, service).await
 }
 
-/// [`collect`], avec le délai de lecture d'un canal en argument. Les canaux
-/// sont lus à plusieurs à la fois et rangés dans l'ordre de leur identifiant ;
-/// les plafonds du lot sont tenus une fois tous les canaux lus, et les
-/// messages gardés prennent leur nom dans le lot à la fin.
-async fn collect_within(
+/// [`collect`], avec le délai de lecture d'un canal et le nombre de canaux
+/// lus en même temps en arguments. Les canaux sont lus à plusieurs à la fois
+/// et rangés dans l'ordre de leur identifiant ; les plafonds du lot sont
+/// tenus une fois tous les canaux lus, et les messages gardés prennent leur
+/// nom dans le lot à la fin.
+async fn collect_within<J, F>(
     rooms: Vec<Room>,
+    judge: J,
     cursors: &Cursors,
     now: u64,
     patience: Duration,
+    at_once: usize,
     service: &Service,
-) -> Result<Batch> {
+) -> Result<Batch>
+where
+    J: Fn(OwnedRoomId) -> F,
+    F: Future<Output = Option<DigestExclusion>>,
+{
+    let judge = &judge;
     // Chaque lecture possède son salon : le futur de la collecte traverse ainsi les fils.
     let reads = stream::iter(rooms)
         .map(|room| async move {
+            // Jugé dans le futur qui le lit, au dernier moment : quand la lecture
+            // commence, sa règle n'a que l'âge de sa relecture, quelle que soit la
+            // durée des lectures passées avant lui. Le futur d'un canal n'est créé
+            // qu'une fois une place libre : aucun verdict n'attend en file.
+            if let Some(why) = judge(room.room_id().to_owned()).await {
+                return (room, Err(why));
+            }
             let read = read_or_skip(&room, cursors.get(room.room_id().as_str()), now, patience, service).await;
-            (room, read)
+            (room, Ok(read))
         })
-        .buffered(READS);
+        .buffered(at_once);
     let mut reads = std::pin::pin!(reads);
     let mut batch = Batch::default();
     while let Some((room, read)) = reads.next().await {
-        let Some(read) = read else {
-            batch.skipped += 1;
-            continue;
+        let read = match read {
+            Err(why) => {
+                *batch.excluded.entry(why).or_default() += 1;
+                continue;
+            }
+            Ok(None) => {
+                batch.skipped += 1;
+                continue;
+            }
+            Ok(Some(read)) => read,
         };
         batch.rooms += 1;
         if let Some(cursor) = read.cursor {

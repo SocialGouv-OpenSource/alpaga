@@ -9,22 +9,37 @@ set -euo pipefail
 export LC_ALL=en_US.UTF-8
 rater() { echo "ÉCHEC : $1" >&2; exit 1; }
 
-# Le moteur de la voix est-il compilé optimisé ? Lu dans les lignes que le compilateur a reçues :
-# VERBOSE=1 les fait écrire à CMake, et cargo garde ce qu'écrit la construction d'une crate.
+# Le moteur de la voix est-il compilé optimisé ? Lu dans les règles de CMake que `make` a exécutées :
+# pour chaque fichier compilé, `third_party` compris, sa ligne de compilation et les options de sa
+# cible. Pas dans ce que `make` écrit : il compile sur plusieurs cœurs, et ses lignes se mélangent.
 optimisee() {
-  local racine=$1 journal lignes objets mauvaises
-  journal=$(find "$racine" -path '*ct2rs-sys*' -type f \( -name output -o -name stdout \) -exec grep -lE 'Built target ctranslate2' {} + | head -2)
-  [ -n "$journal" ] && [ "$(wc -l <<< "$journal")" -eq 1 ] || rater "il faut un seul journal de construction du moteur, lu : « $journal »"
-  lignes=$(mktemp)
-  grep -E '(clang|c\+\+|cc)[^ ]* .* -c [^ ]+\.(c|cc|cpp)$' "$journal" > "$lignes" || rater "aucune ligne de compilation : CMake ne les a pas écrites"
-  # Une ligne par fichier compilé : sinon, il en manque.
-  objets=$(find "$racine" -path '*ct2rs-sys*/build/CMakeFiles/*' -name '*.o' -not -path '*/CompilerIdC*' | wc -l | tr -d ' ')
-  [ "$(wc -l < "$lignes" | tr -d ' ')" = "$objets" ] || rater "$(wc -l < "$lignes") lignes de compilation pour $objets fichiers compilés"
-  # La dernière option -O l'emporte.
-  mauvaises=$(awk '{ o = ""; n = 0; for (i = 1; i <= NF; i++) { if ($i ~ /^-O/) o = $i; if ($i ~ /^-DNDEBUG/) n = 1; if ($i ~ /^-UNDEBUG/) n = 0 } if (o != "-O3" || !n) print }' "$lignes")
-  [ -z "$mauvaises" ] || { head -3 <<< "$mauvaises" >&2; rater "$(wc -l <<< "$mauvaises") lignes sur $objets sans -O3 ou sans NDEBUG"; }
-  echo "Moteur de la voix : $objets fichiers, tous compilés avec -O3 et NDEBUG. Une ligne :"
-  grep -m1 'kernels' "$lignes" || head -1 "$lignes"
+  local racine=$1 construction objets lus objet cible langue ligne options nombre
+  construction=$(find "$racine" -path '*ct2rs-sys*/out/build/CMakeCache.txt')
+  [ -n "$construction" ] && [ "$(wc -l <<< "$construction")" -eq 1 ] || rater "il faut une seule construction du moteur, lu : « $construction »"
+  construction=${construction%/CMakeCache.txt}
+  objets=$(mktemp) lus=$(mktemp)
+  find "$construction" -name '*.o' -not -path '*/CompilerIdC*' > "$objets"
+  while read -r objet; do
+    cible="${objet%.dir/*}.dir"
+    case $objet in
+      *.c.o) langue=C ;;
+      *.cc.o | *.cpp.o) langue=CXX ;;
+      *) rater "langue inconnue : $objet" ;;
+    esac
+    # Une seule ligne le compile. Une option propre à ce fichier s'y lit, après celles de la cible.
+    ligne=$(grep -F -- " -o CMakeFiles/${objet##*/CMakeFiles/} -c " "$cible/build.make") || rater "aucune ligne ne compile $objet"
+    [ "$(wc -l <<< "$ligne")" -eq 1 ] && [[ $ligne = *"\$(${langue}_FLAGS)"* ]] || rater "ligne inattendue pour $objet : $ligne"
+    options=$(sed -n "s/^${langue}_FLAGS = //p" "$cible/flags.make")
+    echo "${ligne/"\$(${langue}_FLAGS)"/$options}"
+  done < "$objets" > "$lus"
+  nombre=$(wc -l < "$objets" | tr -d ' ')
+  [ "$nombre" -gt 0 ] && [ "$(wc -l < "$lus" | tr -d ' ')" = "$nombre" ] || rater "$(wc -l < "$lus") lignes lues pour $nombre fichiers compilés"
+  echo "Options lues, par nombre de fichiers ($(grep -c /third_party/ "$objets") sur $nombre sont de third_party) :"
+  # La dernière option l'emporte.
+  awk '{ o = "sans -O"; n = "sans NDEBUG"; for (i = 1; i <= NF; i++) { if ($i ~ /^-O/) o = $i; if ($i ~ /^-DNDEBUG/) n = "NDEBUG"; if ($i ~ /^-UNDEBUG/) n = "sans NDEBUG" } print o ", " n }' "$lus" | sort | uniq -c | tee "$objets"
+  [ "$(sed 's/^ *[0-9]* //' "$objets")" = "-O3, NDEBUG" ] || rater "des fichiers sans -O3 ou sans NDEBUG"
+  echo "Moteur de la voix : $nombre fichiers, tous compilés avec -O3 et NDEBUG. Une ligne :"
+  grep -m1 kernels "$lus" || head -1 "$lus"
 }
 
 controler() {

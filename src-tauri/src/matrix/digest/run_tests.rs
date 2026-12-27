@@ -24,7 +24,7 @@ use super::{
     super::{
         super::{
             rooms_tests::{joined, open_session, state, sync},
-            session_tests::{Bench, mock_server, open_for, user_id},
+            session_tests::{Bench, FauxServeur, mock_server, open_for, quiet_sliding_sync, user_id},
         },
         DigestAnswers, DigestItem, DigestScope, DigestService, DigestSource, SEEN_KEY,
         model::{Cursor, Kind, Message},
@@ -1423,6 +1423,10 @@ async fn cinquante_syntheses_sont_gardees_et_aucune_n_est_reecrite() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_restes_d_un_lancement_interrompu_s_effacent_a_l_ouverture_de_la_session() {
     let server = mock_server().await;
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425).
+    quiet_sliding_sync(&server).await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
@@ -2651,7 +2655,7 @@ enum Exclude {
 /// dans les réglages, comme la page les a rangés quand ils étaient admis. Le
 /// second canal a déjà un repère. « Lancer maintenant », puis : ce qui est
 /// parti vers iterion, l'état rendu, et le journal.
-async fn run_with_excluded(how: Exclude) -> (Bench, MatrixMockServer, Vec<String>, DigestState, String) {
+async fn run_with_excluded(how: Exclude) -> (Bench, FauxServeur, Vec<String>, DigestState, String) {
     let server = mock_server().await;
     rules_on_server(&server).await;
     let bench = open_session(&server).await;
@@ -2776,8 +2780,9 @@ async fn un_echec_de_relecture_de_la_regle_saute_le_canal() {
 }
 
 /// Une règle d'accès qui tarde au-delà de son délai exclut son canal, sans
-/// retenir la lecture des autres : la règle d'un canal lu ne date que de la
-/// relecture des règles, 20 secondes au plus par vague.
+/// retenir la lecture des autres : la règle d'un canal lu ne date que de sa
+/// relecture, juste avant sa lecture. Le journal compte le canal exclu, sans
+/// dire lequel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_regle_d_acces_trop_lente_exclut_son_canal() {
     const ZETA: &str = "!zeta:localhost";
@@ -2809,6 +2814,8 @@ async fn une_regle_d_acces_trop_lente_exclut_son_canal() {
     assert_eq!(recipe_texts(&received), ["La mise en production est jeudi.", "La recette est finie."]);
     assert!(journal.contains("règle d'accès pas relue"), "{journal}");
     assert!(journal.contains("unknown_rule=1"), "{journal}");
+    let ours: String = journal.lines().filter(|line| line.contains("synthèse")).collect();
+    assert_eq!(leaks(&[("journal", ours.as_str())], &["zeta:localhost", "zeta%3A"]), Vec::<String>::new());
     assert!(took < Duration::from_secs(40), "la lecture a attendu la règle trop lente : {took:?}");
 }
 
