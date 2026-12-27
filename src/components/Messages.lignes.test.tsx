@@ -113,7 +113,7 @@ function html(el: HTMLElement): string {
     for (const [name] of attributes) node.removeAttribute(name);
     for (const [name, value] of attributes) node.setAttribute(name, value);
   }
-  return copy.innerHTML.replace(/_r_[0-9a-z]+_/g, "_r_").replaceAll("><", ">\n<");
+  return copy.innerHTML.replace(/_r_[0-9a-z]+_/g, "_r_").replace(/></g, ">\n<");
 }
 
 /** La même conversation, dessinée de zéro. */
