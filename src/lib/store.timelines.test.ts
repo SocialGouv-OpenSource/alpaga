@@ -93,7 +93,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel } = await import("./store");
+const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, selectTeam } = await import("./store");
 
 const channel = (id: string): Channel => ({
   id,
@@ -234,6 +234,19 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     const reopening = openChannel(LONG, true);
     expect(numbers(LONG)).toHaveLength(HISTORY);
     expect(getState().timelines[LONG]?.loading).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    await reopening;
+    expect(numbers(LONG)).toHaveLength(HISTORY);
+  });
+
+  it("rouvert après une équipe sans canal, que le moteur n'a pas vue passer : rien n'est raccourci (#1489)", async () => {
+    await open(LONG);
+    await scrollToStart(LONG);
+    // L'équipe n'a aucun canal : plus de canal affiché, mais le moteur tient toujours le premier ouvert.
+    selectTeam("equipe-vide");
+    expect(getState().channelId).toBeNull();
+    const reopening = openChannel(LONG, true);
+    expect(numbers(LONG)).toHaveLength(HISTORY);
     await vi.advanceTimersByTimeAsync(100);
     await reopening;
     expect(numbers(LONG)).toHaveLength(HISTORY);
