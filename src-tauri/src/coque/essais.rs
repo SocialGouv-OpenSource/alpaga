@@ -1265,6 +1265,41 @@ fn une_ecoute_ne_dure_pas_sans_personne() {
     assert_eq!(MAX_LISTENING, 1800 * second);
 }
 
+/// Pendant une écoute, la session se relit quatre fois par seconde, et la fenêtre une fois. Dès
+/// que l'écoute se ferme, plus rien ne se relit.
+#[tokio::test]
+async fn la_session_se_relit_quatre_fois_par_seconde() {
+    use std::cell::{Cell, RefCell};
+    /// Quand la session et la fenêtre ont été relues, et ce qui a coupé. En millisecondes, à une
+    /// horloge que seules les pauses font avancer.
+    async fn watched(closes: u64, leaves: u64, hides: u64) -> (Vec<u64>, Vec<u64>, Option<&'static str>) {
+        let (clock, sessions, windows) = (Cell::new(0), RefCell::default(), RefCell::default());
+        let read = |times: &RefCell<Vec<u64>>| {
+            times.borrow_mut().push(clock.get());
+            clock.get()
+        };
+        let why = super::watch(
+            async |pause| clock.set(clock.get() + pause.as_millis() as u64),
+            || clock.get() < closes,
+            || read(&sessions) < leaves,
+            || read(&windows) >= hides,
+        )
+        .await;
+        (sessions.into_inner(), windows.into_inner(), why)
+    }
+    const NEVER: u64 = u64::MAX;
+
+    let quarters: Vec<_> = (1..=10).map(|quarter| quarter * 250).collect();
+    // Fermée à 2,6 s : la relecture suivante n'a pas lieu.
+    assert_eq!(watched(2_600, NEVER, NEVER).await, (quarters, vec![1_000, 2_000], None));
+    assert_eq!(watched(0, 0, 0).await, (vec![], vec![], None));
+    // Session verrouillée à 1,1 s, puis fenêtre masquée à 1,1 s.
+    let (sessions, _, why) = watched(NEVER, 1_100, NEVER).await;
+    assert_eq!((sessions.last(), why), (Some(&1_250), Some("session verrouillée ou quittée")));
+    let (_, windows, why) = watched(NEVER, NEVER, 1_100).await;
+    assert_eq!((windows, why), (vec![1_000, 2_000], Some("fenêtre réduite ou masquée")));
+}
+
 /// Un micro coupé se prouve : sans preuve, la page se ferme, et l'onglet dit pourquoi. Une
 /// page rouverte ou un micro rouvert entre-temps ne paient pas pour la précédente.
 #[test]

@@ -1,5 +1,5 @@
-//! Quelqu'un est-il devant ce poste ? Lu chaque seconde pendant une écoute, qui se coupe sur
-//! une session verrouillée ou passée à une autre personne. Dans le doute, la réponse est non.
+//! Quelqu'un est-il devant ce poste ? Lu quatre fois par seconde pendant une écoute, qui se coupe
+//! sur une session verrouillée ou passée à une autre personne. Dans le doute, la réponse est non.
 
 /// La session est-elle à l'écran, et ouverte ?
 #[cfg(target_os = "macos")]
