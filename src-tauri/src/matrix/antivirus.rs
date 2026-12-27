@@ -701,7 +701,7 @@ impl IncomingResponse for ScanResponse {
 
 #[cfg(test)]
 mod tests {
-    use crate::matrix::session_tests::mock_server;
+    use crate::matrix::session_tests::{FauxServeur, mock_server};
     use std::sync::Arc;
 
     use matrix_sdk::{
@@ -719,7 +719,7 @@ mod tests {
 
     use super::*;
 
-    async fn scanner() -> (MatrixMockServer, Client) {
+    async fn scanner() -> (FauxServeur, Client) {
         let server = mock_server().await;
         server.mock_versions().ok().mount().await;
         let client = server.client_builder().build().await;

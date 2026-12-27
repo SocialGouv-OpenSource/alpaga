@@ -82,21 +82,36 @@ for (const [nom, taille] of [
   });
 }
 
+/** `ARM_MS` de `src/confirmer-adresse.ts`, le temps de lecture. */
+const LECTURE_MS = 1000;
+
 test("un clic avant le temps de lecture, ou juste après un changement de taille, ne décide rien", async ({ page }) => {
+  // Le temps de la page ne passe qu'à la demande : les gestes de l'essai, même lents
+  // sur une machine chargée, ne laissent pas s'écouler le temps de lecture. Arrêtée
+  // avant le chargement, l'horloge le reste pour la page ouverte ensuite.
+  const ouverture = Date.UTC(2026, 0, 5, 9, 0);
+  await page.clock.install({ time: ouverture });
+  await page.clock.pauseAt(ouverture + 60_000);
   await page.setViewportSize({ width: 600, height: 560 });
   await ouvrir(page, { baseUrl: "https://collecte.exemple.net/v1", confirmed: null, token: "jeton" });
   await page.locator("#confirm-key").fill("cle-saisie");
   const confirmer = page.getByRole("button", { name: "Confirmer collecte.exemple.net" });
-  // `force` : un clic aussitôt, sans attendre que Playwright juge le bouton actif.
+  // `force` : cliquer sans attendre que Playwright juge le bouton actif.
   await confirmer.click({ force: true });
   expect(await decisions(page)).toEqual([]);
   await expect(page.locator("#confirm-status")).toContainText("Lisez l’adresse avant de décider");
+  // Une milliseconde avant la fin du temps de lecture, un clic ne décide toujours rien.
+  await page.clock.runFor(LECTURE_MS - 1);
+  await confirmer.click({ force: true });
+  expect(await decisions(page)).toEqual([]);
+  await page.clock.runFor(1);
   await expect(confirmer).not.toHaveAttribute("aria-disabled", "true");
   // La fenêtre change de taille, comme sous un zoom : le temps de lecture repart.
   await page.setViewportSize({ width: 580, height: 540 });
   await expect(confirmer).toHaveAttribute("aria-disabled", "true");
   await confirmer.click({ force: true });
   expect(await decisions(page)).toEqual([]);
+  await page.clock.runFor(LECTURE_MS);
   await expect(confirmer).not.toHaveAttribute("aria-disabled", "true");
   await confirmer.click();
   await expect.poll(() => decisions(page)).toEqual([

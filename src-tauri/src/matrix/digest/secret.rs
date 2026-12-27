@@ -62,13 +62,28 @@ pub(super) async fn service(store: &SavedStore<'_>, base_url: &str) -> Result<Op
 pub(super) const SETTINGS_HOLD_KEY: &str =
     "Réglages refusés\u{a0}: la consigne ou une réponse contient la clé du service.";
 
+/// Le refus de réglages dont l'adresse du service porte une clé.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) const ADDRESS_HOLDS_KEY: &str = "Adresse du service refusée\u{a0}: elle contient la clé du service.";
+
+/// L'adresse `url` porte la clé `key`, quelle que soit la casse : la
+/// vérification de l'adresse met son hôte en minuscules avant qu'elle ne soit
+/// rangée, et une clé tapée comme sous-domaine y arrive ainsi.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) fn address_holds_key(url: &str, key: &str) -> bool {
+    Service::new(String::new(), key.to_lowercase()).names_key(&url.to_lowercase())
+}
+
 /// Le refus de réglages dont un texte saisi porte la clé `key` du service de
-/// `base_url` ; rien sinon. Le nom du modèle va à la page, et en argument à
-/// iterion ; la consigne et les réponses de l'assistant vont à la page, à
-/// chaque état. Aucun ne doit la porter.
+/// `base_url` ; rien sinon. L'adresse du service et le nom du modèle vont à la
+/// page, le second aussi en argument à iterion ; la consigne et les réponses
+/// de l'assistant vont à la page, à chaque état. Aucun ne doit la porter.
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) fn key_refusal(base_url: &str, key: &str, config: &super::DigestConfig) -> Option<&'static str> {
     let service = Service::new(base_url.to_owned(), key.to_owned());
+    if address_holds_key(&config.service.base_url, key) {
+        return Some(ADDRESS_HOLDS_KEY);
+    }
     if service.names_key(&config.service.model) {
         return Some(crate::iterion::workflow::MODEL_HOLDS_KEY);
     }

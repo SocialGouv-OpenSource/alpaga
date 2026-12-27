@@ -79,6 +79,12 @@ Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il affiche un écra
 - **Ouvrir quand même.** Alpaga charge vos conversations comme d’habitude.
 - **Ouvrir Tchap web.** Vos conversations s’ouvrent dans votre navigateur, en attendant.
 
+### Si le serveur Tchap est en panne
+
+Alpaga s’ouvre quand même, avec les canaux et les messages déjà reçus sur cet appareil. Un bandeau vous dit que la connexion au serveur est perdue. Si c’est votre appareil qui n’a plus de réseau, le bandeau vous le dit aussi. Les nouveaux messages arrivent au retour du serveur, sans relancer Alpaga.
+
+Si votre session n’est pas encore vérifiée, Alpaga attend le retour du serveur pour s’ouvrir, et vous le dit.
+
 Les nouveautés de chaque version sont décrites dans les [notes de version](../CHANGELOG.md).
 
 ## Se connecter
@@ -171,7 +177,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 - **Noms en couleur.** Dans « Apparence », cochez « Noms en couleur » : le nom de chaque auteur prend la couleur de son avatar, pour mieux suivre qui parle. Ce choix vaut pour cet appareil.
 - **Garder un message de côté.** Le bouton « Enregistrer » d’un message l’ajoute à « Enregistrés », en haut de la liste des canaux. Vous les retrouvez sur tous vos appareils connectés à votre compte, le bureau comme le téléphone, et vous seul les voyez. Un message en cours d’envoi s’enregistre une fois parti.
 - **Joindre un fichier.** Touchez ou cliquez le trombone de la zone de saisie, glissez des fichiers sur la conversation, ou collez une image (Ctrl V, ⌘ V sur Mac). Chaque fichier s’affiche au-dessus de la zone de saisie, avec un bouton pour le retirer, et part quand vous envoyez le message. Au téléphone, le trombone propose de choisir des photos, d’en prendre une ou de choisir des fichiers. Un fichier peut faire 20 Mio au plus. Une photo part sans sa position ni le nom de l’appareil qui l’a prise.
-- **Recevoir une image ou un fichier.** L’antivirus de Tchap l’analyse d’abord : « Analyse antivirus… » s’affiche en attendant sa réponse. Ensuite, une image s’affiche dans le message, et un fichier apparaît en carte, avec son nom, son type et sa taille. Un fichier refusé par l’antivirus apparaît en rouge, sans aperçu : Alpaga ne le télécharge jamais. Cliquez une image pour l’ouvrir en grand et la copier. Sur ordinateur, ← et → (ou les flèches de part et d’autre de l’image) passent aux autres images du canal ; « + » et « − » (ou les boutons de la barre, un double clic, ou un pincement du pavé tactile) zooment, « 0 » rend l’image entière, et l’image zoomée se déplace en la faisant glisser ou avec les quatre flèches du clavier (les flèches de part et d’autre de l’image passent toujours aux autres images) ; « Télécharger » enregistre une pièce jointe dans votre dossier Téléchargements.
+- **Recevoir une image ou un fichier.** L’antivirus de Tchap l’analyse d’abord : « Analyse antivirus… » s’affiche en attendant sa réponse. Ensuite, une image s’affiche dans le message, et un fichier apparaît en carte, avec son nom, son type et sa taille. Un fichier refusé par l’antivirus apparaît en rouge, sans aperçu : Alpaga ne le télécharge jamais. Cliquez une image pour l’ouvrir en grand et la copier. Sur ordinateur, ← et → (ou les flèches de part et d’autre de l’image) passent aux autres images du canal ; « + » et « − » (ou les boutons de la barre, un double clic, ou un pincement du pavé tactile) zooment, « 0 » rend l’image entière, et l’image zoomée se déplace en la faisant glisser ou avec les quatre flèches du clavier (les flèches de part et d’autre de l’image passent toujours aux autres images) ; « Télécharger » enregistre une pièce jointe dans votre dossier Téléchargements. Chaque cran de zoom est annoncé aux lecteurs d’écran (« Zoom 150 % », « Taille d’origine » quand l’image redevient entière).
 - **Envoyer un message vocal.** Sur Mac, cliquez sur le micro de la zone de saisie : l’enregistrement commence, avec sa durée. « Arrêter » le termine ; réécoutez-le, puis « Envoyer », ou « Jeter ». Il part comme ceux de Tchap, que les autres écoutent dans Tchap ou dans Alpaga, et s’arrête de lui-même au bout de 5 minutes. La première fois, macOS vous demande d’autoriser Alpaga à utiliser le micro. Alpaga n’y accède qu’après votre clic. Sous Windows, sous Linux et au téléphone, l’enregistrement viendra plus tard.
 - **Écouter un message vocal, regarder une vidéo.** Sur la carte d’un son ou d’une vidéo, après l’antivirus, le bouton « Écouter » (ou « Regarder ») le lit dans la conversation, avec lecture, pause, durée et avancée. Rien n’est téléchargé avant ce clic, et le fichier n’est jamais enregistré sur l’ordinateur. Si votre système ne sait pas lire ce format, la carte le dit : téléchargez alors le fichier. Au téléphone, enregistrez-le ou partagez-le sous Android ; sur iPhone, ouvrez le fichier depuis un ordinateur.
 
@@ -205,7 +211,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - ouvert ou non aux externes. Ce dernier choix est définitif.
 - **Gérer un canal.** Le menu du canal permet, selon vos droits :
   - d’inviter des personnes, par l’annuaire ou par adresse e-mail ;
-  - de voir les membres, de changer leur rôle ou de les retirer ;
+  - de voir les membres, de changer leur rôle ou de les retirer. « Filtrer les membres » montre d’abord les personnes dont le nom correspond, puis celles de l’organisation cherchée ;
   - de modifier le nom et la description ;
   - de copier le lien du canal ;
   - de voir ses fichiers (« Fichiers du canal ») et ses messages épinglés (« Messages épinglés »).
