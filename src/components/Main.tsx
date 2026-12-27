@@ -7,6 +7,7 @@ import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "..
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
 import { openExternal } from "../lib/links";
+import { DOWN_BANNER } from "../lib/panne";
 import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
@@ -87,7 +88,7 @@ function SessionBanner() {
         <div className="banner">
           <IconAlert />
           <span style={{ flex: 1 }}>
-            Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+            {DOWN_BANNER[syncDown]}
           </span>
         </div>
       )}
