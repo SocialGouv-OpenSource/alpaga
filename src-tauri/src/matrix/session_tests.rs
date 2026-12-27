@@ -645,6 +645,10 @@ async fn reprise_de_la_session_puis_deconnexion() {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     server.mock_logout().ok().expect(1).named("déconnexion").mount().await;
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425).
+    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -822,6 +826,10 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
         .named("fichier demandé comme image")
         .mount(server.server())
         .await;
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425).
+    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -884,6 +892,10 @@ async fn piece_jointe_enregistree_dans_telechargements() {
         .named("fichier infecté téléchargé")
         .mount(server.server())
         .await;
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf, comme dans `piece_jointe_analysee_avant_tout_telechargement`
+    // (#1425).
+    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -1114,6 +1126,10 @@ async fn fichier_joint_envoye_dans_le_salon() {
         .named("téléversement de trop")
         .mount(server.server())
         .await;
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf, comme dans `piece_jointe_analysee_avant_tout_telechargement`
+    // (#1425).
+    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");

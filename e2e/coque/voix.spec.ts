@@ -628,6 +628,16 @@ for (const qui of ["la personne", "la coque"])
     await expect(page.locator("#aide")).toBeFocused();
   });
 
+test("l'aide laisse un lecteur d'écran dire l'état du micro avant son texte", async ({ page }) => {
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const aide = page.locator("#guide");
+  // Sans ce rôle écrit, NVDA fait du texte de l'aide la description du dialogue, et la lit d'abord (#1509).
+  await expect(aide).toHaveAttribute("role", "dialog");
+  await expect(aide).not.toHaveAttribute("aria-describedby");
+  // Il lit ensuite l'aide dans l'ordre de la page.
+  expect(await aide.evaluate((el) => [...el.querySelectorAll("p, li, h3, #exemples")][0].id)).toBe("guide-etat");
+});
+
 test("un lecteur d'écran trouve un seul bouton du micro et un seul état, aide ouverte ou non", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Seul Chromium, le moteur de Windows, montre cet arbre.");
   await ecouter(page);

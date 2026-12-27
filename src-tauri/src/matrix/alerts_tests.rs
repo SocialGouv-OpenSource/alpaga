@@ -22,7 +22,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, PATIENCE, open_for, user_id};
+use super::session_tests::{Bench, PATIENCE, open_for, quiet_sliding_sync, user_id};
 use crate::notifications::{Unread, badge_count, unread, wants_banner};
 
 /// Un canal de trois membres, où l'utilisateur n'a réglé aucune notification.
@@ -96,6 +96,10 @@ async fn session_with_rooms(server: &MatrixMockServer) -> Bench {
 }
 
 async fn open_with_rooms(server: &MatrixMockServer, bench: Bench) -> Bench {
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425).
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     bench.store_session(&server.uri(), "base");
     bench.add_store("base");

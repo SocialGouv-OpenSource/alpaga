@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::{
     messages_tests::{received, segment_after},
-    session_tests::{Bench, PATIENCE, open_for, user_id},
+    session_tests::{Bench, PATIENCE, open_for, quiet_sliding_sync, user_id},
 };
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
@@ -87,7 +87,13 @@ async fn sync(bench: &Bench, server: &MatrixMockServer, response: Value) {
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé : le
 /// message de l'autre membre, et dans son fil la réponse du troisième.
+///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de
+/// neuf (`quiet_sliding_sync`). Refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : les messages affichés ne reviendraient plus
+/// (#1425, comme #1298).
 async fn session_with_room(server: &MatrixMockServer) -> Bench {
+    quiet_sliding_sync(server).await;
     server.mock_versions().ok().mount().await;
     // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;

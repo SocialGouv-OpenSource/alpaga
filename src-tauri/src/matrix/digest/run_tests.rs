@@ -24,7 +24,7 @@ use super::{
     super::{
         super::{
             rooms_tests::{joined, open_session, state, sync},
-            session_tests::{Bench, mock_server, open_for, user_id},
+            session_tests::{Bench, mock_server, open_for, quiet_sliding_sync, user_id},
         },
         DigestAnswers, DigestItem, DigestScope, DigestService, DigestSource, SEEN_KEY,
         model::{Cursor, Kind, Message},
@@ -1423,6 +1423,10 @@ async fn cinquante_syntheses_sont_gardees_et_aucune_n_est_reecrite() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn les_restes_d_un_lancement_interrompu_s_effacent_a_l_ouverture_de_la_session() {
     let server = mock_server().await;
+    // La synchronisation glissante de l'app reçoit une réponse sans rien de
+    // neuf : refusée, elle ferait vider le cache d'événements au bout de 5 s
+    // (#1425).
+    quiet_sliding_sync(&server).await;
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
