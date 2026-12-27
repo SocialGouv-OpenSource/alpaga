@@ -952,6 +952,29 @@ async fn une_attente_divergente_qui_porte_la_cle_dans_son_hote_est_refusee() {
     assert_eq!(stored_key(&bench).await, Some((KEY.to_owned(), SERVICE.to_owned())), "la clé rangée a changé");
 }
 
+/// Une clé non ASCII tapée comme sous-domaine : l'hôte est rangé en punycode,
+/// où elle ne se lit plus en clair, mais s'en décode. Saisie ensuite dans la
+/// fenêtre, elle est refusée, et rien n'est rangé pour cette adresse.
+#[cfg(all(desktop, not(sans_tauri)))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_non_ascii_tapee_dans_l_hote_n_est_pas_rangee() {
+    const NON_ASCII: &str = "clé-factice-non-ascii-1540";
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    bench
+        .service
+        .clone()
+        .digest_configure(config_at(&format!("https://{NON_ASCII}.exemple.fr/v1")))
+        .await
+        .expect("réglages rangés");
+    let pending = pending_url(&bench).await.expect("une adresse en attente");
+    assert!(pending.starts_with("https://xn--"), "l'hôte n'est pas en punycode : {pending}");
+    let refused = decide(&bench, true, Some(NON_ASCII)).await.expect_err("clé rangée");
+    assert!(format!("{refused:#}").contains("hors ASCII"), "{refused:#}");
+    assert_eq!(stored_key(&bench).await, None, "la clé est rangée");
+    assert!(!read_state(&bench).await.has_key, "la page reçoit une clé rangée");
+}
+
 /// L'adresse du service va à la page : une adresse dont le chemin porte la clé
 /// est refusée, que la clé arrive par la fenêtre de confirmation ou soit déjà
 /// rangée, et la clé n'en est pas rangée.
@@ -1445,6 +1468,8 @@ async fn une_cle_mal_formee_est_refusee_sans_rien_ranger() {
             "\u{feff}cle-secrete",
             "Clé du service refusée_: elle contient",
         ),
+        ("clé avec une lettre accentuée", "clé-secrète-factice", "elle contient une lettre accentuée"),
+        ("clé en pleine largeur", "ｃｌｅ-ｓｅｃｒｅｔｅ", "elle contient une lettre accentuée"),
     ] {
         let message = format!("{:#}", decide(&bench, true, Some(key)).await.unwrap_err());
         assert!(message.contains(&nbsp(expected)), "{what} : {message}");
