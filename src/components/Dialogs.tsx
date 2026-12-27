@@ -464,7 +464,7 @@ export function QuickSwitcher() {
             <IconClose />
           </button>
         </div>
-        <div className="switch-list" id="switch-list" role="listbox" ref={list}>
+        <div className="switch-list" id="switch-list" role="listbox" aria-label="Résultats" ref={list}>
           {items.map((item, i) => [
             // Intitulés avant la première équipe et la première personne de l’annuaire.
             i === rooms.length && item.kind === "team" && (

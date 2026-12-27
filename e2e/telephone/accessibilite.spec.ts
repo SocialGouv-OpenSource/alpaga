@@ -66,6 +66,15 @@ test("aucun contrôle, image ni fenêtre sans nom, dans chaque onglet et dans un
   expect(await sansNom(canal), "canal").toEqual([]);
 });
 
+test("« Aller à… » : la liste des résultats porte un nom, rien sans nom dans la feuille (#1472)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: "Aller à un canal ou une personne" }).tap();
+  const feuille = page.getByRole("dialog", { name: "Aller à un canal, une personne ou une équipe" });
+  await expect(feuille).toBeVisible();
+  await expect(feuille.getByRole("listbox", { name: "Résultats" })).toBeVisible();
+  expect(await sansNom(feuille), "Aller à…").toEqual([]);
+});
+
 test("recherche : le nombre de résultats est annoncé, et suit les résultats (#174)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await onglets(page).getByRole("button", { name: /^Rechercher$/ }).tap();
