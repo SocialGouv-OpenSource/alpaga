@@ -178,6 +178,8 @@ async fn relancer(bench: &mut Bench) -> (usize, usize) {
     let debut = Instant::now();
     tauri::async_runtime::spawn(bench.service.clone().restore());
     attendre_etat(bench, deja.0, "ready").await;
+    // Dès cet instant l'interface ouvre un canal : la session doit être en place.
+    bench.service.client().await.expect("ouverte avant que la session soit en place");
     println!("ouverte en {:?}", debut.elapsed());
     deja
 }
