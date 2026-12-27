@@ -1109,29 +1109,32 @@ impl MatrixService {
         // elle ne retient ni l'ouverture, ni les changements qui suivent.
         let on_server = backup_on_server(&client);
         pin_mut!(on_server);
+        let mut asking = false;
+        // Faux quand seule cette réponse vient d'arriver : pas de nouvelle question.
+        let mut changed = true;
         loop {
-            let mut asking = !backups.are_enabled().await;
-            if asking {
-                on_server.set(backup_on_server(&client));
-            } else {
-                self.set_keys_missing(false);
+            if changed {
+                asking = !backups.are_enabled().await;
+                if asking {
+                    on_server.set(backup_on_server(&client));
+                } else {
+                    self.set_keys_missing(false);
+                }
+                self.apply_verification(verification.get(), encryption.recovery().state());
             }
-            self.apply_verification(verification.get(), encryption.recovery().state());
-            loop {
-                tokio::select! {
-                    next = verification.next() => if next.is_none() { return },
-                    next = recovery_states.next() => if next.is_none() { return },
-                    next = backup_states.next() => if next.is_none() { return },
-                    () = &mut initialized, if initializing => initializing = false,
-                    missing = &mut on_server, if asking => {
-                        asking = false;
-                        if self.set_keys_missing(missing) {
-                            self.apply_verification(verification.get(), encryption.recovery().state());
-                        }
-                        continue;
+            changed = true;
+            tokio::select! {
+                next = verification.next() => if next.is_none() { break },
+                next = recovery_states.next() => if next.is_none() { break },
+                next = backup_states.next() => if next.is_none() { break },
+                () = &mut initialized, if initializing => initializing = false,
+                missing = &mut on_server, if asking => {
+                    asking = false;
+                    changed = false;
+                    if self.set_keys_missing(missing) {
+                        self.apply_verification(verification.get(), encryption.recovery().state());
                     }
                 }
-                break;
             }
         }
     }
