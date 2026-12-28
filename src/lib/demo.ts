@@ -87,6 +87,8 @@ const DIRECTORY: Person[] = [
   { userId: "@antoine.bernard:demo", name: "Antoine Bernard", avatar: null, email: null, external: false },
   { userId: "@elodie.fontaine:demo", name: "Élodie Fontaine", avatar: null, email: null, external: false },
   { userId: "@paul.durand:externe.demo", name: "Paul Durand (prestataire)", avatar: null, email: null, external: true },
+  // Externe que personne ne connaît : dans aucun canal.
+  { userId: "@nora.lemoine:externe.demo", name: "Nora Lemoine (partenaire)", avatar: null, email: null, external: true },
 ];
 
 /** Membre fictif ; les droits sur lui se calculent à la lecture. */
@@ -1803,6 +1805,13 @@ export function createDemoBackend(): Backend {
         canMentionRoom: mine !== "member",
       };
     },
+    knownPeople: async (roomIds): Promise<Person[]> => {
+      const known = new Map<string, Person>();
+      for (const { userId, name, avatar, external, invited } of roomIds.flatMap((id) => place(id).seats))
+        if (userId !== ME && !invited && !ignoredUsers.has(userId)) known.set(userId, { userId, name, avatar, email: null, external });
+      return [...known.values()];
+    },
+    knownIgnored: async () => [...ignoredUsers],
     searchPeople: async (term): Promise<Person[]> => {
       const t = term.trim().toLowerCase();
       if (t.length < 2) return [];

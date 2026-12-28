@@ -148,6 +148,9 @@ mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
 mod keywords;
+mod known_people;
+#[cfg(test)]
+mod known_people_tests;
 mod leaving;
 mod left_rooms;
 mod memory;

@@ -201,7 +201,8 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 ## Messages directs
 
-- Pour écrire à quelqu’un, cliquez sur « Nouveau message », dans la section Messages directs, et cherchez la personne dans l’annuaire de Tchap.
+- Pour écrire à quelqu’un, cliquez sur « Nouveau message », dans la section Messages directs, et cherchez la personne par son nom.
+- Dans toutes les recherches de personnes, les personnes que vous connaissez viennent en premier : celles de vos conversations privées, les plus récentes en tête, puis les membres des canaux de l’équipe ouverte. L’annuaire de Tchap s’ajoute dessous dès qu’il répond. D’un canal que vous n’avez jamais ouvert sur cet appareil, Alpaga ne connaît souvent que les personnes qui y ont écrit récemment : les autres se trouvent par l’annuaire. Une personne que vous ignorez ne se trouve que par l’annuaire.
 - Si vous avez déjà une conversation avec elle, cette conversation s’ouvre. Sinon, elle n’est créée qu’à votre premier message.
 - Cliquez sur le nom ou la photo de l’auteur d’un message (au téléphone, touchez-les) : sa fiche s’ouvre, avec son adresse e-mail à copier et un bouton « Envoyer un message ».
 
@@ -212,7 +213,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - ouvert à toute l’équipe, ou sur invitation ;
   - ouvert ou non aux externes. Ce dernier choix est définitif.
 - **Gérer un canal.** Le menu du canal permet, selon vos droits :
-  - d’inviter des personnes, par l’annuaire ou par adresse e-mail ;
+  - d’inviter des personnes, par leur nom ou par adresse e-mail. Sans rien taper, la fenêtre propose déjà des personnes que vous connaissez et qui ne sont pas dans le canal ;
   - de voir les membres, de changer leur rôle ou de les retirer. « Filtrer les membres » montre d’abord les personnes dont le nom correspond, puis celles de l’organisation cherchée ;
   - de modifier le nom et la description ;
   - de copier le lien du canal ;
