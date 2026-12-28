@@ -5,7 +5,7 @@ type Transformed = { readable: ReadableStream; writable: WritableStream; options
 
 (self as unknown as { onrtctransform: (event: { transformer: Transformed }) => void }).onrtctransform = ({ transformer }) => {
   const count = { sealed: 0, bare: 0 };
-  transformer.readable
+  void transformer.readable
     .pipeThrough(
       new TransformStream<{ data: ArrayBuffer }>({
         transform(frame, controller) {
