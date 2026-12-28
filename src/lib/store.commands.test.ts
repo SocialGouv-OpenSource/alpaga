@@ -2,7 +2,7 @@
 // part comme texte par erreur. Ici, un faux moteur note les appels du store.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Backend, BackendEvents, BrowseItem, Channel } from "./types";
+import type { Backend, BackendEvents, BrowseItem, Channel, Message } from "./types";
 
 const ROOM = "!canal:exemple.org";
 const OTHER = "!autre:exemple.org";
@@ -114,6 +114,14 @@ describe("commandes « / » (#742)", () => {
     vi.unstubAllGlobals();
   });
 
+  /** Le prochain message attend ; rend ce qui le fait entrer dans la conversation, ou refuser. */
+  const held = () => {
+    let take = () => {};
+    let refuse = (_: Error) => {};
+    turns.push(new Promise<void>((resolve, reject) => ([take, refuse] = [resolve, reject])));
+    return { take: () => take(), refuse: () => refuse(new Error("refusé")) };
+  };
+
   it("/me : une action, pas un message", async () => {
     await type("/me arrive dans 5 minutes");
     expect(calls).toEqual([["sendEmote", ROOM, null, "arrive dans 5 minutes"]]);
@@ -127,28 +135,22 @@ describe("commandes « / » (#742)", () => {
     expect(getState().toast).toMatch(/après \/me/);
   });
 
-  /** Le prochain message attend ; rend ce qui le fait entrer dans la conversation, ou refuser. */
-  const held = () => {
-    let take = () => {};
-    let refuse = (_: Error) => {};
-    turns.push(new Promise<void>((resolve, reject) => ([take, refuse] = [resolve, reject])));
-    return { take: () => take(), refuse: () => refuse(new Error("refusé")) };
-  };
-
-  it("envoi en cours (#1631) : dit après une demi-seconde, compté, annoncé une fois, et parti à la fin", async () => {
+  it("envoi en cours (#1631) : dit après une demi-seconde, annoncé une fois après deux, compté, et parti à la fin", async () => {
     const [first, second] = [held(), held()];
     const one = send(ROOM, null, "Bonjour");
     await vi.advanceTimersByTimeAsync(store.SENDING_SHOWN - 1);
     expect(getState().sending).toEqual({});
     await vi.advanceTimersByTimeAsync(1);
     expect(getState().sending).toEqual({ [ROOM]: 1 });
+    expect(getState().spoken).toBeNull();
+    await vi.advanceTimersByTimeAsync(store.SENDING_SPOKEN - store.SENDING_SHOWN);
     expect(getState().spoken).toBe("Envoi en cours…");
     await vi.advanceTimersByTimeAsync(6_000);
     expect(getState().spoken).toBeNull();
 
     // Le second change le nombre affiché, sans nouvelle annonce.
     const two = send(ROOM, null, "La suite");
-    await vi.advanceTimersByTimeAsync(store.SENDING_SHOWN);
+    await vi.advanceTimersByTimeAsync(store.SENDING_SPOKEN);
     expect(getState().sending).toEqual({ [ROOM]: 2 });
     expect(getState().spoken).toBeNull();
     first.take();
@@ -219,8 +221,34 @@ describe("commandes « / » (#742)", () => {
     await sending;
     // Un avis répété s'efface 100 ms avant de revenir (`notify`).
     await vi.advanceTimersByTimeAsync(200);
-    expect(getState().drafts[ROOM]).toBe(`${text}\nLa suite`);
+    expect(getState().drafts[ROOM]).toBe(`${text}\n\nLa suite`);
     expect(getState().toast).toBe("Message non envoyé\u00a0: refusé");
+  });
+
+  it("deux messages refusés de suite reviennent dans leur ordre, avec leurs mentions et la première citation (#1631)", async () => {
+    const mention = (name: string) => ({ label: `@${name}`, userId: `@${name.toLowerCase()}:exemple.org` });
+    const quoted = (eventId: string) =>
+      ({ eventId, senderName: "Marie", body: "Extrait", kind: "text", sendState: null }) as Message;
+    vi.stubGlobal("document", { hasFocus: () => true, querySelector: () => null });
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    const [first, second] = [held(), held()];
+    const go = (text: string, name: string, cited: string) => {
+      store.setDraft(ROOM, text);
+      store.addMention(ROOM, mention(name), false);
+      store.startReply(ROOM, null, quoted(cited));
+      return send(ROOM, null, text);
+    };
+    const one = go("Un @Anne", "Anne", "$un");
+    const two = go("Deux @Bruno", "Bruno", "$deux");
+    setDraft(ROOM, "Trois @Chloe");
+    store.addMention(ROOM, mention("Chloe"), false);
+    first.refuse();
+    await one;
+    second.refuse();
+    await two;
+    expect(getState().drafts[ROOM]).toBe("Un @Anne\n\nDeux @Bruno\n\nTrois @Chloe");
+    expect(getState().mentionRefs[ROOM].map((ref) => ref.label).sort()).toEqual(["@Anne", "@Bruno", "@Chloe"]);
+    expect(getState().replying[ROOM]?.eventId).toBe("$un");
   });
 
   it("refusé après un changement de compte : le texte ne passe pas au compte suivant (#1631)", async () => {

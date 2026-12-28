@@ -27,7 +27,7 @@ test("un message qui attend se dit, puis la ligne part quand il est dans la conv
   await expect(ligne).toBeVisible();
   const avecLigne = await saisie.boundingBox();
   await envoyer("Second message");
-  await expect(ligne).toHaveText("Envoi de 2 messages…");
+  await expect(ligne).toHaveText("Envoi de 2\u00a0messages…");
 
   const messages = zone.locator(".msg[data-id]");
   await expect(messages.last()).toContainText("Second message");

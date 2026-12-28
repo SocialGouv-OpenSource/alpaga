@@ -1381,6 +1381,7 @@ function forgetAccount() {
   pendingLayout = null;
   openInEngine.clear();
   underway = new Map();
+  givenBack.clear();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -2684,25 +2685,40 @@ const setMentionRefs = (key: string, refs: MentionRef[]) =>
 /** Le compte ouvert, ou null. */
 const account = () => (state.session.kind === "ready" ? state.session.userId : null);
 
+/** Textes refusés déjà revenus en tête d’une zone de saisie. */
+const givenBack = new Map<string, string>();
+
 /**
  * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
  * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
+ * Plusieurs refus de suite reviennent dans l’ordre des messages.
  */
 function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
   if (account() !== author) return;
-  const since = state.drafts[key] ?? "";
-  setDraft(key, since.trim() ? `${text}\n${since}` : text);
+  const draft = state.drafts[key] ?? "";
+  // Retouché ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
+  const kept = givenBack.get(key) ?? "";
+  const before = draft.startsWith(kept) ? kept : "";
+  const head = before ? `${before}\n\n${text}` : text;
+  const since = draft.slice(before.length).replace(/^\n+/, "");
+  setDraft(key, since.trim() ? `${head}\n\n${since}` : head);
   setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+  givenBack.set(key, head);
 }
 
 /** En deçà, l’attente d’un envoi ne se dit pas : le message est presque toujours déjà affiché. */
 export const SENDING_SHOWN = 500;
+/** Le lecteur d’écran ne le dit que plus tard : un aperçu un peu long ne le fait pas parler. */
+export const SENDING_SPOKEN = 2000;
 
-/** Envois en cours par clé de timeline, affichés ou non. Remplacé au changement de compte. */
-let underway = new Map<string, number>();
+/**
+ * Envois en cours par clé de timeline, affichés ou non, et si cette attente a été annoncée.
+ * Remplacé au changement de compte.
+ */
+let underway = new Map<string, { count: number; spoken: boolean }>();
 
 /** La phrase de l’attente : sous la zone de saisie, et une fois au lecteur d’écran. */
-export const sendingText = (count: number) => (count > 1 ? `Envoi de ${count} messages…` : "Envoi en cours…");
+export const sendingText = (count: number) => (count > 1 ? `Envoi de ${count} messages…` : "Envoi en cours…");
 
 /**
  * Suit un envoi jusqu’à ce que le moteur l’ait pris, ou refusé (#1631). Un message peut attendre
@@ -2712,31 +2728,30 @@ export const sendingText = (count: number) => (count > 1 ? `Envoi de ${count} me
 async function followed<T>(roomId: string, threadRoot: string | null, sent: Promise<T>): Promise<T> {
   const key = tlKey(roomId, threadRoot);
   const mine = underway;
-  const count = (by: number) => {
-    const now = (mine.get(key) ?? 0) + by;
-    if (now > 0) mine.set(key, now);
-    else mine.delete(key);
-    return now;
-  };
   const show = (now: number) =>
     setState((s) => {
       const { [key]: _before, ...rest } = s.sending;
       return { sending: now > 0 ? { ...rest, [key]: now } : rest };
     });
-  const started = count(1);
-  if (state.sending[key]) show(started);
-  const timer = window.setTimeout(() => {
-    if (mine !== underway || state.sending[key]) return;
-    const now = mine.get(key) ?? 0;
-    show(now);
-    announce(sendingText(now));
+  const wait = mine.get(key) ?? { count: 0, spoken: false };
+  mine.set(key, wait);
+  wait.count++;
+  if (state.sending[key]) show(wait.count);
+  const shown = window.setTimeout(() => {
+    if (mine === underway && !state.sending[key]) show(wait.count);
   }, SENDING_SHOWN);
+  const spoken = window.setTimeout(() => {
+    if (mine !== underway || wait.spoken) return;
+    wait.spoken = true;
+    announce(sendingText(wait.count));
+  }, SENDING_SPOKEN);
   try {
     return await sent;
   } finally {
-    window.clearTimeout(timer);
-    const left = count(-1);
-    if (mine === underway && state.sending[key]) show(left);
+    window.clearTimeout(shown);
+    window.clearTimeout(spoken);
+    if (--wait.count === 0) mine.delete(key);
+    if (mine === underway && state.sending[key]) show(wait.count);
   }
 }
 
