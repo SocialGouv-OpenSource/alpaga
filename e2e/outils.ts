@@ -298,6 +298,16 @@ export function rendreMuet() {
       SonMuet.prototype = Son.prototype;
       window.Audio = SonMuet;
     }
+    // Un élément créé par createElement("audio"), jamais mis dans la page, puis lu par
+    // play() : son loadstart n'atteint pas la fenêtre et le constructeur Audio ne le voit
+    // pas. On met le volume réel à zéro juste avant de lire. Une surcouche d'essai
+    // (son-notifications) s'ajoute par-dessus et appelle celle-ci : l'ordre tient, car
+    // rendreMuet est posée en premier.
+    const jouer = media.play;
+    media.play = function (this: HTMLMediaElement) {
+      ecrire.call(this, 0);
+      return jouer.call(this);
+    };
   }
 }
 

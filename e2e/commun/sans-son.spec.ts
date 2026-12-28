@@ -1,42 +1,71 @@
 // Aucun son ne sort d'un essai (#1617) : la mise en sourdine de `rendreMuet`
-// (e2e/outils.ts), posée sur chaque page, tient — prouvée sans jouer de son.
-// WebKit joue le son même sans fenêtre, et un relevé répété d'un message vocal
-// rejouait sans fin une note de 440 Hz dans les haut-parleurs du poste. Ce fichier
+// (e2e/outils.ts), posée sur chaque page, tient — prouvée avec le fichier silencieux
+// de `silence()`, sans jamais de son audible. WebKit joue le son même sans fenêtre, et
+// un relevé répété d'un message vocal rejouait sans fin une note de 440 Hz. Ce fichier
 // est dans `commun` : il passe sous Chromium comme sous WebKit.
-import { expect, test } from "../outils";
+import { expect, silence, test } from "../outils";
 
 test("aucun son ne peut sortir d'un essai", async ({ page, depart }) => {
   await page.goto(depart);
-  const etat = await page.evaluate(() => {
+  const etat = await page.evaluate(async (wav) => {
     type Fenetre = { __volumeReel: (el: HTMLMediaElement) => number; __gainVersSortie?: { gain: { value: number } } };
     const w = window as unknown as Fenetre;
+    const src = `data:audio/wav;base64,${wav}`;
 
-    // Média : le volume réel reste nul même monté à fond ; `muted` et la valeur
-    // voulue de `.volume` restent intacts (des essais les lisent).
-    const audio = new Audio();
-    audio.volume = 1;
-    const media = { reel: w.__volumeReel(audio), voulu: audio.volume, muted: audio.muted };
+    // Volume réel à l'instant où l'élément joue. À défaut de « playing » (la politique de
+    // lecture automatique du moteur peut la refuser), après un court délai : le volume
+    // réel a de toute façon déjà été mis à zéro, par loadstart ou par le `play()` enveloppé.
+    const volumeEnJouant = (el: HTMLMediaElement) =>
+      new Promise<number>((resolve) => {
+        const lire = () => resolve(w.__volumeReel(el));
+        el.addEventListener("playing", lire, { once: true });
+        setTimeout(lire, 3000);
+      });
 
-    // Web Audio : ce qui va vers la sortie passe par un gain nul. L'oscillateur
-    // n'est pas démarré : rien ne joue.
+    // 1) new Audio(), volume monté à fond : volume réel nul, `muted` et `.volume` voulu intacts.
+    const regle = new Audio();
+    regle.volume = 1;
+    const media = { reel: w.__volumeReel(regle), voulu: regle.volume, muted: regle.muted };
+
+    // 2) Lecture automatique dans la page (ne passe pas par play()).
+    const auto = document.createElement("audio");
+    auto.src = src;
+    auto.autoplay = true;
+    document.body.append(auto);
+    const autoReel = await volumeEnJouant(auto);
+    auto.remove();
+
+    // 3) Élément hors de la page, lu par play().
+    const horsPage = document.createElement("audio");
+    horsPage.src = src;
+    const horsEnJeu = volumeEnJouant(horsPage);
+    await horsPage.play().catch(() => {});
+    const horsReel = await horsEnJeu;
+
+    // 4) new Audio() sans toucher au volume.
+    const neuf = new Audio(src);
+    const neufEnJeu = volumeEnJouant(neuf);
+    await neuf.play().catch(() => {});
+    const neufReel = await neufEnJeu;
+
+    // 5) Web Audio : vers la sortie → gain nul ; vers un flux (le faux micro) → signal gardé.
     const contexte = new AudioContext();
     contexte.createOscillator().connect(contexte.destination);
     const gainSortie = w.__gainVersSortie?.gain.value;
-
-    // Un oscillateur relié à un flux (le faux micro de message-vocal) garde son
-    // signal : aucun gain n'est posé sur ce chemin.
     w.__gainVersSortie = undefined;
-    const flux = contexte.createMediaStreamDestination();
-    contexte.createOscillator().connect(flux);
+    contexte.createOscillator().connect(contexte.createMediaStreamDestination());
     const microPreserve = w.__gainVersSortie === undefined;
-
     void contexte.close();
-    return { media, gainSortie, microPreserve };
-  });
 
-  expect(etat.media.reel, "le volume réel d'un média doit être nul").toBe(0);
+    return { media, autoReel, horsReel, neufReel, gainSortie, microPreserve };
+  }, silence(0.2));
+
+  expect(etat.media.reel, "new Audio() volume monté : volume réel nul").toBe(0);
   expect(etat.media.voulu, "la valeur voulue de .volume reste lisible").toBe(1);
   expect(etat.media.muted, "muted n'est pas touché par la sourdine").toBe(false);
-  expect(etat.gainSortie, "la sortie Web Audio doit passer par un gain nul").toBe(0);
-  expect(etat.microPreserve, "un oscillateur relié à un flux garde son signal").toBe(true);
+  expect(etat.autoReel, "lecture automatique dans la page : volume réel nul").toBe(0);
+  expect(etat.horsReel, "élément hors de la page lu par play() : volume réel nul").toBe(0);
+  expect(etat.neufReel, "new Audio() sans réglage du volume : volume réel nul").toBe(0);
+  expect(etat.gainSortie, "Web Audio vers la sortie : gain nul").toBe(0);
+  expect(etat.microPreserve, "oscillateur vers un flux : signal gardé").toBe(true);
 });
