@@ -40,6 +40,8 @@ interface Shown {
 
 export class Screen {
   private readonly tiles = new Map<string, HTMLLIElement>();
+  /** La piste que joue chaque élément, pour l'en détacher. */
+  private readonly playing = new WeakMap<HTMLMediaElement, { detach(element: HTMLMediaElement): unknown }>();
 
   constructor(
     private readonly page: Document,
@@ -109,6 +111,7 @@ export class Screen {
     }
     for (const [identity, tile] of this.tiles) {
       if (present.has(identity)) continue;
+      tile.querySelectorAll<HTMLMediaElement>("video, audio").forEach((element) => this.drop(element));
       tile.remove();
       this.tiles.delete(identity);
     }
@@ -152,7 +155,7 @@ export class Screen {
         : [];
     const elements = [...tile.querySelectorAll<HTMLMediaElement>("video, audio")];
     for (const element of elements) {
-      if (!wanted.some((track) => track.sid === element.dataset.track)) element.remove();
+      if (!wanted.some((track) => track.sid === element.dataset.track)) this.drop(element);
     }
     for (const track of wanted) {
       // Notre propre son ne se rejoue pas.
@@ -160,9 +163,19 @@ export class Screen {
       if (elements.some((element) => element.dataset.track === track.sid)) continue;
       const element = track.attach();
       element.dataset.track = track.sid ?? "";
+      this.playing.set(element, track);
       if (participant!.isLocal) element.muted = true;
       tile.prepend(element);
     }
+  }
+
+  /**
+   * Retiré de la page sans être détaché, un élément resterait à sa piste, que « startAudio »
+   * relance à chaque clic : un son masqué reprendrait.
+   */
+  private drop(element: HTMLMediaElement): void {
+    this.playing.get(element)?.detach(element);
+    element.remove();
   }
 
   private startSound(): void {
