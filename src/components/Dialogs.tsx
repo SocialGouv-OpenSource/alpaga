@@ -4399,7 +4399,6 @@ export function VisioDialog() {
               Lien de la salle Visio
             </label>
             <input
-              ref={link}
               id="visio-link"
               className="field"
               value={input}

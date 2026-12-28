@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Fenêtre « Réunion Visio » ouverte avant que les messages épinglés du canal n'arrivent (#1337) : le
-// bouton qui avait le focus disparaît quand une salle est déjà épinglée.
+// Fenêtre « Réunion Visio » ouverte avant que les messages épinglés du canal n'arrivent (#1337,
+// #1382) : tant qu'on ne sait pas, rien ne propose de lancer une salle et le focus est au champ du
+// lien ; la salle arrive, il n'en bouge pas — jamais vers « Fermer ».
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -26,7 +27,9 @@ const EPINGLE = {
 
 let root: Root;
 const bouton = (texte: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === texte);
-const epingles = (items: Message[]) => act(async () => setState({ pins: { [CANAL]: { items, canPin: true } } }));
+const epingles = (items: Message[]) =>
+  act(async () => setState({ pins: { [CANAL]: { items, canPin: true, complete: true } } }));
+const champ = () => document.getElementById("visio-link");
 
 beforeEach(async () => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,14 +40,15 @@ beforeEach(async () => {
 });
 afterEach(() => act(async () => root.unmount()));
 
-it("la salle épinglée arrive : le focus passe au champ du lien, pas à « Fermer »", async () => {
-  expect(document.activeElement).toBe(bouton("Lancer une réunion Visio"));
+it("ouverte avant les épinglés : rien ne propose de lancer, le focus est au champ du lien et y reste", async () => {
+  expect(bouton("Lancer une réunion Visio")).toBeUndefined();
+  expect(document.activeElement).toBe(champ());
   await epingles([EPINGLE]);
   expect(document.body.textContent).toContain("Salle abc-defg-hij");
-  expect(document.activeElement).toBe(document.getElementById("visio-link"));
+  expect(document.activeElement).toBe(champ());
 });
 
-it("elle arrive quand le focus est ailleurs dans la fenêtre : il n'y bouge pas", async () => {
+it("la salle arrive quand le focus est ailleurs dans la fenêtre : il n'y bouge pas", async () => {
   await act(async () => bouton("Annuler")!.focus());
   await epingles([EPINGLE]);
   expect(document.activeElement).toBe(bouton("Annuler"));

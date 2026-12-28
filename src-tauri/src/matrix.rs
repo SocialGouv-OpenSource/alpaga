@@ -8,6 +8,7 @@ use std::{
         HashMap, HashSet,
         hash_map::{DefaultHasher, Entry},
     },
+    future::Future,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     pin::Pin,
@@ -20,7 +21,9 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{
-    Stream, StreamExt, pin_mut,
+    Stream, StreamExt,
+    future::OptionFuture,
+    pin_mut,
     stream::{BoxStream, SelectAll},
 };
 use matrix_sdk::{
@@ -311,6 +314,9 @@ struct TimelineHandle {
     task: tauri::async_runtime::JoinHandle<()>,
     /// Canal ouvert : qui y écrit (#605), suivi avec lui.
     typing: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// Épinglés d'un canal (#1382) : le canal rouvert, leur tâche renvoie sa liste ; elle est
+    /// seule à l'envoyer.
+    refresh: Option<Arc<Notify>>,
 }
 
 impl TimelineHandle {
@@ -3332,14 +3338,12 @@ impl MatrixService {
                 let items = handle.timeline.items().await;
                 self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
                 if thread_root.is_none()
-                    && let Some(pins) = active.timelines.get(&Self::pins_key(&room_id))
+                    && let Some(refresh) =
+                        active.timelines.get(&Self::pins_key(&room_id)).and_then(|pins| pins.refresh.as_ref())
                 {
-                    let pins = pins.timeline.clone();
-                    let this = self.clone();
-                    self.spawn_in_session(async move {
-                        let items = pins.items().await;
-                        this.emit_pins(&pins, &items).await;
-                    });
+                    // La tâche des épinglés renvoie la liste qu'elle tient : elle est seule à
+                    // l'envoyer (#1382).
+                    refresh.notify_one();
                 }
                 return Ok(());
             }
@@ -3374,7 +3378,7 @@ impl MatrixService {
             // Qui écrit : `m.typing` vaut pour tout le salon, fils compris ; on le suit avec le canal.
             let typing =
                 thread_root.is_none().then(|| tauri::async_runtime::spawn(self.clone().typing_task(room.clone())));
-            place.insert(TimelineHandle { timeline: timeline.clone(), task, typing });
+            place.insert(TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
             self.spawn_in_session(self.clone().load_names(timeline, thread_root.clone()));
         }
         if thread_root.is_none() {
@@ -3509,40 +3513,72 @@ impl MatrixService {
         if !active.timelines.contains_key(&room_id) || active.timelines.contains_key(&Self::pins_key(&room_id)) {
             return;
         }
-        let task = tauri::async_runtime::spawn(self.clone().pins_task(timeline.clone()));
-        active.timelines.insert(Self::pins_key(&room_id), TimelineHandle { timeline, task, typing: None });
+        let refresh = Arc::new(Notify::new());
+        let task = tauri::async_runtime::spawn(self.clone().pins_task(timeline.clone(), refresh.clone()));
+        active
+            .timelines
+            .insert(Self::pins_key(&room_id), TimelineHandle { timeline, task, typing: None, refresh: Some(refresh) });
     }
 
-    async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>) {
+    /// Suit les épinglés du canal et les envoie à l'interface. Cette tâche est seule à le faire
+    /// (#1382) : la question posée au serveur vit dans sa boucle et s'arrête avec elle — canal
+    /// refermé, déconnexion. À la réponse, elle renvoie la liste qu'elle tient : elle ne peut
+    /// prendre de l'avance sur le flux, ni rester en arrière. `refresh` : le canal rouvert, renvoyer.
+    async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>, refresh: Arc<Notify>) {
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
-        self.emit_pins(&timeline, &items).await;
-        while let Some(diffs) = stream.next().await {
-            for diff in diffs {
-                diff.apply(&mut items);
-            }
-            let open = settle(&mut stream, &mut items).await;
-            self.emit_pins(&timeline, &items).await;
-            if !open {
-                break;
+        let mut question: Option<Question> = None;
+        self.send_pins_or_ask(&timeline, &items, &mut question).await;
+        loop {
+            match self.pins_event(&mut stream, &refresh, &mut question).await {
+                None => break,
+                Some(PinsEvent::Refresh) => self.send_pins_or_ask(&timeline, &items, &mut question).await,
+                Some(PinsEvent::Answer(answer)) => {
+                    // La réponse rangée d'abord : la note « posée » s'efface avec la question, pas avant.
+                    let kept = self.keep_answer(timeline.room().room_id().as_str(), answer);
+                    drop(question.take());
+                    // Une session fermée entre-temps a tout effacé : la réponse ne ressuscite rien.
+                    if kept {
+                        self.send_pins(&timeline, &items).await;
+                    }
+                }
+                Some(PinsEvent::Diffs(diffs)) => {
+                    for diff in diffs {
+                        diff.apply(&mut items);
+                    }
+                    let open = settle(&mut stream, &mut items).await;
+                    self.send_pins_or_ask(&timeline, &items, &mut question).await;
+                    if !open {
+                        break;
+                    }
+                }
             }
         }
     }
 
-    /// Envoie les épinglés du salon à l'interface, sans attendre : la liste, le droit
-    /// d'épingler, et si la lecture est finie (#1382). L'état du salon ne dit pas ce qui est
-    /// épinglé (pas encore arrivé, ou rien d'épinglé jamais) et le serveur n'a pas répondu :
-    /// la question lui part à côté, une fois par salon, et la réponse repartira d'ici. Rien
-    /// n'attend le serveur (#1544) : sur une erreur 5xx, ses essais durent un quart d'heure.
-    async fn emit_pins(self: &Arc<Self>, timeline: &Arc<Timeline>, items: &Vector<Arc<TimelineItem>>) {
-        if self.send_pins(timeline, items).await {
-            tauri::async_runtime::spawn(self.clone().ask_pins(timeline.clone()));
+    /// Le prochain événement des épinglés ; `None` : le flux s'est arrêté.
+    async fn pins_event<S>(
+        &self,
+        stream: &mut Pin<&mut S>,
+        refresh: &Notify,
+        question: &mut Option<Question>,
+    ) -> Option<PinsEvent>
+    where
+        S: Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>>,
+    {
+        // Sans question posée, la branche se désactive d'elle-même : `select!` évalue toujours
+        // l'expression d'une branche, même désactivée par une précondition.
+        let answer = OptionFuture::from(question.as_mut().map(|question| question.answer.as_mut()));
+        tokio::select! {
+            diffs = stream.next() => diffs.map(PinsEvent::Diffs),
+            _ = refresh.notified() => Some(PinsEvent::Refresh),
+            Some(answer) = answer => Some(PinsEvent::Answer(answer)),
         }
     }
 
-    /// Ce qu'`emit_pins` envoie, et s'il faut poser la question au serveur. Elle y est notée
-    /// « posée » dès ici : elle ne part qu'une fois. La lecture est finie quand chaque épinglé
-    /// connu du salon est dans la liste, parmi ceux que le SDK charge, les derniers.
+    /// Ce que la tâche des épinglés envoie, et s'il faut poser la question au serveur. Elle y est
+    /// notée « posée » dès ici : elle ne part qu'une fois. La lecture est finie quand chaque
+    /// épinglé connu du salon est dans la liste, parmi ceux que le SDK charge, les derniers.
     async fn send_pins(self: &Arc<Self>, timeline: &Arc<Timeline>, items: &Vector<Arc<TimelineItem>>) -> bool {
         let room = timeline.room();
         let room_id = room.room_id().to_string();
@@ -3595,23 +3631,43 @@ impl MatrixService {
         ask
     }
 
-    /// La question posée au serveur, une fois par salon et par session (#1382) : ce qui y est
-    /// épinglé, quand l'état du salon ne le dit pas. En peu d'essais : sans réponse, on ne
-    /// sait pas, et la fenêtre décide. La réponse rangée, les épinglés repartent à l'interface.
-    async fn ask_pins(self: Arc<Self>, timeline: Arc<Timeline>) {
+    /// Envoie les épinglés ; la question au serveur s'impose et n'est pas posée : elle part.
+    async fn send_pins_or_ask(
+        self: &Arc<Self>,
+        timeline: &Arc<Timeline>,
+        items: &Vector<Arc<TimelineItem>>,
+        question: &mut Option<Question>,
+    ) {
+        if !self.send_pins(timeline, items).await || question.is_some() {
+            return;
+        }
+        question.replace(Question::new(self.clone(), timeline.clone()));
+    }
+
+    /// La question posée au serveur (#1382) : ce qui y est épinglé, quand l'état du salon ne le
+    /// dit pas. Sa réponse vaut pour la session ; interrompue, elle repart à la réouverture du
+    /// canal. En peu d'essais : sans réponse, on ne sait pas, et la fenêtre décide.
+    async fn ask_pins(self: Arc<Self>, timeline: Arc<Timeline>) -> PinsAnswer {
         let room = timeline.room();
-        let answer = match pinned_by_server(room).await {
+        match pinned_by_server(room).await {
             Ok(Some(pinned)) => PinsAnswer::Events(pinned),
             Ok(None) => PinsAnswer::Nothing,
             Err(error) => {
                 tracing::warn!("messages épinglés de {} : le serveur n'a pas répondu : {error:#}", room.room_id());
                 PinsAnswer::Unanswered
             }
-        };
-        self.pins_answers.lock().unwrap().insert(room.room_id().to_string(), answer);
-        let items = timeline.items().await;
-        // La réponse est rangée : la question, déjà posée, ne repart pas.
-        self.send_pins(&timeline, &items).await;
+        }
+    }
+
+    /// Range la réponse du serveur si la question l'est toujours : une session fermée entre-temps
+    /// a effacé la note « posée », la réponse ne doit pas ressusciter (#1382).
+    fn keep_answer(&self, room_id: &str, answer: PinsAnswer) -> bool {
+        let mut answers = self.pins_answers.lock().unwrap();
+        if !matches!(answers.get(room_id), Some(PinsAnswer::Asked)) {
+            return false;
+        }
+        answers.insert(room_id.to_owned(), answer);
+        true
     }
 
     /// Envoie un lien dans le canal et l'épingle : visio du canal ou signet.
@@ -4151,7 +4207,7 @@ impl MatrixService {
             Focused { timeline: Arc::as_ptr(&timeline) as usize, focus: Focus { event_id, at_end: false } },
         );
         let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), None));
-        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing });
+        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
         self.spawn_in_session(self.clone().load_names(timeline, None));
         Ok(())
     }
@@ -4608,8 +4664,43 @@ where
     }
 }
 
+/// Ce que la tâche des épinglés attend (#1382) : le flux du SDK, le canal rouvert, la réponse du serveur.
+enum PinsEvent {
+    Diffs(Vec<VectorDiff<Arc<TimelineItem>>>),
+    Refresh,
+    Answer(PinsAnswer),
+}
+
+/// La question posée au serveur (#1382) : sa réponse à venir, et sa note « posée ».
+struct Question {
+    service: Arc<MatrixService>,
+    room_id: String,
+    answer: Pin<Box<dyn Future<Output = PinsAnswer> + Send>>,
+}
+
+impl Question {
+    fn new(service: Arc<MatrixService>, timeline: Arc<Timeline>) -> Self {
+        Self {
+            service: service.clone(),
+            room_id: timeline.room().room_id().to_string(),
+            answer: Box::pin(service.ask_pins(timeline)),
+        }
+    }
+}
+
+/// Interrompue — canal refermé, déconnexion —, la question efface sa note « posée » avec elle :
+/// sinon le canal rouvert ne redemanderait plus jamais. Répondue, la note a déjà été remplacée.
+impl Drop for Question {
+    fn drop(&mut self) {
+        let mut answers = self.service.pins_answers.lock().unwrap();
+        if matches!(answers.get(&self.room_id), Some(PinsAnswer::Asked)) {
+            answers.remove(&self.room_id);
+        }
+    }
+}
+
 /// La réponse du serveur à « qu'a-t-on épinglé ? », pour un salon dont l'état ne le dit pas (#1382).
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum PinsAnswer {
     /// Posée, la réponse n'est pas venue.
     Asked,
@@ -4649,7 +4740,7 @@ async fn pinned_by_server(room: &Room) -> std::result::Result<Option<Vec<OwnedEv
 /// Les messages épinglés que le salon connaît : ceux de son état. Sans état
 /// d'épinglage — pas encore arrivé, ou rien d'épinglé jamais —, ce que le
 /// serveur en dit, et rien sinon. Pour qui veut écrire la liste : les envois
-/// à l'interface n'attendent pas (`emit_pins`).
+/// à l'interface n'attendent pas (`send_pins`).
 async fn known_pins(room: &Room) -> Result<Vec<OwnedEventId>> {
     match room.pinned_event_ids() {
         Some(ids) => Ok(ids),

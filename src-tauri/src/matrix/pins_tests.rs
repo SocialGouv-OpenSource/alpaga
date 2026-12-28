@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use matrix_sdk::{
     config::SyncSettings,
-    ruma::{RoomId, UserId, events::StateEventType},
     test_utils::{
         mocks::MatrixMockServer,
         wiremock::{
@@ -20,11 +19,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::{
-    messages_tests::ROOM,
-    messages_tests::session_with_room,
-    session_tests::{Bench, user_id},
-};
+use super::{messages_tests::ROOM, messages_tests::session_with_room, session_tests::Bench};
 use crate::matrix::session_tests::mock_server;
 
 /// L'autre membre du salon.
@@ -56,17 +51,6 @@ fn pinned_sync(batch: &str) -> Value {
     )
 }
 
-/// L'état du salon qui donne à l'utilisateur le droit d'épingler.
-fn power_sync(batch: &str) -> Value {
-    state_sync(
-        batch,
-        vec![json!({
-            "type": "m.room.power_levels", "state_key": "", "sender": OTHER, "event_id": "$droits",
-            "origin_server_ts": 6, "content": { "users": { user_id(): 100 } },
-        })],
-    )
-}
-
 async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
     let client = bench.service.client().await.unwrap();
     let _sync = Mock::given(method("GET"))
@@ -75,23 +59,6 @@ async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) {
         .mount_as_scoped(server.server())
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
-}
-
-/// Attend que le salon ait reçu le droit d'épingler donné à l'utilisateur : l'état qu'apporte
-/// une synchronisation s'applique un peu après sa réponse.
-async fn pin_right_known(bench: &Bench) {
-    let client = bench.service.client().await.unwrap();
-    let room = client.get_room(&RoomId::parse(ROOM).unwrap()).expect("salon du banc");
-    let me = UserId::parse(user_id()).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !room
-        .power_levels()
-        .await
-        .is_ok_and(|levels| levels.user_can_send_state(&me, StateEventType::RoomPinnedEvents))
-    {
-        assert!(Instant::now() < deadline, "le salon n'a pas reçu le droit d'épingler");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 }
 
 /// Le message épinglé, que le serveur rend après `delay`.
@@ -112,9 +79,22 @@ async fn pinned_event(server: &MatrixMockServer, delay: Duration) {
 async fn server_state(server: &MatrixMockServer, pinned: Option<Vec<&str>>) {
     let response = match pinned {
         Some(pinned) => ResponseTemplate::new(200).set_body_json(json!({ "pinned": pinned })),
-        None => ResponseTemplate::new(404).set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "absent" })),
+        None => return nothing_pinned_after(server, Duration::ZERO).await,
     };
     Mock::given(method("GET")).and(path_regex(STATE_PATH)).respond_with(response).mount(server.server()).await;
+}
+
+/// « Rien n'a jamais été épinglé », que le serveur dit au bout de `delay`.
+async fn nothing_pinned_after(server: &MatrixMockServer, delay: Duration) {
+    Mock::given(method("GET"))
+        .and(path_regex(STATE_PATH))
+        .respond_with(
+            ResponseTemplate::new(404)
+                .set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "absent" }))
+                .set_delay(delay),
+        )
+        .mount(server.server())
+        .await;
 }
 
 /// L'état des épinglages est refusé, et à réessayer dans trente secondes : le temps
@@ -142,6 +122,33 @@ async fn state_requests(server: &MatrixMockServer) -> usize {
             request.method.as_str() == "GET" && request.url.path().ends_with("/state/m.room.pinned_events/")
         })
         .count()
+}
+
+/// Attend que le faux serveur ait reçu `count` fois la question de l'état des épinglages.
+async fn questions_reach(server: &MatrixMockServer, what: &str, count: usize) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while state_requests(server).await < count {
+        assert!(Instant::now() < deadline, "{what} : reçu par le faux serveur : {:?}", requests(server).await);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Attend que la réponse du serveur soit rangée pour le salon : tout envoi qui suit est venu.
+async fn answer_stored(bench: &Bench, server: &MatrixMockServer, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let stored =
+            !matches!(bench.service.pins_answers.lock().unwrap().get(ROOM), None | Some(super::PinsAnswer::Asked));
+        if stored {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{what} : rien n'est rangé ; reçu par le faux serveur : {:?}",
+            requests(server).await
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// Les envois `pins`, dès que le dernier satisfait `ready`. En cas d'échec, ce que le moteur a
@@ -233,28 +240,87 @@ async fn un_salon_sans_rien_epingle_est_dit_lu_des_la_reponse() {
     assert!(state_requests(&server).await >= 1, "l'état du salon ne suffit pas : le serveur a tranché");
 }
 
-/// L'état des épinglages est refusé : le premier envoi part quand même, avec le
-/// droit d'épingler ; puis la synchronisation apporte l'épinglé, qui arrive sans
-/// attendre la fin des essais (#1544).
+/// L'état des épinglages est refusé : le premier envoi part quand même ; puis la
+/// synchronisation apporte l'épinglé, qui arrive sans attendre la fin des essais (#1544).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_etat_des_epinglages_refuse_ne_retient_pas_les_epingles() {
     let server = mock_server().await;
     let bench = session_with_room(&server).await;
     state_refused(&server).await;
     pinned_event(&server, Duration::ZERO).await;
-    sync(&bench, &server, power_sync("s2")).await;
-    pin_right_known(&bench).await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
 
     // Avant, ce premier envoi attendait les essais du SDK : un quart d'heure.
     let sent = pins_when(&bench, &server, "premier envoi", |_| true).await;
     assert_eq!(sent[0]["complete"], json!(false), "{sent:#?}");
     assert_eq!(sent[0]["items"], json!([]), "{sent:#?}");
-    assert_eq!(sent[0]["canPin"], json!(true), "{sent:#?}");
 
     // La synchronisation apporte l'épinglé : lu, sans attendre le serveur.
     sync(&bench, &server, pinned_sync("s4")).await;
     let sent = pins_when(&bench, &server, "épinglé lu", |last| last["complete"] == json!(true)).await;
     assert_eq!(sent.last().unwrap()["items"][0]["eventId"], json!(PINNED));
     assert_eq!(state_requests(&server).await, 1, "le second essai, demandé dans trente secondes, a eu lieu");
+}
+
+/// La question posée au serveur meurt avec le canal (#1382) : refermé avant la réponse, rien
+/// n'est rangé, et le canal rouvert redemande. Avant, la tâche survivait au canal refermé : sa
+/// note « posée » restait, et le canal rouvert ne redemandait plus jamais.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_question_interrompue_repart_a_la_reouverture() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    nothing_pinned_after(&server, Duration::from_millis(1500)).await;
+    let service = bench.service.clone();
+    service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    questions_reach(&server, "première question", 1).await;
+
+    // Le canal se referme avant la réponse, puis rouvre : la question repart.
+    service.timeline_close(ROOM.into(), None).await;
+    service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    questions_reach(&server, "question reposée", 2).await;
+    let sent = pins_when(&bench, &server, "lecture finie", |last| last["complete"] == json!(true)).await;
+    assert_eq!(sent.last().unwrap()["items"], json!([]), "{sent:#?}");
+}
+
+/// Le serveur répond « rien d'épinglé » pendant que la synchronisation apporte un épinglé : le
+/// dernier envoi contient l'épinglé (#1382). Une seule tâche envoie : la réponse renvoie la
+/// liste qu'elle tient, jamais une plus ancienne que celle du flux.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rien_epingle_cote_serveur_pendant_que_la_synchronisation_apporte_un_epingle() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    nothing_pinned_after(&server, Duration::from_millis(400)).await;
+    pinned_event(&server, Duration::from_millis(300)).await;
+    bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    // La question part avant que l'état n'arrive : sinon, l'état la dispense, et rien n'est à ranger.
+    questions_reach(&server, "première question", 1).await;
+    sync(&bench, &server, pinned_sync("s5")).await;
+
+    let _ = pins_when(&bench, &server, "épinglé lu", |last| last["complete"] == json!(true)).await;
+    // La réponse du serveur est rangée : tout envoi qui pouvait suivre est venu.
+    answer_stored(&bench, &server, "réponse du serveur").await;
+    let sent = bench.emitted("pins");
+    assert_eq!(sent.last().unwrap()["items"][0]["eventId"], json!(PINNED), "{sent:#?}");
+}
+
+/// Canal rouvert alors que ses épinglés sont déjà suivis : leur tâche renvoie la liste (#1382).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_canal_rouvert_recoit_encore_ses_epingles() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    pinned_event(&server, Duration::ZERO).await;
+    sync(&bench, &server, pinned_sync("s2")).await;
+    let service = bench.service.clone();
+    service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    let before = pins_when(&bench, &server, "épinglé lu", |last| last["complete"] == json!(true)).await.len();
+    assert!(before > 0);
+
+    service.clone().timeline_open(ROOM.into(), None).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while bench.emitted("pins").len() <= before {
+        assert!(Instant::now() < deadline, "rouvert : rien n'est reparti ({before} envois)");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let sent = bench.emitted("pins");
+    assert_eq!(sent.last().unwrap()["items"][0]["eventId"], json!(PINNED), "{sent:#?}");
 }
