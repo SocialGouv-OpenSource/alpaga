@@ -633,7 +633,22 @@ html.keyboard .m-tabbar {
 
 /* Canal */
 .m-channel .scroller-inner {
-  padding: 4px 0 8px;
+  padding: 4px 0;
+}
+/* La place de « … écrit » (`.typing-line`), toujours gardée sous le dernier message (#1645) :
+   il se lit en entier, et rien ne bouge quand la ligne arrive. Une ligne vide, au même
+   interligne : elle grandit comme elle avec le texte du téléphone, ce qu’une hauteur en
+   pixels ne ferait pas. Dans un fil, la liste a déjà 12 px sous le dernier message. */
+.m-channel .scroller-inner::after,
+.m-rhs[data-room] .rhs-list::after {
+  content: "\00a0";
+  display: block;
+  visibility: hidden;
+  font-size: 12px;
+  line-height: 16px;
+}
+.m-rhs[data-room] .rhs-list::after {
+  margin-top: -8px;
 }
 .m-invite {
   flex: 1;
