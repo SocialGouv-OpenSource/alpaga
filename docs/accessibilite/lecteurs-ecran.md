@@ -130,6 +130,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
   - ⌘ + agrandit l’interface par pas de 20 %, ⌘ − la réduit, ⌘ 0 la remet à 100 % ; sur un clavier AZERTY, ⌘ 0 peut demander ⌘ Maj à ;
   - à 200 % dans une fenêtre de 1280 × 800, rien n’est coupé et rien ne se chevauche.
 - [ ] Animations réduites (Réglages Système > Accessibilité > Affichage > Réduire les animations) : les glissements et les fondus deviennent immédiats ; l’indicateur de chargement tourne plus lentement (#161).
+- [ ] Lecteur d’un son et d’une vidéo (#1484, critère 4.13) : le lecteur est annoncé avec le nom du fichier, et chaque commande avec le sien. Sur « Position », ← et → font lire la nouvelle position ; pendant la lecture, noter si elle se lit toute seule. « Vitesse de lecture » dit la vitesse choisie (#1572).
 
 ## NVDA sur Windows (app Windows)
 
@@ -155,6 +156,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
   - en mode navigation, Tab n’atteint que les contrôles du message choisi ; les touches B (boutons) et K (liens), et la liste NVDA + F7, trouvent ceux de tous les messages ;
   - en lecture continue, noter si le texte d’un message est lu deux fois : d’abord comme nom du message, puis comme contenu. Si oui, ouvrir un ticket sous #30 : le nom pourrait se limiter à l’auteur et à l’heure, avec le texte en description.
 - [ ] Poignée du panneau de droite (#344) : noter s’il faut passer en mode formulaire (NVDA + Espace) pour que ← et → règlent la largeur. Si oui, le dire dans l’aide de la poignée.
+- [ ] Lecteur d’un son et d’une vidéo (#1484, critère 4.13) : le lecteur est annoncé avec le nom du fichier, et chaque commande avec le sien. Sur « Position », ← et → font lire la nouvelle position ; pendant la lecture, noter si elle se lit toute seule. « Vitesse de lecture » dit la vitesse choisie (#1572).
 
 ## VoiceOver sur iPhone (build de test)
 
@@ -179,7 +181,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Écrire : le clavier s’ouvre dans « Message dans #canal », et « Envoyer » envoie.
 - [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : le texte d’Alpaga suit le réglage (#953). Au plus grand, parcourir un canal, une feuille et « Mon compte » : noter ce qui est coupé ou superposé.
 - [ ] Répondre d’un glissement (#963) : VoiceOver garde ce geste pour lui. Vérifier que « Répondre en citant », dans la feuille du message, est lu et met le curseur dans la zone de saisie.
-- [ ] Vidéo et message vocal reçus (#779) : « Écouter » ou « Regarder », puis la pause et la position se trouvent et se lisent (critères 4.11 et 4.13).
+- [ ] Vidéo et message vocal reçus (#779, #1484) : « Écouter » ou « Regarder », puis « Pause », « Position » et « Couper le son » se trouvent et se lisent. Balayer vers le haut ou le bas sur « Position » avance ou recule, et la nouvelle position est lue. Pendant la lecture, noter si la position se lit toute seule. Pour un son, « Vitesse de lecture » dit la vitesse choisie (#1572) (critères 4.11 et 4.13).
 
 ## TalkBack sur Android (APK de test)
 
@@ -197,7 +199,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Actions d’un message : toucher deux fois et maintenir ouvre la feuille « Actions du message ».
 - [ ] Notifications d’un canal (#500), étape 9 : mêmes attentes que sur iPhone. Noter si TalkBack dit l’état coché de chaque niveau et lit l’annonce après un choix. Interrupteur « Ignorer les mentions @room » : noter s’il est lu « activé » ou « désactivé », et « désactivé » ou « indisponible » en sourdine.
 - [ ] Taille de police (Paramètres > Affichage > Taille de police) : le texte d’Alpaga suit le réglage (#1003). Au plus grand, mêmes attentes que sur iPhone.
-- [ ] Répondre d’un glissement (#963), vidéo et message vocal (#779) : mêmes attentes que sur iPhone.
+- [ ] Répondre d’un glissement (#963), vidéo et message vocal (#779, #1484, critère 4.13) : mêmes attentes que sur iPhone.
 - [ ] Partager vers Alpaga depuis une autre app (#962) : la fenêtre « Partager dans un canal » est annoncée, ses destinations se parcourent, et le curseur arrive dans la zone de saisie du canal choisi.
 
 ## Contrastes et focus dans WebKit (app Mac, iPhone)
