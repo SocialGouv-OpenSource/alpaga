@@ -803,6 +803,9 @@ struct Patience {
     late: Duration,
 }
 
+/// Au plus, pour retirer les présences à la fin d'un appel.
+const LEAVE_DELAY: Duration = Duration::from_secs(5);
+
 const PATIENCE: Patience = Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5) };
 
 /// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
@@ -990,17 +993,31 @@ fn finish(app: &AppHandle, widget_id: &str) {
     coque::close(app, CALL_TAB.key);
     let service = app.state::<Arc<MatrixService>>().inner().clone();
     tauri::async_runtime::spawn(async move {
-        leave(&service, &call).await;
-        // Le pilote s'arrête après le départ : ses derniers envois sont partis.
-        for task in call.tasks {
-            task.abort();
-        }
+        end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, LEAVE_DELAY).await;
     });
 }
 
-async fn leave(service: &MatrixService, call: &Call) {
-    for key in &call.progress.seats {
-        if let Err(error) = service.call_leave(call.room.room_id().as_str(), key).await {
+type Tasks = Vec<tauri::async_runtime::JoinHandle<()>>;
+
+/// Arrête ce qui relie la page au salon, puis retire les présences, au plus `limit`.
+/// Dans cet ordre : une demande restée en file arriverait sinon après le retrait, et
+/// remettrait la présence.
+async fn end(service: &MatrixService, room_id: &str, seats: &BTreeSet<String>, tasks: Tasks, limit: Duration) {
+    for task in &tasks {
+        task.abort();
+    }
+    for task in tasks {
+        // Arrêtée pour de bon : son erreur ne dit que cela.
+        let _ = task.await;
+    }
+    if tokio::time::timeout(limit, leave(service, room_id, seats)).await.is_err() {
+        tracing::warn!("appel : présences pas retirées en {limit:?}");
+    }
+}
+
+async fn leave(service: &MatrixService, room_id: &str, seats: &BTreeSet<String>) {
+    for key in seats {
+        if let Err(error) = service.call_leave(room_id, key).await {
             tracing::warn!("appel : présence non retirée : {}", cause(&error));
         }
     }
@@ -1077,7 +1094,7 @@ impl Behaviour for CallTab {
         let Some(call) = CALL.lock().unwrap().take() else { return };
         let service = app.state::<Arc<MatrixService>>().inner().clone();
         tauri::async_runtime::block_on(async move {
-            let _ = tokio::time::timeout(CALL_TAB.closing, leave(&service, &call)).await;
+            end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, CALL_TAB.closing).await;
         });
     }
 

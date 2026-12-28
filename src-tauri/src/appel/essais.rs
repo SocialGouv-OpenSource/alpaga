@@ -787,6 +787,37 @@ async fn une_entree_dans_un_appel_vide_ferme_l_onglet_sans_rien_envoyer() {
     assert_eq!(line.presences_written().await, 0);
 }
 
+// ------------------------------------------------------ la fin de l'appel
+
+/// Une demande encore en file arriverait après le retrait, et remettrait la présence :
+/// le pilote s'arrête d'abord.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_pilote_s_arrete_avant_le_retrait_des_presences() {
+    let (server, key, service, _session) = banc::leaving_refused().await;
+    banc::slow_write(&server, Duration::from_millis(600)).await;
+    let late = Arc::new(AtomicUsize::new(0));
+    let pending = tauri::async_runtime::spawn({
+        let late = late.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            late.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    end(&service, "!salon:localhost", &[key].into(), vec![pending], Duration::from_secs(5)).await;
+    assert_eq!(late.load(Ordering::SeqCst), 0);
+    assert_eq!(banc::written(&server, CALL_MEMBER).await.len(), 1);
+}
+
+/// Un serveur qui ne répond pas ne retient pas la fin de l'appel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_retrait_des_presences_a_une_limite() {
+    let (server, key, service, _session) = banc::leaving_refused().await;
+    banc::slow_write(&server, Duration::from_secs(8)).await;
+    let since = std::time::Instant::now();
+    end(&service, "!salon:localhost", &[key].into(), Vec::new(), Duration::from_millis(300)).await;
+    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+}
+
 // ------------------------------------------------------ les erreurs ne citent pas la demande
 
 const ASKED: &str = "http://127.0.0.1:9/_matrix/client/v3/rooms/!salon:localhost/state";
