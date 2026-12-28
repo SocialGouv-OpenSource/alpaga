@@ -115,6 +115,13 @@
   .filter-chip.on:not(:focus-visible) {
     outline: 1px solid Highlight;
   }
+  /* Lecteur des sons : la barre et le point du curseur étaient des fonds. */
+  .media-seek::before,
+  .media-seek::after {
+    --control-on: Highlight;
+    --field-edge: CanvasText;
+    forced-color-adjust: none;
+  }
   .welcome-tour-dots span {
     background: GrayText;
   }

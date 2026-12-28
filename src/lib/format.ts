@@ -295,3 +295,19 @@ export function formatUncertainty(meters: number | null): string | null {
 export function mapLink(latitude: number, longitude: number): string {
   return `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`;
 }
+
+/** Durée d’un son, en secondes : « 0:07 », « 2:15 ». */
+export function clock(seconds: number): string {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** La même, pour le lecteur d’écran : « 7 secondes », « 2 minutes 15 secondes ». */
+export function spokenTime(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const count = (n: number, unit: string) => `${n} ${unit}${n > 1 ? "s" : ""}`;
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
+  if (!minutes) return count(rest, "seconde");
+  return rest ? `${count(minutes, "minute")} ${count(rest, "seconde")}` : count(minutes, "minute");
+}
