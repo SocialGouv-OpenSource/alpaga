@@ -4,13 +4,19 @@
 //! (`GET /rooms/{salon}/timestamp_to_event`, MSC3030, entré dans Matrix 1.6).
 //! L'interface ouvre ensuite le canal sur lui, comme « Aller au message » (#614).
 
+use std::time::Duration;
+
 use anyhow::{Context, Result, anyhow};
 use matrix_sdk::ruma::{
     MilliSecondsSinceUnixEpoch, RoomId, UInt,
     api::{Direction, client::room::get_event_by_timestamp::v1::Request, error::ErrorKind},
 };
 
-use super::MatrixService;
+use super::{MatrixService, outage};
+
+/// Au-delà, le serveur est dit sans réponse (#1611). Aller à la date demande ensuite les
+/// messages autour : les deux attentes tiennent en moins d'une demi-minute.
+const PATIENCE: Duration = Duration::from_secs(8);
 
 impl MatrixService {
     /// Le premier événement du salon à partir de `ts` (ms depuis 1970), vers les plus récents.
@@ -18,10 +24,15 @@ impl MatrixService {
         let client = self.client().await?;
         let room_id = RoomId::parse(&room_id).context("canal inconnu")?;
         let ts = MilliSecondsSinceUnixEpoch(UInt::try_from(ts).context("date invalide")?);
-        match client.send(Request::new(room_id, ts, Direction::Forward)).await {
+        let request = Request::new(room_id, ts, Direction::Forward);
+        let Ok(answer) = tokio::time::timeout(PATIENCE, client.send(request)).await else {
+            return Err(anyhow!(outage::NO_ANSWER));
+        };
+        match answer {
             Ok(response) => Ok(response.event_id.to_string()),
             Err(e) => Err(match e.client_api_error_kind() {
                 Some(ErrorKind::NotFound) => anyhow!("aucun message à partir de cette date."),
+                _ if outage::http_down(&e) => anyhow!(outage::NO_ANSWER),
                 Some(ErrorKind::Unrecognized) => anyhow!("le serveur Tchap ne sait pas aller à une date."),
                 _ => anyhow!(e).context("Tchap n'a pas trouvé cette date"),
             }),
@@ -37,8 +48,10 @@ mod tests {
         matchers::{method, path_regex, query_param},
     };
     use serde_json::json;
+    use std::time::Duration;
 
     use super::super::{
+        outage,
         rooms_tests::{channel, joined, open_session, rooms_when, state, sync},
         session_tests::user_id,
     };
@@ -101,6 +114,15 @@ mod tests {
             .await;
         let error = bench.service.event_at(ROOM.into(), MONDAY).await.unwrap_err();
         assert_eq!(error.to_string(), "le serveur Tchap ne sait pas aller à une date.");
+        drop(_old);
+
+        // En panne (#1611) : une réponse bornée, qui n'accuse pas la date.
+        let _down =
+            timestamp_to_event().respond_with(ResponseTemplate::new(503)).mount_as_scoped(server.server()).await;
+        let asked = bench.service.event_at(ROOM.into(), MONDAY);
+        let error = tokio::time::timeout(Duration::from_secs(20), asked).await.expect("rien après 20 s").unwrap_err();
+        assert_eq!(error.to_string(), outage::NO_ANSWER);
+        drop(_down);
 
         // Canal mal formé : rien ne part.
         assert!(bench.service.event_at("pas un canal".into(), MONDAY).await.is_err());

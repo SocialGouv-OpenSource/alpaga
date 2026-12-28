@@ -25,6 +25,8 @@ const asked: string[] = [];
 const looked: string[] = [];
 /** Le moteur refuse d'ouvrir un canal. */
 let refused = false;
+/** Le serveur est en panne quand le canal s’ouvre autour d’un message. */
+let down = false;
 
 const message = (roomId: string, i: number): Message => ({
   id: `${roomId}/${i}`,
@@ -85,6 +87,10 @@ vi.mock("./demo", () => ({
         // Le canal s'ouvre autour du message visé : dix avant, dix après.
         timelineFocus: async (roomId: string, eventId: string) => {
           asked.push("focus");
+          if (down) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            throw "le serveur ne répond pas. Réessayez dans un moment.";
+          }
           const at = Number(eventId.slice(eventId.lastIndexOf("/") + 1));
           const items = Array.from({ length: 21 }, (_, i) => message(roomId, at - 10 + i));
           setTimeout(() => {
@@ -99,7 +105,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openThread, selectTeam } = await import("./store");
+const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openThread, selectTeam, setState } = await import("./store");
 
 const channel = (id: string): Channel => ({
   id,
@@ -142,6 +148,7 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     shownByEngine.clear();
     looked.length = 0;
     refused = false;
+    down = false;
     channels = [LONG, ...others].map(channel);
     const started = enterDemo();
     await vi.advanceTimersByTimeAsync(2_000);
@@ -336,5 +343,24 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     await settle(going);
     expect(getState().channelId).toBe(others[1]);
     expect(looked).toEqual([]);
+  });
+
+  it.each([
+    ["un message", () => goToMessage(LONG, `$${LONG}/100`).then(() => getState().toast)],
+    ["une date", () => goToDate(LONG, 1_100)],
+  ])("serveur en panne en allant à %s : la raison se dit, et rien si l'on a quitté le canal (#1611)", async (_, go) => {
+    await open(LONG);
+    down = true;
+    const told = await settle(go());
+    expect(told).toMatch(/^Impossible d’aller à (ce message|cette date)\u00a0: le serveur ne répond pas\./);
+    expect(told).not.toContain("introuvable");
+    setState({ toast: null });
+
+    asked.length = 0;
+    const going = go();
+    while (!asked.includes("focus")) await Promise.resolve();
+    void openChannel(others[1], true);
+    expect(await settle(going)).toBeNull();
+    expect(getState().toast).toBeNull();
   });
 });
