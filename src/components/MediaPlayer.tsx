@@ -5,12 +5,18 @@
 
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 import { clock, spokenTime } from "../lib/format";
+import { announce } from "../lib/store";
 import { IS_ANDROID } from "../mobile/platform";
 import { IconFullscreen, IconFullscreenExit, IconMuted, IconPause, IconPlay, IconSound } from "./icons";
 
 /** Une flèche avance ou recule d'autant de secondes ; Page précédente et Page suivante, de plus loin. */
 const STEP = 5;
 const LEAP = 15;
+
+/** Vitesses d'un son (#1572). La dernière choisie vaut pour les lectures suivantes, tant que l'app est ouverte. */
+const RATES = [1, 1.5, 2];
+let lastRate = 1;
+const rateName = (rate: number) => `${rate.toLocaleString("fr-FR")}×`;
 
 /** Plein écran : les noms propres à WebKit, pour l'iPhone et les Mac d'avant Safari 16.4. */
 type Screen = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
@@ -49,6 +55,7 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
   const [muted, setMuted] = useState(false);
   const [length, setLength] = useState(0);
   const [full, setFull] = useState(false);
+  const [rate, setRate] = useState(kind === "audio" ? lastRate : 1);
   /** La position dessinée, et celle du curseur natif, que le lecteur d'écran relit dès qu'elle change. */
   const [at, setAt] = useState(0);
   const [said, setSaid] = useState(0);
@@ -64,6 +71,19 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
     events.forEach((e) => document.addEventListener(e, change));
     return () => events.forEach((e) => document.removeEventListener(e, change));
   }, []);
+
+  // La voix garde sa hauteur : c'est le réglage de départ des navigateurs (`preservesPitch`).
+  useEffect(() => {
+    const el = media.current;
+    if (!el) return;
+    el.defaultPlaybackRate = rate;
+    el.playbackRate = rate;
+  }, [rate]);
+  const changeRate = () => {
+    lastRate = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
+    setRate(lastRate);
+    announce(`Vitesse de lecture\u00a0: ${rateName(lastRate)}`);
+  };
 
   const play = () => {
     const el = media.current;
@@ -215,6 +235,17 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
           <span className="media-time" aria-hidden="true">
             {length ? `${clock(at)} / ${clock(length)}` : clock(at)}
           </span>
+          {kind === "audio" && (
+            <button
+              type="button"
+              className="icon-btn media-rate"
+              aria-label={`Vitesse de lecture\u00a0: ${rateName(rate)}`}
+              title={`Vitesse de lecture\u00a0: ${rateName(rate)}`}
+              onClick={changeRate}
+            >
+              {rateName(rate)}
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
