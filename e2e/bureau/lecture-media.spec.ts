@@ -1,21 +1,25 @@
-// Son d'un message (#779) : il s'écoute dans la conversation, après l'antivirus, sans
+// Son ou vidéo d'un message (#779) : il se lit dans la conversation, après l'antivirus, sans
 // téléchargement, avec nos propres commandes (#1484). Rien n'est demandé au moteur avant « Écouter ».
 import type { Page } from "@playwright/test";
+import { VIDEO } from "../video-essai";
 import { contrastesFaibles, expect, focusAuClavier, joindre, ouvrirDemo, silence, test } from "../outils";
 
 /** Envoie un son de `secondes` dans le canal ouvert, clique sur « Écouter », et rend le lecteur. */
-async function ecouter(page: Page, secondes: number) {
+const ecouter = (page: Page, secondes: number) =>
+  lire(page, { nom: "note-vocale.wav", type: "audio/wav", base64: silence(secondes) }, "Écouter", "Son");
+/** Pareil pour une vidéo de 30 secondes. */
+const regarder = (page: Page) => lire(page, { nom: "visite.webm", type: "video/webm", base64: VIDEO }, "Regarder", "Vidéo");
+
+async function lire(page: Page, fichier: { nom: string; type: string; base64: string }, verbe: string, genre: string) {
   const zone = page.getByRole("main");
-  await joindre(zone.locator('input[type="file"]'), [
-    { nom: "note-vocale.wav", type: "audio/wav", base64: silence(secondes) },
-  ]);
+  await joindre(zone.locator('input[type="file"]'), [fichier]);
   // Entrée n'envoie que ce qui est déjà joint (#1034) : attendre le fichier dans la zone de saisie.
-  await expect(zone.getByRole("button", { name: "Retirer note-vocale.wav" })).toBeVisible();
+  await expect(zone.getByRole("button", { name: `Retirer ${fichier.nom}` })).toBeVisible();
   await zone.getByRole("textbox", { name: /^Message dans / }).press("Enter");
-  const bouton = zone.getByRole("button", { name: "Écouter note-vocale.wav" });
+  const bouton = zone.getByRole("button", { name: `${verbe} ${fichier.nom}` });
   await bouton.click();
   await expect(bouton).toHaveCount(0);
-  const lecteur = zone.getByRole("group", { name: "Son note-vocale.wav" });
+  const lecteur = zone.getByRole("group", { name: `${genre} ${fichier.nom}` });
   // Prêt : la durée est connue, et la lecture a commencé d'elle-même.
   await expect(lecteur).not.toContainText("/ 0:00");
   await expect(lecteur.getByRole("button", { name: "Pause" })).toBeVisible();
@@ -118,3 +122,36 @@ for (const theme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("une vidéo se regarde dans la conversation, avec les mêmes commandes (#1484)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const lecteur = await regarder(page);
+  await expect(lecteur.getByRole("button", { name: "Pause" })).toBeFocused();
+  await expect(lecteur).toContainText("/ 0:30");
+  const image = lecteur.locator("video");
+  await expect(image).not.toHaveAttribute("controls");
+  // Un clic sur l'image arrête, puis relance.
+  await image.click();
+  await expect(lecteur.getByRole("button", { name: "Lire" })).toBeVisible();
+  await image.click();
+  await expect(lecteur.getByRole("button", { name: "Pause" })).toBeVisible();
+  await lecteur.getByRole("slider").press("End");
+  await expect(lecteur.getByRole("slider")).toHaveAttribute("aria-valuetext", "30 secondes sur 30 secondes");
+});
+
+test("plein écran d'une vidéo : nos commandes y restent, et on en sort (#1484)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const lecteur = await regarder(page);
+  const avant = (await lecteur.locator("video").boundingBox())!;
+  const bouton = lecteur.getByRole("button", { name: "Plein écran", exact: true });
+  await bouton.focus();
+  await page.keyboard.press("Enter");
+  const quitter = lecteur.getByRole("button", { name: "Quitter le plein écran" });
+  await expect(quitter).toBeFocused();
+  await expect(quitter).toBeInViewport({ ratio: 1 });
+  await expect(lecteur.getByRole("slider")).toBeInViewport({ ratio: 1 });
+  await expect.poll(async () => (await lecteur.locator("video").boundingBox())!.width).toBeGreaterThan(avant.width);
+  await page.keyboard.press("Enter");
+  await expect(bouton).toBeFocused();
+  await expect.poll(async () => (await lecteur.locator("video").boundingBox())!.width).toBeCloseTo(avant.width, 0);
+});

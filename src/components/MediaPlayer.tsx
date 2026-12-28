@@ -1,19 +1,39 @@
-// Lecteur des sons (#1484), le même sur toutes les plateformes : lecture et pause, position, durée,
-// son coupé ou non. Les commandes de WebKit ne montrent pas le focus sur le curseur, écrivent la
+// Lecteur des sons et des vidéos (#1484), le même sur toutes les plateformes : lecture et pause, position, durée,
+// son coupé ou non, et plein écran d'une vidéo. Les commandes de WebKit ne montrent pas le focus sur le curseur, écrivent la
 // durée en 3:1 et cachent le bouton du son dans un espace étroit (RGAA 10.7, 3.2 et 4.11). Le
 // navigateur lit toujours le fichier ; seules les commandes sont à nous.
 
-import { useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 import { clock, spokenTime } from "../lib/format";
-import { IconMuted, IconPause, IconPlay, IconSound } from "./icons";
+import { IS_ANDROID } from "../mobile/platform";
+import { IconFullscreen, IconFullscreenExit, IconMuted, IconPause, IconPlay, IconSound } from "./icons";
 
 /** Une flèche avance ou recule d'autant de secondes ; Page précédente et Page suivante, de plus loin. */
 const STEP = 5;
 const LEAP = 15;
 
+/** Plein écran : les noms propres à WebKit, pour l'iPhone et les Mac d'avant Safari 16.4. */
+type Screen = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void };
+type Panel = HTMLElement & { webkitRequestFullscreen?: () => void };
+type Video = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+
+const fullscreenElement = () => document.fullscreenElement ?? (document as Screen).webkitFullscreenElement ?? null;
+
+/** Avec nos commandes ; sur l'iPhone, qui ne le permet pas, dans le lecteur vidéo du système. */
+async function enterFullscreen(panel: Panel | null, video: Video | null) {
+  if (panel?.requestFullscreen) await panel.requestFullscreen();
+  else if (panel?.webkitRequestFullscreen) panel.webkitRequestFullscreen();
+  else video?.webkitEnterFullscreen?.();
+}
+async function exitFullscreen() {
+  if (document.exitFullscreen) await document.exitFullscreen();
+  else (document as Screen).webkitExitFullscreen?.();
+}
+
 interface Props {
+  kind: "audio" | "video";
   src: string;
-  /** Ce qui est lu, pour le lecteur d'écran : « Son note-vocale.wav ». */
+  /** Ce qui est lu, pour le lecteur d'écran : « Son note-vocale.wav », « Vidéo visite.mp4 ». */
   label: string;
   autoPlay?: boolean;
   /** « Lire » : le focus y va quand le lecteur remplace le bouton qui l'a ouvert. */
@@ -21,18 +41,27 @@ interface Props {
   onError?: () => void;
 }
 
-export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
-  const media = useRef<HTMLAudioElement>(null);
+export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Props) {
+  const panel = useRef<HTMLDivElement>(null);
+  const media = useRef<HTMLVideoElement>(null);
   const range = useRef<HTMLInputElement>(null);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [length, setLength] = useState(0);
+  const [full, setFull] = useState(false);
   /** La position dessinée, et celle du curseur natif, que le lecteur d'écran relit dès qu'elle change. */
   const [at, setAt] = useState(0);
   const [said, setSaid] = useState(0);
   const dragging = useRef(false);
   /** Recherche de la durée en cours : reprendre la lecture ensuite, ou non. */
   const probing = useRef<{ resume: boolean } | null>(null);
+
+  useEffect(() => {
+    const change = () => setFull(!!panel.current && fullscreenElement() === panel.current);
+    const events = ["fullscreenchange", "webkitfullscreenchange"];
+    events.forEach((e) => document.addEventListener(e, change));
+    return () => events.forEach((e) => document.removeEventListener(e, change));
+  }, []);
 
   const play = () => {
     const el = media.current;
@@ -112,68 +141,92 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
     setSaid(at);
   };
 
+  const events = {
+    src,
+    autoPlay,
+    onLoadedMetadata: measure,
+    onDurationChange: measure,
+    onTimeUpdate: follow,
+    onPlay: () => setPlaying(true),
+    onPause: () => {
+      setPlaying(false);
+      follow();
+    },
+    onVolumeChange: () => setMuted(!!media.current?.muted),
+    onError,
+  };
+
   return (
-    <div className="media-player" role="group" aria-label={label}>
-      <audio
-        ref={media}
-        src={src}
-        autoPlay={autoPlay}
-        onLoadedMetadata={measure}
-        onDurationChange={measure}
-        onTimeUpdate={follow}
-        onPlay={() => setPlaying(true)}
-        onPause={() => {
-          setPlaying(false);
-          follow();
-        }}
-        onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
-        onError={onError}
-      />
-      <button
-        ref={playRef}
-        type="button"
-        className="icon-btn"
-        aria-label={playing ? "Pause" : "Lire"}
-        title={playing ? "Pause" : "Lire"}
-        onClick={toggle}
-      >
-        {playing ? <IconPause /> : <IconPlay />}
-      </button>
-      <span className="media-seek" style={{ "--at": length ? Math.min(1, at / length) : 0 } as CSSProperties}>
-        <input
-          ref={range}
-          type="range"
-          aria-label="Position"
-          title="Position"
-          min={0}
-          max={length}
-          step="any"
-          value={Math.min(said, length)}
-          aria-valuetext={`${spokenTime(said)} sur ${spokenTime(length)}`}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
-          onPointerDown={onPointerDown}
-          onFocus={() => setSaid(media.current?.currentTime ?? 0)}
-        />
-      </span>
-      {/* D’un bloc : quand la place manque, la durée et le son passent ensemble à la ligne. */}
-      <span className="media-end">
-        {/* La même chose que le curseur, qui la dit. */}
-        <span className="media-time" aria-hidden="true">
-          {`${clock(at)} / ${clock(length)}`}
-        </span>
+    <div
+      ref={panel}
+      className={`media-player ${kind}${full ? " full" : ""}`}
+      role="group"
+      aria-label={label}
+      // Échap quitte le plein écran, sans fermer aussi le fil ou la fenêtre du dessous.
+      onKeyDown={(e) => e.key === "Escape" && full && e.stopPropagation()}
+    >
+      {/* `playsInline` : sans lui, l'iPhone ouvre la vidéo en plein écran dès la lecture. Un clic sur
+          l'image lance ou arrête, en plus du bouton. */}
+      {kind === "video" ? <video ref={media} playsInline onClick={toggle} {...events} /> : <audio ref={media} {...events} />}
+      <div className="media-bar">
         <button
+          ref={playRef}
           type="button"
           className="icon-btn"
-          aria-label={muted ? "Rétablir le son" : "Couper le son"}
-          title={muted ? "Rétablir le son" : "Couper le son"}
-          onClick={() => {
-            if (media.current) media.current.muted = !muted;
-          }}
+          aria-label={playing ? "Pause" : "Lire"}
+          title={playing ? "Pause" : "Lire"}
+          onClick={toggle}
         >
-          {muted ? <IconMuted /> : <IconSound />}
+          {playing ? <IconPause /> : <IconPlay />}
         </button>
-      </span>
+        <span className="media-seek" style={{ "--at": length ? Math.min(1, at / length) : 0 } as CSSProperties}>
+          <input
+            ref={range}
+            type="range"
+            aria-label="Position"
+            title="Position"
+            min={0}
+            max={length}
+            step="any"
+            value={Math.min(said, length)}
+            aria-valuetext={`${spokenTime(said)} sur ${spokenTime(length)}`}
+            onChange={onChange}
+            onKeyDown={onKeyDown}
+            onPointerDown={onPointerDown}
+            onFocus={() => setSaid(media.current?.currentTime ?? 0)}
+          />
+        </span>
+        {/* D’un bloc : quand la place manque, la durée et les derniers boutons passent ensemble à la ligne. */}
+        <span className="media-end">
+          {/* La même chose que le curseur, qui la dit. */}
+          <span className="media-time" aria-hidden="true">
+            {`${clock(at)} / ${clock(length)}`}
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={muted ? "Rétablir le son" : "Couper le son"}
+            title={muted ? "Rétablir le son" : "Couper le son"}
+            onClick={() => {
+              if (media.current) media.current.muted = !muted;
+            }}
+          >
+            {muted ? <IconMuted /> : <IconSound />}
+          </button>
+          {/* Sous Android, la fenêtre de l'app referme aussitôt tout plein écran (wry) : pas de bouton. */}
+          {kind === "video" && !IS_ANDROID && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={full ? "Quitter le plein écran" : "Plein écran"}
+              title={full ? "Quitter le plein écran" : "Plein écran"}
+              onClick={() => void (full ? exitFullscreen() : enterFullscreen(panel.current, media.current)).catch(() => {})}
+            >
+              {full ? <IconFullscreenExit /> : <IconFullscreen />}
+            </button>
+          )}
+        </span>
+      </div>
     </div>
   );
 }

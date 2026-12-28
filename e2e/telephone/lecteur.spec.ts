@@ -1,17 +1,20 @@
-// Lecteur des sons au téléphone (#1484) : cibles de 44 px, texte agrandi, et un curseur qui se
+// Lecteur des sons et des vidéos au téléphone (#1484) : cibles de 44 px, texte agrandi, et un curseur qui se
 // glisse sans lancer la réponse au message.
 import type { Page } from "@playwright/test";
+import { VIDEO } from "../video-essai";
 import { ciblesPetites, expect, immobile, joindre, ouvrirDemo, silence, test } from "../outils";
 
-async function ecouter(page: Page, depart: string) {
+const SON = { nom: "note.wav", type: "audio/wav", base64: silence(60) };
+
+async function ecouter(page: Page, depart: string, fichier = SON) {
   await ouvrirDemo(page, depart);
   await page.getByRole("button", { name: "général", exact: true }).tap();
   const canal = page.getByRole("region", { name: "#général" });
-  await joindre(canal.locator('input[type="file"]'), [{ nom: "note.wav", type: "audio/wav", base64: silence(60) }]);
+  await joindre(canal.locator('input[type="file"]'), [fichier]);
   await canal.getByRole("button", { name: "Envoyer", exact: true }).tap();
-  await canal.getByRole("button", { name: "Écouter note.wav" }).tap();
-  const lecteur = canal.getByRole("group", { name: "Son note.wav" });
-  await expect(lecteur).toContainText("/ 1:00");
+  await canal.getByRole("button", { name: new RegExp(`^(Écouter|Regarder) ${fichier.nom}`) }).tap();
+  const lecteur = canal.getByRole("group", { name: new RegExp(`^(Son|Vidéo) ${fichier.nom}`) });
+  await expect(lecteur).not.toContainText("/ 0:00");
   await immobile(page);
   return lecteur;
 }
@@ -71,4 +74,12 @@ test("glisser le curseur déplace la lecture, sans répondre au message", async 
   await expect.poll(() => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(50);
   await expect(page.locator(".msg[data-swipe]")).toHaveCount(0);
   await expect(page.getByText("En réponse à")).toHaveCount(0);
+});
+
+test("une vidéo : lue sur place, 44 px, et le plein écran seulement là où il marche", async ({ page, depart, browserName }) => {
+  const lecteur = await ecouter(page, depart, { nom: "visite.webm", type: "video/webm", base64: VIDEO });
+  await expect(lecteur.locator("video")).toHaveAttribute("playsinline", "");
+  expect(await ciblesPetites(lecteur, 44)).toEqual([]);
+  // Android : la fenêtre de l'app referme aussitôt tout plein écran.
+  await expect(lecteur.getByRole("button", { name: "Plein écran" })).toHaveCount(browserName === "chromium" ? 0 : 1);
 });
