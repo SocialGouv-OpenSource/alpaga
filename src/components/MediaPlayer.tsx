@@ -33,6 +33,8 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
   const dragging = useRef(false);
   /** Recherche de la durée en cours : reprendre la lecture ensuite, ou non. */
   const probing = useRef<{ resume: boolean } | null>(null);
+  /** Une seule recherche par fichier : introuvable, la durée reste vide, et le son s'écoute quand même. */
+  const probed = useRef(false);
 
   const play = () => {
     const el = media.current;
@@ -58,19 +60,28 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
     setSaid(el.currentTime);
   };
 
+  /** Fin de la recherche, durée trouvée ou non : la lecture reprend du début si elle était lancée. */
+  const endProbe = () => {
+    const el = media.current;
+    const probe = probing.current;
+    if (!el || !probe) return;
+    probing.current = null;
+    el.currentTime = 0;
+    if (probe.resume) play();
+  };
   // Un enregistrement de Chromium (WebM) ne dit pas sa durée : aller tout au bout la fait trouver.
   const measure = () => {
     const el = media.current;
     if (!el) return;
     if (Number.isFinite(el.duration)) {
       setLength(el.duration);
-      const probe = probing.current;
-      if (!probe) return;
-      probing.current = null;
-      el.currentTime = 0;
-      if (probe.resume) play();
-    } else if (el.duration === Infinity && !probing.current) {
-      probing.current = { resume: !el.paused };
+      endProbe();
+    } else if (el.duration === Infinity && !probed.current) {
+      probed.current = true;
+      // Un fichier où l'on ne peut pas se déplacer : rien à chercher, et aucun `seeked` ne viendrait.
+      if (!el.seekable.length) return;
+      // La lecture automatique ne commence qu'après : à cet instant, le son est encore en pause.
+      probing.current = { resume: !el.paused || !!autoPlay };
       el.pause();
       el.currentTime = Number.MAX_SAFE_INTEGER;
     }
@@ -121,6 +132,7 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
         onLoadedMetadata={measure}
         onDurationChange={measure}
         onTimeUpdate={follow}
+        onSeeked={endProbe}
         onPlay={() => setPlaying(true)}
         onPause={() => {
           setPlaying(false);
@@ -149,7 +161,8 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
           max={length}
           step="any"
           value={Math.min(said, length)}
-          aria-valuetext={`${spokenTime(said)} sur ${spokenTime(length)}`}
+          aria-valuetext={length ? `${spokenTime(said)} sur ${spokenTime(length)}` : spokenTime(said)}
+          aria-disabled={!length || undefined}
           onChange={onChange}
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}
@@ -160,7 +173,7 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
       <span className="media-end">
         {/* La même chose que le curseur, qui la dit. */}
         <span className="media-time" aria-hidden="true">
-          {`${clock(at)} / ${clock(length)}`}
+          {length ? `${clock(at)} / ${clock(length)}` : clock(at)}
         </span>
         <button
           type="button"

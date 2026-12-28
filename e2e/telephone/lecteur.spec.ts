@@ -11,7 +11,7 @@ async function ecouter(page: Page, depart: string) {
   await canal.getByRole("button", { name: "Envoyer", exact: true }).tap();
   await canal.getByRole("button", { name: "Écouter note.wav" }).tap();
   const lecteur = canal.getByRole("group", { name: "Son note.wav" });
-  await expect(lecteur).toContainText("/ 1:00");
+  await expect(lecteur).toContainText(" / 1:00");
   await immobile(page);
   return lecteur;
 }
