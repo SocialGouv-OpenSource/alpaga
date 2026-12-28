@@ -8,10 +8,13 @@ use matrix_sdk_ui::timeline::Error as TimelineError;
 /// À la suite de « Impossible d’aller à ce message : », par exemple.
 pub(super) const NO_ANSWER: &str = "le serveur ne répond pas. Réessayez dans un moment.";
 
-/// Pas de réseau, ou un serveur en panne.
+/// Pas de réseau, un serveur en panne, ou trop de demandes (429) : ce qu'on demandait n'est
+/// pas en cause, et réessayer un peu plus tard est le bon conseil.
 pub(super) fn http_down(error: &HttpError) -> bool {
     matches!(error, HttpError::Reqwest(_))
-        || error.as_client_api_error().is_some_and(|api| api.status_code.is_server_error())
+        || error
+            .as_client_api_error()
+            .is_some_and(|api| api.status_code.is_server_error() || api.status_code.as_u16() == 429)
 }
 
 fn sdk_down(error: &Error) -> bool {

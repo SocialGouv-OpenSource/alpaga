@@ -6,7 +6,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -261,13 +261,18 @@ async fn aller_au_message_pendant_une_panne() {
         "event": texte("$voisin"), "events_before": [], "events_after": [texte("$ancien")],
         "state": [], "start": "debut", "end": "fin",
     });
-    let panne = Arc::new(AtomicBool::new(true));
-    let en_panne = panne.clone();
+    let statut = Arc::new(AtomicU16::new(503));
+    let rendu = statut.clone();
     Mock::given(method("GET"))
         .and(path_regex("/context/"))
         .respond_with(move |requete: &Request| {
-            if en_panne.load(Ordering::Relaxed) {
-                return ResponseTemplate::new(503);
+            match rendu.load(Ordering::Relaxed) {
+                200 => {}
+                429 => {
+                    let refus = json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "Trop de demandes" });
+                    return ResponseTemplate::new(429).set_body_json(refus);
+                }
+                autre => return ResponseTemplate::new(autre),
             }
             let corps = if requete.url.path().ends_with("ancien") { &autour } else { &voisin };
             ResponseTemplate::new(200).set_body_json(corps)
@@ -293,7 +298,12 @@ async fn aller_au_message_pendant_une_panne() {
         let ouverture = service.clone().timeline_open(canal.into(), None);
         tokio::time::timeout(Duration::from_secs(30), ouverture).await.expect("plus aucun canal ne s'ouvre").unwrap();
     }
-    panne.store(false, Ordering::Relaxed);
+    // Trop de demandes : le message n'est pas dit introuvable.
+    statut.store(429, Ordering::Relaxed);
+    let erreur = service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap_err();
+    assert_eq!(erreur.to_string(), outage::NO_ANSWER);
+
+    statut.store(200, Ordering::Relaxed);
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert!(!service.is_focused(LENT), "le canal a sauté au message bien après la demande");
     service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap();
