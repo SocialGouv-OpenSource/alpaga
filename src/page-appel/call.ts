@@ -142,6 +142,8 @@ export class Call {
   check(): void {
     const { name } = this.phase;
     if (name !== "inside" && name !== "reconnecting") return;
+    // LiveKit republie nos pistes après certaines coupures.
+    if (this.devices?.clear()) return void this.end(UNENCRYPTED);
     this.resync();
     const inside = this.deps.presence.inside();
     if (inside && this.media) {
@@ -158,8 +160,9 @@ export class Call {
     if (!devices || (this.phase.name !== "inside" && this.phase.name !== "reconnecting")) return;
     this.sending[device] = !this.sending[device];
     this.problem = "";
-    await devices.apply(device).catch(() => {
+    await devices.apply(device).catch((error: unknown) => {
       if (devices !== this.devices) return;
+      if (error instanceof EncryptionFailed) return void this.end(UNENCRYPTED);
       this.sending[device] = devices.sending(device);
       this.problem = device === "microphone" ? "Le micro ne répond pas." : "La caméra ne répond pas.";
     });
@@ -252,8 +255,9 @@ export class Call {
     if (!devices) return;
     const failed: string[] = [];
     for (const [device, name] of [["microphone", "le micro"], ["camera", "la caméra"]] as const) {
-      await devices.apply(device).catch(() => {
+      await devices.apply(device).catch((error: unknown) => {
         if (devices !== this.devices) return;
+        if (error instanceof EncryptionFailed) return void this.end(UNENCRYPTED);
         sending[device] = false;
         failed.push(name);
       });

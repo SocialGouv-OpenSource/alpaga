@@ -31,6 +31,8 @@ function video() {
   const refused = new Set<Kind>();
   const pending = new Map<Kind, Promise<void>>();
   let connected = true;
+  /** Ce que la bibliothèque annonce de nos publications. */
+  const announced = { encrypted: true };
 
   function track(kind: Kind) {
     let stops = 0;
@@ -97,7 +99,7 @@ function video() {
       publishTrack: publish,
       getTrackPublication: (source: string) => {
         const made = published.get(source);
-        return made && { track: made, isMuted: made.isMuted };
+        return made && { track: made, isMuted: made.isMuted, isEncrypted: announced.encrypted };
       },
     },
     on(event: string, listener: () => void) {
@@ -116,6 +118,7 @@ function video() {
     },
     devices,
     publishing,
+    announced,
     opened,
     refused,
     published,
@@ -495,4 +498,24 @@ it("la panne d'un fil d'avant ne finit pas l'appel suivant", async () => {
   await call.join();
   deps.connect.mock.calls[0][0]();
   expect(call.phase.name).toBe("inside");
+});
+
+it("notre piste annoncée en clair : tout est coupé et l'appel finit", async () => {
+  const { rooms, deps, call, next } = fake();
+  next((room) => void (room.announced.encrypted = false));
+  await call.join();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(call.phase).toEqual(NO_ENCRYPTION);
+  expect(rooms[0].opened).toEqual(["audio"]);
+  expect(rooms[0].live()).toEqual([]);
+  expect(rooms[0].disconnect).toHaveBeenCalled();
+  expect(deps.connect).toHaveBeenCalledTimes(1);
+});
+
+it("une publication refaite en clair pendant l'appel l'arrête aussi", async () => {
+  const { rooms, call } = await joined();
+  rooms[0].announced.encrypted = false;
+  call.check();
+  expect(rooms[0].live()).toEqual([]);
+  expect(call.phase).toEqual(NO_ENCRYPTION);
 });

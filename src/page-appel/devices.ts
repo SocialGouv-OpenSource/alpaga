@@ -5,6 +5,7 @@
 // rend la piste qu'une fois publiée : après un départ, l'appareil resterait ouvert, hors de portée.
 
 import { Track, type LocalParticipant, type LocalTrack } from "livekit-client";
+import { EncryptionFailed } from "./encryption";
 
 export type Device = "microphone" | "camera";
 
@@ -40,6 +41,11 @@ export class Devices {
     return this.sending(device);
   }
 
+  /** Une de nos publications est annoncée en clair. */
+  clear(): boolean {
+    return Object.values(SOURCES).some((source) => this.local.getTrackPublication(source)?.isEncrypted === false);
+  }
+
   /** Met un appareil dans l'état voulu. Un geste fait pendant une ouverture est repris à sa fin. */
   apply(device: Device): Promise<void> {
     let job = this.running.get(device);
@@ -64,6 +70,11 @@ export class Devices {
       } catch (error) {
         track.stop();
         throw error;
+      }
+      // Le chiffrement est demandé à la salle, pas à la piste : on relit ce qui en est annoncé.
+      if (this.clear()) {
+        track.stop();
+        throw new EncryptionFailed();
       }
     }
     for (;;) {

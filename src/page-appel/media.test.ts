@@ -10,6 +10,9 @@ const lk = vi.hoisted(() => ({
   /** Le fil ne répond pas à « chiffre ». */
   silent: false,
   connects: 0,
+  /** Les réglages de la salle créée, et ce qu'on lui a demandé de chiffrer. */
+  options: {} as Record<string, unknown>,
+  asked: [] as boolean[],
   /** La réponse du fil, et sa panne. */
   confirm: () => {},
   fail: () => {},
@@ -30,6 +33,9 @@ vi.mock("livekit-client", () => ({
   RoomEvent: { Disconnected: "disconnected", ParticipantEncryptionStatusChanged: "participantEncryptionStatusChanged" },
   setLogLevel: () => undefined,
   Room: class {
+    constructor(options: Record<string, unknown>) {
+      lk.options = options;
+    }
     once(_event: string, listener: () => void) {
       lk.listeners.push(listener);
     }
@@ -42,8 +48,9 @@ vi.mock("livekit-client", () => ({
         listener();
       };
     }
-    setE2EEEnabled = () => {
-      if (!lk.silent) queueMicrotask(() => lk.confirm());
+    setE2EEEnabled = (on: boolean) => {
+      lk.asked.push(on);
+      if (on && !lk.silent) queueMicrotask(() => lk.confirm());
       return Promise.resolve();
     };
     connect = () => {
@@ -58,7 +65,17 @@ const seat = { url: "wss://video.exemple.fr", jwt: "un.jeton.invente" };
 const join = (broken = () => {}) => joinRoom({} as Parameters<typeof joinRoom>[0], seat, broken);
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
-beforeEach(() => Object.assign(lk, { terminated: 0, refuses: false, listeners: [], silent: false, connects: 0 }));
+beforeEach(() => Object.assign(lk, { terminated: 0, refuses: false, listeners: [], silent: false, connects: 0, options: {}, asked: [] }));
+
+it("la salle est créée avec son trousseau et son fil de chiffrement, et le chiffrement est demandé", async () => {
+  const keyProvider = {} as Parameters<typeof joinRoom>[0];
+  await joinRoom(keyProvider, seat, () => {});
+  expect(lk.options.e2ee).toEqual({ keyProvider, worker: expect.objectContaining({}) });
+  expect((lk.options.e2ee as { worker?: unknown }).worker).toBeDefined();
+  // `encryption` chiffrerait aussi les données, ce que les autres clients ne liraient pas (MSC4195).
+  expect(lk.options.encryption).toBeUndefined();
+  expect(lk.asked).toEqual([true]);
+});
 
 it("le fil de chiffrement s'arrête avec la salle", async () => {
   await join();
