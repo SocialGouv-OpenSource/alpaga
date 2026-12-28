@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { fetchSeat, joinRoom } from "./media";
+import { withoutTrailingSlashes } from "./settings";
 
 const lk = vi.hoisted(() => ({ terminated: 0, refuses: false, listeners: [] as (() => void)[] }));
 
@@ -58,4 +59,9 @@ it("un service d'appel muet ne retient pas la page", async () => {
   expect(failed).toBe("abandon");
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("les « / » en fin d'adresse tombent, et eux seuls", () => {
+  expect(withoutTrailingSlashes("https://jetons.exemple.fr///")).toBe("https://jetons.exemple.fr");
+  expect(withoutTrailingSlashes("https://jetons.exemple.fr/a//b")).toBe("https://jetons.exemple.fr/a//b");
 });

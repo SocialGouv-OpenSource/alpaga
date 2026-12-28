@@ -16,3 +16,11 @@ export function readSettings(hash: string): Settings {
   };
   return { widgetId: one("widgetId"), room: one("salon"), user: one("compte"), device: one("appareil") };
 }
+
+/** Une adresse sans ses « / » finaux. Sans expression régulière : celle que porte la présence d'un
+ *  autre participant peut être très longue, et on la relit sans cesse. */
+export function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}

@@ -3,7 +3,7 @@
 import { LogLevel, Room, RoomEvent, setLogLevel, type BaseKeyProvider } from "livekit-client";
 import EncryptionWorker from "livekit-client/e2ee-worker?worker";
 import type { MatrixClient } from "matrix-js-sdk/lib/matrix";
-import type { Settings } from "./settings";
+import { withoutTrailingSlashes, type Settings } from "./settings";
 
 /** Le temps laissé au service d'appel pour répondre : `fetch` n'en met pas de lui-même. */
 const SEAT_MS = 15_000;
@@ -19,7 +19,7 @@ export async function fetchSeat(
   const timer = setTimeout(() => late.abort(), SEAT_MS);
   let read: { url?: unknown; jwt?: unknown };
   try {
-    const answer = await fetch(`${service.replace(/\/+$/, "")}/sfu/get`, {
+    const answer = await fetch(`${withoutTrailingSlashes(service)}/sfu/get`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ room, openid_token: openid, device_id: device }),

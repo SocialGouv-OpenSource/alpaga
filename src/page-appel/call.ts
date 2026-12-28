@@ -36,6 +36,7 @@ export interface CallDeps {
   changed(): void;
 }
 
+const LEFT: Phase = { name: "left" };
 /** Le temps laissé à notre présence et à notre clé pour arriver. */
 const ENTRY_MS = 20_000;
 /** Les attentes avant chaque retour au serveur vidéo : deux minutes en tout, environ. */
@@ -98,7 +99,7 @@ export class Call {
   }
 
   /** Éteint le micro et la caméra, puis quitte le salon et le serveur vidéo. */
-  async end(phase: Phase = { name: "left" }): Promise<void> {
+  async end(phase = LEFT): Promise<void> {
     if (this.phase.name === "loading") return;
     ++this.turn;
     const room = this.room;

@@ -48,13 +48,11 @@ const check = (said, ok, detail = "") => {
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const until = async (what, delay = 25_000) => {
   const end = Date.now() + delay;
-  let seen;
-  do {
-    seen = await what().catch(() => undefined);
-    if (seen) return seen;
+  for (;;) {
+    const seen = await what().catch(() => undefined);
+    if (seen || Date.now() >= end) return seen;
     await pause(250);
-  } while (Date.now() < end);
-  return seen;
+  }
 };
 
 // Ce que le banc lance s'arrête avec lui, quelle que soit sa fin.
@@ -343,7 +341,7 @@ try {
     await element.evaluate((iframe, url) => (iframe.src = url), `${base}/index.html#${links.get(name).hash}`);
     frames[name] = await element.contentFrame();
     const { lines } = links.get(name);
-    (async () => {
+    void (async () => {
       for await (const line of { [Symbol.asyncIterator]: () => lines }) {
         await frames[name].evaluate((message) => window.postMessage(message, window.location.origin), JSON.parse(line)).catch(() => undefined);
       }

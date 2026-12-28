@@ -102,7 +102,7 @@ export async function spoil(provider: BaseKeyProvider, identity: string): Promis
 
 /** Cette couleur est la teinte, à la compression près. */
 export function isTint(colour: number[], wanted: string): boolean {
-  return [1, 3, 5].every((at, index) => Math.abs(colour[index] - parseInt(wanted.slice(at, at + 2), 16)) < 40);
+  return [1, 3, 5].every((at, index) => Math.abs(colour[index] - Number.parseInt(wanted.slice(at, at + 2), 16)) < 40);
 }
 
 /**

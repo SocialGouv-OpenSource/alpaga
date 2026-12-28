@@ -3,7 +3,7 @@
 import { Track, type Participant } from "livekit-client";
 import type { MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc/index";
 import type { Call, Phase } from "./call";
-import type { Settings } from "./settings";
+import { withoutTrailingSlashes, type Settings } from "./settings";
 
 const BUTTONS = ["join", "microphone", "camera", "sound", "leave"] as const;
 
@@ -97,9 +97,9 @@ export class Screen {
       const identity = participant?.identity ?? identities[0] ?? `${member.userId}:${member.deviceId}`;
       present.add(identity);
       const transport = member.getTransport() as { livekit_service_url?: string } | undefined;
-      const service = transport?.livekit_service_url?.replace(/\/+$/, "");
+      const service = transport?.livekit_service_url && withoutTrailingSlashes(transport.livekit_service_url);
       let state: string;
-      if (service !== undefined && service !== this.shown.service.replace(/\/+$/, "")) {
+      if (service !== undefined && service !== withoutTrailingSlashes(this.shown.service)) {
         state = "Sur un autre serveur vidéo : vous ne vous voyez pas.";
       } else if (!participant) state = "Connexion…";
       else if (!this.shown.knows(identity)) state = "En attente de sa clé de chiffrement…";
