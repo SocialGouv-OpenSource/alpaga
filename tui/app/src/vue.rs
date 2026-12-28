@@ -32,6 +32,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
 /// U+2069) : invisibles, elles dérangent l'affichage d'une ligne. Les lettres
 /// restent toutes, en arabe et en hébreu aussi. Une fois l'écran dessiné : aucun
 /// texte, d'où qu'il vienne, n'a à y penser.
+/// La liste est plus courte que `is_direction_control` du moteur, exprès : U+061C,
+/// U+200E et U+200F ne marquent qu'une lettre, et des textes en ont besoin.
 fn sans_commande_de_sens(ecran: &mut Buffer) {
     let commande = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     for case in &mut ecran.content {
@@ -185,6 +187,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::sondages::dessiner_la_cloture(frame, cloture);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
+    } else if let Some(inviter) = &appli.inviter {
+        crate::inviter::dessiner(frame, appli, inviter);
     } else if let Some(membres) = &appli.membres {
         crate::membres::dessiner(frame, appli, membres);
     } else if let Some(alertes) = &appli.alertes {
@@ -266,7 +270,7 @@ pub(crate) fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 21] = [
     ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
@@ -275,6 +279,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("n", "nouveau message direct"),
     ("m et f", "vos mentions, et vos fils"),
     ("l", "liste des membres du canal"),
+    ("i", "inviter quelqu’un dans le canal"),
     ("o", "fichiers du canal"),
     ("g", "vos rappels et messages enregistrés"),
     ("u", "marquer le canal comme non lu, ou comme lu"),
@@ -421,7 +426,7 @@ fn fenetre_direct(frame: &mut Frame, direct: &Direct) {
         } else if direct.cherche.is_none() {
             Some("Tapez le nom ou l’adresse e-mail de la personne, puis Entrée.")
         } else if direct.personnes.is_empty() {
-            Some("Personne trouvée. Essayez l’adresse e-mail.")
+            Some("Aucune personne trouvée. Essayez l’adresse e-mail.")
         } else {
             None
         };
