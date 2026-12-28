@@ -1,7 +1,7 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
+import { IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconPen, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
 import { usePeople } from "../components/usePeople";
@@ -11,6 +11,7 @@ import { nameScore } from "../lib/search";
 import {
   channelById,
   channelTitle,
+  draftList,
   getState,
   knownThreads,
   logout,
@@ -213,6 +214,7 @@ export function AccountTab() {
   const saved = useStore((s) => s.saved.length);
   const reminders = useStore((s) => s.reminders.length);
   const quiet = useStore((s) => s.doNotDisturb);
+  const drafts = useStore((s) => draftList(s).length);
   if (session.kind !== "ready") return null;
   return (
     <section className="m-screen" aria-label="Compte">
@@ -244,6 +246,12 @@ export function AccountTab() {
             icon={<IconBookmark size={20} />}
             label={saved ? `Messages enregistrés (${saved})` : "Messages enregistrés"}
             onClick={() => openPanel("saved")}
+          />
+          {/* Brouillons (#662) : la vue du bureau, ouverte en couche. */}
+          <Item
+            icon={<IconPen size={20} />}
+            label={drafts ? `Brouillons (${drafts})` : "Brouillons"}
+            onClick={() => openPanel("drafts")}
           />
           {/* Rappels à venir (#699), gardés sur ce téléphone. */}
           <Item

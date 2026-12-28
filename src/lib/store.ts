@@ -2507,6 +2507,9 @@ export function draftList(s: State): DraftEntry[] {
 
 /** Ouvre le canal (ou le fil) d’un brouillon : sa zone de saisie le reprend. */
 export function openDraft(entry: DraftEntry) {
+  // Au téléphone, la vue « Brouillons » est une couche : elle s’efface, pour que le canal
+  // ouvert paraisse avec son brouillon (#960). Au bureau, le panneau reste en place.
+  if (IS_MOBILE && state.rhs?.kind === "drafts") closeRhs();
   if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
   else void openChannel(entry.roomId, true, true);
 }
