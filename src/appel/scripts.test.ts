@@ -23,7 +23,7 @@ function page() {
 
 describe("le pont vers le moteur", () => {
   it("passe les demandes et les réponses de la page, numérotées, et rien de ce qui vient du moteur", () => {
-    const { partis, ecoutes } = page();
+    const { partis, ecoutes, fenetre } = page();
     const demande = { api: "fromWidget", action: "send_event", requestId: "1" };
     const reponse = { api: "toWidget", action: "capabilities", requestId: "2", response: {} };
     for (const data of [
@@ -35,7 +35,7 @@ describe("le pont vers le moteur", () => {
       null,
       reponse,
     ]) {
-      ecoutes.message({ data });
+      ecoutes.message({ data, source: fenetre });
     }
     expect(partis.map(({ genre, rang, contenu }) => [genre, rang, JSON.parse(contenu)])).toEqual([
       ["widget", 0, demande],
@@ -44,11 +44,20 @@ describe("le pont vers le moteur", () => {
   });
 
   it("ne recopie pas la demande du moteur dans la réponse : elle peut porter tout l'état du salon", () => {
-    const { partis, ecoutes } = page();
+    const { partis, ecoutes, fenetre } = page();
     const etat = { state: Array.from({ length: 5000 }, (_, i) => ({ state_key: `cle-${i}` })) };
     const demande = { api: "toWidget", widgetId: "w", action: "update_state", requestId: "1", data: etat };
-    ecoutes.message({ data: { ...demande, response: {} } });
+    ecoutes.message({ data: { ...demande, response: {} }, source: fenetre });
     expect(JSON.parse(partis[0].contenu)).toEqual({ ...demande, data: {}, response: {} });
+  });
+
+  it("n'écoute que sa propre fenêtre : un cadre posé dans la page ne parle pas au moteur", () => {
+    const { partis, ecoutes } = page();
+    const data = { api: "fromWidget", action: "send_event", requestId: "1" };
+    for (const source of [{}, null, undefined]) {
+      ecoutes.message({ data, source });
+    }
+    expect(partis).toEqual([]);
   });
 
   it("dit un serveur refusé une seule fois, sans son adresse entière", () => {

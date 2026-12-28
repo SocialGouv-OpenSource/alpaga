@@ -51,6 +51,8 @@
   // Ce que la page émet : ses demandes (`fromWidget`) et ses réponses à celles de l'app
   // (`toWidget`). Le reste vient du moteur, et lui reviendrait.
   window.addEventListener("message", function (event) {
+    // Notre propre fenêtre seulement : un cadre posé dans la page ne parle pas au moteur.
+    if (event.source !== window) return;
     var data = event.data;
     if (!data || typeof data !== "object" || !data.action || !data.requestId) return;
     var emis = (data.api === "fromWidget" && !data.response) || (data.api === "toWidget" && !!data.response);

@@ -214,8 +214,8 @@ mod tests {
             "@leo:exemple.fr",
             "_@leo:exemple.fr_APPAREIL_m.call",
             // Un autre compte qui commence pareil, ou un autre serveur.
-            "@camille:exemple.fr.ailleurs.org",
-            "@camille:exemple.frx_APPAREIL_m.call",
+            "@camille:exemple.fr.ailleurs.test",
+            "@camille:exemple.frx.test_APPAREIL_m.call",
             "@camille2:exemple.fr",
             // Le compte au milieu, ou suivi d'un autre compte.
             "x@camille:exemple.fr",

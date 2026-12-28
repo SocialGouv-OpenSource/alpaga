@@ -31,7 +31,9 @@ use matrix_sdk::{
     reqwest,
     ruma::{
         DeviceId, MilliSecondsSinceUnixEpoch, OwnedUserId, RoomId, UserId,
-        api::client::{account::request_openid_token::v3::Response as OpenIdToken, state::get_state_events},
+        api::client::{
+            account::request_openid_token::v3::Response as OpenIdToken, sync::sync_events::msc4186 as sliding,
+        },
         events::{StateEventType, call::member::CallMemberEventContent},
     },
     widget::{WidgetDriver, WidgetDriverHandle},
@@ -305,14 +307,28 @@ pub struct CallNow {
     pub ours: BTreeSet<String>,
 }
 
+/// Nom de cette lecture pour le serveur, à part de la synchronisation de l'app.
+pub(crate) const CALL_READ: &str = "alpaga-appel";
+
 /// Lit les présences d'appel du salon sur le serveur, et non dans la base locale : au
 /// retour d'une coupure, elle montre encore des participants partis depuis.
+///
+/// Par une synchronisation glissante d'une seule réponse, limitée à ces présences : le
+/// reste de l'état d'un grand salon pèserait trop. Elle ne demande aucune extension,
+/// donc ni les messages d'un appareil à l'autre ni rien de ce que la synchronisation
+/// de l'app attend, et sa réponse ne va pas dans la base locale.
 pub async fn call_now(room: &Room) -> Result<CallNow> {
     let client = room.client();
     let keys = own_device_keys(room.own_user_id(), client.device_id().context("non connecté")?);
-    let request = get_state_events::v3::Request::new(room.room_id().to_owned());
+    let mut subscription = sliding::request::RoomSubscription::default();
+    subscription.required_state = vec![(StateEventType::from(CALL_MEMBER), "*".to_owned())];
+    let mut request = sliding::Request::new();
+    request.conn_id = Some(CALL_READ.to_owned());
+    request.room_subscriptions.insert(room.room_id().to_owned(), subscription);
+    let answer = client.send(request).await?.rooms.remove(room.room_id());
     let mut now = CallNow::default();
-    for event in client.send(request).await?.room_state {
+    // Sans un mot du salon, on ne sait rien : ce n'est pas un appel vide.
+    for event in answer.context("le serveur ne dit rien de ce salon")?.required_state {
         if event.get_field::<String>("type")?.as_deref() != Some(CALL_MEMBER) {
             continue;
         }

@@ -10,7 +10,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, MockServer, ResponseTemplate,
-            matchers::{body_json, method, path, path_regex},
+            matchers::{body_json, body_partial_json, method, path, path_regex},
         },
     },
     widget::WidgetDriverHandle,
@@ -524,6 +524,13 @@ pub(crate) async fn room_in_a_call() -> (FauxServeur, impl Sized, Room) {
     (server, bench, room)
 }
 
+/// Les lectures de présences reçues par le faux serveur.
+pub(crate) async fn call_reads(server: &MatrixMockServer) -> Vec<Value> {
+    let requests = server.server().received_requests().await.unwrap();
+    let bodies = requests.iter().filter_map(|request| serde_json::from_slice::<Value>(&request.body).ok());
+    bodies.filter(|body| body["conn_id"] == CALL_READ).collect()
+}
+
 /// L'entrée se juge sur ce que le serveur dit à cet instant, pas sur la base locale :
 /// elle montre encore quelqu'un alors que tout le monde est parti.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -536,17 +543,21 @@ async fn le_serveur_dit_qui_est_dans_l_appel() {
         left["content"] = json!({});
         left
     };
-    let answer = |events: Vec<Value>| {
+    let reply = |rooms: Value| {
         let server = &server;
         async move {
-            Mock::given(method("GET"))
-                .and(path_regex("^/_matrix/client/v3/rooms/.+/state$"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(events))
+            Mock::given(method("POST"))
+                .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+                .and(body_partial_json(json!({ "conn_id": CALL_READ })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pos": "1", "rooms": rooms })))
                 .up_to_n_times(1)
+                // Devant la réponse vide que le banc donne à la synchronisation de l'app.
+                .with_priority(1)
                 .mount(server.server())
                 .await;
         }
     };
+    let answer = |events: Vec<Value>| reply(json!({ ROOM: { "required_state": events } }));
 
     // Seule notre présence reste : personne à rejoindre.
     answer(vec![gone(OTHER, "AUTRE"), presence(&me, DEVICE, "https://jetons.exemple.fr")]).await;
@@ -567,4 +578,19 @@ async fn le_serveur_dit_qui_est_dans_l_appel() {
     unreadable["content"] = json!({ "application": 3 });
     answer(vec![old, unreadable]).await;
     assert_eq!(call_now(&room).await.unwrap(), CallNow::default());
+    // Personne n'a jamais été en appel ; puis un serveur qui ne dit rien du salon.
+    reply(json!({ ROOM: {} })).await;
+    assert_eq!(call_now(&room).await.unwrap(), CallNow::default());
+    reply(json!({})).await;
+    assert!(call_now(&room).await.is_err());
+
+    // La demande se limite aux présences d'appel de ce salon : ni liste d'autres salons,
+    // ni extension (messages d'un appareil à l'autre), ni suite d'une synchronisation.
+    let asked = call_reads(&server).await;
+    assert_eq!(
+        asked[0],
+        json!({ "conn_id": CALL_READ, "room_subscriptions": { ROOM: {
+            "required_state": [[CALL_MEMBER, "*"]], "timeline_limit": 0,
+        } } })
+    );
 }

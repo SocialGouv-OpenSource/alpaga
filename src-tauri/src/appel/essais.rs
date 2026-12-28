@@ -96,7 +96,7 @@ fn sans_adresse_lisible_pas_d_onglet() {
         "ws://appels.exemple.fr",
         "wss://appels.exemple.fr:7880",
         "wss://moi:secret@appels.exemple.fr",
-        "wss://10.0.0.1",
+        "wss://10.0.0.1", // gitleaks:allow : adresse privée inventée, que l'essai doit voir refusée
         "appels.exemple.fr",
     ] {
         let refused = hosts(&service, address).unwrap_err();
@@ -440,15 +440,12 @@ fn ce_que_rejoindre_repond() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_entree_attend_le_serveur_et_rien_d_autre() {
     let (server, _bench, room) = banc::room_in_a_call().await;
-    let reads = || async {
-        let requests = server.server().received_requests().await.unwrap();
-        requests.iter().filter(|request| request.url.path().ends_with("/state")).count()
-    };
+    let reads = || async { banc::call_reads(&server).await.len() };
     for written in [Written::Other, Written::Presence(seat("r1", false)), Written::DelayedEntry] {
         assert_eq!(call_state(&room, &written).await, Ok(CallNow::default()), "{written:?}");
     }
     assert_eq!(reads().await, 0);
-    // Le faux serveur ne sait pas répondre : on ne se rabat pas sur la base locale.
+    // Le faux serveur ne dit rien du salon : on ne se rabat pas sur la base locale.
     assert!(call_state(&room, &Written::Presence(seat("r2", true))).await.is_err());
     assert_eq!(reads().await, 1);
 }
