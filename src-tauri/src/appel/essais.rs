@@ -221,13 +221,23 @@ fn arrive(progress: &mut Progress, presence: &Presence, others: bool, ours: bool
     progress.writes(presence, &call(others, ours))
 }
 
+/// L'erreur que le pilote rend quand le serveur répond `status`.
+fn http(status: u16) -> Value {
+    json!({ "error": { "message": "non", "matrix_api_error": { "http_status": status, "response": {} } } })
+}
+
 /// La réponse du pilote à cette présence : la demande recopiée, et le résultat.
 fn answer(progress: &mut Progress, presence: &Presence, accepted: bool) -> Next {
+    let response = if accepted { json!({ "event_id": "$presence" }) } else { http(403) };
+    heard(progress, presence, response)
+}
+
+fn heard(progress: &mut Progress, presence: &Presence, response: Value) -> Next {
     let content = if presence.enters { json!({ "application": "m.call" }) } else { json!({}) };
     let data = json!({ "type": CALL_MEMBER, "state_key": presence.key, "content": content });
     let mut message = request("send_event", data);
     message["requestId"] = json!(presence.request);
-    message["response"] = if accepted { json!({ "event_id": "$presence" }) } else { refusal("non") };
+    message["response"] = response;
     progress.answered(&message)
 }
 
@@ -386,6 +396,39 @@ fn un_depart_refuse_reste_a_faire() {
     progress.hear(Fact::HungUp);
     assert_eq!(answer(&mut progress, &seat("r2", false), false), Next::Nothing);
     assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"]);
+}
+
+/// Une coupure, un délai ou une panne ne disent pas que le serveur a refusé : la
+/// réponse perdue a pu être un oui. La présence reste à retirer en fin d'appel.
+#[test]
+fn une_reponse_perdue_ne_fait_pas_oublier_la_presence() {
+    let unsure = [refusal("error sending request"), http(500), http(502), http(408)];
+    for response in unsure {
+        let mut progress = Progress::default();
+        arrive(&mut progress, &seat("r1", true), true, false);
+        heard(&mut progress, &seat("r1", true), response.clone());
+        assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"], "{response}");
+    }
+    // Le serveur, ou le pilote avant lui, a refusé : rien n'est entré.
+    for response in [http(403), http(429), refusal("Not allowed to send event")] {
+        let mut progress = Progress::default();
+        arrive(&mut progress, &seat("r1", true), true, false);
+        heard(&mut progress, &seat("r1", true), response.clone());
+        assert!(progress.seats.is_empty(), "{response}");
+    }
+}
+
+/// De même pour un départ : sans refus certain, la page a pu partir, et ne redit pas
+/// sa présence dans un appel vide.
+#[test]
+fn un_depart_a_la_reponse_perdue_lache_la_place() {
+    for (response, held) in [(http(500), false), (refusal("error sending request"), false), (http(403), true)] {
+        let mut progress = entered();
+        arrive(&mut progress, &seat("r2", false), false, true);
+        heard(&mut progress, &seat("r2", false), response.clone());
+        assert_eq!(arrive(&mut progress, &seat("r3", true), false, true), held, "{response}");
+        assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"], "{response}");
+    }
 }
 
 /// Dans la salle d'attente, raccrocher ferme tout de suite.

@@ -310,6 +310,7 @@ impl Progress {
 
     fn settle(&mut self, answer: &Value) -> Next {
         let accepted = answer["response"].get("error").is_none();
+        let refused = refused_for_sure(&answer["response"]);
         // Le serveur ne donne ce numéro qu'à un envoi programmé, donc à un départ.
         if answer["action"] == SEND_EVENT
             && let Some(id) = answer["response"]["delay_id"].as_str()
@@ -321,15 +322,18 @@ impl Progress {
                 // Un refus arrivé entre-temps a pu l'oublier.
                 self.seats.insert(key.clone());
                 self.held.insert(key);
-            } else if !self.held.contains(&key) {
+            } else if refused && !self.held.contains(&key) {
                 // Elle n'est pas entrée : rien à retirer en fin d'appel.
                 self.seats.remove(&key);
             }
         }
-        let Some(key) = self.leaving.remove(answer["requestId"].as_str().unwrap_or_default()) else {
-            return Next::Nothing;
-        };
-        // Refusé, le départ n'a pas eu lieu : la place est toujours tenue.
+        let id = answer["requestId"].as_str().unwrap_or_default();
+        let Some(key) = self.leaving.get(id).cloned() else { return Next::Nothing };
+        // Refusé à coup sûr, le départ n'a pas eu lieu : la place est toujours tenue.
+        // Sans le savoir, elle reste lâchée, et la présence à retirer.
+        if accepted || refused {
+            self.leaving.remove(id);
+        }
         if accepted {
             self.seats.remove(&key);
             self.held.remove(&key);
@@ -958,6 +962,18 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
                 desk.close();
             }
         }
+    }
+}
+
+/// Le serveur, ou le pilote avant lui, a-t-il refusé à coup sûr ? La demande n'a alors
+/// rien changé. Une coupure, un délai ou une panne du serveur ne le disent pas : la
+/// réponse perdue a pu être un oui.
+fn refused_for_sure(response: &Value) -> bool {
+    let error = &response["error"];
+    match error["matrix_api_error"]["http_status"].as_u64() {
+        Some(status) => (400..500).contains(&status) && status != 408,
+        // Le pilote, qui n'a alors rien envoyé.
+        None => error["message"].as_str().is_some_and(|why| why.starts_with("Not allowed")),
     }
 }
 
