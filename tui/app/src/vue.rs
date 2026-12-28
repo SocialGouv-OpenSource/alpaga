@@ -424,7 +424,7 @@ fn fenetre_direct(frame: &mut Frame, direct: &Direct) {
         } else if direct.cherche.is_none() {
             Some("Tapez le nom ou l’adresse e-mail de la personne, puis Entrée.")
         } else if direct.personnes.is_empty() {
-            Some("Personne trouvée. Essayez l’adresse e-mail.")
+            Some("Aucune personne trouvée. Essayez l’adresse e-mail.")
         } else {
             None
         };
