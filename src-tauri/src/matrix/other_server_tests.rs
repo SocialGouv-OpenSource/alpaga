@@ -17,7 +17,7 @@ use matrix_sdk::test_utils::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, mock_server, quiet_sliding_sync};
+use super::session_tests::{Bench, FauxServeur, mock_server};
 
 const USER: &str = "camille";
 const PASSWORD: &str = "mot-de-passe-fictif-1179";
@@ -77,7 +77,7 @@ async fn announces(server: &MatrixMockServer, flows: Value) {
         .await;
 }
 
-async fn ordinary() -> MatrixMockServer {
+async fn ordinary() -> FauxServeur {
     let server = mock_server().await;
     server.mock_versions().with_simplified_sliding_sync().ok().mount().await;
     announces(&server, json!([{ "type": "m.login.password" }])).await;
@@ -120,7 +120,6 @@ fn nowhere_in(dir: &Path) {
 #[tokio::test]
 async fn connexion_par_mot_de_passe() {
     let server = ordinary().await;
-    quiet_sliding_sync(&server).await;
     server.mock_login().ok().expect(1).named("connexion").mount().await;
     let journal = Journal::default();
     let listening = journal.listen();
@@ -173,7 +172,6 @@ async fn connexion_par_mot_de_passe() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_marque_reste_a_la_relance() {
     let server = ordinary().await;
-    quiet_sliding_sync(&server).await;
     server.mock_login().ok().mount().await;
     let mut bench = Bench::new();
     attempt(&bench, &server.uri()).await.unwrap();

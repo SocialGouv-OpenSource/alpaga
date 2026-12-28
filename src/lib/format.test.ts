@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import repli from "./citation-de-repli.json";
 import communs from "./sans-marques.json";
 import {
+  clock,
   doNotDisturbEnd,
   formatCoordinates,
   formatUncertainty,
@@ -14,6 +15,7 @@ import {
   mapLink,
   needsIsolation,
   quotePreview,
+  spokenTime,
   stripBidiControls,
   stripReplyFallback,
   tomorrowAtNine,
@@ -160,5 +162,15 @@ describe("stripReplyFallback", () => {
       "• <https://exemple.gouv.fr/demarche> : la procédure\nDès lundi",
     );
     expect(quotePreview("> * <@a:exemple.fr> applaudit\n\nRéponse")).toBe("Réponse");
+  });
+});
+
+describe("durée d’un son (#964, #1484)", () => {
+  it("s’affiche en minutes et secondes", () => {
+    expect([0, 7.9, 135].map(clock)).toEqual(["0:00", "0:07", "2:15"]);
+  });
+
+  it("se dit en toutes lettres, sans zéro inutile", () => {
+    expect([0, 1.4, 60, 135].map(spokenTime)).toEqual(["0 seconde", "1 seconde", "1 minute", "2 minutes 15 secondes"]);
   });
 });

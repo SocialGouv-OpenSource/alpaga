@@ -1,17 +1,23 @@
 // « Marquer comme non lu » (#498) : un canal marqué non lu pendant qu'on y est ne redevient
-// pas lu tout seul (message qui arrive, retour sur la fenêtre). En sortir puis y revenir le lit.
+// pas lu tout seul (message qui arrive, retour sur la fenêtre). En sortir puis y revenir le lit,
+// en changeant de canal comme, au téléphone, en revenant à la liste (#1535).
 // Ici, un faux moteur note les appels du store.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Backend, BackendEvents, Channel } from "./types";
+import type { Backend, BackendEvents, Channel, Message } from "./types";
 
 const ROOM = "!canal:exemple.org";
 const OTHER = "!autre:exemple.org";
+/** Le message au-dessus duquel on marque « non lu à partir d’ici » (#741). */
+const message = { id: "m1", eventId: "$m1" } as Message;
 
 let events: BackendEvents | null = null;
 let channels: Channel[] = [];
 /** Appels du store au moteur : « lu » ou « non lu », avec le salon. */
 const calls: string[] = [];
+/** Canal dont l'ouverture attend le serveur, jusqu'à sa réponse. */
+let slow: string | null = null;
+let answer = Promise.resolve();
 
 vi.mock("./demo", () => ({
   createDemoBackend: (): Backend =>
@@ -26,6 +32,7 @@ vi.mock("./demo", () => ({
         roomsSnapshot: async () => ({ teams: [], channels, sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
         savedMessages: async () => [],
+        timelineOpen: (roomId: string) => (roomId === slow ? answer : Promise.resolve()),
         markRead: async (roomId: string, threadRoot?: string | null) => {
           if (!threadRoot) calls.push(`lu ${roomId}`);
         },
@@ -37,7 +44,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, markCurrentRead, openChannel, setChannelUnread } = await import("./store");
+const { closeChannel, enterDemo, getState, markCurrentRead, markUnreadFrom, openChannel, setChannelUnread } = await import("./store");
 
 const channel = (id: string, over: Partial<Channel> = {}): Channel => ({
   id,
@@ -137,6 +144,23 @@ describe("marquer un canal comme non lu (#498)", () => {
     expect(calls).toEqual([`non lu ${OTHER}`, `lu ${OTHER}`]);
   });
 
+  it("un canal quitté avant de s'ouvrir n'est pas marqué lu (#1549)", async () => {
+    let opened = () => {};
+    answer = new Promise((resolve) => (opened = resolve));
+    slow = OTHER;
+    events?.rooms({ teams: [], channels: [channel(ROOM), channel(OTHER, { unread: true })], sections: [], sectionOrder: [] });
+    const opening = openChannel(OTHER, true);
+    await openChannel(ROOM, true);
+    opened();
+    await opening;
+    expect(calls).toEqual([]);
+
+    // Resté sur le canal, il est lu.
+    await openChannel(OTHER, true);
+    expect(calls).toEqual([`lu ${OTHER}`]);
+    slow = null;
+  });
+
   it("« Marquer comme lu » le lit tout de suite et lève la garde", async () => {
     await setChannelUnread(ROOM, true);
     rooms(true);
@@ -153,5 +177,30 @@ describe("marquer un canal comme non lu (#498)", () => {
     // Rouvrir le canal ouvert libère les autres ; le sien garde sa place.
     await openChannel(ROOM);
     expect(getState().unreadHeld).toEqual({ [ROOM]: false });
+  });
+
+  it("au téléphone, revenir à la liste laisse le canal non lu, et y retourner le lit (#1535)", async () => {
+    await setChannelUnread(ROOM, true);
+    rooms(true);
+    closeChannel();
+    // De retour dans la liste, rien n'est lu : le canal y reste non lu.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls).toEqual([`non lu ${ROOM}`]);
+    expect(getState().channels.find((c) => c.id === ROOM)?.unread).toBe(true);
+    await openChannel(ROOM);
+    expect(calls).toEqual([`non lu ${ROOM}`, `lu ${ROOM}`]);
+  });
+
+  it("la marque « non lu à partir d’ici » survit à la première sortie, puis tombe à la seconde (#1535)", async () => {
+    await markUnreadFrom(ROOM, message);
+    rooms(true);
+    // Première sortie : la marque reste, pour la visite qui la montre une dernière fois.
+    closeChannel();
+    expect(getState().unreadFrom[ROOM]).toBe(message.id);
+    await openChannel(ROOM);
+    expect(calls).toEqual([`non lu ${ROOM}`, `lu ${ROOM}`]);
+    // Cette visite l'a relue : la sortie suivante l'oublie, comme un changement de canal.
+    closeChannel();
+    expect(getState().unreadFrom[ROOM]).toBeUndefined();
   });
 });

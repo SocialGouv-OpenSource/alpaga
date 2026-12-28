@@ -25,6 +25,9 @@ import { IconSearch } from "./icons";
 /** Emoji par ligne : les flèches haut et bas passent d’une ligne à l’autre. */
 const COLUMNS = 9;
 
+/** L’étiquette du champ de recherche du sélecteur, pour le lecteur d’écran et l’infobulle (#1471). */
+const RECHERCHE_EMOJI = "Rechercher un emoji";
+
 interface Section {
   key: string;
   name: string;
@@ -301,7 +304,10 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
           ref={search}
           type="text"
           role="combobox"
-          aria-label="Rechercher un emoji"
+          aria-label={RECHERCHE_EMOJI}
+          // Le nom vient de l’attribut seul : le texte indicatif s’efface à la saisie, le
+          // title reprend l’étiquette, au survol (RGAA 11.1.3, #1471).
+          title={RECHERCHE_EMOJI}
           placeholder="Rechercher un emoji"
           aria-autocomplete="list"
           aria-expanded="true"

@@ -2,7 +2,7 @@
 // texte, un lien matrix.to dans le HTML envoyé et le champ m.mentions, qui
 // notifie la personne (et tout le canal pour « @room »).
 
-import { fold } from "./format";
+import { fold, withoutOrganisation } from "./format";
 import { nameFromId, parsePermalink } from "./permalinks";
 import type { OutgoingMentions } from "./types";
 
@@ -15,8 +15,7 @@ export interface MentionRef {
 
 /** Texte inséré pour une personne : son nom, sans le « [Organisation] » que Tchap y ajoute. */
 export function mentionLabel(name: string): string {
-  const short = name.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
-  return `@${short || name.trim()}`;
+  return `@${withoutOrganisation(name) || name.trim()}`;
 }
 
 /** Lien d’une personne, comme ceux d’Element : Tchap et Element en font une pastille. */
@@ -77,6 +76,31 @@ function assignWords(query: string[], target: string[]): number[] | null {
 export function matchesPerson(query: string, name: string, userId: string): boolean {
   const q = words(query);
   return !q.length || !!assignWords(q, words(name)) || !!assignWords(q, words(nameFromId(userId)));
+}
+
+/**
+ * Les personnes qui répondent au filtre « Filtrer les membres » (#1416). D’abord celles dont le nom,
+ * sans l’organisation, contient le texte ou commence par ses mots. Puis celles que l’organisation ou
+ * l’identifiant font trouver, au début d’un mot seulement : deux lettres prises au milieu du nom
+ * d’un ministère gardaient presque toute la liste. L’ordre reçu est gardé dans chaque groupe.
+ */
+export function filterPeople<T extends { name: string; userId: string }>(people: T[], query: string): T[] {
+  const text = fold(query.trim());
+  if (!text) return people;
+  const q = words(query);
+  const byName: T[] = [];
+  const byRest: T[] = [];
+  for (const person of people) {
+    const short = withoutOrganisation(person.name) || person.name;
+    if (fold(short).includes(text) || (q.length && assignWords(q, words(short)))) byName.push(person);
+    else if (
+      // Un identifiant collé, serveur compris.
+      (text.startsWith("@") && person.userId.toLowerCase().startsWith(text)) ||
+      (q.length && matchesPerson(query, person.name, person.userId))
+    )
+      byRest.push(person);
+  }
+  return [...byName, ...byRest];
 }
 
 /** « @room » répond à room, aux mots de Mattermost (channel, all, here) et à « tout le canal ». */

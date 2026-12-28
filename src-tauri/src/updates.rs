@@ -17,6 +17,10 @@
 //! signature (`requireSignedVersion`, #990) : sans cela, un `latest.json`
 //! falsifié ferait passer une ancienne archive, bien signée, pour une nouvelle.
 //!
+//! Une version que le macOS de ce Mac ne pourrait pas ouvrir n'est pas proposée
+//! (#1431) : `latest.json` dit le macOS minimal de l'app publiée, dans
+//! `minimumMacOS`. Les versions d'avant la 0.4.29 ne lisent pas ce champ.
+//!
 //! Mac, Windows et AppImage Linux. Le paquet `.deb` ne se met pas à jour
 //! seul : chaque version se télécharge sur le site, et « À propos d'Alpaga » le
 //! dit (`update_mode`, #918). Le téléphone passe par TestFlight et l'APK. Une
@@ -40,6 +44,77 @@ pub struct Available {
     pub version: String,
     /// Notes de version écrites dans `latest.json`, s'il y en a.
     pub notes: Option<String>,
+    /// Cette version demande un macOS plus récent que celui de ce Mac : elle se
+    /// dit, mais ne s'installe pas (#1431).
+    pub needs: Option<Needs>,
+}
+
+/// Le macOS que demande une version, et celui de ce Mac, tels qu'ils se lisent.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Needs {
+    /// « 14 », ou « 13.3 ».
+    pub minimum: String,
+    /// « 13.6 ».
+    pub system: String,
+}
+
+/// Un numéro de version de macOS : majeur, mineur, correctif.
+type MacOs = (u64, u64, u64);
+
+/// « 13 », « 13.6 » ou « 13.6.1 » ; rien pour un autre texte.
+fn parse_macos(text: &str) -> Option<MacOs> {
+    let parts = text.split('.').map(|part| part.parse().ok()).collect::<Option<Vec<u64>>>()?;
+    match parts[..] {
+        [major] => Some((major, 0, 0)),
+        [major, minor] => Some((major, minor, 0)),
+        [major, minor, patch] => Some((major, minor, patch)),
+        _ => None,
+    }
+}
+
+/// Le vrai numéro du système. À une app liée à un SDK plus ancien, macOS 11 se
+/// dit 10.16, et macOS 26 se dit 16 : il n'y a pas eu de macOS 16 à 25. Nos
+/// builds sont liés à un SDK récent et reçoivent le vrai numéro ; ceci évite
+/// qu'un autre SDK fasse refuser une version à tort.
+fn real_macos(version: MacOs) -> MacOs {
+    match version {
+        (10, 16.., _) => (11, 0, 0),
+        (major @ 16..=25, minor, patch) => (major + 10, minor, patch),
+        version => version,
+    }
+}
+
+/// Le macOS qui manque pour ouvrir la version que décrit `manifest`, le contenu
+/// de `latest.json`. Rien si ce Mac l'ouvre, hors du Mac (`system` absent), et
+/// si le champ manque ou ne se lit pas : un champ abîmé ne doit pas priver tout
+/// le monde de mises à jour, et la publication le contrôle
+/// (`outils/verifier-latest-json.sh`).
+fn needs(manifest: &serde_json::Value, system: Option<MacOs>) -> Option<Needs> {
+    let system = real_macos(system?);
+    let field = manifest.get("minimumMacOS")?;
+    let Some(minimum) = field.as_str().and_then(parse_macos).map(real_macos) else {
+        tracing::warn!("latest.json : macOS minimal illisible, la version est proposée quand même");
+        return None;
+    };
+    let shown = |(major, minor, patch): MacOs| match (minor, patch) {
+        (0, 0) => format!("{major}"),
+        (_, 0) => format!("{major}.{minor}"),
+        _ => format!("{major}.{minor}.{patch}"),
+    };
+    (minimum > system).then(|| Needs { minimum: shown(minimum), system: shown(system) })
+}
+
+/// Le macOS de ce Mac ; rien sur un autre système.
+fn system() -> Option<MacOs> {
+    #[cfg(target_os = "macos")]
+    {
+        let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+        let part = |number: isize| u64::try_from(number).unwrap_or(0);
+        Some((part(version.majorVersion), part(version.minorVersion), part(version.patchVersion)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// Avancement du téléchargement, pour la barre de l'interface.
@@ -134,7 +209,7 @@ mod desktop {
     use tauri_plugin_updater::{Update, UpdaterExt};
     use url::Url;
 
-    use super::{Available, Mode, Progress, STABLE, mode_of};
+    use super::{Available, MacOs, Mode, Progress, STABLE, mode_of, needs, system};
 
     /// Délai pour lire `latest.json`.
     const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -164,14 +239,16 @@ mod desktop {
         if !supported() {
             return Ok(None);
         }
-        find(app, STABLE).await
+        find(app, STABLE, system()).await
     }
 
     /// Lit le `latest.json` de `endpoint` et garde la mise à jour trouvée pour
     /// `install`. L'adresse n'est un paramètre que pour les essais, qui lisent
     /// un serveur local (#912) : l'app ne passe que `STABLE`, par `check`, et
-    /// rien ne permet de la changer dans une app publiée.
-    async fn find<R: Runtime>(app: &AppHandle<R>, endpoint: &str) -> Result<Option<Available>> {
+    /// rien ne permet de la changer dans une app publiée. `system` : le macOS de
+    /// ce Mac. Une version qu'il n'ouvrirait pas est rendue, mais pas gardée :
+    /// rien ne peut donc l'installer.
+    async fn find<R: Runtime>(app: &AppHandle<R>, endpoint: &str, system: Option<MacOs>) -> Result<Option<Available>> {
         let builder = app.updater_builder().endpoints(vec![Url::parse(endpoint)?])?.timeout(CHECK_TIMEOUT);
         // Windows (#713) : l'installateur attend la fin de ce processus avant
         // de remplacer l'app (`nsis/hooks.nsh`). Sans cela, il la voyait encore
@@ -179,13 +256,19 @@ mod desktop {
         #[cfg(windows)]
         let builder = builder.installer_arg(format!("/ALPAGAPID={}", std::process::id()));
         let updater = builder.build().context("vérification des mises à jour")?;
-        let update = updater.check().await.context("recherche d'une mise à jour")?;
+        let mut update = updater.check().await.context("recherche d'une mise à jour")?;
         let found = update.as_ref().map(|update| Available {
             version: update.version.clone(),
             notes: update.body.clone().filter(|notes| !notes.trim().is_empty()),
+            needs: needs(&update.raw_json, system),
         });
-        if let Some(found) = &found {
-            tracing::info!("version {} disponible", found.version);
+        match &found {
+            Some(Available { version, needs: Some(needs), .. }) => {
+                tracing::info!("version {version} : demande macOS {}, ce Mac a {}", needs.minimum, needs.system);
+                update = None;
+            }
+            Some(found) => tracing::info!("version {} disponible", found.version),
+            None => {}
         }
         *app.state::<Pending>().0.lock().unwrap_or_else(PoisonError::into_inner) = update;
         Ok(found)
@@ -260,6 +343,7 @@ mod desktop {
         };
 
         use super::*;
+        use crate::updates::Needs;
 
         // Les vecteurs d'essai publics de tauri-plugin-updater 2.14 : une paire
         // de clés jetable, et la signature de l'archive `test` pour la version
@@ -308,16 +392,30 @@ mod desktop {
         }
 
         fn serve_signed(version: &str, notes: &str, archive: &'static [u8], signature: &str) -> String {
+            serve_with(version, notes, archive, signature, None)
+        }
+
+        /// `minimum` : le champ `minimumMacOS` de `latest.json`, s'il y est.
+        fn serve_with(
+            version: &str,
+            notes: &str,
+            archive: &'static [u8],
+            signature: &str,
+            minimum: Option<&str>,
+        ) -> String {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let platform = tauri_plugin_updater::target().unwrap();
-            let manifest = serde_json::json!({
+            let mut manifest = serde_json::json!({
                 "version": version,
                 "notes": notes,
                 "pub_date": "2026-12-22T00:00:00Z",
                 "platforms": { platform: { "url": format!("{base}/archive"), "signature": signature } },
-            })
-            .to_string();
+            });
+            if let Some(minimum) = minimum {
+                manifest["minimumMacOS"] = minimum.into();
+            }
+            let manifest = manifest.to_string();
             std::thread::spawn(move || {
                 for mut stream in listener.incoming().flatten() {
                     let mut request = Vec::new();
@@ -343,13 +441,16 @@ mod desktop {
         #[tokio::test]
         async fn une_version_plus_recente_est_proposee() {
             let app = app("1.0.0");
-            let found = find(app.handle(), &serve("2.0.0", "Les nouveautés.", ARCHIVE)).await.unwrap();
-            assert_eq!(found, Some(Available { version: "2.0.0".into(), notes: Some("Les nouveautés.".into()) }));
+            let found = find(app.handle(), &serve("2.0.0", "Les nouveautés.", ARCHIVE), None).await.unwrap();
+            assert_eq!(
+                found,
+                Some(Available { version: "2.0.0".into(), notes: Some("Les nouveautés.".into()), needs: None })
+            );
             assert_eq!(pending(app.handle()).unwrap().version, "2.0.0");
 
             // Des notes vides ne sont pas des notes.
-            let found = find(app.handle(), &serve("2.0.0", " \n", ARCHIVE)).await.unwrap();
-            assert_eq!(found, Some(Available { version: "2.0.0".into(), notes: None }));
+            let found = find(app.handle(), &serve("2.0.0", " \n", ARCHIVE), None).await.unwrap();
+            assert_eq!(found, Some(Available { version: "2.0.0".into(), notes: None, needs: None }));
         }
 
         /// Après un retrait (`outils/retirer-version.sh`), « Latest » redescend :
@@ -358,10 +459,37 @@ mod desktop {
         async fn la_meme_version_et_une_plus_ancienne_ne_sont_pas_proposees() {
             for installed in ["2.0.0", "2.0.1", "2.1.0-beta.1"] {
                 let app = app(installed);
-                let found = find(app.handle(), &serve("2.0.0", "", ARCHIVE)).await.unwrap();
+                let found = find(app.handle(), &serve("2.0.0", "", ARCHIVE), None).await.unwrap();
                 assert_eq!(found, None, "version installée : {installed}");
                 let waiting = pending(app.handle()).err().map(|e| e.to_string());
                 assert_eq!(waiting.as_deref(), Some("aucune mise à jour en attente"));
+            }
+        }
+
+        /// Une version que ce Mac ne pourrait pas ouvrir se dit, mais ne
+        /// s'installe pas (#1431). Le vrai greffon lit ici un `latest.json` qui
+        /// porte le champ : comme lui, les versions déjà installées l'ignorent.
+        #[tokio::test]
+        async fn une_version_pour_un_macos_plus_recent_ne_s_installe_pas() {
+            let app = app("1.0.0");
+            let with = |minimum| serve_with("2.0.0", "", ARCHIVE, SIGNATURE, minimum);
+            // Une mise à jour possible, trouvée avant, ne reste pas en attente.
+            assert!(find(app.handle(), &with(None), Some((13, 6, 0))).await.unwrap().is_some());
+            assert!(pending(app.handle()).is_ok());
+            let found = find(app.handle(), &with(Some("14.0")), Some((13, 6, 0))).await.unwrap().unwrap();
+            assert_eq!(found.needs, Some(Needs { minimum: "14".into(), system: "13.6".into() }));
+            assert!(pending(app.handle()).is_err());
+
+            // Égal, plus bas, absent, et hors du Mac : proposée et installable.
+            for (minimum, system) in [
+                (Some("13.6"), Some((13, 6, 0))),
+                (Some("13.0"), Some((13, 6, 0))),
+                (None, Some((13, 6, 0))),
+                (Some("14.0"), None),
+            ] {
+                let found = find(app.handle(), &with(minimum), system).await.unwrap().unwrap();
+                assert_eq!(found.needs, None, "{minimum:?} {system:?}");
+                assert!(pending(app.handle()).is_ok(), "{minimum:?} {system:?}");
             }
         }
 
@@ -369,8 +497,8 @@ mod desktop {
         #[tokio::test]
         async fn une_recherche_vide_oublie_la_mise_a_jour_en_attente() {
             let app = app("1.0.0");
-            assert!(find(app.handle(), &serve("2.0.0", "", ARCHIVE)).await.unwrap().is_some());
-            assert!(find(app.handle(), &serve("1.0.0", "", ARCHIVE)).await.unwrap().is_none());
+            assert!(find(app.handle(), &serve("2.0.0", "", ARCHIVE), None).await.unwrap().is_some());
+            assert!(find(app.handle(), &serve("1.0.0", "", ARCHIVE), None).await.unwrap().is_none());
             assert!(pending(app.handle()).is_err());
         }
 
@@ -380,7 +508,7 @@ mod desktop {
             let progress = Arc::new(Mutex::new(Vec::new()));
             let seen = progress.clone();
             app.listen("update-progress", move |event| seen.lock().unwrap().push(event.payload().to_owned()));
-            find(app.handle(), &serve("2.0.0", "", ARCHIVE)).await.unwrap();
+            find(app.handle(), &serve("2.0.0", "", ARCHIVE), None).await.unwrap();
 
             let archive = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap();
             assert_eq!(archive, ARCHIVE);
@@ -392,7 +520,7 @@ mod desktop {
         #[tokio::test]
         async fn une_archive_mal_signee_est_refusee() {
             let app = app("1.0.0");
-            find(app.handle(), &serve("2.0.0", "", b"archive falsifiee")).await.unwrap();
+            find(app.handle(), &serve("2.0.0", "", b"archive falsifiee"), None).await.unwrap();
 
             let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
             assert_eq!(refused.to_string(), "installation de la mise à jour");
@@ -408,7 +536,7 @@ mod desktop {
         #[tokio::test]
         async fn une_archive_signee_pour_une_autre_version_est_refusee() {
             let app = app("2.0.1");
-            assert!(find(app.handle(), &serve("3.0.0", "", ARCHIVE)).await.unwrap().is_some());
+            assert!(find(app.handle(), &serve("3.0.0", "", ARCHIVE), None).await.unwrap().is_some());
 
             let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
             let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
@@ -424,7 +552,7 @@ mod desktop {
         #[tokio::test]
         async fn une_signature_sans_numero_de_version_est_refusee() {
             let app = app_trusting("1.0.0", PUBKEY_UNVERSIONED);
-            find(app.handle(), &serve_signed("2.0.0", "", ARCHIVE, SIGNATURE_UNVERSIONED)).await.unwrap();
+            find(app.handle(), &serve_signed("2.0.0", "", ARCHIVE, SIGNATURE_UNVERSIONED), None).await.unwrap();
 
             let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
             let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
@@ -526,9 +654,50 @@ mod tests {
         );
     }
 
+    /// Le macOS minimal face à celui du Mac (#1431).
+    #[test]
+    fn le_macos_minimal_se_compare_a_celui_du_mac() {
+        let missing = |minimum: serde_json::Value, system: &str| {
+            needs(&serde_json::json!({ "minimumMacOS": minimum }), parse_macos(system)).map(|n| (n.minimum, n.system))
+        };
+        let some = |minimum: &str, system: &str| Some((minimum.to_owned(), system.to_owned()));
+        assert_eq!(missing("14.0".into(), "13.6"), some("14", "13.6"));
+        assert_eq!(missing("13.3".into(), "13.2.1"), some("13.3", "13.2.1"));
+        for system in ["13.3", "13.3.1", "13.10", "14.0", "26.1", "27.2.1"] {
+            assert_eq!(missing("13.3".into(), system), None, "{system}");
+        }
+
+        // De chaque côté des sauts de numéro : macOS 11 dit 10.16, macOS 26 dit
+        // 16, à une app liée à un SDK plus ancien.
+        assert_eq!(missing("11.0".into(), "10.15.7"), some("11", "10.15.7"));
+        assert_eq!(missing("11.0".into(), "10.16"), None);
+        assert_eq!(missing("13.0".into(), "10.16"), some("13", "11"));
+        assert_eq!(missing("26.0".into(), "15.7"), some("26", "15.7"));
+        assert_eq!(missing("26.0".into(), "16.0"), None);
+        assert_eq!(missing("26.2".into(), "16.1"), some("26.2", "26.1"));
+        assert_eq!(missing("26.0".into(), "26.0"), None);
+        assert_eq!(missing("27.0".into(), "16.4"), some("27", "26.4"));
+
+        // Un champ abîmé ne prive personne de mises à jour.
+        for broken in [serde_json::json!(null), "".into(), "macOS 14".into(), "14.0.0.1".into(), 14.into()] {
+            assert_eq!(missing(broken.clone(), "13.6"), None, "{broken}");
+        }
+        assert_eq!(needs(&serde_json::json!({}), Some((13, 6, 0))), None);
+    }
+
+    /// Le système rend son vrai numéro à cette compilation : celui que `sw_vers`
+    /// affiche.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn le_macos_de_ce_mac_est_lu() {
+        let output = std::process::Command::new("sw_vers").arg("-productVersion").output().unwrap();
+        let shown = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(system().map(real_macos), parse_macos(shown.trim()));
+    }
+
     #[test]
     fn la_version_proposee_se_lit_en_camel_case() {
-        let json = serde_json::to_value(Available { version: "0.5.0".into(), notes: None }).unwrap();
-        assert_eq!(json, serde_json::json!({ "version": "0.5.0", "notes": null }));
+        let json = serde_json::to_value(Available { version: "0.5.0".into(), notes: None, needs: None }).unwrap();
+        assert_eq!(json, serde_json::json!({ "version": "0.5.0", "notes": null, "needs": null }));
     }
 }

@@ -245,7 +245,7 @@ async fn vrai_iterion_envoie_les_donnees_telles_quelles_et_jamais_la_cle() {
     assert!(!holds(&request.body, "serveur.exemple.invalid"), "un identifiant Matrix est parti vers le service");
     // La sortie du nœud, relue par le moteur, donne la synthèse.
     let Outcome::Finished(output) = outcome else { panic!("issue inattendue : {outcome:?}") };
-    let summary = validated(&output, &batch).unwrap().expect("une synthèse");
+    let summary = validated(&output, &batch, &|_| false).unwrap().expect("une synthèse");
     assert_eq!(summary.title, "Mise en production jeudi");
     assert_eq!(summary.items[0].sources.len(), 2);
     assert_eq!(entries(&parent), Vec::<String>::new(), "rien ne reste du lancement");
@@ -470,7 +470,7 @@ async fn vrai_iterion_laisse_passer_un_points_qui_n_est_pas_un_tableau() {
         );
         let Outcome::Finished(output) = outcome else { panic!("issue inattendue pour {points} : {outcome:?}") };
         assert_eq!(output["points"], points, "iterion a changé la sortie du modèle");
-        assert_eq!(validated(&output, &batch), Err(super::model::Invalid::Points), "points = {points}");
+        assert_eq!(validated(&output, &batch, &|_| false), Err(super::model::Invalid::Points), "points = {points}");
     }
 }
 

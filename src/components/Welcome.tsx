@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText } from "../lib/clipboard";
 import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
+import { DOWN_WAITING } from "../lib/panne";
 import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
 import { sasLabel } from "../lib/sas";
@@ -28,6 +29,13 @@ import aguets from "../mobile/mascotte/aguets.webp";
 import icone from "../mobile/mascotte/icone.webp";
 
 const SERVER_KEY = "alpaga.server";
+
+/** Le serveur choisi la dernière fois, s’il est encore dans la liste. Sinon, la liste montrerait
+    le premier alors que la connexion partirait vers l’ancien (#1336). */
+function lastServer() {
+  const kept = localStorage.getItem(SERVER_KEY);
+  return TCHAP_SERVERS.find((s) => s.url === kept)?.url ?? DEFAULT_SERVER;
+}
 
 function Brand() {
   return (
@@ -66,19 +74,34 @@ export function ErrorBox({ text }: { text?: string | null }) {
   );
 }
 
-export function LoadingScreen({ text = "Ouverture de votre session…" }: { text?: string }) {
+export function LoadingScreen() {
   return (
     <Card>
       <div className="waiting">
         <div className="spinner" />
-        <span>{text}</span>
+        <span>Ouverture de votre session…</span>
       </div>
     </Card>
   );
 }
 
+/** « Synchronisation de vos salons… », et la panne du serveur si elle dure. */
+export function SyncingScreen() {
+  const down = useStore((s) => s.syncDown);
+  return (
+    <Card>
+      <div className="waiting">
+        <div className="spinner" />
+        <span>Synchronisation de vos salons…</span>
+      </div>
+      {/* En place avant son texte : une zone insérée déjà remplie n’est pas toujours lue. */}
+      <div role="status">{down && <p className="welcome-hint">{DOWN_WAITING[down]}</p>}</div>
+    </Card>
+  );
+}
+
 export function LoginScreen({ error, notice }: { error?: string | null; notice?: string | null }) {
-  const [server, setServer] = useState(() => localStorage.getItem(SERVER_KEY) ?? DEFAULT_SERVER);
+  const [server, setServer] = useState(lastServer);
   const desktop = isTauri();
   // Hors Tchap (#1179) : l’adresse à proposer, si le fichier du poste le permet. Un agent n’en voit rien.
   const [other, setOther] = useState<string | null>(null);

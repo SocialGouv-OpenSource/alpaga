@@ -152,6 +152,13 @@ button.head-members.on {
   color: var(--text);
   border-bottom-color: var(--accent-line);
 }
+/* Fenêtre étroite ou texte agrandi : les boutons passent à la ligne sans couvrir la phrase (#1340). */
+.banner.banner-info {
+  flex-wrap: wrap;
+}
+.banner.banner-info .grow {
+  min-width: 14em;
+}
 .banner.banner-info .icon,
 .banner.banner-info .btn-link {
   color: var(--link);

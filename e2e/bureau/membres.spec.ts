@@ -2,7 +2,7 @@
 // personne par l'annuaire ou par son adresse e-mail. Les droits suivent ceux de Tchap : dans la
 // démo, vous êtes administrateur partout, sauf dans « annonces », où vous êtes simple membre.
 import type { Locator, Page } from "@playwright/test";
-import { enAttente, expect, ouvrirDemo, test } from "../outils";
+import { expect, ouvrirDemo, test } from "../outils";
 
 async function ouvrirCanal(page: Page, nom: string) {
   await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) }).click();
@@ -207,7 +207,6 @@ test("inviter un externe : refusé dans un canal fermé, jusqu'à l'ouverture d�
 });
 
 test("inviter un externe : l'avertissement s'accorde avec le canal", async ({ page, depart }) => {
-  enAttente("#979");
   await ouvrirDemo(page, depart);
   const fenetre = await ouvrirInviter(page);
   await fenetre.getByRole("searchbox", { name: "Nom ou adresse e-mail" }).fill("durand");

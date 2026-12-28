@@ -7,6 +7,7 @@ import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "..
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
 import { openExternal } from "../lib/links";
+import { DOWN_BANNER } from "../lib/panne";
 import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
@@ -46,6 +47,7 @@ import {
   tlKey,
   useStore,
 } from "../lib/store";
+import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
 import { Composer } from "./Composer";
 import { ReplacedBanner } from "./ReplacedBanner";
@@ -86,7 +88,7 @@ function SessionBanner() {
         <div className="banner">
           <IconAlert />
           <span style={{ flex: 1 }}>
-            Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+            {DOWN_BANNER[syncDown]}
           </span>
         </div>
       )}
@@ -131,6 +133,11 @@ function UpdateBanner() {
     body = (
       <>
         <span className="grow">Alpaga {update.version} est disponible.</span>
+        {notesOf(update).length > 0 && (
+          <button type="button" className="btn-link" onClick={() => openModal("release-notes")}>
+            Nouveautés
+          </button>
+        )}
         <button type="button" className="btn-link" onClick={() => void installUpdate()}>
           Installer et redémarrer
         </button>
@@ -356,7 +363,9 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
   const markedFrom = useStore((s) => s.unreadFrom[c.id] ?? null);
   const readMarker = markedFrom ?? timeline?.readMarker ?? null;
   const { from, more } = newMessagesLine({
-    items: timeline?.items ?? [],
+    // Un canal rouvert montre d’abord des messages gardés, sans les nouveaux : le repère se
+    // cherche dans la réponse du moteur (#1489).
+    items: timeline && !timeline.loading ? timeline.items : [],
     atStart: timeline?.atStart ?? false,
     readMarker,
     unread: markedFrom ? Number.MAX_SAFE_INTEGER : unread,
@@ -515,30 +524,79 @@ function DigestView() {
    * bandeau fermé), sa fin remonte au-dessus de `placed` sans que personne n’ait rien lu d’ancien.
    */
   const following = useRef(true);
-  useEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    const onScroll = () => {
-      following.current =
-        placed.current === null || el.scrollTop >= Math.min(placed.current, el.scrollHeight - el.clientHeight) - 1;
-    };
-    el.addEventListener("scroll", onScroll);
-    return () => el.removeEventListener("scroll", onScroll);
-  }, []);
-  // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
-  // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux.
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    if (placed.current !== null && (!following.current || el.contains(document.activeElement))) return;
+  /**
+   * Date de la plus récente des synthèses qui sont venues à l’écran. Celles d’après sont arrivées
+   * pendant qu’on en lisait une ancienne : la vue ouverte, le repère de lecture les compte déjà
+   * lues, et « ↓ N nouvelles synthèses » y mène, comme « ↓ N nouveaux messages » dans un canal.
+   */
+  const [shown, setShown] = useState(latest);
+  const below = digest.entries.filter((entry) => entry.ts > shown).length;
+  const latestNow = useRef(latest);
+  latestNow.current = latest;
+  /**
+   * Le titre de la plus récente est entier à l’écran, ou déjà passé : elle est vue, et celles
+   * d’avant aussi. Son bord seul ne suffit pas : la liste au bas, une carte ajoutée en montre
+   * quelques pixels (la marge du bas de la liste dépasse l’écart entre deux cartes).
+   */
+  const sawLatest = (el: HTMLElement) => {
+    const title = el.querySelector("article:last-of-type h2");
+    if (title && title.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom) setShown(latestNow.current);
+  };
+  /**
+   * Le focus est-il dans la liste ? Une synthèse est focalisable pour que « ↓ » y mène le focus :
+   * un clic dans son texte la focalise aussi, sans qu’on y lise au clavier. Celle-là ne compte pas.
+   */
+  const focusIn = (el: HTMLElement) => {
+    const active = document.activeElement;
+    return !!active && el.contains(active) && !active.matches("article:not(:focus-visible)");
+  };
+  /** Le début de la plus récente en haut de la liste. `following` suit au défilement que cela provoque. */
+  const place = (el: HTMLElement) => {
     el.scrollTop = el.scrollHeight;
     const last = el.querySelector("article:last-of-type");
     // Plus haute que l’écran, la synthèse se lit depuis son titre, pas depuis sa fin.
     const hidden = last ? el.getBoundingClientRect().top - last.getBoundingClientRect().top : 0;
     if (hidden > 0) el.scrollTop -= hidden + 16;
     placed.current = el.scrollTop;
-    following.current = true;
+    setShown(latestNow.current);
+  };
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const onScroll = () => {
+      following.current =
+        placed.current === null || el.scrollTop >= Math.min(placed.current, el.scrollHeight - el.clientHeight) - 1;
+      sawLatest(el);
+    };
+    el.addEventListener("scroll", onScroll);
+    // La liste agrandie (fenêtre, bandeau fermé) peut découvrir la synthèse arrivée sans défilement.
+    const resized = new ResizeObserver(() => sawLatest(el));
+    resized.observe(el);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      resized.disconnect();
+    };
+  }, []);
+  // À l’ouverture, et quand une synthèse arrive : le début de la plus récente en haut de la liste.
+  // La liste remontée vers une ancienne, ou le focus dans la liste : rien ne bouge sous les yeux,
+  // et la synthèse arrivée, si elle n’est pas déjà à l’écran, attend sous « ↓ ».
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (placed.current !== null && (!following.current || focusIn(el))) {
+      sawLatest(el);
+      return;
+    }
+    place(el);
   }, [latest]);
+  /** « ↓ N nouvelles synthèses » : la plus récente à l’écran ; le focus du bouton, qui disparaît, passe à elle. */
+  const jump = (button: HTMLButtonElement) => {
+    const el = list.current;
+    if (!el) return;
+    const keyboard = button.matches(":focus-visible");
+    place(el);
+    if (keyboard) el.querySelector<HTMLElement>("article:last-of-type")?.focus({ preventScroll: true });
+  };
   return (
     <>
       <header className="head">
@@ -578,6 +636,7 @@ function DigestView() {
           <DigestCard key={entry.id} entry={entry} fresh={entry.ts > seenAtOpen} day={day} />
         ))}
       </div>
+      <NewBelow count={below} onJump={jump} one="nouvelle synthèse" many="nouvelles synthèses" />
     </>
   );
 }
@@ -591,7 +650,8 @@ const DigestCard = memo(
   function DigestCard({ entry, fresh }: { entry: DigestEntry; fresh: boolean; day: string }) {
     const titleId = `synthese-${useId()}`;
     return (
-      <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} style={{ flex: "none" }}>
+      // Focalisable sans être un arrêt du clavier : « ↓ N nouvelles synthèses » y mène le focus.
+      <article className={`card${fresh ? " fresh" : ""}`} aria-labelledby={titleId} tabIndex={-1} style={{ flex: "none" }}>
         <div className="card-where">
           <MessageTime ts={entry.ts}>
             {formatDay(entry.ts)} à {formatTime(entry.ts)}
@@ -922,11 +982,28 @@ export function Main() {
           ) : (
             <>
               <div className="spinner" style={{ margin: "0 auto 16px" }} />
-              <p>Chargement de vos salons…</p>
+              <ChargementSalons />
             </>
           )}
         </div>
       )}
     </main>
   );
+}
+
+/**
+ * « Chargement de vos salons… », au lancement, tant que la liste n’est pas arrivée (RGAA 7.5,
+ * #1474). La phrase est dite par la région `status` de l’app, déjà en place (`announce`) : une
+ * région montée en même temps que son texte n’est pas toujours lue, et l’élément visible n’en
+ * porte pas, pour ne pas risquer de la dire deux fois. Même remède que #1462.
+ *
+ * Dite seulement si l’attente dure : un lancement qui n’attend pas (la démo, des salons déjà
+ * là) reste silencieux.
+ */
+function ChargementSalons() {
+  useEffect(() => {
+    const dit = window.setTimeout(() => announce("Chargement de vos salons…"), 500);
+    return () => window.clearTimeout(dit);
+  }, []);
+  return <p>Chargement de vos salons…</p>;
 }

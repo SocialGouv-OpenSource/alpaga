@@ -624,8 +624,16 @@ export interface MessageVersion {
 /** Version plus récente de l’app de bureau, trouvée par le moteur (#10). */
 export interface AvailableUpdate {
   version: string;
-  /** Notes de version de `latest.json`, s’il y en a. */
+  /** Notes de version de `latest.json`, s’il y en a : des sections du journal (`releaseNotes.ts`). */
   notes: string | null;
+  /** Mac : cette version demande un macOS plus récent, et ne s’installe pas ici (#1431). */
+  needs?: MacNeeds | null;
+}
+
+/** Le macOS que demande une version (« 14 »), et celui de ce Mac (« 13.6 »). */
+export interface MacNeeds {
+  minimum: string;
+  system: string;
 }
 
 /**
@@ -753,6 +761,8 @@ export interface DigestRun {
 
 /** La Synthèse (#1018), telle que le moteur la connaît. */
 export interface DigestState {
+  /** Le compte dont c’est l’état : un événement d’un autre compte que celui de la session est laissé. */
+  userId: string;
   available: boolean;
   enabled: boolean;
   hasKey: boolean;

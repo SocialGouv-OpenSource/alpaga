@@ -50,7 +50,17 @@ const AFTER_URL: [char; 14] = ['.', ',', ';', ':', '!', '?', '\'', '"', ')', ']'
 /// point sont coupés. Un point mal formé, sans titre ni résumé lisible, ou
 /// qui cite un message absent du lot, est rejeté seul ; les champs inconnus
 /// sont ignorés. Une synthèse sans titre lisible reçoit un titre fixe.
-pub(super) fn validated(output: &Value, batch: &Batch) -> Result<Option<Summary>, Invalid> {
+///
+/// `holds_key` dit si un texte du modèle porte la clé du service ; il juge
+/// le texte tel que le modèle l'a écrit, avant toute coupe, qui pourrait
+/// trancher la clé. Un point valide qui la porte, dans son titre ou son
+/// résumé, est écarté, et un titre qui la porte devient le titre fixe ; si
+/// seuls de tels points étaient valides, il n'y a rien à signaler.
+pub(super) fn validated(
+    output: &Value,
+    batch: &Batch,
+    holds_key: &dyn Fn(&str) -> bool,
+) -> Result<Option<Summary>, Invalid> {
     let output = output.as_object().ok_or(Invalid::NotObject)?;
     let nothing = output.get("nothing").and_then(Value::as_bool).ok_or(Invalid::Nothing)?;
     // Rien à signaler : le reste de la sortie ne sert pas, il n'est pas jugé.
@@ -65,18 +75,37 @@ pub(super) fn validated(output: &Value, batch: &Batch) -> Result<Option<Summary>
     let read = points.len().min(POINTS);
     let messages: HashMap<&str, &Message> =
         batch.messages.iter().map(|message| (message.id.as_str(), message)).collect();
-    let items: Vec<DigestItem> = points[..read].iter().filter_map(|point| item(point, &messages, batch)).collect();
-    if items.len() < read {
-        tracing::warn!("synthèse : {} points rejetés sur {read}", read - items.len());
+    let valid: Vec<(&Value, DigestItem)> =
+        points[..read].iter().filter_map(|point| Some((point, item(point, &messages, batch)?))).collect();
+    if valid.len() < read {
+        tracing::warn!("synthèse : {} points rejetés sur {read}", read - valid.len());
     }
     if read == 0 {
         return Ok(None);
     }
     // Des points rendus, tous rejetés : la sortie est inutilisable, pas « rien à signaler ».
-    if items.is_empty() {
+    if valid.is_empty() {
         return Err(Invalid::NoValidPoint);
     }
-    let title = Some(shown(title, TITLE_CHARS, batch)).filter(|title| readable(title));
+    let raw = |point: &Value, field: &str| point.get(field).and_then(Value::as_str).is_some_and(holds_key);
+    let before = valid.len();
+    let items: Vec<DigestItem> = valid
+        .into_iter()
+        .filter(|(point, _)| !raw(point, "title") && !raw(point, "summary"))
+        .map(|(_, item)| item)
+        .collect();
+    let title_holds = holds_key(title);
+    if items.len() < before || title_holds {
+        tracing::warn!(
+            points = before - items.len(),
+            title = title_holds,
+            "synthèse : ce qui porte la clé du service est écarté"
+        );
+    }
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let title = Some(shown(title, TITLE_CHARS, batch)).filter(|title| !title_holds && readable(title));
     Ok(Some(Summary { title: title.unwrap_or_else(|| NO_TITLE.to_owned()), items }))
 }
 
@@ -107,7 +136,7 @@ fn item(point: &Value, messages: &HashMap<&str, &Message>, batch: &Batch) -> Opt
 }
 
 /// Ce qu'une synthèse garde d'un message cité : son extrait fait 280
-/// caractères au plus, coupé entre deux caractères, sans caractère invisible
+/// caractères au plus, coupé entre deux mots ([`cut`]), sans caractère invisible
 /// ni de sens d'écriture. Un message sans heure donne une source à l'heure
 /// zéro.
 fn source(message: &Message) -> DigestSource {
@@ -137,9 +166,20 @@ fn shown(text: &str, max: usize, batch: &Batch) -> String {
     without_foreign_urls(kept, batch).trim().to_owned()
 }
 
-/// Les `max` premiers caractères de `text` : la coupe tombe entre deux caractères.
+/// `text` coupé à `max` caractères au plus, entre deux mots : le mot que la
+/// borne traverse sort entier. Une clé collée dans un message cité, confirmée
+/// après coup, n'y laisse ainsi pas son début, sauf collée à un texte sans
+/// blanc. Sans blanc avant la borne, la coupe tombe entre deux caractères.
 fn cut(text: &str, max: usize) -> &str {
-    text.char_indices().nth(max).map_or(text, |(end, _)| &text[..end])
+    let Some((end, _)) = text.char_indices().nth(max) else { return text };
+    let kept = &text[..end];
+    if text[end..].starts_with(char::is_whitespace) {
+        return kept.trim_end();
+    }
+    match kept.rfind(char::is_whitespace) {
+        Some(space) => kept[..space].trim_end(),
+        None => kept,
+    }
 }
 
 /// Le texte montre quelque chose : au moins un caractère qui s'affiche.

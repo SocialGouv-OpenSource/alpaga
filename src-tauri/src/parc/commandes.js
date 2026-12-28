@@ -4,6 +4,8 @@
 
 /** Un nom a 80 lettres au plus (`parc.rs`), et trois fautes au plus : au-delà, rien à rapprocher. */
 const PLUS_LONG = 83;
+/** Un reste de deux lettres au plus est dans trop de noms pour en désigner un. */
+const RESTE = 2;
 
 /** Les listes que le fichier des produits désigne par leur rang (`parc.rs`). */
 export const PHASES = [
@@ -55,6 +57,7 @@ function distance(a, b) {
 const RETOUR = /^(dezoom(e|er|ez)?|retour|revenir|reviens|revenez|retourenarriere|(fermer?|fermez)lafiche|precedentniveau)$/;
 const MUR =
   /^((retour|revenir)?(au|surle|le)?mur|(retoural?)?accueil|(affiche[rz]?)?tout(afficher)?|(retourala)?vuedensemble|touslesproduits|dezoome[rz]?(tout|completement))$/;
+const SILENCE = /^(arrete[rz]?|coupe[rz]?|stop)(le)?micro(sil[tv](e|ous)plait|svp)?$/;
 const SUIVANT = /^(fiche|produit|page|choix|le|la)?(suivant|suivante|apres)$/;
 const PRECEDENT = /^(fiche|produit|page|choix|le|la)?(precedent|precedente|avant)$/;
 const ORDRE = [
@@ -86,6 +89,23 @@ const PAR_PHASE = [
   /^(encoursde|en)?transfert$/,
 ];
 
+/** Les ordres d'audience : au clavier, ces mots suffisent, où qu'ils soient. */
+const PAR_AUDIENCE = [
+  [/plusd(?:un|e1|1)(?:million|000000)/, "Plus d’un million d’utilisateurs par an", [PLUS_D_UN_MILLION]],
+  [/plusde(?:100000|100mille|centmille)/, "Plus de 100 000 utilisateurs par an", AU_DELA_DE_CENT_MILLE],
+];
+/** Dictés, ils se disent aussi dans une conversation. Seules ces formes, autour d'eux, font un ordre. */
+const PRODUITS = /^(?:tous)?(?:(?:les|des|quels|quelles)?(?:produits|applications)|ceux|celles)/;
+const LIEN = /^(?:qui)?(?:ont|avec|ayant|de|a)?$/;
+const UNITE = /^(?:(?:d|de)?(?:utilisateurs|utilisatrices|usagers|agents|personnes))?(?:paran|annuels)?$/;
+
+/** Rien d'autre qu'un ordre autour de `[debut, fin[` ? `annonce` : un verbe ou « les produits » précédait. */
+function seul(cle, debut, fin, annonce) {
+  const avant = cle.slice(0, debut);
+  const lien = avant.replace(PRODUITS, "");
+  return (avant === "" || ((annonce || lien !== avant) && LIEN.test(lien))) && UNITE.test(cle.slice(fin));
+}
+
 /** Le rang demandé : « 3 », « la deuxième », « ouvre le numéro 4 ». */
 function rang(commande) {
   let choix = commande
@@ -104,7 +124,8 @@ export const departementsDe = (produits) => [...new Set(produits.map((p) => p.de
 
 /**
  * Prépare l'interprétation des commandes pour ces produits. La fonction rendue lit un texte
- * et dit quoi faire : `mur`, `retour`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
+ * et dit quoi faire : `mur`, `retour`, `silence`, `bouger`, `choisir`, `groupe`, `vide` ou `inconnu`.
+ * `dicte` : le texte vient du micro.
  */
 export function creerCommandes(produits) {
   const departements = departementsDe(produits);
@@ -122,12 +143,15 @@ export function creerCommandes(produits) {
   const garder = (test) => tous.filter((i) => test(produits[i], i));
   const groupe = (ids, titre, plus = {}) => ({ action: "groupe", ids, titre, ...plus });
 
-  return function interpreter(texte) {
+  return function interpreter(texte, { dicte = false } = {}) {
     const commande = normaliser(texte);
     if (!commande) return { action: "mur" };
+    // Couper le micro à la voix passe avant tout, même avant un produit du même nom.
+    if (dicte && SILENCE.test(commande)) return { action: "silence" };
     // Le nom exact d'un produit passe avant tout mot réservé : « Accueil », « Veille »…
     if (!noms.includes(commande)) {
       if (MUR.test(commande)) return { action: "mur" };
+      if (SILENCE.test(commande)) return { action: "silence" };
       if (RETOUR.test(commande)) return { action: "retour" };
       if (SUIVANT.test(commande)) return { action: "bouger", sens: 1 };
       if (PRECEDENT.test(commande)) return { action: "bouger", sens: -1 };
@@ -141,6 +165,7 @@ export function creerCommandes(produits) {
     // « Le département Rivière » : même si un produit porte ce nom.
     const demande = !connu(cle) && DEPARTEMENT.test(cle);
     if (!connu(cle)) cle = cle.replace(OBJET, "");
+    const annonce = cle !== commande;
     // Un article ne se retire que s'il est écrit à part : jamais le début d'un nom.
     if (!connu(cle)) {
       const article = cle.match(/^(les|le|la|du|un)(?=.)/)?.[1];
@@ -152,10 +177,10 @@ export function creerCommandes(produits) {
     if (departement) return groupe(garder((p) => p.departement === departement), departement, { departement });
     if (!nomme) {
       if (MUR.test(cle)) return { action: "mur" };
-      if (/plusd(un|e1|1)(million|000000)/.test(cle))
-        return groupe(garder((p) => p.audience === PLUS_D_UN_MILLION), "Plus d’un million d’utilisateurs par an");
-      if (cle.includes("plusde100000") || cle.includes("plusdecentmille"))
-        return groupe(garder((p) => AU_DELA_DE_CENT_MILLE.includes(p.audience)), "Plus de 100 000 utilisateurs par an");
+      for (const [forme, titre, audiences] of PAR_AUDIENCE) {
+        const vu = forme.exec(cle);
+        if (vu && (!dicte || seul(cle, vu.index, vu.index + vu[0].length, annonce))) return groupe(garder((p) => audiences.includes(p.audience)), titre);
+      }
       const phase = PAR_PHASE.findIndex((forme) => forme.test(cle));
       if (phase !== -1) return groupe(garder((p) => p.phase === phase), PHASES[phase]);
     }
@@ -165,7 +190,7 @@ export function creerCommandes(produits) {
     const ids =
       !nomme && alias.has(cle)
         ? alias.get(cle)
-        : garder((_, i) => noms[i].includes(cle)).sort((a, b) => Number(noms[b] === cle) - Number(noms[a] === cle));
+        : garder((_, i) => (nomme || cle.length > RESTE) && noms[i].includes(cle)).sort((a, b) => Number(noms[b] === cle) - Number(noms[a] === cle));
     if (ids.length) return groupe(ids, ids.length > 1 ? "Quel produit ouvrir\u00a0?" : "Fiche produit");
     // Une faute de frappe : le nom le plus proche, à confirmer.
     if (cle.length >= 4 && cle.length <= PLUS_LONG && noms.length) {

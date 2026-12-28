@@ -1087,10 +1087,12 @@ impl Alerts {
     /// bloqué tant que le fil principal était occupé.
     pub fn set_badge(&self, unread: Unread) {
         // Verrou tenu jusqu'à l'envoi : les pastilles partent vers le fil
-        // principal dans l'ordre où elles sont décidées (#372).
-        let counts = self.prefs().badge;
+        // principal dans l'ordre où elles sont décidées (#372). Le réglage se lit
+        // sous ce verrou : lu avant, celui d'avant « mentions seules » — choisi
+        // pendant ce temps — refaisait apparaître le point (#1550). Aucun chemin
+        // ne tient les réglages en attendant la pastille : l'ordre est libre.
         let mut badge = self.badge.lock().unwrap();
-        let change = badge.set(unread, counts);
+        let change = badge.set(unread, self.prefs().badge);
         self.send_badge(change);
     }
 
@@ -2220,12 +2222,52 @@ mod tests {
         assert_eq!(badge.set(unread(3, 0), BadgeCount::All), None);
         assert_eq!(badge.refresh(BadgeCount::Mentions), None);
         assert_eq!(badge.shown, Some(Badge::Nothing));
-        // Session suivante : le point, puis rien selon le réglage.
+        // Session suivante : le point, puis rien selon le réglage, puis le point du retour.
         badge.open = true;
         assert_eq!(badge.set(unread(0, 4), BadgeCount::All), Some((Badge::Dot, Some(Badge::Nothing))));
         assert_eq!(badge.refresh(BadgeCount::Mentions), Some((Badge::Nothing, Some(Badge::Dot))));
-        // Fin de session sans pastille : aucun envoi.
-        assert_eq!(badge.close(), None);
+        assert_eq!(
+            badge.refresh(BadgeCount::All),
+            Some((Badge::Dot, Some(Badge::Nothing))),
+            "retour à tous les non-lus"
+        );
+        assert_eq!(badge.close(), Some((Badge::Nothing, Some(Badge::Dot))));
+    }
+
+    /// Le réglage de la pastille se lit sous son verrou (#1550) : lu avant, celui
+    /// d'avant « mentions seules » — choisi pendant ce temps — refaisait apparaître
+    /// le point. Les verrous tiennent lieu de rendez-vous entre les deux fils, sans
+    /// attente chronométrée : l'essai retient les réglages, les non-lus attendent,
+    /// et le réglage change avant d'être rendu. Lu hors du verrou, l'essai tombe :
+    /// les non-lus attendraient les réglages sans avoir pris le leur.
+    #[test]
+    fn badge_reads_the_setting_under_its_lock() {
+        let desk = std::sync::Arc::new(TestDesk::default());
+        let alerts = std::sync::Arc::new(Alerts::for_test(desk));
+        alerts.badge.lock().unwrap().open = true;
+        assert_eq!(alerts.prefs().badge, BadgeCount::All, "réglage de départ");
+        // Les réglages sont retenus : qui veut les lire attend.
+        let mut saved = alerts.saved.lock().unwrap();
+        let unread = Unread { mentions: 0, messages: 1 };
+        let reader = std::thread::spawn({
+            let alerts = alerts.clone();
+            move || alerts.set_badge(unread)
+        });
+
+        // Les non-lus prennent leur verrou avant de lire le réglage, et le gardent.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alerts.badge.try_lock().is_ok() {
+            assert!(Instant::now() < deadline, "la pastille attend les réglages sans tenir son verrou");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Le réglage change pendant l'attente : mentions seules.
+        saved.notifications.badge = BadgeCount::Mentions;
+        drop(saved);
+        reader.join().unwrap();
+
+        // Les mêmes non-lus, un message ordinaire : rien, puisque le réglage le dit.
+        assert_eq!(alerts.badge.lock().unwrap().shown, Some(Badge::Nothing));
+        assert_eq!(alerts.prefs().badge, BadgeCount::Mentions);
     }
 
     #[test]
@@ -2286,11 +2328,11 @@ mod tests {
             )
         };
         assert_eq!(
-            banner(&reply("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            banner(&reply("> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
             "Julie\u{a0}: Oui, à 14 h"
         );
         assert_eq!(
-            banner(&reply("> * <@julie:agent.tchap.gouv.fr> applaudit\n\nMoi aussi"), true),
+            banner(&reply("> * <@julie:exemple.gouv.fr> applaudit\n\nMoi aussi"), true),
             "Julie\u{a0}: Moi aussi"
         );
         assert_eq!(
@@ -2300,7 +2342,7 @@ mod tests {
         // La citation de repli se reconnaît à sa première ligne, qui cite l'auteur par son
         // identifiant, quelle que soit la relation ; d'autres lignes citées ont été tapées.
         assert_eq!(
-            banner(&text("> <@julie:agent.tchap.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
+            banner(&text("> <@julie:exemple.gouv.fr> On se voit ?\n\nOui, à 14 h"), true),
             "Julie\u{a0}: Oui, à 14 h"
         );
         assert_eq!(banner(&text("> <3 merci\n\nÀ tous"), true), "Julie\u{a0}: <3 merci À tous");

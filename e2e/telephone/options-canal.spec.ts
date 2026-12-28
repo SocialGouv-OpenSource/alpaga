@@ -103,6 +103,30 @@ test("« Marquer comme lu » depuis la liste : le canal perd son nombre sans s'o
   await expect(rangee(page, "annonces")).toHaveAccessibleName("annonces, non lu");
 });
 
+test("« Marquer comme non lu » depuis le canal : la liste le garde non lu, et y retourner le lit, comme au bureau (#1535)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await expect(rangee(page, "général")).toHaveAccessibleName("général");
+  const canal = await ouvrirCanal(page, "général");
+  await canal.getByRole("button", { name: /^#général/ }).tap();
+  await options(page).getByRole("button", { name: "Marquer comme non lu" }).tap();
+  await expect(options(page)).toBeHidden();
+
+  // Revenu à la liste, le canal est non lu : le quitter ne l'a pas lu.
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await expect(rangee(page, "général")).toHaveAccessibleName("général, non lu");
+
+  // Y retourner le lit, comme au bureau : en sortir puis y revenir.
+  await rangee(page, "général").tap();
+  await expect(canal).toBeVisible();
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await expect(rangee(page, "général")).toHaveAccessibleName("général");
+});
+
 test("« Quitter le canal » : la fenêtre dit comment revenir ; « Annuler » ne quitte rien ; quitté, le canal sort de la liste et attend dans « Parcourir les canaux » (#985)", async ({
   page,
   depart,

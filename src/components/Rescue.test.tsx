@@ -5,7 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Backend } from "../lib/types";
+import type { AvailableUpdate, Backend } from "../lib/types";
 
 const engine = vi.hoisted(() => ({
   /** Le moteur refuse d'ouvrir la session. */
@@ -13,6 +13,8 @@ const engine = vi.hoisted(() => ({
   opened: 0,
   /** La recherche de mise à jour échoue. */
   offline: false,
+  /** La version trouvée. */
+  found: null as AvailableUpdate | null,
 }));
 
 vi.mock("../lib/links", async (original) => ({
@@ -27,7 +29,7 @@ vi.mock("../lib/tauri", () => ({
         updateMode: async () => "auto",
         updateCheck: async () => {
           if (engine.offline) throw new Error("hors ligne");
-          return null;
+          return engine.found;
         },
         openAnyway: async () => {
           engine.opened++;
@@ -56,7 +58,7 @@ async function show() {
 describe("écran de secours (#1186)", () => {
   beforeEach(() => {
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-    Object.assign(engine, { refuses: false, opened: 0, offline: false });
+    Object.assign(engine, { refuses: false, opened: 0, offline: false, found: null });
     setState({ update: { kind: "idle" }, updateMode: "auto" });
   });
 
@@ -70,6 +72,15 @@ describe("écran de secours (#1186)", () => {
     await click("Mettre à jour Alpaga");
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(text()).toContain("Vous avez déjà la dernière version d’Alpaga.");
+  });
+
+  it("la nouvelle version demande un macOS plus récent : l'écran le dit, et ouvrir vient d'abord (#1431)", async () => {
+    engine.found = { version: "9.9.0", notes: null, needs: { minimum: "14", system: "13.6" } };
+    await show();
+    expect(text()).toContain(
+      "Alpaga 9.9.0 demande macOS 14 ou plus. Ce Mac est sous macOS 13.6. Mettez macOS à jour pour recevoir cette version.",
+    );
+    expect(button("Ouvrir quand même").className).toContain("btn-primary");
   });
 
   it("« Ouvrir quand même » refusé : l'écran le dit et laisse réessayer", async () => {

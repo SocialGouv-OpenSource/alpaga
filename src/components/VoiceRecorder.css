@@ -1,6 +1,7 @@
 /* Enregistrer un message vocal (#964) : au-dessus de la barre de la zone de saisie. */
 .voice-recorder {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 10px 10px 2px;
@@ -27,9 +28,17 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
-.voice-audio {
-  height: 32px;
-  max-width: 320px;
+/* Dans une fenêtre étroite, le lecteur prend sa ligne, et les boutons passent dessous. */
+.voice-recorder .media-player {
+  flex: 0 1 360px;
+  margin-top: 0;
+}
+.voice-after {
+  flex: 1 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
 }
 .voice-grow {
   flex: 1;

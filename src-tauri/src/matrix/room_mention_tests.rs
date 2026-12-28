@@ -13,6 +13,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
 use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
@@ -231,15 +232,22 @@ async fn le_reglage_survit_a_un_changement_de_niveau_pas_a_une_sourdine() {
         "{requests:?}"
     );
     assert!(requests.contains(&("DELETE".to_owned(), format!("override/{QUIET_RULE}"))), "{requests:?}");
-    let rooms = rooms_when(&bench, "tous les messages", |rooms| ignored_in(rooms, CHANNEL).1 == json!("all")).await;
+    // Le niveau part avant que les règles d'un @room ignoré soient reposées :
+    // la liste, recalculée entre les deux, peut d'abord montrer le niveau
+    // seul (#1124). On attend le niveau et le réglage ensemble.
+    let rooms =
+        rooms_when(&bench, "tous les messages", |rooms| ignored_in(rooms, CHANNEL) == (json!(true), json!("all")))
+            .await;
     assert_eq!(ignored_in(&rooms, CHANNEL), (json!(true), json!("all")));
     // @room y a la bannière de tout message du canal, sans mise en avant.
     rules_come_back(&bench, &server, "s2").await;
     assert_eq!(verdict(&bench, CHANNEL, &at_room).await, (true, false, true));
 
-    // Retour au réglage par défaut : reposées aussi.
+    // Retour au réglage par défaut : reposées aussi. Même course : on attend
+    // le niveau et le réglage ensemble (#1124).
     bench.service.set_notify_mode(CHANNEL.into(), None).await.unwrap();
-    let rooms = rooms_when(&bench, "par défaut", |rooms| ignored_in(rooms, CHANNEL).1 == Value::Null).await;
+    let rooms =
+        rooms_when(&bench, "par défaut", |rooms| ignored_in(rooms, CHANNEL) == (json!(true), Value::Null)).await;
     assert_eq!(ignored_in(&rooms, CHANNEL), (json!(true), Value::Null));
 
     // Case décochée : les règles sont désactivées, @room vaut de nouveau une mention.
@@ -286,6 +294,31 @@ async fn le_reglage_survit_a_un_changement_de_niveau_pas_a_une_sourdine() {
     assert_eq!(ignored_in(&rooms, CHANNEL), (json!(false), Value::Null));
 }
 
+/// Preuve de la course de #1124, dans les conditions qui la font toujours :
+/// le recalcul de la liste, réveillé par l'action d'avant et regroupé
+/// 250 ms (`rooms_task`), tombe pendant que le moteur repose les règles.
+/// L'ordre est forcé : le faux serveur répond avec 500 ms de retard à la
+/// requête qui repose la première règle, plus longtemps que le
+/// regroupement. L'essai obtient l'état final, comme l'interface.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_liste_calculee_pendant_la_repose_des_regles_se_corrige() {
+    let server = mock_server().await;
+    Mock::given(method("PUT"))
+        .and(path_regex(r"/pushrules/global/override/fr\.gouv\.social\.alpaga\.room_mention\."))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})).set_delay(Duration::from_millis(500)))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let bench = session(&server).await;
+    bench.service.set_room_mention_ignored(CHANNEL.into(), true).await.unwrap();
+
+    assert!(bench.service.set_notify_mode(CHANNEL.into(), Some(NotifyMode::All)).await.unwrap());
+    let rooms =
+        rooms_when(&bench, "tous les messages", |rooms| ignored_in(rooms, CHANNEL) == (json!(true), json!("all")))
+            .await;
+    assert_eq!(ignored_in(&rooms, CHANNEL), (json!(true), json!("all")));
+}
+
 /// #1194 : le niveau passe, mais les règles d'un @room ignoré ne peuvent pas être
 /// reposées. Le moteur le dit, et la liste montre @room tel qu'il est.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -309,6 +342,8 @@ async fn un_reglage_perdu_au_changement_de_niveau_se_dit() {
     // L'agent recoche la case : le réglage tient de nouveau.
     bench.service.set_room_mention_ignored(CHANNEL.into(), true).await.unwrap();
     assert!(bench.service.set_notify_mode(CHANNEL.into(), None).await.unwrap());
-    let rooms = rooms_when(&bench, "par défaut", |rooms| ignored_in(rooms, CHANNEL).1 == Value::Null).await;
+    // Même course qu'au-dessus : le niveau et le réglage ensemble (#1124).
+    let rooms =
+        rooms_when(&bench, "par défaut", |rooms| ignored_in(rooms, CHANNEL) == (json!(true), Value::Null)).await;
     assert_eq!(ignored_in(&rooms, CHANNEL), (json!(true), Value::Null));
 }

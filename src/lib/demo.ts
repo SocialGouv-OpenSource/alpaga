@@ -211,15 +211,45 @@ const UNVERIFIED =
 /**
  * `?mise-a-jour` dans l'adresse (essais, maquettes) : la démo propose Alpaga 9.9.0, pour voir le
  * bandeau et « À propos » (#913). La première installation s'arrête à 50 % sur une erreur ;
- * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre.
+ * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre. Avec
+ * `?mise-a-jour=macos`, elle demande un macOS plus récent que celui du Mac (#1431).
  */
 const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(location.search).has("mise-a-jour");
+const UPDATE_BLOCKED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).get("mise-a-jour") === "macos";
 /**
  * `?paquet-deb` dans l'adresse (essais, maquettes) : la démo se dit installée par le paquet
  * `.deb`, qui ne se met pas à jour seul, pour voir ce qu'en dit « À propos » (#918).
  */
 const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
+/** Ses notes (#1340), de la forme que `assembler-latest-json.sh` écrit. Inventées. */
+const DEMO_NOTES = `## 9.9.0 — 12 janvier 2027
+
+- **Canaux.** Vous rangez vos canaux en les glissant d’une section à l’autre.
+- **Recherche.** La recherche trouve aussi le nom des fichiers joints.
+
+## 9.8.1 — 8 janvier 2027 (non publiée)
+
+- Ses nouveautés sont dans la 9.9.0.
+
+## 9.8.0 — 5 janvier 2027
+
+Cette version améliore aussi la stabilité : installez-la dès que possible.
+
+- **Messages.** Un message programmé peut être modifié avant son envoi.
+- **Notifications.** Vous choisissez un son différent pour les mentions.
+- **Clavier.** « Échap » ferme le fil ouvert. La liste des raccourcis est sur le [site d’Alpaga](https://socialgouv-opensource.github.io/alpaga-website/).
+
+## 9.7.0 — 20 décembre 2026
+
+- **Images.** Une image reçue s’agrandit à la molette.
+- **Équipes.** L’ordre de vos équipes est gardé d’un lancement à l’autre.
+
+## 0.1.0 — 13 décembre 2026
+
+- Déjà installée : ces lignes ne se montrent pas.
+`;
 /**
  * `?secours` dans l'adresse (essais, maquettes) : la démo s'ouvre sur l'écran de secours, comme
  * après plusieurs fermetures de suite. « Ouvrir quand même » mène aux canaux.
@@ -763,7 +793,17 @@ function demoDigest(
   replies: Record<string, Message[]>,
 ): DigestState {
   if (!DIGEST) {
-    return { available: false, enabled: false, hasKey: false, config: null, entries: [], running: false, lastRun: null, seen: 0 };
+    return {
+      userId: ME,
+      available: false,
+      enabled: false,
+      hasKey: false,
+      config: null,
+      entries: [],
+      running: false,
+      lastRun: null,
+      seen: 0,
+    };
   }
   const from = (roomId: string, eventId: string) => demoSource(channels, messages[roomId] ?? [], roomId, eventId);
   const inThread = (roomId: string, root: string, eventId: string) =>
@@ -905,6 +945,7 @@ function demoDigest(
   ];
   const last = todayAt("11:45");
   return {
+    userId: ME,
     available: true,
     enabled: true,
     hasKey: true,
@@ -1724,11 +1765,11 @@ export function createDemoBackend(): Backend {
       }
     },
     typing: async () => {},
-    ignoredUsers: async () => [...ignoredUsers].sort(),
+    ignoredUsers: async () => [...ignoredUsers].sort((a, b) => a.localeCompare(b)),
     setUserIgnored: async (userId, ignored) => {
       if (ignored) ignoredUsers.add(userId);
       else ignoredUsers.delete(userId);
-      return [...ignoredUsers].sort();
+      return [...ignoredUsers].sort((a, b) => a.localeCompare(b));
     },
     leave: async (roomId) => {
       if (answerTeam(roomId, false)) return;
@@ -1991,7 +2032,11 @@ export function createDemoBackend(): Backend {
       if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
       autostart = enabled;
     },
-    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: null } : null),
+    updateCheck: async () => {
+      if (!UPDATE_OFFERED) return null;
+      const needs = UPDATE_BLOCKED ? { minimum: "14", system: "13.6" } : null;
+      return { version: DEMO_UPDATE, notes: DEMO_NOTES, needs };
+    },
     updateInstall: () =>
       new Promise<void>((_, reject) => {
         const total = 40_000_000;

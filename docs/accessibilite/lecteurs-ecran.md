@@ -44,6 +44,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 1. **Se connecter.**
    - L’écran « Connexion » : le titre, puis le choix du serveur, lu avec son libellé (« Votre serveur Tchap ») et sa valeur.
    - « Se connecter » ouvre la page de Tchap dans le navigateur. Au retour dans Alpaga, on lit « Connexion en cours », puis la synchronisation, puis l’app.
+   - À l’arrivée dans l’app (#1474) : « Chargement de vos salons… » est annoncé tant que la liste des salons n’est pas arrivée.
 2. **Repères et titres.**
    - Repères : « Équipes », « Canaux » et le canal ouvert, par exemple « #général ». Sur Mac, il y a aussi « Barre du haut ».
    - Titres, avec #170 :
@@ -176,7 +177,9 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Notifications d’un canal (#500), étape 9 : la feuille est annoncée « Notifications de #canal », chaque niveau est lu avec son explication et son état (coché ou non). Après un choix, noter si « Notifications de #canal : … » est lu, et s’il l’est une seule fois. « Fermer » ferme la feuille.
 - [ ] Même feuille, « Ignorer les mentions @room » (#500) : noter si l’interrupteur est lu comme tel, avec son état, et si l’annonce suit quand on l’allume. Canal en sourdine : noter si VoiceOver dit qu’il est estompé ou inactif, et s’il lit « Sans objet : le canal est en sourdine ».
 - [ ] Écrire : le clavier s’ouvre dans « Message dans #canal », et « Envoyer » envoie.
-- [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : noter si le texte d’Alpaga grandit. S’il ne suit pas, ouvrir un ticket sous #30.
+- [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : le texte d’Alpaga suit le réglage (#953). Au plus grand, parcourir un canal, une feuille et « Mon compte » : noter ce qui est coupé ou superposé.
+- [ ] Répondre d’un glissement (#963) : VoiceOver garde ce geste pour lui. Vérifier que « Répondre en citant », dans la feuille du message, est lu et met le curseur dans la zone de saisie.
+- [ ] Vidéo et message vocal reçus (#779) : « Écouter » ou « Regarder », puis la pause et la position se trouvent et se lisent (critères 4.11 et 4.13).
 
 ## TalkBack sur Android (APK de test)
 
@@ -193,7 +196,9 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Retour d’Android (geste ou bouton) : il ferme la couche du dessus, une à la fois. D’abord la feuille, puis la fenêtre, le fil et le canal ; enfin, il revient à l’onglet « Canaux ».
 - [ ] Actions d’un message : toucher deux fois et maintenir ouvre la feuille « Actions du message ».
 - [ ] Notifications d’un canal (#500), étape 9 : mêmes attentes que sur iPhone. Noter si TalkBack dit l’état coché de chaque niveau et lit l’annonce après un choix. Interrupteur « Ignorer les mentions @room » : noter s’il est lu « activé » ou « désactivé », et « désactivé » ou « indisponible » en sourdine.
-- [ ] Taille de police (Paramètres > Affichage > Taille de police) : noter si le texte d’Alpaga grandit. S’il ne suit pas, ouvrir un ticket sous #30.
+- [ ] Taille de police (Paramètres > Affichage > Taille de police) : le texte d’Alpaga suit le réglage (#1003). Au plus grand, mêmes attentes que sur iPhone.
+- [ ] Répondre d’un glissement (#963), vidéo et message vocal (#779) : mêmes attentes que sur iPhone.
+- [ ] Partager vers Alpaga depuis une autre app (#962) : la fenêtre « Partager dans un canal » est annoncée, ses destinations se parcourent, et le curseur arrive dans la zone de saisie du canal choisi.
 
 ## Contrastes et focus dans WebKit (app Mac, iPhone)
 

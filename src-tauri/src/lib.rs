@@ -779,6 +779,10 @@ fn set_window_theme(window: tauri::Window, theme: Option<tauri::Theme>) -> Resul
 /// ([`zoom::window_zoom`]) (#1033).
 #[cfg(all(desktop, not(target_os = "macos")))]
 const ZOOM_KEYS: &str = include_str!("zoom-clavier.js");
+/// Mac : seulement ⌘ Maj = et le « + » du pavé numérique, que le menu
+/// Présentation ne prend pas (#1395).
+#[cfg(target_os = "macos")]
+const ZOOM_KEYS: &str = include_str!("zoom-clavier-mac.js");
 
 /// Fenêtre principale, décrite dans tauri.conf.json avec `create: false` :
 /// créée ici comme Tauri l'aurait fait, pour lui ajouter un gestionnaire. Sur
@@ -796,8 +800,8 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Jamais hors de l'app (#364).
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     // Mac : la taille du texte passe par le menu Présentation (#636), qui a les
-    // mêmes raccourcis. Windows et Linux : par `ZOOM_KEYS`.
-    #[cfg(all(desktop, not(target_os = "macos")))]
+    // mêmes raccourcis, sauf ⌘ +. Le reste passe par `ZOOM_KEYS`.
+    #[cfg(desktop)]
     let builder = builder.initialization_script(ZOOM_KEYS);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
@@ -811,6 +815,11 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Alpaga reste caché dans la barre des menus.
     #[cfg(desktop)]
     let builder = builder.visible(false);
+    // Windows : créée avec le focus, la page le prend même dans une fenêtre
+    // cachée (`MoveFocus`, wry), et ce que la personne tape ailleurs se perd
+    // (#1380). `show_main` le lui donne quand la fenêtre s'ouvre.
+    #[cfg(windows)]
+    let builder = builder.focused(!autostart::at_login());
     let _window = builder.build()?;
     #[cfg(desktop)]
     if !autostart::at_login() {

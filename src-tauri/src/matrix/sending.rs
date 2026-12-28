@@ -6,13 +6,17 @@
 //! synchronisation : le SDK la relancerait sans délai, en boucle, des
 //! centaines de fois par seconde. Le moteur l'arrête alors, et la relance après
 //! un délai qui double (5 s, puis jusqu'à 1 min).
+//! L'interface n'apprend le retour qu'une fois la reprise stable (2 s, #1544) et
+//! une réponse du serveur reçue (#1591) : une passerelle peut mettre plus de temps
+//! à refuser. Les délais et le compte des reprises ratées attendent de même.
 //!
 //! Après une erreur réseau ou serveur (5xx), trois essais passés, le SDK met
 //! en pause la file d'envoi du salon : plus rien n'en part, ni message, ni
 //! modification, ni suppression, ni réaction. Il compte sur l'app pour la
 //! relancer. Le moteur la relance :
 //! - quand la synchronisation tourne depuis 2 s sans erreur : au démarrage, ce
-//!   qui renvoie aussi ce qui restait en file, et au retour du serveur ;
+//!   qui renvoie aussi ce qui restait en file, et au retour du serveur. Sans
+//!   attendre sa réponse : il peut prendre les envois et tarder sur le reste ;
 //! - après un délai qui double à chaque nouvel échec (5 s, puis jusqu'à 1 min),
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
@@ -20,10 +24,13 @@
 //! Une reprise qui rate deux fois de suite peut venir du cache d'événements
 //! (#562) : repris d'une ancienne version, il a renvoyé une erreur de sa base
 //! à chaque synchronisation (`QueryReturnedNoRows`), et l'app est restée hors
-//! ligne jusqu'au redémarrage. Le moteur vide alors ce cache, une fois par
-//! session, et relance la synchronisation aussitôt. Ce n'est qu'un cache : les
-//! messages récents reviennent avec la synchronisation, les plus anciens à la
-//! demande.
+//! ligne jusqu'au redémarrage. Elle vient plus souvent du réseau ou du serveur,
+//! et vider le cache priverait alors l'agent des messages gardés au moment où
+//! rien ne peut les rendre (#1551). L'état `Offline` ne dit pas l'erreur : la
+//! synchronisation arrêtée, le moteur fait lui-même un tour pour la lire. Si elle
+//! vient du cache, il le vide, une fois par session, et relance la
+//! synchronisation aussitôt : les messages récents reviennent avec elle, les plus
+//! anciens à la demande.
 //!
 //! Chaque changement d'état de la synchronisation laisse une ligne
 //! d'information dans le journal (#345) : un incident comme #253 s'y lit sans
@@ -31,11 +38,16 @@
 
 use std::time::Duration;
 
+use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::{
     Client, Room,
+    event_cache::EventCacheError,
     send_queue::{RoomSendQueueUpdate, SendQueueUpdate},
 };
-use matrix_sdk_ui::sync_service::{State, SyncService};
+use matrix_sdk_ui::{
+    room_list_service,
+    sync_service::{State, SyncService},
+};
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 use super::{Arc, MatrixService};
@@ -44,10 +56,56 @@ use super::{Arc, MatrixService};
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 /// Délai le plus long entre deux relances.
 const LAST_RETRY: Duration = Duration::from_secs(60);
-/// Synchronisation sans erreur depuis ce temps : le serveur répond de nouveau.
+/// Synchronisation sans erreur depuis ce temps : la reprise tient. Que le serveur
+/// ait répondu se vérifie à part (#1591).
 const SYNC_STABLE: Duration = Duration::from_secs(2);
-/// Reprises ratées d'affilée avant de vider le cache d'événements (#562).
-pub(super) const CACHE_RESET_AFTER: u32 = 2;
+/// Reprises ratées d'affilée avant de chercher si le cache d'événements est en
+/// cause (#562).
+const CACHE_CHECK_AFTER: u32 = 2;
+/// L'ordre d'arrêt se redonne à ce rythme (#1609).
+const STOP_AGAIN: Duration = Duration::from_millis(500);
+/// Une erreur du cache vient avec la réponse du serveur. Au-delà, la
+/// synchronisation attend des nouveautés : elle marche.
+const CACHE_CHECK_LIMIT: Duration = Duration::from_secs(10);
+
+/// La liste des salons ne prend ces états qu'après une réponse réussie du serveur.
+fn answered(state: &room_list_service::State) -> bool {
+    use room_list_service::State;
+    matches!(state, State::SettingUp | State::Recovering | State::Running)
+}
+
+/// L'erreur vient du cache d'événements ou de sa base. Tout le reste, réseau et
+/// serveur compris, le laisse intact.
+fn cache_at_fault(error: &room_list_service::Error) -> bool {
+    use matrix_sdk::Error;
+    let error = match error {
+        room_list_service::Error::EventCache(error) => error,
+        room_list_service::Error::SlidingSync(Error::EventCache(error)) => error.as_ref(),
+        room_list_service::Error::SlidingSync(Error::EventCacheStore(_)) => return true,
+        _ => return false,
+    };
+    matches!(
+        error,
+        EventCacheError::Storage(_)
+            | EventCacheError::LinkedChunkLoader(_)
+            | EventCacheError::InvalidLinkedChunkMetadata { .. }
+    )
+}
+
+/// Un tour de synchronisation, la synchronisation arrêtée : l'erreur du cache
+/// d'événements qui la fait rater, s'il est en cause (#1551).
+async fn cache_error(sync: &SyncService) -> Option<room_list_service::Error> {
+    let rooms = sync.room_list_service();
+    // Le SDK cache `RoomListService::sync` de sa documentation et la réserve aux essais. On s'en
+    // sert quand même : `SyncService` passe à `Offline` sans rendre l'erreur d'origine, et rien
+    // d'autre ne la donne. À revoir à chaque montée de matrix-sdk-ui.
+    let rounds = rooms.sync();
+    pin_mut!(rounds);
+    match tokio::time::timeout(CACHE_CHECK_LIMIT, rounds.next()).await {
+        Ok(Some(Err(error))) if cache_at_fault(&error) => Some(error),
+        _ => None,
+    }
+}
 
 /// Vide le cache d'événements de tous les salons (#562).
 async fn clear_event_cache(client: &Client) -> anyhow::Result<()> {
@@ -79,6 +137,11 @@ impl MatrixService {
         // Depuis quand la synchronisation tourne ; fin de ses 2 premières secondes.
         let mut running_since: Option<Instant> = None;
         let mut stable_at: Option<Instant> = None;
+        // Le serveur a répondu depuis la dernière panne ; retour encore à annoncer,
+        // au plus tôt à cet instant (#1591).
+        let mut answers = sync.room_list_service().state();
+        let mut has_answered = answered(&answers.next_now());
+        let mut back_at: Option<Instant> = None;
         // Relance de la synchronisation arrêtée après une reprise ratée.
         let mut sync_delay = FIRST_RETRY;
         let mut sync_restart: Option<Instant> = None;
@@ -93,9 +156,10 @@ impl MatrixService {
                 tracing::info!("synchronisation : {}", describe(current));
                 // La page montre un bandeau quand elle reste en panne (#563).
                 match current {
-                    State::Running => self.emit_sync_status(true),
                     State::Offline | State::Error(_) => self.emit_sync_status(false),
-                    State::Idle | State::Terminated => {}
+                    // Le retour se dit plus bas, la reprise stable et le serveur
+                    // entendu : un refus ferait clignoter le bandeau (#1544).
+                    State::Running | State::Idle | State::Terminated => {}
                 }
             }
             match state.take() {
@@ -103,19 +167,28 @@ impl MatrixService {
                     if running_since.is_none() {
                         running_since = Some(Instant::now());
                         stable_at = Some(Instant::now() + SYNC_STABLE);
+                        back_at = stable_at;
                     }
                 }
                 Some(State::Offline) if running_since.is_some_and(|since| since.elapsed() < SYNC_STABLE) => {
                     // Reprise ratée aussitôt : arrêt, puis relance après un délai.
                     running_since = None;
                     stable_at = None;
-                    sync.stop().await;
+                    back_at = None;
+                    has_answered = false;
+                    stop_sync(sync.clone()).await;
                     quick_failures += 1;
-                    if quick_failures >= CACHE_RESET_AFTER && !cache_cleared {
+                    let fault = match quick_failures >= CACHE_CHECK_AFTER && !cache_cleared {
+                        true => cache_error(&sync).await,
+                        false => None,
+                    };
+                    // La réponse au tour fait ici ne dit rien de la reprise à venir.
+                    let _ = answers.next_now();
+                    if let Some(fault) = fault {
                         cache_cleared = true;
                         match clear_event_cache(&client).await {
                             Ok(()) => tracing::warn!(
-                                "synchronisation refusée {quick_failures} fois dès sa reprise : cache d'événements vidé, relance"
+                                "synchronisation refusée {quick_failures} fois dès sa reprise par le cache d'événements : cache vidé, relance ({fault:?})"
                             ),
                             Err(e) => tracing::warn!("cache d'événements impossible à vider : {e:#}"),
                         }
@@ -128,13 +201,20 @@ impl MatrixService {
                 Some(_) => {
                     running_since = None;
                     stable_at = None;
+                    back_at = None;
+                    has_answered = false;
                 }
                 None => {}
             }
             let (stable, queue_at, restart_at) = (stable_at, queue_retry, sync_restart);
+            let back = back_at.filter(|_| has_answered);
             tokio::select! {
                 next = states.next() => match next {
                     Some(next) => state = Some(next),
+                    None => return,
+                },
+                answer = answers.next() => match answer {
+                    Some(answer) => has_answered |= answered(&answer),
                     None => return,
                 },
                 error = errors.recv() => match error {
@@ -154,11 +234,15 @@ impl MatrixService {
                 },
                 () = wait_until(stable) => {
                     stable_at = None;
-                    quick_failures = 0;
-                    sync_delay = FIRST_RETRY;
                     queue_delay = FIRST_RETRY;
                     queue_retry = None;
                     client.send_queue().set_enabled(true).await;
+                }
+                () = wait_until(back) => {
+                    back_at = None;
+                    self.emit_sync_status(true);
+                    quick_failures = 0;
+                    sync_delay = FIRST_RETRY;
                 }
                 () = wait_until(queue_at) => {
                     queue_retry = None;
@@ -174,6 +258,27 @@ impl MatrixService {
             }
         }
     }
+}
+
+/// Arrête la synchronisation, et redonne l'ordre tant qu'elle ne s'arrête pas (#1609).
+/// Le SDK l'envoie à une boucle qui ne l'écoute qu'à son premier passage : donné juste
+/// après le départ, l'ordre se perd, et le SDK attend une boucle qui continue.
+pub(super) async fn stop_sync(sync: Arc<SyncService>) {
+    let mut stop = std::pin::pin!(sync.stop());
+    loop {
+        tokio::select! {
+            () = &mut stop => break,
+            () = tokio::time::sleep(STOP_AGAIN) => {
+                // Sans boucle en marche, l'ordre est refusé : rien à arrêter.
+                if sync.room_list_service().stop_sync().is_ok() {
+                    tracing::info!("synchronisation toujours en marche : ordre d'arrêt redonné");
+                }
+            }
+        }
+    }
+    // Un arrêt interrompu plus tôt, sa tâche abandonnée, laisse le SDK croire que tout est
+    // arrêté : l'ordre repart une fois pour la boucle qui tournerait encore.
+    let _ = sync.room_list_service().stop_sync();
 }
 
 /// État de la synchronisation, pour le journal.

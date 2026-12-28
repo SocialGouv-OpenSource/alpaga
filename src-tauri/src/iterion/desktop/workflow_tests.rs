@@ -992,6 +992,20 @@ mod unix {
     }
 
     #[test]
+    fn iterion_fini_est_releve() {
+        let dir = Dir::new();
+        let number = dir.0.join("numero");
+        let asked = launching_script(&dir, &format!("echo $$ > {}\n", quoted(&number)));
+        let work = Workdir::create(&asked.parent).unwrap();
+        let Ok(exit) = execute(&asked, &work, &Handle::new(), LIMIT) else { panic!("lancement en échec") };
+        assert_eq!(exit.end, End::Exited);
+        let pid = fs::read_to_string(&number).unwrap();
+        // Ni en train de tourner, ni laissé en zombie : relevé avant que le lancement rende la main.
+        let seen = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&seen.stdout).trim(), "", "iterion fini, laissé sans être relevé");
+    }
+
+    #[test]
     fn iterion_tourne_dans_un_dossier_ou_n_entre_que_le_env_vide() {
         let dir = Dir::new();
         let seen = dir.0.join("dossier-courant");
@@ -1207,7 +1221,7 @@ mod unix {
         };
         assert!(started.elapsed() < PATIENCE, "rendu sans attendre la fin du descendant");
         let message = format!("{failed:#} {failed:?}");
-        assert!(message.contains("descendants tourne encore"), "{message}");
+        assert!(message.contains("garde ses sorties ouvertes"), "{message}");
         assert!(!message.contains(SAID_ON_STDOUT), "sortie d'iterion dans l'erreur : {message}");
         assert!(pid.exists(), "le descendant a été lancé");
         until("le descendant du faux iterion arrêté", || !running(&pid));

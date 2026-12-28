@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { trimEndOf } from "./format";
 
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -19,7 +20,7 @@ export function openExternal(url: string) {
 /** Le premier lien web d’un texte, sans la ponctuation qui le suit : celui de l’aperçu (#16). */
 export function firstLink(text: string): string | null {
   const found = /https?:\/\/[^\s<>"]+/i.exec(text)?.[0];
-  return found ? found.replace(/[.,;:!?)\]}»”’'"]+$/, "") : null;
+  return found ? trimEndOf(found, /[.,;:!?)\]}»”’'"]/) : null;
 }
 
 function parse(href: string): URL | null {

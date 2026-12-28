@@ -56,12 +56,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          node-version: 22
+          node-version-file: .node-version
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          toolchain: stable
           targets: aarch64-linux-android
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -80,7 +79,7 @@ jobs:
       # Sans relire l'ancien cache : le nouveau ne garde que ce qui sert.
       - name: APK de débogage, pour ses paquets
         if: steps.cache.outputs.cache-hit != 'true'
-        run: npm ci && outils/construire-apk.sh --debug
+        run: npm ci --ignore-scripts && outils/construire-apk.sh --debug
 
       # Une version demande quelques paquets de plus. La bibliothèque Rust de débogage suffit.
       - name: APK de version, sans signature, pour ses paquets

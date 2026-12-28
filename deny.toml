@@ -1,0 +1,73 @@
+# Licences des dépendances Rust (#1373) : la configuration de cargo-deny.
+#
+# Alpaga est sous licence MIT. Aucun code sous GPL, AGPL ou LGPL n'y entre : ni dans l'app, ni
+# dans la TUI, ni dans leurs essais. Le job « Licences des dépendances » d'audit.yml lance
+# `cargo deny check licenses` sur les deux manifestes, `src-tauri/Cargo.toml` et
+# `tui/Cargo.toml`, chaque jour sur main et sur les PR qui touchent une dépendance. Seule cette
+# partie de cargo-deny sert ici : les failles connues restent à cargo audit.
+# Sur une PR, c'est le deny.toml de main qui juge, pas celui de la PR : une PR ne peut pas
+# alléger la règle pour elle-même. Le sien est essayé à part, dans « Essais des licences ».
+#
+# La règle : seules les licences de la liste `allow` passent. Toute autre fait échouer, qu'on la
+# connaisse ou non. GPL, AGPL et LGPL n'y sont pas, et n'y entrent jamais, sous aucune version.
+# Dans une expression, « OR » laisse le choix : `MIT OR LGPL-2.1-or-later` passe, le paquet est
+# pris sous MIT. « AND » exige que chaque licence soit permise.
+#
+# Quand le contrôle refuse une licence :
+# - permissive et connue : l'ajouter à `allow`, ou en exception pour le seul paquet qui la porte
+#   (`exceptions`), avec la raison en commentaire, et la citer dans la PR ;
+# - à copyleft : ne pas l'ajouter. Remplacer la dépendance, ou porter la question dans un ticket.
+# Un paquet dont la licence est mal déclarée se corrige par `[[licenses.clarify]]`, preuve en
+# commentaire. Mode d'emploi : docs/securite.md, « Licences des dépendances ».
+#
+# Limite : la licence est celle que le paquet déclare dans son Cargo.toml. cargo-deny ne lit pas
+# le code.
+
+[graph]
+# Pas de `targets` : les dépendances de toutes les cibles comptent, même celles qu'Alpaga ne
+# construit pas. Et toutes les options des crates du dépôt : une dépendance optionnelle est lue.
+all-features = true
+
+[licenses]
+# Les dépendances des essais aussi : leur code tourne sur les postes et dans la CI.
+include-dev = true
+# Un paquet sans champ `license` : cargo-deny devine sa licence d'après le texte de ses fichiers.
+# Sous cette confiance, il le dit sans licence, et le contrôle échoue.
+confidence-threshold = 0.93
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "0BSD",
+    "BSL-1.0",
+    # Copyleft limité au fichier modifié : il ne s'étend pas au reste de l'app.
+    "MPL-2.0",
+]
+# Une seule liste pour deux arbres de dépendances : une licence permise qui ne sert qu'à l'un des
+# deux n'est pas signalée dans l'autre.
+unused-allowed-license = "allow"
+
+# Les exceptions : une licence permise pour un seul paquet, et la raison. Une exception qui ne
+# sert plus est signalée dans le journal par un avertissement : la retirer. Celle de ksni ne sert
+# qu'à l'app : son avertissement est attendu dans le lancement de la TUI.
+
+# Unlicense : un abandon de droits au domaine public, sans condition. Le seul paquet qui ne
+# déclare qu'elle. ksni porte l'icône de la zone de notification sous Linux ; il entre par
+# tauri (option `linux-ksni`), puis tray-icon.
+[[licenses.exceptions]]
+crate = "ksni"
+allow = ["Unlicense"]
+
+# CDLA-Permissive-2.0 : une licence permissive pour des données, ici la liste des autorités de
+# certification de Mozilla. Le paquet entre par rustls-platform-verifier, pour la seule cible
+# wasm32, qu'Alpaga ne construit pas : il compte parce que toutes les cibles comptent.
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]

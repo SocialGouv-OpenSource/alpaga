@@ -25,6 +25,14 @@
 //! Une connexion morte est vue en 55 s au plus (au lieu de 25 s), avant le
 //! délai de 60 s de la synchronisation. Le bureau garde 15 s.
 //!
+//! Connexions inactives (#1312) : les serveurs des agents de Tchap ferment une
+//! connexion HTTP/1.1 après 5 s environ sans requête. Une requête partie à cet
+//! instant se perd, et matrix-sdk ne la rejoue pas sans nombre d'essais fixé.
+//! Le moteur ne reprend donc plus une connexion inactive depuis 4 s : il en
+//! ouvre une autre. Il n'y perd rien, le serveur la fermait une seconde plus
+//! tard. En HTTP/2, une requête qui part plus de 4 s après la précédente ouvre
+//! aussi une nouvelle connexion, même si la synchronisation occupe l'ancienne.
+//!
 //! Images et fichiers (#735) : trois essais au plus, voir [`MediaDownloads`].
 
 use std::{pin::Pin, time::Duration};
@@ -48,6 +56,10 @@ const PING_TIMEOUT: Duration = Duration::from_secs(10);
 /// ses relances, espacées comme celles de reqwest (#393).
 #[cfg(mobile)]
 const TCP_KEEPALIVE: Duration = Duration::from_secs(45);
+
+/// Une connexion inactive depuis plus longtemps ne sert plus (reqwest : 90 s).
+/// Moins que les 5 s après lesquelles les serveurs de Tchap la ferment (#1312).
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Délai d'une requête sans délai propre : celui de matrix-sdk
 /// (`DEFAULT_REQUEST_TIMEOUT`). La synchronisation a le sien (60 s).
@@ -76,12 +88,14 @@ pub(super) fn other_client() -> Result<reqwest::Client> {
 
 /// Les réglages de matrix-sdk 0.20 (`HttpSettings::make_client`) : son nom,
 /// TLS 1.2 au moins, le délai par défaut, et les certificats du système ;
-/// sans proxy ni certificat ajouté. Plus les pings.
+/// sans proxy ni certificat ajouté. Plus les pings, et le délai des connexions
+/// inactives.
 fn builder(ping_interval: Duration, ping_timeout: Duration) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent("matrix-rust-sdk")
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .timeout(REQUEST_TIMEOUT)
+        .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .http2_keep_alive_interval(ping_interval)
         .http2_keep_alive_timeout(ping_timeout)
         .http2_keep_alive_while_idle(true)
@@ -122,13 +136,21 @@ impl MediaFetcher for MediaDownloads {
 
 #[cfg(test)]
 mod tests {
-    use std::{net::SocketAddr, sync::Arc, time::Instant};
+    use std::{
+        net::SocketAddr,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Instant,
+    };
 
     use matrix_sdk::test_utils::wiremock::{
         Mock, MockServer, ResponseTemplate,
         matchers::{method, path},
     };
     use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
         sync::watch,
     };
@@ -218,6 +240,65 @@ mod tests {
         let (result, elapsed) = unpinged.await.unwrap();
         assert!(result.is_err(), "{result:?}");
         assert!(elapsed >= Duration::from_secs(7), "{elapsed:?}");
+    }
+
+    /// Après ce délai sans requête, le serveur de l'essai ferme la connexion.
+    const SERVER_IDLE: Duration = Duration::from_secs(5);
+
+    /// Serveur HTTP/1.1 qui ferme une connexion inactive après `SERVER_IDLE`.
+    /// Une requête qui la reprend trop tard se perd : il la lit, puis ferme
+    /// sans répondre, comme quand la requête et la fermeture se croisent. Rend
+    /// son adresse, et le nombre de connexions reçues.
+    async fn closing_server() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let connections = Arc::new(AtomicUsize::new(0));
+        let count = connections.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                count.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut answered: Option<Instant> = None;
+                    let mut request = Vec::new();
+                    while let Ok(1..) = stream.read_buf(&mut request).await {
+                        if !request.ends_with(b"\r\n\r\n") {
+                            continue;
+                        }
+                        if answered.is_some_and(|at| at.elapsed() >= SERVER_IDLE) {
+                            return;
+                        }
+                        request.clear();
+                        answered = Some(Instant::now());
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
+                    }
+                });
+            }
+        });
+        (url, connections)
+    }
+
+    /// Une requête partie quand le serveur ferme la connexion inactive passe
+    /// par une nouvelle connexion, au lieu de se perdre (#1312).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn requete_au_moment_ou_le_serveur_ferme_la_connexion() {
+        // Deux requêtes rapprochées, puis une troisième après `SERVER_IDLE`.
+        async fn third(client: reqwest::Client) -> (Result<u16, String>, usize) {
+            let (url, connections) = closing_server().await;
+            for pause in [Duration::ZERO, Duration::from_millis(500)] {
+                tokio::time::sleep(pause).await;
+                assert_eq!(send(client.clone(), url.clone()).await.unwrap().0, Ok(200));
+            }
+            // Le réglage ne coûte rien aux requêtes rapprochées.
+            assert_eq!(connections.load(Ordering::SeqCst), 1);
+            tokio::time::sleep(SERVER_IDLE).await;
+            let (result, _) = send(client, url).await.unwrap();
+            (result, connections.load(Ordering::SeqCst))
+        }
+        let (ours, default) = tokio::join!(third(client().unwrap()), third(reqwest::Client::new()));
+        assert_eq!(ours, (Ok(200), 2));
+        // Contre-essai : avec le délai de reqwest, la requête se perd.
+        assert!(default.0.is_err(), "{default:?}");
+        assert_eq!(default.1, 1);
     }
 
     /// Le client du moteur garde les réglages de celui que matrix-sdk
