@@ -80,6 +80,28 @@ export const joindre = (champ: Locator, fichiers: { nom: string; type: string; b
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }, fichiers);
 
+/** Un vrai fichier WAV de silence, en base64 : 8 kHz, 8 bits, de `secondes`. */
+export function silence(secondes: number): string {
+  const frequence = 8000;
+  const echantillons = Math.round(frequence * secondes);
+  const octets = new Uint8Array(44 + echantillons).fill(128, 44);
+  const vue = new DataView(octets.buffer);
+  const texte = (debut: number, mot: string) => [...mot].forEach((c, i) => vue.setUint8(debut + i, c.charCodeAt(0)));
+  texte(0, "RIFF");
+  vue.setUint32(4, 36 + echantillons, true);
+  texte(8, "WAVEfmt ");
+  vue.setUint32(16, 16, true);
+  vue.setUint16(20, 1, true);
+  vue.setUint16(22, 1, true);
+  vue.setUint32(24, frequence, true);
+  vue.setUint32(28, frequence, true);
+  vue.setUint16(32, 1, true);
+  vue.setUint16(34, 8, true);
+  texte(36, "data");
+  vue.setUint32(40, echantillons, true);
+  return btoa(Array.from(octets, (o) => String.fromCharCode(o)).join(""));
+}
+
 /** Le texte de `element` est coupé : par des points de suspension, un cadre trop court, ou le bord de l'écran (#1485). */
 export const coupe = (element: Locator) =>
   element.evaluate((el) => {

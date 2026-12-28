@@ -25,6 +25,7 @@ use futures_util::{
 };
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState, SessionChange, ThreadingSupport,
+    deserialized_responses::TimelineEvent,
     encryption::{
         BackupDownloadStrategy, EncryptionSettings, VerificationState,
         backups::BackupState,
@@ -33,6 +34,7 @@ use matrix_sdk::{
             CancelInfo, SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState,
         },
     },
+    event_cache::EventCacheError,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     notification_settings::{NotificationSettings, RoomNotificationMode},
     room::{
@@ -89,18 +91,19 @@ use matrix_sdk::{
         },
         thirdparty::Medium,
     },
+    serde_helpers::extract_thread_root,
     utils::UrlOrQuery,
 };
 use matrix_sdk_ui::{
     eyeball_im::{Vector, VectorDiff},
     room_list_service::{RoomListItem, State as RoomListState, filters::new_filter_non_left},
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
-    sync_service::SyncService,
+    sync_service::{State as SyncState, SyncService},
     timeline::{
-        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, Message as TimelineMessage, MsgLikeKind,
-        PollState, Profile, ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode,
-        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
-        VirtualTimelineItem,
+        Error as TimelineError, EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange,
+        Message as TimelineMessage, MsgLikeKind, PollState, Profile, ReactionInfo, RoomExt, Timeline, TimelineDetails,
+        TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+        TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
@@ -305,11 +308,24 @@ struct Focused {
     focus: Focus,
 }
 
+/// Attente de l'état de vérification, au plus : ensuite, l'app s'ouvre sans lui.
+const VERIFICATION_KNOWN: Duration = Duration::from_secs(10);
+
+/// Nom et avatar du compte sans réponse du serveur : première attente avant de les
+/// redemander, puis la plus longue (#1548).
+const PROFILE_RETRY: Duration = Duration::from_secs(5);
+const PROFILE_LAST_RETRY: Duration = Duration::from_secs(300);
+
 /// Messages chargés autour du message visé (#614), de chaque côté.
 const FOCUS_CONTEXT: u16 = 20;
 
+/// Voisins demandés pour s'ouvrir autour de l'un d'eux (#1575) : moins que
+/// `FOCUS_CONTEXT`, pour que le message visé reste parmi les messages chargés.
+const NEIGHBOURS: u16 = 10;
+
 /// Ouverture en cours d'un canal ou d'un fil (#1549) : le SDK attend parfois le serveur
-/// pour construire sa timeline. Passe à vrai si on le ferme entre-temps.
+/// pour construire sa timeline. De même quand un canal s'ouvre autour d'un message
+/// (#1555). Passe à vrai si on le ferme entre-temps.
 type Opening = watch::Sender<bool>;
 
 struct Active {
@@ -344,6 +360,16 @@ impl Active {
             opening.send_replace(true);
         }
     }
+
+    /// Cette ouverture est-elle toujours attendue ? Non si le canal ou le fil s'est fermé
+    /// entre-temps, si la session a été remplacée, ou si une autre a pris sa place.
+    fn end_opening(&mut self, key: &str, opening: &Arc<Opening>) -> bool {
+        let expected = self.openings.get(key).is_some_and(|current| current.as_ptr() == Arc::as_ptr(opening));
+        if expected {
+            self.openings.remove(key);
+        }
+        expected
+    }
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -376,7 +402,7 @@ impl Verifying {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Me {
     user_id: String,
     display_name: String,
@@ -983,15 +1009,10 @@ impl MatrixService {
         // Relevées avant la synchronisation : celles que la base gardait (#1169).
         let invitations = client.invited_rooms();
         sync.start().await;
-        // Les deux à la fois : serveur en panne, chacune fait trois essais (#1544).
-        let account = client.account();
-        let (name, avatar) = tokio::join!(account.get_display_name(), account.get_avatar_url());
-        let display_name = person_name(name.ok().flatten().as_deref(), &user_id);
-        let avatar = match avatar {
-            Ok(avatar) => avatar,
-            Err(_) => account.get_cached_avatar_url().await.ok().flatten(),
-        };
-        let avatar = avatar.map(|url| url.to_string());
+        // Ce que l'appareil connaît du compte : `profile_task` demande le reste au serveur,
+        // que l'ouverture n'attend pas (#1548).
+        let display_name = person_name(stored_name(&client).await.as_deref(), &user_id);
+        let avatar = client.account().get_cached_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
         // Réglages des notifications par canal : Tchap web et Element les
         // changent aussi, dans les règles de notification du compte.
@@ -1051,6 +1072,8 @@ impl MatrixService {
         // De même pour la vérification : elle ouvre l'app, parfois aussitôt (#1544),
         // et l'interface demande alors un canal à la session.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().verification_task(active.client.clone())));
+        let profile = self.clone().profile_task(active.client.clone(), active.sync.clone());
+        active.tasks.push(tauri::async_runtime::spawn(profile));
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
@@ -1128,8 +1151,21 @@ impl MatrixService {
         let recovery_states = encryption.recovery().state_stream();
         let backup_states = backups.state_stream();
         pin_mut!(recovery_states, backup_states);
+        // Encore inconnu à la première connexion : l'app se montrerait un instant avant
+        // l'écran de la clé (#1547). Le SDK signale un état même quand il n'a pas changé,
+        // et un compte sans clés de signature reste inconnu : la réponse du serveur sur les
+        // clés du compte tranche dans les deux cas. Sans elle, l'app s'ouvre au bout de la
+        // limite, et la clé est demandée dès que l'état est connu.
         if verification.get() == VerificationState::Unknown {
-            let _ = tokio::time::timeout(Duration::from_secs(10), verification.next()).await;
+            let known = async {
+                if let Some(me) = client.user_id()
+                    && encryption.request_user_identity(me).await.is_ok()
+                {
+                    return;
+                }
+                while verification.get() == VerificationState::Unknown && verification.next().await.is_some() {}
+            };
+            let _ = tokio::time::timeout(VERIFICATION_KNOWN, known).await;
         }
         // Le serveur a-t-il une sauvegarde des clés ? La réponse peut tarder autant :
         // elle ne retient ni l'ouverture, ni les changements qui suivent.
@@ -1180,7 +1216,10 @@ impl MatrixService {
         if self.verification_busy.load(Ordering::Relaxed) {
             return;
         }
-        let Some(me) = self.me.lock().unwrap().clone() else { return };
+        // Verrou tenu jusqu'au bout : un nom reçu entre-temps (`show_me`) n'est pas
+        // recouvert par celui d'avant (#1548).
+        let session = self.me.lock().unwrap();
+        let Some(me) = session.clone() else { return };
         let current = self.session_state();
         if !matches!(
             current,
@@ -1820,19 +1859,50 @@ impl MatrixService {
         Ok(())
     }
 
+    /// Nom et avatar du compte, demandés au serveur une fois l'app ouverte (#1548). Sans
+    /// réponse, ils sont redemandés quand la synchronisation repart, ou après un délai.
+    async fn profile_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
+        let account = client.account();
+        let mut states = sync.state();
+        let mut delay = PROFILE_RETRY;
+        loop {
+            let before = self.me.lock().unwrap().clone();
+            let (name, avatar) = tokio::join!(account.get_display_name(), account.get_avatar_url());
+            if let (Some(name), Some(avatar)) = (profile_answer(name), profile_answer(avatar)) {
+                let Some(me) = self.me.lock().unwrap().clone() else { return };
+                // Changés ici pendant la demande : la réponse date peut-être d'avant.
+                if before.as_ref() != Some(&me) {
+                    continue;
+                }
+                let name = person_name(name.as_deref(), &me.user_id);
+                return self.show_me(Some(name), avatar.map(|url| url.to_string()));
+            }
+            let retry = tokio::time::sleep(delay);
+            pin_mut!(retry);
+            loop {
+                tokio::select! {
+                    () = &mut retry => {
+                        delay = (delay * 2).min(PROFILE_LAST_RETRY);
+                        break;
+                    }
+                    Some(state) = states.next() => if matches!(state, SyncState::Running) { break },
+                }
+            }
+        }
+    }
+
     /// Nom (s'il est donné) et avatar du menu du compte, s'ils ont changé.
     fn show_me(&self, display_name: Option<String>, avatar: Option<String>) {
-        let me = {
-            let mut me = self.me.lock().unwrap();
-            let Some(me) = me.as_mut() else { return };
-            let display_name = display_name.unwrap_or_else(|| me.display_name.clone());
-            if me.display_name == display_name && me.avatar == avatar {
-                return;
-            }
-            me.display_name = display_name;
-            me.avatar = avatar;
-            me.clone()
-        };
+        // Verrou tenu jusqu'au bout, comme dans `apply_verification`.
+        let mut session = self.me.lock().unwrap();
+        let Some(me) = session.as_mut() else { return };
+        let display_name = display_name.unwrap_or_else(|| me.display_name.clone());
+        if me.display_name == display_name && me.avatar == avatar {
+            return;
+        }
+        me.display_name = display_name;
+        me.avatar = avatar;
+        let me = me.clone();
         let verified = match &*self.state.lock().unwrap() {
             SessionState::Ready { verified, .. } => *verified,
             _ => return,
@@ -2065,10 +2135,7 @@ impl MatrixService {
         let Some(event_cache) = client.event_cache() else { return (false, Vec::new()) };
         let roots: Vec<OwnedEventId> = match event_cache.room(room_id).await {
             Ok((cache, _drop_handles)) => match cache.events().await {
-                Ok(events) => events
-                    .iter()
-                    .filter_map(|event| matrix_sdk::serde_helpers::extract_thread_root(event.raw()))
-                    .collect(),
+                Ok(events) => events.iter().filter_map(|event| extract_thread_root(event.raw())).collect(),
                 Err(_) => Vec::new(),
             },
             Err(_) => Vec::new(),
@@ -3065,6 +3132,11 @@ impl MatrixService {
         format!("{room_id}#pins")
     }
 
+    /// Clé, parmi les ouvertures en cours, d'un canal qui s'ouvre autour d'un message (#1555).
+    fn focusing_key(room_id: &str) -> String {
+        format!("{room_id}#focus")
+    }
+
     /// La timeline d'un canal, sans les réponses des fils, ou celle d'un fil.
     fn live_focus(thread_root: Option<&str>) -> Result<TimelineFocus> {
         Ok(match thread_root {
@@ -3133,11 +3205,9 @@ impl MatrixService {
         };
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
-        // Fermé juste à la fin, ou session remplacée : cette ouverture n'est plus attendue.
-        if !active.openings.get(&key).is_some_and(|current| current.as_ptr() == Arc::as_ptr(&opening)) {
+        if !active.end_opening(&key, &opening) {
             return Ok(());
         }
-        active.openings.remove(&key);
         // Ouvert entre-temps sur un message (`timeline_focus`) : cette timeline-là reste.
         if let Entry::Vacant(place) = active.timelines.entry(key) {
             let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), thread_root.clone()));
@@ -3193,8 +3263,11 @@ impl MatrixService {
         // n'avance pas jusqu'à lui, ce qui la ferait reculer.
         let focused = self.focused.lock().unwrap().remove(&key).is_some();
         if let Some(active) = self.active.lock().await.as_mut() {
-            if let Some(opening) = active.openings.remove(&key).and_then(|opening| opening.upgrade()) {
-                opening.send_replace(true);
+            let focusing = thread_root.is_none().then(|| Self::focusing_key(&room_id));
+            for key in [Some(&key), focusing.as_ref()].into_iter().flatten() {
+                if let Some(opening) = active.openings.remove(key).and_then(|opening| opening.upgrade()) {
+                    opening.send_replace(true);
+                }
             }
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
             let main = active.timelines.remove(&key);
@@ -3739,6 +3812,46 @@ impl MatrixService {
         }
     }
 
+    /// Le canal autour d'un message. Un message d'un fil montre son fil ; sinon, le canal
+    /// sans les réponses des fils.
+    async fn focused_timeline(room: &Room, target: OwnedEventId) -> Result<Timeline, TimelineError> {
+        let focus = TimelineFocus::Event {
+            target,
+            num_context_events: FOCUS_CONTEXT,
+            thread_mode: TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true },
+        };
+        room.timeline_builder()
+            .with_focus(focus)
+            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+            .build()
+            .await
+    }
+
+    /// Comme `focused_timeline`, même si le serveur a échoué une première fois sur ce
+    /// message (#1575). Le SDK (0.20.1) garde alors un état à moitié fait et refuse ce
+    /// message jusqu'au redémarrage : le canal s'ouvre autour d'un voisin, qui le montre aussi.
+    async fn timeline_around(room: &Room, target: OwnedEventId) -> Result<Timeline> {
+        let stuck = |built: &Result<Timeline, TimelineError>| {
+            matches!(built, Err(TimelineError::EventCacheError(EventCacheError::CacheStateAlreadyExists)))
+        };
+        let mut built = Self::focused_timeline(room, target.clone()).await;
+        if stuck(&built) {
+            let around = room.event_with_context(&target, true, NEIGHBOURS.into(), None).await?;
+            // Un voisin d'un autre fil, ou d'un fil quand le message n'y est pas, montrerait
+            // autre chose que lui.
+            let thread = |event: &TimelineEvent| extract_thread_root(event.raw());
+            let root = around.event.as_ref().and_then(thread);
+            let neighbours = around.events_before.iter().chain(&around.events_after);
+            for neighbour in neighbours.filter(|event| thread(event) == root).filter_map(TimelineEvent::event_id) {
+                built = Self::focused_timeline(room, neighbour.to_owned()).await;
+                if !stuck(&built) {
+                    break;
+                }
+            }
+        }
+        Ok(built?)
+    }
+
     /// Ouvre un canal sur un message (#614) : résultat de recherche, lien ou
     /// citation. Sa timeline est remplacée par une timeline centrée sur ce
     /// message, chargée vers le haut (`timeline_paginate`) et vers le bas
@@ -3747,27 +3860,23 @@ impl MatrixService {
     pub async fn timeline_focus(self: Arc<Self>, room_id: String, event_id: String) -> Result<()> {
         let key = Self::key(&room_id, None);
         let target = EventId::parse(&event_id)?;
+        let focusing = Self::focusing_key(&room_id);
+        let opening = Arc::new(Opening::new(false));
         let room = {
-            let guard = self.active.lock().await;
-            let active = guard.as_ref().context("non connecté")?;
-            active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?
+            let mut guard = self.active.lock().await;
+            let active = guard.as_mut().context("non connecté")?;
+            let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+            active.openings.insert(focusing.clone(), Arc::downgrade(&opening));
+            room
         };
-        // Un message d'un fil montre son fil ; sinon, le canal sans les réponses des fils.
-        let focus = TimelineFocus::Event {
-            target,
-            num_context_events: FOCUS_CONTEXT,
-            thread_mode: TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true },
-        };
-        let timeline = Arc::new(
-            room.timeline_builder()
-                .with_focus(focus)
-                .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
-                .build()
-                .await
-                .context("message introuvable")?,
-        );
+        // Va jusqu'au bout même canal fermé, puis se jette : arrêtée en route, le SDK
+        // refuserait ce message jusqu'au redémarrage (`EventFocusedCache`, matrix-sdk 0.20.1).
+        let timeline = Arc::new(Self::timeline_around(&room, target).await.context("message introuvable")?);
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
+        if !active.end_opening(&focusing, &opening) {
+            return Ok(());
+        }
         // Qui écrit (#605) se suit toujours avec le canal : la timeline remplacée
         // passe son suivi à la timeline centrée.
         let typing = match active.timelines.remove(&key) {
@@ -4126,8 +4235,7 @@ impl MatrixService {
                 .rev()
                 .filter_map(|item| {
                     let event = item.as_event().filter(|event| !event.content().is_redacted())?;
-                    let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
-                        .is_some_and(|thread| thread == root);
+                    let in_thread = extract_thread_root(event.original_json()?).is_some_and(|thread| thread == root);
                     in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
                 })
                 .collect()
@@ -4582,6 +4690,29 @@ pub(crate) fn person_name(name: Option<&str>, user_id: &str) -> String {
         .flatten()
         .find(|name| notifications::readable(name))
         .unwrap_or_else(|| user_id.to_owned())
+}
+
+/// Le nom du compte que la base locale connaît : celui de ses salons.
+async fn stored_name(client: &Client) -> Option<String> {
+    let me = client.user_id()?;
+    // Un compte sans nom n'en a dans aucun salon : inutile de tous les lire.
+    for room in client.joined_rooms().iter().take(20) {
+        let member = room.get_member_no_sync(me).await.ok().flatten();
+        if let Some(name) = member.as_ref().and_then(|member| member.display_name()) {
+            return Some(name.to_owned());
+        }
+    }
+    None
+}
+
+/// Ce que le serveur répond d'un champ du profil : sa valeur, ou rien s'il n'est pas
+/// rempli, ce que le serveur dit par un 404. `None` : pas de réponse, à redemander.
+fn profile_answer<T>(result: matrix_sdk::Result<Option<T>>) -> Option<Option<T>> {
+    match result {
+        Ok(value) => Some(value),
+        Err(e) if e.as_client_api_error().is_some_and(|api| api.status_code.as_u16() == 404) => Some(None),
+        Err(_) => None,
+    }
 }
 
 /// Nombre de réponses que le serveur joint à la racine d'un fil.

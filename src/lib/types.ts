@@ -626,6 +626,14 @@ export interface AvailableUpdate {
   version: string;
   /** Notes de version de `latest.json`, s’il y en a : des sections du journal (`releaseNotes.ts`). */
   notes: string | null;
+  /** Mac : cette version demande un macOS plus récent, et ne s’installe pas ici (#1431). */
+  needs?: MacNeeds | null;
+}
+
+/** Le macOS que demande une version (« 14 »), et celui de ce Mac (« 13.6 »). */
+export interface MacNeeds {
+  minimum: string;
+  system: string;
 }
 
 /**

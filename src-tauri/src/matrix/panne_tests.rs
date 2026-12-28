@@ -33,6 +33,8 @@ use super::{
 use crate::storage::StoredSession;
 
 const CANAL: &str = "!canal:localhost";
+/// Le nom du compte dans ce canal, que la base locale garde.
+const NOM: &str = "Compte d'essai";
 /// Le temps laissé à une session non vérifiée pour s'ouvrir à tort.
 const ATTENTE: Duration = Duration::from_secs(5);
 
@@ -85,6 +87,14 @@ impl Serveur {
         .await;
     }
 
+    /// La panne d'une passerelle : elle attend trois secondes avant de répondre 503 (#1591).
+    async fn tombe_lentement(&self, touche: &'static [&'static str]) {
+        self.monter_panne(touche, |reponse| {
+            reponse.respond_with(ResponseTemplate::new(503).set_delay(Duration::from_secs(3)))
+        })
+        .await;
+    }
+
     /// Le réseau coupe : la connexion se ferme sans aucune réponse.
     async fn coupe(&self, touche: &'static [&'static str]) {
         self.monter_panne(touche, |reponse| {
@@ -104,6 +114,42 @@ impl Serveur {
 
     fn revient(&self) {
         self.panne.store(false, Ordering::Relaxed);
+    }
+
+    /// Le serveur accepte les connexions, et ne répond plus à rien (#1548).
+    async fn se_tait(&self) {
+        self.panne.store(true, Ordering::Relaxed);
+        let panne = self.panne.clone();
+        Mock::given(any())
+            .and(move |_: &Request| panne.load(Ordering::Relaxed))
+            .respond_with(ResponseTemplate::new(200).set_delay(PATIENCE * 10))
+            .with_priority(1)
+            .mount(self.faux.server())
+            .await;
+    }
+
+    /// Le nom et l'avatar du compte, changés quand `change` devient vrai.
+    async fn profil(&self, change: Arc<AtomicBool>) {
+        for (champ, cle, avant, apres) in [
+            ("displayname", "displayname", NOM, "Nom changé ailleurs"),
+            ("avatar_url", "avatar_url", "mxc://localhost/avant", "mxc://localhost/apres"),
+        ] {
+            let change = change.clone();
+            Mock::given(method("GET"))
+                .and(path_regex(format!("/profile/.*/{champ}$")))
+                .respond_with(move |_: &Request| {
+                    let valeur = if change.load(Ordering::Relaxed) { apres } else { avant };
+                    ResponseTemplate::new(200).set_body_json(json!({ cle: valeur }))
+                })
+                .mount(self.faux.server())
+                .await;
+        }
+    }
+
+    /// Demandes du nom ou de l'avatar du compte, reçues depuis le début.
+    async fn demandes_du_profil(&self) -> usize {
+        let recues = self.faux.server().received_requests().await.unwrap();
+        recues.iter().filter(|requete| requete.url.path().contains("/profile/")).count()
     }
 }
 
@@ -153,6 +199,8 @@ async fn session_verifiee(serveur: &Serveur) -> Bench {
     let chiffrement = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
     let etat_du_canal = canal["state"]["events"].as_array_mut().unwrap();
     etat_du_canal.push(state("m.room.encryption", "", &me, "$chiffrement", chiffrement));
+    let membre = json!({ "membership": "join", "displayname": NOM });
+    etat_du_canal.push(state("m.room.member", &me, &me, "$nom", membre));
     sync(&bench, &serveur.faux, json!({ "next_batch": "s1", "rooms": { "join": { CANAL: canal } } })).await;
     let client = bench.service.client().await.unwrap();
     client.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
@@ -164,6 +212,8 @@ async fn session_verifiee(serveur: &Serveur) -> Bench {
         })
         .await;
     assert_eq!(client.encryption().verification_state().get(), VerificationState::Verified);
+    // Le SDK garde l'avatar lu sur le serveur, s'il y en a un.
+    let _ = client.account().get_avatar_url().await;
     drop(client);
     bench.close_app().await;
     bench
@@ -236,6 +286,38 @@ async fn session_verifiee_lancee_pendant_une_panne() {
     assert!(!etats(&bench)[deja..].contains(&"needsRecovery".to_owned()), "{:?}", etats(&bench));
 }
 
+/// Le serveur accepte les connexions et ne répond jamais (#1548) : l'app s'ouvre sans
+/// attendre le nom ni l'avatar du compte, avec ceux que l'appareil connaît. Au retour du
+/// serveur, ils se corrigent sans relancer l'app.
+/// L'ordre fait la preuve : à l'ouverture, les premières demandes n'ont pas abouti. Un
+/// moteur qui les attend les a déjà refaites trois fois.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nom_et_avatar_du_compte_sans_attendre_le_serveur() {
+    let serveur = Serveur::new(false).await;
+    let change = Arc::new(AtomicBool::new(false));
+    serveur.profil(change.clone()).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.se_tait().await;
+    let demandes = serveur.demandes_du_profil().await;
+    let (deja, _) = relancer(&mut bench).await;
+    let refaites = serveur.demandes_du_profil().await - demandes;
+    assert!(refaites <= 2, "ouverte après {refaites} demandes du nom et de l'avatar");
+    let ouverte = bench.emitted("session").split_off(deja).into_iter().find(|etat| etat["kind"] == "ready").unwrap();
+    assert_eq!((&ouverte["displayName"], &ouverte["avatar"]), (&json!(NOM), &json!("mxc://localhost/avant")));
+    rooms_when(&bench, "canal de la base locale", |rooms| channel(rooms, CANAL).is_some()).await;
+
+    change.store(true, Ordering::Relaxed);
+    serveur.revient();
+    bench
+        .until_emitted(|| {
+            let etat = bench.emitted("session").pop().unwrap();
+            (etat["displayName"] == "Nom changé ailleurs" && etat["avatar"] == "mxc://localhost/apres")
+                .then_some(())
+                .ok_or(format!("nouveau nom et nouvel avatar attendus : {etat}"))
+        })
+        .await;
+}
+
 /// Le serveur répond, sauf sur la sauvegarde des clés, qui n'est pas ouverte sur cet
 /// appareil. Sa réponse ne retient ni l'ouverture, ni la perte de la vérification :
 /// la clé est demandée aussitôt.
@@ -272,6 +354,48 @@ async fn synchronisation_refusee_a_chaque_reprise() {
         .until_emitted(|| (recus().len() >= 3).then_some(()).ok_or(format!("trois pannes attendues : {:?}", recus())))
         .await;
     assert!(recus().iter().all(|marche| marche == &json!(false)), "{:?}", recus());
+}
+
+/// Le serveur met trois secondes à refuser chaque reprise (#1591) : plus que le temps au
+/// bout duquel une reprise passe pour stable. Aucun retour n'est annoncé tant qu'il n'a
+/// pas répondu ; il l'est ensuite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn synchronisation_refusee_lentement() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe_lentement(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    trois_echecs(&bench, deja).await;
+    let recus = || bench.emitted("sync-status").split_off(deja);
+    assert!(recus().iter().all(|marche| marche == &json!(false)), "{:?}", recus());
+
+    serveur.revient();
+    bench
+        .until_emitted(|| {
+            (recus().last() == Some(&json!(true))).then_some(()).ok_or(format!("retour attendu : {:?}", recus()))
+        })
+        .await;
+}
+
+/// Pendant ces refus lents, les envois en pause repartent sans attendre que la
+/// synchronisation réponde (#1591) : le serveur les prend peut-être.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn envois_relances_pendant_un_refus_lent() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe_lentement(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    let envois = bench.service.client().await.unwrap().send_queue();
+    envois.set_enabled(false).await;
+    tokio::time::timeout(PATIENCE, async {
+        while !envois.is_enabled() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("envois encore en pause");
+    let recus = bench.emitted("sync-status").split_off(deja);
+    assert!(!recus.contains(&json!(true)), "relancés après un retour annoncé : {recus:?}");
 }
 
 /// Attend que la synchronisation ait raté trois fois : bien après les deux reprises
@@ -344,23 +468,66 @@ async fn cache_abime_vide_et_synchronisation_repartie() {
     assert_eq!(messages.last().unwrap().1, "$nouveau");
 }
 
-/// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de
-/// savoir s'il faut demander la clé, et la demande au retour du serveur. L'app ne
-/// s'est montrée à aucun moment avant.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn session_non_verifiee_lancee_pendant_une_panne() {
+/// Un compte dont un ancien appareil a créé les clés, puis la première connexion de
+/// l'app, serveur en marche : la clé de récupération est demandée. L'app se ferme sans
+/// qu'on y réponde.
+async fn session_non_verifiee() -> (Serveur, Bench) {
     let serveur = Serveur::new(false).await;
     let autre = serveur.appareil("ANCIEN").await;
     serveur.faux.mock_sync().ok_and_run(&autre, |_| {}).await;
     autre.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
     coffre(&serveur).await;
-
-    // Première ouverture, serveur en marche : la base locale apprend que l'appareil
-    // n'est pas vérifié, et la clé est demandée. Fermée sans y répondre.
-    let mut bench = ouvrir_session(&serveur).await;
+    let bench = ouvrir_session(&serveur).await;
     attendre_etat(&bench, 0, "needsRecovery").await;
     bench.close_app().await;
+    (serveur, bench)
+}
 
+/// À la première connexion, l'écran de la clé suit directement l'attente (#1547) : l'app
+/// ne se montre pas entre les deux.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn premiere_connexion_la_cle_est_demandee_sans_montrer_l_app() {
+    let (_serveur, bench) = session_non_verifiee().await;
+    let etats = etats(&bench);
+    assert!(!etats.contains(&"ready".to_owned()), "l'app s'est montrée avant l'écran de la clé : {etats:?}");
+}
+
+/// Un état de vérification qui reste inconnu ne bloque personne (#1547) : l'app s'ouvre
+/// si le serveur ne répond pas sur les clés du compte, et si le compte n'en a pas. La
+/// durée s'écrit sans être vérifiée : le compte sans clés ne paie pas toute la limite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn etat_de_verification_inconnu_l_app_s_ouvre() {
+    for (cas, touche) in [("compte sans clés de signature", &[][..]), ("clés du compte sans réponse", &["/keys/query"])]
+    {
+        let serveur = Serveur::new(false).await;
+        serveur.tombe(touche).await;
+        let debut = Instant::now();
+        let bench = ouvrir_session(&serveur).await;
+        attendre_etat(&bench, 0, "ready").await;
+        println!("{cas} : ouverte en {:?}", debut.elapsed());
+        attendre_ouverte(&bench, false, false).await;
+        bench.close_app().await;
+    }
+}
+
+/// Sans réseau, le SDK renonce aussitôt à lire le coffre : l'app s'ouvre, personne ne
+/// reste bloqué. La clé est demandée au retour du serveur (#1547).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_non_verifiee_lancee_sans_reseau() {
+    let (serveur, mut bench) = session_non_verifiee().await;
+    serveur.coupe(TOUT).await;
+    let (deja, _) = relancer(&mut bench).await;
+    assert!(!etats(&bench)[deja..].contains(&"needsRecovery".to_owned()), "{:?}", etats(&bench));
+    serveur.revient();
+    attendre_etat(&bench, deja, "needsRecovery").await;
+}
+
+/// Une session pas encore vérifiée ne s'ouvre pas pendant la panne : elle attend de
+/// savoir s'il faut demander la clé, et la demande au retour du serveur. L'app ne
+/// s'est montrée à aucun moment avant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn session_non_verifiee_lancee_pendant_une_panne() {
+    let (serveur, mut bench) = session_non_verifiee().await;
     serveur.tombe(TOUT).await;
     let deja = etats(&bench).len();
     bench.reopen_app();

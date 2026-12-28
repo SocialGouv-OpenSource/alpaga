@@ -13,9 +13,12 @@ use std::{
 
 use matrix_sdk::{
     ruma::event_id,
-    test_utils::wiremock::{Mock, Request, ResponseTemplate, matchers::method},
+    test_utils::wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{method, path_regex},
+    },
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     messages_tests::received,
@@ -156,6 +159,86 @@ async fn un_canal_ferme_pendant_son_ouverture_ne_reste_pas_ouvert() {
     assert!(essai.lent_ouvert().await);
     let (messages, _) = timeline_with(&essai.bench, LENT, None, 1).await;
     assert_eq!(messages[0].1, "$lent");
+}
+
+/// Un canal fermé pendant qu'on y va à un message (#1555) ne se rouvre pas autour de ce
+/// message. Rouvert, on peut y aller de nouveau.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_canal_ferme_pendant_aller_au_message_ne_reste_pas_ouvert() {
+    let essai = Essai::new().await;
+    essai.repond();
+    let service = &essai.bench.service;
+    let ancien = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$ancien", "origin_server_ts": 1,
+        "room_id": LENT, "content": { "msgtype": "m.text", "body": "Ancien" },
+    });
+    let autour =
+        json!({ "event": ancien, "events_before": [], "events_after": [], "state": [], "start": "a", "end": "b" });
+    // Le temps de fermer le canal avant la réponse.
+    let reponse = ResponseTemplate::new(200).set_body_json(autour).set_delay(Duration::from_secs(1));
+    Mock::given(method("GET")).and(path_regex("/context/")).respond_with(reponse).mount(essai.serveur.server()).await;
+
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    let vise = tokio::spawn(service.clone().timeline_focus(LENT.into(), "$ancien".into()));
+    essai.attendre("messages autour de l'ancien", |requete| requete.url.path().contains("/context/")).await;
+    service.timeline_close(LENT.into(), None).await;
+    finie(vise, "aller au message, canal fermé").await.unwrap();
+    assert!(!essai.lent_ouvert().await, "fermé, puis ouvert autour du message");
+    assert!(!service.is_focused(LENT));
+
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap();
+    assert!(essai.lent_ouvert().await && service.is_focused(LENT));
+}
+
+/// Le serveur échoue une fois quand on va à un message (#1575). Dès qu'il répond, on peut
+/// y aller : le canal s'ouvre avec ce message, dit à l'interface comme message visé.
+/// Tant qu'il refuse, son erreur se dit à chaque fois.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aller_au_message_reussit_apres_un_echec_du_serveur() {
+    let essai = Essai::new().await;
+    essai.repond();
+    let service = &essai.bench.service;
+    let evenement = |id: &str, contenu: Value| json!({ "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": 1, "room_id": LENT, "content": contenu });
+    let texte = |id: &str| evenement(id, json!({ "msgtype": "m.text", "body": id }));
+    // Le plus proche répond dans un fil : s'ouvrir autour de lui montrerait ce fil.
+    let fil = json!({ "rel_type": "m.thread", "event_id": "$racine" });
+    let en_fil = evenement("$en-fil", json!({ "msgtype": "m.text", "body": "En fil", "m.relates_to": fil }));
+    let suite = [texte("$voisin"), en_fil, texte("$ancien"), texte("$apres")];
+    let refuse = Arc::new(AtomicBool::new(true));
+    let refus = refuse.clone();
+    Mock::given(method("GET"))
+        .and(path_regex("/context/"))
+        .respond_with(move |requete: &Request| {
+            if refus.load(Ordering::Relaxed) {
+                let erreur = json!({ "errcode": "M_FORBIDDEN", "error": "Refusé" });
+                return ResponseTemplate::new(403).set_body_json(erreur);
+            }
+            let chemin = requete.url.path().replace("%24", "$");
+            let place = suite.iter().position(|e| chemin.ends_with(e["event_id"].as_str().unwrap())).unwrap();
+            let avant: Vec<_> = suite[..place].iter().rev().collect();
+            let corps = json!({
+                "event": suite[place], "events_before": avant, "events_after": suite[place + 1..],
+                "state": [], "start": "debut", "end": "fin",
+            });
+            ResponseTemplate::new(200).set_body_json(corps)
+        })
+        .mount(essai.serveur.server())
+        .await;
+
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    for essai in 1..=2 {
+        let erreur = service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap_err();
+        assert!(format!("{erreur:#}").contains("M_FORBIDDEN"), "essai {essai} : {erreur:#}");
+    }
+
+    refuse.store(false, Ordering::Relaxed);
+    service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap();
+    let timeline = service.timeline(LENT, None).await.unwrap();
+    assert_eq!(service.focus_of(LENT, &timeline).unwrap().event_id, "$ancien");
+    let montres: Vec<_> =
+        timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
+    assert_eq!(montres, ["$voisin", "$ancien", "$apres"]);
 }
 
 /// Un message envoyé pendant que son canal s'ouvre part quand même, le canal fermé

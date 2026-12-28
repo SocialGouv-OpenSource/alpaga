@@ -91,19 +91,38 @@ async function glisser(doigt: CDPSession, x: number, de: number, a: number) {
   await toucher("touchEnd", []);
 }
 
+/** Déroule jusqu'en bout tout ce qui défile dans la fenêtre. */
+const auBout = (page: Page) =>
+  page.evaluate(() => {
+    for (const e of document.querySelectorAll(".overlay, .overlay *"))
+      if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight;
+  });
+
 /** Fait défiler jusqu'au bout, au doigt, puis dit ce qui reste hors de l'écran. */
 async function descendre(page: Page, doigt: CDPSession | null): Promise<number> {
   const { width, height } = page.viewportSize()!;
-  // Une liste sous le doigt défile d'abord ; le geste suivant fait suivre la fenêtre.
-  for (let i = 0; i < 20 && (await reste(page)) > 1; i++) {
-    if (doigt) await glisser(doigt, width / 2, height * 0.8, height * 0.2);
-    else
-      await page.evaluate(() => {
-        for (const e of document.querySelectorAll(".overlay, .overlay *"))
-          if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight;
-      });
+  if (doigt) {
+    // Un vrai doigt (Chromium) : une liste sous le doigt défile d'abord ; le geste suivant fait
+    // suivre la fenêtre. Les gestes prennent du temps, la mise en page a le temps de se poser.
+    for (let i = 0; i < 20 && (await reste(page)) > 1; i++) await glisser(doigt, width / 2, height * 0.8, height * 0.2);
+    return reste(page);
   }
-  return reste(page);
+  // WebKit (pas de vrai toucher) : on déroule en attendant que le bas devienne atteignable — pas 20
+  // tours instantanés, qui passaient sur une mise en page encore en retard après le changement de
+  // taille et manquaient le bas (#1579). La réussite du poll fait foi (ne pas re-mesurer après, la
+  // page pourrait avoir bougé entre-temps) ; s'il expire, le bas reste vraiment hors d'atteinte (un
+  // vrai défaut) et on rend ce qui manque.
+  try {
+    await expect
+      .poll(async () => {
+        await auBout(page);
+        return reste(page);
+      })
+      .toBeLessThanOrEqual(1);
+    return 0;
+  } catch {
+    return reste(page);
+  }
 }
 
 for (const [ecran, taille] of Object.entries(ECRANS))

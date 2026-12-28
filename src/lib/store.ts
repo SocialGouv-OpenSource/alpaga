@@ -49,11 +49,13 @@ import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploa
 import type {
   Account,
   Attachment,
+  AvailableUpdate,
   Backend,
   BrowseItem,
   Channel,
   DigestState,
   DoNotDisturb,
+  MacNeeds,
   Member,
   MemberRole,
   Members,
@@ -491,6 +493,8 @@ export type UpdateStatus =
   | { kind: "checking" }
   | { kind: "current" }
   | { kind: "available"; version: string; notes: string | null }
+  /** Le macOS de ce Mac est trop ancien pour cette version (#1431) : rien à installer. */
+  | ({ kind: "blocked"; version: string } & MacNeeds)
   /** `percent` : inconnu tant que la taille de l’archive ne l’est pas. */
   | { kind: "installing"; version: string; percent: number | null }
   /** `version` : la mise à jour trouvée, qu’on peut réessayer d’installer. */
@@ -800,10 +804,23 @@ export const tlKey = (roomId: string, threadRoot: string | null) => (threadRoot 
 // ------------------------------------------------------------------ dérivés
 
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
-/** Salon « Général » d'un espace : toujours en tête, comme la place publique de Mattermost. */
-export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
-export const byName = (a: Channel, b: Channel) =>
-  Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
+/** « Projet / Général » en ses parties, sans les espaces qui entourent « / ». */
+const nameParts = (c: Channel) => c.name.split("/").map((part) => part.trim()).filter(Boolean);
+/** « Général », avec ou sans accents, majuscules ou « # » devant. */
+const isGeneral = (part: string) => /^#?\s*general\b/.test(fold(part));
+/**
+ * Par nom, partie par partie (#1581) : un canal vient avant ceux qu'il contient, puis « Général »,
+ * comme la place publique de Mattermost, puis l'ordre alphabétique.
+ */
+export const byName = (a: Channel, b: Channel) => {
+  const left = nameParts(a);
+  const right = nameParts(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const order = collator.compare(left[i], right[i]);
+    if (order) return Number(isGeneral(right[i])) - Number(isGeneral(left[i])) || order;
+  }
+  return left.length - right.length;
+};
 /** Place gelée d’un canal (#857) : hors de « Non lus », dedans, ou dedans parmi les mentionnés. */
 export type HeldPlace = boolean | "mention";
 const heldPlace = (c: Channel): HeldPlace => (c.mentions > 0 ? "mention" : c.unread);
@@ -1064,13 +1081,16 @@ export async function checkForUpdate(asked = false) {
     const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
-    setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
+    setState({ update: found ? foundUpdate(found) : { kind: "current" } });
   } catch (e) {
     // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
     if (asked && checking())
       setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
+
+const foundUpdate = ({ version, notes, needs }: AvailableUpdate): UpdateStatus =>
+  needs ? { kind: "blocked", version, ...needs } : { kind: "available", version, notes };
 
 const installing = () => state.update.kind === "installing";
 const checking = () => state.update.kind === "checking";
@@ -1421,7 +1441,8 @@ export async function setChannelUnread(roomId: string, unread: boolean, hold = t
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
     // L'accusé de lecture prévu juste avant ne part plus, même si l'on quitte le canal avant
-    // son heure : la garde ci-dessus tombe en changeant de canal (#827).
+    // son heure : la garde ci-dessus tombe en changeant de canal, ou en revenant à la liste
+    // au téléphone (#827, #1535).
     const key = tlKey(roomId, null);
     window.clearTimeout(markTimers.get(key));
     markTimers.delete(key);
@@ -2317,7 +2338,11 @@ export async function openThread(roomId: string, rootId: string) {
   if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
     void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   }
-  if (state.channelId !== roomId) await openChannel(roomId, true, true);
+  if (state.channelId !== roomId) {
+    await openChannel(roomId, true, true);
+    // Canal quitté avant de s’ouvrir : son fil ne s’affiche pas à côté du nouveau (#1555).
+    if (state.channelId !== roomId) return;
+  }
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
@@ -3431,6 +3456,8 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
       return;
     }
   }
+  // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
+  if (state.channelId !== roomId) return;
   showMessage(eventId);
 }
 
@@ -3443,12 +3470,15 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
  * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
  */
 export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  const from = state.channelId;
   let eventId: string;
   try {
     eventId = await backend.eventAt(roomId, day);
   } catch (e) {
     return `Date introuvable : ${errorText(e)}`;
   }
+  // Un autre canal choisi pendant la recherche : on y reste (#1555).
+  if (state.channelId !== from) return null;
   if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!(await answered(roomId))) return null;
   const key = tlKey(roomId, null);
@@ -3463,6 +3493,7 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
   }
   // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
   for (let tries = 0; tries < 100; tries++) {
+    if (state.channelId !== roomId) return null;
     const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
     if (first?.eventId) {
       showMessage(first.eventId);
@@ -3503,6 +3534,7 @@ export async function backToLive(roomId: string) {
   setTimeline(key, { focus: null, loading: true });
   try {
     await backend.timelineClose(roomId, null);
+    if (state.channelId !== roomId) return;
     await backend.timelineOpen(roomId, null);
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
@@ -4490,7 +4522,15 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId) void closeInEngine(s.channelId).catch(() => {});
+  const left = s.channelId;
+  if (left) {
+    void closeInEngine(left).catch(() => {});
+    // En sortir comme en changeant de canal (#1535) : la garde du « non lu » tombe, et la marque
+    // « non lu à partir d’ici » relue pendant cette visite aussi. La liste garde le canal non lu
+    // jusqu’au retour, qui le lit.
+    if (heldUnread === left) heldUnread = null;
+    if (unreadFromSeen.has(left)) forgetUnreadFrom(left);
+  }
   setState({ channelId: null });
 }
 
