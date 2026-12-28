@@ -164,3 +164,47 @@ test("« N réponses » sous un message se lit en entier (#1469)", async ({ page
   await expect(page.locator(".thread-link").first()).toBeAttached();
   expect(await debordements(page, ".thread-link, .thread-count, .thread-last")).toEqual([]);
 });
+
+test("boutons : un texte long passe à la ligne au lieu de sortir de l'écran (#1552)", async ({ page, depart, browserName }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  if (browserName === "chromium") await pontAndroid(page, 2);
+  for (const [fenetre, bouton] of [
+    ["Notifications", "Essayer une notification"],
+    ["Mon compte", "Ajouter une photo"],
+  ]) {
+    await ouvrirDemo(page, depart);
+    await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /^Compte/ }).tap();
+    await page.getByRole("region", { name: "Compte" }).getByRole("button", { name: fenetre, exact: true }).tap();
+    const dialogue = page.getByRole("dialog", { name: fenetre });
+    await expect(dialogue.getByRole("button", { name: bouton })).toBeVisible();
+    await immobile(page);
+    await agrandir(page, browserName);
+    expect(await debordements(page, ".dialog .btn"), fenetre).toEqual([]);
+  }
+});
+
+test("boutons à icône : 44 px au moins, aussi avec un texte agrandi (#1552)", async ({ page, depart, browserName }) => {
+  await ouvrirCanalAgrandi(page, depart, browserName);
+  await agrandir(page, browserName);
+  const canal = page.locator(".m-channel");
+  for (const bouton of [
+    canal.getByRole("button", { name: "Envoyer", exact: true }),
+    canal.locator(".link-card .btn-icon").first(),
+  ]) {
+    const taille = await bouton.evaluate((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]);
+    expect(Math.min(...taille), (await bouton.getAttribute("aria-label")) ?? "").toBeGreaterThanOrEqual(44);
+  }
+});
+
+test("vérification de la session : chaque bouton prend la hauteur de son texte (#1552)", async ({
+  page,
+  depart,
+  browserName,
+}) => {
+  if (browserName === "chromium") await pontAndroid(page, 2);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(`${depart}${depart.includes("?") ? "&" : "?"}session-a-verifier`);
+  await expect(page.getByRole("button", { name: "Saisir ma clé de récupération" })).toBeVisible();
+  await agrandir(page, browserName);
+  expect(await debordements(page, ".welcome-form .btn")).toEqual([]);
+});
