@@ -4887,13 +4887,26 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
  * salle : il ne part que là, dans un message qui dit ce qu’il ouvre. Rend l’erreur, ou null.
  */
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
+  const pose = await postVisioLink(roomId, threadRoot);
+  return "error" in pose ? pose.error : null;
+}
+
+/**
+ * « Lancer une réunion Visio » au téléphone (#961) : la salle et le lien de `startVisio`, rendus
+ * pour être ouverts dans le navigateur. Rend l’erreur sinon.
+ */
+export async function launchVisio(roomId: string): Promise<{ url: string } | { error: string }> {
+  return postVisioLink(roomId, null);
+}
+
+async function postVisioLink(roomId: string, threadRoot: string | null): Promise<{ url: string } | { error: string }> {
   const url = newVisioUrl();
   try {
     const text = `Réunion Visio : rejoignez la salle ${url}`;
     await followed(roomId, threadRoot, backend.sendMessage(roomId, threadRoot, text));
-    return null;
+    return { url };
   } catch (e) {
-    return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
+    return { error: `Lien de la réunion Visio non envoyé : ${errorText(e)}` };
   }
 }
 
