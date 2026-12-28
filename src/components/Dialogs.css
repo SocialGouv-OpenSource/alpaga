@@ -260,6 +260,25 @@
   font-size: 12px;
   color: var(--muted);
 }
+/* « Aller à… » dans une fenêtre très étroite (#1552) : le nom entier, et l’équipe dessous si la
+   place manque, comme au téléphone. 30 px : l’icône. */
+@media (max-width: 380px) {
+  html:not(.mobile) .switch-item {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 40px;
+    padding-block: 6px;
+  }
+  html:not(.mobile) .switch-item > .ellipsis {
+    flex: 1 1 auto !important;
+    max-width: calc(100% - 30px);
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  html:not(.mobile) .switch-item > .switch-team {
+    margin-left: auto;
+  }
+}
 /* Transférer, au bureau (#1485) : la destination entière, on ne la relit pas avant l’envoi. Au
    téléphone, la règle de toutes les listes où on choisit un canal est dans mobile.css. */
 html:not(.mobile) .switch-dest {
@@ -390,6 +409,12 @@ html:not(.mobile) .switch-dest > .switch-team {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
+}
+/* Fenêtre très étroite (#1552) : deux choix par ligne, le troisième sortait de la fenêtre. */
+@media (max-width: 380px) {
+  html:not(.mobile) .theme-options {
+    grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+  }
 }
 .theme-option {
   display: flex;

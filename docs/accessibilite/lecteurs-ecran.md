@@ -177,9 +177,9 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Notifications d’un canal (#500), étape 9 : la feuille est annoncée « Notifications de #canal », chaque niveau est lu avec son explication et son état (coché ou non). Après un choix, noter si « Notifications de #canal : … » est lu, et s’il l’est une seule fois. « Fermer » ferme la feuille.
 - [ ] Même feuille, « Ignorer les mentions @room » (#500) : noter si l’interrupteur est lu comme tel, avec son état, et si l’annonce suit quand on l’allume. Canal en sourdine : noter si VoiceOver dit qu’il est estompé ou inactif, et s’il lit « Sans objet : le canal est en sourdine ».
 - [ ] Écrire : le clavier s’ouvre dans « Message dans #canal », et « Envoyer » envoie.
-- [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : le texte d’Alpaga suit le réglage (#953). Au plus grand, parcourir un canal, une feuille et « Mon compte » : noter ce qui est coupé ou superposé, hors de #1467, #1469 et #1470.
+- [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : le texte d’Alpaga suit le réglage (#953). Au plus grand, parcourir un canal, une feuille et « Mon compte » : noter ce qui est coupé ou superposé.
 - [ ] Répondre d’un glissement (#963) : VoiceOver garde ce geste pour lui. Vérifier que « Répondre en citant », dans la feuille du message, est lu et met le curseur dans la zone de saisie.
-- [ ] Vidéo et message vocal reçus (#779) : « Lire », puis la pause et la position se trouvent et se lisent (critères 4.11 et 4.13).
+- [ ] Vidéo et message vocal reçus (#779) : « Écouter » ou « Regarder », puis la pause et la position se trouvent et se lisent (critères 4.11 et 4.13).
 
 ## TalkBack sur Android (APK de test)
 
