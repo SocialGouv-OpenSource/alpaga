@@ -50,6 +50,7 @@ impl Appli {
             && self.jointe.is_none()
             && self.partages.is_none()
             && self.vue_epingles.is_none()
+            && self.inviter.is_none()
             && self.position.is_none()
             && self.rappel.is_none()
             && self.vote.is_none()
