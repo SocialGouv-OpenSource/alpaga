@@ -112,6 +112,8 @@ use tauri::AppHandle;
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
 
+use sync_loops::Synchro;
+
 use crate::{
     model::*,
     notifications::{self, Alerts},
@@ -205,6 +207,7 @@ mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
 mod state_messages_tests;
+mod sync_loops;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
@@ -343,7 +346,7 @@ type Opening = watch::Sender<bool>;
 
 struct Active {
     client: Client,
-    sync: Arc<SyncService>,
+    sync: Arc<Synchro>,
     spaces: Arc<SpaceService>,
     /// Règles de notification du compte, partagées avec la liste des salons :
     /// un réglage changé ici s'y voit sans attendre la synchronisation.
@@ -940,16 +943,7 @@ impl MatrixService {
         let session_changes = client.subscribe_to_session_changes();
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
-        // Mode hors ligne : après une coupure, la synchronisation attend le retour
-        // du serveur puis repart d'elle-même. Sans lui, elle s'arrêtait jusqu'au
-        // redémarrage de l'app (#159).
-        let sync = Arc::new(
-            SyncService::builder(client.clone())
-                .with_offline_mode()
-                .build()
-                .await
-                .context("démarrage de la synchronisation")?,
-        );
+        let sync = Arc::new(Synchro::new(client.clone()).await?);
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
@@ -1905,7 +1899,7 @@ impl MatrixService {
 
     /// Nom et avatar du compte, demandés au serveur une fois l'app ouverte (#1548). Sans
     /// réponse, ils sont redemandés quand la synchronisation repart, ou après un délai.
-    async fn profile_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
+    async fn profile_task(self: Arc<Self>, client: Client, sync: Arc<Synchro>) {
         let account = client.account();
         let mut states = sync.state();
         let mut delay = PROFILE_RETRY;
@@ -1966,7 +1960,7 @@ impl MatrixService {
     async fn rooms_task(
         self: Arc<Self>,
         client: Client,
-        sync: Arc<SyncService>,
+        sync: Arc<Synchro>,
         spaces: Arc<SpaceService>,
         notification_settings: NotificationSettings,
     ) {
@@ -2097,7 +2091,7 @@ impl MatrixService {
 
     /// Mesures de la session (#703) : la première réponse du serveur, puis la
     /// mémoire, le nombre de salons et la taille des bases toutes les 30 min.
-    async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>, store_dir: PathBuf) {
+    async fn startup_task(self: Arc<Self>, sync: Arc<Synchro>, store_dir: PathBuf) {
         if first_sync(&sync).await {
             startup::step("première synchronisation", "");
         }

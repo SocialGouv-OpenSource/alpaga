@@ -23,6 +23,7 @@ use matrix_sdk::{
         matchers::{any, method, path_regex},
     },
 };
+use matrix_sdk_ui::sync_service::SyncService;
 use serde_json::{Value, json};
 
 use super::{
@@ -585,6 +586,28 @@ async fn recues(serveur: &Serveur, fin: &str) -> usize {
     recues.iter().filter(|requete| requete.url.path().ends_with(fin)).count()
 }
 
+/// La synchronisation est arrêtée pour de bon : aucune des deux boucles ne tourne, et le
+/// serveur ne reçoit plus rien pendant `calme`. Une demande partie juste avant l'arrêt peut
+/// y arriver après, si la machine est chargée : le compte repart alors. Une boucle en marche,
+/// elle, demande toutes les 200 ms (`synchro_qui_repond`) : le calme ne vient jamais.
+async fn vraiment_arretee(serveur: &Serveur, sync: &SyncService, calme: Duration) {
+    let limite = Instant::now() + calme + Duration::from_secs(10);
+    let mut avant = recues(serveur, "/sync").await;
+    loop {
+        // La boucle du chiffrement garde ce permis tant qu'elle tourne ; un ordre d'arrêt
+        // sans boucle pour l'écouter est refusé.
+        assert!(sync.try_get_encryption_sync_permit().is_some(), "la boucle du chiffrement tourne encore");
+        assert!(sync.room_list_service().stop_sync().is_err(), "la boucle de la liste des salons tourne encore");
+        tokio::time::sleep(calme).await;
+        let apres = recues(serveur, "/sync").await;
+        if apres == avant {
+            break;
+        }
+        assert!(Instant::now() < limite, "arrêtée, et demande encore");
+        avant = apres;
+    }
+}
+
 /// Déconnecte et attend l'écran de connexion, bien avant le quart d'heure du SDK. Rend
 /// ce que cet écran affiche.
 async fn deconnecter(bench: &Bench) -> Value {
@@ -660,11 +683,32 @@ async fn synchronisation_arretee_juste_apres_son_depart() {
     for tour in 0..20 {
         let arret = tokio::time::timeout(Duration::from_secs(20), sending::stop_sync(sync.clone())).await;
         assert!(arret.is_ok(), "tour {tour} : toujours pas arrêtée après 20 s");
-        let avant = recues(&serveur, "/sync").await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert_eq!(recues(&serveur, "/sync").await, avant, "tour {tour} : arrêtée, et demande encore");
+        vraiment_arretee(&serveur, &sync, Duration::from_millis(500)).await;
         sync.start().await;
     }
+}
+
+/// L'ordre d'arrêt attend la boucle du chiffrement (#1636). Elle part ici une seconde après
+/// celle de la liste des salons : donné entre les deux, l'ordre se perdait pour elle, et
+/// l'arrêt ne finissait jamais.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ordre_d_arret_attend_la_boucle_du_chiffrement() {
+    let serveur = Serveur::new(false).await;
+    synchro_qui_repond(&serveur).await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
+    sending::stop_sync(sync.clone()).await;
+
+    sync.encryption_delay.store(1000, Ordering::Relaxed);
+    let mut boucles = sync.loops();
+    sync.start().await;
+    let entre_deux = *tokio::time::timeout(PATIENCE, boucles.wait_for(|b| b.room_list)).await.unwrap().unwrap();
+    assert!(!entre_deux.encryption, "le chiffrement est déjà parti : l'essai ne prouve rien");
+
+    let arret = tokio::time::timeout(Duration::from_secs(20), sending::stop_sync(sync.clone())).await;
+    assert!(arret.is_ok(), "toujours pas arrêtée après 20 s");
+    vraiment_arretee(&serveur, &sync, Duration::from_millis(500)).await;
 }
 
 /// Déconnecté juste après le départ de la synchronisation, le serveur répondant : il est
@@ -683,9 +727,7 @@ async fn deconnexion_juste_apres_le_depart() {
     let etat = deconnecter(&bench).await;
     assert_eq!((&etat["kind"], &etat["notice"]), (&json!("loggedOut"), &Value::Null), "{etat}");
     assert_eq!(recues(&serveur, "/logout").await, 1);
-    let avant = recues(&serveur, "/sync").await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(recues(&serveur, "/sync").await, avant, "synchronisation encore en marche");
+    vraiment_arretee(&serveur, &sync, Duration::from_secs(3)).await;
 }
 
 /// Un coffre de secrets, dont seule la clé par défaut compte ici.
