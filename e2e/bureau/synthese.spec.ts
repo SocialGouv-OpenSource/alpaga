@@ -597,6 +597,7 @@ test("au survol, une synthèse ne prend pas le bord d'une carte cliquable", asyn
 
   // La carte d'un fil, elle, est un bouton : elle garde son survol.
   await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Fils de discussion/ }).click();
+  await page.getByRole("button", { name: "Tous les fils" }).click();
   const fil = page.locator("main .cards button.card:not(.fresh)").first();
   await expect(fil).toBeVisible();
   await page.mouse.move(0, 0);

@@ -346,7 +346,7 @@ function joinedChannels(): Channel[] {
     channel({ id: "veille", name: "veille-numérique", kind: "invite", topic: "Lectures et veille partagées, hors de tout espace", memberCount: 6 }),
     channel({ id: "dm-ml", peer: "@ml:demo", name: "Marie Lefèvre", kind: "dm", favourite: true, unread: true, mentions: 1, order: 1 }),
     channel({ id: "dm-kb", peer: "@kb:demo", name: "Karim Benali", kind: "dm", order: 2 }),
-    channel({ id: "dm-grp", name: "Sophie Martin, Luc Petit", kind: "group", memberCount: 3, order: 3 }),
+    channel({ id: "dm-grp", name: "Sophie Martin, Luc Petit", kind: "group", memberCount: 3, order: 3, unreadThreads: ["$e1"] }),
     channel({ id: "dm-nh", peer: "@nh:demo", name: "Nadia Haddad", kind: "dm", order: 4 }),
   ];
 }
@@ -696,6 +696,8 @@ function seedMessages(): Record<string, Message[]> {
       },
     ],
     "dm-ml": [message("d1", "ml", "10:20", "Tu as cinq minutes pour un point sur la migration ?")],
+    // Un fil dans une conversation privée : il se voit depuis toutes les équipes (#1643).
+    "dm-grp": [message("e1", "sm", "09:30", "Je termine le compte rendu de l’atelier. Qui veut le parcourir ?")],
     // Deux positions partagées depuis Tchap (#782, #892) : celle d’un téléphone, avec sa
     // précision, puis un lieu choisi sur la carte, sans précision.
     "dm-nh": [
@@ -730,6 +732,10 @@ function seedReplies(): Record<string, Message[]> {
     $x1: [
       message("x1r1", "me", "09:55", "Je regarde après le point de 10 h."),
       message("x1r2", "lp", "11:20", "Merci pour la relecture, les deux remarques sont corrigées."),
+    ],
+    $e1: [
+      message("e1r1", "me", "09:36", "Moi, envoyez-le quand il est prêt."),
+      message("e1r2", "lp", "10:50", "Lu, rien à redire de mon côté."),
     ],
     $f2: [
       message("f2r1", "tg", "10:52", "Oui, avec VoiceOver : les sections sont bien annoncées."),

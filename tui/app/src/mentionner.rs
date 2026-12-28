@@ -17,7 +17,7 @@ use ratatui::{
 use crate::{
     canaux::plier,
     citations::Citee,
-    etat::{Action, Appli, Session},
+    etat::{Action, Appli, Personne, Session},
     membres::Membre,
 };
 
@@ -98,11 +98,39 @@ fn dans_l_identifiant(user_id: &str) -> &str {
     }
 }
 
-/// « @Prénom Nom », sans le « [Organisation] » que Tchap ajoute au nom.
-fn etiquette(nom: &str) -> String {
+/// « Prénom Nom », sans le « [Organisation] » que Tchap ajoute au nom.
+fn sans_organisation(nom: &str) -> &str {
     let nom = nom.trim();
     let court = nom.strip_suffix(']').and_then(|n| n.rsplit_once('[')).map_or(nom, |(court, _)| court.trim_end());
-    format!("@{}", if court.is_empty() { nom } else { court })
+    if court.is_empty() { nom } else { court }
+}
+
+/// Le texte d'une mention : « @Prénom Nom ».
+fn etiquette(nom: &str) -> String {
+    format!("@{}", sans_organisation(nom))
+}
+
+/// Les personnes qui répondent au texte tapé, comme `filterPeople` du bureau :
+/// d'abord celles dont le nom le contient ou commence par ses mots, puis celles
+/// que l'organisation ou l'identifiant font trouver. L'ordre reçu est gardé
+/// dans chaque groupe.
+pub(crate) fn filtrer<'a>(personnes: &'a [Personne], texte: &str) -> Vec<&'a Personne> {
+    let (texte, tapes) = (plier(texte.trim()), mots(texte));
+    let mut par_le_nom = Vec::new();
+    let mut par_le_reste = Vec::new();
+    for personne in personnes {
+        let court = sans_organisation(&personne.name);
+        let id = personne.user_id.as_deref().unwrap_or_default();
+        if plier(court).contains(&texte) || (!tapes.is_empty() && repond(&tapes, court)) {
+            par_le_nom.push(personne);
+        } else if (texte.starts_with('@') && id.to_lowercase().starts_with(&texte))
+            || (!tapes.is_empty() && (repond(&tapes, &personne.name) || repond(&tapes, dans_l_identifiant(id))))
+        {
+            par_le_reste.push(personne);
+        }
+    }
+    par_le_nom.append(&mut par_le_reste);
+    par_le_nom
 }
 
 impl Appli {

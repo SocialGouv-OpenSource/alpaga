@@ -31,7 +31,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, knownThreads } = await import("./store");
+const { enterDemo, getState, goToMessage, knownThreads, selectTeam, teamsWithUnreadThreads } = await import("./store");
 
 const channel = (over: Partial<Channel> = {}): Channel => ({
   id: ROOM,
@@ -136,5 +136,42 @@ describe("fils connus par les canaux ouverts (#517)", () => {
     loaded(recent);
     events?.rooms({ teams: [], channels: [], sections: [], sectionOrder: [] });
     expect(shown("all")).toEqual([]);
+  });
+
+  describe("un fil d'une autre équipe (#1643)", () => {
+    const [A, B] = ["!equipe-a:exemple.org", "!equipe-b:exemple.org"];
+    const LOIN = "!loin:exemple.org";
+    const team = (id: string, name: string) => ({ id, name, avatar: null, memberCount: 2, canAddChannels: true });
+    const root = message("$loin", 500, { own: true, thread: thread(1, 7_000) });
+
+    // L'équipe A est ouverte ; un fil lancé par soi a une réponse non lue dans l'équipe B.
+    beforeEach(async () => {
+      events!.rooms({
+        teams: [team(A, "A"), team(B, "B")],
+        channels: [channel({ teamIds: [A] }), channel({ id: LOIN, name: "loin", teamIds: [B], unreadThreads: ["$loin"] })],
+        sections: [],
+        sectionOrder: [],
+      });
+      events!.participatedThreads({ items: [{ roomId: LOIN, root, unread: true }], loading: false });
+      selectTeam(A);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ teamId: A, channelId: ROOM });
+      expect(shown("mine")).toEqual([]);
+      expect([...teamsWithUnreadThreads(getState())]).toEqual([B]);
+    });
+
+    it("la notification ouvre son canal et passe à son équipe : le fil y est, non lu", async () => {
+      events!.openRoom(LOIN);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ teamId: B, channelId: LOIN, view: "channel" });
+      expect(knownThreads(getState(), "mine")).toMatchObject([{ roomId: LOIN, fresh: true, root: { eventId: "$loin" } }]);
+      expect([...teamsWithUnreadThreads(getState())]).toEqual([]);
+    });
+
+    it("un résultat de recherche ouvre le fil lui-même, dans son équipe", async () => {
+      void goToMessage(LOIN, "$reponse", "$loin");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ teamId: B, channelId: LOIN, rhs: { kind: "thread", roomId: LOIN, rootId: "$loin" } });
+    });
   });
 });
