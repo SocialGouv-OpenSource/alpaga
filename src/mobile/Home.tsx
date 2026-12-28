@@ -18,6 +18,7 @@ import {
   IconUsers,
 } from "../components/icons";
 import { Avatar, AvatarImage, isolated, RoomImage } from "../components/ui";
+import { useThreads } from "../components/useThreads";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
@@ -37,6 +38,7 @@ import {
   sectionOrderOf,
   selectTeam,
   setState,
+  teamsWithUnreadThreads,
   toggleSection,
   useStore,
   type RailTeam,
@@ -235,13 +237,15 @@ function useSwipe(onSwipe: (dx: number) => void) {
 function TeamsButton({ rail, current }: { rail: RailTeam[]; current: RailTeam }) {
   const channels = useStore((s) => s.channels);
   const open = useNav((n) => n.teams);
+  const waiting = useThreads(teamsWithUnreadThreads);
   let mentions = 0;
   let unread = false;
   for (const t of rail) {
     if (t.id === current.id) continue;
     const other = teamState(channels, t.id);
     mentions += other.mentions;
-    unread ||= other.unread;
+    // Ou un de « Mes fils », que l’onglet « Fils » ne montre pas d’ici (#1643).
+    unread ||= other.unread || waiting.has(t.id);
   }
   const label =
     mentions > 0
@@ -280,6 +284,7 @@ function DrawerFrame() {
   const teamId = useStore((s) => s.teamId);
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
   const current = (rail.find((t) => t.id === teamId) ?? rail[0])?.id ?? "";
+  const waiting = useThreads(teamsWithUnreadThreads);
   const frame = useRef<HTMLDivElement>(null);
   // Le focus va sur l’équipe affichée, puis revient au bouton de l’en-tête.
   useLayoutEffect(() => {
@@ -313,7 +318,8 @@ function DrawerFrame() {
         {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
         <div className="flex-list" role="list">
           {rail.map((t) => {
-            const { mentions, unread } = teamState(channels, t.id);
+            const { mentions, unread: messages } = teamState(channels, t.id);
+            const unread = messages || waiting.has(t.id);
             return (
               <div key={t.id} role="listitem">
                 <button

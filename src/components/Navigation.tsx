@@ -42,6 +42,7 @@ import {
   showDigest,
   showThreads,
   toggleSection,
+  teamsWithUnreadThreads,
   unreadThreadCount,
   useStore,
 } from "../lib/store";
@@ -84,6 +85,7 @@ import {
 } from "./icons";
 import { SuiteMenu } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, isolated, useMenu } from "./ui";
+import { useThreads } from "./useThreads";
 
 /** Nombre d'une pastille : « 99+ » au-delà, pour qu'elle garde sa taille. */
 const capped = (count: number) => (count > 99 ? "99+" : count);
@@ -97,6 +99,7 @@ export function TeamRail() {
   const channels = useStore((s) => s.channels);
   const teamId = useStore((s) => s.teamId);
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
+  const waiting = useThreads(teamsWithUnreadThreads);
 
   return (
     <nav className="rail" aria-label="Équipes">
@@ -106,7 +109,8 @@ export function TeamRail() {
           const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
           // Total des pastilles rouges de ses canaux (#491).
           const mentions = inside.reduce((n, c) => n + mentionCount(c), 0);
-          const unread = inside.some((c) => c.unread || c.invited);
+          // Ou un de « Mes fils » qui attend dans cette équipe, et qu’on ne voit pas d’ici (#1643).
+          const unread = inside.some((c) => c.unread || c.invited) || waiting.has(t.id);
           return (
             <div key={t.id} role="listitem">
               <button
@@ -1148,9 +1152,6 @@ export function Sidebar() {
   const rhs = useStore((st) => st.rhs);
   const collapsed = useStore((st) => st.collapsed);
   const mentionsOpen = useStore((st) => st.rhs?.kind === "search" && st.search.mentions);
-  const timelines = useStore((st) => st.timelines);
-  const participated = useStore((st) => st.participated);
-  const threadsRead = useStore((st) => st.threadsRead);
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
@@ -1213,11 +1214,7 @@ export function Sidebar() {
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
   const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
-  const freshThreads = useMemo(
-    () => unreadThreadCount(getState()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead],
-  );
+  const freshThreads = useThreads(unreadThreadCount);
   const s = { channels, channelId, view, rhs, collapsed };
   // La Synthèse (#1022) n’a sa ligne qu’une fois activée.
   const digestOn = useStore((st) => st.digest.enabled);
