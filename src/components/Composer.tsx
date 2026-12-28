@@ -996,8 +996,7 @@ export function Composer({
             </>
           ) : (
             <>
-              <span className="bar-grow" />
-              <span className="hint">
+              <span className="hint send-hint">
                 {sendWithModifier ? `${keys("⌘", "Ctrl")} + Entrée : envoyer` : "Maj + Entrée : nouvelle ligne"}
               </span>
               <button

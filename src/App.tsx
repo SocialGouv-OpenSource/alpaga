@@ -6,7 +6,7 @@ import { Main } from "./components/Main";
 import { Sidebar, stepChannel, TeamRail } from "./components/Navigation";
 import { RightPanel } from "./components/RightPanel";
 import { RescueScreen } from "./components/Rescue";
-import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
+import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, SyncingScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
 import { focusComposer } from "./lib/focus";
@@ -170,7 +170,7 @@ export default function App() {
     case "loggingIn":
       return <WaitingBrowser homeserver={session.homeserver} url={session.url} />;
     case "syncing":
-      return <LoadingScreen text="Synchronisation de vos salons…" />;
+      return <SyncingScreen />;
     case "rescue":
       return <RescueScreen />;
     case "needsRecovery":

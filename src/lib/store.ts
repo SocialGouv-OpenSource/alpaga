@@ -39,6 +39,7 @@ import {
   soundName,
   stopSound,
 } from "./notifySound";
+import { syncDownCause, type SyncDown } from "./panne";
 import {
   isExternalUser,
   isPermalinkTo,
@@ -66,6 +67,7 @@ import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploa
 import type {
   Account,
   Attachment,
+  AvailableUpdate,
   Backend,
   BrowseItem,
   Channel,
@@ -73,6 +75,7 @@ import type {
   DigestState,
   DoNotDisturb,
   EngineProgress,
+  MacNeeds,
   Member,
   MemberRole,
   Members,
@@ -108,7 +111,7 @@ import type {
   UpdateMode,
   VerificationUpdate,
 } from "./types";
-import { trimTimelines, visitedFirst } from "./timelines";
+import { reopened, trimTimelines, visitedFirst } from "./timelines";
 
 /** Équipe virtuelle pour les salons rangés dans aucun espace. */
 export const OTHER_TEAM = "__autres__";
@@ -430,8 +433,8 @@ export interface State {
   toast: string | null;
   /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
   doNotDisturb: DoNotDisturb | null;
-  /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563) : un bandeau le dit. */
-  syncDown: boolean;
+  /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563), et sa cause : un bandeau le dit. */
+  syncDown: SyncDown | false;
   /** Bureau (#700) : mise à jour après la veille ou un changement de réseau, jusqu’à la réponse du serveur. */
   syncResuming: SyncResuming | null;
   /** Phrase dite aux lecteurs d’écran sans rien afficher : voir `announce`. */
@@ -521,6 +524,8 @@ export type UpdateStatus =
   | { kind: "checking" }
   | { kind: "current" }
   | { kind: "available"; version: string; notes: string | null }
+  /** Le macOS de ce Mac est trop ancien pour cette version (#1431) : rien à installer. */
+  | ({ kind: "blocked"; version: string } & MacNeeds)
   /** `percent` : inconnu tant que la taille de l’archive ne l’est pas. */
   | { kind: "installing"; version: string; percent: number | null }
   /** `version` : la mise à jour trouvée, qu’on peut réessayer d’installer. */
@@ -532,6 +537,7 @@ export type ThreadsFilter = "mine" | "all";
 /** Ancienne place des messages enregistrés : en clair dans la WebView, jusqu’à #101. */
 const LEGACY_SAVED_KEY = "alpaga.saved";
 const COLLAPSED_KEY = "alpaga.collapsed";
+const LAST_PLACE_KEY = "alpaga.dernierCanal";
 const THREADS_FILTER_KEY = "alpaga.threadsFilter";
 const EMOTICONS_KEY = "alpaga.emoticons";
 const LINK_PREVIEWS_KEY = "alpaga.linkPreviews";
@@ -660,6 +666,55 @@ let pendingOpen: { id: string; exact: boolean } | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
 let autoOpen = true;
 
+/**
+ * Dernier canal ouvert et son équipe (#1483), gardés sur l’appareil comme les sections repliées :
+ * l’app s’y rouvre au lancement. Bureau seulement ; ni la démo, ni le téléphone, qui s’ouvre sur
+ * sa liste. Effacés à la déconnexion, et jamais écrits dans le journal.
+ */
+interface Place {
+  teamId: string;
+  channelId: string;
+}
+/** Le canal gardé a déjà servi pour cette session : la suite est celle d’une séance ordinaire. */
+let placeUsed = false;
+/** Un canal rouvert au lancement n’est gardé de nouveau qu’après ce temps. */
+export const PLACE_DELAY = 5_000;
+let placeTimer: number | undefined;
+
+function keepPlace(place: Place) {
+  window.clearTimeout(placeTimer);
+  if (autoOpen && backend.mode === "tauri") persist(LAST_PLACE_KEY, place);
+}
+
+/**
+ * Au lancement, le canal qui était ouvert, ou celui qui l’a remplacé ; rien s’il n’est plus
+ * accessible. Il est oublié le temps de se rouvrir : si l’app se ferme aussitôt, le lancement
+ * suivant ne recommence pas avec lui.
+ *
+ * La première liste suffit : au lancement, le moteur la calcule d’un coup, équipes comprises, avec
+ * tous les salons de la base locale (`rooms_task`), avant toute réponse du serveur.
+ */
+function placeToReopen(s: State): Place | null {
+  if (placeUsed || !s.channels.length) return null;
+  placeUsed = true;
+  // Un lien, une notification ou un partage attend son canal : il passe avant.
+  if (pendingOpen || s.channelId || backend.mode !== "tauri") return null;
+  const kept = load<Partial<Place> | null>(LAST_PLACE_KEY, null);
+  if (typeof kept?.channelId !== "string" || typeof kept.teamId !== "string") return null;
+  const id = s.replaced.find((c) => c.id === kept.channelId)?.replacedBy ?? kept.channelId;
+  const channel = s.channels.find((c) => c.id === id && !c.invited);
+  if (!channel) return null;
+  // Une conversation directe est dans toutes les équipes : la première, si la sienne a disparu.
+  const teams = railTeams(s.teams, s.channels);
+  const other = isDirect(channel) ? firstTeam(teams)!.id : (channel.teamIds[0] ?? OTHER_TEAM);
+  const sameTeam = teams.some((t) => t.id === kept.teamId) && inTeam(channel, kept.teamId);
+  const place = { teamId: sameTeam ? kept.teamId : other, channelId: id };
+  forget(LAST_PLACE_KEY);
+  window.clearTimeout(placeTimer);
+  placeTimer = window.setTimeout(() => keepPlace(place), PLACE_DELAY);
+  return place;
+}
+
 let state: State = {
   mode: backend.mode,
   session: { kind: "loading" },
@@ -783,10 +838,23 @@ export const tlKey = (roomId: string, threadRoot: string | null) => (threadRoot 
 // ------------------------------------------------------------------ dérivés
 
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
-/** Salon « Général » d'un espace : toujours en tête, comme la place publique de Mattermost. */
-export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
-export const byName = (a: Channel, b: Channel) =>
-  Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
+/** « Projet / Général » en ses parties, sans les espaces qui entourent « / ». */
+const nameParts = (c: Channel) => c.name.split("/").map((part) => part.trim()).filter(Boolean);
+/** « Général », avec ou sans accents, majuscules ou « # » devant. */
+const isGeneral = (part: string) => /^#?\s*general\b/.test(fold(part));
+/**
+ * Par nom, partie par partie (#1581) : un canal vient avant ceux qu'il contient, puis « Général »,
+ * comme la place publique de Mattermost, puis l'ordre alphabétique.
+ */
+export const byName = (a: Channel, b: Channel) => {
+  const left = nameParts(a);
+  const right = nameParts(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const order = collator.compare(left[i], right[i]);
+    if (order) return Number(isGeneral(right[i])) - Number(isGeneral(left[i])) || order;
+  }
+  return left.length - right.length;
+};
 /** Place gelée d’un canal (#857) : hors de « Non lus », dedans, ou dedans parmi les mentionnés. */
 export type HeldPlace = boolean | "mention";
 const heldPlace = (c: Channel): HeldPlace => (c.mentions > 0 ? "mention" : c.unread);
@@ -1047,13 +1115,16 @@ export async function checkForUpdate(asked = false) {
     const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
-    setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
+    setState({ update: found ? foundUpdate(found) : { kind: "current" } });
   } catch (e) {
     // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
     if (asked && checking())
       setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
+
+const foundUpdate = ({ version, notes, needs }: AvailableUpdate): UpdateStatus =>
+  needs ? { kind: "blocked", version, ...needs } : { kind: "available", version, notes };
 
 const installing = () => state.update.kind === "installing";
 const checking = () => state.update.kind === "checking";
@@ -1222,6 +1293,8 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") void loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
+  // Canal rouvert pendant l’écran de chargement (#1483) : c’est maintenant qu’on le voit.
+  if (session.kind === "ready" && onScreen()) markCurrentRead();
   if (session.kind === "loggedOut") {
     forgetAccount();
     // Ce que l'interface garde sur le disque pour le compte : sections repliées,
@@ -1229,6 +1302,7 @@ export function onSession(session: SessionState) {
     // session encore rangée (trousseau refusé) les retrouve au lancement suivant.
     if (!session.kept) {
       forget(COLLAPSED_KEY);
+      forget(LAST_PLACE_KEY);
       forget(LEGACY_SAVED_KEY);
     }
     setState(emptyAccount());
@@ -1326,15 +1400,19 @@ function forgetAccount() {
   resetSaved();
   resetDrafts();
   resetThreads();
+  onSyncStatus(true);
   digestSession++;
   digestSeenAsked = 0;
   digestQuestion = null;
   digestSaving = null;
   digestActivating = false;
   pendingOpen = null;
+  placeUsed = false;
+  window.clearTimeout(placeTimer);
   pendingTeam = null;
   pendingPlaces.clear();
   pendingLayout = null;
+  openInEngine.clear();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -1477,6 +1555,10 @@ export const setChatCovered = (covered: boolean) => {
   chatCovered = covered;
 };
 
+/** Le chat est-il sous les yeux ? Ni fenêtre cachée ou derrière une autre, ni écran de chargement. */
+const onScreen = () =>
+  !chatCovered && state.session.kind === "ready" && typeof document !== "undefined" && document.hasFocus();
+
 /** Accusé de lecture du canal (`threadRoot` nul) ou d'un de ses fils. */
 function markReadSoon(roomId: string, threadRoot: string | null = null) {
   if (chatCovered) return;
@@ -1561,7 +1643,7 @@ function onTimeline(update: TimelineUpdate) {
     },
     seenThreads: update.threadRoot ? s.seenThreads : seenThreadsAfter(s.seenThreads, update.roomId, update.items),
   }));
-  if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && document.hasFocus()) {
+  if (!update.threadRoot && update.roomId === state.channelId && state.view === "channel" && onScreen()) {
     markReadSoon(update.roomId);
   }
   // Nouvelle réponse dans le fil ouvert à droite.
@@ -1585,6 +1667,12 @@ function lastOpened(s: State, teamId: string): Channel | undefined {
 }
 
 function ensureSelection() {
+  const place = autoOpen && state.view === "channel" ? placeToReopen(state) : null;
+  if (place) {
+    setState({ teamId: place.teamId, teamChosen: true });
+    void openChannel(place.channelId);
+    return;
+  }
   const s = state;
   const teams = railTeams(s.teams, s.channels);
   const known = teams.some((t) => t.id === s.teamId);
@@ -1698,13 +1786,29 @@ let syncDownTimer: number | undefined;
 
 /** La synchronisation marche, ou tombe (#563) : le bandeau vient après `SYNC_DOWN_DELAY`. */
 export function onSyncStatus(online: boolean) {
-  window.clearTimeout(syncDownTimer);
-  syncDownTimer = undefined;
   if (online) {
+    window.clearTimeout(syncDownTimer);
+    syncDownTimer = undefined;
     if (state.syncDown) setState({ syncDown: false });
-    return;
-  }
-  syncDownTimer = window.setTimeout(() => setState({ syncDown: true }), SYNC_DOWN_DELAY);
+  } else if (!state.syncDown) waitSyncDown();
+}
+
+/** Dit la panne après `SYNC_DOWN_DELAY`. Une panne redite entre-temps ne repousse pas l’échéance. */
+function waitSyncDown() {
+  syncDownTimer ??= window.setTimeout(() => {
+    syncDownTimer = undefined;
+    setState({ syncDown: syncDownCause() });
+  }, SYNC_DOWN_DELAY);
+}
+
+/**
+ * Le réseau de l’appareil part ou revient pendant la panne (#1544). Parti, la phrase le dit aussitôt.
+ * Revenu, elle attend : la synchronisation repart d’ordinaire avant, et le serveur n’est pas en cause.
+ */
+export function onNetworkChange() {
+  if (!state.syncDown) return;
+  if (syncDownCause() === "serveur") waitSyncDown();
+  else if (state.syncDown !== "reseau") setState({ syncDown: "reseau" });
 }
 
 /**
@@ -1815,21 +1919,10 @@ export function reminderWhen(at: number, now = Date.now()): string {
 
 /** Ouvre le message d’un rappel : son canal ou son fil, et le message en vue, signalé. */
 export async function openReminder(reminder: Reminder) {
-  if (reminder.threadRoot) await openThread(reminder.roomId, reminder.threadRoot);
-  else await openChannel(reminder.roomId, true, true);
-  let tries = 0;
-  const look = () => {
-    const key = tlKey(reminder.roomId, reminder.threadRoot);
-    const m = state.timelines[key]?.items.find((x) => x.eventId === reminder.key);
-    const el = m && document.querySelector<HTMLElement>(`.msg[data-id="${CSS.escape(m.id)}"]`);
-    if (el) {
-      unfold(el);
-      el.scrollIntoView({ block: "center" });
-      el.classList.add("found");
-      window.setTimeout(() => el.classList.remove("found"), 2000);
-    } else if (++tries < 40) window.setTimeout(look, 100);
-  };
-  window.setTimeout(look, 50);
+  // La bannière peut être touchée sous une fenêtre ouverte : ouvrir le canal la ferme.
+  if (!reminder.threadRoot) await openChannel(reminder.roomId, true, true);
+  // Même hors de ce qui est chargé, et avec le focus (#1466).
+  await goToMessage(reminder.roomId, reminder.key, reminder.threadRoot);
 }
 
 // ---------------------------------------------------------------- synthèse (#1022)
@@ -2740,7 +2833,7 @@ export function selectTeam(teamId: string) {
   if (!autoOpen) return;
   const remembered = lastOpened(state, teamId);
   const pick = remembered ?? firstChannel(state.channels, teamId);
-  if (pick) void openChannel(pick.id);
+  if (pick) void openChannel(pick.id, true);
   else setState({ channelId: null });
 }
 
@@ -2748,6 +2841,17 @@ const EMPTY_TIMELINE: TimelineState = { items: [], atStart: false, loading: fals
 
 /** Fils ouverts dans la page, du plus récent au plus ancien (#703). */
 let visited: string[] = [];
+
+/**
+ * Canaux que le moteur tient ouverts. Rouvrir l’un d’eux (retour d’une autre vue, équipe sans
+ * canal) redonne tout ce qui y est chargé : la page n’en raccourcit rien (#1489).
+ */
+const openInEngine = new Set<string>();
+
+function closeInEngine(roomId: string): Promise<void> {
+  openInEngine.delete(roomId);
+  return backend.timelineClose(roomId, null);
+}
 
 /**
  * Un fil s’ouvre : il passe en tête des visites, et les fils quittés depuis longtemps sont
@@ -2801,9 +2905,11 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
       [roomId]: roomId in st.unreadHeld ? st.unreadHeld[roomId] : !!channel && heldPlace(channel),
     },
   }));
+  // Seul un canal choisi par la personne se rouvrira au prochain lancement (#1483).
+  if (byUser) keepPlace({ teamId, channelId: roomId });
   // Quitter un canal : le moteur avance sa position lue (#366). La démo fait de même.
   if (previous && previous !== roomId) {
-    void backend.timelineClose(previous, null).catch(() => {});
+    void closeInEngine(previous).catch(() => {});
     // Marque « non lu à partir d’ici » relue pendant cette visite : elle tombe (#741).
     if (unreadFromSeen.has(previous)) forgetUnreadFrom(previous);
   }
@@ -2812,13 +2918,22 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   const key = tlKey(roomId, null);
   restoreDraft(roomId, null);
   visitTimeline(key);
-  if (!state.timelines[key]) setTimeline(key, { loading: true });
+  const kept = state.timelines[key];
+  if (!kept) setTimeline(key, { loading: true });
+  else if (!openInEngine.has(roomId)) setTimeline(key, reopened(kept));
+  openInEngine.add(roomId);
   try {
     await backend.timelineOpen(roomId, null);
   } catch (e) {
+    openInEngine.delete(roomId);
     setTimeline(key, { loading: false, error: errorText(e) });
   }
+  // Quitté avant de s’ouvrir (#1549) : personne n’a vu ses messages, ils restent non lus.
+  if (state.channelId !== roomId) return;
   void loadRights(roomId);
+  // Ouvert d’office alors que personne ne le voit (#1483) : il sera lu au retour sur la fenêtre
+  // (`markCurrentRead`).
+  if (!byUser && !onScreen()) return;
   if ((channel.unread || channel.mentions) && roomId !== heldUnread) void backend.markRead(roomId).catch(() => {});
 }
 
@@ -2827,7 +2942,11 @@ export async function openThread(roomId: string, rootId: string) {
   if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
     void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   }
-  if (state.channelId !== roomId) await openChannel(roomId, true, true);
+  if (state.channelId !== roomId) {
+    await openChannel(roomId, true, true);
+    // Canal quitté avant de s’ouvrir : son fil ne s’affiche pas à côté du nouveau (#1555).
+    if (state.channelId !== roomId) return;
+  }
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
@@ -3143,6 +3262,8 @@ const flushDrafts = () => [...draftTimers.keys()].forEach(writeDraft);
 
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flushDrafts());
+  window.addEventListener("offline", onNetworkChange);
+  window.addEventListener("online", onNetworkChange);
 }
 
 function resetDrafts() {
@@ -3906,6 +4027,20 @@ const paginating = new Map<string, Promise<void>>();
 // ---------------------------------------------------------------- aller au message (#614)
 
 /**
+ * Un canal qui se rouvre montre ses derniers messages gardés, puis ceux du moteur, qui les
+ * remplacent (#1489). Avant d’y chercher un message, on attend cette réponse, 5 secondes au
+ * plus : trouvé parmi les messages gardés, il disparaîtrait avec eux (#1501). Faux si l’on a
+ * quitté le canal entre-temps.
+ */
+async function answered(roomId: string): Promise<boolean> {
+  const key = tlKey(roomId, null);
+  for (let tries = 0; tries < 100 && state.timelines[key]?.loading && state.timelines[key].items.length; tries++) {
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+  return state.channelId === roomId;
+}
+
+/**
  * Ouvre le canal (ou le fil) sur un message : résultat de recherche, lien, citation d’une
  * réponse. Déjà chargé, il est montré tout de suite ; sinon, au bureau, le moteur ouvre le canal
  * centré sur lui, et « Aller aux messages récents » ramène au direct.
@@ -3913,6 +4048,7 @@ const paginating = new Map<string, Promise<void>>();
 export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
   if (threadRoot) await openThread(roomId, threadRoot);
   else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
+  if (!threadRoot && !(await answered(roomId))) return;
   const key = tlKey(roomId, threadRoot);
   const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
   // Le téléphone n’a pas encore de quoi revenir au direct : il garde le canal tel quel.
@@ -3924,6 +4060,8 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
       return;
     }
   }
+  // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
+  if (state.channelId !== roomId) return;
   showMessage(eventId);
 }
 
@@ -3936,13 +4074,17 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
  * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
  */
 export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  const from = state.channelId;
   let eventId: string;
   try {
     eventId = await backend.eventAt(roomId, day);
   } catch (e) {
     return `Date introuvable : ${errorText(e)}`;
   }
+  // Un autre canal choisi pendant la recherche : on y reste (#1555).
+  if (state.channelId !== from) return null;
   if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
+  if (!(await answered(roomId))) return null;
   const key = tlKey(roomId, null);
   const loaded = state.timelines[key]?.items.some((m) => m.eventId === eventId);
   // Le téléphone n’a pas de quoi revenir au direct : il cherche dans ce qui est chargé.
@@ -3955,6 +4097,7 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
   }
   // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
   for (let tries = 0; tries < 100; tries++) {
+    if (state.channelId !== roomId) return null;
     const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
     if (first?.eventId) {
       showMessage(first.eventId);
@@ -3995,6 +4138,7 @@ export async function backToLive(roomId: string) {
   setTimeline(key, { focus: null, loading: true });
   try {
     await backend.timelineClose(roomId, null);
+    if (state.channelId !== roomId) return;
     await backend.timelineOpen(roomId, null);
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
@@ -4982,7 +5126,7 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId) void backend.timelineClose(s.channelId, null).catch(() => {});
+  if (s.channelId) void closeInEngine(s.channelId).catch(() => {});
   setState({ channelId: null });
 }
 

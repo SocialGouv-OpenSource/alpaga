@@ -466,6 +466,24 @@ export const IconPlay = ({ size }: P) => (
     <path d="M7 4.5v15l12-7.5z" />
   </Icon>
 );
+/** Lecteur des sons (#1484) : deux barres, puis le haut-parleur, avec ses ondes ou barré. */
+export const IconPause = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M8 5v14M16 5v14" />
+  </Icon>
+);
+export const IconSound = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M11 5 6 9H3v6h3l5 4z" />
+    <path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12" />
+  </Icon>
+);
+export const IconMuted = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M11 5 6 9H3v6h3l5 4z" />
+    <path d="m16 9 5 6M21 9l-5 6" />
+  </Icon>
+);
 /** Télécharger : une flèche vers un plateau. */
 export const IconDownload = ({ size }: P) => (
   <Icon size={size}>

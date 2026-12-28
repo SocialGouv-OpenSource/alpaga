@@ -105,6 +105,7 @@ src-tauri/Cargo.toml ~ updater
 src-tauri/Cargo.lock @ ^(tauri-plugin-updater|minisign-verify)
 outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
+outils/assembler-latest-json.macos.py
 outils/verifier-signatures.sh
 outils/verifier-latest-json.sh
 outils/retirer-version.sh

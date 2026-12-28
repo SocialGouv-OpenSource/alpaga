@@ -6,6 +6,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  /* Des noms longs sur plusieurs lignes ne poussent pas le texte et « Envoyer » hors de la
+     fenêtre : passé un tiers de sa hauteur, les cartes défilent (#1485). Au téléphone,
+     --app-h est la hauteur visible, sans le clavier. */
+  max-height: calc(var(--app-h, 100vh) * 0.33);
+  overflow-y: auto;
   padding: 10px 10px 2px;
 }
 .composer-file {
@@ -60,8 +65,10 @@
 .composer-file.error .attachment-meta {
   color: var(--error-text);
 }
+/* flex-start : étirée à la hauteur de la zone, une carte plus haute perdait le début du nom. */
 html.mobile .composer-files {
   flex-wrap: nowrap;
+  align-items: flex-start;
   overflow-x: auto;
 }
 html.mobile .composer-file {

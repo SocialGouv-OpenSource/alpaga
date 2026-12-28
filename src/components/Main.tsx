@@ -7,6 +7,7 @@ import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "..
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
 import { openExternal } from "../lib/links";
+import { DOWN_BANNER } from "../lib/panne";
 import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
@@ -89,7 +90,7 @@ function SessionBanner() {
         <div className="banner">
           <IconAlert />
           <span style={{ flex: 1 }}>
-            Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+            {DOWN_BANNER[syncDown]}
           </span>
         </div>
       )}
@@ -364,7 +365,9 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
   const markedFrom = useStore((s) => s.unreadFrom[c.id] ?? null);
   const readMarker = markedFrom ?? timeline?.readMarker ?? null;
   const { from, more } = newMessagesLine({
-    items: timeline?.items ?? [],
+    // Un canal rouvert montre d’abord des messages gardés, sans les nouveaux : le repère se
+    // cherche dans la réponse du moteur (#1489).
+    items: timeline && !timeline.loading ? timeline.items : [],
     atStart: timeline?.atStart ?? false,
     readMarker,
     unread: markedFrom ? Number.MAX_SAFE_INTEGER : unread,
@@ -1003,11 +1006,28 @@ export function Main() {
           ) : (
             <>
               <div className="spinner" style={{ margin: "0 auto 16px" }} />
-              <p>Chargement de vos salons…</p>
+              <ChargementSalons />
             </>
           )}
         </div>
       )}
     </main>
   );
+}
+
+/**
+ * « Chargement de vos salons… », au lancement, tant que la liste n’est pas arrivée (RGAA 7.5,
+ * #1474). La phrase est dite par la région `status` de l’app, déjà en place (`announce`) : une
+ * région montée en même temps que son texte n’est pas toujours lue, et l’élément visible n’en
+ * porte pas, pour ne pas risquer de la dire deux fois. Même remède que #1462.
+ *
+ * Dite seulement si l’attente dure : un lancement qui n’attend pas (la démo, des salons déjà
+ * là) reste silencieux.
+ */
+function ChargementSalons() {
+  useEffect(() => {
+    const dit = window.setTimeout(() => announce("Chargement de vos salons…"), 500);
+    return () => window.clearTimeout(dit);
+  }, []);
+  return <p>Chargement de vos salons…</p>;
 }

@@ -8,6 +8,9 @@
 # l'app montre avant d'installer. Sans « À venir », sans le mot aux contributeurs ni les versions
 # non publiées, et bornées aux plus récentes. Sans section pour la version publiée, une phrase seule :
 # les notes d'avant passeraient pour les siennes. La publication n'échoue jamais pour les notes.
+#
+# `minimumMacOS` (#1431) : le macOS que demande l'app Mac publiée, lu dans son archive. L'app ne
+# propose pas une version que son Mac ne pourrait pas ouvrir. Celles d'avant la 0.4.29 l'ignorent.
 set -euo pipefail
 tag=${1:?le tag est requis}
 base=${2:?l adresse des fichiers est requise}
@@ -35,7 +38,12 @@ for f in "$mac" "$exe" "$msi" "$img"; do
   fi
 done
 
+# Un échec s'explique lui-même sur la sortie d'erreur, qui n'est pas mêlée à la valeur : un
+# avertissement de Python n'y entre pas.
+macos=$("$(dirname "$0")/assembler-latest-json.macos.py" "$dossier/$mac") || exit 1
+
 jq -n \
+  --arg macos "$macos" \
   --arg version "${tag#v}" \
   --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg base "$base" \
@@ -66,6 +74,7 @@ jq -n \
     version: $version,
     notes: notes,
     pub_date: $date,
+    minimumMacOS: $macos,
     platforms: {
       "darwin-aarch64": p($mac; $macsig),
       "darwin-aarch64-app": p($mac; $macsig),

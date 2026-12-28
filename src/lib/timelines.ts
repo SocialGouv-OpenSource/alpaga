@@ -28,11 +28,24 @@ export function trimTimelines(
   for (const [key, timeline] of Object.entries(timelines)) {
     if (kept.has(key) || timeline.items.length <= TIMELINE_TAIL) continue;
     next ??= { ...timelines };
-    // Le début du canal et le message visé (#614) ne sont plus parmi les messages gardés.
-    next[key] = { ...timeline, items: timeline.items.slice(-TIMELINE_TAIL), atStart: false, focus: null };
+    next[key] = tail(timeline);
   }
   return next;
 }
+
+/** Les derniers messages du fil. Le début du canal et le message visé (#614) n’en sont plus. */
+function tail(timeline: TimelineState): TimelineState {
+  if (timeline.items.length <= TIMELINE_TAIL) return timeline;
+  return { ...timeline, items: timeline.items.slice(-TIMELINE_TAIL), atStart: false, focus: null };
+}
+
+/**
+ * Un canal que le moteur avait fermé se rouvre (#1489) : ses derniers messages gardés
+ * s’affichent tout de suite, en attendant sa réponse. Il ne renverra que les plus récents :
+ * dessiner tout l’historique remonté ne servirait qu’un instant. `loading` jusqu’à cette
+ * réponse : rien ne s’y cherche et rien ne se charge plus haut d’après des messages d’avant.
+ */
+export const reopened = (timeline: TimelineState): TimelineState => ({ ...tail(timeline), loading: true, error: undefined });
 
 /** Le fil `key` vient d’être ouvert : en tête des visites, sans doublon. */
 export function visitedFirst(visited: readonly string[], key: string): string[] {

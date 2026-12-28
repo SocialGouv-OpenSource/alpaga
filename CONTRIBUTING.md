@@ -47,6 +47,7 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
 - Deux vérifications signalent sans bloquer : « Contenu interdit » et « SonarCloud Code Analysis ». Une PR qui les rend rouges s'explique ou se corrige ; `docs/securite.md` dit ce qu'elles regardent.
 - Une décision qui engage plusieurs équipes, ou qui coûterait cher à défaire, s'écrit dans un ADR : `docs/adr/README.md` dit quand et comment.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
+- Personne ne pose une étiquette `v*` à la main, même pour un essai : seule la publication automatique le fait, à la fusion de la PR de version (`docs/adr/0011-etiquettes-de-version.md`).
 - Le README n'a qu'un rédacteur. Si une PR change ce qu'il doit dire, ajouter au corps du commit de fusion une ligne « Pour le README : … ».
 - Aucune dépendance nouvelle sans accord : la proposer d'abord dans le ticket.
 - Certains fichiers sont touchés par beaucoup de monde, comme `src/styles.css` et `src-tauri/src/matrix.rs` : les modifier par petites retouches.
