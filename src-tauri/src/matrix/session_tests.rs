@@ -149,7 +149,6 @@ impl Host for FakeHost {
     }
 }
 
-/// Un service neuf, ce que voit son faux hôte, et son dossier de données.
 /// Limite du fil guetteur de fermeture (#1604) : au-delà, un banc dont la
 /// fermeture ne finit pas nomme l'étape bloquée et arrête le processus en
 /// échec, au lieu de laisser la suite se figer. L'essai le plus long prend
@@ -157,6 +156,7 @@ impl Host for FakeHost {
 /// dans son propre processus.
 static GARDE_FERMETURE_MS: AtomicU64 = AtomicU64::new(180_000);
 
+/// Un service neuf, ce que voit son faux hôte, et son dossier de données.
 pub(super) struct Bench {
     pub(super) service: Arc<MatrixService>,
     seen: Arc<Seen>,
@@ -228,7 +228,9 @@ impl Bench {
     /// suit le fil guetteur ; un `eprintln!` serait perdu à l'arrêt du processus.
     fn arme_guetteur(&mut self) {
         let essai = std::thread::current().name().unwrap_or("?").to_owned();
-        if essai.contains("reel_") {
+        // Pas de guetteur pour un banc gardé (il ne se ferme pas) ni un essai
+        // reel_ (plus long) : même relancé, il n'en reçoit pas.
+        if self.kept || essai.contains("reel_") {
             return;
         }
         let (fin, recu) = std::sync::mpsc::channel::<()>();
@@ -240,9 +242,11 @@ impl Bench {
                 return;
             }
             let (bloquee, depuis) = *etape.lock().unwrap();
+            // Le compte part de la création du banc : « inactif » veut dire que
+            // c'est le corps de l'essai, pas la fermeture, qui ne finit pas.
             let message = format!(
-                "\nGARDE DE FERMETURE (#1604) : l'essai {essai} s'est figé plus de {} s à la fermeture, \
-                 bloqué à l'étape « {bloquee} » depuis {} s. Arrêt du processus.\n",
+                "\nGARDE DE FERMETURE (#1604) : l'essai {essai} n'a pas rendu son banc en {} s ; \
+                 dernière étape de fermeture « {bloquee} » il y a {} s. Arrêt du processus.\n",
                 limite.as_secs(),
                 depuis.elapsed().as_secs(),
             );
@@ -270,6 +274,9 @@ impl Bench {
     pub(super) fn reopen_app(&mut self) {
         let host = FakeHost { root: self.root.clone(), seen: self.seen.clone() };
         self.service = Arc::new(MatrixService::with_host(Box::new(host), None));
+        // Service remplacé : le guetteur doit suivre le nouveau, sinon il lirait
+        // l'étape de l'ancien et dirait « fini » sur une fin figée (#1604).
+        self.arme_guetteur();
     }
 
     /// « Installe » un faux iterion (#1021) : la synthèse du banc le lance.
@@ -680,21 +687,27 @@ fn la_garde_de_fermeture_arrete_un_banc_fige() {
     assert!(!fin.tuee, "la garde aurait dû arrêter le processus, pas le délai du parent :\n{texte}");
     assert!(!fin.a_passe(), "l'essai fille aurait dû échouer :\n{texte}");
     assert!(texte.contains("GARDE DE FERMETURE"), "la garde n'a pas écrit son diagnostic :\n{texte}");
+    // Le chemin complet prouve aussi que le nom du fil est bon, dont dépend
+    // l'exception reel_ ; libtest l'écrit déjà de son côté.
     assert!(
-        texte.contains("banc_dont_la_fermeture_ne_finit_pas_fille"),
-        "le diagnostic ne nomme pas l'essai :\n{texte}"
+        texte.contains("l'essai matrix::session_tests::banc_dont_la_fermeture_ne_finit_pas_fille"),
+        "le diagnostic ne nomme pas l'essai par son chemin complet :\n{texte}"
     );
+    // « blocage d'essai » vient du service d'après reopen_app : le prouver, c'est
+    // prouver que le guetteur suit bien le service relancé, pas l'ancien.
     assert!(texte.contains("blocage d'essai"), "le diagnostic ne nomme pas l'étape bloquée :\n{texte}");
 }
 
 /// L'essai fille de la garde. Ignoré : il ne tourne qu'à sa demande, et sa
 /// fermeture ne finit jamais. Il raccourcit la limite du guetteur, dans son
-/// propre processus, et force le blocage de la fermeture.
+/// propre processus, relance l'app (service remplacé), puis force le blocage de
+/// la fermeture : la garde doit nommer le service relancé, pas l'ancien.
 #[tokio::test]
 #[ignore]
 async fn banc_dont_la_fermeture_ne_finit_pas_fille() {
     GARDE_FERMETURE_MS.store(1_000, Ordering::Relaxed);
-    let bench = Bench::new();
+    let mut bench = Bench::new();
+    bench.reopen_app();
     bench.service.bloquer_la_fermeture();
     drop(bench);
     unreachable!("la garde aurait dû arrêter le processus");
