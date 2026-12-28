@@ -650,6 +650,29 @@ async fn synchronisation_arretee_juste_apres_son_depart() {
     }
 }
 
+/// L'ordre d'arrêt attend la boucle du chiffrement (#1636). Elle part ici une seconde après
+/// celle de la liste des salons : donné entre les deux, l'ordre se perdait pour elle, et
+/// l'arrêt ne finissait jamais.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ordre_d_arret_attend_la_boucle_du_chiffrement() {
+    let serveur = Serveur::new(false).await;
+    synchro_qui_repond(&serveur).await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
+    sending::stop_sync(sync.clone()).await;
+
+    sync.encryption_delay.store(1000, Ordering::Relaxed);
+    let mut boucles = sync.loops();
+    sync.start().await;
+    let entre_deux = *tokio::time::timeout(PATIENCE, boucles.wait_for(|b| b.room_list)).await.unwrap().unwrap();
+    assert!(!entre_deux.encryption, "le chiffrement est déjà parti : l'essai ne prouve rien");
+
+    let arret = tokio::time::timeout(Duration::from_secs(20), sending::stop_sync(sync.clone())).await;
+    assert!(arret.is_ok(), "toujours pas arrêtée après 20 s");
+    assert!(sync.try_get_encryption_sync_permit().is_some(), "la boucle du chiffrement tourne encore");
+}
+
 /// Déconnecté juste après le départ de la synchronisation, le serveur répondant : il est
 /// prévenu, l'écran ne montre pas d'avertissement, et plus rien ne part ensuite avec
 /// l'ancien compte. L'ordre d'arrêt perdu (#1609) a son essai plus haut.
