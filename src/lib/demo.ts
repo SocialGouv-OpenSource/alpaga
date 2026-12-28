@@ -2130,6 +2130,8 @@ export function createDemoBackend(): Backend {
       window.setTimeout(() => handlers?.participatedThreads({ items: participated(), loading: false }), 700);
       return { items: [], loading: true };
     },
+    // La démo a déjà tous ses messages : rien à demander.
+    threadsAll: async () => ({ items: [], loading: false }),
     threadsRefresh: async () => {
       later(() => handlers?.participatedThreads({ items: participated(), loading: false }));
     },

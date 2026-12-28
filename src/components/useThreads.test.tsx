@@ -45,13 +45,13 @@ it("deux équipes : le nom de l’équipe ouverte, et où trouver les autres fil
     "dans l’équipe Réseau|Aucun fil pour l’instant dans l’équipe Réseau : répondez dans un fil, il apparaîtra ici. " +
       "Pour voir les fils d’une autre équipe, ouvrez cette équipe.",
   );
-  expect(await texte(false)).toContain("dans l’équipe Réseau. Ouvrez un canal : ses fils apparaîtront ici. Pour voir");
+  expect(await texte(false)).toBe("dans l’équipe Réseau|Aucun fil dans l’équipe Réseau.");
 });
 
 it("une seule équipe : les textes d’avant, sans rien de plus", async () => {
   setState({ teams: [equipe("!a:exemple.fr", "Projets")], teamId: "!a:exemple.fr" });
   expect(await texte(true)).toBe("|Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.");
-  expect(await texte(false)).toBe("|Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici.");
+  expect(await texte(false)).toBe("|Aucun fil dans vos canaux.");
 });
 
 it("les canaux sans équipe se disent « hors équipe » ; un nom écrit en arabe est isolé du texte autour (#333)", async () => {

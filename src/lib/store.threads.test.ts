@@ -11,6 +11,8 @@ const ROOM = "!canal:exemple.org";
 /** Ce que le store a branché sur le faux moteur. */
 let events: BackendEvents | null = null;
 let channels: Channel[] = [];
+/** Salons demandés pour « Tous les fils ». */
+const demandes: string[][] = [];
 
 vi.mock("./demo", () => ({
   // Un moteur qui ne répond rien de lui-même : l'essai envoie ses événements à la main.
@@ -25,13 +27,17 @@ vi.mock("./demo", () => ({
         sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
         roomsSnapshot: async () => ({ teams: [], channels, sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
+        threadsAll: async (roomIds: string[]) => {
+          demandes.push(roomIds);
+          return { items: [], loading: true, missing: [] };
+        },
         savedMessages: async () => [],
       } as Record<string, unknown>,
       { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, goToMessage, knownThreads, selectTeam, teamsWithUnreadThreads } = await import("./store");
+const { enterDemo, getState, goToMessage, knownThreads, searchAllThreads, threadRoomsMissing, selectTeam, teamsWithUnreadThreads } = await import("./store");
 
 const channel = (over: Partial<Channel> = {}): Channel => ({
   id: ROOM,
@@ -166,6 +172,33 @@ describe("fils connus par les canaux ouverts (#517)", () => {
       expect(getState()).toMatchObject({ teamId: B, channelId: LOIN, view: "channel" });
       expect(knownThreads(getState(), "mine")).toMatchObject([{ roomId: LOIN, fresh: true, root: { eventId: "$loin" } }]);
       expect([...teamsWithUnreadThreads(getState())]).toEqual([]);
+    });
+
+    it("« Tous les fils » : ceux que le serveur donne pour l'équipe ouverte, sans ouvrir ses canaux (#1644)", async () => {
+      demandes.length = 0;
+      void searchAllThreads([ROOM]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(demandes).toEqual([[ROOM]]);
+      expect(getState().allThreadsLoading).toBe(true);
+
+      const items = [
+        { roomId: ROOM, root: others, unread: true },
+        { roomId: LOIN, root: message("$ailleurs", 600, { thread: thread(1, 8_000) }), unread: true },
+      ];
+      events!.allThreads({ items, loading: false, missing: [LOIN] });
+      expect(shown("all")).toEqual(["$racine-autre"]);
+      expect(shown("mine")).toEqual([]);
+      // Un fil où l'on n'a pas participé ne se dit pas non lu d'après cette liste.
+      expect(knownThreads(getState(), "all")[0]?.fresh).toBe(false);
+
+      // Ouvrir le canal n'ajoute rien.
+      loaded([others, ...recent]);
+      expect(shown("all")).toEqual(["$racine-autre"]);
+      // Le canal refusé n'est pas dans l'équipe ouverte : rien à en dire ici.
+      expect(threadRoomsMissing(getState(), "all")).toBe(0);
+      selectTeam(B);
+      expect(threadRoomsMissing(getState(), "all")).toBe(1);
+      expect(threadRoomsMissing(getState(), "mine")).toBe(0);
     });
 
     it("un résultat de recherche ouvre le fil lui-même, dans son équipe", async () => {

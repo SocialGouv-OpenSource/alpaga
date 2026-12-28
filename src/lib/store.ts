@@ -446,6 +446,12 @@ export interface State {
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
+  /** Salons où cette recherche a échoué. */
+  participatedMissing: string[];
+  /** « Tous les fils » : ceux que le serveur a donnés pour les équipes ouvertes (#1644). */
+  allThreads: ParticipatedThread[];
+  allThreadsLoading: boolean;
+  allThreadsMissing: string[];
   /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
   threadsFilter: ThreadsFilter;
   /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
@@ -763,6 +769,10 @@ let state: State = {
   seenThreads: {},
   participated: [],
   participatedLoading: false,
+  participatedMissing: [],
+  allThreads: [],
+  allThreadsLoading: false,
+  allThreadsMissing: [],
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
@@ -958,6 +968,19 @@ function threadsEverywhere(s: State, filter: ThreadsFilter): ThreadEntry[] {
       known
         ? { ...known, root: { ...known.root, thread: newerThread(known.root.thread, p.root.thread) }, fresh: known.fresh || fresh }
         : { roomId: p.roomId, root: p.root, fresh },
+    );
+  }
+  // Fils des autres, que « Tous les fils » a demandés au serveur : non lus d’après les seuls
+  // accusés de lecture suivis ici, comme ceux d’un canal ouvert.
+  for (const { roomId, root } of filter === "all" ? s.allThreads : []) {
+    const id = root.eventId;
+    if (!id || !joined.has(roomId)) continue;
+    const known = byRoot.get(id);
+    byRoot.set(
+      id,
+      known
+        ? { ...known, root: { ...known.root, thread: newerThread(known.root.thread, root.thread) } }
+        : { roomId, root, fresh: unread.has(id) },
     );
   }
   const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
@@ -1252,7 +1275,30 @@ function onParticipated(update: ParticipatedUpdate) {
   setState((s) => ({
     participated: update.loading && !update.items.length ? s.participated : update.items,
     participatedLoading: update.loading,
+    participatedMissing: update.missing ?? [],
   }));
+}
+
+/** Salons dont « Fils de discussion » montre les fils : l’équipe ouverte et les conversations privées. */
+export const threadRooms = (s: State) => s.channels.filter((c) => !c.invited && inTeam(c, s.teamId)).map((c) => c.id);
+
+/** « Tous les fils » : demande au serveur ceux de ces salons. Le moteur saute ceux qu’il vient de lire. */
+export async function searchAllThreads(roomIds: string[]) {
+  try {
+    onAllThreads(await backend.threadsAll(roomIds));
+  } catch {
+    setState({ allThreadsLoading: false });
+  }
+}
+
+function onAllThreads(update: ParticipatedUpdate) {
+  setState({ allThreads: update.items, allThreadsLoading: update.loading, allThreadsMissing: update.missing ?? [] });
+}
+
+/** Nombre de salons affichés où la recherche des fils a échoué, pour l’affichage choisi. */
+export function threadRoomsMissing(s: State, filter: ThreadsFilter): number {
+  const missing = new Set(filter === "all" ? [...s.participatedMissing, ...s.allThreadsMissing] : s.participatedMissing);
+  return threadRooms(s).filter((id) => missing.has(id)).length;
 }
 
 const threadTimers = new Map<string, number>();
@@ -1404,6 +1450,10 @@ function emptyAccount(): Partial<State> {
     seenThreads: {},
     participated: [],
     participatedLoading: false,
+    participatedMissing: [],
+    allThreads: [],
+    allThreadsLoading: false,
+    allThreadsMissing: [],
     threadsRead: {},
     search: NO_FILTERS,
     searchIndex: { kind: "none" },
@@ -1720,6 +1770,7 @@ async function bind() {
     verification: (update) => state.verification && setState({ verification: update }),
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    allThreads: onAllThreads,
     savedMessages: onSavedMessages,
     recentMentions: (mentionLog) => setState({ mentionLog }),
     searchIndex: (searchIndex) => setState({ searchIndex }),

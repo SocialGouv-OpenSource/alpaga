@@ -1306,6 +1306,7 @@ pub fn run() {
             autostart::autostart_enabled,
             autostart::set_autostart,
             matrix::threads::threads_participated,
+            matrix::threads::threads_all,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
             matrix::drafts::draft_save,

@@ -536,6 +536,8 @@ pub struct MatrixService {
     fetched_targets: receipts::Fetched,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
+    /// « Tous les fils » des équipes ouvertes dans cette vue (#1644).
+    team_threads: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
     antivirus: antivirus::Antivirus,
     /// Essais seulement (#1604) : l'étape de la fermeture en cours et depuis
@@ -604,6 +606,7 @@ impl MatrixService {
             focused: StdMutex::new(HashMap::new()),
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
+            team_threads: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
             #[cfg(test)]
             fermeture_etape: Arc::new(StdMutex::new(("inactif", Instant::now()))),
@@ -1842,6 +1845,7 @@ impl MatrixService {
         self.focused.lock().unwrap().clear();
         self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
+        self.team_threads.clear();
         self.antivirus.clear();
         self.forget(|service| &service.identity);
         self.stop_asking_recovery.store(false, Ordering::Relaxed);

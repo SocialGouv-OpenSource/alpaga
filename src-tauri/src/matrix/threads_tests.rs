@@ -968,3 +968,47 @@ async fn mes_fils_d_un_canal_lu_a_moitie() {
     assert_eq!(roots(&participated(&bench).await), [ROOT_READ, ROOT_UNREAD]);
     assert_eq!(thread_requests(&server).await, 6);
 }
+
+/// « Tous les fils » ne demande que les salons nommés, ceux de tous, et une page par salon ;
+/// un salon refusé est redemandé une fois, puis nommé (#1644).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tous_les_fils_des_canaux_de_l_equipe() {
+    const REFUSE: &str = "!refuse:localhost";
+    const AILLEURS: &str = "!autre-equipe:localhost";
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let mut salon = sync_response()["rooms"]["join"][ROOM].clone();
+    salon["ephemeral"] = json!({ "events": [] });
+    let salons = json!({ REFUSE: salon.clone(), AILLEURS: salon });
+    super::unread_tests::sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": salons } })).await;
+    let read = thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);
+    threads_page_after(&server, None, json!([read]), Some("p2")).await;
+    Mock::given(method("GET"))
+        .and(path_regex("/rooms/[^/]*refuse[^/]*/threads$"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé" })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let salons = vec![ROOM.to_owned(), REFUSE.to_owned()];
+    bench.service.clone().all_threads(salons).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let update = loop {
+        if let Some(update) = bench.emitted("all-threads").pop().filter(|update| update["loading"] == json!(false)) {
+            break update;
+        }
+        assert!(Instant::now() < deadline, "recherche trop longue");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(roots(&update), [ROOT_READ], "{update:#}");
+    assert_eq!(update["missing"], json!([REFUSE]));
+    let recues = server.server().received_requests().await.unwrap();
+    let demandes: Vec<_> = recues.iter().filter(|recue| recue.url.path().ends_with("/threads")).collect();
+    assert_eq!(demandes.len(), 3, "une page, et deux essais pour le salon refusé");
+    assert!(demandes.iter().all(|demande| !demande.url.query().unwrap_or_default().contains("participated")));
+    assert!(demandes.iter().all(|demande| !demande.url.path().contains("autre-equipe")));
+
+    // La vue rouverte aussitôt : le salon lu n'est pas redemandé, et la réponse dit que c'est fini.
+    let encore = bench.service.clone().all_threads(vec![ROOM.to_owned()]).await.unwrap();
+    assert!(!encore.loading);
+    assert_eq!(encore.items.len(), 1);
+}
