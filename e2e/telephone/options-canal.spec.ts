@@ -238,22 +238,19 @@ test("seul administrateur : la fenêtre conseille de donner ce rôle avant de pa
   await expect(rangee(page, "Nadia Haddad")).toBeVisible();
 });
 
-test("réunion Visio du canal : depuis la liste, « Réunion Visio » ouvre le canal ; sans salle, « Lancer » pose son lien et l'ouvre ; avec une salle, « Rejoindre » l'ouvre (#961)", async ({
+test("réunion Visio du canal : depuis la liste, « Lancer » pose son lien dans un canal pas même ouvert, et l'ouvre ; avec une salle, « Rejoindre » l'ouvre (#961)", async ({
   page,
   depart,
 }) => {
   await noterLesOuvertures(page);
   await ouvrirDemo(page, depart);
-  // Canal jamais ouvert : ses épinglés ne sont pas tous lus, on ne sait pas s'il a une salle.
-  // « Réunion Visio » ouvre le canal, et sa feuille se rouvre : sans salle, on peut en lancer une.
-  await (await optionsDepuisLaListe(page, "général")).getByRole("button", { name: "Réunion Visio", exact: true }).tap();
-  const general = page.getByRole("region", { name: "#général", exact: true });
-  await expect(general).toBeVisible();
-  await options(page).getByRole("button", { name: "Lancer une réunion Visio" }).tap();
+  // Sans salle associée, depuis la liste (la démo a déjà lu les épinglés de « général ») : le lien
+  // d'une nouvelle salle part dans le canal, et le navigateur l'ouvre.
+  await (await optionsDepuisLaListe(page, "général")).getByRole("button", { name: "Lancer une réunion Visio" }).tap();
   await expect(options(page)).toBeHidden();
-  // Le lien d'une nouvelle salle part dans le canal, et le navigateur l'ouvre.
   await expect.poll(() => ouvertures(page)).toHaveLength(1);
   const salle = (await ouvertures(page))[0];
+  const general = await ouvrirCanal(page, "général");
   await expect(general.locator(".msg[data-id]").filter({ hasText: salle })).toHaveCount(1);
 
   // Une salle associée : on la rejoint, et rien ne part dans le canal.

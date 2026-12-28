@@ -4887,7 +4887,7 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
  * salle : il ne part que là, dans un message qui dit ce qu’il ouvre. Rend l’erreur, ou null.
  */
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
-  const pose = await poserUnLienVisio(roomId, threadRoot);
+  const pose = await postVisioLink(roomId, threadRoot);
   return "error" in pose ? pose.error : null;
 }
 
@@ -4896,10 +4896,10 @@ export async function startVisio(roomId: string, threadRoot: string | null = nul
  * pour être ouverts dans le navigateur. Rend l’erreur sinon.
  */
 export async function launchVisio(roomId: string): Promise<{ url: string } | { error: string }> {
-  return poserUnLienVisio(roomId, null);
+  return postVisioLink(roomId, null);
 }
 
-async function poserUnLienVisio(roomId: string, threadRoot: string | null): Promise<{ url: string } | { error: string }> {
+async function postVisioLink(roomId: string, threadRoot: string | null): Promise<{ url: string } | { error: string }> {
   const url = newVisioUrl();
   try {
     const text = `Réunion Visio : rejoignez la salle ${url}`;

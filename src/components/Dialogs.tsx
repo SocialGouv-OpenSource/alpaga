@@ -4229,7 +4229,6 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
   );
 }
 
-/** Épinglés d’un canal pas encore tous lus au bout de ce temps : la fenêtre fait comme s’il n’avait pas de salle (#1382). */
 /** Canaux dont les épinglés ont déjà tardé une fois pendant cette session : on ne les attend plus (#1382). */
 const gaveUpChannels = new Set<string>();
 /** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */

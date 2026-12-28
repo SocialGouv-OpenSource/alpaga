@@ -604,6 +604,8 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   // Depuis la liste, le canal n’est pas ouvert et ses épinglés ne sont pas lus : il s’ouvre, et sa
   // feuille se rouvre, qui sait alors quoi proposer.
   const depuisLaListe = () => void openChannel(c.id, true).then(() => openSheet({ kind: "channel", roomId: c.id }));
+  // Les épinglés sont lus, ou ont tardé assez : sans salle, on peut en lancer une.
+  const pret = !!pins?.complete || waitedEnough;
   return (
     <>
       <div className="m-sheet-title">{channelTitle(c)}</div>
@@ -638,16 +640,27 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
       {!c.invited && (
         <Action icon={<IconPin size={20} />} label="Messages épinglés" onClick={epingles} />
       )}
-      {/* La réunion Visio du canal. Sans salle connue, rien ne se propose tant que les épinglés ne
-          sont pas tous lus : en lancer une autre serait en créer une de trop. */}
-      {!c.invited && salle && (
-        <Action icon={<IconVideo size={20} />} label="Rejoindre la réunion Visio" onClick={() => openExternal(salle)} />
-      )}
-      {!c.invited && !salle && fromList && (
-        <Action icon={<IconVideo size={20} />} label="Réunion Visio" onClick={depuisLaListe} />
-      )}
-      {!c.invited && !salle && !fromList && (pins?.complete || waitedEnough) && (
-        <Action icon={<IconVideo size={20} />} label="Lancer une réunion Visio" onClick={() => void lancer()} />
+      {/* La réunion Visio du canal (#961), une ligne à sa place dès l'ouverture : une ligne qui
+          paraît après coup décale les autres sous le doigt. Sans salle connue, elle attend, inactive,
+          que les épinglés soient tous lus — en lancer une autre serait en créer une de trop — puis
+          dit « Lancer ». Inactive mais atteignable (#172) : VoiceOver et TalkBack disent qu'elle
+          cherche. Depuis la liste, rien ne se cherche tant que le canal n'est pas ouvert :
+          « Réunion Visio » l'ouvre. */}
+      {!c.invited && (
+        <>
+          {salle ? (
+            <Action icon={<IconVideo size={20} />} label="Rejoindre la réunion Visio" onClick={() => openExternal(salle)} />
+          ) : pret ? (
+            <Action icon={<IconVideo size={20} />} label="Lancer une réunion Visio" onClick={() => void lancer()} />
+          ) : fromList ? (
+            <Action icon={<IconVideo size={20} />} label="Réunion Visio" onClick={depuisLaListe} />
+          ) : (
+            <button type="button" className="m-sheet-item" aria-disabled="true">
+              <IconVideo size={20} />
+              <span className="m-sheet-label">Recherche d'une réunion Visio…</span>
+            </button>
+          )}
+        </>
       )}
       {!isDirect(c) && !c.invited && (
         <Action icon={<IconUserPlus size={20} />} label="Inviter des personnes" onClick={() => openModal("invite", c.id)} />

@@ -27,12 +27,13 @@ let ouverts: string[];
 const attendre = () => act(() => vi.advanceTimersByTimeAsync(2_000));
 const libelles = () => [...container.querySelectorAll("button")].map((b) => b.textContent ?? "");
 const feuille = () => container.querySelector<HTMLElement>('[role="dialog"]');
+const bouton = (texte: string) => {
+  const trouve = [...container.querySelectorAll("button")].find((b) => b.textContent === texte);
+  if (!trouve) throw new Error(`pas de bouton « ${texte} » : ${libelles().join(" | ")}`);
+  return trouve;
+};
 const toucher = async (texte: string) => {
-  await act(async () => {
-    const trouve = [...container.querySelectorAll("button")].find((b) => b.textContent === texte);
-    if (!trouve) throw new Error(`pas de bouton « ${texte} » : ${libelles().join(" | ")}`);
-    trouve.click();
-  });
+  await act(async () => bouton(texte).click());
   await attendre();
 };
 const options = (roomId: string, fromList = false) =>
@@ -106,29 +107,41 @@ it("aucune salle, épinglés lus : « Lancer une réunion Visio » pose le lien 
   expect(dernierMessage("general")).toMatch(/rejoignez la salle/);
 });
 
-it("épinglés pas encore tous lus : rien ne se lance pendant l'attente ; une salle qui arrive, on la rejoint", async () => {
+it("épinglés pas encore tous lus : la ligne est là dès l'ouverture, inactive ; une salle qui arrive, on la rejoint", async () => {
   await ouvrir(MIGRATION);
   const salleEpinglee = getState().pins[MIGRATION]?.items ?? [];
   expect(salleEpinglee.length).toBeGreaterThan(0);
   await ouvrir("general");
   await epingles("general", [], false);
   await options("general");
-  expect(libelles()).not.toContain("Lancer une réunion Visio");
-  expect(libelles()).not.toContain("Rejoindre la réunion Visio");
+  // Une ligne qui paraîtrait après coup décalerait les autres sous le doigt : elle est là, inactive.
+  const aLOuverture = libelles();
+  const recherche = bouton("Recherche d'une réunion Visio…");
+  // Inactive mais atteignable (#172) : un lecteur d'écran dit qu'elle cherche.
+  expect(recherche.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => recherche.click());
+  expect(feuille()).not.toBeNull();
+  expect(messages("general").some((m) => /rejoignez la salle/.test(m.body))).toBe(false);
 
   await epingles("general", salleEpinglee, false);
-  expect(libelles()).toContain("Rejoindre la réunion Visio");
+  expect(libelles()).toHaveLength(aLOuverture.length);
+  expect(libelles()).not.toContain("Recherche d'une réunion Visio…");
   await toucher("Rejoindre la réunion Visio");
   expect(ouverts).toEqual([SALLE]);
 });
 
-it("sans salle à la fin de l'attente : « Lancer une réunion Visio » se propose", async () => {
+it("sans salle à la fin de l'attente : la ligne devient « Lancer une réunion Visio », sans en déplacer d'autre", async () => {
   await ouvrir("general");
   await epingles("general", [], false);
   await options("general");
-  expect(libelles()).not.toContain("Lancer une réunion Visio");
+  const aLOuverture = libelles();
+  expect(aLOuverture).toContain("Recherche d'une réunion Visio…");
   await act(() => vi.advanceTimersByTimeAsync(5_500));
-  expect(libelles()).toContain("Lancer une réunion Visio");
+  expect(libelles()).toHaveLength(aLOuverture.length);
+  expect(libelles()).not.toContain("Recherche d'une réunion Visio…");
+  await toucher("Lancer une réunion Visio");
+  expect(ouverts).toHaveLength(1);
+  expect(dernierMessage("general")).toContain(ouverts[0]);
 });
 
 it("depuis la liste, épinglés pas encore lus : « Réunion Visio » ouvre le canal, puis sa feuille sait quoi proposer", async () => {
