@@ -47,7 +47,7 @@ jobs:
           workspaces: src-tauri -> target
           save-if: false
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       # Tauri lie la bibliothèque d'exécution de Microsoft dans l'app. `-MT` le demande aussi au C++
       # de la voix : sans lui, l'édition de liens échoue. Posé ici et pas sur le job, où il

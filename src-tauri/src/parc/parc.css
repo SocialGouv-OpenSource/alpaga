@@ -103,12 +103,18 @@ nav .etiquette[aria-pressed=true]{background:var(--plein);border-color:var(--ton
 .pages button,#exemples button{border:1px solid var(--bord);min-height:32px;padding:.5em 1em;border-radius:.76em;color:var(--texte)}
 
 footer{display:grid;gap:.5em}
-.commandes{display:flex;gap:.8em;align-items:stretch}
+.commandes{display:flex;flex-wrap:wrap;gap:.8em;align-items:stretch}
 #micro,#continuer{display:flex;align-items:center;justify-content:center;gap:.6em;min-height:44px;padding:0 1.1em;border-radius:1em;border:1px solid var(--bord);font-weight:650;white-space:nowrap}
 #micro[data-etat=ouverture]{border-style:dashed}
-/* Ouvert : un fond plein, un mot et un voyant. Jamais la couleur seule. */
-#micro[data-etat=ouvert]{background:#ffd479;border-color:#ffd479;color:#2b1c00}
-#micro i{display:none;width:.75em;height:.75em;border-radius:50%;background:#a3150c;transform:scale(calc(.8 + var(--niveau,0)*1.2))}
+/* Ouvert : un fond plein, un mot et un voyant. Jamais la couleur seule. Toute la salle doit le lire :
+   il suit la hauteur de la page (56 px sur 1080), sans dépasser sa part de la largeur ni descendre
+   sous le texte ordinaire. `--haut` et `--large` : comme `--centieme`, voir en tête. Si la police du
+   poste est trop large pour la page, son texte passe à la ligne : il ne sort pas, et garde sa taille. */
+#micro[data-etat=ouvert]{background:#ffd479;border-color:#ffd479;color:#2b1c00;font-size:max(var(--u),min(5.2*var(--haut,1vh),var(--part,3.2)*var(--large,1vw)));line-height:1.2;gap:.4em;padding:0 .5em;border-radius:.35em;white-space:normal}
+#micro[data-etat=ouvert] svg{width:1.2em;height:1.2em}
+/* Le champ passe à la ligne plutôt que de se serrer à côté de lui. */
+#micro[data-etat=ouvert]~form{flex-basis:14em}
+#micro i{display:none;flex:none;width:.75em;height:.75em;border-radius:50%;background:#a3150c;transform:scale(calc(.8 + var(--niveau,0)*.5))}
 #micro[data-etat=ouvert] i{display:block}
 /* Une phrase attend son texte : le voyant plein devient un anneau ouvert, qui tourne si rien ne l'interdit. */
 #micro[data-attente] i{width:1.05em;height:1.05em;margin:-.15em;background:none;border:.2em solid #a3150c;border-right-color:transparent;transform:none;animation:attente 1.4s linear infinite}
@@ -129,8 +135,19 @@ form input:focus-visible{outline:none}
 #actualiser{flex:none;min-height:32px;padding:0 .9em;border-radius:.7em;border:1px solid var(--bord);color:var(--texte);font-weight:600}
 #actualiser[aria-disabled=true]{color:var(--doux);cursor:default}
 
-dialog{background:#131e30;color:var(--texte);width:min(700px,92vw);max-height:92dvh;overflow:auto;border:1px solid var(--bord);border-radius:1.2em;padding:1.6em;font-size:max(15px,1em)}
-dialog::backdrop{background:#040911be}
+dialog{background:#131e30;color:var(--texte);width:min(700px,92vw);overflow:auto;border:1px solid var(--bord);border-radius:1.2em;padding:1.6em;font-size:max(15px,1em)}
+/* Micro ouvert, `mur.js` donne la hauteur du pied : l'aide reste au-dessus, et le voile aussi. */
+dialog{bottom:var(--pied,0px);max-height:max(50dvh,calc(92dvh - var(--pied,0px)))}
+dialog::backdrop{background:linear-gradient(#040911be calc(100% - var(--pied,0px)),transparent 0)}
+/* Les deux boutons du pied, que l'aide rend inerte : ceux-ci s'atteignent au clavier. */
+#guide-micro{display:flex;flex-wrap:wrap;gap:.8em;margin-top:1em}
+#guide-micro button{min-height:44px;padding:.2em 1.1em;border-radius:1em;border:1px solid var(--bord);font-weight:650}
+#guide-micro .couper{background:#ffd479;border-color:#ffd479;color:#2b1c00}
+/* Annoncé seulement : le pied l'écrit déjà. */
+#guide-etat{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#salle{margin-top:1em;border-top:1px solid var(--trait)}
+#salle h3{margin:1em 0 0;font-size:1em}
+#salle p{margin-top:.4em}
 dialog p,dialog ul{margin:1em 0 0;color:#ccdbed;line-height:1.5}
 dialog ul{padding-left:1.2em}
 kbd{font:inherit;font-weight:650;color:var(--texte);border:1px solid var(--bord);border-radius:.35em;padding:0 .4em}
@@ -153,9 +170,11 @@ html[data-plein] button,[data-plein] #accueil,[data-plein] #plein,[data-plein] #
   #scene{flex:none;height:max(62dvh,280px)}
   #panneau,#panneau.fiche{width:100%}
   .resultats,.resultats.paire{grid-template-columns:repeat(auto-fill,minmax(min(100%,10em),1fr))}
-  .bas,.commandes{flex-wrap:wrap}
+  .bas{flex-wrap:wrap}
+  #micro{--part:6.4}
   /* Le bouton de plus ne serre pas le champ : il lui laisse une ligne. */
   #continuer:not([hidden])~form{flex-basis:100%}
 }
-@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tuile:hover,.tuile:focus-visible,.tuile.choisie{transform:none}}
-@media(forced-colors:active){.tuile,.option{border:1px solid ButtonText}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.tuile:hover,.tuile:focus-visible,.tuile.choisie{transform:none}#micro i{transform:none}}
+/* Le système efface les fonds : le bouton ouvert garde un trait épais, et le voyant sa forme. */
+@media(forced-colors:active){.tuile,.option{border:1px solid ButtonText}#micro[data-etat=ouvert]{border-width:.08em}#micro i{forced-color-adjust:none;background:ButtonText}#micro[data-attente] i{background:none;border-color:ButtonText;border-right-color:transparent}}

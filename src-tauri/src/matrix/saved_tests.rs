@@ -34,6 +34,10 @@ const TS: u64 = 1_765_000_000_000;
 const LIST_PATH: &str = r"^/_matrix/client/v3/user/[^/]+/account_data/fr\.gouv\.social\.alpaga\.saved_messages$";
 
 /// Une session ouverte sur le faux serveur.
+///
+/// La synchronisation glissante de l'app y reçoit la réponse sans rien de
+/// neuf du banc (`mock_server()`) : refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s (#1425).
 async fn open_session(server: &MatrixMockServer) -> Bench {
     server.mock_versions().ok().mount().await;
     let bench = Bench::new();

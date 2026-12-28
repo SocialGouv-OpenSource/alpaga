@@ -87,7 +87,7 @@ a_supprimer() {
 adresse_donne() { # adresse_donne <vX.Y.Z>
   local _
   for _ in $(seq 1 24); do
-    lue=$(curl -fsSL --max-time 20 "https://github.com/$DEPOT/releases/latest/download/latest.json" 2>/dev/null | jq -r .version 2>/dev/null || true)
+    lue=$(curl --proto '=https' -fsSL --max-time 20 "https://github.com/$DEPOT/releases/latest/download/latest.json" 2>/dev/null | jq -r .version 2>/dev/null || true)
     [ "v$lue" != "$1" ] || return 0
     sleep "$ATTENTE"
   done

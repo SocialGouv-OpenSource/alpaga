@@ -8,8 +8,9 @@ name: Alpaga
 queries:
   - uses: security-extended
 
-# Ce qui n'est pas notre code. La même liste que dans SonarQube Cloud (`docs/securite.md`).
-# Les essais restent analysés.
+# Ce qui n'est pas notre code (la même liste que dans SonarQube Cloud, `docs/securite.md`), et les
+# essais. GitHub n'admet ce réglage que pour un code analysé sans compilation : c'est notre cas,
+# Rust compris.
 paths-ignore:
   # Les copies de ruma (COPIE.md dans chaque dossier) : le code d'un autre projet, avec un
   # changement chacune.
@@ -19,5 +20,11 @@ paths-ignore:
   # Le code généré par Tauri pour Android. C'est du Kotlin, que ce workflow n'analyse pas :
   # la ligne ne servira que le jour où il l'analysera.
   - src-tauri/gen/android/buildSrc
-  # Les captures de référence : des images. Même remarque.
-  - e2e/captures
+  # Les fichiers d'essais (#1450) : une valeur fictive y passait pour un secret, un message
+  # d'assertion pour une écriture dans le journal. Aucun n'entre dans l'app publiée. Un essai
+  # écrit dans le fichier du code qu'il éprouve (`#[cfg(test)]`) reste analysé : un chemin ne l'en
+  # sépare pas. `src-tauri/src/essai_demarrage.rs` est du code de l'app : ne pas l'écarter ici.
+  - "**/*_tests.rs"
+  - "**/essais.rs"
+  - tui/app/tests
+  - e2e

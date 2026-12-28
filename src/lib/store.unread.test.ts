@@ -12,6 +12,9 @@ let events: BackendEvents | null = null;
 let channels: Channel[] = [];
 /** Appels du store au moteur : « lu » ou « non lu », avec le salon. */
 const calls: string[] = [];
+/** Canal dont l'ouverture attend le serveur, jusqu'à sa réponse. */
+let slow: string | null = null;
+let answer = Promise.resolve();
 
 vi.mock("./demo", () => ({
   createDemoBackend: (): Backend =>
@@ -26,6 +29,7 @@ vi.mock("./demo", () => ({
         roomsSnapshot: async () => ({ teams: [], channels, sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
         savedMessages: async () => [],
+        timelineOpen: (roomId: string) => (roomId === slow ? answer : Promise.resolve()),
         markRead: async (roomId: string, threadRoot?: string | null) => {
           if (!threadRoot) calls.push(`lu ${roomId}`);
         },
@@ -135,6 +139,23 @@ describe("marquer un canal comme non lu (#498)", () => {
     events?.rooms({ teams: [], channels: [channel(ROOM), channel(OTHER, { unread: true })], sections: [], sectionOrder: [] });
     await openChannel(OTHER);
     expect(calls).toEqual([`non lu ${OTHER}`, `lu ${OTHER}`]);
+  });
+
+  it("un canal quitté avant de s'ouvrir n'est pas marqué lu (#1549)", async () => {
+    let opened = () => {};
+    answer = new Promise((resolve) => (opened = resolve));
+    slow = OTHER;
+    events?.rooms({ teams: [], channels: [channel(ROOM), channel(OTHER, { unread: true })], sections: [], sectionOrder: [] });
+    const opening = openChannel(OTHER, true);
+    await openChannel(ROOM, true);
+    opened();
+    await opening;
+    expect(calls).toEqual([]);
+
+    // Resté sur le canal, il est lu.
+    await openChannel(OTHER, true);
+    expect(calls).toEqual([`lu ${OTHER}`]);
+    slow = null;
   });
 
   it("« Marquer comme lu » le lit tout de suite et lève la garde", async () => {

@@ -12,6 +12,8 @@ describe("seconde lecture du PARC", () => {
     for (const [a, b] of [["Bigorneau", "bigornot"], ["Écluse", "éclusse"], ["Téléphérique", "télé férik"], ["Coquelicot", "cocliko"], ["Edelweiss", "édelvess"]])
       expect(Math.abs(sonore(a).length - sonore(b).length), `${a} ${b}`).toBeLessThanOrEqual(1);
     expect(sonore("Nénuphar")).toBe(sonore("nénufard"));
+    // Les lettres muettes s'en vont à la fin seulement, toutes, et ne laissent parfois rien.
+    expect(["Bastide", "Tétards", "têtes", ""].map(sonore)).toEqual(["basti", "tetar", "", ""]);
   });
 
   it("le bon nom est parmi les plus proches de ce qui est mal écrit", () => {
