@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{
     Stream, StreamExt, pin_mut,
     stream::{BoxStream, SelectAll},
@@ -204,6 +204,9 @@ mod state_messages_tests;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+mod turns;
+#[cfg(test)]
+mod turns_tests;
 pub(crate) mod unmarked;
 #[cfg(test)]
 mod unread_tests;
@@ -268,6 +271,9 @@ const QUOTES_AT_ONCE: usize = 4;
 /// Au-delà, un message cité est dit introuvable : le SDK réessaie sans limite
 /// un serveur en panne.
 const QUOTE_PATIENCE: Duration = Duration::from_secs(30);
+/// Au-delà, la réponse à un message que l'appareil n'a pas gardé est refusée (#1631) : le SDK
+/// insiste un quart d'heure, et les messages suivants attendent leur tour.
+const REPLY_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 15 });
 /// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
 const THREAD_PAGE_RETRIES: usize = 3;
 
@@ -443,6 +449,8 @@ pub struct MatrixService {
     /// (`digest/run.rs`).
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_erasures: tokio::sync::watch::Sender<u64>,
+    /// L'ordre des messages envoyés dans chaque canal (#1631).
+    turns: turns::Turns,
     access_rules: StdMutex<HashMap<String, AccessRule>>,
     /// Ce que la synthèse a annoncé de ses canaux, pour l'annoncer de nouveau
     /// quand la liste des salons le change (`digest.rs`).
@@ -546,6 +554,7 @@ impl MatrixService {
             digest_handle: StdMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_erasures: tokio::sync::watch::Sender::new(0),
+            turns: turns::Turns::default(),
             access_rules: StdMutex::new(HashMap::new()),
             digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
             access_asked: StdMutex::new(None),
@@ -3928,9 +3937,26 @@ impl MatrixService {
         timeline.paginate_backwards(40).await.context("chargement de l'historique")
     }
 
+    /// Un envoi, à son tour dans ce canal (`turns.rs`, #1631). Refusé si le compte a changé
+    /// pendant l'attente : il ne part pas au nom d'un autre.
+    fn in_turn<F: Future<Output = Result<()>> + Send>(
+        self: Arc<Self>,
+        room_id: &str,
+        send: F,
+    ) -> impl Future<Output = Result<()>> + Send + use<F> {
+        let account = |this: &Self| this.me.lock().unwrap().as_ref().map(|me| me.user_id.clone());
+        let (this, author) = (self.clone(), account(&self));
+        self.turns.take(room_id, async move {
+            if author.is_some() && account(&this) != author {
+                bail!("session fermée avant l'envoi");
+            }
+            send.await
+        })
+    }
+
     /// Envoie un message tapé en Markdown, avec ses mentions (voir `compose`).
     /// `reply_to` : message cité (#603), comme une réponse de Tchap.
-    pub async fn send_message(
+    pub fn send_message(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
@@ -3938,43 +3964,62 @@ impl MatrixService {
         mentions: Option<compose::OutgoingMentions>,
         link_previews: Vec<previews::OutgoingPreview>,
         reply_to: Option<String>,
-    ) -> Result<()> {
-        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
-        let mut extra = previews::outgoing(&link_previews, &body);
-        if let Some(extra) = extra.as_mut() {
-            let room = timeline.room();
-            previews::attach_images(&room.client(), room.encryption_state().is_encrypted(), extra, &link_previews)
-                .await;
-        }
-        let content = compose::message_content(body, mentions)?;
-        let content = match reply_to {
-            // Le SDK pose `m.in_reply_to` et mentionne l'auteur cité, comme
-            // Element. Dans un fil, la réponse y reste.
-            Some(event_id) => {
-                let enforce_thread = match thread_root {
-                    Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
-                    None => EnforceThread::MaybeThreaded,
-                };
-                let reply =
-                    Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
-                timeline.room().make_reply_event(content, reply).await.context("réponse au message cité")?
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), room_id.clone());
+        self.in_turn(&to, async move {
+            let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
+            let mut extra = previews::outgoing(&link_previews, &body);
+            if let Some(extra) = extra.as_mut() {
+                let room = timeline.room();
+                previews::attach_images(&room.client(), room.encryption_state().is_encrypted(), extra, &link_previews)
+                    .await;
             }
-            None => content.with_relation(None),
-        };
-        sending::wake(timeline.room());
-        timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
-        Ok(())
+            let content = compose::message_content(body, mentions)?;
+            let content = match reply_to {
+                // Le SDK pose `m.in_reply_to` et mentionne l'auteur cité, comme
+                // Element. Dans un fil, la réponse y reste.
+                Some(event_id) => {
+                    let enforce_thread = match thread_root {
+                        Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
+                        None => EnforceThread::MaybeThreaded,
+                    };
+                    let reply =
+                        Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
+                    {
+                        let made = timeline.room().make_reply_event(content, reply);
+                        tokio::time::timeout(REPLY_PATIENCE, made)
+                            .await
+                            .map_err(|_| {
+                                anyhow!("le serveur n'a pas donné à temps le message cité. Réessayez dans un moment.")
+                            })?
+                            .context("réponse au message cité")?
+                    }
+                }
+                None => content.with_relation(None),
+            };
+            sending::wake(timeline.room());
+            timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+            Ok(())
+        })
     }
 
     /// « /me » (#742) : une action à la troisième personne (`m.emote`), comme
     /// dans Element et Mattermost. En Markdown, sans mention ni aperçu.
-    pub async fn send_emote(self: Arc<Self>, room_id: String, thread_root: Option<String>, body: String) -> Result<()> {
-        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
-        sending::wake(timeline.room());
-        timeline.send(content.into()).await.context("envoi du message")?;
-        Ok(())
+    pub fn send_emote(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        body: String,
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), room_id.clone());
+        self.in_turn(&to, async move {
+            let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
+            sending::wake(timeline.room());
+            timeline.send(content.into()).await.context("envoi du message")?;
+            Ok(())
+        })
     }
 
     /// Transfère un message vers un autre salon (#616), comme Element : son
@@ -3982,46 +4027,49 @@ impl MatrixService {
     /// envoi, mêmes informations de fichier). Sans relation ni `m.mentions` :
     /// ni fil, ni réponse, et personne n'est prévenu à nouveau. Un fichier
     /// chiffré porte sa clé : il ne part que vers un salon chiffré.
-    pub async fn forward_message(
+    pub fn forward_message(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
         event_id: String,
         to_room_id: String,
-    ) -> Result<()> {
-        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        let item = timeline.item_by_event_id(&EventId::parse(&event_id)?).await.context("message introuvable")?;
-        let message = item.content().as_message().context("ce message ne peut pas être transféré")?;
-        // Le texte transféré n'a ni la citation de repli d'une réponse ni son HTML (`<mx-reply>`),
-        // qui citent un autre message et son auteur ; il garde ses lignes citées tapées.
-        let kind = match message.msgtype() {
-            MessageType::Text(_) => "text",
-            MessageType::Notice(_) => "notice",
-            MessageType::Emote(_) => "emote",
-            _ => "other",
-        };
-        let text = message_text(&item, message, kind, message.is_edited());
-        let mut msgtype = message.msgtype().clone();
-        if let MessageType::Text(content) = &mut msgtype {
-            content.body = text;
-            content.formatted.iter_mut().for_each(without_html_reply);
-        } else if let MessageType::Notice(content) = &mut msgtype {
-            content.body = text;
-            content.formatted.iter_mut().for_each(without_html_reply);
-        } else if let MessageType::Emote(content) = &mut msgtype {
-            content.body = text;
-            content.formatted.iter_mut().for_each(without_html_reply);
-        }
-        let client = self.client().await?;
-        let target = client.get_room(&RoomId::parse(&to_room_id)?).context("canal introuvable")?;
-        if encrypted_media(&msgtype) && !target.encryption_state().is_encrypted() {
-            return Err(anyhow!(
-                "Ce fichier est chiffré\u{a0}: il ne peut être transféré que vers un canal chiffré, pour ne pas y laisser sa clé en clair."
-            ));
-        }
-        sending::wake(&target);
-        target.send_queue().send(RoomMessageEventContent::new(msgtype).into()).await.context("transfert du message")?;
-        Ok(())
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), to_room_id.clone());
+        self.in_turn(&to, async move {
+            let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let item = timeline.item_by_event_id(&EventId::parse(&event_id)?).await.context("message introuvable")?;
+            let message = item.content().as_message().context("ce message ne peut pas être transféré")?;
+            // Le texte transféré n'a ni la citation de repli d'une réponse ni son HTML (`<mx-reply>`),
+            // qui citent un autre message et son auteur ; il garde ses lignes citées tapées.
+            let kind = match message.msgtype() {
+                MessageType::Text(_) => "text",
+                MessageType::Notice(_) => "notice",
+                MessageType::Emote(_) => "emote",
+                _ => "other",
+            };
+            let text = message_text(&item, message, kind, message.is_edited());
+            let mut msgtype = message.msgtype().clone();
+            if let MessageType::Text(content) = &mut msgtype {
+                content.body = text;
+                content.formatted.iter_mut().for_each(without_html_reply);
+            } else if let MessageType::Notice(content) = &mut msgtype {
+                content.body = text;
+                content.formatted.iter_mut().for_each(without_html_reply);
+            } else if let MessageType::Emote(content) = &mut msgtype {
+                content.body = text;
+                content.formatted.iter_mut().for_each(without_html_reply);
+            }
+            let client = this.client().await?;
+            let target = client.get_room(&RoomId::parse(&to_room_id)?).context("canal introuvable")?;
+            if encrypted_media(&msgtype) && !target.encryption_state().is_encrypted() {
+                return Err(anyhow!(
+                    "Ce fichier est chiffré\u{a0}: il ne peut être transféré que vers un canal chiffré, pour ne pas y laisser sa clé en clair."
+                ));
+            }
+            sending::wake(&target);
+            target.send_queue().send(RoomMessageEventContent::new(msgtype).into()).await.context("transfert du message")?;
+            Ok(())
+        })
     }
 
     /// Vote à un sondage (#627), ou change son vote : la réponse remplace la
@@ -4044,40 +4092,45 @@ impl MatrixService {
     /// question, de 2 à 20 réponses, votes visibles tout de suite ou à la
     /// clôture, une ou plusieurs réponses possibles. Le texte de repli liste
     /// les réponses, pour les clients sans sondages.
-    pub async fn poll_create(
+    pub fn poll_create(
         self: Arc<Self>,
         room_id: String,
         question: String,
         answers: Vec<String>,
         disclosed: bool,
         max_selections: u64,
-    ) -> Result<()> {
-        let question = question.trim().to_owned();
-        let answers: Vec<String> = answers.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
-        if question.is_empty() {
-            return Err(anyhow!("Le sondage n'a pas de question."));
-        }
-        // ruma accepte une seule réponse ; Tchap et Element en demandent deux.
-        if answers.len() < 2 {
-            return Err(anyhow!("Un sondage a de 2 à 20 réponses."));
-        }
-        let choices: Vec<UnstablePollAnswer> = answers
-            .iter()
-            .enumerate()
-            .map(|(i, text)| UnstablePollAnswer::new(format!("reponse-{}", i + 1), text))
-            .collect();
-        let choices =
-            UnstablePollAnswers::try_from(choices).map_err(|_| anyhow!("Un sondage a de 2 à 20 réponses."))?;
-        let mut block = UnstablePollStartContentBlock::new(question.clone(), choices);
-        block.kind = if disclosed { PollKind::Disclosed } else { PollKind::Undisclosed };
-        // Déjà de 2 à 20 réponses : la borne haute ne passe pas sous la basse.
-        block.max_selections = UInt::from(max_selections.clamp(1, answers.len() as u64) as u32);
-        let listed: Vec<String> = answers.iter().enumerate().map(|(i, text)| format!("{}. {text}", i + 1)).collect();
-        let content = NewUnstablePollStartEventContent::plain_text(format!("{question}\n{}", listed.join("\n")), block);
-        let timeline = self.timeline(&room_id, None).await?;
-        sending::wake(timeline.room());
-        timeline.send(UnstablePollStartEventContent::New(content).into()).await.context("envoi du sondage")?;
-        Ok(())
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), room_id.clone());
+        self.in_turn(&to, async move {
+            let question = question.trim().to_owned();
+            let answers: Vec<String> = answers.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
+            if question.is_empty() {
+                return Err(anyhow!("Le sondage n'a pas de question."));
+            }
+            // ruma accepte une seule réponse ; Tchap et Element en demandent deux.
+            if answers.len() < 2 {
+                return Err(anyhow!("Un sondage a de 2 à 20 réponses."));
+            }
+            let choices: Vec<UnstablePollAnswer> = answers
+                .iter()
+                .enumerate()
+                .map(|(i, text)| UnstablePollAnswer::new(format!("reponse-{}", i + 1), text))
+                .collect();
+            let choices =
+                UnstablePollAnswers::try_from(choices).map_err(|_| anyhow!("Un sondage a de 2 à 20 réponses."))?;
+            let mut block = UnstablePollStartContentBlock::new(question.clone(), choices);
+            block.kind = if disclosed { PollKind::Disclosed } else { PollKind::Undisclosed };
+            // Déjà de 2 à 20 réponses : la borne haute ne passe pas sous la basse.
+            block.max_selections = UInt::from(max_selections.clamp(1, answers.len() as u64) as u32);
+            let listed: Vec<String> =
+                answers.iter().enumerate().map(|(i, text)| format!("{}. {text}", i + 1)).collect();
+            let content =
+                NewUnstablePollStartEventContent::plain_text(format!("{question}\n{}", listed.join("\n")), block);
+            let timeline = this.timeline(&room_id, None).await?;
+            sending::wake(timeline.room());
+            timeline.send(UnstablePollStartEventContent::New(content).into()).await.context("envoi du sondage")?;
+            Ok(())
+        })
     }
 
     /// Clôt son sondage (#637) : plus de vote, et les résultats deviennent

@@ -67,6 +67,7 @@ Dans `matrix/`, un module par domaine :
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
 | `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap |
 | `unmarked.rs` | Texte d’un message sans ses marques de mise en forme, pour les citations et les notifications. La page a sa version (`quotePreview`) ; les deux lisent les exemples de `src/lib/sans-marques.json`, et ceux de `src/lib/citation-de-repli.json` pour la citation de repli d’une réponse (`strip_reply_fallback`, `stripReplyFallback`) |
+| `turns.rs` | L’ordre des envois : dans un canal, un message n’en double pas un autre avant la file d’envoi du SDK |
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |
 | `threads.rs`, `mentions.rs`, `reminders.rs`, `saved.rs`, `drafts.rs` | « Mes fils », mentions récentes, rappels, messages enregistrés, brouillons |
 | `search.rs` | Recherche : index local chiffré |

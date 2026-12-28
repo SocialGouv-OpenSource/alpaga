@@ -12,10 +12,16 @@ let events: BackendEvents | null = null;
 let channels: Channel[] = [];
 /** Appels du store au moteur, avec leurs arguments. */
 const calls: unknown[][] = [];
+/** Ce que le moteur attend avant de refuser un message ; null : il les prend. */
+let refusal: Promise<void> | null = null;
 const note =
   (name: string, result?: unknown) =>
   async (...args: unknown[]) => {
     calls.push([name, ...args]);
+    if (refusal && name.startsWith("send")) {
+      await refusal;
+      throw new Error("refusé");
+    }
     return result;
   };
 
@@ -50,7 +56,7 @@ vi.mock("./demo", () => ({
 }));
 
 const store = await import("./store");
-const { enterDemo, getState, openChannel, send, setDraft } = store;
+const { enterDemo, getState, onSession, openChannel, send, setDraft } = store;
 
 const channel = (id: string, over: Partial<Channel> = {}): Channel => ({
   id,
@@ -98,6 +104,7 @@ describe("commandes « / » (#742)", () => {
   });
 
   afterEach(() => {
+    refusal = null;
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -121,6 +128,38 @@ describe("commandes « / » (#742)", () => {
     expect(calls).toEqual([]);
     expect(getState().drafts[ROOM]).toBe("/statut en réunion");
     expect(getState().toast).toMatch(/Commande inconnue.*\/statut/);
+  });
+
+  it.each([
+    ["un message", "Bonjour"],
+    ["une action", "/me arrive"],
+  ])("%s refusé après coup : son texte revient, devant ce qui s'est tapé depuis (#1631)", async (_, text) => {
+    let refuse = () => {};
+    refusal = new Promise((resolve) => (refuse = resolve));
+    setDraft(ROOM, text);
+    const sending = send(ROOM, null, text);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(getState().drafts[ROOM]).toBe("");
+    setDraft(ROOM, "La suite");
+    refuse();
+    await sending;
+    // Un avis répété s'efface 100 ms avant de revenir (`notify`).
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getState().drafts[ROOM]).toBe(`${text}\nLa suite`);
+    expect(getState().toast).toBe("Message non envoyé\u00a0: refusé");
+  });
+
+  it("refusé après un changement de compte : le texte ne passe pas au compte suivant (#1631)", async () => {
+    let refuse = () => {};
+    refusal = new Promise((resolve) => (refuse = resolve));
+    setDraft(ROOM, "Bonjour");
+    const sending = send(ROOM, null, "Bonjour");
+    await vi.advanceTimersByTimeAsync(10);
+    onSession({ kind: "loggedOut", error: null });
+    onSession({ kind: "ready", userId: "@suivant:exemple.org", displayName: "Suivant", avatar: null, verified: true });
+    refuse();
+    await sending;
+    expect(getState().drafts[ROOM] ?? "").toBe("");
   });
 
   it("« // » envoie le texte avec un seul « / »", async () => {

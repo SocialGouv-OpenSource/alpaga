@@ -2673,7 +2673,22 @@ function resetDrafts() {
 const setMentionRefs = (key: string, refs: MentionRef[]) =>
   setState((s) => ({ mentionRefs: { ...s.mentionRefs, [key]: refs } }));
 
+/** Le compte ouvert, ou null. */
+const account = () => (state.session.kind === "ready" ? state.session.userId : null);
+
+/**
+ * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
+ * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
+ */
+function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
+  if (account() !== author) return;
+  const since = state.drafts[key] ?? "";
+  setDraft(key, since.trim() ? `${text}\n${since}` : text);
+  setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+}
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
+  const author = account();
   let text = body.trim();
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
@@ -2689,8 +2704,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     setMentionRefs(key, []);
     const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs);
     if (failure !== null) {
-      setDraft(key, body);
-      setMentionRefs(key, refs);
+      giveBack(author, key, body, refs);
       if (failure) notify(failure);
     }
     return;
@@ -2720,9 +2734,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
-    setDraft(key, text);
-    setMentionRefs(key, refs);
-    if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
+    giveBack(author, key, text, refs);
+    if (reply && account() === author) setState((s) => ({ replying: { [key]: reply, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
