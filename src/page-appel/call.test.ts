@@ -133,6 +133,7 @@ function fake() {
     presence: {
       enter: vi.fn(),
       leave: vi.fn(() => Promise.resolve()),
+      departed: vi.fn(() => Promise.resolve()),
       inside: () => state.inside,
       others: () => state.others,
     },
@@ -256,6 +257,36 @@ it("rien n'est publié dans la salle retrouvée avant que les clés y soient", a
   placed();
   await vi.advanceTimersByTimeAsync(100);
   expect(rooms[1].opened).toEqual(["audio", "video"]);
+});
+
+it("rejoindre attend la fin du départ en cours : rien de lui ne suit la nouvelle entrée", async () => {
+  const { deps, call, told } = await joined();
+  let gone = () => {};
+  const departure = new Promise<void>((resolve) => (gone = resolve));
+  // Le salon tarde à nous laisser partir.
+  deps.presence.leave.mockImplementation(() => departure);
+  deps.presence.departed.mockImplementation(() => departure);
+  const left = call.end();
+  const again = call.join();
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(call.phase.name).toBe("joining");
+  expect(deps.presence.enter).toHaveBeenCalledTimes(1);
+  expect(deps.connect).toHaveBeenCalledTimes(1);
+  gone();
+  await vi.advanceTimersByTimeAsync(400);
+  await Promise.all([left, again]);
+  expect(told()).toEqual(["entre", "micro", "quitte", "entre", "micro"]);
+});
+
+it("un départ qui n'aboutit jamais n'est pas doublé par une entrée : elle le dit", async () => {
+  const { deps, call } = await joined();
+  await call.end();
+  deps.presence.departed.mockImplementation(() => new Promise<void>(() => {}));
+  const again = call.join();
+  await vi.advanceTimersByTimeAsync(30_000);
+  await again;
+  expect(call.phase.name).toBe("lost");
+  expect(deps.presence.enter).toHaveBeenCalledTimes(1);
 });
 
 it("le serveur vidéo injoignable : des essais espacés, puis on le dit", async () => {

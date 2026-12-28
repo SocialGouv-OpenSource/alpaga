@@ -23,6 +23,8 @@ export class Presence {
   private timer?: ReturnType<typeof setTimeout>;
   /** Le salon nous a montrés dans l'appel depuis cette entrée. */
   private shown = false;
+  /** La fin de tous les départs demandés à la session. */
+  private departure: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly session: MatrixRTCSession,
@@ -46,7 +48,21 @@ export class Presence {
   async leave(timeout: number): Promise<void> {
     this.wanted = false;
     clearTimeout(this.timer);
-    await this.session.leave(timeout).catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, timeout)));
+    await Promise.race([this.quit(), late]);
+    clearTimeout(timer);
+  }
+
+  /** Aboutit quand le salon n'a plus rien à recevoir de nos départs. */
+  departed(): Promise<unknown> {
+    return this.departure;
+  }
+
+  /** Sans délai : la session rendrait la main alors que le retrait court encore. */
+  private quit(): Promise<unknown> {
+    this.departure = Promise.all([this.departure, this.session.leave().catch(() => undefined)]);
+    return this.departure;
   }
 
   /** Le salon nous montre dans l'appel : ce qu'il dit, et non ce que la page croit. */
@@ -75,14 +91,14 @@ export class Presence {
     } else if (this.shown && this.others() === 0) {
       this.wanted = false;
       clearTimeout(this.timer);
-      void this.session.leave().catch(() => undefined);
+      void this.quit();
       this.events.nobody();
     }
   }
 
   private stopped(error: unknown): void {
     // La gestion des clés s'arrête avec la présence : sans cela, l'ancienne écouterait encore.
-    void this.session.leave().catch(() => undefined);
+    void this.quit();
     if (!this.wanted) return;
     const why = refusalOf(error);
     if (why || this.others() === 0) {

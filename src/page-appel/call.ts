@@ -22,6 +22,8 @@ export interface CallDeps {
   presence: {
     enter(): void;
     leave(timeout: number): Promise<void>;
+    /** Aboutit quand le salon n'a plus rien à recevoir de nos départs. */
+    departed(): Promise<unknown>;
     inside(): boolean;
     others(): number;
   };
@@ -54,6 +56,13 @@ const LEAVE_MS = 1_500;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Échoue si `what` n'a pas abouti à temps. */
+function within(what: Promise<unknown>, ms: number): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error("trop tard")), ms)));
+  return Promise.race([what, late]).finally(() => clearTimeout(timer));
+}
+
 export class Call {
   phase: Phase = { name: "loading" };
   room?: Room;
@@ -69,6 +78,8 @@ export class Call {
   private media = false;
   /** Change à chaque entrée et à chaque sortie : ce qui attendait l'ancienne s'arrête. */
   private turn = 0;
+  /** Les départs en cours, jusqu'à ce que l'app les sache. */
+  private leaving: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: CallDeps) {}
 
@@ -83,6 +94,11 @@ export class Call {
     this.problem = "";
     this.set({ name: "joining" });
     try {
+      // Rien d'un départ d'avant ne doit toucher cette entrée : ni son « quitte » à l'app, ni
+      // son retrait au salon.
+      await this.leaving;
+      await within(this.deps.presence.departed(), ENTRY_MS);
+      if (turn !== this.turn) return;
       const room = await this.open(turn);
       if (!room) return;
       this.deps.presence.enter();
@@ -102,17 +118,23 @@ export class Call {
   }
 
   /** Éteint le micro et la caméra, puis quitte le salon et le serveur vidéo. */
-  async end(phase = LEFT): Promise<void> {
-    if (this.phase.name === "loading") return;
+  end(phase = LEFT): Promise<void> {
+    if (this.phase.name === "loading") return Promise.resolve();
     ++this.turn;
     const room = this.room;
     this.closeDevices();
     this.room = undefined;
     this.media = false;
     this.set(phase);
+    this.deps.keys.renew();
+    const gone = this.leave(room).catch(() => undefined);
+    this.leaving = Promise.all([this.leaving, gone]).then(() => undefined);
+    return this.leaving;
+  }
+
+  private async leave(room?: Room): Promise<void> {
     await this.deps.presence.leave(LEAVE_MS);
     await room?.disconnect(true).catch(() => undefined);
-    this.deps.keys.renew();
     this.deps.tell("quitte");
   }
 

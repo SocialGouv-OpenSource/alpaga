@@ -103,3 +103,28 @@ it("retirés du salon sans personne : on part avant que la bibliothèque nous y 
   expect(session.leave).toHaveBeenCalled();
   expect(events.nobody).toHaveBeenCalledTimes(1);
 });
+
+it("parti, on sait quand le salon a fini, même si on ne l'a pas attendu", async () => {
+  const { session, presence } = fake();
+  presence.enter();
+  let gone = () => {};
+  session.leave.mockImplementationOnce(() => {
+    session.joined = false;
+    return new Promise<boolean>((resolve) => (gone = () => resolve(true)));
+  });
+  let departed = false;
+  const left = presence.leave(1_500);
+  await vi.advanceTimersByTimeAsync(1_500);
+  // Rendue au bout du délai : le départ, lui, court encore.
+  await left;
+  // Un second départ, déjà hors de la session, ne fait pas oublier le premier.
+  const second = presence.leave(10);
+  await vi.advanceTimersByTimeAsync(10);
+  await second;
+  void presence.departed().then(() => (departed = true));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(departed).toBe(false);
+  gone();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(departed).toBe(true);
+});
