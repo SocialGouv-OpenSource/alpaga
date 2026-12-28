@@ -4,7 +4,10 @@
 //! mobile Tchap.
 
 use std::{
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    collections::{
+        HashMap, HashSet,
+        hash_map::{DefaultHasher, Entry},
+    },
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     pin::Pin,
@@ -3136,12 +3139,12 @@ impl MatrixService {
         }
         active.openings.remove(&key);
         // Ouvert entre-temps sur un message (`timeline_focus`) : cette timeline-là reste.
-        if !active.timelines.contains_key(&key) {
+        if let Entry::Vacant(place) = active.timelines.entry(key) {
             let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), thread_root.clone()));
             // Qui écrit : `m.typing` vaut pour tout le salon, fils compris ; on le suit avec le canal.
             let typing =
                 thread_root.is_none().then(|| tauri::async_runtime::spawn(self.clone().typing_task(room.clone())));
-            active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing });
+            place.insert(TimelineHandle { timeline: timeline.clone(), task, typing });
             tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
         }
         if thread_root.is_none() {
