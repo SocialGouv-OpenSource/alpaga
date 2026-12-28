@@ -420,6 +420,8 @@ export interface State {
    * demandes ne part, même d’une fenêtre rouverte entre-temps, dont les boutons le montrent occupés.
    */
   digestPending: boolean;
+  /** La demande en vol (`digestPending`) est un « Désactiver et effacer ». */
+  digestErasing: boolean;
   /**
    * Assistant et réglages de la Synthèse (#1023) : la saisie, gardée le temps de la session pour
    * l’assistant, et les réponses du moteur. Jamais la clé du service. `null` : rien de saisi.
@@ -718,6 +720,7 @@ let state: State = {
   digestError: null,
   digestUnreadable: null,
   digestPending: false,
+  digestErasing: false,
   digestSetup: null,
   digestEngine: NO_ENGINE,
   showRecovery: false,
@@ -1313,6 +1316,7 @@ function emptyAccount(): Partial<State> {
     digestError: null,
     digestUnreadable: null,
     digestPending: false,
+    digestErasing: false,
     digestSetup: null,
     digestEngine: NO_ENGINE,
     showRecovery: false,
@@ -2095,7 +2099,8 @@ export function digestWindowGone(rebuilt = false) {
   if (lost) digestLostWhileSaving = lost;
   // Ce qui a fermé la fenêtre a pu dire autre chose juste avant (un fichier refusé, l’issue d’un
   // enregistrement) : les deux se lisent, sans redire une phrase déjà affichée.
-  if (lost) notify(!state.toast || state.toast.endsWith(lost) ? (state.toast ?? lost) : `${state.toast} ${lost}`);
+  const shown = state.toast ?? toastAgain;
+  if (lost) notify(!shown || shown.endsWith(lost) ? (shown ?? lost) : `${shown} ${lost}`);
 }
 
 /** Ce qui a été saisi depuis le clic d’un enregistrement en vol. */
@@ -2347,7 +2352,7 @@ export async function saveDigest() {
   digestLostWhileSaving = null;
   // L’issue dite fenêtre fermée, suivie de ce que la fenêtre a dit perdre en se fermant.
   const withLoss = (outcome: string) => (digestLostWhileSaving ? `${outcome} ${digestLostWhileSaving}` : outcome);
-  setState({ digestPending: true });
+  setState({ digestPending: true, digestErasing: false });
   patchSetup({ saving: true, error: null, notice: null });
   try {
     const digest = checkedDigest(await target.digestConfigure(sent));
@@ -2509,9 +2514,8 @@ export async function disableDigest() {
   const events = digestEvents;
   const live = digestTicket();
   const sameAccount = () => target === backend && session === digestSession;
-  const unreadable = state.digestUnreadable !== null;
   const request = ++digestRequest;
-  setState({ digestPending: true });
+  setState({ digestPending: true, digestErasing: true });
   patchSetup({ saving: true, error: null, notice: null });
   try {
     const digest = checkedDigest(await target.digestDisable());
@@ -2530,12 +2534,13 @@ export async function disableDigest() {
     digestLeftBehind();
   } catch (e) {
     const failed = `Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`;
-    // Un effacement en panne à mi-chemin a pu désactiver la Synthèse : des réglages restés à l’écran la
-    // réactiveraient à « Enregistrer ». La fenêtre à l’écran repart alors de ce qui reste (rien d’autre n’a pu
-    // partir d’elle : `digestPending`), et le refus est dit par un message, que l’assistant n’affiche pas.
+    // Un effacement en panne a pu désactiver la Synthèse : des réglages restés à l’écran la réactiveraient à
+    // « Enregistrer ». Et l’assistant n’affiche aucun refus. La fenêtre à l’écran qui ne suit plus l’état, ou
+    // la sienne devenue un assistant (une vue illisible rendue lisible par l’annonce), repart de ce qui
+    // reste — rien d’autre n’en est parti (`digestPending`) —, et le refus est dit par un message.
     const shown = sameAccount() && state.modal === "digest" ? state.digestSetup : null;
-    const stale =
-      !!shown && state.digestUnreadable === null && (unreadable || (shown.kind === "settings") !== (state.digest.enabled && !!state.digest.config));
+    const settings = state.digest.enabled && !!state.digest.config;
+    const stale = !!shown && state.digestUnreadable === null && (shown.kind === "setup" ? settings || live() : !settings);
     if (live() && !stale) patchSetup({ saving: false, error: errorText(e) });
     else if (sameAccount()) {
       if (live()) patchSetup({ saving: false });
@@ -2543,7 +2548,7 @@ export async function disableDigest() {
       if (stale) openDigestSetup();
     }
   } finally {
-    if (digestRequest === request) setState({ digestPending: false });
+    if (digestRequest === request) setState({ digestPending: false, digestErasing: false });
   }
 }
 
@@ -2621,6 +2626,8 @@ function onEngineProgress({ downloaded, total }: EngineProgress) {
 // ------------------------------------------------------------------ actions
 
 let toastTimer: number | undefined;
+/** Un message identique au précédent, vidé pour être réécrit un peu après : ce qui s’y ajoute d’ici là le reprend. */
+let toastAgain: string | null = null;
 /**
  * Message bref, dans la région `status`. Le même texte une seconde fois, avant que le
  * premier ne s’efface, ne changerait pas la région, et les lecteurs d’écran ne le reliraient
@@ -2628,8 +2635,10 @@ let toastTimer: number | undefined;
  */
 export function notify(message: string) {
   window.clearTimeout(toastTimer);
+  toastAgain = null;
   if (state.toast === message) {
     setState({ toast: null });
+    toastAgain = message;
     toastTimer = window.setTimeout(() => notify(message), 100);
     return;
   }

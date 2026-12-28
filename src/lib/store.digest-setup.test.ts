@@ -2144,6 +2144,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
           note(`${moment} brouillon ≠ rangé : ${tag}`, where);
         }
         if (s.saving) note(`${moment} « en cours » sans attente : ${tag}`, where);
+        if (st.digestErasing && !st.digestPending) note(`${moment} effacement déclaré sans attente`, where);
       };
       const respond = async (mode: "ok" | "ko" | "annoncé") => {
         const head = queue.shift();
@@ -2370,4 +2371,93 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().kind).toBe("settings");
     expect(toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué .*n’a pas été gardé\.$/);
   });
+  // ------------------------------------------- un effacement refusé : la vue relue, un refus identique
+
+  /** La session revient (« prêt ») : la Synthèse se relit. */
+  const READY = { kind: "ready", userId: ME, displayName: "Moi", avatar: null, verified: true } as const;
+
+  it("illisible, puis relue activée, effacement en vol ; saisie ; refusé sans rien effacer : la saisie reste, le refus est dans la fenêtre", async () => {
+    await open(enabled());
+    openDigestSetup();
+    engine.unreadable = "synthèses rangées illisibles.";
+    engine.events?.session(READY);
+    await settle();
+    expect(getState().digestUnreadable).not.toBeNull();
+    expect(setup().kind).toBe("settings");
+    void disableDigest();
+    engine.unreadable = null;
+    engine.events?.session(READY);
+    await settle();
+    expect(getState().digestUnreadable).toBeNull();
+    const opening = setup().opening;
+    editDigestDraft({ model: "modele-x" });
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setup().opening).toBe(opening);
+    expect(setup().draft.model).toBe("modele-x");
+    expect(setup().error).toBe("écriture\u00a0: base verrouillée.");
+    expect(getState().toast ?? "").not.toMatch(/désactivation a échoué/);
+  });
+
+  it("illisible jamais lue, effacement en vol ; la session la relit désactivée, sans événement : le refus est dit", async () => {
+    engine.unreadable = "synthèses rangées illisibles.";
+    await open(enabled());
+    openDigestSetup();
+    expect(setup().kind).toBe("setup");
+    void disableDigest();
+    engine.unreadable = null;
+    engine.initial = offered();
+    engine.events?.session(READY);
+    await settle();
+    expect(getState().digestUnreadable).toBeNull();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getState().toast ?? "").toMatch(/désactivation a échoué/);
+  });
+
+  it("illisible jamais lue, premier refus dit hors fenêtre ; second effacement annoncé activé, avec une saisie : le refus est dit, pas recouvert par la perte", async () => {
+    engine.unreadable = "synthèses rangées illisibles.";
+    await open(enabled());
+    openDigestSetup();
+    expect(setup().kind).toBe("setup");
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().toast).toMatch(/désactivation a échoué/);
+    void disableDigest();
+    engine.unreadable = null;
+    engine.events?.digest(enabled());
+    editDigestDraft({ model: "modele-x" });
+    engine.disables[1].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getState().toast ?? "").toMatch(/désactivation a échoué/);
+  });
+
+  it("deux refus identiques dits par message : le second est redit, vidé puis réécrit", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().toast).toMatch(/désactivation a échoué/);
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.disables[1].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().toast).toBeNull();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getState().toast ?? "").toMatch(/désactivation a échoué/);
+  });
+
 });

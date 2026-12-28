@@ -1287,13 +1287,14 @@ function DigestSettings({ setup }: FieldsProps) {
   const waiting = useStore((s) => s.digestPending && !setup.saving);
   const { draft } = setup;
   const [erasing, setErasing] = useState(false);
-  const [erased, setErased] = useState(false);
+  // L’effacement en vol est celui de cette fenêtre (sa demande : `saving`).
+  const erased = useStore((s) => setup.saving && s.digestErasing);
   const id = useId();
   const changed = !!digest.config && draftChanged(draft, digest.config, digest);
   const escape = useRef<() => boolean>(() => false);
   // Échap renonce à effacer, sans fermer les réglages ; l’effacement parti, il n’y a plus à renoncer.
   escape.current = () => {
-    if (!erasing || setup.saving) return false;
+    if (!erasing || erased) return false;
     setErasing(false);
     return true;
   };
@@ -1375,13 +1376,10 @@ function DigestSettings({ setup }: FieldsProps) {
               confirm="Désactiver et effacer"
               danger
               busy={busy}
-              locked={setup.saving && erased}
+              locked={erased}
               note={waiting ? WAITING : setup.saving && !erased ? SAVING_HERE : null}
               onCancel={() => setErasing(false)}
-              onConfirm={() => {
-                if (!busy) setErased(true);
-                void disableDigest();
-              }}
+              onConfirm={() => void disableDigest()}
             />
           )}
           {!erasing && close.asking && close.loss !== null && (
@@ -1401,11 +1399,7 @@ function DigestSettings({ setup }: FieldsProps) {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => {
-                // Une question neuve : rien n’en est encore parti.
-                setErased(false);
-                setErasing(true);
-              }}
+              onClick={() => setErasing(true)}
             >
               Désactiver et effacer…
             </button>
@@ -1439,6 +1433,7 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
   // Une demande partie d’une autre ouverture attend le moteur : « Désactiver et effacer » attend aussi.
   const busy = useStore((s) => setup.saving || s.digestPending);
   const waiting = useStore((s) => s.digestPending && !setup.saving);
+  const erased = useStore((s) => setup.saving && s.digestErasing);
   const [erasing, setErasing] = useState(false);
   useFocusBack(erasing);
   return (
@@ -1455,8 +1450,8 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
               confirm="Désactiver et effacer"
               danger
               busy={busy}
-              locked={setup.saving}
-              note={waiting ? WAITING : null}
+              locked={erased}
+              note={waiting ? WAITING : setup.saving && !erased ? SAVING_HERE : null}
               onCancel={() => setErasing(false)}
               onConfirm={() => void disableDigest()}
             />

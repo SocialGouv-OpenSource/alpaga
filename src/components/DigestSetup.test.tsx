@@ -1024,6 +1024,98 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
   });
   // ------------------------------------------- l'effacement : la vue illisible, et la question pendant « Enregistrer »
 
+  // ------------------------------------------- ce qui est en vol : SON effacement, SON enregistrement, celui d'une autre ouverture
+
+  /** La session revient (« prêt ») : la Synthèse se relit. */
+  const READY = { kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true } as const;
+  // Échap comme le navigateur : sur l'élément qui a le focus, qui remonte jusqu'au document.
+  const escapeOnFocus = () =>
+    act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+
+  it("illisible, puis relue pendant SON effacement : la question rouverte garde « Annuler » sans effet et ne dit pas qu'un « Enregistrer » attend", async () => {
+    await start(ENABLED);
+    await act(async () => store.setState({ digestUnreadable: "synthèses rangées illisibles." }));
+    expect(says("Les données de la Synthèse sont illisibles.")).toBe(true);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(1);
+    // La session revient : la Synthèse se relit, lisible ; l'effacement est toujours en vol.
+    await act(async () => engine.events?.session(READY as never));
+    await flush();
+    expect(store.getState().digestSetup?.saving).toBe(true);
+    expect(says("Le service, les canaux lus")).toBe(true);
+    await click(button("Désactiver et effacer…"));
+    expect(button("Annuler").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Désactiver et effacer").getAttribute("aria-busy")).toBe("true");
+    expect(says("attend la réponse du moteur")).toBe(false);
+    await click(button("Annuler"));
+    expect(buttonOrNull("Désactiver et effacer")).not.toBeNull();
+  });
+
+  it("« Enregistrer » en vol, puis la Synthèse illisible : dans la vue illisible, la question garde « Annuler » et dit que l'enregistrement attend", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    expect(store.getState().digestSetup?.saving).toBe(true);
+    engine.unreadable = 1;
+    await act(async () => engine.events?.session(READY as never));
+    await flush();
+    expect(says("Les données de la Synthèse sont illisibles.")).toBe(true);
+    await click(button("Désactiver et effacer…"));
+    expect(button("Annuler").getAttribute("aria-disabled")).toBeNull();
+    expect(button("Désactiver et effacer").getAttribute("aria-busy")).toBe("true");
+    const note = button("Désactiver et effacer").getAttribute("aria-describedby");
+    expect(note && document.getElementById(note)?.textContent).toMatch(/Enregistrer\u00a0» attend la réponse du moteur/);
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(0);
+    await click(button("Annuler"));
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+  });
+
+  it("réglages rouverts pendant « Désactiver et effacer » d'une autre ouverture : la question dit l'attente, et « Annuler » renonce", async () => {
+    await start(ENABLED);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(1);
+    await act(async () => store.closeModal());
+    await act(async () => store.openDigestSetup());
+    expect(store.getState().digestSetup?.saving).toBe(false);
+    await click(button("Désactiver et effacer…"));
+    expect(button("Annuler").getAttribute("aria-disabled")).toBeNull();
+    expect(button("Désactiver et effacer").getAttribute("aria-busy")).toBe("true");
+    expect(says("Une demande partie d’une autre ouverture")).toBe(true);
+    await click(button("Annuler"));
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+  });
+
+  it("rien en vol, la question ouverte : Échap renonce à la question, sans fermer les réglages", async () => {
+    await start(ENABLED);
+    await click(button("Désactiver et effacer…"));
+    await escapeOnFocus();
+    expect(store.getState().modal).toBe("digest");
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+  });
+
+  it("« Enregistrer » parti de cette fenêtre, la question ouverte : Échap renonce à la question, sans fermer les réglages", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    await click(button("Désactiver et effacer…"));
+    await escapeOnFocus();
+    expect(store.getState().modal).toBe("digest");
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+  });
+
+  it("l'effacement parti de cette fenêtre : Échap ne renonce pas, son issue sera dite", async () => {
+    await start(ENABLED);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    await escapeOnFocus();
+    const st = store.getState();
+    expect(st.modal === null || buttonOrNull("Désactiver et effacer") !== null).toBe(true);
+  });
+
+
   it("un effacement refusé, puis « Enregistrer » parti de cette fenêtre : la question rouverte renonce de nouveau", async () => {
     await start(ENABLED);
     await click(button("Désactiver et effacer…"));
