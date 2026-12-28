@@ -784,9 +784,9 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             <button
               type="button"
               className={`icon-btn${pinned ? " on" : ""}`}
+              // Le nom dit l’état : pas d’aria-pressed, qui ferait lire « Retirer…, activé » (#1462).
               aria-label={pinned ? "Retirer des épinglés" : "Épingler au canal"}
               title={pinned ? "Retirer des épinglés" : "Épingler au canal (ses liens deviennent des signets)"}
-              aria-pressed={pinned}
               onClick={() => void setPinned(roomId, m.eventId!, !pinned)}
             >
               <IconPin />
@@ -797,7 +797,6 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             className={`icon-btn${saved ? " on" : ""}`}
             aria-label={saved ? "Retirer des enregistrés" : "Enregistrer"}
             title={saved ? "Retirer des enregistrés" : "Enregistrer"}
-            aria-pressed={saved}
             onClick={() => toggleSaved(roomId, threadRoot, m)}
           >
             <IconBookmark />

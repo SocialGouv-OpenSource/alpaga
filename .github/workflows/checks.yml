@@ -177,6 +177,20 @@ jobs:
       - name: Numéros d'ADR uniques
         run: outils/verifier-adr.sh
 
+      # npm préfère npm-shrinkwrap.json à package-lock.json, le seul que lisent l'audit et le
+      # contrôle des licences (audit.yml). Ici, car « npm run verifier » est exigé et attend ce job,
+      # quels que soient les fichiers changés. Sans tenir compte de la casse, comme un Mac.
+      - name: Un seul fichier de verrouillage npm
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          trouve=$(git ls-files ':(icase)npm-shrinkwrap.json')
+          if [ -n "$trouve" ]; then
+            echo "::error title=Deux fichiers de verrouillage npm::$trouve : npm le lirait à la place de package-lock.json. Retirez-le ; les versions se fixent dans package-lock.json."
+            exit 1
+          fi
+          echo "package-lock.json est le seul fichier de verrouillage npm."
+
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
   # compile aussi le code Swift des greffons de Tauri. Rien n'est signé ni construit.

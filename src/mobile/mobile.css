@@ -78,6 +78,20 @@ html.mobile :focus-visible {
 .m-rhs {
   z-index: 6;
 }
+/* iPhone, glissée depuis le bord gauche pour revenir (#1447, swipeBack.ts) : la couche suit le
+   doigt et découvre l'écran du dessous. */
+.m-layer[data-back] {
+  transform: translateX(var(--back));
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.25);
+}
+.m-layer[data-back="end"],
+.m-layer[data-back="leave"] {
+  transition: transform 0.18s ease-out;
+}
+/* Déjà fermée : son image finit de glisser, sans rejouer son arrivée. */
+.m-layer[data-back="leave"] {
+  animation: none;
+}
 @keyframes m-slide {
   from {
     transform: translateX(40%);
@@ -111,6 +125,30 @@ html.mobile :focus-visible {
   .m-drawer,
   .m-drawer-backdrop {
     animation: none;
+  }
+  /* Le retour ne déplace rien : un rond paraît au bord quand lever le doigt suffit. */
+  .m-layer[data-back] {
+    transform: none;
+    box-shadow: none;
+  }
+  .m-layer[data-back="ready"]::before,
+  .m-layer[data-back="ready"]::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    top: 50%;
+    left: 12px;
+    width: 36px;
+    height: 36px;
+    margin-top: -18px;
+    border-radius: 50%;
+    background: var(--btn);
+  }
+  .m-layer[data-back="ready"]::after {
+    background: #fff;
+    -webkit-mask: var(--back-arrow) center / 20px no-repeat;
+    mask: var(--back-arrow) center / 20px no-repeat;
+    --back-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 18-6-6 6-6'/%3E%3C/svg%3E");
   }
 }
 
@@ -913,10 +951,11 @@ html.mobile .filter-chip {
   font-size: 13.5px;
 }
 
-/* Fenêtres du bureau en plein écran */
+/* Fenêtres du bureau en plein écran. Plus haute que l’écran, une fenêtre garde sa hauteur et
+   c’est le voile qui défile (#1467) : étirée à celle du voile, son bas ne s’atteignait pas. */
 html.mobile .overlay {
   padding: 0 !important;
-  align-items: stretch;
+  align-items: flex-start;
   background: var(--bg);
   animation: m-fade 0.15s;
 }
@@ -930,10 +969,20 @@ html.mobile .dialog-wide {
   min-height: 100%;
   border-radius: 0;
   box-shadow: none;
+  /* Sans quoi un bas collé (« Créer un sondage ») suivrait la fenêtre, et non le voile. */
+  overflow: visible;
   padding: var(--sat) var(--sar) var(--sab) var(--sal);
 }
-html.mobile .dialog-foot {
-  flex-wrap: wrap;
+/* Ce qui défile ne passe pas sous l’heure et la batterie. */
+html.mobile .overlay::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: var(--sat);
+  background: var(--raised);
 }
 /* La fenêtre suit la hauteur visible (--app-h), comme .m-sheet-backdrop : sur l’iPhone,
    le clavier ne rétrécit que la zone visible et cachait le bas de la fenêtre (#701). */
@@ -979,8 +1028,36 @@ html.mobile .switch-foot {
   display: none;
 }
 html.mobile .switch-item {
+  flex-wrap: wrap;
   min-height: 48px;
   height: auto !important;
+  padding-block: 6px;
+}
+/* « Aller à… », « Transférer » : le nom se lit en entier, même en grand texte ou à 320 px (#1470).
+   Ce qui le suit (équipe, mentions) passe dessous quand la place manque ; 30 px : l’icône. */
+html.mobile .switch-item > .ellipsis {
+  flex: 1 1 auto !important;
+  max-width: calc(100% - 30px);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+html.mobile .switch-item > .switch-team {
+  margin-left: auto;
+}
+/* « Parcourir les canaux » et les listes de personnes : le bouton passe sous le nom, qu’il
+   recouvrait, et la description se lit en entier (#1470). 44 px : l’icône. */
+html.mobile[data-text-scale="large"] .browse-row {
+  flex-wrap: wrap;
+}
+html.mobile[data-text-scale="large"] .browse-row > .grow {
+  flex-basis: calc(100% - 44px);
+  overflow-wrap: anywhere;
+}
+html.mobile[data-text-scale="large"] .browse-row > :not(.grow):last-child {
+  margin-left: auto;
+}
+html.mobile[data-text-scale="large"] .browse-row .ellipsis {
+  white-space: normal;
 }
 
 /* Écrans d’accueil (connexion, vérification) : en plein écran, sans carte. */
@@ -1358,8 +1435,9 @@ html.mobile .m-sheet-picker .emoji-picker {
   align-items: center;
   gap: 14px;
   width: 100%;
-  height: 50px;
-  padding: 0 12px;
+  /* La ligne grandit avec son texte : sur deux lignes, il débordait sur ses voisines (#1469). */
+  min-height: 50px;
+  padding: 7px 12px;
   border: none;
   border-radius: 10px;
   background: none;
@@ -1391,7 +1469,7 @@ html.mobile .m-sheet-picker .emoji-picker {
 }
 .m-sheet-cancel {
   width: 100%;
-  height: 48px;
+  min-height: 48px;
   margin-top: 6px;
   border: none;
   border-radius: 12px;
@@ -1431,11 +1509,6 @@ html.mobile .m-sheet-picker .emoji-picker {
 }
 /* Feuille « Notifications » d’un canal (#500) : un choix et son explication sur deux
    lignes, un trait entre les réglages du canal et ceux du téléphone. */
-.m-sheet-item.two-lines {
-  height: auto;
-  min-height: 50px;
-  padding-block: 7px;
-}
 .m-sheet-sub {
   display: block;
   color: var(--muted);
@@ -1666,4 +1739,20 @@ html.mobile .m-jump {
 /* Grand texte : les trois thèmes d'« Apparence », côte à côte, sortaient de l'écran. */
 html.mobile[data-text-scale="large"] .theme-options {
   grid-template-columns: 1fr;
+}
+/* Le réglage en cours, à droite d’une action, se lit en entier (#1469). */
+html.mobile[data-text-scale="large"] .m-sheet-value {
+  overflow-wrap: anywhere;
+  text-align: right;
+  white-space: normal;
+}
+/* « N réponses » prend la hauteur de son texte, et « Dernière réponse » passe dessous (#1469). */
+html.mobile[data-text-scale="large"] .thread-link {
+  height: auto;
+  min-height: 30px;
+  gap: 2px 8px;
+  white-space: normal;
+}
+html.mobile[data-text-scale="large"] .thread-link > .thread-last {
+  flex-basis: 100%;
 }
