@@ -167,6 +167,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
+| Aller au message depuis une couche du téléphone : enregistrés, rappels, épinglés (#1538) | | `store.layers.test.ts` (l’interface d’un téléphone : les épinglés aussi, que le téléphone n’ouvre pas encore) ; le panneau qui reste au bureau, dans `store.timelines.test.ts` | `telephone/actions-message.spec.ts`, `telephone/rappels.spec.ts` |
 | Synthèse (réglages, clé, synthèses gardées, canaux admis, adresse à confirmer) | `digest_tests.rs`, et les essais de `digest_confirm.rs`, dans `src-tauri/src/` | `src/confirmer-adresse.test.ts` | `e2e/bureau/confirmer-adresse.spec.ts` |
 | Synthèse, une exécution : la place, le rangement, les repères, le lot refusé qui ne repart qu’une fois, l’aperçu, la liste des modèles, les arrêts, le rythme, les canaux exclus au moment de lire, les phrases d’un échec (#1021) | `digest/run_tests.rs`, sur le banc d’essai et de faux iterion (Mac et Linux seulement) | | |
 | Synthèse, ce qui est lu : périmètre, genres de messages, modifications, plafonds, repères, noms sans identifiant | `digest/collect_tests.rs`, avec `/messages` simulé | | |
@@ -223,6 +224,8 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **`canvas.toBlob` peut attendre des secondes.** Chromium, donc l’app Windows, encode un `toBlob` pendant les temps morts de la page : sur un poste chargé, rien ne se passe pendant plusieurs secondes. Pour une petite image, `toDataURL` encode tout de suite (#1034).
 - **`lazy` et `Suspense` retardent l’affichage de 300 ms.** Après un contenu d’attente, même vide, React retient le suivant 300 ms, y compris si le module est déjà chargé. Pour ce qui s’ouvre d’un clic, charger le module dans un effet, comme `EmojiPickerLazy.tsx` (#1106).
 - **Pas de nouveau `.css` sans raison.** Une PR qui touche un `.css` fait aussi tourner WebKit, et change souvent les captures de référence, à refaire depuis les artefacts `captures-linux-*` de la CI.
+
+- **Au téléphone, le volet droit est une couche : aller à un message la referme.** « Enregistrés », « Rappels », « Épinglés » ou un fil ouvert couvrent le canal ; `goToMessage` les ferme quand il ne va pas vers un fil (la recherche est un onglet, elle reste). Un envoi depuis l’une d’elles laissait le canal ouvert dessous, le toucher semblait sans effet et les onglets étaient inertes (#1538). Au bureau, le panneau reste.
 
 **Dans les essais**
 

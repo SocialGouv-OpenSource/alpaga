@@ -105,7 +105,8 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openThread, selectTeam, setState } = await import("./store");
+const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openPanel, openThread, selectTeam, setState } =
+  await import("./store");
 
 const channel = (id: string): Channel => ({
   id,
@@ -332,6 +333,14 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     expect(await settle(goToDate(LONG, 1_000 + target))).toBeNull();
     expect(numbers(LONG)).toContain(target);
     expect(asked).toEqual(["open", "focus"]);
+  });
+
+  it("au bureau, le panneau ouvert reste quand on va à un message ; c'est au téléphone seul qu'il se ferme (#1538)", async () => {
+    await open(LONG);
+    openPanel("saved");
+    await settle(goToMessage(LONG, `$${LONG}/${HISTORY - 3}`));
+    expect(getState().rhs?.kind).toBe("saved");
+    expect(getState().channelId).toBe(LONG);
   });
 
   it("aller à un message récent : le canal reste au direct (#1501)", async () => {
