@@ -22,6 +22,8 @@ export async function fetchSeat(
   try {
     const answer = await fetch(`${withoutTrailingSlashes(service)}/sfu/get`, {
       method: "POST",
+      // Suivi, un renvoi redonnerait le jeton OpenID à l'adresse indiquée (le moteur refuse de même).
+      redirect: "error",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ room, openid_token: openid, device_id: device }),
       signal: late.signal,

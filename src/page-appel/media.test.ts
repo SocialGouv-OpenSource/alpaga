@@ -149,6 +149,19 @@ it("un service d'appel muet ne retient pas la page", async () => {
   vi.unstubAllGlobals();
 });
 
+it("la demande au service d'appel ne suit aucun renvoi : il redonnerait le jeton à une autre adresse", async () => {
+  const asked: RequestInit[] = [];
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+    asked.push(init);
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ url: seat.url, jwt: seat.jwt }) });
+  });
+  const client = { getOpenIdToken: () => Promise.resolve({} as never) };
+  const settings = { room: "!salon:exemple.fr", device: "ICI" } as Parameters<typeof fetchSeat>[2];
+  await expect(fetchSeat(client, "https://jetons.exemple.fr", settings)).resolves.toEqual(seat);
+  expect(asked.map((init) => init.redirect)).toEqual(["error"]);
+  vi.unstubAllGlobals();
+});
+
 it("les « / » en fin d'adresse tombent, et eux seuls", () => {
   expect(withoutTrailingSlashes("https://jetons.exemple.fr///")).toBe("https://jetons.exemple.fr");
   expect(withoutTrailingSlashes("https://jetons.exemple.fr/a//b")).toBe("https://jetons.exemple.fr/a//b");
