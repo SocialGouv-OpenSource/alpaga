@@ -309,7 +309,8 @@ struct Focused {
 const FOCUS_CONTEXT: u16 = 20;
 
 /// Ouverture en cours d'un canal ou d'un fil (#1549) : le SDK attend parfois le serveur
-/// pour construire sa timeline. Passe à vrai si on le ferme entre-temps.
+/// pour construire sa timeline. De même quand un canal s'ouvre autour d'un message
+/// (#1555). Passe à vrai si on le ferme entre-temps.
 type Opening = watch::Sender<bool>;
 
 struct Active {
@@ -343,6 +344,16 @@ impl Active {
         for opening in self.openings.values().filter_map(Weak::upgrade) {
             opening.send_replace(true);
         }
+    }
+
+    /// Cette ouverture est-elle toujours attendue ? Non si le canal ou le fil s'est fermé
+    /// entre-temps, si la session a été remplacée, ou si une autre a pris sa place.
+    fn end_opening(&mut self, key: &str, opening: &Arc<Opening>) -> bool {
+        let expected = self.openings.get(key).is_some_and(|current| current.as_ptr() == Arc::as_ptr(opening));
+        if expected {
+            self.openings.remove(key);
+        }
+        expected
     }
 }
 
@@ -3065,6 +3076,11 @@ impl MatrixService {
         format!("{room_id}#pins")
     }
 
+    /// Clé, parmi les ouvertures en cours, d'un canal qui s'ouvre autour d'un message (#1555).
+    fn focusing_key(room_id: &str) -> String {
+        format!("{room_id}#focus")
+    }
+
     /// La timeline d'un canal, sans les réponses des fils, ou celle d'un fil.
     fn live_focus(thread_root: Option<&str>) -> Result<TimelineFocus> {
         Ok(match thread_root {
@@ -3133,11 +3149,9 @@ impl MatrixService {
         };
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
-        // Fermé juste à la fin, ou session remplacée : cette ouverture n'est plus attendue.
-        if !active.openings.get(&key).is_some_and(|current| current.as_ptr() == Arc::as_ptr(&opening)) {
+        if !active.end_opening(&key, &opening) {
             return Ok(());
         }
-        active.openings.remove(&key);
         // Ouvert entre-temps sur un message (`timeline_focus`) : cette timeline-là reste.
         if let Entry::Vacant(place) = active.timelines.entry(key) {
             let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), thread_root.clone()));
@@ -3193,8 +3207,11 @@ impl MatrixService {
         // n'avance pas jusqu'à lui, ce qui la ferait reculer.
         let focused = self.focused.lock().unwrap().remove(&key).is_some();
         if let Some(active) = self.active.lock().await.as_mut() {
-            if let Some(opening) = active.openings.remove(&key).and_then(|opening| opening.upgrade()) {
-                opening.send_replace(true);
+            let focusing = thread_root.is_none().then(|| Self::focusing_key(&room_id));
+            for key in [Some(&key), focusing.as_ref()].into_iter().flatten() {
+                if let Some(opening) = active.openings.remove(key).and_then(|opening| opening.upgrade()) {
+                    opening.send_replace(true);
+                }
             }
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
             let main = active.timelines.remove(&key);
@@ -3747,10 +3764,14 @@ impl MatrixService {
     pub async fn timeline_focus(self: Arc<Self>, room_id: String, event_id: String) -> Result<()> {
         let key = Self::key(&room_id, None);
         let target = EventId::parse(&event_id)?;
+        let focusing = Self::focusing_key(&room_id);
+        let opening = Arc::new(Opening::new(false));
         let room = {
-            let guard = self.active.lock().await;
-            let active = guard.as_ref().context("non connecté")?;
-            active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?
+            let mut guard = self.active.lock().await;
+            let active = guard.as_mut().context("non connecté")?;
+            let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+            active.openings.insert(focusing.clone(), Arc::downgrade(&opening));
+            room
         };
         // Un message d'un fil montre son fil ; sinon, le canal sans les réponses des fils.
         let focus = TimelineFocus::Event {
@@ -3758,6 +3779,8 @@ impl MatrixService {
             num_context_events: FOCUS_CONTEXT,
             thread_mode: TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true },
         };
+        // Va jusqu'au bout même canal fermé, puis se jette : arrêtée en route, le SDK
+        // refuserait ce message jusqu'au redémarrage (`EventFocusedCache`, matrix-sdk 0.20.1).
         let timeline = Arc::new(
             room.timeline_builder()
                 .with_focus(focus)
@@ -3768,6 +3791,9 @@ impl MatrixService {
         );
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
+        if !active.end_opening(&focusing, &opening) {
+            return Ok(());
+        }
         // Qui écrit (#605) se suit toujours avec le canal : la timeline remplacée
         // passe son suivi à la timeline centrée.
         let typing = match active.timelines.remove(&key) {

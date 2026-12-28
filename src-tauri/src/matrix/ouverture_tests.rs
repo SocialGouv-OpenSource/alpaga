@@ -13,7 +13,10 @@ use std::{
 
 use matrix_sdk::{
     ruma::event_id,
-    test_utils::wiremock::{Mock, Request, ResponseTemplate, matchers::method},
+    test_utils::wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{method, path_regex},
+    },
 };
 use serde_json::json;
 
@@ -156,6 +159,36 @@ async fn un_canal_ferme_pendant_son_ouverture_ne_reste_pas_ouvert() {
     assert!(essai.lent_ouvert().await);
     let (messages, _) = timeline_with(&essai.bench, LENT, None, 1).await;
     assert_eq!(messages[0].1, "$lent");
+}
+
+/// Un canal fermé pendant qu'on y va à un message (#1555) ne se rouvre pas autour de ce
+/// message. Rouvert, on peut y aller de nouveau.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_canal_ferme_pendant_aller_au_message_ne_reste_pas_ouvert() {
+    let essai = Essai::new().await;
+    essai.repond();
+    let service = &essai.bench.service;
+    let ancien = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$ancien", "origin_server_ts": 1,
+        "room_id": LENT, "content": { "msgtype": "m.text", "body": "Ancien" },
+    });
+    let autour =
+        json!({ "event": ancien, "events_before": [], "events_after": [], "state": [], "start": "a", "end": "b" });
+    // Le temps de fermer le canal avant la réponse.
+    let reponse = ResponseTemplate::new(200).set_body_json(autour).set_delay(Duration::from_secs(1));
+    Mock::given(method("GET")).and(path_regex("/context/")).respond_with(reponse).mount(essai.serveur.server()).await;
+
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    let vise = tokio::spawn(service.clone().timeline_focus(LENT.into(), "$ancien".into()));
+    essai.attendre("messages autour de l'ancien", |requete| requete.url.path().contains("/context/")).await;
+    service.timeline_close(LENT.into(), None).await;
+    finie(vise, "aller au message, canal fermé").await.unwrap();
+    assert!(!essai.lent_ouvert().await, "fermé, puis ouvert autour du message");
+    assert!(!service.is_focused(LENT));
+
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap();
+    assert!(essai.lent_ouvert().await && service.is_focused(LENT));
 }
 
 /// Un message envoyé pendant que son canal s'ouvre part quand même, le canal fermé

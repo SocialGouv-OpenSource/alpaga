@@ -21,6 +21,8 @@ let channels: Channel[] = [];
 const shownByEngine = new Map<string, number>();
 /** Ce que la page a demandé au moteur, dans l'ordre. */
 const asked: string[] = [];
+/** Messages cherchés à l'écran. */
+const looked: string[] = [];
 /** Le moteur refuse d'ouvrir un canal. */
 let refused = false;
 
@@ -85,7 +87,11 @@ vi.mock("./demo", () => ({
           asked.push("focus");
           const at = Number(eventId.slice(eventId.lastIndexOf("/") + 1));
           const items = Array.from({ length: 21 }, (_, i) => message(roomId, at - 10 + i));
-          setTimeout(() => events?.timeline({ roomId, threadRoot: null, items, atStart: false, focus: { eventId, atEnd: false } }), 10);
+          setTimeout(() => {
+            // Fermé entre-temps, le canal ne s'ouvre pas autour du message (#1555).
+            if (!shownByEngine.has(roomId)) return;
+            events?.timeline({ roomId, threadRoot: null, items, atStart: false, focus: { eventId, atEnd: false } });
+          }, 10);
         },
         eventAt: async (roomId: string, day: number) => `$${roomId}/${day - 1_000}`,
       } as Record<string, unknown>,
@@ -93,7 +99,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, selectTeam } = await import("./store");
+const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openThread, selectTeam } = await import("./store");
 
 const channel = (id: string): Channel => ({
   id,
@@ -131,9 +137,10 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { hasFocus: () => true, querySelector: () => null });
+    vi.stubGlobal("document", { hasFocus: () => true, querySelector: (selector: string) => (looked.push(selector), null) });
     vi.stubGlobal("CSS", { escape: (text: string) => text });
     shownByEngine.clear();
+    looked.length = 0;
     refused = false;
     channels = [LONG, ...others].map(channel);
     const started = enterDemo();
@@ -295,5 +302,39 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     await settle(going);
     expect(getState().channelId).toBe(others[1]);
     expect(asked).not.toContain("focus");
+  });
+
+  it("fil dont on quitte le canal avant qu'il s'ouvre : il ne s'affiche pas à côté du nouveau canal (#1555)", async () => {
+    await leaveLong();
+    const opening = openThread(LONG, `$${LONG}/100`);
+    void openChannel(others[1], true);
+    await settle(opening);
+    expect(getState().channelId).toBe(others[1]);
+    expect(getState().rhs).toBeNull();
+    // Un seul canal ouvert de plus, et pas de fil.
+    expect(asked).toEqual(["open", "open"]);
+  });
+
+  it("canal changé pendant la recherche d'une date : on reste où l'on est (#1555)", async () => {
+    await leaveLong();
+    const going = goToDate(LONG, 1_100);
+    void openChannel(others[1], true);
+    expect(await settle(going)).toBeNull();
+    expect(getState().channelId).toBe(others[1]);
+    expect(asked).toEqual(["open"]);
+  });
+
+  it.each([
+    ["un message", () => goToMessage(LONG, `$${LONG}/100`)],
+    ["une date", () => goToDate(LONG, 1_100)],
+  ])("canal quitté pendant qu'il s'ouvre autour d'%s : plus rien ne se cherche à l'écran (#1555)", async (_, go) => {
+    await open(LONG);
+    asked.length = 0;
+    const going = go();
+    while (!asked.includes("focus")) await Promise.resolve();
+    void openChannel(others[1], true);
+    await settle(going);
+    expect(getState().channelId).toBe(others[1]);
+    expect(looked).toEqual([]);
   });
 });

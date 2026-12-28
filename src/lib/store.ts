@@ -2317,7 +2317,11 @@ export async function openThread(roomId: string, rootId: string) {
   if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
     void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   }
-  if (state.channelId !== roomId) await openChannel(roomId, true, true);
+  if (state.channelId !== roomId) {
+    await openChannel(roomId, true, true);
+    // Canal quitté avant de s’ouvrir : son fil ne s’affiche pas à côté du nouveau (#1555).
+    if (state.channelId !== roomId) return;
+  }
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
@@ -3431,6 +3435,8 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
       return;
     }
   }
+  // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
+  if (state.channelId !== roomId) return;
   showMessage(eventId);
 }
 
@@ -3443,12 +3449,15 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
  * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
  */
 export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  const from = state.channelId;
   let eventId: string;
   try {
     eventId = await backend.eventAt(roomId, day);
   } catch (e) {
     return `Date introuvable : ${errorText(e)}`;
   }
+  // Un autre canal choisi pendant la recherche : on y reste (#1555).
+  if (state.channelId !== from) return null;
   if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!(await answered(roomId))) return null;
   const key = tlKey(roomId, null);
@@ -3463,6 +3472,7 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
   }
   // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
   for (let tries = 0; tries < 100; tries++) {
+    if (state.channelId !== roomId) return null;
     const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
     if (first?.eventId) {
       showMessage(first.eventId);
@@ -3503,6 +3513,7 @@ export async function backToLive(roomId: string) {
   setTimeline(key, { focus: null, loading: true });
   try {
     await backend.timelineClose(roomId, null);
+    if (state.channelId !== roomId) return;
     await backend.timelineOpen(roomId, null);
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
