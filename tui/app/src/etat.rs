@@ -3021,7 +3021,10 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_focus(room_id, event_id).await {
                     tracing::warn!("message trouvé : {e:#}");
-                    prevenir(&retour, &Refus { avis: format!("Message introuvable : {e}"), ..Default::default() });
+                    prevenir(
+                        &retour,
+                        &Refus { avis: format!("Impossible d’aller à ce message : {e}"), ..Default::default() },
+                    );
                 }
             });
         }

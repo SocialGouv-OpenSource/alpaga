@@ -3487,7 +3487,8 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      notify(`Message introuvable : ${errorText(e)}`);
+      // Quitté entre-temps : l’échec ne regarde plus personne (#1611).
+      if (state.channelId === roomId) notify(`Impossible d’aller à ce message : ${errorText(e)}`);
       return;
     }
   }
@@ -3510,7 +3511,8 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
   try {
     eventId = await backend.eventAt(roomId, day);
   } catch (e) {
-    return `Date introuvable : ${errorText(e)}`;
+    if (state.channelId !== from) return null;
+    return `Impossible d’aller à cette date : ${errorText(e)}`;
   }
   // Un autre canal choisi pendant la recherche : on y reste (#1555).
   if (state.channelId !== from) return null;
@@ -3523,7 +3525,8 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      return `Date introuvable : ${errorText(e)}`;
+      if (state.channelId !== roomId) return null;
+      return `Impossible d’aller à cette date : ${errorText(e)}`;
     }
   }
   // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.

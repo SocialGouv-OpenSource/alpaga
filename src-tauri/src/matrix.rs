@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{
     Stream, StreamExt, pin_mut,
     stream::{BoxStream, SelectAll},
@@ -46,6 +46,7 @@ use matrix_sdk::{
         RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
         api::client::{
             account::request_openid_token,
+            context::get_context,
             discovery::get_capabilities,
             media::{create_content, get_content_thumbnail::v3::Method},
             membership::Invite3pidInit,
@@ -165,6 +166,7 @@ pub(crate) mod opengraph;
 mod other_server;
 #[cfg(test)]
 mod other_server_tests;
+mod outage;
 #[cfg(test)]
 mod ouverture_tests;
 #[cfg(test)]
@@ -278,6 +280,11 @@ const QUOTES_AT_ONCE: usize = 4;
 /// Au-delà, un message cité est dit introuvable : le SDK réessaie sans limite
 /// un serveur en panne.
 const QUOTE_PATIENCE: Duration = Duration::from_secs(30);
+/// « Aller au message » (#1611) : au-delà, le serveur est dit sans réponse, à la première
+/// demande ([`MatrixService::reachable`]) puis à celle du SDK. Avec la recherche d'une date
+/// (`dates.rs`), le tout tient en moins d'une demi-minute.
+const PROBE_PATIENCE: Duration = Duration::from_secs(8);
+const FOCUS_PATIENCE: Duration = Duration::from_secs(12);
 /// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
 const THREAD_PAGE_RETRIES: usize = 3;
 
@@ -3967,6 +3974,23 @@ impl MatrixService {
             .await
     }
 
+    /// Le serveur donne ce message : à savoir avant de l'ouvrir (#1611). Pendant qu'il le
+    /// demande, le SDK (0.20.1) garde le verrou de tous les canaux (`EventFocusedCache`), et
+    /// insiste un quart d'heure sur une erreur 503 : aucun canal ne s'ouvrirait plus.
+    async fn reachable(room: &Room, target: &EventId) -> Result<()> {
+        let mut request = get_context::v3::Request::new(room.room_id().to_owned(), target.to_owned());
+        request.limit = UInt::from(0u8);
+        let client = room.client();
+        let config = client.request_config().retry_limit(3);
+        let answer = client.send(request).with_request_config(config);
+        match tokio::time::timeout(PROBE_PATIENCE, answer).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) if !outage::http_down(&error) => Err(anyhow!(error).context("message introuvable")),
+            Ok(Err(error)) => Err(anyhow!(error).context(outage::NO_ANSWER)),
+            Err(_) => Err(anyhow!(outage::NO_ANSWER)),
+        }
+    }
+
     /// Comme `focused_timeline`, même si le serveur a échoué une première fois sur ce
     /// message (#1575). Le SDK (0.20.1) garde alors un état à moitié fait et refuse ce
     /// message jusqu'au redémarrage : le canal s'ouvre autour d'un voisin, qui le montre aussi.
@@ -4009,14 +4033,31 @@ impl MatrixService {
             active.openings.insert(focusing.clone(), Arc::downgrade(&opening));
             room
         };
-        // Va jusqu'au bout même canal fermé, puis se jette : arrêtée en route, le SDK
-        // refuserait ce message jusqu'au redémarrage (`EventFocusedCache`, matrix-sdk 0.20.1).
-        let timeline = Arc::new(Self::timeline_around(&room, target).await.context("message introuvable")?);
+        // À part, pour aller jusqu'au bout même canal fermé ou attente dépassée, puis se
+        // jeter : arrêtée en route, le SDK refuserait ce message jusqu'au redémarrage
+        // (`EventFocusedCache`, matrix-sdk 0.20.1).
+        let around = async {
+            Self::reachable(&room, &target).await?;
+            let around = tauri::async_runtime::spawn({
+                let room = room.clone();
+                async move { Self::timeline_around(&room, target).await }
+            });
+            let Ok(built) = tokio::time::timeout(FOCUS_PATIENCE, around).await else {
+                bail!(outage::NO_ANSWER);
+            };
+            built.context("ouverture interrompue")?.map_err(|error| {
+                let reason = if outage::timeline_down(&error) { outage::NO_ANSWER } else { "message introuvable" };
+                error.context(reason)
+            })
+        };
+        let built = around.await;
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
+        // Canal quitté, ou parti vers un autre message : un échec ne s'y dit pas non plus.
         if !active.end_opening(&focusing, &opening) {
             return Ok(());
         }
+        let timeline = Arc::new(built?);
         // Qui écrit (#605) se suit toujours avec le canal : la timeline remplacée
         // passe son suivi à la timeline centrée.
         let typing = match active.timelines.remove(&key) {
