@@ -37,6 +37,7 @@ import { useIncomingShare } from "./incoming";
 import { IncomingShareDialog, IncomingShareWaiting } from "./IncomingShare";
 import { closeSheet, closeTeams, getNav, openSheet, resetNav, setTab, useNav, type Tab } from "./nav";
 import { ActionSheet, findMessage } from "./Sheets";
+import { swipeBack } from "./swipeBack";
 import { swipeToReply } from "./swipeReply";
 import icone from "./mascotte/icone.webp";
 import "./mobile.css";
@@ -144,6 +145,9 @@ function closeTop() {
   else if (s.channelId) closeChannel();
   else if (getNav().tab !== "home") setTab("home");
 }
+
+/** Autour des écrans empilés : le geste de retour de l’iPhone (#1447). */
+const backFromEdge = (el: HTMLElement | null) => swipeBack(el, closeTop);
 
 /**
  * Bouton Retour d’Android : chaque couche ouverte ajoute une entrée à
@@ -470,7 +474,7 @@ function Shell() {
     <div className="m-app">
       {/* Un seul main, autour des écrans empilés (RGAA 9.2) : celui du dessus est le seul
           lisible, les autres sont inertes. Les onglets, dessous, restent hors du main. */}
-      <main className="m-main">
+      <main ref={backFromEdge} className="m-main">
         <div className="m-page" ref={page} inert={covered}>
           <TabPage />
         </div>
