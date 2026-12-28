@@ -6,7 +6,10 @@
 
 use crate::matrix::session_tests::{FauxServeur, mock_server};
 use std::{
-    sync::atomic::Ordering,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,8 +25,8 @@ use matrix_sdk::{
     test_utils::{
         mocks::MatrixMockServer,
         wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{method, path_regex},
+            Mock, Request, ResponseTemplate,
+            matchers::{any, method, path_regex},
         },
     },
 };
@@ -269,7 +272,7 @@ async fn pourquoi_la_cle_n_a_pas_suffi() {
         ("serveur muet", RECOVERY_KEY, found(&checked).set_delay(Duration::from_secs(60)), None, Unreachable),
     ];
     for (case, key, description, secret, expected) in cases {
-        let server = MatrixMockServer::new().await;
+        let server = mock_server().await;
         for (path, response) in [
             ("/account_data/m.secret_storage.default_key$", found(&json!({ "key": KEY_ID }))),
             ("/account_data/m.secret_storage.key.abc$", description),
@@ -283,6 +286,28 @@ async fn pourquoi_la_cle_n_a_pas_suffi() {
         let started = Instant::now();
         assert_eq!(key_refusal::recover(&client, key, limit).await, Err(expected), "{case}");
         assert!(started.elapsed() < Duration::from_secs(30), "{case} : {:?}", started.elapsed());
+    }
+}
+
+/// L'attente dépassée abandonne l'appel du SDK en route, à la lecture du coffre ou après.
+/// Le serveur revenu, la même clé passe (#1610).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_passe_apres_une_attente_abandonnee() {
+    for stalled in ["/account_data/m.secret_storage.key.abc", "/keys/query"] {
+        let server = server_with_secret_storage().await;
+        let silent = Arc::new(AtomicBool::new(true));
+        let stalls = silent.clone();
+        Mock::given(any())
+            .and(move |request: &Request| stalls.load(Ordering::Relaxed) && request.url.path().ends_with(stalled))
+            .respond_with(ResponseTemplate::new(503))
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().build().await;
+        let refused = key_refusal::recover(&client, RECOVERY_KEY, Duration::from_secs(2)).await;
+        assert_eq!(refused, Err(KeyRefusal::Unreachable), "{stalled}");
+        silent.store(false, Ordering::Relaxed);
+        assert_eq!(key_refusal::recover(&client, RECOVERY_KEY, key_refusal::LIMIT).await, Ok(()), "{stalled}");
     }
 }
 
