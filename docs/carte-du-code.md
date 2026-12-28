@@ -12,7 +12,7 @@ Pour un bug, partez de ce que la personne voit :
 
 | Ce qui ne va pas | Où regarder d’abord |
 | --- | --- |
-| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête, canal, vues « Fils de discussion » et « Synthèse »), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres) |
+| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête, canal, vues « Fils de discussion » et « Synthèse »), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres), `usePeople.ts` (recherche de personnes ; ses règles : `src/lib/people.ts`) |
 | Le même défaut sur téléphone seulement | `src/mobile/` : `Home.tsx`, `ChannelScreen.tsx`, `Sheets.tsx` (feuilles du bas), `swipeReply.ts` (glisser pour répondre), `nav.ts` |
 | Un état faux à l’écran (non-lu, brouillon, canal ouvert) alors que le serveur a raison | `src/lib/store.ts`, le seul magasin d’état de la page |
 | Une donnée fausse dès qu’elle arrive du moteur | le module du moteur qui la produit (tableau plus bas), et `model.rs`, qui la décrit |
@@ -58,10 +58,12 @@ Dans `matrix/`, un module par domaine :
 | `other_server.rs` | Connexion par mot de passe à un serveur hors Tchap, si le fichier du poste le permet (`autre_serveur.rs`, à côté de `matrix/`) |
 | `sending.rs`, `wake.rs` | Reprise après une coupure, une veille ou un changement de réseau |
 | `session_tasks.rs` | Tâches lancées au fil de la session (ouverture d’un canal, nom inconnu, mention reçue) : elles s’arrêtent avec elle. Les lancer par `spawn_in_session`, pas par `tauri::async_runtime::spawn` |
+| `sync_loops.rs` | Service de synchronisation, et le départ de ses deux boucles. L’arrêter par `sending::stop_sync`, jamais par `sync.stop()` : l’ordre peut s’y perdre |
 | `receipts.rs` | Accusés de lecture et mentions non lues |
 | `room_rows.rs`, `access_rules.rs` | Liste des salons sans tout recalculer ; règles d’accès Tchap (étiquette EXT) |
 | `leaving.rs` | Quitter un canal ou une équipe, refuser une invitation : ce seul salon, jamais ses anciennes versions. `clippy.toml` refuse `Room::leave` du SDK |
 | `left_rooms.rs` | Canaux quittés ailleurs : à chaque reprise de la synchronisation, les salons rejoints d’après la base sont comparés à ceux du serveur. Au lancement, les invitations que la base gardait lui sont redemandées |
+| `known_people.rs` | Personnes connues, pour les recherches de personnes : les membres des canaux, lus dans la base sans requête au serveur |
 | `replaced.rs` | Canaux remplacés par une nouvelle version : sortis de la liste quand la suite est rejointe et dans les mêmes équipes, et donnés à part (`replaced`) |
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
@@ -104,7 +106,7 @@ Une commande touche toujours six endroits : la méthode de `MatrixService`, la f
 | **Conversation** | `openChannel` (`store.ts`) → `timeline_open` → le moteur traduit la `Timeline` du SDK en messages → événement `timeline` |
 | **Envoi** | `Composer.tsx` → `send` (`store.ts`) : commandes « / » (`lib/commands.ts`), fichiers joints, puis `send_message` → `compose.rs` → file d’envoi du SDK |
 | **Lecture** | `markReadSoon` (`store.ts`) → `mark_read` → `receipts.rs` choisit l’événement de l’accusé |
-| **Chiffrement et vérification** | Tout est dans le SDK. Le moteur ne fait que le piloter : `recover` (clé de récupération), `verification_*` (comparaison d’emojis, `lib/sas.ts`), `recovery_task`, `verification_task` |
+| **Chiffrement et vérification** | Tout est dans le SDK. Le moteur ne fait que le piloter : `recover` (clé de récupération ; pourquoi elle n’a pas suffi : `matrix/key_refusal.rs`), `verification_*` (comparaison d’emojis, `lib/sas.ts`), `recovery_task`, `verification_task` |
 | **Notifications** | Le SDK évalue chaque événement avec les règles du compte (`register_notification_handler`, `matrix.rs`) → `notifications.rs` décide d’afficher une bannière et calcule la pastille |
 | **Mise à jour automatique** | `startUpdateChecks` (`store.ts`), par le contrat `Backend` → `update_check` (`updates.rs`) lit le `latest.json` de la dernière version, et écarte celle que ce macOS n’ouvrirait pas (`minimumMacOS`, écrit par `outils/assembler-latest-json.sh`) → `update_install` vérifie la signature, installe et relance |
 | **Synthèse** (ordinateur, #1021) | `digest_run_now`, `digest_preview` ou la tâche du rythme (`digest_rhythm`), dans `matrix/digest/run.rs` → `digest_begin` prend la place et l’annonce → `collect` (`digest/collect.rs`) lit les messages → `recipe` (`digest/recipe.rs`) fait la recette → `workflow::launch` (`iterion/desktop/workflow.rs`) lance iterion, qui parle au service de modèles → `validated` (`digest/output.rs`) revalide la sortie → `digest_settle` range, libère la place et annonce (événement `digest`). L’interface n’appelle pas encore ces commandes |
@@ -172,6 +174,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré), les essais de `notifications.rs` (la pastille : #372, #1550) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts`, `store.notificationSound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/invitation-equipe.spec.ts`, `telephone/invitation-equipe.spec.ts`, `telephone/noms-canal-entiers.spec.ts`, `telephone/tiroir-equipes.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
+| Recherche de personnes (inviter, nouveau message, « Aller à… ») | `known_people_tests.rs` | `people.test.ts`, `components/usePeople.test.tsx` | `bureau/membres.spec.ts`, `bureau/nouveau-message.spec.ts` |
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Appel de groupe en cours (#1160) | `calls_tests.rs` | `a11y.test.ts` | `bureau/appel-en-cours.spec.ts` (démo ouverte avec `?appel-qui-passe`) |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |

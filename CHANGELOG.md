@@ -13,6 +13,20 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.29 — 28 décembre 2026
+
+- **Trouver une personne.** Les personnes que vous connaissez s’affichent en premier, sans attendre l’annuaire de Tchap. « Inviter des personnes » vous en propose avant même que vous tapiez un nom.
+- **Connexion et lancement.** À la première connexion, l’écran qui demande votre clé de récupération s’affiche directement. Quand le serveur Tchap ne répond pas, Alpaga s’ouvre en quelques secondes, avec votre nom et votre photo. Si le serveur ne répond pas quand vous saisissez votre clé de récupération, Alpaga vous le dit au lieu d’annoncer une clé incorrecte.
+- **Sons et vidéos.** Les sons et les messages vocaux ont un nouveau lecteur, plus lisible, qui s’utilise entièrement au clavier et permet partout de couper le son. Les vidéos ont le même, avec le plein écran sur ordinateur et sur iPhone.
+- **« Général » en tête.** Dans la liste des canaux, « Projet / Général » vient en tête des canaux du projet, juste après « Projet ».
+- **Serveur lent.** Vous pouvez ouvrir et changer de canal même quand le serveur tarde à répondre. Un canal ou un fil quitté pendant son chargement ne revient plus s’afficher. Un message qui n’a pas pu s’afficher à cause d’une coupure reste accessible, sans relancer Alpaga.
+- **Se déconnecter.** La déconnexion aboutit même quand le serveur Tchap ne répond pas : votre session s’efface de l’appareil en quelques secondes, et l’écran de connexion vous dit s’il reste quelque chose à faire.
+- **Bandeau de panne.** Il reste affiché jusqu’au vrai retour du serveur, sans disparaître puis revenir.
+- **Non-lus.** Après le choix « mentions seules », un message ordinaire ne fait plus revenir le point. Sur téléphone, un canal que vous avez marqué non lu redevient lu quand vous y revenez.
+- **Grand texte et fenêtre étroite.** Sur téléphone, avec un texte agrandi, les boutons se lisent en entier. Sur ordinateur, les sous-titres des volets et les thèmes de la fenêtre « Apparence » ne sont plus coupés, et la recherche d’un canal reste lisible dans une fenêtre très étroite.
+- **Mises à jour.** Alpaga ne propose plus une mise à jour que le macOS de votre poste ne peut pas ouvrir.
+- **Version terminal.** « Général » vient aussi en tête de son groupe. La touche « o » montre les fichiers d’un canal : vous pouvez en télécharger un ou aller à son message. Ctrl+E montre les messages épinglés d’un canal.
+
 ## 0.4.28 — 28 décembre 2026
 
 - **Serveur en panne.** Quand le serveur Tchap est en panne, Alpaga s’ouvre quand même : vous relisez les messages déjà reçus, et les nouveaux arrivent au retour du serveur. Si c’est votre appareil qui n’a plus de réseau, Alpaga vous le dit.

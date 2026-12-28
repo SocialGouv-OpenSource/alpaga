@@ -112,6 +112,8 @@ use tauri::AppHandle;
 use tokio::sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch};
 use url::Url;
 
+use sync_loops::Synchro;
+
 use crate::{
     model::*,
     notifications::{self, Alerts},
@@ -147,7 +149,11 @@ mod http;
 mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
+mod key_refusal;
 mod keywords;
+mod known_people;
+#[cfg(test)]
+mod known_people_tests;
 mod leaving;
 mod left_rooms;
 mod memory;
@@ -202,6 +208,7 @@ mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
 mod state_messages_tests;
+mod sync_loops;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
@@ -342,7 +349,7 @@ type Opening = watch::Sender<bool>;
 
 struct Active {
     client: Client,
-    sync: Arc<SyncService>,
+    sync: Arc<Synchro>,
     spaces: Arc<SpaceService>,
     /// Règles de notification du compte, partagées avec la liste des salons :
     /// un réglage changé ici s'y voit sans attendre la synchronisation.
@@ -531,6 +538,15 @@ pub struct MatrixService {
     participated: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
     antivirus: antivirus::Antivirus,
+    /// Essais seulement (#1604) : l'étape de la fermeture en cours et depuis
+    /// quand. `teardown` et `close_for_relaunch` la notent ; le fil guetteur
+    /// du banc la lit si la fermeture ne finit pas, pour nommer l'étape bloquée.
+    #[cfg(test)]
+    fermeture_etape: Arc<StdMutex<(&'static str, Instant)>>,
+    /// Essais seulement (#1604) : force la fermeture à ne jamais finir, pour
+    /// éprouver le guetteur lui-même.
+    #[cfg(test)]
+    bloquer_fermeture: AtomicBool,
 }
 
 impl MatrixService {
@@ -589,7 +605,28 @@ impl MatrixService {
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
+            #[cfg(test)]
+            fermeture_etape: Arc::new(StdMutex::new(("inactif", Instant::now()))),
+            #[cfg(test)]
+            bloquer_fermeture: AtomicBool::new(false),
         }
+    }
+
+    /// Note l'étape de la fermeture pour le guetteur des essais (#1604). Hors
+    /// essais, c'est un néant : le champ n'existe pas.
+    #[cfg(test)]
+    fn note_fermeture(&self, etape: &'static str) {
+        *self.fermeture_etape.lock().unwrap() = (etape, Instant::now());
+    }
+    #[cfg(not(test))]
+    #[inline]
+    fn note_fermeture(&self, _etape: &'static str) {}
+
+    /// Essais seulement (#1604) : la prochaine fermeture ne finira jamais, pour
+    /// éprouver le guetteur du banc.
+    #[cfg(test)]
+    pub(super) fn bloquer_la_fermeture(&self) {
+        self.bloquer_fermeture.store(true, Ordering::Relaxed);
     }
 
     // ---------------------------------------------------------------- session
@@ -960,16 +997,7 @@ impl MatrixService {
         let session_changes = client.subscribe_to_session_changes();
         let user_id = client.user_id().context("identifiant utilisateur inconnu")?.to_string();
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
-        // Mode hors ligne : après une coupure, la synchronisation attend le retour
-        // du serveur puis repart d'elle-même. Sans lui, elle s'arrêtait jusqu'au
-        // redémarrage de l'app (#159).
-        let sync = Arc::new(
-            SyncService::builder(client.clone())
-                .with_offline_mode()
-                .build()
-                .await
-                .context("démarrage de la synchronisation")?,
-        );
+        let sync = Arc::new(Synchro::new(client.clone()).await?);
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
@@ -1304,9 +1332,10 @@ impl MatrixService {
         tauri::async_runtime::spawn(self.teardown(Some(error.into()), false));
     }
 
+    /// L'erreur rendue est la phrase à afficher (#1610).
     pub async fn recover(&self, key: String) -> Result<()> {
         let client = self.client().await?;
-        let result = client.encryption().recovery().recover(key.trim()).await;
+        let result = key_refusal::recover(&client, key.trim(), key_refusal::LIMIT).await;
         // Vérifiée seulement si le coffre avait la clé de signature des
         // appareils : le SDK s'en sert alors pour signer celui-ci. Sans elle
         // (coffre incomplet, ou secrets chiffrés avec une autre clé), la clé
@@ -1337,13 +1366,17 @@ impl MatrixService {
                 });
                 Ok(())
             }
-            Err(e) => {
-                tracing::warn!("clé de récupération refusée : {e:#}");
-                self.set_state(SessionState::NeedsRecovery {
-                    user_id: me.user_id,
-                    error: Some("Clé de récupération incorrecte. Vérifiez-la et réessayez.".into()),
-                });
-                Err(anyhow!("clé de récupération refusée"))
+            Err(refusal) => {
+                tracing::warn!("session non vérifiée par la clé de récupération : {}", refusal.log());
+                // Clé tapée dans l'app déjà ouverte : elle le reste, et l'erreur rendue
+                // se lit dans la fenêtre de la clé.
+                if !matches!(self.session_state(), SessionState::Ready { .. }) {
+                    self.set_state(SessionState::NeedsRecovery {
+                        user_id: me.user_id,
+                        error: Some(refusal.message().into()),
+                    });
+                }
+                Err(anyhow!(refusal.message()))
             }
         }
     }
@@ -1740,19 +1773,23 @@ impl MatrixService {
         let mut notice = None;
         let mut erased = Ok(());
         let _ = tokio::time::timeout(CANCEL_LIMIT, self.verification_cancel()).await;
+        self.note_fermeture("verrou active");
         // Verrou tenu jusqu'à l'écran de connexion : une connexion attend la fin de
         // l'effacement. Aucune attente ne suit celle de la base.
         let mut session = self.active.lock().await;
         let active = session.take();
         // Second clic, ou jeton refusé entre-temps : ce que la première a dit reste affiché.
         if active.is_none() && matches!(self.session_state(), SessionState::LoggedOut { .. }) {
+            self.note_fermeture("fini");
             return;
         }
         if let Some(active) = active {
+            self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
             active.stop_timelines();
+            self.note_fermeture("fin des tâches de session");
             self.end_session_tasks().await;
             // Synthèse : les listes des modèles en cours tiennent la clé ; elles
             // s'arrêtent avant l'effacement de la base qui la range.
@@ -1763,19 +1800,25 @@ impl MatrixService {
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
+            self.note_fermeture("digest.halt");
+            #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
+            self.note_fermeture("sync.stop");
             // À part : passé la limite, l'ordre d'arrêt est encore redonné.
             let stop = tauri::async_runtime::spawn(sending::stop_sync(active.sync.clone()));
             if tokio::time::timeout(STOP_LIMIT, stop).await.is_err() {
                 tracing::warn!("synchronisation pas arrêtée après {STOP_LIMIT:?} : la session s'efface quand même");
             }
+            self.note_fermeture("déconnexion serveur");
             if server_logout && !server_told(&active.client).await {
                 notice = Some(LOGOUT_UNCONFIRMED.to_owned());
             }
             let dir = active.store_dir.clone();
             drop(active);
+            self.note_fermeture("effacement");
             erased = Self::erase_store(dir).await;
         }
+        self.note_fermeture("fini");
         self.forget(|service| &service.saved_cipher);
         if let Some(alerts) = &self.alerts {
             alerts.session_ended();
@@ -1941,7 +1984,7 @@ impl MatrixService {
 
     /// Nom et avatar du compte, demandés au serveur une fois l'app ouverte (#1548). Sans
     /// réponse, ils sont redemandés quand la synchronisation repart, ou après un délai.
-    async fn profile_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
+    async fn profile_task(self: Arc<Self>, client: Client, sync: Arc<Synchro>) {
         let account = client.account();
         let mut states = sync.state();
         let mut delay = PROFILE_RETRY;
@@ -2002,7 +2045,7 @@ impl MatrixService {
     async fn rooms_task(
         self: Arc<Self>,
         client: Client,
-        sync: Arc<SyncService>,
+        sync: Arc<Synchro>,
         spaces: Arc<SpaceService>,
         notification_settings: NotificationSettings,
     ) {
@@ -2112,18 +2155,31 @@ impl MatrixService {
     /// base restent pour le moteur suivant.
     #[cfg(test)]
     pub(super) async fn close_for_relaunch(&self) {
+        self.note_fermeture("verrou active");
+        #[cfg(test)]
+        if self.bloquer_fermeture.load(Ordering::Relaxed) {
+            // Éprouve le guetteur (#1604) : la fermeture ne finit jamais.
+            self.note_fermeture("blocage d'essai");
+            std::future::pending::<()>().await;
+        }
         if let Some(active) = self.active.lock().await.take() {
+            self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
             active.stop_timelines();
+            self.note_fermeture("fin des tâches de session");
             self.end_session_tasks().await;
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
+            self.note_fermeture("digest.halt");
+            #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
+            self.note_fermeture("sync.stop");
             sending::stop_sync(active.sync.clone()).await;
         }
+        self.note_fermeture("fini");
     }
 
     /// Essais (#703) : nombre de tâches de fond de la session.
@@ -2134,7 +2190,7 @@ impl MatrixService {
 
     /// Mesures de la session (#703) : la première réponse du serveur, puis la
     /// mémoire, le nombre de salons et la taille des bases toutes les 30 min.
-    async fn startup_task(self: Arc<Self>, sync: Arc<SyncService>, store_dir: PathBuf) {
+    async fn startup_task(self: Arc<Self>, sync: Arc<Synchro>, store_dir: PathBuf) {
         if first_sync(&sync).await {
             startup::step("première synchronisation", "");
         }

@@ -1,6 +1,7 @@
 // Outils des essais de la barre d'onglets, sur sa simulation dans le navigateur.
 
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { expect, test as base, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import { rendreMuet } from "../outils";
 
 interface Clavier {
   /**
@@ -13,6 +14,11 @@ interface Clavier {
 }
 
 export const test = base.extend<Clavier>({
+  // Aucun son dans les haut-parleurs (#1618). En premier : avant tout script qu'un essai pose.
+  page: async ({ page }, use) => {
+    await page.addInitScript(rendreMuet);
+    await use(page);
+  },
   suivant: async ({ browserName }, use) => {
     await use(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
   },
@@ -22,6 +28,17 @@ export const test = base.extend<Clavier>({
 });
 
 export { expect };
+
+/**
+ * Une page créée à la main, muette comme celle de `test` (#1618) : dans un navigateur lancé par
+ * l'essai, ou dans un contexte à lui. Le seul `newPage` de ce dossier, ce que garde
+ * `src/coque/essais-muets.test.ts`.
+ */
+export async function pageMuette(chez: Browser | BrowserContext): Promise<Page> {
+  const page = await chez.newPage();
+  await page.addInitScript(rendreMuet);
+  return page;
+}
 
 export type Scenario = "studio" | "epingle" | "seances" | "cinq" | "douze" | "attention" | "alerte" | "tableau" | "echec" | "deux";
 
