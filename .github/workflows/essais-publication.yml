@@ -37,6 +37,7 @@ on:
       - devbox.json
       - devbox.lock
       - outils/verifier-adr*
+      - outils/titre-pr*
       - outils/verifier.sh
       - outils/verifier.essai.sh
   workflow_dispatch:
@@ -98,6 +99,10 @@ jobs:
       # Dans des dossiers d'ADR fabriqués : la logique du contrôle des numéros (#1321).
       - name: Numéros d'ADR uniques, cas fabriqués
         run: outils/verifier-adr.essai.sh
+
+      # Le contrôle du titre des PR (titre.yml) : ici le script de la PR, là-bas celui de main.
+      - name: Titre des PR, cas fabriqués
+        run: outils/titre-pr.essai.sh
 
       - name: Suites lancées par npm run verifier, cas fabriqués
         run: outils/verifier.essai.sh

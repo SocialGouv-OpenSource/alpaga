@@ -101,6 +101,7 @@ import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
+import { PINS_WAIT_MS } from "../lib/pinned";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import {
@@ -4241,8 +4242,6 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
   );
 }
 
-/** Épinglés d’un canal pas encore tous lus au bout de ce temps : la fenêtre fait comme s’il n’avait pas de salle (#1382). */
-const PINS_WAIT_MS = 5000;
 /** Canaux dont les épinglés ont déjà tardé une fois pendant cette session : on ne les attend plus (#1382). */
 const gaveUpChannels = new Set<string>();
 /** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
