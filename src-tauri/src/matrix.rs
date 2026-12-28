@@ -517,6 +517,15 @@ pub struct MatrixService {
     participated: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
     antivirus: antivirus::Antivirus,
+    /// Essais seulement (#1604) : l'étape de la fermeture en cours et depuis
+    /// quand. `teardown` et `close_for_relaunch` la notent ; le fil guetteur
+    /// du banc la lit si la fermeture ne finit pas, pour nommer l'étape bloquée.
+    #[cfg(test)]
+    fermeture_etape: Arc<StdMutex<(&'static str, Instant)>>,
+    /// Essais seulement (#1604) : force la fermeture à ne jamais finir, pour
+    /// éprouver le guetteur lui-même.
+    #[cfg(test)]
+    bloquer_fermeture: AtomicBool,
 }
 
 impl MatrixService {
@@ -574,7 +583,28 @@ impl MatrixService {
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
+            #[cfg(test)]
+            fermeture_etape: Arc::new(StdMutex::new(("inactif", Instant::now()))),
+            #[cfg(test)]
+            bloquer_fermeture: AtomicBool::new(false),
         }
+    }
+
+    /// Note l'étape de la fermeture pour le guetteur des essais (#1604). Hors
+    /// essais, c'est un néant : le champ n'existe pas.
+    #[cfg(test)]
+    fn note_fermeture(&self, etape: &'static str) {
+        *self.fermeture_etape.lock().unwrap() = (etape, Instant::now());
+    }
+    #[cfg(not(test))]
+    #[inline]
+    fn note_fermeture(&self, _etape: &'static str) {}
+
+    /// Essais seulement (#1604) : la prochaine fermeture ne finira jamais, pour
+    /// éprouver le guetteur du banc.
+    #[cfg(test)]
+    pub(super) fn bloquer_la_fermeture(&self) {
+        self.bloquer_fermeture.store(true, Ordering::Relaxed);
     }
 
     // ---------------------------------------------------------------- session
@@ -1687,7 +1717,9 @@ impl MatrixService {
 
     async fn teardown(self: Arc<Self>, error: Option<String>, server_logout: bool) {
         self.verification_cancel().await;
+        self.note_fermeture("verrou active");
         if let Some(active) = self.active.lock().await.take() {
+            self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
@@ -1701,15 +1733,21 @@ impl MatrixService {
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
+            self.note_fermeture("digest.halt");
+            #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
+            self.note_fermeture("sync.stop");
             active.sync.stop().await;
             if server_logout {
+                self.note_fermeture("déconnexion serveur");
                 let _ = active.client.logout().await;
             }
             let dir = active.store_dir.clone();
             drop(active);
+            self.note_fermeture("effacement");
             Self::erase_store(dir).await;
         }
+        self.note_fermeture("fini");
         self.app.clear_session();
         self.session_kept.store(false, Ordering::Relaxed);
         *self.saved_cipher.lock().await = None;
@@ -2032,7 +2070,15 @@ impl MatrixService {
     /// base restent pour le moteur suivant.
     #[cfg(test)]
     pub(super) async fn close_for_relaunch(&self) {
+        self.note_fermeture("verrou active");
+        #[cfg(test)]
+        if self.bloquer_fermeture.load(Ordering::Relaxed) {
+            // Éprouve le guetteur (#1604) : la fermeture ne finit jamais.
+            self.note_fermeture("blocage d'essai");
+            std::future::pending::<()>().await;
+        }
         if let Some(active) = self.active.lock().await.take() {
+            self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
@@ -2040,9 +2086,13 @@ impl MatrixService {
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
+            self.note_fermeture("digest.halt");
+            #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
+            self.note_fermeture("sync.stop");
             active.sync.stop().await;
         }
+        self.note_fermeture("fini");
     }
 
     /// Essais (#703) : nombre de tâches de fond de la session.

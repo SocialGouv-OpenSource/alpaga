@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -150,6 +150,13 @@ impl Host for FakeHost {
 }
 
 /// Un service neuf, ce que voit son faux hôte, et son dossier de données.
+/// Limite du fil guetteur de fermeture (#1604) : au-delà, un banc dont la
+/// fermeture ne finit pas nomme l'étape bloquée et arrête le processus en
+/// échec, au lieu de laisser la suite se figer. L'essai le plus long prend
+/// 13 s ; 3 min laissent une large marge. L'essai de la garde la raccourcit,
+/// dans son propre processus.
+static GARDE_FERMETURE_MS: AtomicU64 = AtomicU64::new(180_000);
+
 pub(super) struct Bench {
     pub(super) service: Arc<MatrixService>,
     seen: Arc<Seen>,
@@ -157,6 +164,10 @@ pub(super) struct Bench {
     root: PathBuf,
     /// Dossier donné par l'essai (`Bench::sur`) : il reste après lui.
     kept: bool,
+    /// Garde contre le figeage de la fermeture (#1604) : en se détruisant à la
+    /// toute fin du Drop, ce `Sender` réveille le fil guetteur. `None` pour les
+    /// bancs gardés et les essais `reel_`.
+    guetteur: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Bench {
@@ -165,7 +176,15 @@ impl Bench {
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
-        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: false }
+        let mut bench = Self {
+            service: Arc::new(MatrixService::with_host(Box::new(host), None)),
+            seen,
+            root,
+            kept: false,
+            guetteur: None,
+        };
+        bench.arme_guetteur();
+        bench
     }
 
     /// Un service avec les notifications de l'app, sur le bureau d'un essai :
@@ -177,6 +196,9 @@ impl Bench {
         let host = FakeHost { root: bench.root.clone(), seen: bench.seen.clone() };
         let alerts = Arc::new(Alerts::for_test(desk.clone()));
         bench.service = Arc::new(MatrixService::with_host(Box::new(host), Some(alerts)));
+        // Le service a changé : le guetteur de `new` suivait l'ancien. On le
+        // réarme sur le nouveau (l'ancien `Sender` se détruit, son fil sort).
+        bench.arme_guetteur();
         (bench, desk)
     }
 
@@ -186,7 +208,51 @@ impl Bench {
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
-        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: true }
+        // Banc gardé : pas de guetteur, il ne se ferme pas à la fin de l'essai.
+        Self {
+            service: Arc::new(MatrixService::with_host(Box::new(host), None)),
+            seen,
+            root,
+            kept: true,
+            guetteur: None,
+        }
+    }
+
+    /// Un fil système surveille la fermeture du banc (#1604). À la toute fin du
+    /// Drop, le `Sender` gardé dans `guetteur` se détruit et le réveille (canal
+    /// fermé) ; sans nouvelle avant la limite, c'est que la fermeture ne finit
+    /// pas. Il écrit alors l'essai, l'étape bloquée et depuis quand sur la vraie
+    /// sortie d'erreur, puis arrête le processus en échec. Un fil système, et
+    /// non `tokio::time::timeout` : si le seul fil du runtime est bloqué, une
+    /// limite tokio ne se déclencherait jamais. L'essai de fermeture capturé
+    /// suit le fil guetteur ; un `eprintln!` serait perdu à l'arrêt du processus.
+    fn arme_guetteur(&mut self) {
+        let essai = std::thread::current().name().unwrap_or("?").to_owned();
+        if essai.contains("reel_") {
+            return;
+        }
+        let (fin, recu) = std::sync::mpsc::channel::<()>();
+        let etape = self.service.fermeture_etape.clone();
+        std::thread::spawn(move || {
+            let limite = Duration::from_millis(GARDE_FERMETURE_MS.load(Ordering::Relaxed));
+            // Timeout = figé. Canal fermé (fin du Drop) ou valeur reçue = sain.
+            if !matches!(recu.recv_timeout(limite), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                return;
+            }
+            let (bloquee, depuis) = *etape.lock().unwrap();
+            let message = format!(
+                "\nGARDE DE FERMETURE (#1604) : l'essai {essai} s'est figé plus de {} s à la fermeture, \
+                 bloqué à l'étape « {bloquee} » depuis {} s. Arrêt du processus.\n",
+                limite.as_secs(),
+                depuis.elapsed().as_secs(),
+            );
+            use std::io::Write;
+            let mut err = std::io::stderr();
+            let _ = err.write_all(message.as_bytes());
+            let _ = err.flush();
+            std::process::exit(101);
+        });
+        self.guetteur = Some(fin);
     }
 
     /// Range une session « dans le trousseau », telle quelle.
@@ -601,6 +667,37 @@ async fn faux_serveur_budget_epuise_fille() {
         }
         drop(server);
     }
+}
+
+/// La garde de fermeture (#1604) arrête le processus elle-même, en nommant
+/// l'essai et l'étape bloquée, quand une fermeture ne finit pas — au lieu de
+/// laisser la suite se figer. Lancée dans un processus à part, avec une limite
+/// courte, pour qu'elle parle avant le délai du parent.
+#[test]
+fn la_garde_de_fermeture_arrete_un_banc_fige() {
+    let fin = fille("banc_dont_la_fermeture_ne_finit_pas_fille");
+    let texte = fin.texte();
+    assert!(!fin.tuee, "la garde aurait dû arrêter le processus, pas le délai du parent :\n{texte}");
+    assert!(!fin.a_passe(), "l'essai fille aurait dû échouer :\n{texte}");
+    assert!(texte.contains("GARDE DE FERMETURE"), "la garde n'a pas écrit son diagnostic :\n{texte}");
+    assert!(
+        texte.contains("banc_dont_la_fermeture_ne_finit_pas_fille"),
+        "le diagnostic ne nomme pas l'essai :\n{texte}"
+    );
+    assert!(texte.contains("blocage d'essai"), "le diagnostic ne nomme pas l'étape bloquée :\n{texte}");
+}
+
+/// L'essai fille de la garde. Ignoré : il ne tourne qu'à sa demande, et sa
+/// fermeture ne finit jamais. Il raccourcit la limite du guetteur, dans son
+/// propre processus, et force le blocage de la fermeture.
+#[tokio::test]
+#[ignore]
+async fn banc_dont_la_fermeture_ne_finit_pas_fille() {
+    GARDE_FERMETURE_MS.store(1_000, Ordering::Relaxed);
+    let bench = Bench::new();
+    bench.service.bloquer_la_fermeture();
+    drop(bench);
+    unreachable!("la garde aurait dû arrêter le processus");
 }
 
 /// Une attente que rien ne tiendra. Montée sans garde, elle vit jusqu'au
