@@ -586,7 +586,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           # Sans cache npm (#728) : chaque PR et chaque entrée de file en enregistrait une copie de
           # 73 Mo, que personne ne relisait (une ref ne relit que celle de main) : 1,85 Go sur 10,
           # qui évinçaient le cache de Rust. `npm ci` prend ~20 s de plus.
@@ -649,7 +649,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           # Sans cache npm (#728), comme plus haut.
 
       - uses: ./.github/actions/rust
@@ -790,7 +790,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           # Sans cache npm (#728), comme plus haut.
 
       - run: npm ci --ignore-scripts
@@ -843,7 +843,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
       - run: npm ci --ignore-scripts
       - run: node_modules/.bin/playwright install webkit
       - run: npm run build
