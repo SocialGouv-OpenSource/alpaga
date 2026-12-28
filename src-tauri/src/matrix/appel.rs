@@ -11,15 +11,18 @@
 //!
 //! Ici, ce qui vaut pour tout écran d'appel de Tchap : le service de jetons, le
 //! serveur vidéo, la présence du compte dans l'appel. Ce que la page peut lire et
-//! envoyer est dans `droits.rs`. Ce qui est propre à Element Call est dans
-//! `element_call.rs`, et là seulement.
+//! envoyer est dans `droits.rs`. Ce qui est propre à la page d'Alpaga est dans
+//! `page.rs`, et là seulement.
 
 pub mod droits;
-pub mod element_call;
 #[cfg(test)]
 pub(crate) mod essais;
+pub mod page;
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use matrix_sdk::{
@@ -27,8 +30,9 @@ use matrix_sdk::{
     deserialized_responses::RawAnySyncOrStrippedState,
     reqwest,
     ruma::{
-        DeviceId, OwnedUserId, RoomId, UserId, api::client::account::request_openid_token::v3::Response as OpenIdToken,
-        events::StateEventType,
+        DeviceId, MilliSecondsSinceUnixEpoch, OwnedUserId, RoomId, UserId,
+        api::client::{account::request_openid_token::v3::Response as OpenIdToken, state::get_state_events},
+        events::{StateEventType, call::member::CallMemberEventContent},
     },
     widget::{WidgetDriver, WidgetDriverHandle},
 };
@@ -283,6 +287,49 @@ pub fn own_member_key(state_key: &str, user_id: &UserId) -> bool {
         Some(suffix) => suffix.starts_with('_') && suffix.len() > 1 && !suffix.contains('@') && !suffix.contains(':'),
         None => false,
     }
+}
+
+/// Les clés d'état sous lesquelles cet appareil écrit sa présence : la forme dépend
+/// de la version du salon, avec ou sans « _ ».
+pub fn own_device_keys(user_id: &UserId, device_id: &DeviceId) -> [String; 2] {
+    let key = format!("{user_id}_{device_id}_m.call");
+    [format!("_{key}"), key]
+}
+
+/// Ce que le serveur dit de l'appel à l'instant où la page veut y entrer.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CallNow {
+    /// Une présence d'appel active sous une autre clé que celles de cet appareil.
+    pub others: bool,
+    /// Les clés de cet appareil qui portent encore une présence active.
+    pub ours: BTreeSet<String>,
+}
+
+/// Lit les présences d'appel du salon sur le serveur, et non dans la base locale : au
+/// retour d'une coupure, elle montre encore des participants partis depuis.
+pub async fn call_now(room: &Room) -> Result<CallNow> {
+    let client = room.client();
+    let keys = own_device_keys(room.own_user_id(), client.device_id().context("non connecté")?);
+    let request = get_state_events::v3::Request::new(room.room_id().to_owned());
+    let mut now = CallNow::default();
+    for event in client.send(request).await?.room_state {
+        if event.get_field::<String>("type")?.as_deref() != Some(CALL_MEMBER) {
+            continue;
+        }
+        let Some(key) = event.get_field::<String>("state_key")? else { continue };
+        let since = event.get_field::<MilliSecondsSinceUnixEpoch>("origin_server_ts")?;
+        // Une présence illisible ne compte pas : elle ne fait pas un appel à rejoindre.
+        let Ok(Some(content)) = event.get_field::<CallMemberEventContent>("content") else { continue };
+        if content.active_memberships(since).is_empty() {
+            continue;
+        }
+        if keys.contains(&key) {
+            now.ours.insert(key);
+        } else {
+            now.others = true;
+        }
+    }
+    Ok(now)
 }
 
 /// Un identifiant de widget neuf : la page et le moteur s'y reconnaissent.

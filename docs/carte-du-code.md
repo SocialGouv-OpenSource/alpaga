@@ -44,7 +44,7 @@ Pour un bug, partez de ce que la personne voit :
 | `capture.rs` | Micro, caméra et partage d’écran refusés à toute page de la fenêtre (#875) ; le micro accordé sur Mac pour un message vocal, et repris à sa fin (#964) |
 | `coque.rs`, `coque/` | Les onglets à côté du chat : ce qu’une page intégrée déclare et ce qui lui est refusé (`declaration.rs`, `regles.rs`), la liste des onglets (`coque.rs`), les données d’un service que le moteur lit pour une page, sans lui en donner l’adresse ni la clé (`source.rs`), la vue native sur Mac et sous Windows (`vue.rs`), la page ouverte en plein écran au lancement si le poste le demande (`lancement.rs`). La barre est dans `src/coque/`. Les intégrations sont dans `registre.rs` ; toutes sont réservées : sans leur clé dans le fichier du poste, ni case ni onglet (#1163, #1164, #1165, #1246) |
 | `parc.rs`, `parc/` | « Le PARC », un mur de produits dans un onglet : lit `parc.json` sur le poste, ou les produits d’une table Grist si le poste a un `grist.json` (`parc/grist.rs`), sinon montre un jeu inventé et le dit. Sa page (`parc/`) est embarquée telle quelle, sans passer par Vite. `relecture.js` dit quand elle se relit seule. La voix (`parc/voix.rs`) est derrière la fonction Cargo `voix`, éteinte ; seul `parc/voix/moteur.rs` touche sa bibliothèque C++ |
-| `appel.rs`, `appel/` | L’appel de groupe dans un onglet, éteint (#1161) : ce que la coque lui accorde, son réseau, sa fermeture. `element_call.rs` : ce qui est propre à Element Call. `pont.js` : le script posé dans la page |
+| `appel.rs`, `appel/` | L’appel de groupe dans un onglet, éteint (#1161) : ce que la coque lui accorde, son réseau, sa fermeture. `page.rs` : ce qui est propre à la page d’Alpaga. `pont.js` : le script posé dans la page |
 | `sections.rs` | Sections personnelles de la barre latérale, au format d’Element |
 | `texte.rs` | Caractères invisibles, une seule liste pour le moteur et la page |
 | `app_menu.rs` | Mac : la barre des menus |
@@ -63,7 +63,7 @@ Dans `matrix/`, un module par domaine :
 | `leaving.rs` | Quitter un canal ou une équipe, refuser une invitation : ce seul salon, jamais ses anciennes versions. `clippy.toml` refuse `Room::leave` du SDK |
 | `left_rooms.rs` | Canaux quittés ailleurs : à chaque reprise de la synchronisation, les salons rejoints d’après la base sont comparés à ceux du serveur. Au lancement, les invitations que la base gardait lui sont redemandées |
 | `replaced.rs` | Canaux remplacés par une nouvelle version : sortis de la liste quand la suite est rejointe et dans les mêmes équipes, et donnés à part (`replaced`) |
-| `appel.rs`, `appel/` | Rejoindre un appel de groupe (#1161), sur le bureau : service de jetons, serveur vidéo, présence du compte. `droits.rs` : ce que l’écran d’appel peut lire et envoyer. `element_call.rs` : sa page et ses réglages |
+| `appel.rs`, `appel/` | Rejoindre un appel de groupe (#1161), sur le bureau : service de jetons, serveur vidéo, présence du compte. `droits.rs` : ce que la page d’appel peut lire et envoyer. `page.rs` : son adresse et ses réglages |
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |

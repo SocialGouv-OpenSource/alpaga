@@ -1,98 +1,73 @@
-//! Ce que l'écran d'un appel a le droit de lire et d'envoyer dans le salon.
+//! Ce que la page d'un appel a le droit de lire et d'envoyer dans le salon.
 //!
 //! La page demande une liste de droits au pilote du SDK ; [`grant`] n'en garde
-//! que ce qui sert à un appel déjà en cours. Ni les messages du salon, ni ses
-//! réglages, ni ses clés. Les noms d'événements sont ceux que les clients de
-//! Tchap s'échangent pendant un appel : ils ne dépendent pas de l'écran.
+//! que ce que la page d'Alpaga demande pour un appel déjà en cours : la présence
+//! d'appel de cet appareil, les clés de l'appel et le départ programmé. Ni les
+//! messages du salon, ni ses réglages, ni ses clés.
 
 use matrix_sdk::{
-    ruma::{OwnedUserId, UserId},
+    ruma::{OwnedDeviceId, OwnedUserId},
     widget::{Capabilities, CapabilitiesProvider, Filter, MessageLikeEventFilter, StateEventFilter},
 };
 
-use super::{CALL_MEMBER, own_member_key};
+use super::{CALL_MEMBER, own_device_keys};
 
-/// Les droits de la page d'appel de ce compte.
+/// Les droits de la page d'appel de cet appareil.
 pub struct Permissions {
     pub user_id: OwnedUserId,
+    pub device_id: OwnedDeviceId,
 }
 
 impl CapabilitiesProvider for Permissions {
     async fn acquire_capabilities(&self, requested: Capabilities) -> Capabilities {
-        let (granted, refused) = grant(requested, &self.user_id);
+        let (granted, refused) = grant(requested, &own_device_keys(&self.user_id, &self.device_id));
+        // Le nombre seulement : la page choisit les noms de ce qu'elle demande.
         tracing::info!(
             "appel : droits accordés à la page : lire {}, envoyer {} (refusés : {})",
             granted.read.len(),
             granted.send.len(),
-            if refused.is_empty() { "aucun".to_owned() } else { refused.join(", ") },
+            refused.len(),
         );
         granted
     }
 }
 
-/// Types d'événements d'un appel : signalisation, présence MatrixRTC, clés de
-/// l'appel, réactions pendant l'appel (main levée, et la baisser). Ni les
-/// messages du salon, ni ses réglages.
-fn call_event(event_type: &str) -> bool {
-    const PREFIXES: &[&str] = &[
-        "m.call.",
-        "org.matrix.call.",
-        "io.element.call.",
-        "m.rtc.",
-        // Présence MatrixRTC, appel décliné.
-        "org.matrix.msc4143.",
-        "org.matrix.msc4310.",
-    ];
-    const EXACT: &[&str] = &["m.reaction", "m.room.redaction", "org.matrix.rageshake_request"];
-    !rings(event_type) && (EXACT.contains(&event_type) || PREFIXES.iter().any(|prefix| event_type.starts_with(prefix)))
-}
-
-/// Les événements qui font sonner un appel chez les membres du salon. Jamais
-/// accordés : on rejoint un appel, on n'en lance pas. Même si l'appel s'est fini
-/// pendant que la page chargeait, personne n'est prévenu.
-fn rings(event_type: &str) -> bool {
-    event_type.starts_with("org.matrix.msc4075.")
-        || matches!(event_type, "m.call.notify" | "m.rtc.notification" | "m.call.ring")
-}
+/// Les clés de l'appel, d'un appareil à l'autre : le nom d'aujourd'hui, et celui de
+/// la version stable.
+pub const CALL_KEYS: &[&str] = &["io.element.call.encryption_keys", "m.rtc.encryption_key"];
 
 /// États du salon que la page peut lire : qui est là, le nom du salon, s'il est
 /// chiffré, et les présences d'appel.
-pub const READABLE_STATE: &[&str] = &[
-    "m.room.create",
-    "m.room.name",
-    "m.room.member",
-    "m.room.encryption",
-    "io.element.functional_members",
-    CALL_MEMBER,
-];
+pub const READABLE_STATE: &[&str] =
+    &["m.room.create", "m.room.name", "m.room.member", "m.room.encryption", CALL_MEMBER];
 
 fn may_read(filter: &Filter) -> bool {
     match filter {
-        Filter::MessageLike(MessageLikeEventFilter::WithType(event_type)) => call_event(&event_type.to_string()),
-        Filter::MessageLike(MessageLikeEventFilter::RoomMessageWithMsgtype(_)) => false,
+        // Aucun message du salon, d'aucun type.
+        Filter::MessageLike(_) => false,
         Filter::State(
             StateEventFilter::WithType(event_type) | StateEventFilter::WithTypeAndStateKey(event_type, _),
         ) => READABLE_STATE.contains(&event_type.to_string().as_str()),
-        Filter::ToDevice(filter) => call_event(&filter.event_type.to_string()),
+        Filter::ToDevice(filter) => CALL_KEYS.contains(&filter.event_type.to_string().as_str()),
     }
 }
 
-fn may_send(filter: &Filter, user_id: &UserId) -> bool {
+fn may_send(filter: &Filter, keys: &[String]) -> bool {
     match filter {
-        Filter::MessageLike(MessageLikeEventFilter::WithType(event_type)) => call_event(&event_type.to_string()),
-        Filter::MessageLike(MessageLikeEventFilter::RoomMessageWithMsgtype(_)) => false,
-        // Le seul état que la page peut écrire : la présence d'appel de ce compte.
+        // Rien qui s'affiche, qui sonne ou qui supprime.
+        Filter::MessageLike(_) => false,
+        // Le seul état que la page peut écrire : la présence d'appel de cet appareil.
         Filter::State(StateEventFilter::WithTypeAndStateKey(event_type, state_key)) => {
-            event_type.to_string() == CALL_MEMBER && own_member_key(state_key, user_id)
+            event_type.to_string() == CALL_MEMBER && keys.contains(state_key)
         }
         // Un état sans clé précise vaudrait pour tout le salon.
         Filter::State(StateEventFilter::WithType(_)) => false,
-        Filter::ToDevice(filter) => call_event(&filter.event_type.to_string()),
+        Filter::ToDevice(filter) => CALL_KEYS.contains(&filter.event_type.to_string().as_str()),
     }
 }
 
-/// Le nom d'un droit refusé, pour le journal. Sans clé d'état : elle contient
-/// un identifiant de compte.
+/// Le nom d'un droit refusé, pour les essais. Sans clé d'état : elle contient un
+/// identifiant de compte.
 fn name(filter: &Filter) -> String {
     match filter {
         Filter::MessageLike(MessageLikeEventFilter::WithType(event_type)) => event_type.to_string(),
@@ -106,8 +81,9 @@ fn name(filter: &Filter) -> String {
     }
 }
 
-/// Garde de la demande ce qui sert à un appel ; rend aussi ce qui est refusé.
-pub fn grant(requested: Capabilities, user_id: &UserId) -> (Capabilities, Vec<String>) {
+/// Garde de la demande ce qui sert à un appel ; rend aussi ce qui est refusé. `keys` :
+/// les clés d'état de cet appareil.
+pub fn grant(requested: Capabilities, keys: &[String]) -> (Capabilities, Vec<String>) {
     let mut refused = Vec::new();
     let mut keep = |filters: Vec<Filter>, verb: &str, allowed: &dyn Fn(&Filter) -> bool| -> Vec<Filter> {
         let (kept, denied): (Vec<_>, Vec<_>) = filters.into_iter().partition(|filter| allowed(filter));
@@ -115,21 +91,21 @@ pub fn grant(requested: Capabilities, user_id: &UserId) -> (Capabilities, Vec<St
         kept
     };
     let read = keep(requested.read, "lire", &may_read);
-    let send = keep(requested.send, "envoyer", &|filter| may_send(filter, user_id));
+    let send = keep(requested.send, "envoyer", &|filter| may_send(filter, keys));
     // Un par un, sans valeur par défaut : un droit que le SDK ajouterait demain
     // arrête la compilation, il ne s'ouvre pas en silence.
     let granted = Capabilities {
         read,
         send,
-        requires_client: requested.requires_client,
+        requires_client: false,
         // Le départ programmé : le serveur retire la présence d'un appareil disparu.
         send_delayed_event: requested.send_delayed_event,
         update_delayed_event: requested.update_delayed_event,
-        rtc_livekit_delegate_delayed_leave: requested.rtc_livekit_delegate_delayed_leave,
-        // Les photos de profil des participants.
-        download_file: requested.download_file,
-        rtc_transports: requested.rtc_transports,
-        rtc_livekit_get_token: requested.rtc_livekit_get_token,
+        // Ce que la page d'Alpaga ne demande pas.
+        rtc_livekit_delegate_delayed_leave: false,
+        download_file: false,
+        rtc_transports: false,
+        rtc_livekit_get_token: false,
     };
     (granted, refused)
 }
@@ -138,6 +114,7 @@ pub fn grant(requested: Capabilities, user_id: &UserId) -> (Capabilities, Vec<St
 mod tests {
     use matrix_sdk::{
         ruma::{
+            device_id,
             events::{MessageLikeEventType, StateEventType, ToDeviceEventType},
             user_id,
         },
@@ -145,6 +122,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::matrix::appel::own_member_key;
 
     fn message(event_type: &str) -> Filter {
         Filter::MessageLike(MessageLikeEventFilter::WithType(MessageLikeEventType::from(event_type)))
@@ -162,73 +140,64 @@ mod tests {
         Filter::ToDevice(ToDeviceEventFilter::new(ToDeviceEventType::from(event_type)))
     }
 
-    /// La demande réelle d'Element Call 0.30.2, relevée en chargeant la page
-    /// avec le pont (compte `@essai:exemple.org`, appareil `APPAREIL`) : tout est
-    /// accordé, sauf de quoi faire sonner l'appel chez les membres du salon.
+    fn keys() -> [String; 2] {
+        own_device_keys(user_id!("@camille:exemple.fr"), device_id!("APPAREIL"))
+    }
+
+    /// Ce que demande la page d'Alpaga (les droits que `matrix-js-sdk` lui fait
+    /// demander) : tout est accordé, et rien d'autre ne l'est.
     #[test]
-    fn la_demande_relevee_sur_element_call_0_30_2_est_accordee_sauf_la_sonnerie() {
-        let me = user_id!("@essai:exemple.org");
+    fn la_demande_de_la_page_est_accordee() {
         let mut names: Vec<String> = [
-            "m.always_on_screen",
-            "org.matrix.msc4039.download_file",
-            "org.matrix.msc2762.timeline:!salon:exemple.org",
-            "org.matrix.msc2762.send.event:org.matrix.msc4075.call.notify",
-            "org.matrix.msc2762.send.event:org.matrix.msc4075.rtc.notification",
-            "org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#@essai:exemple.org",
-            "org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#_@essai:exemple.org_APPAREIL_m.call",
-            "org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#@essai:exemple.org_APPAREIL_m.call",
+            "org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#@camille:exemple.fr_APPAREIL_m.call",
+            "org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#_@camille:exemple.fr_APPAREIL_m.call",
             "org.matrix.msc4157.send.delayed_event",
             "org.matrix.msc4157.update_delayed_event",
-            "org.matrix.msc4407.send.sticky_event",
-            "org.matrix.msc4407.receive.sticky_event",
-            "org.matrix.msc4515.rtc_transports",
-            "org.matrix.msc4533.rtc_livekit_get_token",
-            "org.matrix.msc4533.rtc_livekit_delegate_delayed_leave",
         ]
         .map(str::to_owned)
         .into();
-        let exchanged = [
-            "org.matrix.rageshake_request",
-            "io.element.call.encryption_keys",
-            "m.reaction",
-            "m.room.redaction",
-            "io.element.call.reaction",
-            "org.matrix.msc4310.rtc.decline",
-            "org.matrix.msc4143.rtc.member",
-            "m.rtc.member",
-        ];
-        for event_type in exchanged {
-            names.push(format!("org.matrix.msc2762.send.event:{event_type}"));
-            names.push(format!("org.matrix.msc2762.receive.event:{event_type}"));
-        }
         for event_type in READABLE_STATE {
             names.push(format!("org.matrix.msc2762.receive.state_event:{event_type}"));
         }
-        let devices = [
-            "m.call.invite",
-            "m.call.candidates",
-            "m.call.answer",
-            "m.call.hangup",
-            "m.call.reject",
-            "m.call.select_answer",
-            "m.call.negotiate",
-            "m.call.sdp_stream_metadata_changed",
-            "org.matrix.call.sdp_stream_metadata_changed",
-            "m.call.replaces",
-            "io.element.call.encryption_keys",
-            "m.rtc.encryption_key",
-        ];
-        for event_type in devices {
+        for event_type in CALL_KEYS {
             names.push(format!("org.matrix.msc3819.send.to_device:{event_type}"));
             names.push(format!("org.matrix.msc3819.receive.to_device:{event_type}"));
         }
         let requested: Capabilities = serde_json::from_value(serde_json::json!(names)).unwrap();
         let (read, send) = (requested.read.len(), requested.send.len());
-        assert_eq!((read, send), (8 + 6 + 12, 2 + 8 + 3 + 12));
-        let (granted, refused) = grant(requested, me);
-        assert_eq!(refused, ["envoyer org.matrix.msc4075.call.notify", "envoyer org.matrix.msc4075.rtc.notification"]);
-        assert_eq!((granted.read.len(), granted.send.len()), (read, send - 2));
-        assert!(granted.rtc_transports && granted.rtc_livekit_get_token && granted.send_delayed_event);
+        assert_eq!((read, send), (5 + 2, 2 + 2));
+        let (granted, refused) = grant(requested, &keys());
+        assert_eq!(refused, Vec::<String>::new());
+        assert_eq!((granted.read.len(), granted.send.len()), (read, send));
+        assert!(granted.send_delayed_event && granted.update_delayed_event);
+    }
+
+    /// Ce que la page d'Alpaga ne demande pas reste fermé, même demandé : les
+    /// réactions, les suppressions, les autres appareils du compte.
+    #[test]
+    fn ce_que_la_page_ne_demande_pas_est_refuse() {
+        let requested = Capabilities {
+            read: vec![message("m.reaction"), message("m.call.invite"), state("io.element.functional_members")],
+            send: vec![
+                message("m.reaction"),
+                message("m.room.redaction"),
+                message("m.call.member"),
+                message("org.matrix.msc4143.rtc.member"),
+                to_device("m.call.invite"),
+                state_key(CALL_MEMBER, "@camille:exemple.fr"),
+                state_key(CALL_MEMBER, "_@camille:exemple.fr_TELEPHONE_m.call"),
+            ],
+            rtc_transports: true,
+            rtc_livekit_get_token: true,
+            rtc_livekit_delegate_delayed_leave: true,
+            download_file: true,
+            requires_client: true,
+            ..Default::default()
+        };
+        let (granted, _) = grant(requested, &keys());
+        assert!(granted.read.is_empty() && granted.send.is_empty());
+        assert!(!granted.rtc_transports && !granted.rtc_livekit_get_token && !granted.download_file);
+        assert!(!granted.rtc_livekit_delegate_delayed_leave && !granted.requires_client);
     }
 
     /// Le moteur ne retire que la présence d'appel de son propre compte.
@@ -263,7 +232,6 @@ mod tests {
     /// compte ne sont jamais accordés, même demandés.
     #[test]
     fn rien_au_dela_de_l_appel() {
-        let me = user_id!("@camille:exemple.fr");
         let requested = Capabilities {
             read: vec![
                 message("m.room.message"),
@@ -287,7 +255,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let (granted, refused) = grant(requested, me);
+        let (granted, refused) = grant(requested, &keys());
         assert!(granted.read.is_empty() && granted.send.is_empty());
         assert_eq!(refused.len(), 16);
     }

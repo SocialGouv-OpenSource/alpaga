@@ -112,12 +112,12 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 
 **Éteint** : aucune commande n'y mène, et l'onglet n'est pas au registre de la coque. Prévu pour le Mac.
 
-1. `appel::join` vérifie le réglage, puis que l'écran d'appel est dans l'app. `matrix/appel.rs` vérifie qu'un appel est en cours, lit le service de jetons annoncé par le serveur, puis l'adresse du serveur vidéo.
+1. `appel::join` vérifie le réglage, puis que la page d'appel est dans l'app. `matrix/appel.rs` vérifie qu'un appel est en cours, lit le service de jetons annoncé par le serveur, puis l'adresse du serveur vidéo.
 2. La coque ouvre l'onglet avec ces adresses pour seul réseau. Avant les scripts de la page, elle pose `appel/pont.js`.
-3. La page parle l'« API des widgets » de Matrix. Le pont passe ses messages au moteur, qui les donne au pilote du SDK (`WidgetDriver`, option `experimental-widgets`, sur le bureau seulement). `matrix/appel/droits.rs` dit ce qu'elle peut lire et envoyer. Avant le pilote, `appel.rs` arrête ce que ces droits ne savent pas dire : une présence qui lancerait un appel, et la suppression d'un message que la page n'a pas envoyé.
+3. La page parle l'« API des widgets » de Matrix. Le pont passe ses messages au moteur, qui les donne au pilote du SDK (`WidgetDriver`, option `experimental-widgets`, sur le bureau seulement). `matrix/appel/droits.rs` dit ce qu'elle peut lire et envoyer. Avant le pilote, `appel.rs` arrête ce que ces droits ne savent pas dire : une présence qui lancerait un appel. Pour juger une entrée, il lit les présences sur le serveur ; les demandes de la page attendent leur tour, dans l'ordre.
 4. Le moteur suit les présences du compte dans l'appel. À la fin, il retire celles dont le serveur n'a pas confirmé le retrait.
 
-Deux fichiers nomment Element Call : `appel/element_call.rs` (ses fichiers, ses demandes à l'app) et `matrix/appel/element_call.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
+La page est la nôtre. Deux fichiers lui sont propres : `appel/page.rs` (ses fichiers, ce qu'elle dit à l'app) et `matrix/appel/page.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
 
 ### Ajouter une commande
 

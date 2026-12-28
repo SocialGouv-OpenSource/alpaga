@@ -26,6 +26,8 @@ use crate::matrix::{
 const PAGE: &str = "alpaga-appel://localhost/index.html";
 const ROOM: &str = "!salon:localhost";
 const OTHER: &str = "@autre:localhost";
+/// L'appareil de la session du banc d'essai.
+const DEVICE: &str = "MYD3V1C31D";
 const OPENID: &str = "JETON-OPENID-A-NE-PAS-ECRIRE";
 const LIVEKIT: &str = "JETON-LIVEKIT-A-NE-PAS-ECRIRE";
 
@@ -33,7 +35,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
 }
 
-/// La présence d'appel d'un participant, telle qu'Element Call 0.30
+/// La présence d'appel d'un participant, telle qu'un client Matrix d'aujourd'hui
 /// l'écrit : il publie par le service qu'il déclare.
 fn presence(user: &str, device: &str, service: &str) -> Value {
     event(
@@ -126,7 +128,7 @@ async fn sans_appel_en_cours_rien_ne_part() {
     assert_eq!(refused.to_string(), NO_CALL);
     let refused = bench.service.call_token_service(ROOM).await.unwrap_err();
     assert_eq!(refused.to_string(), NO_CALL);
-    assert_eq!(bench.service.element_call(ROOM, PAGE, "essai", false).await.err().unwrap().to_string(), NO_CALL);
+    assert_eq!(bench.service.call_page(ROOM, PAGE).await.err().unwrap().to_string(), NO_CALL);
     assert_eq!(token_requests(&service).await.len(), 0);
 }
 
@@ -316,7 +318,7 @@ fn la_demande_ne_porte_que_le_necessaire() {
 //
 // Le vrai pilote du SDK, avec nos droits. L'essai joue la page.
 
-/// Une page qui parle au pilote comme Element Call.
+/// Une page qui parle au pilote comme la nôtre.
 pub(crate) struct FakePage {
     handle: WidgetDriverHandle,
     pub(crate) widget_id: String,
@@ -336,7 +338,7 @@ impl FakePage {
     }
 
     /// Répond à une demande du pilote.
-    async fn reply(&mut self, action: &str, response: Value) {
+    pub(crate) async fn reply(&mut self, action: &str, response: Value) {
         loop {
             let mut message = self.next().await;
             if message["api"] == "toWidget" && message["action"] == action {
@@ -370,16 +372,25 @@ pub(crate) const SENT: &str = "$ecrit";
 /// Un appel en cours, et une page reliée au pilote avec ces droits demandés. Le
 /// serveur accepte tout ce qui part.
 pub(crate) async fn page_in_call(wanted: &[&str]) -> (FauxServeur, FakePage) {
+    let (server, mut page) = page_before_rights().await;
+    page.reply("capabilities", json!({ "capabilities": wanted })).await;
+    page.reply("notify_capabilities", json!({})).await;
+    (server, page)
+}
+
+/// La même, avant qu'elle ait dit quels droits elle demande.
+pub(crate) async fn page_before_rights() -> (FauxServeur, FakePage) {
     let server = mock_server().await;
     server.mock_room_state_encryption().plain().mount().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    server.mock_get_members().ok(Vec::new()).mount().await;
     Mock::given(method("PUT"))
         .and(path_regex("^/_matrix/client/v3/rooms/.+/(send|state|redact)/.+$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "event_id": SENT })))
         .mount(server.server())
         .await;
-    let prepared = bench.service.element_call(ROOM, PAGE, "essai", false).await.unwrap();
+    let prepared = bench.service.call_page(ROOM, PAGE).await.unwrap();
     tokio::spawn(prepared.driver.run(prepared.room, prepared.permissions));
     let mut page = FakePage {
         handle: prepared.handle,
@@ -389,8 +400,6 @@ pub(crate) async fn page_in_call(wanted: &[&str]) -> (FauxServeur, FakePage) {
         _bench: None,
     };
     page.ask("content_loaded", json!({})).await;
-    page.reply("capabilities", json!({ "capabilities": wanted })).await;
-    page.reply("notify_capabilities", json!({})).await;
     page._bench = Some(bench);
     (server, page)
 }
@@ -413,16 +422,18 @@ async fn la_page_n_ecrit_que_la_presence_du_compte() {
     server.mock_room_state_encryption().plain().mount().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    server.mock_get_members().ok(Vec::new()).mount().await;
     Mock::given(method("PUT"))
-        .and(path_regex("^/_matrix/client/v3/rooms/.+/(send|state)/.+$"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/(send|state|redact)/.+$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$ecrit" })))
         .mount(server.server())
         .await;
 
-    let prepared = bench.service.element_call(ROOM, PAGE, "essai", true).await.unwrap();
+    let prepared = bench.service.call_page(ROOM, PAGE).await.unwrap();
     let url = prepared.url.to_string();
-    assert!(url.starts_with(PAGE), "{url}");
-    for setting in ["intent=join_existing", "hideScreensharing=true", "confineToRoom=true", "theme=dark", "lang=fr"] {
+    // Ses réglages sont après le `#` : aucune demande ne les porte.
+    assert!(url.starts_with(&format!("{PAGE}#?widgetId=")), "{url}");
+    for setting in ["&salon=%21salon%3Alocalhost", "&appareil=MYD3V1C31D"] {
         assert!(url.contains(setting), "{setting}\u{a0}: {url}");
     }
     let driver = tokio::spawn(prepared.driver.run(prepared.room, prepared.permissions));
@@ -435,7 +446,7 @@ async fn la_page_n_ecrit_que_la_presence_du_compte() {
     };
 
     let me = own_id();
-    let own = format!("_{me}_MOI_m.call");
+    let own = format!("_{me}_{DEVICE}_m.call");
     page.ask("content_loaded", json!({})).await;
     let wanted = json!({ "capabilities": [
         "org.matrix.msc2762.send.event:m.room.message",
@@ -444,12 +455,22 @@ async fn la_page_n_ecrit_que_la_presence_du_compte() {
         format!("org.matrix.msc2762.send.state_event:{CALL_MEMBER}#{own}"),
         format!("org.matrix.msc2762.send.state_event:{CALL_MEMBER}#_{OTHER}_AUTRE_m.call"),
         "org.matrix.msc2762.receive.event:m.room.message",
+        "org.matrix.msc2762.send.event:m.reaction",
+        "org.matrix.msc2762.send.event:m.room.redaction",
+        "org.matrix.msc4157.send.delayed_event",
     ] });
     page.reply("capabilities", wanted).await;
     page.reply("notify_capabilities", json!({})).await;
 
+    let mut later = json!({ "type": "m.room.redaction", "content": { "redacts": "$message" } });
+    later["delay"] = json!(8000);
     let refused = [
         json!({ "type": "m.room.message", "content": { "msgtype": "m.text", "body": "Bonjour" } }),
+        // Ni réaction ni suppression : sous aucune forme, même « plus tard ».
+        json!({ "type": "m.reaction", "content": { "m.relates_to": { "rel_type": "m.annotation", "event_id": "$x", "key": "🖐️" } } }),
+        json!({ "type": "m.room.redaction", "content": { "redacts": "$message" } }),
+        later,
+        json!(["m.room.redaction", null, { "redacts": "$message" }, null]),
         json!({ "type": "org.matrix.msc4075.rtc.notification", "content": { "notification_type": "ring" } }),
         json!({ "type": "m.room.name", "state_key": "", "content": { "name": "Autre nom" } }),
         json!({ "type": CALL_MEMBER, "state_key": format!("_{OTHER}_AUTRE_m.call"), "content": {} }),
@@ -492,4 +513,58 @@ async fn le_moteur_quitte_l_appel_pour_ce_compte_seulement() {
         .await;
     assert!(bench.service.call_leave(ROOM, &format!("_{OTHER}_AUTRE_m.call")).await.is_err());
     bench.service.call_leave(ROOM, &format!("_{}_MOI_m.call", own_id())).await.unwrap();
+}
+
+/// Un salon où quelqu'un est en appel, selon la base locale.
+pub(crate) async fn room_in_a_call() -> (FauxServeur, impl Sized, Room) {
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
+    (server, bench, room)
+}
+
+/// L'entrée se juge sur ce que le serveur dit à cet instant, pas sur la base locale :
+/// elle montre encore quelqu'un alors que tout le monde est parti.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_serveur_dit_qui_est_dans_l_appel() {
+    let (server, _bench, room) = room_in_a_call().await;
+    let me = own_id().to_string();
+    let mine = format!("_{me}_{DEVICE}_m.call");
+    let gone = |user: &str, device: &str| {
+        let mut left = presence(user, device, "https://jetons.exemple.fr");
+        left["content"] = json!({});
+        left
+    };
+    let answer = |events: Vec<Value>| {
+        let server = &server;
+        async move {
+            Mock::given(method("GET"))
+                .and(path_regex("^/_matrix/client/v3/rooms/.+/state$"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(events))
+                .up_to_n_times(1)
+                .mount(server.server())
+                .await;
+        }
+    };
+
+    // Seule notre présence reste : personne à rejoindre.
+    answer(vec![gone(OTHER, "AUTRE"), presence(&me, DEVICE, "https://jetons.exemple.fr")]).await;
+    let now = call_now(&room).await.unwrap();
+    assert_eq!((now.others, now.ours), (false, [mine.clone()].into()));
+    assert!(room.has_active_room_call(), "la base locale, elle, montre encore l'autre");
+
+    // Un autre participant, ou un autre appareil du compte, fait un appel à rejoindre.
+    for (user, device) in [(OTHER, "AUTRE"), (me.as_str(), "TELEPHONE")] {
+        answer(vec![presence(user, device, "https://jetons.exemple.fr"), gone(&me, DEVICE)]).await;
+        assert_eq!(call_now(&room).await.unwrap(), CallNow { others: true, ours: Default::default() }, "{device}");
+    }
+
+    // Une présence périmée ou illisible ne compte pas.
+    let mut old = presence(OTHER, "AUTRE", "https://jetons.exemple.fr");
+    old["origin_server_ts"] = json!(1000);
+    let mut unreadable = presence(OTHER, "ENCORE", "https://jetons.exemple.fr");
+    unreadable["content"] = json!({ "application": 3 });
+    answer(vec![old, unreadable]).await;
+    assert_eq!(call_now(&room).await.unwrap(), CallNow::default());
 }
