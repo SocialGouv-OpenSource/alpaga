@@ -4254,6 +4254,12 @@ export function VisioDialog() {
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
   const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
+  // La salle épinglée peut arriver après l’ouverture : « Lancer une réunion Visio », qui avait le focus,
+  // disparaît. Il va alors au champ du lien, comme quand la salle est déjà connue (#1337).
+  const link = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (room && focusIsLost()) link.current?.focus();
+  }, [room]);
 
   const finish = (failure: string | null) => {
     setBusy(false);
@@ -4343,6 +4349,7 @@ export function VisioDialog() {
               Lien de la salle Visio
             </label>
             <input
+              ref={link}
               id="visio-link"
               className="field"
               value={input}
