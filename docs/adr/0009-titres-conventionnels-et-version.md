@@ -1,7 +1,7 @@
 # 0009. Les titres suivent Conventional Commits, et RELEASE choisit la version avec leur décompte
 
 - **Date** : 2026-12-26
-- **Statut** : proposé
+- **Statut** : accepté le 2026-12-28 (relu sans objection par la principale, les onglets, les appels de groupe et la maintenance)
 - **Équipe** : synthèse
 - **Équipes engagées** : toutes. La principale pour la CI et les versions.
 - **Tickets et PR** : #1381, #1384 ; l'index des commandes est dans [0010](0010-taskfile-en-index.md)

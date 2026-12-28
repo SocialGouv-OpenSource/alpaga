@@ -1,7 +1,7 @@
 # 0010. Un Taskfile sert d'index aux commandes du dépôt
 
 - **Date** : 2026-12-26
-- **Statut** : proposé
+- **Statut** : accepté le 2026-12-28 (relu sans objection par la principale, les onglets, les appels de groupe et la maintenance)
 - **Équipe** : synthèse
 - **Équipes engagées** : toutes. La principale pour la CI.
 - **Tickets et PR** : #1381, #1384 ; les titres et la version sont dans [0009](0009-titres-conventionnels-et-version.md)
