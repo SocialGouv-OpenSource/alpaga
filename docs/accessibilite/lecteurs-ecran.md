@@ -181,7 +181,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Écrire : le clavier s’ouvre dans « Message dans #canal », et « Envoyer » envoie.
 - [ ] Taille du texte (Réglages > Accessibilité > Affichage et taille du texte > Police plus grande) : le texte d’Alpaga suit le réglage (#953). Au plus grand, parcourir un canal, une feuille et « Mon compte » : noter ce qui est coupé ou superposé.
 - [ ] Répondre d’un glissement (#963) : VoiceOver garde ce geste pour lui. Vérifier que « Répondre en citant », dans la feuille du message, est lu et met le curseur dans la zone de saisie.
-- [ ] Vidéo et message vocal reçus (#779, #1484) : « Écouter » ou « Regarder », puis « Pause », « Position » et « Couper le son » se trouvent et se lisent. Balayer vers le haut ou le bas sur « Position » avance ou recule, et la nouvelle position est lue. Pendant la lecture, noter si la position se lit toute seule (critères 4.11 et 4.13).
+- [ ] Vidéo et message vocal reçus (#779, #1484) : « Écouter » ou « Regarder », puis « Pause », « Position » et « Couper le son » se trouvent et se lisent. Balayer vers le haut ou le bas sur « Position » avance ou recule, et la nouvelle position est lue. Pendant la lecture, noter si la position se lit toute seule. Pour un son, « Vitesse de lecture » dit la vitesse choisie (#1572) (critères 4.11 et 4.13).
 
 ## TalkBack sur Android (APK de test)
 
@@ -199,7 +199,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Actions d’un message : toucher deux fois et maintenir ouvre la feuille « Actions du message ».
 - [ ] Notifications d’un canal (#500), étape 9 : mêmes attentes que sur iPhone. Noter si TalkBack dit l’état coché de chaque niveau et lit l’annonce après un choix. Interrupteur « Ignorer les mentions @room » : noter s’il est lu « activé » ou « désactivé », et « désactivé » ou « indisponible » en sourdine.
 - [ ] Taille de police (Paramètres > Affichage > Taille de police) : le texte d’Alpaga suit le réglage (#1003). Au plus grand, mêmes attentes que sur iPhone.
-- [ ] Répondre d’un glissement (#963), vidéo et message vocal (#779) : mêmes attentes que sur iPhone.
+- [ ] Répondre d’un glissement (#963), vidéo et message vocal (#779, #1484, critère 4.13) : mêmes attentes que sur iPhone.
 - [ ] Partager vers Alpaga depuis une autre app (#962) : la fenêtre « Partager dans un canal » est annoncée, ses destinations se parcourent, et le curseur arrive dans la zone de saisie du canal choisi.
 
 ## Contrastes et focus dans WebKit (app Mac, iPhone)
