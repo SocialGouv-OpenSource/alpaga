@@ -1,0 +1,53 @@
+# Essai jetable de #1477 : une seule attestation, d'un fichier sans valeur.
+name: Essai de provenance
+on:
+  push:
+    branches: [essai/devops-1477-provenance]
+permissions: {}
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+      - name: Un fichier sans valeur
+        run: mkdir paquet && echo "essai de provenance" > paquet/essai.txt
+      - name: Attester l'origine des fichiers
+        id: attestation
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: paquet/*
+      - name: Contrôles
+        env:
+          ATTESTATION: ${{ steps.attestation.outputs.bundle-path }}
+          RESULTAT: ${{ steps.attestation.outcome }}
+        run: |
+          echo "attestation : $RESULTAT"
+          echate=0
+          attendre() { # nom, attendu (oui/non), sortie du script
+            if [ "$(grep -c '^Origine attestée' <<<"$3")" = 1 ]; then o=oui; else o=non; fi
+            if [ "$o" = "$2" ]; then echo "ok    $1 : $o"; else echo "RATÉ  $1 : $o, attendu $2"; echate=1; fi
+          }
+          sain() { outils/verifier-provenance.sh "$ATTESTATION" "$1" "$2" 2>&1 || true; }
+          cp paquet/essai.txt modifie.txt
+          printf X | dd of=modifie.txt bs=1 seek=3 conv=notrunc status=none
+          echo "octets différents : $(cmp -l paquet/essai.txt modifie.txt | wc -l)"
+          attendre "fichier intact" oui "$(sain essai-provenance.yml paquet/essai.txt)"
+          attendre "un octet modifié" non "$(sain essai-provenance.yml modifie.txt)"
+          attendre "autre workflow" non "$(sain build.yml paquet/essai.txt)"
+          attendre "autre référence" non "$(GITHUB_REF=refs/tags/v0.0.0 sain essai-provenance.yml paquet/essai.txt)"
+          echo "--- la commande de docs/securite.md, par l'API de GitHub"
+          controle=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/essai-provenance.yml" --source-ref "$GITHUB_REF")
+          if gh attestation verify paquet/essai.txt "${controle[@]}"; then echo "ok    intact, en ligne"; else echo "RATÉ  intact, en ligne"; echate=1; fi
+          if gh attestation verify modifie.txt "${controle[@]}"; then echo "RATÉ  modifié, en ligne : accepté"; echate=1; else echo "ok    modifié, en ligne : refusé"; fi
+          exit "$echate"
