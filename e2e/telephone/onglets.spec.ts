@@ -77,6 +77,31 @@ test("onglet Fils : il suit l'équipe choisie sur l'accueil, et le bouton des é
   const tiroir = page.getByRole("dialog", { name: "Équipes" });
   await expect(tiroir.getByRole("button", { name: /^Projet Atlas/ })).toHaveAccessibleName("Projet Atlas, non lu");
   await expect(tiroir.getByRole("button", { name: /^Communauté/ })).not.toHaveAccessibleName(/non lu/);
+  await tiroir.getByRole("button", { name: "Fermer" }).tap();
+
+  // Tous les canaux lus, l'onglet « Canaux » garde son point, sans nombre, pour ce fil.
+  await accueil.getByRole("heading", { level: 1 }).getByRole("button").tap();
+  await page.getByRole("dialog", { name: "Options de l’équipe" }).getByRole("button", { name: "Tout marquer comme lu" }).tap();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Marquer comme lus" }).tap();
+  await accueil.getByRole("button", { name: /^Marie Lefèvre/ }).tap();
+  await page.getByRole("region", { name: "Marie Lefèvre" }).getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(accueil.getByRole("button", { name: /non lu|mention/ }).and(accueil.locator(".m-row"))).toHaveCount(0);
+  const canaux = onglets(page).getByRole("button", { name: /^Canaux/ });
+  await expect(canaux).toHaveAccessibleName("Canaux, messages non lus");
+  await expect(canaux.locator(".m-tab-dot")).toBeVisible();
+  await expect(canaux.locator(".m-tab-badge")).toHaveCount(0);
+
+  // Le fil lu dans son équipe, le point s'éteint.
+  await choisir(/^Projet Atlas/);
+  await onglets(page).getByRole("button", { name: /^Fils/ }).tap();
+  await fils.getByRole("button", { name: /^#atlas-dev/ }).tap();
+  await expect(fil(page)).toContainText("Merci pour la relecture");
+  await page.goBack();
+  await page.goBack();
+  await onglets(page).getByRole("button", { name: /^Canaux/ }).tap();
+  await choisir(/^Direction du numérique/);
+  await expect(canaux).toHaveAccessibleName("Canaux");
+  await expect(canaux.locator(".m-tab-dot")).toHaveCount(0);
 });
 
 test("onglet Mentions : filtrées par auteur ; une mention dans un fil ouvre son canal et ce fil, et les filtres attendent au retour (#985)", async ({

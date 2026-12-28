@@ -26,6 +26,7 @@ import {
   markCurrentRead,
   setAutoOpen,
   setState,
+  teamsWithUnreadThreads,
   unreadThreadCount,
   useStore,
   type State,
@@ -327,14 +328,18 @@ function TabBar({ covered }: { covered: boolean }) {
   const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length + teamInvites;
   const mentions = channels.reduce((n, c) => n + c.mentions, 0);
   const freshThreads = useThreads(unreadThreadCount);
+  // Un de « Mes fils » attend dans une autre équipe : l’onglet « Fils » ne le montre pas, et c’est
+  // d’ici qu’on ouvre le tiroir des équipes (#1643).
+  const elsewhere = useThreads(teamsWithUnreadThreads);
+  const waiting = unreadChats > 0 || elsewhere.size > 0;
   // `spoken` : ce que disent la pastille ou le point, pour les lecteurs d’écran.
   const items: { id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean; spoken?: string }[] = [
     {
       id: "home",
       label: "Canaux",
       icon: <IconChats />,
-      dot: unreadChats > 0,
-      spoken: unreadChats > 0 ? "messages non lus" : undefined,
+      dot: waiting,
+      spoken: waiting ? "messages non lus" : undefined,
     },
     {
       id: "threads",

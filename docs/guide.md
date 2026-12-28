@@ -199,7 +199,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
   Alpaga retient votre choix. La pastille de « Fils de discussion » compte ceux de vos fils qui ont de nouvelles réponses, quel que soit l’affichage choisi.
 
-  Pour voir les fils d’une autre équipe, ouvrez cette équipe : l’en-tête dit laquelle est affichée. Quand un de vos fils a de nouvelles réponses dans une autre équipe, un point s’allume sur elle, dans la colonne des équipes ; un canal en sourdine n’en allume pas. Une notification, un lien ou un résultat de recherche ouvre toujours le fil, quelle que soit son équipe.
+  Pour voir les fils d’une autre équipe, ouvrez cette équipe : l’en-tête dit laquelle est affichée. Quand un de vos fils a de nouvelles réponses dans une autre équipe, un point s’allume sur elle, dans la colonne des équipes ; un canal en sourdine n’en allume pas. Depuis la recherche et les mentions, un fil s’ouvre quelle que soit son équipe ; une notification et un lien ouvrent le canal du message, dans son équipe.
 
 ## Messages directs
 
@@ -316,7 +316,7 @@ L’app pour iPhone et Android reprend les mêmes canaux, fils et messages direc
 
 - **En bas, cinq onglets :** Canaux, Fils, Mentions, Rechercher et Compte.
 - **Messages non lus.** Comme sur ordinateur, un canal non lu s’affiche en gras, avec le nombre de ses messages non lus dans une pastille grise. La pastille rouge passe avant : elle compte les messages qui vous mentionnent et, pour une conversation privée, à deux ou à plusieurs, tous ses messages non lus.
-- **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Pour refermer la liste sans changer d’équipe, touchez la croix, ou à côté. La pastille de chaque équipe donne le total des mentions de ses canaux, et un point signale d’autres messages non lus, ou de nouvelles réponses dans un de vos fils. L’onglet « Fils » montre les fils de l’équipe choisie ici, et ceux de vos conversations privées. Sur l’image de l’équipe, elle signale ce qui attend dans les autres équipes.
+- **Changer d’équipe.** Touchez l’image de l’équipe, à gauche du titre, ou faites glisser la liste des canaux vers la droite. Pour refermer la liste sans changer d’équipe, touchez la croix, ou à côté. La pastille de chaque équipe donne le total des mentions de ses canaux, et un point signale d’autres messages non lus, ou de nouvelles réponses dans un de vos fils. Le point de l’onglet « Canaux » s’allume aussi dans ce cas. L’onglet « Fils » montre les fils de l’équipe choisie ici, et ceux de vos conversations privées. Sur l’image de l’équipe, elle signale ce qui attend dans les autres équipes.
 - **Agir sur un message.** Faites un appui long sur le message : réagir, répondre dans le fil, copier le texte, enregistrer, vous le faire rappeler, et pour vos messages, modifier ou supprimer. Avec un lecteur d’écran ou un clavier, le bouton « Plus d’actions », après le texte du message, ouvre les mêmes choix.
 - **Répondre en citant, d’un geste.** Glissez un message vers la droite, jusqu’à ce que le rond des guillemets se remplisse, puis levez le doigt : le message est cité dans la zone de saisie. Ramenez le doigt avant de le lever pour annuler. « Répondre en citant », dans les actions du message, fait la même chose.
 - **Revenir en arrière.** Touchez la flèche en haut à gauche, ou glissez le doigt depuis le bord gauche de l’écran. Sur Android, c’est le geste de retour du téléphone.
