@@ -1,6 +1,7 @@
 // Onglets « Fils » et « Mentions » du téléphone (#985), en mode démo : ce que
 // parcours.spec.ts ne joue pas. Dans « Fils », les fils qui ont de nouvelles réponses, et
-// leur lecture ; dans « Mentions », les filtres, et un message trouvé dans un fil.
+// leur lecture ; dans « Mentions », les filtres, et un message trouvé dans un fil. Dans
+// « Rechercher », les personnes trouvées qui restent en place (#1582).
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -76,4 +77,25 @@ test("onglet Mentions : filtrées par auteur ; une mention dans un fil ouvre son
   await expect(mentions.getByRole("heading", { level: 1, name: "Mentions" })).toBeVisible();
   await expect(auteur).toHaveValue(/.+/);
   await expect(trouves).toHaveCount(2);
+});
+
+test("onglet Rechercher : à la lettre suivante, la personne trouvée dans l'annuaire reste à sa place (#1582)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Rechercher$/ }).tap();
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const champ = panneau.getByRole("searchbox");
+  const antoine = panneau.getByRole("list", { name: "Personnes de l’annuaire Tchap" }).getByRole("button", { name: /Antoine Bernard/ });
+  await champ.fill("anto");
+  await expect(antoine).toBeVisible();
+  const avant = await antoine.boundingBox();
+  // Aussitôt la lettre tapée, avant la nouvelle réponse : la rangée n'est pas partie.
+  await champ.fill("antoi");
+  expect(await antoine.count()).toBe(1);
+  expect(await antoine.boundingBox()).toEqual(avant);
+  // Puis la réponse arrive : l'annuaire de la démo répond en 650 ms.
+  await page.waitForTimeout(1_000);
+  expect(await antoine.boundingBox()).toEqual(avant);
 });
