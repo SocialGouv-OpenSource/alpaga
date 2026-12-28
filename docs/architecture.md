@@ -117,7 +117,9 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 3. La page parle l'« API des widgets » de Matrix. Le pont passe ses messages au moteur, qui les donne au pilote du SDK (`WidgetDriver`, option `experimental-widgets`, sur le bureau seulement). `matrix/appel/droits.rs` dit ce qu'elle peut lire et envoyer. Avant le pilote, `appel.rs` arrête ce que ces droits ne savent pas dire : une présence qui lancerait un appel. Pour juger une entrée, il lit les présences sur le serveur, par une synchronisation glissante à part, limitée à elles ; les demandes de la page attendent leur tour, dans l'ordre.
 4. Le moteur suit les présences du compte dans l'appel. À la fin, il retire celles dont le serveur n'a pas confirmé le retrait.
 
-La page est la nôtre. Deux fichiers lui sont propres : `appel/page.rs` (ses fichiers, ce qu'elle dit à l'app) et `matrix/appel/page.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
+La page est la nôtre. Côté moteur, deux fichiers lui sont propres : `appel/page.rs` (ses fichiers, ce qu'elle dit à l'app) et `matrix/appel/page.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
+
+Sa source est dans `src/page-appel/`, construite à part (`vite.config.appel.ts`, que `npm run build` lance) vers `dist-appel/`, que `src-tauri/tauri.macos.conf.json` joint aux ressources de l'app. `matrix-js-sdk` y tient la présence et échange les clés, `livekit-client` porte le son et l'image et les chiffre. `call.ts` mène l'appel et le retour après une coupure : on revient s'il reste quelqu'un, sinon l'appel est dit fini.
 
 ### Ajouter une commande
 

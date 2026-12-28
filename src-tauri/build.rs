@@ -9,6 +9,7 @@ fn main() {
     // `capabilities/digest-confirm.json` les accorde.
     let attributes = tauri_build::Attributes::new()
         .plugin("digest-confirm", tauri_build::InlinedPlugin::new().commands(&["pending", "decide"]));
+    check_call_page();
     if let Err(error) = tauri_build::try_build(attributes) {
         println!("{error:#}");
         std::process::exit(1);
@@ -32,6 +33,29 @@ fn check_confirm_page() {
             "cargo::error={} absent : la fenêtre de confirmation de l'adresse de la synthèse n'aurait pas sa page. Lancer `npm run build` d'abord.",
             page.display()
         );
+    }
+}
+
+/// L'app pour Mac joint la page d'appel à ses ressources (`tauri.macos.conf.json`), que
+/// `npm run build` produit (`vite.config.appel.ts`). Une app livrée sans elle n'ouvrirait aucun
+/// appel : la construction s'arrête. En développement et pour les essais, un dossier vide
+/// suffit, pour que cargo se passe de Node.
+fn check_call_page() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+    let page = std::path::Path::new("../dist-appel");
+    if tauri_build::is_dev() {
+        // Sans le dossier, Tauri refuse ses ressources.
+        if let Err(error) = std::fs::create_dir_all(page) {
+            println!("cargo::warning=dossier de la page d'appel non créé : {error}");
+        }
+        return;
+    }
+    let index = page.join("index.html");
+    println!("cargo::rerun-if-changed={}", index.display());
+    if !index.is_file() {
+        println!("cargo::error={} absent : l'app n'aurait pas sa page d'appel. Lancer `npm run build` d'abord.", index.display());
     }
 }
 

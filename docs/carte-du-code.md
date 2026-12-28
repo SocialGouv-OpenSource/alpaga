@@ -87,6 +87,7 @@ Dans `matrix/`, un module par domaine :
 ### L’interface (`src/`)
 
 - `App.tsx` choisit l’écran d’après l’état de la session ; `main.tsx` choisit bureau ou téléphone.
+- `page-appel/` : la page d’un appel de groupe, à part de l’interface (#1161) : elle ne l’importe pas, et l’interface ne l’importe pas. `call.ts` (le déroulé), `presence.ts`, `matrix.ts`, `keys.ts` et `media.ts` (clés et chiffrement), `screen.ts` (ce qu’elle montre).
 - `lib/store.ts` : l’état et toutes les actions. Les composants le lisent avec `useStore()` et n’appellent jamais le moteur eux-mêmes.
 - `lib/types.ts` : le contrat `Backend`. `lib/tauri.ts` l’appelle par `invoke` ; `lib/demo.ts` le simule.
 - `lib/markdown.tsx` : mise en forme des messages, sans jamais injecter de HTML reçu.
@@ -179,6 +180,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Appel de groupe en cours (#1160) | `calls_tests.rs` | `a11y.test.ts` | `bureau/appel-en-cours.spec.ts` (démo ouverte avec `?appel-qui-passe`) |
 | Appel de groupe dans un onglet (#1161) | `appel/essais.rs`, `matrix/appel/essais.rs`, essais de `matrix/appel/droits.rs` | `src/appel/scripts.test.ts` | |
+| Page d’appel (#1161) | | `src/page-appel/*.test.ts` (dont `construction.test.ts`, qui construit la page et l’interface) | |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Onglets à côté du chat | `src-tauri/src/coque/essais.rs`, et les essais de chaque fichier de `coque/` | `src/coque/*.test.ts(x)` | `coque/*.spec.ts`, avec leur propre configuration : `npx playwright test -c e2e/coque/playwright.config.ts --project=coque-chromium` |
 | Le PARC | les essais de `src-tauri/src/parc.rs` et de `src-tauri/src/parc/grist.rs` ; ceux de `parc/voix.rs` tournent aussi sans la fonction `voix`, avec un modèle factice, et `voix.yml` compile la vraie bibliothèque | `src/parc/*.test.ts` | `coque/parc.spec.ts`, `coque/acces.spec.ts` (clavier, ordre, taille des cibles), `coque/source.spec.ts`, `coque/doigt.spec.ts` (même configuration). Chromium y joue la politique de Windows, WebKit celle du Mac : `coque/politiques.json`, tenu par un essai de `parc.rs` |

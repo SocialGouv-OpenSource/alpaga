@@ -1,0 +1,84 @@
+import { MatrixRTCSessionEvent, type MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc/index";
+import { WidgetApiResponseError } from "matrix-widget-api";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Presence } from "./presence";
+
+const settings = { widgetId: "w", room: "!salon:exemple.fr", user: "@moi:exemple.fr", device: "ICI" };
+const us = { userId: settings.user, deviceId: settings.device };
+const them = { userId: "@autre:exemple.fr", deviceId: "AILLEURS" };
+
+function fake() {
+  const stopped: ((error: unknown) => void)[] = [];
+  const session = {
+    memberships: [them] as (typeof them)[],
+    probablyLeft: false,
+    joined: false,
+    isJoined: () => session.joined,
+    on: (event: string, listener: (error: unknown) => void) => {
+      if (event === MatrixRTCSessionEvent.MembershipManagerError) stopped.push(listener);
+    },
+    leave: vi.fn(() => Promise.resolve(((session.joined = false), true))),
+  };
+  const events = { refused: vi.fn(), nobody: vi.fn(), gaveUp: vi.fn() };
+  const write = vi.fn(() => void (session.joined = true));
+  const presence = new Presence(session as unknown as MatrixRTCSession, settings, write, events);
+  return { session, events, write, presence, stop: (error: unknown) => stopped.forEach((listener) => listener(error)) };
+}
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+it("on n'est dedans que si le salon nous montre", () => {
+  const { session, presence } = fake();
+  presence.enter();
+  expect(presence.inside()).toBe(false);
+  session.memberships = [them, us];
+  expect(presence.inside()).toBe(true);
+  expect(presence.others()).toBe(1);
+  session.probablyLeft = true;
+  expect(presence.inside()).toBe(false);
+});
+
+it("un refus du moteur arrête tout : aucune autre entrée n'est écrite", () => {
+  const { presence, stop, write, events } = fake();
+  presence.enter();
+  const message = "Alpaga n’a pas pu vérifier que l’appel est toujours là.";
+  stop(new WidgetApiResponseError(message, {}));
+  vi.runAllTimers();
+  expect(events.refused).toHaveBeenCalledWith(message);
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("un autre arrêt fait rentrer s'il reste quelqu'un, cinq fois par minute au plus", () => {
+  const { presence, stop, write, events } = fake();
+  presence.enter();
+  for (let time = 1; time <= 5; time++) {
+    stop(new Error("arrêt"));
+    vi.runAllTimers();
+    expect(write).toHaveBeenCalledTimes(1 + time);
+  }
+  stop(new Error("arrêt"));
+  vi.runAllTimers();
+  expect(write).toHaveBeenCalledTimes(6);
+  expect(events.gaveUp).toHaveBeenCalled();
+});
+
+it("personne ne reste : on ne rentre pas", () => {
+  const { session, presence, stop, write, events } = fake();
+  presence.enter();
+  session.memberships = [];
+  stop(new Error("arrêt"));
+  vi.runAllTimers();
+  expect(events.nobody).toHaveBeenCalled();
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("après être parti, un arrêt ne fait plus rien", async () => {
+  const { presence, stop, write, events } = fake();
+  presence.enter();
+  await presence.leave(10);
+  stop(new Error("arrêt"));
+  vi.runAllTimers();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(events.gaveUp).not.toHaveBeenCalled();
+});

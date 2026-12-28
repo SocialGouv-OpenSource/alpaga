@@ -1,0 +1,72 @@
+// La page d'appel d'Alpaga (#1161) : rejoindre un appel en cours, voir et entendre, couper le micro
+// ou la caméra, quitter. Ce fichier ne fait que relier les autres.
+
+import "./silence";
+import { Call } from "./call";
+import { CallKeys } from "./keys";
+import { openMatrix, writePresence } from "./matrix";
+import { encryptedRoom, fetchSeat } from "./media";
+import { Presence } from "./presence";
+import { Screen } from "./screen";
+import { readSettings } from "./settings";
+
+/** Ce que l'app demande à la page, et ce que la page dit à l'app (`appel/page.rs`). */
+const HANGUP = "fr.gouv.social.alpaga.raccroche";
+const FACT = "fr.gouv.social.alpaga.";
+
+async function start(): Promise<void> {
+  const settings = readSettings(location.hash);
+  const { service } = (await (await fetch("./config.json")).json()) as { service: string };
+  const { client, room, session, widget } = await openMatrix(settings);
+  const identity = `${settings.user}:${settings.device}`;
+  const keys = new CallKeys();
+  keys.follow(session);
+
+  let screen: Screen | undefined;
+  const render = () => screen?.render();
+  const presence = new Presence(session, settings, () => writePresence(session, settings, service), {
+    refused: (why) => void call.end({ name: "refused", why }),
+    nobody: () => void call.end({ name: "over" }),
+    gaveUp: () => void call.end({ name: "lost", why: "La présence dans l’appel n’a pas pu être tenue." }),
+  });
+  const call: Call = new Call({
+    presence,
+    keys,
+    identity,
+    connect: async () => {
+      const seat = await fetchSeat(client, service, settings);
+      const video = await encryptedRoom(keys);
+      await video.connect(seat.url, seat.jwt);
+      if (video.localParticipant.identity !== identity) {
+        // Nos clés seraient rangées sous un autre nom : personne ne nous déchiffrerait.
+        await video.disconnect(true);
+        throw new Error("le serveur vidéo nous donne une autre identité que celle de notre présence");
+      }
+      return video;
+    },
+    resendKeys: () => session.reemitEncryptionKeys(),
+    tell: (fact, data = {}) => void widget.transport.send(`${FACT}${fact}` as never, data).catch(() => undefined),
+    changed: render,
+  });
+  screen = new Screen(document, call, {
+    participants: () => session.memberships,
+    nameOf: (user) => room.getMember(user)?.name,
+    settings,
+    service,
+    knows: (other) => keys.knows(other),
+  });
+  // L'app demande de raccrocher : elle ferme l'onglet quand on lui a répondu.
+  widget.on(`action:${HANGUP}`, (request: CustomEvent) => {
+    request.preventDefault();
+    void call.end().then(() => widget.transport.reply(request.detail, {}));
+  });
+  call.ready();
+  setInterval(() => {
+    call.check();
+    render();
+  }, 500);
+}
+
+start().catch(() => {
+  document.getElementById("status")!.textContent = "La page d’appel n’a pas démarré. Fermez l’onglet et rejoignez à nouveau.";
+});

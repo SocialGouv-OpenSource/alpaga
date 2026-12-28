@@ -91,7 +91,7 @@ Une nouvelle adresse du service de synthèse ne sert qu'une fois confirmée dans
 
 ### Appel de groupe dans un onglet (#1161)
 
-**Éteint.** Le moteur est là, mais rien n'y mène : ni case, ni bouton, ni commande, et la page d'appel n'est pas dans l'app. Essai : `l_onglet_d_appel_est_eteint`.
+**Éteint.** Le moteur est là et la page d'appel est jointe à l'app pour Mac, mais rien n'y mène : ni case, ni bouton, ni commande. Essai : `l_onglet_d_appel_est_eteint`.
 
 La page d'un appel est la nôtre, mais elle embarque des bibliothèques tierces : elle est traitée comme une page étrangère. Elle vit dans un onglet de la coque (`src-tauri/src/coque/`), avec sa propre origine. Le chat, lui, garde ses règles : ni réseau, ni caméra.
 
@@ -103,6 +103,9 @@ La page d'un appel est la nôtre, mais elle embarque des bibliothèques tierces 
 - **Micro et caméra.** Accordés à cet onglet seul, et relâchés avec sa vue, détruite dès que l'appel finit : appel raccroché, onglet ou fenêtre fermés, session finie, app quittée, pilote arrêté. Deux secondes au plus. Essais : `raccrocher_attend_le_depart_du_salon`, `sans_etre_entre_raccrocher_ferme_tout_de_suite`. Le relâchement par macOS reste à constater avec un vrai appel.
 - **Partage d'écran.** Refusé par la coque, pour toute page (« Écran, micro, caméra et dictée dans un onglet », plus bas).
 - **Messages.** Le pont n'écoute que sa propre fenêtre : un cadre d'une autre origine posé dans la page ne parle pas au moteur (et la politique de la page n'en admet aucun). 256 Kio au plus, à cause de l'envoi des clés de l'appel. Les réponses de la page ne recopient pas l'état du salon. Essai : `src/appel/scripts.test.ts`.
+- **Le son et l'image sont chiffrés de bout en bout.** Les clés de l'appel passent d'un appareil à l'autre par des messages chiffrés de Matrix ; la page les donne à LiveKit, qui chiffre chaque image et chaque échantillon avant le serveur vidéo (MSC4195). La page ne publie rien avant d'avoir sa propre clé, LiveKit jette ce qui n'a pas de clé, et une piste reçue en clair n'est ni montrée ni jouée. Limite : dans un salon sans chiffrement, les autres clients envoient en clair, et la page ne les montre donc pas. La jonction entre les clés et le chiffrement demande une relecture de sécurité avant que l'onglet s'ouvre aux agents (ADR 0006).
+- **Un refus du moteur n'est pas réessayé.** La page distingue un refus d'Alpaga d'une requête perdue : au refus elle s'arrête et le dit. Essais : `src/page-appel/network.test.ts`, `presence.test.ts`, `call.test.ts`.
+- **Les bibliothèques.** `matrix-js-sdk`, `matrix-widget-api` et `livekit-client`, en versions exactes, construites à part de l'interface : aucune n'entre dans la page du chat, et le chiffrement de Matrix en WebAssembly n'entre pas dans la page d'appel (`src/page-appel/construction.test.ts`). La construction s'arrête sur une licence absente ou GNU parmi elles et ce qu'elles tirent, et joint les textes à l'app (`LICENCES.txt`). Leurs lignes de console, qui citent des identifiants, sont coupées. Aucun code d'Element Call.
 - **Données et journal.** La page ne garde rien d'un appel à l'autre. Elle n'écrit aucun texte libre dans le journal : d'une demande refusée, le moteur n'y note que l'action, si le SDK la connaît, et le code d'erreur du serveur ; des droits refusés, leur nombre. Les lignes du pilote de widget du SDK, qui citent ce qu'il n'a pas su lire, sont coupées (`matrix_sdk::widget=off`) ; qui règle `RUST_LOG` les rouvre sur son poste. Seule exception : le nom d'un serveur que la politique de contenu a refusé à la page. Essais : `un_refus_ne_recopie_pas_la_page_au_journal`, `un_droit_refuse_ne_met_pas_son_nom_au_journal`, `une_reponse_illisible_n_est_pas_citee_par_le_pilote`.
 
 ### Commandes du moteur
