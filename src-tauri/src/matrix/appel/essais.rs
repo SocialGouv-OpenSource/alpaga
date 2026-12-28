@@ -491,7 +491,7 @@ pub(crate) async fn leaving_refused() -> (FauxServeur, String, std::sync::Arc<Ma
         .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "non" })))
         .mount(server.server())
         .await;
-    let [key, _] = own_device_keys(&UserId::parse(own_id().to_string()).unwrap(), device_id!("MYD3V1C31D"));
+    let [key, _] = own_device_keys(&UserId::parse(own_id()).unwrap(), device_id!("MYD3V1C31D"));
     (server, key, bench.service.clone(), bench)
 }
 

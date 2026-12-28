@@ -841,7 +841,7 @@ const ASKED: &str = "http://127.0.0.1:9/_matrix/client/v3/rooms/!salon:localhost
 /// Une erreur du client HTTP, qui porte l'adresse demandée : rien n'écoute là.
 async fn unreachable_server() -> anyhow::Error {
     let failed = matrix_sdk::reqwest::get(ASKED).await.unwrap_err();
-    assert!(failed.to_string().contains("!salon"), "le cas jugé : {failed}");
+    assert!(failed.to_string().contains("!salon"), "le cas jugé\u{a0}: {failed}");
     matrix_sdk::Error::from(matrix_sdk::HttpError::from(failed)).into()
 }
 
