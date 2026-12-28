@@ -214,6 +214,45 @@ test("« Messages enregistrés » : toucher un message enregistré referme la vu
   await expect(page.getByRole("region", { name: "Compte" })).toBeVisible();
 });
 
+test("« Épingler au canal » : le message entre dans « Messages épinglés » et la feuille dit « Retirer des épinglés » ; sans le droit, ni l'un ni l'autre (#957)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const cible = message(canal, "tu nous fais le point");
+  const epingles = page.getByRole("complementary", { name: "Messages épinglés" });
+  /** Les options du canal, puis « Messages épinglés ». */
+  const voirLesEpingles = async () => {
+    await canal.getByRole("button", { name: /^#général/ }).tap();
+    await page.getByRole("dialog", { name: "Options du canal" }).getByRole("button", { name: "Messages épinglés" }).tap();
+    await expect(epingles).toBeVisible();
+  };
+
+  await (await parBouton(page, cible)).getByRole("button", { name: "Épingler au canal" }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await voirLesEpingles();
+  await expect(epingles.getByRole("listitem").filter({ hasText: "tu nous fais le point" })).toHaveCount(1);
+  await epingles.getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(epingles).toBeHidden();
+
+  // Épinglé : la feuille dit l'inverse, et le retire.
+  await (await parAppuiLong(page, cible)).getByRole("button", { name: "Retirer des épinglés" }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await voirLesEpingles();
+  await expect(epingles).not.toContainText("tu nous fais le point");
+  await epingles.getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(epingles).toBeHidden();
+
+  // Dans « annonces », où la démo ne donne pas le droit d'épingler : pas d'action.
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  const annonces = await ouvrirCanal(page, "annonces");
+  const sansDroit = await parAppuiLong(page, annonces.locator(".msg[data-id]").last());
+  await expect(sansDroit.getByRole("button", { name: "Copier le lien" })).toBeVisible();
+  await expect(sansDroit.getByRole("button", { name: "Épingler au canal" })).toHaveCount(0);
+  await expect(sansDroit.getByRole("button", { name: "Retirer des épinglés" })).toHaveCount(0);
+});
+
 test("« Répondre en citant » : le message cité n'a plus ses marques de mise en forme (#1130)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const canal = await ouvrirCanal(page, "général");
