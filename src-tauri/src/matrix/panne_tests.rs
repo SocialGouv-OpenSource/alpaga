@@ -571,11 +571,10 @@ async fn recues(serveur: &Serveur, fin: &str) -> usize {
 /// Déconnecte et attend l'écran de connexion, bien avant le quart d'heure du SDK. Rend
 /// ce que cet écran affiche.
 async fn deconnecter(bench: &Bench) -> Value {
-    let sortie = tokio::spawn(bench.service.clone().logout());
-    let abandon = sortie.abort_handle();
-    let finie = tokio::time::timeout(Duration::from_secs(60), sortie).await.is_ok();
-    // Sinon le banc attendrait lui-même la déconnexion pour se fermer.
-    abandon.abort();
+    // Abandonnée avec l'essai s'il échoue : le banc l'attendrait pour se fermer.
+    let mut sortie = tokio::task::JoinSet::new();
+    sortie.spawn(bench.service.clone().logout());
+    let finie = tokio::time::timeout(Duration::from_secs(60), sortie.join_next()).await.is_ok();
     assert!(finie, "toujours pas déconnecté, session rangée : {}", bench.stored().is_some());
     bench.emitted("session").pop().unwrap()
 }
@@ -651,8 +650,9 @@ async fn synchronisation_arretee_juste_apres_son_depart() {
     }
 }
 
-/// Déconnecté juste après le départ de la synchronisation (#1609) : l'écran de connexion
-/// arrive, le serveur est prévenu, et plus rien ne part ensuite avec l'ancien compte.
+/// Déconnecté juste après le départ de la synchronisation, le serveur répondant : il est
+/// prévenu, l'écran ne montre pas d'avertissement, et plus rien ne part ensuite avec
+/// l'ancien compte. L'ordre d'arrêt perdu (#1609) a son essai plus haut.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deconnexion_juste_apres_le_depart() {
     let serveur = Serveur::new(false).await;
