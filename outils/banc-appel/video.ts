@@ -15,7 +15,7 @@ interface Publication {
   source: Track.Source;
   isMuted: boolean;
   isEncrypted: boolean;
-  track: { sid: string; source: Track.Source; attach(): HTMLMediaElement; mute?(): Promise<void>; unmute?(): Promise<void>; stop?(): void };
+  track: { sid: string; source: Track.Source; attach(): HTMLMediaElement; detach(element: HTMLMediaElement): void; mute?(): Promise<void>; unmute?(): Promise<void>; stop?(): void };
 }
 
 /** Une piste d'un autre cadre, vue d'ici. */
@@ -31,6 +31,9 @@ function shown(sid: string, source: Track.Source, track: MediaStreamTrack): Publ
       element.srcObject = new MediaStream([track]);
       void element.play().catch(() => undefined);
       return element;
+    },
+    detach(element) {
+      element.srcObject = null;
     },
   };
 }

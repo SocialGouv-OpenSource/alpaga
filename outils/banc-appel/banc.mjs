@@ -384,6 +384,7 @@ try {
 
   console.log("== Le fichier du fil de chiffrement manque");
   noWorker = true;
+  const before404 = complaints.length;
   // Avec `--livekit` : les connexions que la page ouvre vers le serveur vidéo.
   let calls = 0;
   const count = () => calls++;
@@ -393,6 +394,8 @@ try {
   check("la page ne se connecte pas au serveur vidéo, donc ne publie rien", calls === 0, { calls });
   page.off("websocket", count);
   noWorker = false;
+  // Le navigateur écrit le 404 que ce scénario provoque : ce n'est pas la page qui se plaint.
+  complaints.push(...complaints.splice(before404).filter((said) => !said.startsWith("console : Failed to load resource")));
 
   console.log("== Une entrée dont le serveur ne donne pas les présences");
   await order("fantome");
