@@ -8,6 +8,7 @@ use std::{
         HashMap, HashSet,
         hash_map::{DefaultHasher, Entry},
     },
+    future::Future,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     pin::Pin,
@@ -18,9 +19,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{
-    Stream, StreamExt, pin_mut,
+    Stream, StreamExt,
+    future::OptionFuture,
+    pin_mut,
     stream::{BoxStream, SelectAll},
 };
 use matrix_sdk::{
@@ -46,6 +49,7 @@ use matrix_sdk::{
         RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
         api::client::{
             account::request_openid_token,
+            context::get_context,
             discovery::get_capabilities,
             media::{create_content, get_content_thumbnail::v3::Method},
             membership::Invite3pidInit,
@@ -169,11 +173,14 @@ pub(crate) mod opengraph;
 mod other_server;
 #[cfg(test)]
 mod other_server_tests;
+mod outage;
 #[cfg(test)]
 mod ouverture_tests;
 #[cfg(test)]
 mod panne_tests;
 mod photos;
+#[cfg(test)]
+mod pins_tests;
 #[cfg(test)]
 mod polls_tests;
 pub(crate) mod previews;
@@ -205,6 +212,7 @@ pub(crate) mod search;
 #[cfg(all(test, desktop, not(sans_tauri)))]
 mod search_tests;
 mod sending;
+mod session_tasks;
 #[cfg(test)]
 mod session_tests;
 mod sso;
@@ -215,6 +223,9 @@ mod sync_loops;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+mod turns;
+#[cfg(test)]
+mod turns_tests;
 pub(crate) mod unmarked;
 #[cfg(test)]
 mod unread_tests;
@@ -226,6 +237,8 @@ mod verification_tests;
 mod videos;
 #[cfg(desktop)]
 mod wake;
+
+use session_tasks::SessionTasks;
 
 pub use host::Host;
 #[cfg(windows)]
@@ -268,17 +281,22 @@ const REACTION_SENDERS_SHOWN: usize = 50;
 /// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
 /// canal (les plus actifs d'abord).
 const THREADS_FETCHED: u32 = 50;
+/// Fichier témoin d'une base locale qu'aucune session ne rouvrira : sa session n'a pas
+/// pu être rangée dans le trousseau (#547), ou elle n'a pas pu s'effacer (#1612).
+const UNSAVED_MARK: &str = "session-non-rangee";
 /// Pages de 50 messages chargées au plus à l'ouverture d'un fil : 2000
 /// réponses, bien au-delà des fils de Tchap.
-/// Fichier témoin d'une base locale dont la session n'a pas pu être rangée
-/// dans le trousseau (#547).
-const UNSAVED_MARK: &str = "session-non-rangee";
 const THREAD_PAGES: usize = 40;
 /// Messages cités cherchés en même temps (#1093).
 const QUOTES_AT_ONCE: usize = 4;
 /// Au-delà, un message cité est dit introuvable : le SDK réessaie sans limite
 /// un serveur en panne.
 const QUOTE_PATIENCE: Duration = Duration::from_secs(30);
+/// « Aller au message » (#1611) : au-delà, le serveur est dit sans réponse, à la première
+/// demande ([`MatrixService::reachable`]) puis à celle du SDK. Avec la recherche d'une date
+/// (`dates.rs`), le tout tient en moins d'une demi-minute.
+const PROBE_PATIENCE: Duration = Duration::from_secs(8);
+const FOCUS_PATIENCE: Duration = Duration::from_secs(12);
 /// Nouveaux essais d'une page de fil refusée, sur tout le chargement (#549).
 const THREAD_PAGE_RETRIES: usize = 3;
 
@@ -300,6 +318,9 @@ struct TimelineHandle {
     task: tauri::async_runtime::JoinHandle<()>,
     /// Canal ouvert : qui y écrit (#605), suivi avec lui.
     typing: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// Épinglés d'un canal (#1382) : le canal rouvert, leur tâche renvoie sa liste ; elle est
+    /// seule à l'envoyer.
+    refresh: Option<Arc<Notify>>,
 }
 
 impl TimelineHandle {
@@ -310,6 +331,10 @@ impl TimelineHandle {
         }
     }
 }
+
+/// Au-delà, la réponse à un message que l'appareil n'a pas gardé est refusée (#1631) : le SDK
+/// insiste un quart d'heure, et les messages suivants attendent leur tour.
+const REPLY_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 15 });
 
 /// Canal ouvert sur un message (#614), avec la timeline centrée qui le montre :
 /// une timeline remplacée entre-temps n'en hérite pas.
@@ -434,6 +459,8 @@ pub struct MatrixService {
     app: Box<dyn Host>,
     state: StdMutex<SessionState>,
     active: AsyncMutex<Option<Active>>,
+    /// Tâches lancées au fil de la session, arrêtées avec elle (#1612).
+    session_tasks: StdMutex<SessionTasks>,
     me: StdMutex<Option<Me>>,
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
@@ -463,6 +490,8 @@ pub struct MatrixService {
     /// (`digest/run.rs`).
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_erasures: tokio::sync::watch::Sender<u64>,
+    /// L'ordre des messages envoyés dans chaque canal (#1631).
+    turns: turns::Turns,
     access_rules: StdMutex<HashMap<String, AccessRule>>,
     /// Ce que la synthèse a annoncé de ses canaux, pour l'annoncer de nouveau
     /// quand la liste des salons le change (`digest.rs`).
@@ -516,6 +545,8 @@ pub struct MatrixService {
     /// Réponses dont la recherche a échoué alors que le SDK la dit toujours en
     /// cours : « Message introuvable » (#1093).
     replies_lost: StdMutex<HashSet<OwnedEventId>>,
+    /// Ce que le serveur a dit d'épinglé dans les salons dont l'état ne le dit pas (#1382).
+    pins_answers: StdMutex<HashMap<String, PinsAnswer>>,
     /// Empreinte des fils vus par le SDK dans chaque canal : quand elle change
     /// (nouvelle réponse), on redemande les nombres au serveur.
     thread_marks: StdMutex<HashMap<String, u64>>,
@@ -537,6 +568,15 @@ pub struct MatrixService {
     participated: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
     antivirus: antivirus::Antivirus,
+    /// Essais seulement (#1604) : l'étape de la fermeture en cours et depuis
+    /// quand. `teardown` et `close_for_relaunch` la notent ; le fil guetteur
+    /// du banc la lit si la fermeture ne finit pas, pour nommer l'étape bloquée.
+    #[cfg(test)]
+    fermeture_etape: Arc<StdMutex<(&'static str, Instant)>>,
+    /// Essais seulement (#1604) : force la fermeture à ne jamais finir, pour
+    /// éprouver le guetteur lui-même.
+    #[cfg(test)]
+    bloquer_fermeture: AtomicBool,
 }
 
 impl MatrixService {
@@ -553,6 +593,7 @@ impl MatrixService {
             alerts,
             state: StdMutex::new(SessionState::Loading),
             active: AsyncMutex::new(None),
+            session_tasks: StdMutex::new(SessionTasks::new()),
             me: StdMutex::new(None),
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
@@ -566,6 +607,7 @@ impl MatrixService {
             digest_handle: StdMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_erasures: tokio::sync::watch::Sender::new(0),
+            turns: turns::Turns::default(),
             access_rules: StdMutex::new(HashMap::new()),
             digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
             access_asked: StdMutex::new(None),
@@ -586,6 +628,7 @@ impl MatrixService {
             thread_roots_asked: StdMutex::new(HashSet::new()),
             replies_asked: StdMutex::new(HashSet::new()),
             replies_lost: StdMutex::new(HashSet::new()),
+            pins_answers: StdMutex::new(HashMap::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
             emitting: StdMutex::new(()),
@@ -594,7 +637,28 @@ impl MatrixService {
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
+            #[cfg(test)]
+            fermeture_etape: Arc::new(StdMutex::new(("inactif", Instant::now()))),
+            #[cfg(test)]
+            bloquer_fermeture: AtomicBool::new(false),
         }
+    }
+
+    /// Note l'étape de la fermeture pour le guetteur des essais (#1604). Hors
+    /// essais, c'est un néant : le champ n'existe pas.
+    #[cfg(test)]
+    fn note_fermeture(&self, etape: &'static str) {
+        *self.fermeture_etape.lock().unwrap() = (etape, Instant::now());
+    }
+    #[cfg(not(test))]
+    #[inline]
+    fn note_fermeture(&self, _etape: &'static str) {}
+
+    /// Essais seulement (#1604) : la prochaine fermeture ne finira jamais, pour
+    /// éprouver le guetteur du banc.
+    #[cfg(test)]
+    pub(super) fn bloquer_la_fermeture(&self) {
+        self.bloquer_fermeture.store(true, Ordering::Relaxed);
     }
 
     // ---------------------------------------------------------------- session
@@ -735,6 +799,8 @@ impl MatrixService {
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
+                // Seules partent les bases marquées, qui ne resserviront pas.
+                self.cleanup_unsaved_stores();
                 self.session_kept.store(true, Ordering::Relaxed);
                 self.logged_out(Some(format!("Impossible de lire le trousseau\u{a0}: {e}")));
                 return;
@@ -750,8 +816,8 @@ impl MatrixService {
         }
     }
 
-    /// Sans trousseau (#547) : supprime les bases des sessions qui n'ont pas pu
-    /// y être rangées, marquées à leur connexion. Aucune session ne les rouvrira.
+    /// Trousseau absent (#547) ou illisible : supprime les seules bases marquées,
+    /// qu'aucune session ne rouvrira.
     fn cleanup_unsaved_stores(&self) {
         let Ok(root) = self.stores_root() else { return };
         let Ok(entries) = std::fs::read_dir(&root) else { return };
@@ -812,16 +878,30 @@ impl MatrixService {
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
-            Self::erase_store(dir).await;
+            if let Err(error) = Self::erase_store(dir).await {
+                tracing::warn!("base de la connexion abandonnée pas effacée : {error}");
+            }
             return Err(e);
         }
         self.keep_and_start(client, homeserver, store_id, passphrase, false).await
     }
 
     /// Efface la base d'un compte, qui peut être lourde, hors des fils du moteur
-    /// (#1336). Un échec ne se dit pas : le lancement suivant réessaie.
-    async fn erase_store(dir: PathBuf) {
-        let _ = tauri::async_runtime::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
+    /// (#1336). Un fichier encore ouvert l'en empêche sous Windows : la base est alors
+    /// marquée, et le lancement suivant réessaie, même sans lire le trousseau (#1612).
+    /// Rend l'erreur, pour le journal.
+    async fn erase_store(dir: PathBuf) -> std::io::Result<()> {
+        let erased = tauri::async_runtime::spawn_blocking(move || {
+            std::fs::remove_dir_all(&dir).or_else(|error| {
+                if !dir.exists() {
+                    return Ok(());
+                }
+                // Après l'échec : l'effacement commencé aurait pu emporter la marque.
+                let _ = std::fs::write(dir.join(UNSAVED_MARK), b"");
+                Err(error)
+            })
+        });
+        erased.await.unwrap_or_else(|error| Err(std::io::Error::other(error)))
     }
 
     /// Une fois connecté : range la session dans le trousseau, et l'ouvre.
@@ -942,6 +1022,8 @@ impl MatrixService {
     }
 
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
+        let session_tasks = SessionTasks::new();
+        *self.session_tasks.lock().unwrap() = session_tasks.clone();
         // Jeton refusé : abonnement avant la première requête de la session. Le
         // SDK ne garde pas les refus d'avant l'abonnement (#149).
         let session_changes = client.subscribe_to_session_changes();
@@ -954,13 +1036,15 @@ impl MatrixService {
         if let Some(alerts) = self.alerts.clone() {
             alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
             let refresh = self.rooms_refresh.clone();
+            let tasks = session_tasks.clone();
             client
                 .register_notification_handler(move |notification, room, _| {
                     let alerts = alerts.clone();
                     let refresh = refresh.clone();
+                    let tasks = tasks.clone();
                     async move {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
-                        tauri::async_runtime::spawn(async move {
+                        tasks.spawn(async move {
                             let shown = alerts.on_notification(notification, room).await;
                             // Android et Mac : la notification sera retirée quand son salon sera
                             // lu (#491, #787). La liste est recalculée une fois les compteurs du salon
@@ -977,12 +1061,14 @@ impl MatrixService {
         // Mentions récentes (#629) : chaque message que le SDK juge « highlight »
         // (mention, mot-clé, @room), déchiffré, rejoint le journal de l'appareil.
         let journal = Arc::downgrade(&self);
+        let tasks = session_tasks.clone();
         client
             .register_notification_handler(move |notification, room, _| {
                 let journal = journal.clone();
+                let tasks = tasks.clone();
                 async move {
                     if let Some(service) = journal.upgrade() {
-                        tauri::async_runtime::spawn(service.record_mention(notification, room));
+                        tasks.spawn(service.record_mention(notification, room));
                     }
                 }
             })
@@ -995,13 +1081,14 @@ impl MatrixService {
         client.add_event_handler(move |event: Raw<AnyGlobalAccountDataEvent>| {
             let refresh = refresh.clone();
             let service = service.clone();
+            let tasks = session_tasks.clone();
             async move {
                 match event.get_field::<String>("type").ok().flatten().as_deref() {
                     Some(sections::SETTINGS_EVENT) => refresh.notify_one(),
                     Some(saved::SAVED_EVENT) => {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         if let Some(service) = service.upgrade() {
-                            tauri::async_runtime::spawn(service.saved_changed());
+                            tasks.spawn(service.saved_changed());
                         }
                     }
                     _ => {}
@@ -1701,25 +1788,41 @@ impl MatrixService {
         Ok(())
     }
 
+    /// Lance une tâche qui s'arrête avec la session (#1612).
+    fn spawn_in_session(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.session_tasks.lock().unwrap().spawn(task);
+    }
+
+    async fn end_session_tasks(&self) {
+        let tasks = self.session_tasks.lock().unwrap().clone();
+        tasks.end().await;
+    }
+
     async fn teardown(self: Arc<Self>, error: Option<String>, server_logout: bool) {
         // Avant toute attente : l'app quittée au milieu ne se rouvre pas connectée (#1608).
         self.app.clear_session();
         self.session_kept.store(false, Ordering::Relaxed);
         let mut notice = None;
+        let mut erased = Ok(());
         let _ = tokio::time::timeout(CANCEL_LIMIT, self.verification_cancel()).await;
+        self.note_fermeture("verrou active");
         // Verrou tenu jusqu'à l'écran de connexion : une connexion attend la fin de
         // l'effacement. Aucune attente ne suit celle de la base.
         let mut session = self.active.lock().await;
         let active = session.take();
         // Second clic, ou jeton refusé entre-temps : ce que la première a dit reste affiché.
         if active.is_none() && matches!(self.session_state(), SessionState::LoggedOut { .. }) {
+            self.note_fermeture("fini");
             return;
         }
         if let Some(active) = active {
+            self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
             active.stop_timelines();
+            self.note_fermeture("fin des tâches de session");
+            self.end_session_tasks().await;
             // Synthèse : les listes des modèles en cours tiennent la clé ; elles
             // s'arrêtent avant l'effacement de la base qui la range.
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -1729,19 +1832,25 @@ impl MatrixService {
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
+            self.note_fermeture("digest.halt");
+            #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
+            self.note_fermeture("sync.stop");
             // À part : passé la limite, l'ordre d'arrêt est encore redonné.
             let stop = tauri::async_runtime::spawn(sending::stop_sync(active.sync.clone()));
             if tokio::time::timeout(STOP_LIMIT, stop).await.is_err() {
                 tracing::warn!("synchronisation pas arrêtée après {STOP_LIMIT:?} : la session s'efface quand même");
             }
+            self.note_fermeture("déconnexion serveur");
             if server_logout && !server_told(&active.client).await {
                 notice = Some(LOGOUT_UNCONFIRMED.to_owned());
             }
             let dir = active.store_dir.clone();
             drop(active);
-            Self::erase_store(dir).await;
+            self.note_fermeture("effacement");
+            erased = Self::erase_store(dir).await;
         }
+        self.note_fermeture("fini");
         self.forget(|service| &service.saved_cipher);
         if let Some(alerts) = &self.alerts {
             alerts.session_ended();
@@ -1759,6 +1868,7 @@ impl MatrixService {
         self.thread_roots_asked.lock().unwrap().clear();
         self.replies_asked.lock().unwrap().clear();
         self.replies_lost.lock().unwrap().clear();
+        self.pins_answers.lock().unwrap().clear();
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
@@ -1777,6 +1887,10 @@ impl MatrixService {
             crate::logs::clear();
             let cause = if server_logout { "déconnexion" } else { "session fermée par le serveur" };
             tracing::info!("fin de session ({cause}) : journal effacé");
+        }
+        // Après l'effacement du journal, qui l'emporterait.
+        if let Err(error) = erased {
+            tracing::warn!("base locale pas effacée, le lancement suivant réessaie : {error}");
         }
         self.set_state(SessionState::LoggedOut { error, kept: false, notice });
     }
@@ -1996,7 +2110,7 @@ impl MatrixService {
                             diff.apply(&mut rooms);
                         }
                         if !listed && !self.on_other_server() {
-                            tauri::async_runtime::spawn(self.clone().fetch_access_rules(client.clone()));
+                            self.spawn_in_session(self.clone().fetch_access_rules(client.clone()));
                         }
                         listed = true;
                     }
@@ -2025,7 +2139,7 @@ impl MatrixService {
             // Un salon arrivé dans la liste : sa règle d'accès, s'il n'en a pas (#734). La
             // première liste comprise : la lecture des règles gardées, lancée au premier
             // changement, a pu passer avant qu'il soit rejoint. Rien tant qu'elle n'est pas finie.
-            tauri::async_runtime::spawn(self.clone().fetch_new_access_rules(client.clone()));
+            self.spawn_in_session(self.clone().fetch_new_access_rules(client.clone()));
             if first_build {
                 first_build = false;
                 startup::step(
@@ -2045,7 +2159,7 @@ impl MatrixService {
             let _ = self.app.emit("rooms", update);
             // Les canaux de la synthèse suivent la liste (#1033).
             if self.digest_room_facts(&client, &rows).is_some() {
-                tauri::async_runtime::spawn(self.clone().digest_rooms_listed(client.clone()));
+                self.spawn_in_session(self.clone().digest_rooms_listed(client.clone()));
             }
         }
         drop(controller);
@@ -2074,17 +2188,31 @@ impl MatrixService {
     /// base restent pour le moteur suivant.
     #[cfg(test)]
     pub(super) async fn close_for_relaunch(&self) {
+        self.note_fermeture("verrou active");
+        #[cfg(test)]
+        if self.bloquer_fermeture.load(Ordering::Relaxed) {
+            // Éprouve le guetteur (#1604) : la fermeture ne finit jamais.
+            self.note_fermeture("blocage d'essai");
+            std::future::pending::<()>().await;
+        }
         if let Some(active) = self.active.lock().await.take() {
+            self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
             active.stop_timelines();
+            self.note_fermeture("fin des tâches de session");
+            self.end_session_tasks().await;
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
+            self.note_fermeture("digest.halt");
+            #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
+            self.note_fermeture("sync.stop");
             sending::stop_sync(active.sync.clone()).await;
         }
+        self.note_fermeture("fini");
     }
 
     /// Essais (#703) : nombre de tâches de fond de la session.
@@ -3214,14 +3342,12 @@ impl MatrixService {
                 let items = handle.timeline.items().await;
                 self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
                 if thread_root.is_none()
-                    && let Some(pins) = active.timelines.get(&Self::pins_key(&room_id))
+                    && let Some(refresh) =
+                        active.timelines.get(&Self::pins_key(&room_id)).and_then(|pins| pins.refresh.as_ref())
                 {
-                    let pins = pins.timeline.clone();
-                    let this = self.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let items = pins.items().await;
-                        this.emit_pins(&pins, &items).await;
-                    });
+                    // La tâche des épinglés renvoie la liste qu'elle tient : elle est seule à
+                    // l'envoyer (#1382).
+                    refresh.notify_one();
                 }
                 return Ok(());
             }
@@ -3256,21 +3382,24 @@ impl MatrixService {
             // Qui écrit : `m.typing` vaut pour tout le salon, fils compris ; on le suit avec le canal.
             let typing =
                 thread_root.is_none().then(|| tauri::async_runtime::spawn(self.clone().typing_task(room.clone())));
-            place.insert(TimelineHandle { timeline: timeline.clone(), task, typing });
-            tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
+            place.insert(TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
+            self.spawn_in_session(self.clone().load_names(timeline, thread_root.clone()));
         }
         if thread_root.is_none() {
             // Abonnement au salon ouvert, comme dans Element X : la
             // synchronisation y envoie plus de messages récents et l'état
             // affiché à l'écran, dont la liste des messages épinglés.
             active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
-            tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
-            tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
+            self.spawn_in_session(self.clone().refresh_threads(room.clone()));
+            self.spawn_in_session(self.clone().open_pins(room.clone()));
             if !self.on_other_server()
                 && !self.access_rules.lock().unwrap().contains_key(&room_id)
                 && local_access_rule(&room).await.is_none()
             {
-                tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
+                let this = self.clone();
+                self.spawn_in_session(async move {
+                    this.fetch_access_rule(room).await;
+                });
             }
         }
         Ok(())
@@ -3302,9 +3431,12 @@ impl MatrixService {
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
         let key = Self::key(&room_id, thread_root.as_deref());
         // Canal ouvert sur un ancien message (#614) : la dernière position lue
-        // n'avance pas jusqu'à lui, ce qui la ferait reculer.
+        // n'avance pas jusqu'à lui, ce qui la ferait reculer. La marque se retire
+        // une fois la session tenue, comme elle se pose : un message visé qui
+        // arrive pendant l'attente la reposerait (#1615).
+        let mut guard = self.active.lock().await;
         let focused = self.focused.lock().unwrap().remove(&key).is_some();
-        if let Some(active) = self.active.lock().await.as_mut() {
+        if let Some(active) = guard.as_mut() {
             let focusing = thread_root.is_none().then(|| Self::focusing_key(&room_id));
             for key in [Some(&key), focusing.as_ref()].into_iter().flatten() {
                 if let Some(opening) = active.openings.remove(key).and_then(|opening| opening.upgrade()) {
@@ -3322,7 +3454,7 @@ impl MatrixService {
                 && let Some(handle) = &main
             {
                 let timeline = handle.timeline.clone();
-                tauri::async_runtime::spawn(async move { advance_read_marker(&timeline).await });
+                self.spawn_in_session(async move { advance_read_marker(&timeline).await });
             }
             for handle in [main, pins].into_iter().flatten() {
                 handle.abort();
@@ -3385,28 +3517,75 @@ impl MatrixService {
         if !active.timelines.contains_key(&room_id) || active.timelines.contains_key(&Self::pins_key(&room_id)) {
             return;
         }
-        let task = tauri::async_runtime::spawn(self.clone().pins_task(timeline.clone()));
-        active.timelines.insert(Self::pins_key(&room_id), TimelineHandle { timeline, task, typing: None });
+        let refresh = Arc::new(Notify::new());
+        let task = tauri::async_runtime::spawn(self.clone().pins_task(timeline.clone(), refresh.clone()));
+        active
+            .timelines
+            .insert(Self::pins_key(&room_id), TimelineHandle { timeline, task, typing: None, refresh: Some(refresh) });
     }
 
-    async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>) {
+    /// Suit les épinglés du canal et les envoie à l'interface. Cette tâche est seule à le faire
+    /// (#1382) : la question posée au serveur vit dans sa boucle et s'arrête avec elle — canal
+    /// refermé, déconnexion. À la réponse, elle renvoie la liste qu'elle tient : elle ne peut
+    /// prendre de l'avance sur le flux, ni rester en arrière. `refresh` : le canal rouvert, renvoyer.
+    async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>, refresh: Arc<Notify>) {
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
-        self.emit_pins(&timeline, &items).await;
-        while let Some(diffs) = stream.next().await {
-            for diff in diffs {
-                diff.apply(&mut items);
-            }
-            let open = settle(&mut stream, &mut items).await;
-            self.emit_pins(&timeline, &items).await;
-            if !open {
-                break;
+        let mut question: Option<Question> = None;
+        self.send_pins_or_ask(&timeline, &items, &mut question).await;
+        loop {
+            match self.pins_event(&mut stream, &refresh, &mut question).await {
+                None => break,
+                Some(PinsEvent::Refresh) => self.send_pins_or_ask(&timeline, &items, &mut question).await,
+                Some(PinsEvent::Answer(answer)) => {
+                    // La réponse rangée d'abord : la note « posée » s'efface avec la question, pas avant.
+                    let kept = self.keep_answer(timeline.room().room_id().as_str(), answer);
+                    drop(question.take());
+                    // Une session fermée entre-temps a tout effacé : la réponse ne ressuscite rien.
+                    if kept {
+                        self.send_pins(&timeline, &items).await;
+                    }
+                }
+                Some(PinsEvent::Diffs(diffs)) => {
+                    for diff in diffs {
+                        diff.apply(&mut items);
+                    }
+                    let open = settle(&mut stream, &mut items).await;
+                    self.send_pins_or_ask(&timeline, &items, &mut question).await;
+                    if !open {
+                        break;
+                    }
+                }
             }
         }
     }
 
-    async fn emit_pins(self: &Arc<Self>, timeline: &Timeline, items: &Vector<Arc<TimelineItem>>) {
+    /// Le prochain événement des épinglés ; `None` : le flux s'est arrêté.
+    async fn pins_event<S>(
+        &self,
+        stream: &mut Pin<&mut S>,
+        refresh: &Notify,
+        question: &mut Option<Question>,
+    ) -> Option<PinsEvent>
+    where
+        S: Stream<Item = Vec<VectorDiff<Arc<TimelineItem>>>>,
+    {
+        // Sans question posée, la branche se désactive d'elle-même : `select!` évalue toujours
+        // l'expression d'une branche, même désactivée par une précondition.
+        let answer = OptionFuture::from(question.as_mut().map(|question| question.answer.as_mut()));
+        tokio::select! {
+            diffs = stream.next() => diffs.map(PinsEvent::Diffs),
+            _ = refresh.notified() => Some(PinsEvent::Refresh),
+            Some(answer) = answer => Some(PinsEvent::Answer(answer)),
+        }
+    }
+
+    /// Ce que la tâche des épinglés envoie, et s'il faut poser la question au serveur. Elle y est
+    /// notée « posée » dès ici : elle ne part qu'une fois. La lecture est finie quand chaque
+    /// épinglé connu du salon est dans la liste, parmi ceux que le SDK charge, les derniers.
+    async fn send_pins(self: &Arc<Self>, timeline: &Arc<Timeline>, items: &Vector<Arc<TimelineItem>>) -> bool {
         let room = timeline.room();
+        let room_id = room.room_id().to_string();
         let own = room.own_user_id();
         // Sur Tchap, seuls les administrateurs peuvent épingler par défaut.
         let can_pin = room_levels(room)
@@ -3427,7 +3606,72 @@ impl MatrixService {
                 })
                 .collect()
         };
-        let _ = self.app.emit("pins", PinsUpdate { room_id: room.room_id().to_string(), items: messages, can_pin });
+        let mut ask = false;
+        let known: Option<Vec<OwnedEventId>> = match room.pinned_event_ids() {
+            Some(ids) => Some(ids),
+            None => {
+                let mut answers = self.pins_answers.lock().unwrap();
+                match answers.get(&room_id).cloned() {
+                    Some(PinsAnswer::Nothing) => Some(Vec::new()),
+                    Some(PinsAnswer::Events(pinned)) => Some(pinned),
+                    Some(PinsAnswer::Asked | PinsAnswer::Unanswered) => None,
+                    None => {
+                        answers.insert(room_id.clone(), PinsAnswer::Asked);
+                        ask = true;
+                        None
+                    }
+                }
+            }
+        };
+        // Ce que le SDK charge, au plus : les derniers épinglés.
+        let most = room.client().event_cache().map_or(usize::MAX, |cache| cache.config().max_pinned_events_to_load);
+        let complete =
+            known.is_some_and(|known| {
+                known.iter().rev().take(most).all(|id| {
+                    items.iter().any(|item| item.as_event().is_some_and(|event| event.event_id() == Some(id)))
+                })
+            });
+        let _ = self.app.emit("pins", PinsUpdate { room_id, items: messages, can_pin, complete });
+        ask
+    }
+
+    /// Envoie les épinglés ; la question au serveur s'impose et n'est pas posée : elle part.
+    async fn send_pins_or_ask(
+        self: &Arc<Self>,
+        timeline: &Arc<Timeline>,
+        items: &Vector<Arc<TimelineItem>>,
+        question: &mut Option<Question>,
+    ) {
+        if !self.send_pins(timeline, items).await || question.is_some() {
+            return;
+        }
+        question.replace(Question::new(self.clone(), timeline.clone()));
+    }
+
+    /// La question posée au serveur (#1382) : ce qui y est épinglé, quand l'état du salon ne le
+    /// dit pas. Sa réponse vaut pour la session ; interrompue, elle repart à la réouverture du
+    /// canal. En peu d'essais : sans réponse, on ne sait pas, et la fenêtre décide.
+    async fn ask_pins(self: Arc<Self>, timeline: Arc<Timeline>) -> PinsAnswer {
+        let room = timeline.room();
+        match pinned_by_server(room).await {
+            Ok(Some(pinned)) => PinsAnswer::Events(pinned),
+            Ok(None) => PinsAnswer::Nothing,
+            Err(error) => {
+                tracing::warn!("messages épinglés de {} : le serveur n'a pas répondu : {error:#}", room.room_id());
+                PinsAnswer::Unanswered
+            }
+        }
+    }
+
+    /// Range la réponse du serveur si la question l'est toujours : une session fermée entre-temps
+    /// a effacé la note « posée », la réponse ne doit pas ressusciter (#1382).
+    fn keep_answer(&self, room_id: &str, answer: PinsAnswer) -> bool {
+        let mut answers = self.pins_answers.lock().unwrap();
+        if !matches!(answers.get(room_id), Some(PinsAnswer::Asked)) {
+            return false;
+        }
+        answers.insert(room_id.to_owned(), answer);
+        true
     }
 
     /// Envoie un lien dans le canal et l'épingle : visio du canal ou signet.
@@ -3514,7 +3758,7 @@ impl MatrixService {
             // peu plus tard ; au-delà, l'erreur va au journal et au bandeau.
             let timeline = timeline.clone();
             let this = self.clone();
-            tauri::async_runtime::spawn(async move {
+            self.spawn_in_session(async move {
                 let mut pages = 0;
                 let mut failures = 0;
                 let outcome = loop {
@@ -3541,7 +3785,7 @@ impl MatrixService {
             });
         } else if items.len() < 30 {
             let timeline = timeline.clone();
-            tauri::async_runtime::spawn(async move {
+            self.spawn_in_session(async move {
                 let _ = timeline.paginate_backwards(50).await;
             });
         }
@@ -3662,14 +3906,14 @@ impl MatrixService {
             unknown.into_iter().filter(|user: &OwnedUserId| asked.insert(user.to_string())).collect()
         };
         if !unknown.is_empty() {
-            tauri::async_runtime::spawn(self.clone().ask_names(room.clone(), thread.map(str::to_owned), unknown));
+            self.spawn_in_session(self.clone().ask_names(room.clone(), thread.map(str::to_owned), unknown));
         }
         let empty_roots: Vec<OwnedEventId> = {
             let mut asked = self.thread_roots_asked.lock().unwrap();
             empty_roots.into_iter().filter(|root| asked.insert(root.to_string())).collect()
         };
         if !empty_roots.is_empty() {
-            tauri::async_runtime::spawn(self.clone().ask_thread_roots(room.clone(), empty_roots));
+            self.spawn_in_session(self.clone().ask_thread_roots(room.clone(), empty_roots));
         }
         // Messages cités hors de la timeline : le SDK les cherche dans son cache,
         // puis auprès du serveur, et met la réponse à jour ; la timeline repart.
@@ -3679,7 +3923,7 @@ impl MatrixService {
             replies.into_iter().filter(|reply| asked.insert((address, reply.clone()))).collect()
         };
         if !replies.is_empty() {
-            tauri::async_runtime::spawn(self.clone().ask_quotes(timeline.clone(), thread.map(str::to_owned), replies));
+            self.spawn_in_session(self.clone().ask_quotes(timeline.clone(), thread.map(str::to_owned), replies));
         }
         // Nouvelle réponse dans un fil : le SDK ne compte que ce qu'il a vu
         // passer, on redemande les nombres au serveur (une fois pour plusieurs).
@@ -3690,7 +3934,7 @@ impl MatrixService {
             if changed && self.threads_due.lock().unwrap().insert(room_id.to_owned()) {
                 let this = self.clone();
                 let room = room.clone();
-                tauri::async_runtime::spawn(async move {
+                self.spawn_in_session(async move {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     this.threads_due.lock().unwrap().remove(room.room_id().as_str());
                     this.refresh_threads(room).await;
@@ -3869,6 +4113,23 @@ impl MatrixService {
             .await
     }
 
+    /// Le serveur donne ce message : à savoir avant de l'ouvrir (#1611). Pendant qu'il le
+    /// demande, le SDK (0.20.1) garde le verrou de tous les canaux (`EventFocusedCache`), et
+    /// insiste un quart d'heure sur une erreur 503 : aucun canal ne s'ouvrirait plus.
+    async fn reachable(room: &Room, target: &EventId) -> Result<()> {
+        let mut request = get_context::v3::Request::new(room.room_id().to_owned(), target.to_owned());
+        request.limit = UInt::from(0u8);
+        let client = room.client();
+        let config = client.request_config().retry_limit(3);
+        let answer = client.send(request).with_request_config(config);
+        match tokio::time::timeout(PROBE_PATIENCE, answer).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(error)) if !outage::http_down(&error) => Err(anyhow!(error).context("message introuvable")),
+            Ok(Err(error)) => Err(anyhow!(error).context(outage::NO_ANSWER)),
+            Err(_) => Err(anyhow!(outage::NO_ANSWER)),
+        }
+    }
+
     /// Comme `focused_timeline`, même si le serveur a échoué une première fois sur ce
     /// message (#1575). Le SDK (0.20.1) garde alors un état à moitié fait et refuse ce
     /// message jusqu'au redémarrage : le canal s'ouvre autour d'un voisin, qui le montre aussi.
@@ -3911,14 +4172,31 @@ impl MatrixService {
             active.openings.insert(focusing.clone(), Arc::downgrade(&opening));
             room
         };
-        // Va jusqu'au bout même canal fermé, puis se jette : arrêtée en route, le SDK
-        // refuserait ce message jusqu'au redémarrage (`EventFocusedCache`, matrix-sdk 0.20.1).
-        let timeline = Arc::new(Self::timeline_around(&room, target).await.context("message introuvable")?);
+        // À part, pour aller jusqu'au bout même canal fermé ou attente dépassée, puis se
+        // jeter : arrêtée en route, le SDK refuserait ce message jusqu'au redémarrage
+        // (`EventFocusedCache`, matrix-sdk 0.20.1).
+        let around = async {
+            Self::reachable(&room, &target).await?;
+            let around = tauri::async_runtime::spawn({
+                let room = room.clone();
+                async move { Self::timeline_around(&room, target).await }
+            });
+            let Ok(built) = tokio::time::timeout(FOCUS_PATIENCE, around).await else {
+                bail!(outage::NO_ANSWER);
+            };
+            built.context("ouverture interrompue")?.map_err(|error| {
+                let reason = if outage::timeline_down(&error) { outage::NO_ANSWER } else { "message introuvable" };
+                error.context(reason)
+            })
+        };
+        let built = around.await;
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
+        // Canal quitté, ou parti vers un autre message : un échec ne s'y dit pas non plus.
         if !active.end_opening(&focusing, &opening) {
             return Ok(());
         }
+        let timeline = Arc::new(built?);
         // Qui écrit (#605) se suit toujours avec le canal : la timeline remplacée
         // passe son suivi à la timeline centrée.
         let typing = match active.timelines.remove(&key) {
@@ -3933,8 +4211,8 @@ impl MatrixService {
             Focused { timeline: Arc::as_ptr(&timeline) as usize, focus: Focus { event_id, at_end: false } },
         );
         let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), None));
-        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing });
-        tauri::async_runtime::spawn(self.clone().load_names(timeline, None));
+        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
+        self.spawn_in_session(self.clone().load_names(timeline, None));
         Ok(())
     }
 
@@ -3970,9 +4248,26 @@ impl MatrixService {
         timeline.paginate_backwards(40).await.context("chargement de l'historique")
     }
 
+    /// Un envoi, à son tour dans ce canal (`turns.rs`, #1631). Refusé si le compte a changé
+    /// pendant l'attente : il ne part pas au nom d'un autre.
+    fn in_turn<F: Future<Output = Result<()>> + Send>(
+        self: Arc<Self>,
+        room_id: &str,
+        send: F,
+    ) -> impl Future<Output = Result<()>> + Send + use<F> {
+        let account = |this: &Self| this.me.lock().unwrap().as_ref().map(|me| me.user_id.clone());
+        let (this, author) = (self.clone(), account(&self));
+        self.turns.take(room_id, async move {
+            if author.is_some() && account(&this) != author {
+                bail!("session fermée avant l'envoi");
+            }
+            send.await
+        })
+    }
+
     /// Envoie un message tapé en Markdown, avec ses mentions (voir `compose`).
     /// `reply_to` : message cité (#603), comme une réponse de Tchap.
-    pub async fn send_message(
+    pub fn send_message(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
@@ -3980,43 +4275,62 @@ impl MatrixService {
         mentions: Option<compose::OutgoingMentions>,
         link_previews: Vec<previews::OutgoingPreview>,
         reply_to: Option<String>,
-    ) -> Result<()> {
-        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
-        let mut extra = previews::outgoing(&link_previews, &body);
-        if let Some(extra) = extra.as_mut() {
-            let room = timeline.room();
-            previews::attach_images(&room.client(), room.encryption_state().is_encrypted(), extra, &link_previews)
-                .await;
-        }
-        let content = compose::message_content(body, mentions)?;
-        let content = match reply_to {
-            // Le SDK pose `m.in_reply_to` et mentionne l'auteur cité, comme
-            // Element. Dans un fil, la réponse y reste.
-            Some(event_id) => {
-                let enforce_thread = match thread_root {
-                    Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
-                    None => EnforceThread::MaybeThreaded,
-                };
-                let reply =
-                    Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
-                timeline.room().make_reply_event(content, reply).await.context("réponse au message cité")?
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), room_id.clone());
+        self.in_turn(&to, async move {
+            let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
+            let mut extra = previews::outgoing(&link_previews, &body);
+            if let Some(extra) = extra.as_mut() {
+                let room = timeline.room();
+                previews::attach_images(&room.client(), room.encryption_state().is_encrypted(), extra, &link_previews)
+                    .await;
             }
-            None => content.with_relation(None),
-        };
-        sending::wake(timeline.room());
-        timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
-        Ok(())
+            let content = compose::message_content(body, mentions)?;
+            let content = match reply_to {
+                // Le SDK pose `m.in_reply_to` et mentionne l'auteur cité, comme
+                // Element. Dans un fil, la réponse y reste.
+                Some(event_id) => {
+                    let enforce_thread = match thread_root {
+                        Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
+                        None => EnforceThread::MaybeThreaded,
+                    };
+                    let reply =
+                        Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
+                    {
+                        let made = timeline.room().make_reply_event(content, reply);
+                        tokio::time::timeout(REPLY_PATIENCE, made)
+                            .await
+                            .map_err(|_| {
+                                anyhow!("le serveur n'a pas donné à temps le message cité. Réessayez dans un moment.")
+                            })?
+                            .context("réponse au message cité")?
+                    }
+                }
+                None => content.with_relation(None),
+            };
+            sending::wake(timeline.room());
+            timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+            Ok(())
+        })
     }
 
     /// « /me » (#742) : une action à la troisième personne (`m.emote`), comme
     /// dans Element et Mattermost. En Markdown, sans mention ni aperçu.
-    pub async fn send_emote(self: Arc<Self>, room_id: String, thread_root: Option<String>, body: String) -> Result<()> {
-        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
-        sending::wake(timeline.room());
-        timeline.send(content.into()).await.context("envoi du message")?;
-        Ok(())
+    pub fn send_emote(
+        self: Arc<Self>,
+        room_id: String,
+        thread_root: Option<String>,
+        body: String,
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), room_id.clone());
+        self.in_turn(&to, async move {
+            let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
+            sending::wake(timeline.room());
+            timeline.send(content.into()).await.context("envoi du message")?;
+            Ok(())
+        })
     }
 
     /// Transfère un message vers un autre salon (#616), comme Element : son
@@ -4024,46 +4338,49 @@ impl MatrixService {
     /// envoi, mêmes informations de fichier). Sans relation ni `m.mentions` :
     /// ni fil, ni réponse, et personne n'est prévenu à nouveau. Un fichier
     /// chiffré porte sa clé : il ne part que vers un salon chiffré.
-    pub async fn forward_message(
+    pub fn forward_message(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
         event_id: String,
         to_room_id: String,
-    ) -> Result<()> {
-        let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        let item = timeline.item_by_event_id(&EventId::parse(&event_id)?).await.context("message introuvable")?;
-        let message = item.content().as_message().context("ce message ne peut pas être transféré")?;
-        // Le texte transféré n'a ni la citation de repli d'une réponse ni son HTML (`<mx-reply>`),
-        // qui citent un autre message et son auteur ; il garde ses lignes citées tapées.
-        let kind = match message.msgtype() {
-            MessageType::Text(_) => "text",
-            MessageType::Notice(_) => "notice",
-            MessageType::Emote(_) => "emote",
-            _ => "other",
-        };
-        let text = message_text(&item, message, kind, message.is_edited());
-        let mut msgtype = message.msgtype().clone();
-        if let MessageType::Text(content) = &mut msgtype {
-            content.body = text;
-            content.formatted.iter_mut().for_each(without_html_reply);
-        } else if let MessageType::Notice(content) = &mut msgtype {
-            content.body = text;
-            content.formatted.iter_mut().for_each(without_html_reply);
-        } else if let MessageType::Emote(content) = &mut msgtype {
-            content.body = text;
-            content.formatted.iter_mut().for_each(without_html_reply);
-        }
-        let client = self.client().await?;
-        let target = client.get_room(&RoomId::parse(&to_room_id)?).context("canal introuvable")?;
-        if encrypted_media(&msgtype) && !target.encryption_state().is_encrypted() {
-            return Err(anyhow!(
-                "Ce fichier est chiffré\u{a0}: il ne peut être transféré que vers un canal chiffré, pour ne pas y laisser sa clé en clair."
-            ));
-        }
-        sending::wake(&target);
-        target.send_queue().send(RoomMessageEventContent::new(msgtype).into()).await.context("transfert du message")?;
-        Ok(())
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), to_room_id.clone());
+        self.in_turn(&to, async move {
+            let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let item = timeline.item_by_event_id(&EventId::parse(&event_id)?).await.context("message introuvable")?;
+            let message = item.content().as_message().context("ce message ne peut pas être transféré")?;
+            // Le texte transféré n'a ni la citation de repli d'une réponse ni son HTML (`<mx-reply>`),
+            // qui citent un autre message et son auteur ; il garde ses lignes citées tapées.
+            let kind = match message.msgtype() {
+                MessageType::Text(_) => "text",
+                MessageType::Notice(_) => "notice",
+                MessageType::Emote(_) => "emote",
+                _ => "other",
+            };
+            let text = message_text(&item, message, kind, message.is_edited());
+            let mut msgtype = message.msgtype().clone();
+            if let MessageType::Text(content) = &mut msgtype {
+                content.body = text;
+                content.formatted.iter_mut().for_each(without_html_reply);
+            } else if let MessageType::Notice(content) = &mut msgtype {
+                content.body = text;
+                content.formatted.iter_mut().for_each(without_html_reply);
+            } else if let MessageType::Emote(content) = &mut msgtype {
+                content.body = text;
+                content.formatted.iter_mut().for_each(without_html_reply);
+            }
+            let client = this.client().await?;
+            let target = client.get_room(&RoomId::parse(&to_room_id)?).context("canal introuvable")?;
+            if encrypted_media(&msgtype) && !target.encryption_state().is_encrypted() {
+                return Err(anyhow!(
+                    "Ce fichier est chiffré\u{a0}: il ne peut être transféré que vers un canal chiffré, pour ne pas y laisser sa clé en clair."
+                ));
+            }
+            sending::wake(&target);
+            target.send_queue().send(RoomMessageEventContent::new(msgtype).into()).await.context("transfert du message")?;
+            Ok(())
+        })
     }
 
     /// Vote à un sondage (#627), ou change son vote : la réponse remplace la
@@ -4086,40 +4403,45 @@ impl MatrixService {
     /// question, de 2 à 20 réponses, votes visibles tout de suite ou à la
     /// clôture, une ou plusieurs réponses possibles. Le texte de repli liste
     /// les réponses, pour les clients sans sondages.
-    pub async fn poll_create(
+    pub fn poll_create(
         self: Arc<Self>,
         room_id: String,
         question: String,
         answers: Vec<String>,
         disclosed: bool,
         max_selections: u64,
-    ) -> Result<()> {
-        let question = question.trim().to_owned();
-        let answers: Vec<String> = answers.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
-        if question.is_empty() {
-            return Err(anyhow!("Le sondage n'a pas de question."));
-        }
-        // ruma accepte une seule réponse ; Tchap et Element en demandent deux.
-        if answers.len() < 2 {
-            return Err(anyhow!("Un sondage a de 2 à 20 réponses."));
-        }
-        let choices: Vec<UnstablePollAnswer> = answers
-            .iter()
-            .enumerate()
-            .map(|(i, text)| UnstablePollAnswer::new(format!("reponse-{}", i + 1), text))
-            .collect();
-        let choices =
-            UnstablePollAnswers::try_from(choices).map_err(|_| anyhow!("Un sondage a de 2 à 20 réponses."))?;
-        let mut block = UnstablePollStartContentBlock::new(question.clone(), choices);
-        block.kind = if disclosed { PollKind::Disclosed } else { PollKind::Undisclosed };
-        // Déjà de 2 à 20 réponses : la borne haute ne passe pas sous la basse.
-        block.max_selections = UInt::from(max_selections.clamp(1, answers.len() as u64) as u32);
-        let listed: Vec<String> = answers.iter().enumerate().map(|(i, text)| format!("{}. {text}", i + 1)).collect();
-        let content = NewUnstablePollStartEventContent::plain_text(format!("{question}\n{}", listed.join("\n")), block);
-        let timeline = self.timeline(&room_id, None).await?;
-        sending::wake(timeline.room());
-        timeline.send(UnstablePollStartEventContent::New(content).into()).await.context("envoi du sondage")?;
-        Ok(())
+    ) -> impl Future<Output = Result<()>> + Send + use<> {
+        let (this, to) = (self.clone(), room_id.clone());
+        self.in_turn(&to, async move {
+            let question = question.trim().to_owned();
+            let answers: Vec<String> = answers.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
+            if question.is_empty() {
+                return Err(anyhow!("Le sondage n'a pas de question."));
+            }
+            // ruma accepte une seule réponse ; Tchap et Element en demandent deux.
+            if answers.len() < 2 {
+                return Err(anyhow!("Un sondage a de 2 à 20 réponses."));
+            }
+            let choices: Vec<UnstablePollAnswer> = answers
+                .iter()
+                .enumerate()
+                .map(|(i, text)| UnstablePollAnswer::new(format!("reponse-{}", i + 1), text))
+                .collect();
+            let choices =
+                UnstablePollAnswers::try_from(choices).map_err(|_| anyhow!("Un sondage a de 2 à 20 réponses."))?;
+            let mut block = UnstablePollStartContentBlock::new(question.clone(), choices);
+            block.kind = if disclosed { PollKind::Disclosed } else { PollKind::Undisclosed };
+            // Déjà de 2 à 20 réponses : la borne haute ne passe pas sous la basse.
+            block.max_selections = UInt::from(max_selections.clamp(1, answers.len() as u64) as u32);
+            let listed: Vec<String> =
+                answers.iter().enumerate().map(|(i, text)| format!("{}. {text}", i + 1)).collect();
+            let content =
+                NewUnstablePollStartEventContent::plain_text(format!("{question}\n{}", listed.join("\n")), block);
+            let timeline = this.timeline(&room_id, None).await?;
+            sending::wake(timeline.room());
+            timeline.send(UnstablePollStartEventContent::New(content).into()).await.context("envoi du sondage")?;
+            Ok(())
+        })
     }
 
     /// Clôt son sondage (#637) : plus de vote, et les résultats deviennent
@@ -4346,14 +4668,95 @@ where
     }
 }
 
+/// Ce que la tâche des épinglés attend (#1382) : le flux du SDK, le canal rouvert, la réponse du serveur.
+enum PinsEvent {
+    Diffs(Vec<VectorDiff<Arc<TimelineItem>>>),
+    Refresh,
+    Answer(PinsAnswer),
+}
+
+/// La question posée au serveur (#1382) : sa réponse à venir, et sa note « posée ».
+struct Question {
+    service: Arc<MatrixService>,
+    room_id: String,
+    answer: Pin<Box<dyn Future<Output = PinsAnswer> + Send>>,
+}
+
+impl Question {
+    fn new(service: Arc<MatrixService>, timeline: Arc<Timeline>) -> Self {
+        Self {
+            service: service.clone(),
+            room_id: timeline.room().room_id().to_string(),
+            answer: Box::pin(service.ask_pins(timeline)),
+        }
+    }
+}
+
+/// Interrompue — canal refermé, déconnexion —, la question efface sa note « posée » avec elle :
+/// sinon le canal rouvert ne redemanderait plus jamais. Répondue, la note a déjà été remplacée.
+impl Drop for Question {
+    fn drop(&mut self) {
+        let mut answers = self.service.pins_answers.lock().unwrap();
+        if matches!(answers.get(&self.room_id), Some(PinsAnswer::Asked)) {
+            answers.remove(&self.room_id);
+        }
+    }
+}
+
+/// La réponse du serveur à « qu'a-t-on épinglé ? », pour un salon dont l'état ne le dit pas (#1382).
+#[derive(Clone, Debug)]
+enum PinsAnswer {
+    /// Posée, la réponse n'est pas venue.
+    Asked,
+    /// Rien n'a jamais été épinglé.
+    Nothing,
+    /// Ces messages-là.
+    Events(Vec<OwnedEventId>),
+    /// Le serveur n'a pas répondu : on ne sait pas, et on ne redemande pas de la session.
+    Unanswered,
+}
+
+/// Ce que le serveur dit d'épinglé dans un salon, en deux essais au plus (#1382) : facultative,
+/// contrairement à la relance par défaut du SDK, qui insiste 15 min sur une erreur 5xx (#1544).
+/// `None` : rien ne l'a jamais été (`M_NOT_FOUND`, une réponse ordinaire) ; un 404 qui n'est
+/// pas du Matrix reste un échec (#735).
+async fn pinned_by_server(room: &Room) -> std::result::Result<Option<Vec<OwnedEventId>>, matrix_sdk::Error> {
+    let client = room.client();
+    let request = get_state_event_for_key::v3::Request::new(
+        room.room_id().to_owned(),
+        StateEventType::RoomPinnedEvents,
+        String::new(),
+    );
+    let response = client.send(request).with_request_config(client.request_config().retry_limit(2)).await;
+    match response {
+        Ok(response) => {
+            Ok(Some(response.into_content().deserialize_as_unchecked::<RoomPinnedEventsEventContent>()?.pinned))
+        }
+        Err(error)
+            if matches!(error.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Les messages épinglés que le salon connaît : ceux de son état. Sans état
+/// d'épinglage — pas encore arrivé, ou rien d'épinglé jamais —, ce que le
+/// serveur en dit, et rien sinon. Pour qui veut écrire la liste : les envois
+/// à l'interface n'attendent pas (`send_pins`).
+async fn known_pins(room: &Room) -> Result<Vec<OwnedEventId>> {
+    match room.pinned_event_ids() {
+        Some(ids) => Ok(ids),
+        None => Ok(room.load_pinned_events().await.context("lecture des messages épinglés")?.unwrap_or_default()),
+    }
+}
+
 /// Change la liste des messages épinglés, en un seul événement d'état, puis
 /// attend que la synchronisation la rapporte (5 s au plus) : le changement
 /// suivant part de la bonne liste.
 async fn update_pins(room: &Room, change: impl FnOnce(&mut Vec<OwnedEventId>)) -> Result<()> {
-    let mut pinned = match room.pinned_event_ids() {
-        Some(ids) => ids,
-        None => room.load_pinned_events().await.context("lecture des messages épinglés")?.unwrap_or_default(),
-    };
+    let mut pinned = known_pins(room).await?;
     let before = pinned.clone();
     change(&mut pinned);
     if pinned == before {

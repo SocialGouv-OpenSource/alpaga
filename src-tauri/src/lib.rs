@@ -250,7 +250,11 @@ fn microphone_done(app: AppHandle) {
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
 #[tauri::command]
 async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String) -> Result<(), String> {
-    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(fail)
+    // Le détail, en anglais, va au journal ; l'agent lit la raison.
+    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(|e| {
+        tracing::warn!("aller au message : {e:#}");
+        e.to_string()
+    })
 }
 
 /// Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms).

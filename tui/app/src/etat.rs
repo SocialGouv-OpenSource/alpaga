@@ -9,7 +9,11 @@
 
 use std::{cell::Cell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
-use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode};
+use alpaga_moteur::{
+    MatrixService,
+    matrix::URL_SCHEME,
+    model::{Members, NotifyMode},
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
@@ -25,6 +29,7 @@ use crate::{
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
     hote::Evenement,
+    inviter::{self, Inviter},
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
@@ -262,6 +267,18 @@ pub enum Action {
     },
     /// Lit les membres d'un canal (#947).
     LireLesMembres(String),
+    /// Lit sur l'appareil les personnes connues (#1625) : celles des
+    /// conversations privées, et les membres des canaux de l'équipe.
+    LireLesConnues {
+        directs: Vec<String>,
+        equipe: Vec<String>,
+    },
+    /// Cherche dans l'annuaire quelqu'un à inviter.
+    ChercherAInviter(String),
+    Inviter {
+        room_id: String,
+        personne: Personne,
+    },
     /// Les fichiers d'un canal (#1587) ; `plus_loin` remonte l'historique d'une page.
     LireLesFichiers {
         room_id: String,
@@ -485,13 +502,15 @@ pub struct Direct {
 }
 
 /// Une personne de l'annuaire, comme le moteur la rend (`Person`).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Personne {
     /// Absent pour une adresse e-mail sans compte Tchap.
     pub user_id: Option<String>,
     pub name: String,
     pub external: bool,
+    /// L'adresse cherchée, si la recherche en était une.
+    pub email: Option<String>,
 }
 
 /// Une réponse du moteur pour [`Direct`], renvoyée par [`executer`].
@@ -719,6 +738,8 @@ pub struct Appli {
     pub signal: Signal,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
+    /// Inviter dans un canal : « i », ou Tab parmi les membres (#1625).
+    pub inviter: Option<Inviter>,
     /// Les fichiers d'un canal, ouverts par « o » ou Ctrl+O (#1587).
     pub partages: Option<Partages>,
     pub(crate) fichiers_connus: Connus,
@@ -821,6 +842,7 @@ impl Appli {
             partages: None,
             fichiers_connus: Connus::default(),
             vue_epingles: None,
+            inviter: None,
             epingles: EpinglesConnus::default(),
             ecrivent: Default::default(),
             gardes: None,
@@ -961,6 +983,17 @@ impl Appli {
             self.membres_recus(json);
             return None;
         }
+        if nom == inviter::CONNUES {
+            self.connues_recues(json);
+            return None;
+        }
+        if nom == inviter::ANNUAIRE {
+            self.annuaire_recu(json);
+            return None;
+        }
+        if nom == inviter::INVITE {
+            return self.invitation_recue(json);
+        }
         if nom == epingles::EPINGLES {
             self.epingles_recus(json);
             return None;
@@ -1034,6 +1067,7 @@ impl Appli {
                         self.cloture = None;
                         self.signal.fin();
                         self.membres = None;
+                        self.inviter = None;
                         self.partages = None;
                         self.fichiers_connus = Connus::default();
                         self.vue_epingles = None;
@@ -1319,6 +1353,7 @@ impl Appli {
             Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
             Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
+            Session::Ready { .. } if self.inviter.is_some() => self.touche_inviter(cle, ctrl),
             Session::Ready { .. } if self.membres.is_some() => self.touche_membres(cle, ctrl),
             Session::Ready { .. } if self.vue_epingles.is_some() => self.touche_epingles(cle, ctrl),
             Session::Ready { .. } if self.partages.is_some() => self.touche_partages(cle, ctrl),
@@ -1338,6 +1373,10 @@ impl Appli {
                 KeyCode::Char('l') => {
                     let room_id = self.canal_choisi()?.id.clone();
                     self.ouvrir_les_membres(room_id)
+                }
+                KeyCode::Char('i') => {
+                    let room_id = self.canal_choisi().filter(|c| !c.invited)?.id.clone();
+                    self.ouvrir_l_invitation(room_id)
                 }
                 KeyCode::Char('o') => {
                     let room_id = self.canal_choisi().filter(|c| !c.invited)?.id.clone();
@@ -1557,6 +1596,7 @@ impl Appli {
         self.alertes = None;
         self.gardes = None;
         self.membres = None;
+        self.inviter = None;
         self.partages = None;
         self.vue_epingles = None;
         self.jointe = None;
@@ -1824,6 +1864,7 @@ impl Appli {
             && self.alertes.is_none()
             && self.gardes.is_none()
             && self.membres.is_none()
+            && self.inviter.is_none()
             && self.partages.is_none()
             && self.vue_epingles.is_none()
             && self.verification.is_none();
@@ -2347,6 +2388,10 @@ impl Appli {
             recherche.texte.push_str(texte.trim());
             return None;
         }
+        if matches!(self.session, Session::Ready { .. }) && self.inviter.is_some() {
+            self.coller_dans_l_invitation(texte);
+            return None;
+        }
         if self.suppression.is_some()
             || self.depart.is_some()
             || self.position.is_some()
@@ -2719,12 +2764,63 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 if let Err(e) = &membres {
                     tracing::warn!("membres : {e:#}");
                 }
-                let tout_le_canal = membres.as_ref().is_ok_and(|m| m.can_mention_room);
-                let membres = membres.ok().map(|m| m.members);
-                let json =
-                    serde_json::json!({ "roomId": room_id, "members": membres, "canMentionRoom": tout_le_canal })
-                        .to_string();
+                let membres = membres.ok();
+                let droit = |lire: fn(&Members) -> bool| membres.as_ref().is_some_and(lire);
+                let json = serde_json::json!({
+                    "roomId": room_id,
+                    "canMentionRoom": droit(|m| m.can_mention_room),
+                    "canInvite": droit(|m| m.can_invite),
+                    "externalAllowed": droit(|m| m.external_allowed),
+                    "members": membres.as_ref().map(|m| &m.members),
+                })
+                .to_string();
                 let _ = retour.send(Evenement { nom: membres::MEMBRES.to_owned(), json });
+            });
+        }
+        Action::LireLesConnues { directs, equipe } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                // Ce qui ne se lit pas manque à la liste ; l'annuaire reste.
+                let lire = async |canaux| {
+                    service.known_people(canaux).await.unwrap_or_else(|e| {
+                        tracing::warn!("personnes connues : {e:#}");
+                        Vec::new()
+                    })
+                };
+                let ignorees = service.known_ignored().await.unwrap_or_else(|e| {
+                    tracing::warn!("personnes ignorées : {e:#}");
+                    Vec::new()
+                });
+                let json = serde_json::json!({
+                    "directs": lire(directs).await,
+                    "equipe": lire(equipe).await,
+                    "ignorees": ignorees,
+                })
+                .to_string();
+                let _ = retour.send(Evenement { nom: inviter::CONNUES.to_owned(), json });
+            });
+        }
+        Action::ChercherAInviter(texte) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let personnes = service.search_people(texte.clone()).await;
+                if let Err(e) = &personnes {
+                    tracing::warn!("annuaire : {e:#}");
+                }
+                let json = serde_json::json!({ "texte": texte, "personnes": personnes.ok() }).to_string();
+                let _ = retour.send(Evenement { nom: inviter::ANNUAIRE.to_owned(), json });
+            });
+        }
+        Action::Inviter { room_id, personne } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let faite = service.invite(room_id.clone(), personne.user_id.clone(), personne.email.clone()).await;
+                if let Err(e) = &faite {
+                    tracing::warn!("invitation : {e:#}");
+                }
+                let erreur = faite.err().map(|e| e.to_string());
+                let json = serde_json::json!({ "roomId": room_id, "personne": personne, "erreur": erreur }).to_string();
+                let _ = retour.send(Evenement { nom: inviter::INVITE.to_owned(), json });
             });
         }
         Action::LireLesFichiers { room_id, plus_loin } => {
@@ -2925,7 +3021,10 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_focus(room_id, event_id).await {
                     tracing::warn!("message trouvé : {e:#}");
-                    prevenir(&retour, &Refus { avis: format!("Message introuvable : {e}"), ..Default::default() });
+                    prevenir(
+                        &retour,
+                        &Refus { avis: format!("Impossible d’aller à ce message : {e}"), ..Default::default() },
+                    );
                 }
             });
         }

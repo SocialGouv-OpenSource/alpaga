@@ -23,6 +23,7 @@ import type {
   NotificationPrefs,
   ParticipatedThread,
   Person,
+  PinsUpdate,
   Placement,
   ReactionSender,
   Reminder,
@@ -193,6 +194,32 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
+
+/**
+ * `?envoi-lent` dans l'adresse (essais, maquettes) : un message met deux secondes à entrer dans
+ * la conversation, comme derrière un autre qui attend son aperçu (#1631). `?refus-envoi` : après
+ * ces deux secondes, il est refusé. Avec `=signal`, pour un essai qui ne dépende pas de la
+ * vitesse de la machine : le plus ancien message attend l'événement `demo-envoi` de la page.
+ */
+const SENDING = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const SLOW_SENDING = SENDING.get("envoi-lent") ?? SENDING.get("refus-envoi");
+const REFUSED_SENDING = SENDING.has("refus-envoi");
+const heldSends: (() => void)[] = [];
+if (SLOW_SENDING === "signal") window.addEventListener("demo-envoi", () => heldSends.shift()?.());
+const slowSending = () =>
+  new Promise<void>((done) => {
+    if (SLOW_SENDING === "signal") heldSends.push(done);
+    else setTimeout(done, 2000);
+  });
+
+/**
+ * `?epingles-retardes` dans l'adresse (essais) : comme quand le moteur tarde à lire les épinglés
+ * d'un canal (#1382), la démo envoie d'abord une liste vide, à la lecture inachevée, puis, à
+ * l'événement « epingles », la salle du canal sans le dernier épinglé, lecture encore inachevée,
+ * et toute la liste, finie, à l'événement « epingles-complets ». Sans ces événements, rien
+ * n'arrive : c'est la lecture refusée.
+ */
+const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
 
 /**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
@@ -1085,6 +1112,22 @@ export function createDemoBackend(): Backend {
 
   // Messages épinglés par canal : visio du canal et signets.
   const pins: Record<string, string[]> = { migration: ["$m0", "$m8"], produit: ["$p0"] };
+  // `?epingles-retardes` : ce qui est retenu, par canal, jusqu'aux événements « epingles » et
+  // « epingles-complets ».
+  const heldPins = new Map<string, PinsUpdate>();
+  if (PINS_HELD) {
+    // La liste sans son dernier épinglé, comme quand un épinglé tarde à arriver : dans la démo,
+    // la salle du canal « migration-tchap » est épinglée en premier, elle reste.
+    window.addEventListener("epingles", () => {
+      for (const update of heldPins.values()) {
+        handlers?.pins({ ...update, items: update.items.slice(0, -1), complete: false });
+      }
+    });
+    window.addEventListener("epingles-complets", () => {
+      for (const update of heldPins.values()) handlers?.pins(update);
+      heldPins.clear();
+    });
+  }
 
   // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
   let sections = demoSections();
@@ -1242,7 +1285,12 @@ export function createDemoBackend(): Backend {
       // Salon inconnu de la démo.
     }
     const items = (pins[roomId] ?? []).map((id) => findMessage(roomId, id)).filter((m): m is Message => !!m);
-    handlers?.pins({ roomId, items: items.map((m) => ({ ...m })), canPin });
+    const update: PinsUpdate = { roomId, items: items.map((m) => ({ ...m })), canPin, complete: true };
+    if (PINS_HELD) {
+      // La première liste du moteur, avant sa lecture finie : vide, et pas finie.
+      handlers?.pins({ roomId, items: [], canPin, complete: false });
+      heldPins.set(roomId, update);
+    } else handlers?.pins(update);
   }
 
   return {
@@ -1457,6 +1505,8 @@ export function createDemoBackend(): Backend {
         window.setTimeout(step, 120);
       }),
     sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
+      if (SLOW_SENDING !== null) await slowSending();
+      if (REFUSED_SENDING) throw new Error("refus de la démo");
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
