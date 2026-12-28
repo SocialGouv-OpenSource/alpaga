@@ -94,6 +94,20 @@ impl MatrixService {
         Ok(self.remember_ignored(users(&server_content(&client).await?)))
     }
 
+    /// La liste que la synchronisation a rangée dans la base locale (#1582) : sans
+    /// requête au serveur, pour ne pas proposer une personne ignorée. Jamais pour
+    /// un changement : elle peut manquer d'une entrée que le SDK ne sait pas lire.
+    pub async fn known_ignored(&self) -> Result<Vec<String>> {
+        let client = self.client().await?;
+        let stored = client
+            .state_store()
+            .get_account_data_event(GlobalAccountDataEventType::IgnoredUserList)
+            .await
+            .context("lecture des personnes ignorées")?;
+        let content = stored.and_then(|raw| raw.get_field::<Map<String, Value>>("content").ok().flatten());
+        Ok(content.map(|content| users(&content)).unwrap_or_default())
+    }
+
     /// Ignore une personne, ou cesse de l'ignorer, puis rend la liste.
     pub async fn set_user_ignored(&self, user_id: String, ignored: bool) -> Result<Vec<String>> {
         let client = self.client().await?;

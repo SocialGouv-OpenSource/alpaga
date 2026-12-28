@@ -3,7 +3,7 @@
 // contenu. Le script de la coque qui rend le focus à la barre est posé avant elle.
 
 import { type Browser, type Page } from "@playwright/test";
-import { contraste, expect, focus, test } from "./outils";
+import { contraste, expect, focus, pageMuette, test } from "./outils";
 import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, direLaTaille, etat, guetter, moteurDe, ouvrirParc, panneau, phrase, recharger, recus, simulerLeMicro, tuile, viser } from "./parc-page";
 
 test("le mur : chaque tuile dit produit, département et phase ; rien n'est demandé ailleurs", async ({ page }) => {
@@ -1086,7 +1086,7 @@ async function lireAgrandi(browser: Browser, [largeur, hauteur]: readonly [numbe
     viewport: { width: largeur / agrandi, height: hauteur / agrandi },
     reducedMotion: "reduce",
   });
-  const page = await contexte.newPage();
+  const page = await pageMuette(contexte);
   await ouvrirParc(page, donnees);
   await accorder(page, plein);
   if (agrandi !== 1) await direLaTaille(page, agrandi);
