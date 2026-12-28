@@ -327,6 +327,10 @@ fn une_entree_programmee_ne_part_pas() {
 /// Un envoi en tableau cacherait une entrée : le pilote le lirait comme un objet.
 #[test]
 fn une_presence_en_tableau_ne_part_pas() {
+    // Le pilote lirait aussi un départ programmé écrit autrement.
+    for data in [json!(["depart-1", "send"]), json!({ "delay_id": 3, "action": "send" })] {
+        assert_eq!(written(&request("org.matrix.msc4157.update_delayed_event", data)), Written::Unreadable);
+    }
     let data = json!([CALL_MEMBER, "cle", { "application": "m.call" }, null]);
     let written = written(&request("send_event", data));
     assert!(matches!(Progress::default().gate(written, &call(true, false)), Gate::Refuse(_)));
@@ -695,6 +699,39 @@ async fn une_entree_tardive_ne_ferme_pas_un_appel_qui_continue() {
     let next = line.leave();
     line.answer(&next).await;
     assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
+
+/// Le numéro d'un départ programmé finit dans l'adresse d'une demande, que le client
+/// HTTP du SDK écrit au journal quand elle échoue en route : seuls partent ceux que le
+/// serveur a rendus à la page pendant cet appel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_numero_de_depart_programme_choisi_par_la_page_ne_part_pas() {
+    let mut line = line().await;
+    let asked = line.ask(UPDATE_DELAYED, json!({ "delay_id": FROM_THE_PAGE, "action": "restart" }));
+    assert!(line.answer(&asked).await.get("error").is_some());
+    assert_eq!(banc::delayed_updates(&line.server).await, Vec::<String>::new());
+}
+
+/// Envoyer tout de suite un départ programmé, c'est partir : la place n'est plus tenue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn envoyer_tout_de_suite_un_depart_programme_est_un_depart() {
+    let mut line = joined_line().await;
+    banc::delayed_departures(&line.server, "depart-1").await;
+    let data = json!({ "type": CALL_MEMBER, "state_key": line.key, "content": {}, "delay": 8000 });
+    let programmed = line.ask("send_event", data);
+    assert_eq!(line.answer(&programmed).await["delay_id"], "depart-1");
+    for action in ["restart", "send"] {
+        let asked = line.ask(UPDATE_DELAYED, json!({ "delay_id": "depart-1", "action": action }));
+        let answer = line.answer(&asked).await;
+        assert!(answer.get("error").is_none(), "{action}\u{a0}: {answer}");
+    }
+    assert_eq!(banc::delayed_updates(&line.server).await.len(), 2);
+    // Le serveur ne montre pas encore le départ : la page ne redit pas pour autant sa présence.
+    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    line.enter();
+    line.closes().await;
 }
 
 /// Personne d'autre : la page lancerait un appel. Rien ne part, et l'onglet se ferme.

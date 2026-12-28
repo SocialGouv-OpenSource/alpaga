@@ -10,7 +10,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, MockServer, ResponseTemplate,
-            matchers::{body_json, body_partial_json, method, path, path_regex},
+            matchers::{body_json, body_partial_json, method, path, path_regex, query_param},
         },
     },
     widget::WidgetDriverHandle,
@@ -454,6 +454,30 @@ pub(crate) async fn slow_write(server: &MatrixMockServer, after: Duration) {
         .up_to_n_times(1)
         .mount(server.server())
         .await;
+}
+
+/// Le serveur accepte le prochain départ programmé sous ce numéro, et tout ce qui
+/// le change ensuite.
+pub(crate) async fn delayed_departures(server: &MatrixMockServer, delay_id: &str) {
+    Mock::given(method("PUT"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/state/.+$"))
+        .and(query_param("org.matrix.msc4140.delay", "8000"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "delay_id": delay_id })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex("^/_matrix/client/unstable/org.matrix.msc4140/delayed_events/.+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server.server())
+        .await;
+}
+
+/// Les adresses des demandes qui changent un départ programmé.
+pub(crate) async fn delayed_updates(server: &MatrixMockServer) -> Vec<String> {
+    let requests = server.server().received_requests().await.unwrap();
+    let paths = requests.iter().map(|request| request.url.path());
+    paths.filter(|path| path.contains("delayed_events")).map(str::to_owned).collect()
 }
 
 /// Les écritures reçues par le serveur dont l'adresse contient ce morceau.

@@ -205,6 +205,9 @@ struct Progress {
     /// Les départs partis et pas encore acceptés, par numéro de demande : la clé
     /// qu'ils libèrent.
     leaving: BTreeMap<String, String>,
+    /// Les départs programmés que le serveur a rendus à la page pendant cet appel, par
+    /// leur numéro : la clé qu'ils libéreraient.
+    delayed: BTreeMap<String, Option<String>>,
     /// Où la file des demandes apprend les réponses du pilote : le numéro de la demande.
     heard: Option<mpsc::UnboundedSender<String>>,
 }
@@ -246,6 +249,16 @@ impl Progress {
             Written::Other => Gate::Send,
             Written::Presence(presence) if self.writes(&presence, now) => Gate::Send,
             Written::Presence(_) => Gate::Launches,
+            Written::Delayed { request, id, now } => match self.delayed.get(&id) {
+                // Le numéro finit dans l'adresse de la demande : jamais un texte de la page.
+                None => Gate::Refuse("Alpaga ne connaît pas ce départ programmé."),
+                Some(key) => {
+                    if let Some(key) = key.clone().filter(|_| now) {
+                        self.leaving.insert(request, key);
+                    }
+                    Gate::Send
+                }
+            },
             // Elle partirait plus tard, l'appel peut-être fini.
             Written::DelayedEntry => Gate::Refuse("Alpaga n’envoie pas d’entrée programmée."),
             Written::Unreadable => Gate::Refuse("Alpaga ne sait pas lire cet envoi."),
@@ -297,6 +310,12 @@ impl Progress {
 
     fn settle(&mut self, answer: &Value) -> Next {
         let accepted = answer["response"].get("error").is_none();
+        // Le serveur ne donne ce numéro qu'à un envoi programmé, donc à un départ.
+        if answer["action"] == SEND_EVENT
+            && let Some(id) = answer["response"]["delay_id"].as_str()
+        {
+            self.delayed.insert(id.to_owned(), answer["data"]["state_key"].as_str().map(str::to_owned));
+        }
         if let Some(Presence { key: Some(key), enters: true, .. }) = presence(answer) {
             if accepted {
                 // Un refus arrivé entre-temps a pu l'oublier.
@@ -401,6 +420,13 @@ enum Written {
     Presence(Presence),
     /// Une entrée que le serveur n'enverrait que plus tard.
     DelayedEntry,
+    /// Un départ programmé que la page relance, annule, ou fait partir tout de suite
+    /// (`now`).
+    Delayed {
+        request: String,
+        id: String,
+        now: bool,
+    },
     /// Un envoi qui n'est pas de la forme prévue. Le pilote en lit d'autres, comme un
     /// tableau à la place d'un objet : elles éviteraient nos règles.
     Unreadable,
@@ -424,6 +450,17 @@ fn route(widget_id: &str, message: &Value) -> Route {
 }
 
 fn written(message: &Value) -> Written {
+    if message["action"] == UPDATE_DELAYED {
+        // Un texte, et rien d'autre : le pilote lit aussi un tableau à la place.
+        return match (message["data"]["delay_id"].as_str(), message["data"]["action"].as_str()) {
+            (Some(id), Some(action)) => Written::Delayed {
+                request: message["requestId"].as_str().unwrap_or_default().to_owned(),
+                id: id.to_owned(),
+                now: action == "send",
+            },
+            _ => Written::Unreadable,
+        };
+    }
     if message["action"] != SEND_EVENT {
         return Written::Other;
     }
@@ -438,6 +475,7 @@ fn written(message: &Value) -> Written {
 }
 
 const SEND_EVENT: &str = "send_event";
+const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 
 /// La présence que ce message écrit, s'il en écrit une. Un départ programmé
 /// (`delay`) n'est pas encore un départ.
