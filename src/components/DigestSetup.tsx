@@ -102,10 +102,10 @@ function useFocusBack(open: boolean) {
  * passe avant pour Échap, quand une autre question est déjà posée (elle rend vrai quand elle a
  * pris la touche).
  */
-function useGuardedClose(loss: string | null, escape?: () => boolean) {
+function useGuardedClose(loss: string | null) {
   const [asking, setAsking] = useState(false);
-  const live = useRef({ loss, asking, escape });
-  live.current = { loss, asking, escape };
+  const live = useRef({ loss, asking });
+  live.current = { loss, asking };
   useFocusBack(asking);
   const request = useRef(() => {
     if (live.current.loss === null) closeModal();
@@ -121,7 +121,6 @@ function useGuardedClose(loss: string | null, escape?: () => boolean) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      if (live.current.escape?.()) return;
       if (live.current.asking) setAsking(false);
       else request();
     };
@@ -137,6 +136,22 @@ function useGuardedClose(loss: string | null, escape?: () => boolean) {
   // quand il y a de nouveau quelque chose à perdre.
   if (asking && loss === null) setAsking(false);
   return { asking, loss, request, stay: () => setAsking(false) };
+}
+
+/** Échap agit comme « Annuler » avant les raccourcis de la fenêtre, tant que la question peut être annulée. */
+function useQuestionEscape(open: boolean, locked: boolean, setOpen: (open: boolean) => void) {
+  useFocusBack(open);
+  useEffect(() => {
+    if (!open || locked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, locked, setOpen]);
 }
 
 /** Une question posée dans la fenêtre, avant un geste qui perd ou efface quelque chose. */
@@ -951,19 +966,7 @@ function BriefFields({ setup, rebuild }: FieldsProps & { rebuild: boolean }) {
   const why = !installed
     ? "«\u00a0Essayer\u00a0» attend le moteur de synthèse (iterion), qui n’est pas encore téléchargé."
     : keyBlocker(digest, draft.baseUrl);
-  useFocusBack(replacing);
-  // Échap referme cette question, pas la fenêtre. Sur `window` : avant la garde de la fenêtre.
-  useEffect(() => {
-    if (!replacing) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setReplacing(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [replacing]);
+  useQuestionEscape(replacing, false, setReplacing);
   return (
     <>
       <div>
@@ -1291,20 +1294,10 @@ function DigestSettings({ setup }: FieldsProps) {
   const erased = useStore((s) => setup.saving && s.digestErasing);
   const id = useId();
   const changed = !!digest.config && draftChanged(draft, digest.config, digest);
-  const escape = useRef<() => boolean>(() => false);
-  // Échap renonce à effacer, sans fermer les réglages ; l’effacement parti, il n’y a plus à renoncer.
-  escape.current = () => {
-    if (!erasing || erased) return false;
-    setErasing(false);
-    return true;
-  };
   // Pendant « Enregistrer » ou l’effacement, ce qui est parti au clic est parti : pas de question.
   // Ce qui est saisi depuis se perd à la fermeture, et un message le dit alors.
-  const close = useGuardedClose(
-    changed && !setup.saving ? UNSAVED : null,
-    () => escape.current(),
-  );
-  useFocusBack(erasing);
+  const close = useGuardedClose(changed && !setup.saving ? UNSAVED : null);
+  useQuestionEscape(erasing, erased, setErasing);
   // La Synthèse activée a reçu l’accord : un moteur qui manque (une mise à jour en épingle un autre) part à l’ouverture.
   useEngineAutoInstall(true);
   // Le bloc du moteur, montré tant qu’il manque, reste une fois le moteur là : sa ligne d’état reçoit le focus.
@@ -1435,7 +1428,7 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
   const waiting = useStore((s) => s.digestPending && !setup.saving);
   const erased = useStore((s) => setup.saving && s.digestErasing);
   const [erasing, setErasing] = useState(false);
-  useFocusBack(erasing);
+  useQuestionEscape(erasing, erased, setErasing);
   return (
     <Overlay label={WINDOW_LABEL} top={48}>
       <div className="dialog">

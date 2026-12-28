@@ -2437,6 +2437,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await settle();
     await vi.advanceTimersByTimeAsync(150);
     expect(getState().toast ?? "").toMatch(/désactivation a échoué/);
+    expect(getState().toast).toContain("ce que vous y aviez saisi depuis n’a pas été gardé");
   });
 
   it("deux refus identiques dits par message : le second est redit, vidé puis réécrit", async () => {

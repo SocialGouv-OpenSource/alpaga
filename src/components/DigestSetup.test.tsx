@@ -1106,15 +1106,26 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(buttonOrNull("Désactiver et effacer")).toBeNull();
   });
 
+  it("vue illisible : Échap renonce à la question sans fermer la fenêtre", async () => {
+    engine.unreadable = 1;
+    await start(ENABLED);
+    expect(says("Les données de la Synthèse sont illisibles.")).toBe(true);
+    await click(button("Désactiver et effacer…"));
+    await escapeOnFocus();
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+    expect(store.getState().modal).toBe("digest");
+    expect(engine.disables).toHaveLength(0);
+  });
+
   it("l'effacement parti de cette fenêtre : Échap ne renonce pas, son issue sera dite", async () => {
     await start(ENABLED);
     await click(button("Désactiver et effacer…"));
     await click(button("Désactiver et effacer"));
     await escapeOnFocus();
-    const st = store.getState();
-    expect(st.modal === null || buttonOrNull("Désactiver et effacer") !== null).toBe(true);
+    expect(store.getState().modal).toBeNull();
+    await act(async () => engine.disables[0].reject(new Error("écriture : base verrouillée.")));
+    expect(store.getState().toast).toMatch(/désactivation a échoué.*base verrouillée/);
   });
-
 
   it("un effacement refusé, puis « Enregistrer » parti de cette fenêtre : la question rouverte renonce de nouveau", async () => {
     await start(ENABLED);
