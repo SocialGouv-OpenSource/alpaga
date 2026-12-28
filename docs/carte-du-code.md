@@ -133,13 +133,15 @@ Une PR qui touche une de ces zones le dit dans sa description, et se fait relire
 
 ## Essayer
 
-Tout se lance depuis la racine du dépôt. `npm run verifier` joue l’ensemble, comme la CI ; `outils/verifier.sh moteur`, `interface`, `chromium` ou `webkit` n’en jouent qu’une partie.
+Tout se lance depuis la racine du dépôt. `npm run verifier` joue l’ensemble, comme la CI ; `outils/verifier.sh moteur`, `interface`, `chromium` ou `webkit` n’en jouent qu’une partie. `tui` et `outils` s’y ajoutent quand on les nomme : la TUI, et les essais des scripts. `task` (go-task, fourni par devbox) liste toutes les commandes.
 
 | Quoi | Commande |
 | --- | --- |
 | Un essai du moteur | `cargo test --manifest-path src-tauri/Cargo.toml --locked --lib nom_de_l_essai` |
 | Tous les essais du moteur | la même, sans nom (environ 30 s une fois compilé ; la première compilation prend une dizaine de minutes) |
 | Le moteur tel qu’il est livré | `cargo check --manifest-path src-tauri/Cargo.toml --locked --lib` : du code n’est pas compilé dans les essais (`cfg(not(test))`) |
+| La TUI | `outils/verifier.sh tui` |
+| Les essais des scripts de `outils/` | `outils/verifier.sh outils`, ou un seul : `outils/nom.essai.sh` |
 | Un essai de l’interface | `npx vitest run src/lib/fichier.test.ts` |
 | Tous les essais de l’interface | `npm test` |
 | Un essai de navigateur | `npm run build`, puis `npx playwright test e2e/bureau/fichier.spec.ts --project=bureau-chromium` |
