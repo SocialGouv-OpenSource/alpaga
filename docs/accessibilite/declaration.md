@@ -1,9 +1,9 @@
 # Déclaration d’accessibilité d’Alpaga : brouillon
 
 > **Brouillon, non publié.**
-> - Il suit le modèle officiel de la déclaration et reprend l’[auto-évaluation RGAA](audit-rgaa.md) du 27 décembre 2026 (#30).
+> - Il suit le modèle officiel de la déclaration et reprend l’[auto-évaluation RGAA](audit-rgaa.md) du 28 décembre 2026 (#30).
 > - Les passages entre crochets sont à compléter par la DNUM : contact, schéma pluriannuel, plan d’actions.
-> - Avant de publier, vérifier les critères 4.11 et 4.13, essayer un texte agrandi sur de vrais téléphones, passer le [protocole des lecteurs d’écran](lecteurs-ecran.md), puis mettre le taux et l’état de conformité à jour.
+> - Avant de publier, vérifier le critère 4.13, essayer un texte agrandi sur de vrais téléphones, passer le [protocole des lecteurs d’écran](lecteurs-ecran.md), puis mettre le taux et l’état de conformité à jour.
 > - La déclaration sera publiée sur le site d’Alpaga. L’état de conformité doit aussi figurer dans l’app, par exemple dans « À propos d’Alpaga ».
 
 ---
@@ -16,7 +16,7 @@ Les ministères sociaux s’engagent à rendre leurs services numériques access
 - schéma pluriannuel de mise en accessibilité : [lien] ;
 - plan d’actions [année] : [lien].
 
-Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version 0.4.27 :
+Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version [0.4.29, une fois publiée] :
 - sur ordinateur : macOS, Windows et Linux ;
 - sur téléphone : iPhone et Android.
 
@@ -26,11 +26,11 @@ Alpaga est **partiellement conforme** avec le référentiel général d’améli
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **87 % des critères évalués du RGAA version 4.1.2 sont respectés** :
-- 58 critères conformes ;
-- 9 non conformes ;
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **96 % des critères évalués du RGAA version 4.1.2 sont respectés** :
+- 65 critères conformes ;
+- 3 non conformes ;
 - 37 non applicables ;
-- 2 critères encore à vérifier (4.11 et 4.13), hors du taux.
+- 1 critère encore à vérifier (4.13), hors du taux.
 
 Le détail est dans la grille d’évaluation : [lien vers la grille].
 
@@ -38,13 +38,11 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-- Avec un texte agrandi, dans une fenêtre étroite ou avec un espacement du texte augmenté, des boutons et des noms de canal sont coupés (critères 10.4, 10.11 et 10.12).
-- Sur téléphone, le bas des fenêtres longues ne s’atteint pas au doigt, surtout en paysage (critères 10.4, 10.11 et 13.9).
-- Dix champs de saisie n’ont pas d’étiquette visible (critère 11.1).
-- La liste de « Aller à… » n’a pas de nom, et deux boutons d’un message annoncent un état contraire à leur nom (critère 7.1).
-- Certains messages d’état, comme une recherche sans résultat, ne sont pas annoncés aux lecteurs d’écran (critère 7.5).
-- L’aperçu de la signature mail est un tableau de mise en page qui ne se déclare pas comme tel (critère 5.3).
-- Depuis les messages enregistrés et les rappels, le focus ne va pas au message choisi (critère 12.8).
+Elles concernent toutes la lecture d’un son ou d’une vidéo dans l’application sur Mac, avec le lecteur fourni par le système :
+
+- La durée n’est pas assez contrastée (critère 3.2).
+- Le bouton qui coupe le son disparaît quand la place manque, par exemple dans un fil de discussion (critère 4.11).
+- Le focus ne se voit pas sur le curseur de lecture, ni sur celui du volume d’une vidéo (critère 10.7).
 
 ### Dérogations pour charge disproportionnée
 
