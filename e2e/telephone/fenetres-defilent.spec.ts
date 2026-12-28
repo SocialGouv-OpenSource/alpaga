@@ -92,26 +92,32 @@ async function glisser(doigt: CDPSession, x: number, de: number, a: number) {
 }
 
 /** Fait défiler jusqu'au bout, au doigt, puis dit ce qui reste hors de l'écran. */
+/** Déroule jusqu'en bout tout ce qui défile dans la fenêtre. */
+const auBout = (page: Page) =>
+  page.evaluate(() => {
+    for (const e of document.querySelectorAll(".overlay, .overlay *"))
+      if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight;
+  });
+
 async function descendre(page: Page, doigt: CDPSession | null): Promise<number> {
   const { width, height } = page.viewportSize()!;
-  // Une liste sous le doigt défile d'abord ; le geste suivant fait suivre la fenêtre.
-  for (let i = 0; i < 20 && (await reste(page)) > 1; i++) {
-    if (doigt) await glisser(doigt, width / 2, height * 0.8, height * 0.2);
-    // Un vrai doigt (Chromium) prend du temps ; ici on défile d'un coup, mais en laissant la mise
-    // en page se poser entre deux tours — sinon les 20 passeraient d'affilée sur une mise en page
-    // en retard après le changement de taille, et n'atteindraient pas le bas (#1579).
-    else
-      await page.evaluate(
-        () =>
-          new Promise<void>((pose) =>
-            requestAnimationFrame(() => {
-              for (const e of document.querySelectorAll(".overlay, .overlay *"))
-                if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight;
-              requestAnimationFrame(() => pose());
-            }),
-          ),
-      );
+  if (doigt) {
+    // Un vrai doigt (Chromium) : une liste sous le doigt défile d'abord ; le geste suivant fait
+    // suivre la fenêtre. Les gestes prennent du temps, la mise en page a le temps de se poser.
+    for (let i = 0; i < 20 && (await reste(page)) > 1; i++) await glisser(doigt, width / 2, height * 0.8, height * 0.2);
+    return reste(page);
   }
+  // WebKit (pas de vrai toucher) : on déroule, mais en attendant que le bas devienne atteignable —
+  // pas 20 tours instantanés, qui passaient sur une mise en page encore en retard après le
+  // changement de taille et manquaient le bas (#1579). Le poll ressort dès que c'est bon ; s'il
+  // expire, c'est que le bas reste vraiment hors d'atteinte (un vrai défaut).
+  await expect
+    .poll(async () => {
+      await auBout(page);
+      return reste(page);
+    })
+    .toBeLessThanOrEqual(1)
+    .catch(() => {});
   return reste(page);
 }
 
