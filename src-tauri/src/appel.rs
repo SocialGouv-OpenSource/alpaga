@@ -484,7 +484,7 @@ const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 /// La présence que ce message écrit, s'il en écrit une. Un départ programmé
 /// (`delay`) n'est pas encore un départ.
 fn presence(message: &Value) -> Option<Presence> {
-    const FORMS: &[&str] = &[CALL_MEMBER, "org.matrix.msc4143.rtc.member", "m.rtc.member"];
+    const FORMS: &[&str] = &[CALL_MEMBER, "m.call.member", "org.matrix.msc4143.rtc.member", "m.rtc.member"];
     let data = &message["data"];
     let written = message["action"] == SEND_EVENT && data["type"].as_str().is_some_and(|form| FORMS.contains(&form));
     let enters = data["content"].as_object().is_some_and(|content| !content.is_empty());

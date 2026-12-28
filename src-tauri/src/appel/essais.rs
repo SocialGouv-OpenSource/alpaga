@@ -361,7 +361,10 @@ fn ce_qui_est_une_presence_d_appel() {
     // Une présence programmée lancerait aussi un appel.
     let later = json!({ "type": CALL_MEMBER, "state_key": "cle", "content": { "a": 1 }, "delay": 8000 });
     assert_eq!(write(later), own(true));
-    assert!(write(json!({ "type": "m.rtc.member", "content": { "a": 1 } })).unwrap().key.is_none());
+    // Toutes les formes : le pilote les refuse sans le droit, la file les juge aussi.
+    for form in ["m.rtc.member", "m.call.member", "org.matrix.msc4143.rtc.member"] {
+        assert!(write(json!({ "type": form, "content": { "a": 1 } })).unwrap().key.is_none(), "{form}");
+    }
     assert_eq!(write(json!({ "type": "m.reaction", "content": { "a": 1 } })), None);
     assert_eq!(presence(&request("send_to_device", json!({ "type": CALL_MEMBER, "content": { "a": 1 } }))), None);
 }
