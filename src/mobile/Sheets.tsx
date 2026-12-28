@@ -604,8 +604,9 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   // Depuis la liste, le canal n’est pas ouvert et ses épinglés ne sont pas lus : il s’ouvre, et sa
   // feuille se rouvre, qui sait alors quoi proposer.
   const depuisLaListe = () => void openChannel(c.id, true).then(() => openSheet({ kind: "channel", roomId: c.id }));
-  // Les épinglés sont lus, ou ont tardé assez : sans salle, on peut en lancer une.
-  const pret = !!pins?.complete || waitedEnough;
+  // Les épinglés sont lus, ou ont tardé assez : sans salle, on peut en lancer une. Depuis la liste,
+  // rien ne se lit : le délai seul n'y suffit pas, le canal en a peut-être une.
+  const pret = !!pins?.complete || (waitedEnough && !fromList);
   return (
     <>
       <div className="m-sheet-title">{channelTitle(c)}</div>

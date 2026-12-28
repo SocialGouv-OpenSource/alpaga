@@ -151,6 +151,11 @@ it("depuis la liste, épinglés pas encore lus : « Réunion Visio » ouvre le c
   delete autres.general;
   await act(async () => setState({ pins: autres }));
   await options("general", true);
+  // Depuis la liste, rien ne se lit : le délai de cinq secondes n'y propose pas « Lancer », qui
+  // créerait une seconde salle dans un canal qui en a peut-être une.
+  await act(() => vi.advanceTimersByTimeAsync(5_500));
+  expect(libelles()).toContain("Réunion Visio");
+  expect(libelles()).not.toContain("Lancer une réunion Visio");
   await toucher("Réunion Visio");
   expect(ouverts).toEqual([]);
   expect(feuille()).not.toBeNull();
