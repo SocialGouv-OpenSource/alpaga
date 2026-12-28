@@ -77,6 +77,9 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                         "Entrée : ouvrir   Suppr : retirer   ↑ ↓ : choisir   Échap : fermer"
                     }
                 }
+                _ if appli.vue_epingles.is_some() => {
+                    appli.vue_epingles.as_ref().map_or("", |vue| appli.aide_des_epingles(vue))
+                }
                 _ if appli.partages.is_some() => {
                     "Entrée : aller au message   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
                 }
@@ -96,7 +99,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 _ if appli.cite().is_some() => "Entrée : envoyer la réponse   Échap : ne plus citer ce message",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
-                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -546,6 +549,10 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
         crate::gardes::dessiner(frame, droite, appli, gardes);
         return;
     }
+    if let Some(vue) = &appli.vue_epingles {
+        crate::epingles::dessiner(frame, droite, appli, vue);
+        return;
+    }
     if let Some(partages) = &appli.partages {
         crate::partages::dessiner(frame, droite, appli, partages);
         return;
@@ -734,7 +741,10 @@ fn accueil(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &st
 fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool) {
     let titre = match &vue.thread_root {
         Some(_) => "Fil".to_owned(),
-        None => appli.salons.canal(&vue.room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal".to_owned()),
+        None => {
+            let nom = appli.salons.canal(&vue.room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal".to_owned());
+            appli.epingles.compte(&vue.room_id).map_or(nom.clone(), |compte| format!("{nom} · {compte}"))
+        }
     };
     let mut bloc = cadre(&titre);
     if actif {
@@ -813,6 +823,9 @@ fn aide_du_message(appli: &Appli) -> String {
     }
     if message.transferable() {
         touches.push("t : transférer");
+    }
+    if let Some(epingler) = appli.epinglage() {
+        touches.push(if epingler { "p : épingler" } else { "p : retirer des épinglés" });
     }
     if message.votable() {
         touches.push("v : voter");

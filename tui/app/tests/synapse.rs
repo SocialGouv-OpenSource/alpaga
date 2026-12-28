@@ -1063,3 +1063,63 @@ async fn reel_rejoindre_un_canal_de_l_equipe() {
     }
     tui.attendre("conversation directe dans la liste", |a| canal(a, direct.as_str()).is_some_and(Canal::direct)).await;
 }
+
+/// Épingler un message (#1602), dans un canal chiffré d'alice : bob le voit
+/// épinglé ; elle le retrouve dans la liste, y va, puis le retire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_epingler() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Épingles"));
+    demande.invite = vec![bob.user_id().unwrap().to_owned()];
+    let chiffrement =
+        json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+    demande.initial_state = vec![Raw::new(&chiffrement).unwrap().cast_unchecked()];
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let salon = alice.create_room(demande).await.expect("canal d'alice").room_id().to_owned();
+    let id = salon.to_string();
+    let salon = bob.join_room_by_id(&salon).await.expect("bob entre");
+
+    tui.attendre("canal d'alice", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    tui.envoyer("Ordre du jour");
+    tui.envoyer("Autre chose");
+    tui.choisir("Autre chose").await;
+    tui.choisir("Ordre du jour").await;
+    tui.attendre("droit d'épingler", |a| ecran(a).contains("p : épingler")).await;
+    tui.touche(KeyCode::Char('p'));
+    tui.attendre("épinglé", |a| a.info.as_deref() == Some("Message épinglé.")).await;
+    tui.attendre("compte dans le titre", |a| ecran(a).contains("· 1 épinglé")).await;
+
+    let etat = |voulu: usize| {
+        move |e: &Value| {
+            e["type"] == "m.room.pinned_events" && e["content"]["pinned"].as_array().is_some_and(|l| l.len() == voulu)
+        }
+    };
+    let ordre = chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Ordre du jour").await;
+    let epingles = chez_bob(&bob, &salon, "épinglé", etat(1)).await;
+    assert_eq!(epingles["content"]["pinned"][0], ordre["event_id"]);
+
+    // La liste, puis le message ; la conversation repart de son dernier message.
+    tui.touche(KeyCode::Esc);
+    tui.ctrl('e');
+    tui.attendre("dans la liste", |a| {
+        let vu = ecran(a);
+        vu.contains("1 message épinglé.") && vu.contains("Ordre du jour") && !vu.contains("Autre chose")
+    })
+    .await;
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.message_choisi().map(|m| m.body.as_str()), Some("Ordre du jour"));
+
+    // Retiré depuis la liste ; il reste dans le canal.
+    tui.ctrl('e');
+    tui.touche(KeyCode::Char('p'));
+    tui.attendre("liste vide", |a| ecran(a).contains("Aucun message épinglé")).await;
+    chez_bob(&bob, &salon, "retiré", etat(0)).await;
+    tui.touche(KeyCode::Esc);
+    tui.attendre("toujours là", |a| ecran(a).contains("Ordre du jour") && !ecran(a).contains("· 1 épinglé")).await;
+}
