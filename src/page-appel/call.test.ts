@@ -247,7 +247,7 @@ it("le serveur vidéo perdu : on y retourne, clés redonnées, micro resté coup
 });
 
 it("rien n'est publié dans la salle retrouvée avant que les clés y soient", async () => {
-  const { rooms, deps, call } = await joined();
+  const { rooms, deps } = await joined();
   let placed = () => {};
   deps.resendKeys.mockImplementation(() => new Promise<void>((resolve) => (placed = resolve)));
   rooms[0].emit(RoomEvent.Disconnected);

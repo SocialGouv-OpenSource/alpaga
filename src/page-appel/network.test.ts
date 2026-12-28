@@ -56,10 +56,10 @@ it("la nouvelle clé n'attend pas la fin des essais : ils continuent derrière",
   try {
     let reached = false;
     const send = vi.fn(() => (reached ? Promise.resolve("envoyée") : Promise.reject(new ConnectionError("coupé"))));
-    const client = { encryptAndSendToDevice: send };
+    const client = { encryptAndSendToDevice: send } as unknown as Parameters<typeof insistOnKeys>[0];
     insistOnKeys(client);
     let done = false;
-    void client.encryptAndSendToDevice().then(() => (done = true));
+    void client.encryptAndSendToDevice("type", [], {}).then(() => (done = true));
     // La bibliothèque ne prend la nouvelle clé qu'une fois l'envoi rendu : une personne partie
     // ne doit pas nous entendre pendant les trente essais.
     await vi.advanceTimersByTimeAsync(2_000);
