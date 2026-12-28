@@ -33,8 +33,15 @@ for (const [largeur, hauteur] of [
   const taille = `${largeur} × ${hauteur}`;
   const entier = async (page: Page, texte: Locator, quoi: string) => {
     await page.setViewportSize({ width: largeur, height: hauteur });
-    await texte.scrollIntoViewIfNeeded();
-    await expect.poll(() => coupe(texte), quoi).toBe(false);
+    // Le texte remis en vue à chaque mesure : le contenu de la fenêtre peut se poser après coup
+    // et redéfiler, et le nom repartirait sous un bord en overflow hidden sans jamais y revenir
+    // (#1559). Un texte vraiment coupé en largeur reste coupé même déroulé.
+    await expect
+      .poll(async () => {
+        await texte.scrollIntoViewIfNeeded();
+        return coupe(texte);
+      }, quoi)
+      .toBe(false);
     await page.setViewportSize({ width: 1280, height: 800 });
   };
 

@@ -78,6 +78,20 @@ html.mobile :focus-visible {
 .m-rhs {
   z-index: 6;
 }
+/* iPhone, glissée depuis le bord gauche pour revenir (#1447, swipeBack.ts) : la couche suit le
+   doigt et découvre l'écran du dessous. */
+.m-layer[data-back] {
+  transform: translateX(var(--back));
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.25);
+}
+.m-layer[data-back="end"],
+.m-layer[data-back="leave"] {
+  transition: transform 0.18s ease-out;
+}
+/* Déjà fermée : son image finit de glisser, sans rejouer son arrivée. */
+.m-layer[data-back="leave"] {
+  animation: none;
+}
 @keyframes m-slide {
   from {
     transform: translateX(40%);
@@ -111,6 +125,30 @@ html.mobile :focus-visible {
   .m-drawer,
   .m-drawer-backdrop {
     animation: none;
+  }
+  /* Le retour ne déplace rien : un rond paraît au bord quand lever le doigt suffit. */
+  .m-layer[data-back] {
+    transform: none;
+    box-shadow: none;
+  }
+  .m-layer[data-back="ready"]::before,
+  .m-layer[data-back="ready"]::after {
+    content: "";
+    position: absolute;
+    z-index: 1;
+    top: 50%;
+    left: 12px;
+    width: 36px;
+    height: 36px;
+    margin-top: -18px;
+    border-radius: 50%;
+    background: var(--btn);
+  }
+  .m-layer[data-back="ready"]::after {
+    background: #fff;
+    -webkit-mask: var(--back-arrow) center / 20px no-repeat;
+    mask: var(--back-arrow) center / 20px no-repeat;
+    --back-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15 18-6-6 6-6'/%3E%3C/svg%3E");
   }
 }
 
@@ -913,10 +951,11 @@ html.mobile .filter-chip {
   font-size: 13.5px;
 }
 
-/* Fenêtres du bureau en plein écran */
+/* Fenêtres du bureau en plein écran. Plus haute que l’écran, une fenêtre garde sa hauteur et
+   c’est le voile qui défile (#1467) : étirée à celle du voile, son bas ne s’atteignait pas. */
 html.mobile .overlay {
   padding: 0 !important;
-  align-items: stretch;
+  align-items: flex-start;
   background: var(--bg);
   animation: m-fade 0.15s;
 }
@@ -930,7 +969,20 @@ html.mobile .dialog-wide {
   min-height: 100%;
   border-radius: 0;
   box-shadow: none;
+  /* Sans quoi un bas collé (« Créer un sondage ») suivrait la fenêtre, et non le voile. */
+  overflow: visible;
   padding: var(--sat) var(--sar) var(--sab) var(--sal);
+}
+/* Ce qui défile ne passe pas sous l’heure et la batterie. */
+html.mobile .overlay::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: var(--sat);
+  background: var(--raised);
 }
 /* La fenêtre suit la hauteur visible (--app-h), comme .m-sheet-backdrop : sur l’iPhone,
    le clavier ne rétrécit que la zone visible et cachait le bas de la fenêtre (#701). */
@@ -1687,6 +1739,15 @@ html.mobile .m-jump {
 /* Grand texte : les trois thèmes d'« Apparence », côte à côte, sortaient de l'écran. */
 html.mobile[data-text-scale="large"] .theme-options {
   grid-template-columns: 1fr;
+}
+/* Un bouton prend la hauteur de son texte, au lieu de sortir de l’écran (#1552). Pas les boutons à
+   icône, et `:where` laisse gagner les règles d’un écran, comme les 44 px d’« Envoyer ». */
+html:where(.mobile[data-text-scale="large"]) .btn:where(:not(.btn-icon)) {
+  height: auto;
+  min-height: 36px;
+  max-width: 100%;
+  padding-block: 4px;
+  white-space: normal;
 }
 /* Le réglage en cours, à droite d’une action, se lit en entier (#1469). */
 html.mobile[data-text-scale="large"] .m-sheet-value {
