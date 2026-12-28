@@ -76,7 +76,7 @@ function licences(used: Set<string>): Plugin {
     apply: "build",
     generateBundle() {
       const folders = new Set([...locked(), ...used]);
-      const texts = [...folders].sort().map((folder) => {
+      const texts = [...folders].sort((a, b) => a.localeCompare(b)).map((folder) => {
         const at = resolve(HERE, folder);
         const { name, version, license } = JSON.parse(readFileSync(resolve(at, "package.json"), "utf8")) as {
           name: string;

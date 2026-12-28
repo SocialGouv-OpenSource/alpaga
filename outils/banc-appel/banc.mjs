@@ -28,7 +28,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { connect, createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium, webkit } from "@playwright/test";
 import { build } from "vite";
@@ -235,13 +235,17 @@ const site = createServer((request, response) => {
     return response.setHeader("content-type", "application/json").end('{"service":"https://jetons.exemple.fr"}');
   }
   try {
-    const body = readFileSync(join(output, name));
+    // Rien hors du dossier construit : un chemin qui en remonte est refusé.
+    const file = resolve(output, `.${name}`);
+    if (!file.startsWith(output + sep)) throw new Error("hors du dossier");
+    const body = readFileSync(file);
     const type = { html: "text/html", js: "text/javascript", css: "text/css" }[name.split(".").pop()] ?? "text/plain";
     response.setHeader("content-type", type).setHeader("content-security-policy", POLICY).end(body);
   } catch {
     response.writeHead(404).end();
   }
-}).listen(0);
+// Cette machine seulement.
+}).listen(0, "127.0.0.1");
 
 /** Le moteur : un essai de cargo, ignoré, qui attend trois pages. */
 const journal = [];
@@ -321,7 +325,7 @@ try {
     return route.fulfill({ status: 200, headers: access, json: { url: `ws://127.0.0.1:${video.port}`, jwt } });
   });
 
-  const base = `http://localhost:${site.address().port}`;
+  const base = `http://127.0.0.1:${site.address().port}`;
   await page.goto(`${base}/hote.html`);
   const frames = {};
   for (const name of NAMES) {
@@ -331,7 +335,7 @@ try {
     const { lines } = links.get(name);
     (async () => {
       for await (const line of { [Symbol.asyncIterator]: () => lines }) {
-        await frames[name].evaluate((message) => window.postMessage(message, "*"), JSON.parse(line)).catch(() => undefined);
+        await frames[name].evaluate((message) => window.postMessage(message, window.location.origin), JSON.parse(line)).catch(() => undefined);
       }
     })();
   }
