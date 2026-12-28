@@ -111,7 +111,7 @@ Les journaux du moteur ne contiennent ni jeton, ni clé, ni texte de message (vo
 À la connexion, le SDK crée les clés de l’appareil, rangées dans la base chiffrée. Pour que les autres appareils de l’agent lui confient les clés des nouveaux messages, la session doit ensuite être **vérifiée**. Alpaga ne crée pas d’identité de signature croisée (`auto_enable_cross_signing: false`) : il s’appuie sur celle que le compte Tchap a déjà.
 
 - **Par comparaison d’emojis**, avec un autre appareil connecté au compte (Tchap mobile ou web).
-- **Avec la clé de récupération** : elle débloque les secrets que le serveur garde chiffrés (signature croisée, sauvegarde des clés). La clé tapée passe au moteur, qui ne la garde pas.
+- **Avec la clé de récupération** : elle débloque les secrets que le serveur garde chiffrés (signature croisée, sauvegarde des clés). La clé tapée passe au moteur, qui ne la garde pas et n’en écrit rien au journal, même dans une erreur.
 
 Tant que la session n’est pas vérifiée et que le compte a une récupération, Alpaga affiche l’écran de récupération ; « Plus tard » le ferme jusqu’au prochain lancement d’Alpaga.
 

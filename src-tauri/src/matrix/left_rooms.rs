@@ -26,9 +26,9 @@ use matrix_sdk::{
     Client, Room, RoomState,
     ruma::{OwnedRoomId, RoomId, api::client::membership::joined_rooms},
 };
-use matrix_sdk_ui::{room_list_service::State, sync_service::SyncService};
+use matrix_sdk_ui::room_list_service::State;
 
-use super::{Active, MatrixService};
+use super::{Active, MatrixService, sync_loops::Synchro};
 
 /// Attente de la réponse du serveur, pour un essai.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -44,7 +44,7 @@ impl MatrixService {
     pub(super) async fn left_rooms_task(
         self: Arc<Self>,
         client: Client,
-        sync: Arc<SyncService>,
+        sync: Arc<Synchro>,
         mut invitations: Vec<Room>,
     ) {
         let mut states = sync.room_list_service().state();
