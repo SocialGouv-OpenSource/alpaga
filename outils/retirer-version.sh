@@ -183,7 +183,7 @@ if [ "$latest" = "$tag" ]; then
   done <<<"$fichiers"
   gh release download "$precedente" -R "$DEPOT" -D "$travail" -p latest.json -p '*.sig' ||
     { echo "$precedente n'a pas de latest.json : retrait refusé, rien n'est changé." >&2; exit 1; }
-  if ! "$ici/verifier-latest-json.sh" "$precedente" "https://github.com/$DEPOT/releases/download/$precedente" "$travail"; then
+  if ! "$ici/verifier-latest-json.sh" --sans-archives "$precedente" "https://github.com/$DEPOT/releases/download/$precedente" "$travail"; then
     echo "Le latest.json de $precedente est faux : retrait refusé, rien n'est changé." >&2
     exit 1
   fi

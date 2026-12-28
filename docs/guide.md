@@ -65,6 +65,8 @@ Rien ne s’installe sans votre clic. Dans « À propos d’Alpaga », le bouton
 
 Avant d’installer, le bouton « Nouveautés », dans le bandeau et dans « À propos d’Alpaga », montre ce que changent toutes les versions plus récentes que la vôtre, la dernière en tête.
 
+**Sur un Mac dont le système est trop ancien**, une nouvelle version peut demander un macOS plus récent. Alpaga ne vous la propose alors pas. « À propos d’Alpaga » dit quel macOS il faut, et lequel vous avez. Mettez macOS à jour pour la recevoir ; en attendant, votre version continue de marcher.
+
 **Avec le paquet `.deb` de Linux et sur Android**, Alpaga ne se met pas à jour tout seul. Téléchargez chaque nouvelle version sur le site, et refaites les étapes de l’installation. Sous Linux, « À propos d’Alpaga » vous le rappelle, avec un bouton « Télécharger la dernière version » qui ouvre le site. Sur Android, la nouvelle version s’installe par-dessus la précédente, et vous restez connecté.
 
 **Sur iPhone**, TestFlight vous propose chaque nouvelle version.
