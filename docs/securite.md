@@ -329,6 +329,26 @@ Limites :
 - Côté npm, seul `package-lock.json` est lu. npm lui préférerait un `npm-shrinkwrap.json` : le dépôt n'en a pas, et « npm run verifier » refuse une PR qui en ajoute un.
 - Le fichier du workflow reste celui de la PR, comme pour les licences.
 
+### Gardes de npm à l'installation (2026-12-28, #1532)
+
+`.npmrc`, à la racine, vaut pour la CI et pour chaque poste :
+
+- **`ignore-scripts=true`** : aucun script d'installation d'un paquet ne tourne. `npm run` marche toujours.
+- **`min-release-age=7`** : une version n'entre dans `package-lock.json` que sept jours après sa sortie, dépendances indirectes comprises. `npm ci` n'est pas concerné : il suit le verrou.
+- **`allow-git=none`** et **`allow-remote=none`** : un paquet ne vient que du registre, ni d'un dépôt git ni d'une adresse directe.
+
+Les trois derniers réglages demandent npm 11.21, celui du Node de `.node-version`. Un npm plus ancien les ignore, avec un avertissement : mettre à jour une dépendance avec la bonne version de Node.
+
+`outils/gardes-npm.sh` le vérifie sur chaque PR, dans « npm run verifier » : les quatre réglages sont là, et rien d'autre ; Node a une version exacte dans `.node-version`, la même pour devbox ; aucun workflow n'en écrit une autre.
+
+**Mettre à jour une dépendance** : `npm install <paquet>@<version>`, comme avant. Si la version a moins de sept jours, npm répond « No matching version found […] with a date before… ». Attendre. Seule exception, un correctif de sécurité : `npm install <paquet>@<version> --min-release-age=0`, et la PR dit pourquoi.
+
+Limites :
+
+- Un paquet piégé qui passe inaperçu plus de sept jours n'est pas arrêté.
+- Une option sur la ligne de commande l'emporte sur `.npmrc`, et l'âge d'une version ne se relit pas dans le verrou : c'est à la relecture de le voir.
+- L'âge se compte pour les mises à jour faites par npm. Une ligne du verrou changée à la main y échappe.
+
 ### Licences des dépendances (2026-12-26, #1373)
 
 Alpaga est sous licence MIT. Aucun code sous GPL, AGPL ou LGPL n'y entre par une dépendance, même une dépendance des essais ou du développement.
