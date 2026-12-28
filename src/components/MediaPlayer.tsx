@@ -78,7 +78,7 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
     if (!el) return;
     // Du bout, la lecture repart du début : placé là par le curseur, Chromium s'y arrêtait aussitôt.
     if (length && position() >= length - 0.1) {
-      aimed.current = null;
+      aimed.current = 0;
       el.currentTime = 0;
     }
     // Dans WebKit, une première lecture lancée pendant un déplacement reste parfois bloquée là, sans
@@ -91,7 +91,11 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
     void el.play().catch(() => {});
   };
   const toggle = () => {
-    if (waiting.current) {
+    if (probing.current) {
+      // Rien ne joue encore : le bouton choisit seulement si la lecture partira une fois la durée cherchée.
+      probing.current.resume = !probing.current.resume;
+      setPlaying(probing.current.resume);
+    } else if (waiting.current) {
       waiting.current = false;
       setPlaying(false);
     } else if (media.current?.paused) play();
@@ -122,6 +126,7 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
     const probe = probing.current;
     if (!el || !probe) return;
     probing.current = null;
+    aimed.current = 0;
     el.currentTime = 0;
     if (probe.resume) play();
   };
@@ -142,6 +147,7 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
       if (!el.seekable.length) return;
       // La lecture automatique ne commence qu'après : à cet instant, le son est encore en pause.
       probing.current = { resume: !el.paused || !!autoPlay };
+      setPlaying(probing.current.resume);
       el.pause();
       el.currentTime = Number.MAX_SAFE_INTEGER;
     }
@@ -192,7 +198,7 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
     onSeeked,
     onPlay: () => setPlaying(true),
     onPause: () => {
-      setPlaying(false);
+      setPlaying(!!probing.current?.resume || waiting.current);
       follow();
     },
     onVolumeChange: () => setMuted(!!media.current?.muted),
