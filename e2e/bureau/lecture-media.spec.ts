@@ -42,6 +42,8 @@ test("un son envoyé s'écoute dans la conversation", async ({ page, depart }) =
   await expect(lecteur).toBeVisible();
   await expect(lecteur).toHaveAttribute("src", /^blob:/);
   await expect(ecouter).toHaveCount(0);
+  // Sous 420 px, WebKit cache le bouton du son et les sauts de 15 secondes (#1484).
+  expect((await lecteur.boundingBox())?.width).toBeGreaterThanOrEqual(420);
   // Le bouton parti, le focus passe au lecteur (RGAA 12.8).
   await expect(lecteur).toBeFocused();
   // Le fichier reste aussi à télécharger.
