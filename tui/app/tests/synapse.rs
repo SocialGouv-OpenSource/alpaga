@@ -1125,3 +1125,85 @@ async fn reel_epingler() {
     tui.touche(KeyCode::Esc);
     tui.attendre("toujours là", |a| ecran(a).contains("Ordre du jour") && !ecran(a).contains("· 1 épinglé")).await;
 }
+
+/// Inviter quelqu'un (#1625) dans un canal d'alice : bob, connu par un autre
+/// canal, est proposé sans rien demander à l'annuaire ; david se trouve par son
+/// identifiant. Les deux reçoivent l'invitation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_inviter() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    let david = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_D")).await;
+    let (id_de_bob, id_de_david) = (bob.user_id().unwrap().to_owned(), david.user_id().unwrap().to_owned());
+    synchroniser(&bob).await;
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Connu"));
+    demande.invite = vec![id_de_bob.clone()];
+    let connu = alice.create_room(demande).await.expect("canal partagé").room_id().to_owned();
+    let salon_connu = bob.join_room_by_id(&connu).await.expect("bob entre");
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Cible"));
+    let cible = alice.create_room(demande).await.expect("canal d'alice").room_id().to_owned();
+
+    // Un message de bob, lu par alice : la base locale le connaît.
+    salon_connu.send(RoomMessageEventContent::text_plain("Bonjour alice")).await.expect("message de bob");
+    let (connu, id) = (connu.to_string(), cible.to_string());
+    let ouvert = |a: &Appli, id: &str| canal(a, id).is_some_and(|c| !c.invited);
+    tui.attendre("les deux canaux", |a| ouvert(a, &connu) && ouvert(a, &id)).await;
+    tui.aller_sur(AUTRES, &connu);
+    tui.touche(KeyCode::Enter);
+    tui.attendre("message de bob", |a| ecran(a).contains("Bonjour alice")).await;
+    tui.touche(KeyCode::Esc);
+
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Char('i'));
+    tui.taper(id_de_bob.as_str());
+    let choisi = |a: &Appli, qui: &str| ecran(a).lines().any(|l| l.contains("› ") && l.contains(&format!("  {qui}")));
+    tui.attendre("bob connu", |a| {
+        let vu = ecran(a);
+        vu.contains("Personnes que vous connaissez") && !vu.contains("Annuaire Tchap") && choisi(a, id_de_bob.as_str())
+    })
+    .await;
+    // Les droits du canal arrivent à part : Entrée ne demande rien avant.
+    let demande = |a: &Appli| ecran(a).contains("Inviter cette personne ?");
+    let limite = Instant::now() + PATIENCE;
+    while !demande(&tui.appli) {
+        assert!(Instant::now() < limite, "droits jamais lus : {}", ecran(&tui.appli));
+        tui.touche(KeyCode::Enter);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while let Ok(Evenement { nom, json }) = tui.recus.try_recv() {
+            if let Some(action) = tui.appli.recevoir(&nom, &json) {
+                executer(&tui.service, &tui.retour, action);
+            }
+        }
+    }
+    tui.touche(KeyCode::Char('o'));
+    let envoyee = |a: &Appli| a.info.as_deref().is_some_and(|i| i.starts_with("Invitation envoyée à "));
+    tui.attendre("invitation de bob", envoyee).await;
+
+    // David, par l'annuaire.
+    for _ in 0..id_de_bob.as_str().chars().count() {
+        tui.touche(KeyCode::Backspace);
+    }
+    tui.taper(id_de_david.as_str());
+    tui.touche(KeyCode::Tab);
+    tui.attendre("david trouvé", |a| choisi(a, id_de_david.as_str())).await;
+    tui.touche(KeyCode::Enter);
+    assert!(demande(&tui.appli), "{}", ecran(&tui.appli));
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("invitation de david", envoyee).await;
+
+    for client in [&bob, &david] {
+        let limite = Instant::now() + PATIENCE;
+        while client.get_room(&cible).is_none_or(|r| r.state() != RoomState::Invited) {
+            assert!(Instant::now() < limite, "invitation jamais reçue");
+            synchroniser(client).await;
+        }
+    }
+    // Bob est maintenant parmi les invités du canal.
+    tui.touche(KeyCode::Esc);
+    tui.touche(KeyCode::Char('l'));
+    tui.attendre("bob invité", |a| ecran(a).contains("invitation en attente")).await;
+}
