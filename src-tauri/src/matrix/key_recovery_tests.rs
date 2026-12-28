@@ -270,6 +270,7 @@ async fn pourquoi_la_cle_n_a_pas_suffi() {
         ("coffre absent", RECOVERY_KEY, not_found(), None, Other),
         ("refus du serveur", RECOVERY_KEY, error(403), None, Other),
         ("serveur en panne", RECOVERY_KEY, error(503), None, Unreachable),
+        ("trop de demandes", RECOVERY_KEY, error(429), None, Unreachable),
         ("serveur muet", RECOVERY_KEY, found(&checked).set_delay(Duration::from_secs(60)), None, Unreachable),
     ];
     for (case, key, description, secret, expected) in cases {

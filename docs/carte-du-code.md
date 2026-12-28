@@ -57,6 +57,7 @@ Dans `matrix/`, un module par domaine :
 | `sso.rs`, `host.rs`, `http.rs` | Retour du navigateur à la connexion ; ce que le moteur demande à l’app ; client HTTP |
 | `other_server.rs` | Connexion par mot de passe à un serveur hors Tchap, si le fichier du poste le permet (`autre_serveur.rs`, à côté de `matrix/`) |
 | `sending.rs`, `wake.rs` | Reprise après une coupure, une veille ou un changement de réseau |
+| `session_tasks.rs` | Tâches lancées au fil de la session (ouverture d’un canal, nom inconnu, mention reçue) : elles s’arrêtent avec elle. Les lancer par `spawn_in_session`, pas par `tauri::async_runtime::spawn` |
 | `sync_loops.rs` | Service de synchronisation, et le départ de ses deux boucles. L’arrêter par `sending::stop_sync`, jamais par `sync.stop()` : l’ordre peut s’y perdre |
 | `receipts.rs` | Accusés de lecture et mentions non lues |
 | `room_rows.rs`, `access_rules.rs` | Liste des salons sans tout recalculer ; règles d’accès Tchap (étiquette EXT) |
@@ -186,7 +187,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Lancement d’un workflow d’iterion : commande et environnement, dossier de travail, arrêt, lecture de l’issue, liste des modèles (#1021) | `src-tauri/src/iterion/desktop/workflow_tests.rs` (hors de `matrix/`), sur de faux iterion, des scripts `sh`. Sur le vrai binaire et un faux service : les essais `vrai_iterion_*` de `digest/vrai_iterion_tests.rs`, à lancer à la main après chaque épinglage ; la CI ne les lance pas | | |
 | Écran de secours (`Rescue.tsx`) | les essais de `launches.rs` ; sur l’app construite, `outils/essai-ouvertures*` (`build.yml`) | `store.update.test.ts` (« écran de secours »), `Rescue.test.tsx` | `commun/secours.spec.ts` (démo ouverte avec `?secours`) |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs`, `unmarked.rs` | `markdown.test.ts`, `temps-borne.test.ts`, `format.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
-| Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027), `etiquettes-champs.test.ts` (tout champ nommé sans étiquette visible ni title est refusé, #1471) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
+| Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027), `etiquettes-champs.test.ts` (tout champ nommé sans étiquette visible ni title est refusé, #1471), `components/VisioDialog.test.tsx` (le focus quand la salle Visio arrive après l’ouverture de la fenêtre) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |
 | Saisie automatique de la WebView | les essais de `autofill.rs` | `champs.test.ts` | |
 | Typographie des textes | `typographie_tests.rs` | `typographie.test.ts` | |

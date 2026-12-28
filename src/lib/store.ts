@@ -1694,7 +1694,10 @@ async function bind() {
     syncStatus: onSyncStatus,
     syncResuming: onSyncResuming,
     menu: onMenu,
-    typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
+    // Reçu après la fermeture du canal, un nom y resterait jusqu’au retour (#1614).
+    typing: ({ roomId, names }) => {
+      if (openInEngine.has(roomId)) setState((s) => ({ typing: { ...s.typing, [roomId]: names } }));
+    },
   });
 }
 
@@ -2265,8 +2268,19 @@ let visited: string[] = [];
  */
 const openInEngine = new Set<string>();
 
+/**
+ * Canal fermé dans le moteur : plus personne ne dira qui cesse d’y écrire (#1614). Au retour, la
+ * ligne « … écrit » repart de rien.
+ */
+function forgetWriters(roomId: string) {
+  if (!state.typing[roomId]) return;
+  const { [roomId]: _gone, ...typing } = state.typing;
+  setState({ typing });
+}
+
 function closeInEngine(roomId: string): Promise<void> {
   openInEngine.delete(roomId);
+  forgetWriters(roomId);
   return backend.timelineClose(roomId, null);
 }
 
@@ -3473,7 +3487,8 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      notify(`Message introuvable : ${errorText(e)}`);
+      // Quitté entre-temps : l’échec ne regarde plus personne (#1611).
+      if (state.channelId === roomId) notify(`Impossible d’aller à ce message : ${errorText(e)}`);
       return;
     }
   }
@@ -3496,7 +3511,8 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
   try {
     eventId = await backend.eventAt(roomId, day);
   } catch (e) {
-    return `Date introuvable : ${errorText(e)}`;
+    if (state.channelId !== from) return null;
+    return `Impossible d’aller à cette date : ${errorText(e)}`;
   }
   // Un autre canal choisi pendant la recherche : on y reste (#1555).
   if (state.channelId !== from) return null;
@@ -3509,7 +3525,8 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      return `Date introuvable : ${errorText(e)}`;
+      if (state.channelId !== roomId) return null;
+      return `Impossible d’aller à cette date : ${errorText(e)}`;
     }
   }
   // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
@@ -3555,6 +3572,7 @@ export async function backToLive(roomId: string) {
   setTimeline(key, { focus: null, loading: true });
   try {
     await backend.timelineClose(roomId, null);
+    forgetWriters(roomId);
     if (state.channelId !== roomId) return;
     await backend.timelineOpen(roomId, null);
   } catch (e) {
@@ -4662,7 +4680,7 @@ export async function shareLink(roomId: string, url: string, title: string | nul
 }
 
 /** Les serveurs du lien d’un canal, pour un identifiant qui n’en porte pas (#850). */
-const linkServers = (roomId: string) =>
+export const linkServers = (roomId: string) =>
   roomServers(
     channelById(state, roomId),
     state.session.kind === "ready" ? state.session.userId : null,

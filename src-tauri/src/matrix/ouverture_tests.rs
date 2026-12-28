@@ -6,7 +6,7 @@
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU16, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -21,7 +21,9 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::{
+    SessionTasks,
     messages_tests::received,
+    outage,
     session_tests::{Bench, FauxServeur, PATIENCE, mock_server},
     unread_tests::{OTHER, message, open_session, room, sync, timeline_with},
 };
@@ -210,7 +212,8 @@ async fn aller_au_message_reussit_apres_un_echec_du_serveur() {
     Mock::given(method("GET"))
         .and(path_regex("/context/"))
         .respond_with(move |requete: &Request| {
-            if refus.load(Ordering::Relaxed) {
+            // Pas la première demande de l'app (`reachable`, sans voisins) : celle du SDK.
+            if refus.load(Ordering::Relaxed) && !requete.url.query().unwrap_or_default().contains("limit=0") {
                 let erreur = json!({ "errcode": "M_FORBIDDEN", "error": "Refusé" });
                 return ResponseTemplate::new(403).set_body_json(erreur);
             }
@@ -239,6 +242,73 @@ async fn aller_au_message_reussit_apres_un_echec_du_serveur() {
     let montres: Vec<_> =
         timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
     assert_eq!(montres, ["$voisin", "$ancien", "$apres"]);
+}
+
+/// Aller à un message, serveur en panne puis réseau coupé (#1611) : la réponse vient en
+/// moins d'une demi-minute, et ne dit pas le message introuvable. Canal quitté pendant
+/// l'attente, rien ne se dit. Au retour du serveur, le canal ne saute pas tout seul au
+/// message, et l'on peut y aller.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn aller_au_message_pendant_une_panne() {
+    let essai = Essai::new().await;
+    essai.repond();
+    let service = &essai.bench.service;
+    let texte = |id: &str| json!({ "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": 1, "room_id": LENT, "content": { "msgtype": "m.text", "body": id } });
+    let autour = json!({
+        "event": texte("$ancien"), "events_before": [texte("$voisin")], "events_after": [],
+        "state": [], "start": "debut", "end": "fin",
+    });
+    let voisin = json!({
+        "event": texte("$voisin"), "events_before": [], "events_after": [texte("$ancien")],
+        "state": [], "start": "debut", "end": "fin",
+    });
+    let statut = Arc::new(AtomicU16::new(503));
+    let rendu = statut.clone();
+    Mock::given(method("GET"))
+        .and(path_regex("/context/"))
+        .respond_with(move |requete: &Request| {
+            match rendu.load(Ordering::Relaxed) {
+                200 => {}
+                429 => {
+                    let refus = json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "Trop de demandes" });
+                    return ResponseTemplate::new(429).set_body_json(refus);
+                }
+                autre => return ResponseTemplate::new(autre),
+            }
+            let corps = if requete.url.path().ends_with("ancien") { &autour } else { &voisin };
+            ResponseTemplate::new(200).set_body_json(corps)
+        })
+        .mount(essai.serveur.server())
+        .await;
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+
+    let debut = Instant::now();
+    let reste = service.clone().timeline_focus(LENT.into(), "$ancien".into());
+    let erreur = tokio::time::timeout(Duration::from_secs(30), reste).await.expect("rien après 30 s").unwrap_err();
+    assert_eq!(erreur.to_string(), outage::NO_ANSWER, "après {:?}", debut.elapsed());
+    assert!(!service.is_focused(LENT));
+
+    // Quitté pendant l'attente : l'échec ne se dit pas.
+    let vise = tokio::spawn(service.clone().timeline_focus(LENT.into(), "$ancien".into()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    service.timeline_close(LENT.into(), None).await;
+    finie(vise, "canal quitté").await.expect("un échec dit pour un canal quitté");
+
+    // Toujours en panne : les canaux s'ouvrent, le SDK n'en garde pas le verrou.
+    for canal in [AUTRE, LENT] {
+        let ouverture = service.clone().timeline_open(canal.into(), None);
+        tokio::time::timeout(Duration::from_secs(30), ouverture).await.expect("plus aucun canal ne s'ouvre").unwrap();
+    }
+    // Trop de demandes : le message n'est pas dit introuvable.
+    statut.store(429, Ordering::Relaxed);
+    let erreur = service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap_err();
+    assert_eq!(erreur.to_string(), outage::NO_ANSWER);
+
+    statut.store(200, Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!service.is_focused(LENT), "le canal a sauté au message bien après la demande");
+    service.clone().timeline_focus(LENT.into(), "$ancien".into()).await.unwrap();
+    assert!(service.is_focused(LENT));
 }
 
 /// Un message envoyé pendant que son canal s'ouvre part quand même, le canal fermé
@@ -304,4 +374,73 @@ async fn canal_ferme_quand_le_message_vise_arrive() {
     finie(ferme, "fermeture").await;
     assert!(!essai.lent_ouvert().await);
     assert!(!service.is_focused(LENT), "fermé, et encore dit ouvert sur un message : ses accusés ne partiront plus");
+}
+
+/// La liste des membres, demandée à l'ouverture d'un canal, arrive après la déconnexion
+/// (#1612) : aucun nom n'en reste pour la session suivante, et rien n'est redemandé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rien_d_un_canal_ne_survit_a_la_deconnexion() {
+    const TARD: Duration = Duration::from_secs(4);
+    let essai = Essai::new().await;
+    essai.repond();
+    let membre = json!({
+        "type": "m.room.member", "state_key": OTHER, "sender": OTHER, "event_id": "$membre", "room_id": LENT,
+        "origin_server_ts": 1, "content": { "membership": "join", "displayname": "Autre Membre" },
+    });
+    Mock::given(method("GET"))
+        .and(path_regex("/members$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [membre] })).set_delay(TARD))
+        .with_priority(1)
+        .mount(essai.serveur.server())
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex("/logout$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(essai.serveur.server())
+        .await;
+    let service = &essai.bench.service;
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    let membres = |requete: &Request| requete.url.path().ends_with("/members");
+    essai.attendre("membres du canal", membres).await;
+    let demandes = Instant::now();
+
+    tokio::time::timeout(PATIENCE, service.clone().logout()).await.expect("déconnexion sans fin").unwrap();
+    assert!(demandes.elapsed() < TARD, "membres arrivés avant la fin de la déconnexion : l'essai ne prouve rien");
+    let avant = essai.recues(membres).await;
+    tokio::time::sleep(TARD + Duration::from_secs(1)).await;
+    assert_eq!(*service.names.lock().unwrap(), Default::default(), "noms de la session fermée");
+    assert_eq!(essai.recues(membres).await, avant, "membres redemandés après la déconnexion");
+}
+
+/// Prévient quand elle est lâchée.
+struct Temoin(Arc<AtomicBool>);
+
+impl Drop for Temoin {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Les tâches d'une session (#1612) : arrêtées et lâchées quand `end` rend la main. Ce qui
+/// garde l'ancienne session (ses gestionnaires d'événements) ne lance plus rien, et celles
+/// de la session suivante tournent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_taches_s_arretent_avec_leur_session() {
+    let ancienne = SessionTasks::new();
+    let lachee = Arc::new(AtomicBool::new(false));
+    let temoin = Temoin(lachee.clone());
+    ancienne.spawn(async move {
+        let _temoin = temoin;
+        std::future::pending::<()>().await;
+    });
+    ancienne.end().await;
+    assert!(lachee.load(Ordering::Relaxed), "tâche encore en vie après la fin de la session");
+
+    let lance = |taches: &SessionTasks| {
+        let (dire, attendre) = tokio::sync::oneshot::channel();
+        taches.spawn(async move { dire.send(()).unwrap() });
+        tokio::time::timeout(PATIENCE, attendre)
+    };
+    assert!(lance(&ancienne).await.expect("tâche ni lancée ni lâchée").is_err(), "lancée après la fin de sa session");
+    assert!(lance(&SessionTasks::new()).await.unwrap().is_ok(), "la session suivante ne lance plus rien");
 }
