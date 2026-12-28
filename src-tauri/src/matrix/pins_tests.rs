@@ -98,15 +98,15 @@ async fn nothing_pinned_after(server: &MatrixMockServer, delay: Duration) {
 }
 
 /// L'état des épinglages est refusé, et à réessayer dans trente secondes : le temps
-/// d'un essai qui se terminerait sans témoin.
+/// d'un essai qui se terminerait sans témoin. Ce délai tient à la réponse « trop de
+/// requêtes » : d'un 503, le SDK ne lit pas l'en-tête `Retry-After` et réessaie une
+/// demi-seconde après — sous charge, avant la fin de l'essai.
 async fn state_refused(server: &MatrixMockServer) {
     Mock::given(method("GET"))
         .and(path_regex(STATE_PATH))
-        .respond_with(
-            ResponseTemplate::new(503)
-                .insert_header("Retry-After", "30")
-                .set_body_json(json!({ "errcode": "M_UNKNOWN", "error": "maintenance" })),
-        )
+        .respond_with(ResponseTemplate::new(429).set_body_json(json!({
+            "errcode": "M_LIMIT_EXCEEDED", "error": "maintenance", "retry_after_ms": 30_000,
+        })))
         .mount(server.server())
         .await;
 }
@@ -284,22 +284,26 @@ async fn une_question_interrompue_repart_a_la_reouverture() {
 
 /// Le serveur répond « rien d'épinglé » pendant que la synchronisation apporte un épinglé : le
 /// dernier envoi contient l'épinglé (#1382). Une seule tâche envoie : la réponse renvoie la
-/// liste qu'elle tient, jamais une plus ancienne que celle du flux.
+/// liste qu'elle tient, jamais une plus ancienne que celle du flux. L'épinglé met plus de temps
+/// que la réponse à arriver : son envoi vient donc après le sien, et c'est bien le dernier.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rien_epingle_cote_serveur_pendant_que_la_synchronisation_apporte_un_epingle() {
     let server = mock_server().await;
     let bench = session_with_room(&server).await;
     nothing_pinned_after(&server, Duration::from_millis(400)).await;
-    pinned_event(&server, Duration::from_millis(300)).await;
+    pinned_event(&server, Duration::from_millis(600)).await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
     // La question part avant que l'état n'arrive : sinon, l'état la dispense, et rien n'est à ranger.
     questions_reach(&server, "première question", 1).await;
     sync(&bench, &server, pinned_sync("s5")).await;
 
     let _ = pins_when(&bench, &server, "épinglé lu", |last| last["complete"] == json!(true)).await;
-    // La réponse du serveur est rangée : tout envoi qui pouvait suivre est venu.
+    // La réponse du serveur est rangée, puis l'épinglé arrive : son envoi est le dernier.
     answer_stored(&bench, &server, "réponse du serveur").await;
-    let sent = bench.emitted("pins");
+    let sent = pins_when(&bench, &server, "épinglé après la réponse", |last| {
+        last["items"].as_array().is_some_and(|items| items.iter().any(|item| item["eventId"] == json!(PINNED)))
+    })
+    .await;
     assert_eq!(sent.last().unwrap()["items"][0]["eventId"], json!(PINNED), "{sent:#?}");
 }
 

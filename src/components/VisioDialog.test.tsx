@@ -53,3 +53,19 @@ it("la salle arrive quand le focus est ailleurs dans la fenêtre : il n'y bouge 
   await epingles([EPINGLE]);
   expect(document.activeElement).toBe(bouton("Annuler"));
 });
+
+it("un message s’épingle pendant que « Lancer » a le focus : il ne disparaît pas, et le focus ne bouge pas", async () => {
+  // Lecture finie et aucune salle à l’ouverture : « Lancer » a le focus.
+  await act(async () => root.unmount());
+  root = createRoot(document.body.firstElementChild!);
+  setState({ modalRoom: CANAL, pins: { [CANAL]: { items: [], canPin: true, complete: true } } });
+  await act(async () => root.render(<VisioDialog />));
+  expect(document.activeElement).toBe(bouton("Lancer une réunion Visio"));
+  // Un message s’épingle : sa lecture se dit un instant inachevée.
+  await act(async () => setState({ pins: { [CANAL]: { items: [], canPin: true, complete: false } } }));
+  expect(bouton("Lancer une réunion Visio")).toBeDefined();
+  expect(document.activeElement).toBe(bouton("Lancer une réunion Visio"));
+  // C’est une salle : « Lancer » cède la place, « Rejoindre » prend le focus.
+  await epingles([EPINGLE]);
+  expect(document.activeElement).toBe(bouton("Rejoindre"));
+});

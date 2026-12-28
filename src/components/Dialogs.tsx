@@ -4269,7 +4269,12 @@ export function VisioDialog() {
     }, PINS_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, [complete, room, roomId]);
-  const waiting = !!roomId && !complete && !room && !waitedEnough;
+  // Une fois la lecture dite finie pour ce canal, la fenêtre n’attend plus : un message qui
+  // s’épingle ensuite la dit un instant inachevée, et « Lancer » qui a le focus ne doit pas
+  // disparaître pour rien (#1382).
+  const completeSeen = useRef(false);
+  if (complete) completeSeen.current = true;
+  const waiting = !!roomId && !complete && !room && !waitedEnough && !completeSeen.current;
   // Ce qu’il y a à dire du résultat, une fois qu’on le connaît ou qu’on a cessé de l’attendre.
   const result = room
     ? `Salle ${room} déjà associée à ${direct ? "cette conversation" : "ce canal"}.`
@@ -4302,7 +4307,7 @@ export function VisioDialog() {
   // de « Fermer », premier bouton de la fenêtre.
   const join = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (room && document.activeElement === document.body) join.current?.focus();
+    if (room && focusIsLost()) join.current?.focus();
   }, [room]);
 
   const finish = (failure: string | null) => {
