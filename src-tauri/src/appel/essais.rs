@@ -406,7 +406,7 @@ fn un_depart_refuse_reste_a_faire() {
 /// réponse perdue a pu être un oui. La présence reste à retirer en fin d'appel.
 #[test]
 fn une_reponse_perdue_ne_fait_pas_oublier_la_presence() {
-    let unsure = [refusal("error sending request"), http(500), http(502), http(408)];
+    let unsure = [refusal("error sending request"), http(500), http(502), http(408), http(429)];
     for response in unsure {
         let mut progress = Progress::default();
         arrive(&mut progress, &seat("r1", true), true, false);
@@ -414,7 +414,7 @@ fn une_reponse_perdue_ne_fait_pas_oublier_la_presence() {
         assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"], "{response}");
     }
     // Le serveur, ou le pilote avant lui, a refusé : rien n'est entré.
-    for response in [http(403), http(429), refusal("Not allowed to send event")] {
+    for response in [http(403), refusal("Not allowed to send event")] {
         let mut progress = Progress::default();
         arrive(&mut progress, &seat("r1", true), true, false);
         heard(&mut progress, &seat("r1", true), response.clone());
@@ -846,6 +846,25 @@ async fn le_retrait_des_presences_a_une_limite() {
     let since = std::time::Instant::now();
     end(&service, "!salon:localhost", &[key].into(), Vec::new(), Duration::from_millis(300)).await;
     assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+}
+
+/// La limite vaut pour l'arrêt des tâches et le retrait ensemble : une tâche qui ne
+/// s'arrête pas ne retient pas la fin de l'appel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_tache_qui_ne_s_arrete_pas_ne_retient_pas_la_fin() {
+    let (server, key, service, _session) = banc::leaving_refused().await;
+    let (started, running) = tokio::sync::oneshot::channel();
+    let stuck = tauri::async_runtime::spawn(async move {
+        let _ = started.send(());
+        // Sans point d'arrêt : l'abandon ne l'atteint pas.
+        std::thread::sleep(Duration::from_secs(4));
+    });
+    running.await.unwrap();
+    let since = std::time::Instant::now();
+    end(&service, "!salon:localhost", &[key].into(), vec![stuck], Duration::from_millis(300)).await;
+    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+    // Le pilote n'est pas arrêté : rien n'est retiré, une demande en file le remettrait.
+    assert_eq!(banc::written(&server, CALL_MEMBER).await.len(), 0);
 }
 
 /// Se déconnecter pendant un appel : la page ne se ferme qu'à la fin de la

@@ -985,12 +985,12 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
 }
 
 /// Le serveur, ou le pilote avant lui, a-t-il refusé à coup sûr ? La demande n'a alors
-/// rien changé. Une coupure, un délai ou une panne du serveur ne le disent pas : la
-/// réponse perdue a pu être un oui.
+/// rien changé. Une coupure, un délai, une panne du serveur ou une demande de patienter
+/// (429) ne le disent pas : la réponse perdue a pu être un oui.
 fn refused_for_sure(response: &Value) -> bool {
     let error = &response["error"];
     match error["matrix_api_error"]["http_status"].as_u64() {
-        Some(status) => (400..500).contains(&status) && status != 408,
+        Some(status) => (400..500).contains(&status) && ![408, 429].contains(&status),
         // Le pilote, qui n'a alors rien envoyé.
         None => error["message"].as_str().is_some_and(|why| why.starts_with("Not allowed")),
     }
@@ -1025,18 +1025,21 @@ async fn close(app: AppHandle, call: Call) {
 
 type Tasks = Vec<tauri::async_runtime::JoinHandle<()>>;
 
-/// Arrête ce qui relie la page au salon, puis retire les présences, au plus `limit`.
-/// Dans cet ordre : une demande restée en file arriverait sinon après le retrait, et
+/// Arrête ce qui relie la page au salon, puis retire les présences, le tout en `limit` au
+/// plus. Dans cet ordre : une demande restée en file arriverait sinon après le retrait, et
 /// remettrait la présence.
 async fn end(service: &MatrixService, room_id: &str, seats: &BTreeSet<String>, tasks: Tasks, limit: Duration) {
     for task in &tasks {
         task.abort();
     }
-    for task in tasks {
-        // Arrêtée pour de bon : son erreur ne dit que cela.
-        let _ = task.await;
-    }
-    if tokio::time::timeout(limit, leave(service, room_id, seats)).await.is_err() {
+    let stopped_then_left = async {
+        for task in tasks {
+            // Arrêtée pour de bon : son erreur ne dit que cela.
+            let _ = task.await;
+        }
+        leave(service, room_id, seats).await;
+    };
+    if tokio::time::timeout(limit, stopped_then_left).await.is_err() {
         tracing::warn!("appel : présences pas retirées en {limit:?}");
     }
 }
