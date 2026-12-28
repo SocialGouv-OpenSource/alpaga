@@ -195,6 +195,23 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
 /**
+ * `?envoi-lent` dans l'adresse (essais, maquettes) : un message met deux secondes à entrer dans
+ * la conversation, comme derrière un autre qui attend son aperçu (#1631). `?refus-envoi` : après
+ * ces deux secondes, il est refusé. Avec `=signal`, pour un essai qui ne dépende pas de la
+ * vitesse de la machine : le plus ancien message attend l'événement `demo-envoi` de la page.
+ */
+const SENDING = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const SLOW_SENDING = SENDING.get("envoi-lent") ?? SENDING.get("refus-envoi");
+const REFUSED_SENDING = SENDING.has("refus-envoi");
+const heldSends: (() => void)[] = [];
+if (SLOW_SENDING === "signal") window.addEventListener("demo-envoi", () => heldSends.shift()?.());
+const slowSending = () =>
+  new Promise<void>((done) => {
+    if (SLOW_SENDING === "signal") heldSends.push(done);
+    else setTimeout(done, 2000);
+  });
+
+/**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
  * #général une minute après l'ouverture, avec une personne ; une deuxième entre à la deuxième
  * minute ; il finit à la troisième (#1160).
@@ -1457,6 +1474,8 @@ export function createDemoBackend(): Backend {
         window.setTimeout(step, 120);
       }),
     sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
+      if (SLOW_SENDING !== null) await slowSending();
+      if (REFUSED_SENDING) throw new Error("refus de la démo");
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {

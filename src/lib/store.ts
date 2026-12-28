@@ -346,6 +346,11 @@ export interface State {
   pins: Record<string, PinsState>;
   /** Qui écrit dans les canaux ouverts (#605) : noms des autres. */
   typing: Record<string, string[]>;
+  /**
+   * Messages partis de la zone de saisie et pas encore dans la conversation (#1631), par clé de
+   * timeline : leur nombre, une fois l’attente assez longue pour se voir.
+   */
+  sending: Record<string, number>;
   teamId: string;
   teamChosen: boolean;
   channelId: string | null;
@@ -710,6 +715,7 @@ let state: State = {
   unreadFrom: {},
   pins: {},
   typing: {},
+  sending: {},
   teamId: "",
   teamChosen: false,
   channelId: null,
@@ -1321,6 +1327,7 @@ function emptyAccount(): Partial<State> {
     unreadFrom: {},
     pins: {},
     typing: {},
+    sending: {},
     external: {},
     teamId: "",
     teamChosen: false,
@@ -1393,6 +1400,8 @@ function forgetAccount() {
   pendingPlaces.clear();
   pendingLayout = null;
   openInEngine.clear();
+  underway = new Map();
+  givenBack.clear();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -2708,7 +2717,98 @@ function resetDrafts() {
 const setMentionRefs = (key: string, refs: MentionRef[]) =>
   setState((s) => ({ mentionRefs: { ...s.mentionRefs, [key]: refs } }));
 
+/** Le compte ouvert, ou null. */
+const account = () => (state.session.kind === "ready" ? state.session.userId : null);
+
+/**
+ * L’agent tape dans la zone de saisie de `key` quand son texte passe de `draft` à `next` : le
+ * curseur reste où il était, au lieu de sauter à la fin. Seul le texte après `from` s’est décalé.
+ * Le champ prend `next` tout de suite : React, qui l’affiche ensuite, n’y touche plus.
+ */
+function keepCaret(key: string, draft: string, next: string, from: number) {
+  const el = document.activeElement as HTMLTextAreaElement | null;
+  // Pas ce champ, ou un message en cours de modification à sa place, au téléphone.
+  if (!el?.matches?.(`.composer[data-draft="${CSS.escape(key)}"] textarea`) || el.value !== draft) return;
+  const moved = (at: number) => (at < from ? at : Math.max(from, next.length - (draft.length - at)));
+  const [start, end] = [moved(el.selectionStart), moved(el.selectionEnd)];
+  el.value = next;
+  el.setSelectionRange(start, end);
+}
+
+/** Textes refusés déjà revenus en tête d’une zone de saisie. */
+const givenBack = new Map<string, string>();
+
+/**
+ * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
+ * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
+ * Plusieurs refus de suite reviennent dans l’ordre des messages.
+ */
+function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
+  if (account() !== author) return;
+  const draft = state.drafts[key] ?? "";
+  // Retouché, continué ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
+  const kept = givenBack.get(key) ?? "";
+  const before = draft === kept || draft.startsWith(`${kept}\n\n`) ? kept : "";
+  const head = before ? `${before}\n\n${text}` : text;
+  const since = draft.slice(before.length).replace(/^\n+/, "");
+  const next = since.trim() ? `${head}\n\n${since}` : head;
+  keepCaret(key, draft, next, before.length);
+  setDraft(key, next);
+  setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+  givenBack.set(key, head);
+}
+
+/** En deçà, l’attente d’un envoi ne se dit pas : le message est presque toujours déjà affiché. */
+export const SENDING_SHOWN = 500;
+/** Le lecteur d’écran ne le dit que plus tard : un aperçu un peu long ne le fait pas parler. */
+export const SENDING_SPOKEN = 2000;
+
+/**
+ * Envois en cours par clé de timeline, affichés ou non, et si cette attente a été annoncée.
+ * Remplacé au changement de compte.
+ */
+let underway = new Map<string, { count: number; spoken: boolean }>();
+
+/** La phrase de l’attente : sous la zone de saisie, et une fois au lecteur d’écran. */
+export const sendingText = (count: number) => (count > 1 ? `Envoi de ${count} messages…` : "Envoi en cours…");
+
+/**
+ * Suit un envoi jusqu’à ce que le moteur l’ait pris, ou refusé (#1631). Un message peut attendre
+ * celui d’avant plusieurs secondes : il n’est alors ni dans la zone de saisie ni dans la
+ * conversation, et la zone de saisie le dit.
+ */
+async function followed<T>(roomId: string, threadRoot: string | null, sent: Promise<T>): Promise<T> {
+  const key = tlKey(roomId, threadRoot);
+  const mine = underway;
+  const show = (now: number) =>
+    setState((s) => {
+      const { [key]: _before, ...rest } = s.sending;
+      return { sending: now > 0 ? { ...rest, [key]: now } : rest };
+    });
+  const wait = mine.get(key) ?? { count: 0, spoken: false };
+  mine.set(key, wait);
+  wait.count++;
+  if (state.sending[key]) show(wait.count);
+  const shown = window.setTimeout(() => {
+    if (mine === underway && !state.sending[key]) show(wait.count);
+  }, SENDING_SHOWN);
+  const spoken = window.setTimeout(() => {
+    if (mine !== underway || wait.spoken) return;
+    wait.spoken = true;
+    announce(sendingText(wait.count));
+  }, SENDING_SPOKEN);
+  try {
+    return await sent;
+  } finally {
+    window.clearTimeout(shown);
+    window.clearTimeout(spoken);
+    if (--wait.count === 0) mine.delete(key);
+    if (mine === underway && state.sending[key]) show(wait.count);
+  }
+}
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
+  const author = account();
   let text = body.trim();
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
@@ -2724,8 +2824,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     setMentionRefs(key, []);
     const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs);
     if (failure !== null) {
-      setDraft(key, body);
-      setMentionRefs(key, refs);
+      giveBack(author, key, body, refs);
       if (failure) notify(failure);
     }
     return;
@@ -2746,18 +2845,23 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
   if (files) await sendComposerFiles(key, roomId, threadRoot);
   if (!text) return;
+  // Le compte a changé pendant l’envoi des fichiers : le texte n’est pas pour le suivant.
+  if (account() !== author) return;
   const { markdown, mentions } = withMentions(text, refs);
   // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
   const reply = state.replying[key];
   if (reply) cancelReply(key);
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null);
+    await followed(
+      roomId,
+      threadRoot,
+      backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null),
+    );
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
-    setDraft(key, text);
-    setMentionRefs(key, refs);
-    if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
+    giveBack(author, key, text, refs);
+    if (reply && account() === author) setState((s) => ({ replying: { [key]: reply, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
@@ -2820,7 +2924,7 @@ async function runCommand(
     case "me":
       if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
       try {
-        await backend.sendEmote(roomId, threadRoot, arg);
+        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, arg));
         return null;
       } catch (e) {
         return `Message non envoyé : ${errorText(e)}`;
@@ -4663,7 +4767,8 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
   const url = newVisioUrl();
   try {
-    await backend.sendMessage(roomId, threadRoot, `Réunion Visio : rejoignez la salle ${url}`);
+    const text = `Réunion Visio : rejoignez la salle ${url}`;
+    await followed(roomId, threadRoot, backend.sendMessage(roomId, threadRoot, text));
     return null;
   } catch (e) {
     return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
