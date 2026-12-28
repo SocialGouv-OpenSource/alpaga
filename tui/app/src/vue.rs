@@ -800,8 +800,8 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
         "Message".to_owned()
     };
     let mut saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
-    if let Some(qui) = appli.qui_ecrit(&vue.room_id).filter(|_| vue.thread_root.is_none()) {
-        saisie = saisie.title(Line::from(format!(" {qui} ").italic()).right_aligned());
+    if let Some(texte) = appli.a_dire_sur_la_saisie(&vue.room_id, vue.thread_root.as_deref()) {
+        saisie = saisie.title(Line::from(format!(" {texte} ").italic()).right_aligned());
     }
     let zone_saisie = saisie.inner(bas);
     frame.render_widget(saisie, bas);

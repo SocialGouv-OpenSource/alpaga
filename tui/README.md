@@ -97,6 +97,8 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
 
+Les messages d'un canal partent dans l'ordre où vous les écrivez, fils compris. Si l'un attend plus d'une demi-seconde, « Envoi en cours… » s'affiche au bord de la saisie. Un message refusé est annoncé en bas de l'écran, et son texte revient dans la saisie, devant ce que vous y avez écrit depuis.
+
 ### Inviter quelqu'un
 
 `i` dans la liste, ou Ctrl+L puis Tab dans un canal, ouvre « Inviter ». Les personnes que vous connaissez sont proposées tout de suite, dans le même ordre que dans l'app : celles de vos conversations privées, les plus récentes d'abord, puis les membres des canaux de l'équipe ouverte. L'annuaire de Tchap vient dessous, quand vous le demandez.
