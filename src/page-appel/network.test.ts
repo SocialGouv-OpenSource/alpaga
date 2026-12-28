@@ -50,3 +50,29 @@ it("notre clé est renvoyée tant que la coupure dure, pas après un refus", asy
   await expect(other.encryptAndSendToDevice("type", [], {})).rejects.toThrow("interdit");
   expect(refused).toHaveBeenCalledTimes(1);
 });
+
+it("la nouvelle clé n'attend pas la fin des essais : ils continuent derrière", async () => {
+  vi.useFakeTimers();
+  try {
+    let reached = false;
+    const send = vi.fn(() => (reached ? Promise.resolve("envoyée") : Promise.reject(new ConnectionError("coupé"))));
+    const client = { encryptAndSendToDevice: send };
+    insistOnKeys(client);
+    let done = false;
+    void client.encryptAndSendToDevice().then(() => (done = true));
+    // La bibliothèque ne prend la nouvelle clé qu'une fois l'envoi rendu : une personne partie
+    // ne doit pas nous entendre pendant les trente essais.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(done).toBe(true);
+    const tried = send.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(send.mock.calls.length).toBeGreaterThan(tried);
+    reached = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const last = send.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(send.mock.calls.length).toBe(last);
+  } finally {
+    vi.useRealTimers();
+  }
+});

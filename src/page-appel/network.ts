@@ -39,14 +39,24 @@ export function nameOutages(widget: WidgetApi): void {
 
 /** Trente essais : au-delà, le serveur nous a retirés de l'appel, et d'autres clés partiront. */
 const KEY_TRIES = 30;
+/** Ce qu'on attend d'un envoi avant de laisser la bibliothèque passer à la nouvelle clé. */
+const KEY_WAIT_MS = 1_500;
 
 /**
  * L'envoi de notre clé, réessayé. matrix-js-sdk note l'échec et continue : l'autre ne nous
  * verrait ni ne nous entendrait, sans que rien le dise.
+ *
+ * La bibliothèque ne chiffre avec une nouvelle clé qu'une fois son envoi rendu. Au-delà de
+ * `patience`, il est rendu quand même et les essais continuent derrière : sinon une personne
+ * partie pourrait nous entendre aussi longtemps qu'ils durent.
  */
-export function insistOnKeys(client: Pick<MatrixClient, "encryptAndSendToDevice">, pause = 1_000): void {
+export function insistOnKeys(
+  client: Pick<MatrixClient, "encryptAndSendToDevice">,
+  pause = 1_000,
+  patience = KEY_WAIT_MS,
+): void {
   const send = client.encryptAndSendToDevice.bind(client);
-  client.encryptAndSendToDevice = async (...request) => {
+  const insist = async (request: Parameters<typeof send>) => {
     for (let attempt = 1; ; attempt++) {
       try {
         return await send(...request);
@@ -55,5 +65,11 @@ export function insistOnKeys(client: Pick<MatrixClient, "encryptAndSendToDevice"
         await new Promise((resolve) => setTimeout(resolve, pause));
       }
     }
+  };
+  client.encryptAndSendToDevice = (...request) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const given = new Promise<void>((resolve) => (timer = setTimeout(resolve, patience)));
+    // Un refus arrivé à temps est rendu à la bibliothèque, qui garde alors l'ancienne clé.
+    return Promise.race([insist(request), given]).finally(() => clearTimeout(timer)) as ReturnType<typeof send>;
   };
 }
