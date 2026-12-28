@@ -60,6 +60,21 @@ fn check_call_page() {
             index.display()
         );
     }
+    // Le fil de chiffrement est un fichier à part (`vite.config.appel.ts`) : sans lui, la page
+    // n'entrerait dans aucun appel.
+    let assets = page.join("assets");
+    println!("cargo::rerun-if-changed={}", assets.display());
+    let worker = std::fs::read_dir(&assets).into_iter().flatten().flatten().any(|file| {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("livekit-client.e2ee.worker-") && name.ends_with(".js")
+    });
+    if !worker {
+        println!(
+            "cargo::error={} : le fil de chiffrement manque à la page d'appel. Relancer `npm run build`.",
+            assets.display()
+        );
+    }
 }
 
 /// L'identifiant de l'app (`src/identite.rs`), lu comme Tauri le lit : la

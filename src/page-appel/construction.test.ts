@@ -26,4 +26,6 @@ it("la page d'appel ne prend pas le chiffrement de Matrix en WebAssembly, et joi
   expect(modules.filter((id) => id.includes("matrix-sdk-crypto-wasm"))).toEqual([]);
   expect(files.filter((file) => file.endsWith(".wasm"))).toEqual([]);
   expect(files).toContain("LICENCES.txt");
+  // Sans ce fichier, rien ne serait chiffré : `build.rs` s'arrête sur le même nom.
+  expect(files.filter((file) => /^assets\/livekit-client\.e2ee\.worker-.*\.js$/.test(file))).toHaveLength(1);
 });
