@@ -7,13 +7,13 @@ devbox installe les outils du dépôt aux versions de la CI, et direnv les charg
 | Outil | Version | Pour |
 | --- | --- | --- |
 | Node.js | 22, comme la CI | l'interface et `npm run verifier` |
-| rustup | 1.29.4, avec Rust stable | le moteur et la TUI, rustfmt et clippy compris |
+| rustup | 1.29.4, qui installe la version de Rust de `rust-toolchain.toml` | le moteur et la TUI, rustfmt et clippy compris |
 | gitleaks | 8.30.1, comme la CI | le contrôle « Contenu interdit » avant un commit |
 | cargo-audit | 0.23.0 | l'audit des dépendances Rust |
 
 Les versions exactes sont dans `devbox.lock`, et la liste dans `devbox.json`.
 
-`devbox.json` range Rust dans `~/.rustup` (`RUSTUP_HOME`), comme une installation habituelle : la chaîne est partagée entre les worktrees. Sans ce réglage, le plugin rustup de devbox en poserait une par copie de devbox, soit 1,6 Go par worktree. S'il n'y a pas encore de chaîne par défaut, le premier chargement pose Rust stable.
+`devbox.json` range Rust dans `~/.rustup` (`RUSTUP_HOME`), comme une installation habituelle : la chaîne est partagée entre les worktrees. Sans ce réglage, le plugin rustup de devbox en poserait une par copie de devbox, soit 1,6 Go par worktree. S'il n'y a pas encore de chaîne par défaut, le premier chargement pose Rust stable, qui ne sert que hors du dépôt : dans le dépôt, `rust-toolchain.toml` l'emporte, avec ou sans devbox, et rustup installe sa version au premier `cargo`.
 
 ## Installer, une fois par poste
 
@@ -49,4 +49,4 @@ Pour se passer de la garde, mettre `export ALPAGA_DEVBOX_SANS_VALIDATION=1` dans
 
 ## Changer la version d'un outil
 
-Changer sa version dans `devbox.json`, lancer `devbox install`, puis commiter `devbox.json` et `devbox.lock` ensemble. Node et gitleaks restent alignés sur la CI : `node-version` dans les workflows, `GITLEAKS_VERSION` dans `.github/workflows/contenu-interdit.yml`. Pour gitleaks, `outils/contenu-interdit.essai.sh` le vérifie à chaque PR : il échoue si les deux versions diffèrent.
+Changer sa version dans `devbox.json`, lancer `devbox install`, puis commiter `devbox.json` et `devbox.lock` ensemble. Rust fait exception : sa version n'est que dans `rust-toolchain.toml`, lu aussi par la CI et les builds, et Dependabot ouvre une PR quand une nouvelle sort. Node et gitleaks restent alignés sur la CI : `node-version` dans les workflows, `GITLEAKS_VERSION` dans `.github/workflows/contenu-interdit.yml`. Pour gitleaks, `outils/contenu-interdit.essai.sh` le vérifie à chaque PR : il échoue si les deux versions diffèrent.
