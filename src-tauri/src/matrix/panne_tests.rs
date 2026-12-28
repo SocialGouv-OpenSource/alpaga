@@ -556,3 +556,100 @@ async fn coffre(serveur: &Serveur) {
     reponse("/account_data/m.secret_storage.key.abc$", 200, cle).mount(serveur.faux.server()).await;
     reponse("/account_data/", 404, absente).mount(serveur.faux.server()).await;
 }
+
+// ---- relecture croisée avant la 0.4.29
+
+/// Se déconnecter pendant une panne : l'app rend l'écran de connexion sans attendre le
+/// serveur un quart d'heure, et la session quitte l'appareil.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relecture_deconnexion_pendant_une_panne() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    let (_, _) = relancer(&mut bench).await;
+    serveur.tombe(TOUT).await;
+    let debut = Instant::now();
+    let mut sortie = tokio::spawn(bench.service.clone().logout());
+    let finie = tokio::time::timeout(Duration::from_secs(60), &mut sortie).await.is_ok();
+    let moteur = tokio::time::timeout(Duration::from_secs(1), bench.service.client()).await.is_ok();
+    let recues = serveur.faux.server().received_requests().await.unwrap();
+    let demandes = recues.iter().filter(|requete| requete.url.path().ends_with("/logout")).count();
+    let rangee = bench.stored().is_some();
+    // Sans cela, le banc attendrait lui-même la fin de la déconnexion pour se fermer.
+    sortie.abort();
+    assert!(
+        finie,
+        "après {:?} : {demandes} demandes de déconnexion, session rangée {rangee}, moteur libre {moteur}, dernier état {:?}",
+        debut.elapsed(),
+        etats(&bench).last()
+    );
+}
+
+/// Lancée sans réseau, puis le réseau revient : la sauvegarde des clés pas ouverte ici se
+/// dit, comme après une panne du serveur.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relecture_sauvegarde_non_ouverte_dite_au_retour_du_reseau() {
+    let serveur = Serveur::new(true).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.coupe(TOUT).await;
+    let (_, deja) = relancer(&mut bench).await;
+    attendre_ouverte(&bench, true, false).await;
+    bench
+        .until_emitted(|| {
+            bench.emitted("sync-status").split_off(deja).contains(&json!(false)).then_some(()).ok_or("panne".into())
+        })
+        .await;
+    serveur.revient();
+    bench
+        .until_emitted(|| {
+            (bench.emitted("sync-status").last() == Some(&json!(true))).then_some(()).ok_or("retour".into())
+        })
+        .await;
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    let etat = bench.emitted("session").pop().unwrap();
+    assert_eq!(etat["keysMissing"], true, "15 s après le retour : {etat}");
+}
+
+/// La clé tapée pendant que le réseau manque n'est pas dite incorrecte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relecture_cle_tapee_sans_reseau() {
+    let (serveur, mut bench) = session_non_verifiee().await;
+    let deja = etats(&bench).len();
+    bench.reopen_app();
+    tauri::async_runtime::spawn(bench.service.clone().restore());
+    attendre_etat(&bench, deja, "needsRecovery").await;
+    serveur.coupe(TOUT).await;
+    let refus = tokio::time::timeout(
+        PATIENCE,
+        bench.service.recover("EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE4d".into()),
+    )
+    .await;
+    println!("{refus:?}");
+    let etat = bench.emitted("session").pop().unwrap();
+    assert!(!etat["error"].as_str().unwrap_or_default().contains("incorrecte"), "{etat}");
+}
+
+/// La synchronisation arrêtée juste après son départ s'arrête vraiment, le serveur
+/// répondant toujours.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relecture_arret_juste_apres_le_depart() {
+    let serveur = Serveur::new(false).await;
+    Mock::given(method("POST"))
+        .and(path_regex("/sync$"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "pos": "1" })).set_delay(Duration::from_millis(200)),
+        )
+        .with_priority(2)
+        .mount(serveur.faux.server())
+        .await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // Témoin : arrêtée en pleine marche, elle s'arrête.
+    tokio::time::timeout(Duration::from_secs(20), sync.stop()).await.expect("arrêt en pleine marche");
+    for tour in 0..200 {
+        sync.start().await;
+        let arret = tokio::time::timeout(Duration::from_secs(20), sync.stop()).await;
+        assert!(arret.is_ok(), "tour {tour} : toujours pas arrêtée après 20 s");
+    }
+}
