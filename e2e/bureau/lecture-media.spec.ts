@@ -126,6 +126,14 @@ for (const [cas, deplacement] of [
   test(`durée ${cas} : le son s'écoute quand même, depuis le début (#1484)`, async ({ page, depart }) => {
     await page.addInitScript((deplacement) => {
       Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => Infinity });
+      // Dans WebKit, une première lecture lancée pendant un déplacement peut rester bloquée (#1590).
+      const { play } = HTMLMediaElement.prototype;
+      const appels: boolean[] = [];
+      Object.assign(window, { enDeplacement: appels });
+      HTMLMediaElement.prototype.play = function () {
+        appels.push(this.seeking);
+        return play.call(this);
+      };
       if (!deplacement) Object.defineProperty(HTMLMediaElement.prototype, "seekable", { get: () => ({ length: 0 }) });
     }, deplacement);
     await ouvrirDemo(page, depart);
@@ -134,8 +142,96 @@ for (const [cas, deplacement] of [
     await expect.poll(temps).toBeGreaterThan(1);
     expect(await temps()).toBeLessThan(20);
     await expect(lecteur.getByRole("button", { name: "Pause" })).toBeVisible();
+    const enDeplacement = await page.evaluate(() => (window as unknown as { enDeplacement: boolean[] }).enDeplacement);
+    expect(enDeplacement).not.toContain(true);
     // Le temps écoulé, sans durée inventée.
     await expect(lecteur.locator(".media-time")).toHaveText(/^0:0[1-9]$/);
     await expect(lecteur.getByRole("slider")).toHaveAttribute("aria-valuetext", /^\d+ secondes?$/);
   });
 }
+
+test("au clavier, une touche part de la dernière position demandée, même si le navigateur rend l'ancienne (#1590)", async ({
+  page,
+  depart,
+}) => {
+  // WebKit sous Linux : juste après un déplacement, `currentTime` peut encore valoir l'ancienne position.
+  await page.addInitScript(() => {
+    const vrai = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "currentTime")!;
+    let ancienne: number | null = null;
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", {
+      get() {
+        return ancienne ?? vrai.get!.call(this);
+      },
+      set(v: number) {
+        ancienne = this.paused ? vrai.get!.call(this) : null;
+        vrai.set!.call(this, v);
+      },
+    });
+  });
+  await ouvrirDemo(page, depart);
+  const lecteur = await ecouter(page, 80);
+  await lecteur.getByRole("button", { name: "Pause" }).click();
+  const position = lecteur.getByRole("slider", { name: "Position" });
+  for (const [touche, dit] of [
+    ["Home", "0 seconde"],
+    ["PageUp", "15 secondes"],
+    ["PageUp", "30 secondes"],
+    ["PageDown", "15 secondes"],
+    ["ArrowRight", "20 secondes"],
+  ]) {
+    await position.press(touche);
+    await expect(position).toHaveAttribute("aria-valuetext", `${dit} sur 1 minute 20 secondes`);
+  }
+});
+
+test("« Pause » pendant que la lecture attend la fin d'un déplacement : le son ne repart pas (#1590)", async ({ page, depart }) => {
+  // Retient les fins de déplacement (`seeked`) quand l'essai le demande, puis les rend.
+  await page.addInitScript(() => {
+    const w = Object.assign(window, { retenir: false, retenus: [] as EventTarget[] });
+    document.addEventListener(
+      "seeked",
+      (e) => {
+        if (!w.retenir || !e.target) return;
+        e.stopImmediatePropagation();
+        w.retenus.push(e.target);
+      },
+      true,
+    );
+  });
+  const retenir = () => page.evaluate(() => void Object.assign(window, { retenir: true }));
+  const rendre = async () => {
+    await page.waitForFunction(() => (window as unknown as { retenus: EventTarget[] }).retenus.length > 0);
+    await page.evaluate(() => {
+      const w = window as unknown as { retenir: boolean; retenus: EventTarget[] };
+      w.retenir = false;
+      w.retenus.splice(0).forEach((son) => son.dispatchEvent(new Event("seeked")));
+    });
+  };
+  await ouvrirDemo(page, depart);
+  const lecteur = await ecouter(page, 80);
+  const lire = lecteur.getByRole("button", { name: "Lire" });
+  const pause = lecteur.getByRole("button", { name: "Pause" });
+  const enPause = () => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.paused);
+  await pause.click();
+
+  // Du bout, « Lire » revient d'abord au début : le bouton dit déjà « Pause », et l'appuyer annule.
+  await lecteur.getByRole("slider").press("End");
+  await expect.poll(() => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.seeking)).toBe(false);
+  await retenir();
+  await lire.click();
+  await pause.click();
+  await rendre();
+  await expect(lire).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await enPause()).toBe(true);
+
+  // Sans « Pause », la lecture part bien à l'arrivée.
+  await lecteur.getByRole("slider").press("End");
+  await expect.poll(() => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.seeking)).toBe(false);
+  await retenir();
+  await lire.click();
+  expect(await enPause()).toBe(true);
+  await rendre();
+  await expect.poll(enPause).toBe(false);
+  await expect(pause).toBeVisible();
+});

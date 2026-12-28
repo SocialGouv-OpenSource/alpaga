@@ -1441,7 +1441,8 @@ export async function setChannelUnread(roomId: string, unread: boolean, hold = t
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
     // L'accusé de lecture prévu juste avant ne part plus, même si l'on quitte le canal avant
-    // son heure : la garde ci-dessus tombe en changeant de canal (#827).
+    // son heure : la garde ci-dessus tombe en changeant de canal, ou en revenant à la liste
+    // au téléphone (#827, #1535).
     const key = tlKey(roomId, null);
     window.clearTimeout(markTimers.get(key));
     markTimers.delete(key);
@@ -4521,7 +4522,15 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId) void closeInEngine(s.channelId).catch(() => {});
+  const left = s.channelId;
+  if (left) {
+    void closeInEngine(left).catch(() => {});
+    // En sortir comme en changeant de canal (#1535) : la garde du « non lu » tombe, et la marque
+    // « non lu à partir d’ici » relue pendant cette visite aussi. La liste garde le canal non lu
+    // jusqu’au retour, qui le lit.
+    if (heldUnread === left) heldUnread = null;
+    if (unreadFromSeen.has(left)) forgetUnreadFrom(left);
+  }
   setState({ channelId: null });
 }
 
