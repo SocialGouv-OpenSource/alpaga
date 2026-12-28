@@ -341,6 +341,7 @@ function Waiting({ text }: { text: string }) {
 function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => void }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(error);
   return (
     <form
       className="welcome-form"
@@ -348,7 +349,9 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
         e.preventDefault();
         if (!key.trim()) return;
         setBusy(true);
-        await recover(key);
+        // Effacée pendant l’essai : la même phrase, rendue deux fois, est de nouveau annoncée.
+        setRefusal(null);
+        setRefusal(await recover(key));
         setBusy(false);
       }}
     >
@@ -373,7 +376,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
           cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
         </p>
       </div>
-      <ErrorBox text={error} />
+      <ErrorBox text={refusal} />
       <button type="submit" className="btn btn-primary" disabled={!key.trim() || busy}>
         {busy ? "Vérification…" : "Vérifier cette session"}
       </button>
