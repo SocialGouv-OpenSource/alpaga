@@ -33,6 +33,8 @@ use super::{
 use crate::storage::StoredSession;
 
 const CANAL: &str = "!canal:localhost";
+/// Le nom du compte dans ce canal, que la base locale garde.
+const NOM: &str = "Compte d'essai";
 /// Le temps laissé à une session non vérifiée pour s'ouvrir à tort.
 const ATTENTE: Duration = Duration::from_secs(5);
 
@@ -105,6 +107,42 @@ impl Serveur {
     fn revient(&self) {
         self.panne.store(false, Ordering::Relaxed);
     }
+
+    /// Le serveur accepte les connexions, et ne répond plus à rien (#1548).
+    async fn se_tait(&self) {
+        self.panne.store(true, Ordering::Relaxed);
+        let panne = self.panne.clone();
+        Mock::given(any())
+            .and(move |_: &Request| panne.load(Ordering::Relaxed))
+            .respond_with(ResponseTemplate::new(200).set_delay(PATIENCE * 10))
+            .with_priority(1)
+            .mount(self.faux.server())
+            .await;
+    }
+
+    /// Le nom et l'avatar du compte, changés quand `change` devient vrai.
+    async fn profil(&self, change: Arc<AtomicBool>) {
+        for (champ, cle, avant, apres) in [
+            ("displayname", "displayname", NOM, "Nom changé ailleurs"),
+            ("avatar_url", "avatar_url", "mxc://localhost/avant", "mxc://localhost/apres"),
+        ] {
+            let change = change.clone();
+            Mock::given(method("GET"))
+                .and(path_regex(format!("/profile/.*/{champ}$")))
+                .respond_with(move |_: &Request| {
+                    let valeur = if change.load(Ordering::Relaxed) { apres } else { avant };
+                    ResponseTemplate::new(200).set_body_json(json!({ cle: valeur }))
+                })
+                .mount(self.faux.server())
+                .await;
+        }
+    }
+
+    /// Demandes du nom ou de l'avatar du compte, reçues depuis le début.
+    async fn demandes_du_profil(&self) -> usize {
+        let recues = self.faux.server().received_requests().await.unwrap();
+        recues.iter().filter(|requete| requete.url.path().contains("/profile/")).count()
+    }
 }
 
 fn compte() -> OwnedUserId {
@@ -153,6 +191,8 @@ async fn session_verifiee(serveur: &Serveur) -> Bench {
     let chiffrement = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
     let etat_du_canal = canal["state"]["events"].as_array_mut().unwrap();
     etat_du_canal.push(state("m.room.encryption", "", &me, "$chiffrement", chiffrement));
+    let membre = json!({ "membership": "join", "displayname": NOM });
+    etat_du_canal.push(state("m.room.member", &me, &me, "$nom", membre));
     sync(&bench, &serveur.faux, json!({ "next_batch": "s1", "rooms": { "join": { CANAL: canal } } })).await;
     let client = bench.service.client().await.unwrap();
     client.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
@@ -164,6 +204,8 @@ async fn session_verifiee(serveur: &Serveur) -> Bench {
         })
         .await;
     assert_eq!(client.encryption().verification_state().get(), VerificationState::Verified);
+    // Le SDK garde l'avatar lu sur le serveur, s'il y en a un.
+    let _ = client.account().get_avatar_url().await;
     drop(client);
     bench.close_app().await;
     bench
@@ -234,6 +276,38 @@ async fn session_verifiee_lancee_pendant_une_panne() {
     let repond = tokio::time::timeout(PATIENCE, first_sync(&sync)).await;
     assert_eq!(repond, Ok(true), "le serveur est revenu, la synchronisation non");
     assert!(!etats(&bench)[deja..].contains(&"needsRecovery".to_owned()), "{:?}", etats(&bench));
+}
+
+/// Le serveur accepte les connexions et ne répond jamais (#1548) : l'app s'ouvre sans
+/// attendre le nom ni l'avatar du compte, avec ceux que l'appareil connaît. Au retour du
+/// serveur, ils se corrigent sans relancer l'app.
+/// L'ordre fait la preuve : à l'ouverture, les premières demandes n'ont pas abouti. Un
+/// moteur qui les attend les a déjà refaites trois fois.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nom_et_avatar_du_compte_sans_attendre_le_serveur() {
+    let serveur = Serveur::new(false).await;
+    let change = Arc::new(AtomicBool::new(false));
+    serveur.profil(change.clone()).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.se_tait().await;
+    let demandes = serveur.demandes_du_profil().await;
+    let (deja, _) = relancer(&mut bench).await;
+    let refaites = serveur.demandes_du_profil().await - demandes;
+    assert!(refaites <= 2, "ouverte après {refaites} demandes du nom et de l'avatar");
+    let ouverte = bench.emitted("session").split_off(deja).into_iter().find(|etat| etat["kind"] == "ready").unwrap();
+    assert_eq!((&ouverte["displayName"], &ouverte["avatar"]), (&json!(NOM), &json!("mxc://localhost/avant")));
+    rooms_when(&bench, "canal de la base locale", |rooms| channel(rooms, CANAL).is_some()).await;
+
+    change.store(true, Ordering::Relaxed);
+    serveur.revient();
+    bench
+        .until_emitted(|| {
+            let etat = bench.emitted("session").pop().unwrap();
+            (etat["displayName"] == "Nom changé ailleurs" && etat["avatar"] == "mxc://localhost/apres")
+                .then_some(())
+                .ok_or(format!("nouveau nom et nouvel avatar attendus : {etat}"))
+        })
+        .await;
 }
 
 /// Le serveur répond, sauf sur la sauvegarde des clés, qui n'est pas ouverte sur cet

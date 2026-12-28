@@ -95,7 +95,7 @@ use matrix_sdk_ui::{
     eyeball_im::{Vector, VectorDiff},
     room_list_service::{RoomListItem, State as RoomListState, filters::new_filter_non_left},
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
-    sync_service::SyncService,
+    sync_service::{State as SyncState, SyncService},
     timeline::{
         EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, Message as TimelineMessage, MsgLikeKind,
         PollState, Profile, ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode,
@@ -305,6 +305,11 @@ struct Focused {
     focus: Focus,
 }
 
+/// Nom et avatar du compte sans réponse du serveur : première attente avant de les
+/// redemander, puis la plus longue (#1548).
+const PROFILE_RETRY: Duration = Duration::from_secs(5);
+const PROFILE_LAST_RETRY: Duration = Duration::from_secs(300);
+
 /// Messages chargés autour du message visé (#614), de chaque côté.
 const FOCUS_CONTEXT: u16 = 20;
 
@@ -376,7 +381,7 @@ impl Verifying {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Me {
     user_id: String,
     display_name: String,
@@ -983,15 +988,10 @@ impl MatrixService {
         // Relevées avant la synchronisation : celles que la base gardait (#1169).
         let invitations = client.invited_rooms();
         sync.start().await;
-        // Les deux à la fois : serveur en panne, chacune fait trois essais (#1544).
-        let account = client.account();
-        let (name, avatar) = tokio::join!(account.get_display_name(), account.get_avatar_url());
-        let display_name = person_name(name.ok().flatten().as_deref(), &user_id);
-        let avatar = match avatar {
-            Ok(avatar) => avatar,
-            Err(_) => account.get_cached_avatar_url().await.ok().flatten(),
-        };
-        let avatar = avatar.map(|url| url.to_string());
+        // Ce que l'appareil connaît du compte : `profile_task` demande le reste au serveur,
+        // que l'ouverture n'attend pas (#1548).
+        let display_name = person_name(stored_name(&client).await.as_deref(), &user_id);
+        let avatar = client.account().get_cached_avatar_url().await.ok().flatten().map(|url| url.to_string());
         *self.me.lock().unwrap() = Some(Me { user_id, display_name, avatar });
         // Réglages des notifications par canal : Tchap web et Element les
         // changent aussi, dans les règles de notification du compte.
@@ -1051,6 +1051,8 @@ impl MatrixService {
         // De même pour la vérification : elle ouvre l'app, parfois aussitôt (#1544),
         // et l'interface demande alors un canal à la session.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().verification_task(active.client.clone())));
+        let profile = self.clone().profile_task(active.client.clone(), active.sync.clone());
+        active.tasks.push(tauri::async_runtime::spawn(profile));
         // Mentions récentes (#629) : l'historique notifié par le serveur, une fois.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
@@ -1180,7 +1182,10 @@ impl MatrixService {
         if self.verification_busy.load(Ordering::Relaxed) {
             return;
         }
-        let Some(me) = self.me.lock().unwrap().clone() else { return };
+        // Verrou tenu jusqu'au bout : un nom reçu entre-temps (`show_me`) n'est pas
+        // recouvert par celui d'avant (#1548).
+        let session = self.me.lock().unwrap();
+        let Some(me) = session.clone() else { return };
         let current = self.session_state();
         if !matches!(
             current,
@@ -1820,19 +1825,50 @@ impl MatrixService {
         Ok(())
     }
 
+    /// Nom et avatar du compte, demandés au serveur une fois l'app ouverte (#1548). Sans
+    /// réponse, ils sont redemandés quand la synchronisation repart, ou après un délai.
+    async fn profile_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
+        let account = client.account();
+        let mut states = sync.state();
+        let mut delay = PROFILE_RETRY;
+        loop {
+            let before = self.me.lock().unwrap().clone();
+            let (name, avatar) = tokio::join!(account.get_display_name(), account.get_avatar_url());
+            if let (Some(name), Some(avatar)) = (profile_answer(name), profile_answer(avatar)) {
+                let Some(me) = self.me.lock().unwrap().clone() else { return };
+                // Changés ici pendant la demande : la réponse date peut-être d'avant.
+                if before.as_ref() != Some(&me) {
+                    continue;
+                }
+                let name = person_name(name.as_deref(), &me.user_id);
+                return self.show_me(Some(name), avatar.map(|url| url.to_string()));
+            }
+            let retry = tokio::time::sleep(delay);
+            pin_mut!(retry);
+            loop {
+                tokio::select! {
+                    () = &mut retry => {
+                        delay = (delay * 2).min(PROFILE_LAST_RETRY);
+                        break;
+                    }
+                    Some(state) = states.next() => if matches!(state, SyncState::Running) { break },
+                }
+            }
+        }
+    }
+
     /// Nom (s'il est donné) et avatar du menu du compte, s'ils ont changé.
     fn show_me(&self, display_name: Option<String>, avatar: Option<String>) {
-        let me = {
-            let mut me = self.me.lock().unwrap();
-            let Some(me) = me.as_mut() else { return };
-            let display_name = display_name.unwrap_or_else(|| me.display_name.clone());
-            if me.display_name == display_name && me.avatar == avatar {
-                return;
-            }
-            me.display_name = display_name;
-            me.avatar = avatar;
-            me.clone()
-        };
+        // Verrou tenu jusqu'au bout, comme dans `apply_verification`.
+        let mut session = self.me.lock().unwrap();
+        let Some(me) = session.as_mut() else { return };
+        let display_name = display_name.unwrap_or_else(|| me.display_name.clone());
+        if me.display_name == display_name && me.avatar == avatar {
+            return;
+        }
+        me.display_name = display_name;
+        me.avatar = avatar;
+        let me = me.clone();
         let verified = match &*self.state.lock().unwrap() {
             SessionState::Ready { verified, .. } => *verified,
             _ => return,
@@ -4582,6 +4618,29 @@ pub(crate) fn person_name(name: Option<&str>, user_id: &str) -> String {
         .flatten()
         .find(|name| notifications::readable(name))
         .unwrap_or_else(|| user_id.to_owned())
+}
+
+/// Le nom du compte que la base locale connaît : celui de ses salons.
+async fn stored_name(client: &Client) -> Option<String> {
+    let me = client.user_id()?;
+    // Un compte sans nom n'en a dans aucun salon : inutile de tous les lire.
+    for room in client.joined_rooms().iter().take(20) {
+        let member = room.get_member_no_sync(me).await.ok().flatten();
+        if let Some(name) = member.as_ref().and_then(|member| member.display_name()) {
+            return Some(name.to_owned());
+        }
+    }
+    None
+}
+
+/// Ce que le serveur répond d'un champ du profil : sa valeur, ou rien s'il n'est pas
+/// rempli, ce que le serveur dit par un 404. `None` : pas de réponse, à redemander.
+fn profile_answer<T>(result: matrix_sdk::Result<Option<T>>) -> Option<Option<T>> {
+    match result {
+        Ok(value) => Some(value),
+        Err(e) if e.as_client_api_error().is_some_and(|api| api.status_code.as_u16() == 404) => Some(None),
+        Err(_) => None,
+    }
 }
 
 /// Nombre de réponses que le serveur joint à la racine d'un fil.
