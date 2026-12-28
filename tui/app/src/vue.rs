@@ -185,6 +185,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::sondages::dessiner_la_cloture(frame, cloture);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
+    } else if let Some(inviter) = &appli.inviter {
+        crate::inviter::dessiner(frame, appli, inviter);
     } else if let Some(membres) = &appli.membres {
         crate::membres::dessiner(frame, appli, membres);
     } else if let Some(alertes) = &appli.alertes {
@@ -266,7 +268,7 @@ pub(crate) fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 21] = [
     ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
@@ -275,6 +277,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("n", "nouveau message direct"),
     ("m et f", "vos mentions, et vos fils"),
     ("l", "liste des membres du canal"),
+    ("i", "inviter quelqu’un dans le canal"),
     ("o", "fichiers du canal"),
     ("g", "vos rappels et messages enregistrés"),
     ("u", "marquer le canal comme non lu, ou comme lu"),
