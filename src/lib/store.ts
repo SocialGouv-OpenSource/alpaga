@@ -310,10 +310,11 @@ export interface TimelineState {
   focus?: TimelineFocus | null;
 }
 
-/** Messages épinglés d’un canal et droit d’en épingler. */
+/** Messages épinglés d’un canal, droit d’en épingler, et si leur lecture est finie (#1382). */
 export interface PinsState {
   items: Message[];
   canPin: boolean;
+  complete: boolean;
 }
 
 export interface RailTeam {
@@ -1686,7 +1687,9 @@ async function bind() {
     rooms: onRooms,
     timeline: onTimeline,
     pins: (update: PinsUpdate) =>
-      setState((s) => ({ pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin } } })),
+      setState((s) => ({
+        pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin, complete: update.complete } },
+      })),
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
     // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
     verification: (update) => state.verification && setState({ verification: update }),
