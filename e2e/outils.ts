@@ -27,6 +27,7 @@ export const test = base.extend<Options & Clavier>({
   // Tout `tap` attend d'abord l'écran immobile (#796), dès la première page de chaque essai,
   // et dit ensuite s'il a duré assez pour que l'app y voie un appui long (#889).
   page: async ({ page }, use) => {
+    await page.addInitScript(rendreMuet);
     await page.addInitScript(noterLesTouchers);
     tapImmobile(page);
     await use(page);
@@ -216,6 +217,98 @@ function noterLesTouchers() {
     },
     true,
   );
+}
+
+/**
+ * Dans la page, avant tout script : rend l'essai muet, partout et à chaque passage
+ * (#1617). WebKit joue le son même sans fenêtre, et un relevé répété d'un message
+ * vocal rejouait sans fin une note de 440 Hz dans les haut-parleurs du poste.
+ *
+ * - Sons et vidéos à volume de sortie nul, même en lecture automatique (qui ne
+ *   passe pas par `play()`) et hors de la page (`new Audio()`). `muted` n'est pas
+ *   touché (des essais le lisent), et `.volume` garde la valeur voulue (d'autres
+ *   la lisent) : seul le volume réel, celui qui sort, est forcé à zéro.
+ * - Web Audio : ce qui est relié à la sortie (`AudioDestinationNode`) passe par un
+ *   gain nul ; un oscillateur relié à un flux (faux micro) garde son signal.
+ *
+ * `e2e/coque/outils.ts` la reprend telle quelle : fonction autonome, sans
+ * référence extérieure, car `addInitScript` la sérialise. `sans-son.spec.ts` la garde.
+ */
+export function rendreMuet() {
+  // Web Audio : un gain nul devant les haut-parleurs. Le dernier gain posé est
+  // exposé (`__gainVersSortie`) pour que l'essai de la garde le vérifie sans jouer.
+  const noeud = window.AudioNode;
+  const sortie = window.AudioDestinationNode;
+  if (noeud && sortie) {
+    const connecter = noeud.prototype.connect;
+    const versNoeud = connecter as (this: AudioNode, cible: AudioNode, sortie?: number, entree?: number) => AudioNode;
+    noeud.prototype.connect = function (this: AudioNode, ...args: [AudioNode | AudioParam, number?, number?]) {
+      const cible = args[0];
+      if (cible instanceof sortie) {
+        const gain = cible.context.createGain();
+        gain.gain.value = 0;
+        versNoeud.call(gain, cible);
+        versNoeud.call(this, gain);
+        (window as unknown as { __gainVersSortie?: GainNode }).__gainVersSortie = gain;
+        return cible;
+      }
+      return (connecter as (...a: [AudioNode | AudioParam, number?, number?]) => AudioNode).apply(this, args);
+    } as typeof connecter;
+  }
+
+  // <audio>/<video> et new Audio() : volume de sortie nul, `muted` et `.volume` intacts.
+  const media = HTMLMediaElement.prototype;
+  const desc = Object.getOwnPropertyDescriptor(media, "volume");
+  if (desc?.get && desc.set) {
+    const lire = desc.get;
+    const ecrire = desc.set;
+    const voulu = new WeakMap<HTMLMediaElement, number>();
+    Object.defineProperty(media, "volume", {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get(this: HTMLMediaElement) {
+        return voulu.has(this) ? (voulu.get(this) as number) : 1;
+      },
+      set(this: HTMLMediaElement, v: number) {
+        voulu.set(this, v);
+        ecrire.call(this, 0);
+      },
+    });
+    // Le volume réel (natif), pour l'essai de la garde.
+    Object.defineProperty(window, "__volumeReel", { configurable: true, value: (el: HTMLMediaElement) => lire.call(el) });
+    // Tout élément qui charge un son part à zéro, même en lecture automatique : son
+    // `loadstart` arrive avant le son, et un écouteur en capture sur la fenêtre
+    // l'attrape pour les éléments de la page.
+    window.addEventListener(
+      "loadstart",
+      (e) => {
+        if (e.target instanceof HTMLMediaElement) ecrire.call(e.target, 0);
+      },
+      true,
+    );
+    // `new Audio()` n'est pas dans la page : son `loadstart` n'y remonte pas.
+    const Son = window.Audio;
+    if (Son) {
+      const SonMuet = function (...args: ConstructorParameters<typeof Audio>) {
+        const el = new Son(...args);
+        ecrire.call(el, 0);
+        el.addEventListener("loadstart", () => ecrire.call(el, 0), true);
+        return el;
+      } as unknown as typeof Audio;
+      SonMuet.prototype = Son.prototype;
+      window.Audio = SonMuet;
+    }
+    // Un élément créé par createElement("audio"), jamais mis dans la page, puis lu par
+    // play() : son loadstart n'atteint pas la fenêtre et le constructeur Audio ne le voit
+    // pas. On met le volume réel à zéro juste avant de lire. Une surcouche d'essai
+    // (son-notifications) s'ajoute par-dessus et appelle celle-ci : l'ordre tient, car
+    // rendreMuet est posée en premier.
+    const jouer = media.play;
+    media.play = function (this: HTMLMediaElement) {
+      ecrire.call(this, 0);
+      return jouer.call(this);
+    };
+  }
 }
 
 /**
