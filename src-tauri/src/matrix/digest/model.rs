@@ -10,11 +10,11 @@
 //! La dernière exécution et les repères se rangent dans une seule valeur
 //! ([`Progress`]) : ils avancent ensemble, ou pas du tout.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::{DigestItem, DigestRun};
+use super::{DigestExclusion, DigestItem, DigestRun};
 
 /// Le dossier des lancements d'iterion, dans celui de la base du compte : il
 /// part avec elle à la déconnexion.
@@ -127,6 +127,8 @@ pub(super) struct Batch {
     pub(super) rooms: u32,
     /// Canaux sautés : lecture en échec, ou plus longue que son délai.
     pub(super) skipped: u32,
+    /// Canaux exclus au moment de les lire, par raison : ni lus, ni sautés.
+    pub(super) excluded: HashMap<DigestExclusion, u32>,
     /// Des messages, ou la fin d'un message trop long, sont restés hors du
     /// lot, faute de place.
     pub(super) truncated: bool,

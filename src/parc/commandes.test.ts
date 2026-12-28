@@ -65,6 +65,38 @@ describe("commandes du PARC", () => {
     expect(lire("plus de 100 millions")).toEqual({ action: "inconnu" });
   });
 
+  it("dicté, un ordre d'audience se dit seul ; dans une conversation, il ne fait rien", () => {
+    const [million, cent] = ["Plus d’un million d’utilisateurs par an", "Plus de 100 000 utilisateurs par an"];
+    for (const [phrase, titre] of [
+      ["Plus d’un million d’utilisateurs", million],
+      ["plus d'1 million", million],
+      ["Plus de 1 000 000 d’usagers par an.", million],
+      ["Affiche-moi les applications qui ont plus d’un million d’utilisateurs, s'il vous plaît", million],
+      ["Quels produits ont plus d’un million d’agents ?", million],
+      ["Tous les produits avec plus d’un million d’utilisateurs", million],
+      ["Montre ceux qui ont plus d’un million d’utilisateurs", million],
+      ["Montre les produits de plus de 100 000", cent],
+      ["Les produits à plus de cent mille utilisateurs", cent],
+      ["Produits de plus de 100 mille personnes", cent],
+    ] as const) {
+      expect(lire(phrase, { dicte: true }), phrase).toMatchObject({ action: "groupe", titre });
+      expect(lire(phrase), phrase).toMatchObject({ action: "groupe", titre });
+    }
+    for (const phrase of [
+      "On a dépensé plus d’un million",
+      "Plus d’un million d’euros",
+      "Plus d’un million d’utilisateurs, c’est beaucoup",
+      "Il y a plus d’un million d’utilisateurs",
+      "qui ont plus d’un million d’utilisateurs",
+      "Les produits ont coûté plus de 100 000",
+      "Les produits qui ont plus de 100 000 bugs",
+      "Ouvre une enveloppe de plus de 100 000 euros",
+    ]) {
+      expect(lire(phrase, { dicte: true }), phrase).toEqual({ action: "inconnu" });
+      expect(lire(phrase), phrase).toMatchObject({ action: "groupe" });
+    }
+  });
+
   it("remonter, revenir au mur, passer au suivant", () => {
     for (const phrase of ["Dézoome", "dézoomer", "retour", "Fermez la fiche"]) expect(lire(phrase), phrase).toEqual({ action: "retour" });
     for (const phrase of ["Retour au mur", "accueil", "affiche tout", "vue d’ensemble", "dézoome complètement", "  "])

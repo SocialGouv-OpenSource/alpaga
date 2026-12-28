@@ -1,0 +1,21 @@
+{
+  "productName": "Alpaga Essai Voix",
+  "mainBinaryName": "alpaga-essai-voix",
+  "identifier": "fr.gouv.social.alpaga.essai-voix",
+  "bundle": {
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": false,
+    "icon": ["icons/essai/128x128.png", "icons/essai/128x128@2x.png", "icons/essai/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": null
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["fr.gouv.social.alpaga.essai-voix"] }
+    }
+  }
+}
