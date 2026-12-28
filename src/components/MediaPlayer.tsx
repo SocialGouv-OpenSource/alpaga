@@ -64,7 +64,7 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
   const probing = useRef<{ resume: boolean } | null>(null);
   /** Une seule recherche par fichier : introuvable, la durée reste vide, et le son s'écoute quand même. */
   const probed = useRef(false);
-  /** Lecture demandée pendant un déplacement : elle part à son arrivée. */
+  /** Lecture demandée pendant un déplacement : elle part à son arrivée, sauf si « Pause » l'annule avant. */
   const waiting = useRef(false);
   /**
    * Le dernier endroit demandé, tant que la lecture n'en est pas repartie. Sous Linux, WebKit rend
@@ -104,10 +104,19 @@ export function MediaPlayer({ kind, src, label, autoPlay, playRef, onError }: Pr
     // Dans WebKit, une première lecture lancée pendant un déplacement reste parfois bloquée là, sans
     // erreur, bouton sur « Pause » (#1590).
     waiting.current = el.seeking;
-    if (waiting.current) return;
+    if (waiting.current) {
+      setPlaying(true);
+      return;
+    }
     void el.play().catch(() => {});
   };
-  const toggle = () => (media.current?.paused ? play() : media.current?.pause());
+  const toggle = () => {
+    if (waiting.current) {
+      waiting.current = false;
+      setPlaying(false);
+    } else if (media.current?.paused) play();
+    else media.current?.pause();
+  };
 
   /** La position a changé. Pendant la lecture, le curseur qui a le focus se tait : sinon, il parlerait chaque seconde. */
   const follow = () => {
