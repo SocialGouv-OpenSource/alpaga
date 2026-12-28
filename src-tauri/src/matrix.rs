@@ -3417,9 +3417,12 @@ impl MatrixService {
     pub async fn timeline_close(&self, room_id: String, thread_root: Option<String>) {
         let key = Self::key(&room_id, thread_root.as_deref());
         // Canal ouvert sur un ancien message (#614) : la dernière position lue
-        // n'avance pas jusqu'à lui, ce qui la ferait reculer.
+        // n'avance pas jusqu'à lui, ce qui la ferait reculer. La marque se retire
+        // une fois la session tenue, comme elle se pose : un message visé qui
+        // arrive pendant l'attente la reposerait (#1615).
+        let mut guard = self.active.lock().await;
         let focused = self.focused.lock().unwrap().remove(&key).is_some();
-        if let Some(active) = self.active.lock().await.as_mut() {
+        if let Some(active) = guard.as_mut() {
             let focusing = thread_root.is_none().then(|| Self::focusing_key(&room_id));
             for key in [Some(&key), focusing.as_ref()].into_iter().flatten() {
                 if let Some(opening) = active.openings.remove(key).and_then(|opening| opening.upgrade()) {

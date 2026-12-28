@@ -343,6 +343,39 @@ async fn les_fichiers_d_un_canal_qui_attend_ne_retiennent_pas_les_autres() {
     finie(fichiers, "fichiers du canal lent").await.unwrap();
 }
 
+/// Fermé juste quand le message visé arrive (#1615) : le canal n'est plus dit ouvert sur lui.
+/// Sinon, ses messages ne seraient pas marqués comme lus à la visite suivante.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canal_ferme_quand_le_message_vise_arrive() {
+    let essai = Essai::new().await;
+    essai.repond();
+    let service = &essai.bench.service;
+    let ancien = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$ancien", "origin_server_ts": 1,
+        "room_id": LENT, "content": { "msgtype": "m.text", "body": "Ancien" },
+    });
+    let autour =
+        json!({ "event": ancien, "events_before": [], "events_after": [], "state": [], "start": "a", "end": "b" });
+    let reponse = ResponseTemplate::new(200).set_body_json(autour).set_delay(Duration::from_millis(500));
+    Mock::given(method("GET")).and(path_regex("/context/")).respond_with(reponse).mount(essai.serveur.server()).await;
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    let vise = tokio::spawn(service.clone().timeline_focus(LENT.into(), "$ancien".into()));
+    essai.attendre("messages autour", |requete| requete.url.path().contains("/context/")).await;
+    // Une autre commande tient la session : les deux attendent leur tour, dans cet ordre.
+    let tenu = service.active.lock().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let ferme = {
+        let service = service.clone();
+        tokio::spawn(async move { service.timeline_close(LENT.into(), None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    drop(tenu);
+    finie(vise, "message visé").await.unwrap();
+    finie(ferme, "fermeture").await;
+    assert!(!essai.lent_ouvert().await);
+    assert!(!service.is_focused(LENT), "fermé, et encore dit ouvert sur un message : ses accusés ne partiront plus");
+}
+
 /// La liste des membres, demandée à l'ouverture d'un canal, arrive après la déconnexion
 /// (#1612) : aucun nom n'en reste pour la session suivante, et rien n'est redemandé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
