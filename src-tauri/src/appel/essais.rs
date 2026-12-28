@@ -487,17 +487,17 @@ fn ce_que_rejoindre_repond() {
     assert_eq!(told(Joining::AutreService { participants: 3 }), json!({ "suite": "autreService", "participants": 3 }));
 }
 
-/// Seule une entrée attend le serveur ; et s'il ne répond pas, elle est refusée.
+/// Seule une entrée attend le serveur ; et s'il ne répond pas, elle ne part pas.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_entree_attend_le_serveur_et_rien_d_autre() {
     let (server, _bench, room) = banc::room_in_a_call().await;
     let reads = || async { banc::call_reads(&server).await.len() };
     for written in [Written::Other, Written::Presence(seat("r1", false)), Written::DelayedEntry] {
-        assert_eq!(call_state(&room, &written).await, Ok(CallNow::default()), "{written:?}");
+        assert_eq!(call_state(&room, &written, CHECK_DELAY).await, Ok(CallNow::default()), "{written:?}");
     }
     assert_eq!(reads().await, 0);
     // Le faux serveur ne dit rien du salon : on ne se rabat pas sur la base locale.
-    assert!(call_state(&room, &Written::Presence(seat("r2", true))).await.is_err());
+    assert!(call_state(&room, &Written::Presence(seat("r2", true)), CHECK_DELAY).await.is_err());
     assert_eq!(reads().await, 1);
 }
 
@@ -700,13 +700,34 @@ async fn rien_ne_suit_une_entree_avant_sa_reponse() {
     line.answer(&departure).await;
 }
 
+/// Sans les présences du serveur, rien ne part ; mais ce n'est pas un refus. Une rentrée
+/// tentée quand le réseau revient à peine se redemande, comme après une coupure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn des_presences_illisibles_font_attendre_l_entree_sans_la_refuser() {
+    for cut in [false, true] {
+        let mut line = line_with(Patience { read: Duration::from_millis(500), ..PATIENCE }).await;
+        if cut {
+            banc::call_cut(&line.server).await;
+        } else {
+            banc::call_says(&line.server, true, false, Duration::from_secs(2)).await;
+        }
+        let entry = line.enter();
+        let answer = line.answer(&entry).await;
+        let why = answer["error"]["message"].as_str().expect("la raison");
+        assert!(!why.starts_with("Alpaga "), "coupure {cut}\u{a0}: {why}");
+        assert!(answer["error"].get("matrix_api_error").is_none(), "{answer}");
+        assert_eq!(line.presences_written().await, 0);
+    }
+}
+
 /// Sans réponse à une demande précédente, on ne sait pas ce que le serveur en a
 /// fait : l'entrée est refusée, et la page la refera. La page tient pour définitif un
 /// refus qui commence par « Alpaga », et arrête l'appel : celui-ci n'est qu'une attente,
 /// qui se réessaie comme une coupure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_demande_sans_reponse_fait_refuser_l_entree_suivante() {
-    let mut line = line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_secs(5) }).await;
+    let mut line =
+        line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_secs(5), ..PATIENCE }).await;
     banc::slow_write(&line.server, Duration::from_millis(900)).await;
     line.leave();
     let entry = line.enter();
@@ -723,7 +744,7 @@ async fn une_demande_sans_reponse_fait_refuser_l_entree_suivante() {
 async fn une_entree_tardive_dans_un_appel_vide_ferme_l_onglet() {
     // Réponse en retard, puis réponse qui ne vient pas à temps.
     for answer in [Duration::from_secs(5), Duration::from_millis(300)] {
-        let mut line = line_with(Patience { answer, late: Duration::from_millis(100) }).await;
+        let mut line = line_with(Patience { answer, late: Duration::from_millis(100), ..PATIENCE }).await;
         banc::call_says(&line.server, true, false, Duration::ZERO).await;
         banc::call_says(&line.server, false, true, Duration::ZERO).await;
         banc::slow_write(&line.server, Duration::from_millis(600)).await;
@@ -736,7 +757,7 @@ async fn une_entree_tardive_dans_un_appel_vide_ferme_l_onglet() {
 /// seule, qui redit sa présence, n'est pas fermée pour une réponse lente.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_entree_tardive_ne_ferme_pas_un_appel_qui_continue() {
-    let late = Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100) };
+    let late = Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100), ..PATIENCE };
     let mut line = line_with(late).await;
     banc::call_says(&line.server, true, false, Duration::ZERO).await;
     banc::call_says(&line.server, true, true, Duration::ZERO).await;

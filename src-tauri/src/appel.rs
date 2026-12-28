@@ -783,13 +783,13 @@ fn queue(app: &AppHandle, widget_id: &str, item: Queued) {
 
 /// Ce que le serveur dit de l'appel, s'il faut le savoir pour juger cette demande :
 /// une entrée. Une autre ne demande rien au réseau.
-async fn call_state(room: &Room, written: &Written) -> Result<CallNow, &'static str> {
+async fn call_state(room: &Room, written: &Written, patience: Duration) -> Result<CallNow, &'static str> {
     if !matches!(written, Written::Presence(Presence { enters: true, .. })) {
         return Ok(CallNow::default());
     }
-    match tokio::time::timeout(CHECK_DELAY, call_now(room)).await {
+    match tokio::time::timeout(patience, call_now(room)).await {
         Ok(Ok(now)) => Ok(now),
-        _ => Err("Alpaga n’a pas pu vérifier que l’appel est toujours là."),
+        _ => Err(UNREAD),
     }
 }
 
@@ -801,12 +801,15 @@ struct Patience {
     answer: Duration,
     /// Passé ce temps, la réponse à une entrée est dite tardive.
     late: Duration,
+    /// Au plus, pour lire les présences avant une entrée.
+    read: Duration,
 }
 
 /// Au plus, pour retirer les présences à la fin d'un appel.
 const LEAVE_DELAY: Duration = Duration::from_secs(5);
 
-const PATIENCE: Patience = Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5) };
+const PATIENCE: Patience =
+    Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5), read: CHECK_DELAY };
 
 /// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
 trait Desk: Send + Sync {
@@ -895,8 +898,13 @@ async fn alone(room: &Room) -> bool {
     matches!(tokio::time::timeout(CHECK_DELAY, call_now(room)).await, Ok(Ok(now)) if !now.others)
 }
 
-/// Une attente, et non un refus : la page tient pour définitif ce qui commence par
-/// « Alpaga », et réessaie le reste comme après une coupure.
+// Deux attentes, et non des refus : la page tient pour définitif ce qui commence par
+// « Alpaga », et réessaie le reste comme après une coupure.
+
+/// Les présences n'ont pas pu être lues : délai dépassé, réseau coupé, serveur en panne.
+const UNREAD: &str = "L’appel n’a pas pu être vérifié auprès du serveur Matrix.";
+
+/// Une demande précédente est encore sans réponse.
 const WAITING: &str = "Le serveur Matrix n’a pas encore répondu à une demande précédente.";
 
 /// Passe les demandes de la page au pilote, dans leur ordre. Le pilote les exécute une
@@ -922,7 +930,7 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
             _ => None,
         };
         let state = if entry.is_none() || unanswered.settle(patience.answer).await {
-            call_state(&room, &written).await
+            call_state(&room, &written, patience.read).await
         } else {
             Err(WAITING)
         };

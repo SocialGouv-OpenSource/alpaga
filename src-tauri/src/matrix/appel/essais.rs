@@ -445,6 +445,18 @@ pub(crate) async fn call_says(server: &MatrixMockServer, others: bool, ours: boo
         .await;
 }
 
+/// La connexion est coupée à chaque lecture des présences.
+pub(crate) async fn call_cut(server: &MatrixMockServer) {
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .and(body_partial_json(json!({ "conn_id": CALL_READ })))
+        .respond_with_err(|_: &matrix_sdk::test_utils::wiremock::Request| std::io::Error::other("coupure"))
+        // Devant la réponse vide que le banc donne à la synchronisation de l'app.
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+}
+
 /// La prochaine écriture d'état n'a sa réponse qu'au bout de `after`.
 pub(crate) async fn slow_write(server: &MatrixMockServer, after: Duration) {
     Mock::given(method("PUT"))
