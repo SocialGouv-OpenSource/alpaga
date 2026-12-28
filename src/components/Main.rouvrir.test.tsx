@@ -21,10 +21,11 @@ vi.hoisted(() => {
 
 const LONG = "!long:exemple.org";
 const OTHER = "!autre:exemple.org";
-const HISTORY = 300;
 /** Messages d'un canal qui vient d'être ouvert, puis de chaque remontée. */
 const WINDOW = 50;
 const PAGE = 40;
+/** Une seule remontée atteint le début : plus que les messages gardés, sans rien de trop à dessiner. */
+const HISTORY = WINDOW + PAGE;
 /** Le moteur met un moment à répondre. */
 const DELAY = 200;
 
