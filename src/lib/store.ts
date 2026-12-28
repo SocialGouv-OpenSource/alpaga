@@ -804,10 +804,23 @@ export const tlKey = (roomId: string, threadRoot: string | null) => (threadRoot 
 // ------------------------------------------------------------------ dérivés
 
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
-/** Salon « Général » d'un espace : toujours en tête, comme la place publique de Mattermost. */
-export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
-export const byName = (a: Channel, b: Channel) =>
-  Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
+/** « Projet / Général » en ses parties, sans les espaces qui entourent « / ». */
+const nameParts = (c: Channel) => c.name.split("/").map((part) => part.trim()).filter(Boolean);
+/** « Général », avec ou sans accents, majuscules ou « # » devant. */
+const isGeneral = (part: string) => /^#?\s*general\b/.test(fold(part));
+/**
+ * Par nom, partie par partie (#1581) : un canal vient avant ceux qu'il contient, puis « Général »,
+ * comme la place publique de Mattermost, puis l'ordre alphabétique.
+ */
+export const byName = (a: Channel, b: Channel) => {
+  const left = nameParts(a);
+  const right = nameParts(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const order = collator.compare(left[i], right[i]);
+    if (order) return Number(isGeneral(right[i])) - Number(isGeneral(left[i])) || order;
+  }
+  return left.length - right.length;
+};
 /** Place gelée d’un canal (#857) : hors de « Non lus », dedans, ou dedans parmi les mentionnés. */
 export type HeldPlace = boolean | "mention";
 const heldPlace = (c: Channel): HeldPlace => (c.mentions > 0 ? "mention" : c.unread);
