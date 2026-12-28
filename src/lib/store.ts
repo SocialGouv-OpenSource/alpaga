@@ -49,11 +49,13 @@ import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploa
 import type {
   Account,
   Attachment,
+  AvailableUpdate,
   Backend,
   BrowseItem,
   Channel,
   DigestState,
   DoNotDisturb,
+  MacNeeds,
   Member,
   MemberRole,
   Members,
@@ -491,6 +493,8 @@ export type UpdateStatus =
   | { kind: "checking" }
   | { kind: "current" }
   | { kind: "available"; version: string; notes: string | null }
+  /** Le macOS de ce Mac est trop ancien pour cette version (#1431) : rien à installer. */
+  | ({ kind: "blocked"; version: string } & MacNeeds)
   /** `percent` : inconnu tant que la taille de l’archive ne l’est pas. */
   | { kind: "installing"; version: string; percent: number | null }
   /** `version` : la mise à jour trouvée, qu’on peut réessayer d’installer. */
@@ -800,10 +804,23 @@ export const tlKey = (roomId: string, threadRoot: string | null) => (threadRoot 
 // ------------------------------------------------------------------ dérivés
 
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
-/** Salon « Général » d'un espace : toujours en tête, comme la place publique de Mattermost. */
-export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
-export const byName = (a: Channel, b: Channel) =>
-  Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
+/** « Projet / Général » en ses parties, sans les espaces qui entourent « / ». */
+const nameParts = (c: Channel) => c.name.split("/").map((part) => part.trim()).filter(Boolean);
+/** « Général », avec ou sans accents, majuscules ou « # » devant. */
+const isGeneral = (part: string) => /^#?\s*general\b/.test(fold(part));
+/**
+ * Par nom, partie par partie (#1581) : un canal vient avant ceux qu'il contient, puis « Général »,
+ * comme la place publique de Mattermost, puis l'ordre alphabétique.
+ */
+export const byName = (a: Channel, b: Channel) => {
+  const left = nameParts(a);
+  const right = nameParts(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const order = collator.compare(left[i], right[i]);
+    if (order) return Number(isGeneral(right[i])) - Number(isGeneral(left[i])) || order;
+  }
+  return left.length - right.length;
+};
 /** Place gelée d’un canal (#857) : hors de « Non lus », dedans, ou dedans parmi les mentionnés. */
 export type HeldPlace = boolean | "mention";
 const heldPlace = (c: Channel): HeldPlace => (c.mentions > 0 ? "mention" : c.unread);
@@ -1064,13 +1081,16 @@ export async function checkForUpdate(asked = false) {
     const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
-    setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
+    setState({ update: found ? foundUpdate(found) : { kind: "current" } });
   } catch (e) {
     // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
     if (asked && checking())
       setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
+
+const foundUpdate = ({ version, notes, needs }: AvailableUpdate): UpdateStatus =>
+  needs ? { kind: "blocked", version, ...needs } : { kind: "available", version, notes };
 
 const installing = () => state.update.kind === "installing";
 const checking = () => state.update.kind === "checking";

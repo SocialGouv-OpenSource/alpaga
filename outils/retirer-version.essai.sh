@@ -61,11 +61,16 @@ CURL
 chmod +x "$D/bin/gh" "$D/bin/curl"
 
 archives="Alpaga-macOS.app.tar.gz Alpaga-Windows-x64-setup.exe Alpaga-Windows-x64.msi Alpaga-Linux-x64.AppImage"
+# L'archive du Mac doit dire son macOS minimal (#1431) : la même pour toutes les versions.
+mkdir -p "$D/app/Alpaga.app/Contents"
+echo '<plist version="1.0"><dict><key>LSMinimumSystemVersion</key><string>13.0</string></dict></plist>' > "$D/app/Alpaga.app/Contents/Info.plist"
+tar -czf "$D/mac.tar.gz" -C "$D/app" Alpaga.app
 version() { # version <X.Y.Z> <pré-version ?>
   local d="$VERSIONS/v$1" f
   mkdir -p "$d/fichiers"
   jq -n --arg n "Alpaga v$1" --argjson p "$2" '{name: $n, isDraft: false, isPrerelease: $p}' > "$d/infos"
   for f in $archives Alpaga-macOS.dmg Alpaga-Linux-x64.deb Alpaga-Android.apk; do echo "$f" > "$d/fichiers/$f"; done
+  cp "$D/mac.tar.gz" "$d/fichiers/Alpaga-macOS.app.tar.gz"
   for f in $archives; do
     printf 'untrusted comment: essai\nsignature\ntrusted comment: timestamp:1\tfile:%s\tversion:%s\nglobale\n' "$f" "$1" |
       base64 | tr -d '\n' > "$d/fichiers/$f.sig"
