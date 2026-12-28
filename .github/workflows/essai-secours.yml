@@ -1,0 +1,127 @@
+# Essai jetable de #1647 : les conditions du secours, sur des machines Linux.
+name: Essai du secours
+on:
+  push:
+    branches: [essai/devops-1647-secours]
+permissions: {}
+jobs:
+  premier-reussi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs: { echec: "${{ steps.echec.outputs.echec }}" }
+    steps:
+      - run: echo bon
+      - { if: failure(), id: echec, run: 'echo "echec=oui" >> "$GITHUB_OUTPUT"' }
+  premier-rate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs: { echec: "${{ steps.echec.outputs.echec }}" }
+    steps:
+      - run: exit 1
+      - { if: failure(), id: echec, run: 'echo "echec=oui" >> "$GITHUB_OUTPUT"' }
+  premier-delai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs: { echec: "${{ steps.echec.outputs.echec }}" }
+    steps:
+      - run: sleep 600
+      - { if: failure(), id: echec, run: 'echo "echec=oui" >> "$GITHUB_OUTPUT"' }
+  # La machine jetable se coupe elle-même du service, après avoir envoyé un premier fichier.
+  premier-perdu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs: { echec: "${{ steps.echec.outputs.echec }}" }
+    steps:
+      - run: echo "premier" > binaire
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: binaire-perdu, path: binaire, overwrite: true }
+      - run: sudo pkill -9 -f 'Runner.(Listener|Worker)'; sleep 3000
+      - { if: failure(), id: echec, run: 'echo "echec=oui" >> "$GITHUB_OUTPUT"' }
+  secours-reussi:
+    needs: premier-reussi
+    if: ${{ !cancelled() && (needs.premier-reussi.result == 'cancelled' || (needs.premier-reussi.result == 'failure' && needs.premier-reussi.outputs.echec != 'oui')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "secours" > binaire
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: binaire-reussi, path: binaire, overwrite: true }
+  suite-reussi:
+    needs: [premier-reussi, secours-reussi]
+    if: ${{ !cancelled() && (needs.premier-reussi.result == 'success' || needs.secours-reussi.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "premier $P, echec « $E », secours $S"
+        env: { P: "${{ needs.premier-reussi.result }}", E: "${{ needs.premier-reussi.outputs.echec }}", S: "${{ needs.secours-reussi.result }}" }
+      - if: ${{ needs.secours-reussi.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: binaire-reussi }
+      - if: ${{ needs.secours-reussi.result == 'success' }}
+        run: grep -x secours binaire
+  secours-rate:
+    needs: premier-rate
+    if: ${{ !cancelled() && (needs.premier-rate.result == 'cancelled' || (needs.premier-rate.result == 'failure' && needs.premier-rate.outputs.echec != 'oui')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "secours" > binaire
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: binaire-rate, path: binaire, overwrite: true }
+  suite-rate:
+    needs: [premier-rate, secours-rate]
+    if: ${{ !cancelled() && (needs.premier-rate.result == 'success' || needs.secours-rate.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "premier $P, echec « $E », secours $S"
+        env: { P: "${{ needs.premier-rate.result }}", E: "${{ needs.premier-rate.outputs.echec }}", S: "${{ needs.secours-rate.result }}" }
+      - if: ${{ needs.secours-rate.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: binaire-rate }
+      - if: ${{ needs.secours-rate.result == 'success' }}
+        run: grep -x secours binaire
+  secours-delai:
+    needs: premier-delai
+    if: ${{ !cancelled() && (needs.premier-delai.result == 'cancelled' || (needs.premier-delai.result == 'failure' && needs.premier-delai.outputs.echec != 'oui')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "secours" > binaire
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: binaire-delai, path: binaire, overwrite: true }
+  suite-delai:
+    needs: [premier-delai, secours-delai]
+    if: ${{ !cancelled() && (needs.premier-delai.result == 'success' || needs.secours-delai.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "premier $P, echec « $E », secours $S"
+        env: { P: "${{ needs.premier-delai.result }}", E: "${{ needs.premier-delai.outputs.echec }}", S: "${{ needs.secours-delai.result }}" }
+      - if: ${{ needs.secours-delai.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: binaire-delai }
+      - if: ${{ needs.secours-delai.result == 'success' }}
+        run: grep -x secours binaire
+  secours-perdu:
+    needs: premier-perdu
+    if: ${{ !cancelled() && (needs.premier-perdu.result == 'cancelled' || (needs.premier-perdu.result == 'failure' && needs.premier-perdu.outputs.echec != 'oui')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "secours" > binaire
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: binaire-perdu, path: binaire, overwrite: true }
+  suite-perdu:
+    needs: [premier-perdu, secours-perdu]
+    if: ${{ !cancelled() && (needs.premier-perdu.result == 'success' || needs.secours-perdu.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: echo "premier $P, echec « $E », secours $S"
+        env: { P: "${{ needs.premier-perdu.result }}", E: "${{ needs.premier-perdu.outputs.echec }}", S: "${{ needs.secours-perdu.result }}" }
+      - if: ${{ needs.secours-perdu.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: binaire-perdu }
+      - if: ${{ needs.secours-perdu.result == 'success' }}
+        run: grep -x secours binaire
