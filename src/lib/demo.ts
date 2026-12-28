@@ -87,6 +87,8 @@ const DIRECTORY: Person[] = [
   { userId: "@antoine.bernard:demo", name: "Antoine Bernard", avatar: null, email: null, external: false },
   { userId: "@elodie.fontaine:demo", name: "Élodie Fontaine", avatar: null, email: null, external: false },
   { userId: "@paul.durand:externe.demo", name: "Paul Durand (prestataire)", avatar: null, email: null, external: true },
+  // Externe que personne ne connaît : dans aucun canal.
+  { userId: "@nora.lemoine:externe.demo", name: "Nora Lemoine (partenaire)", avatar: null, email: null, external: true },
 ];
 
 /** Membre fictif ; les droits sur lui se calculent à la lecture. */
@@ -191,6 +193,23 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
+
+/**
+ * `?envoi-lent` dans l'adresse (essais, maquettes) : un message met deux secondes à entrer dans
+ * la conversation, comme derrière un autre qui attend son aperçu (#1631). `?refus-envoi` : après
+ * ces deux secondes, il est refusé. Avec `=signal`, pour un essai qui ne dépende pas de la
+ * vitesse de la machine : le plus ancien message attend l'événement `demo-envoi` de la page.
+ */
+const SENDING = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const SLOW_SENDING = SENDING.get("envoi-lent") ?? SENDING.get("refus-envoi");
+const REFUSED_SENDING = SENDING.has("refus-envoi");
+const heldSends: (() => void)[] = [];
+if (SLOW_SENDING === "signal") window.addEventListener("demo-envoi", () => heldSends.shift()?.());
+const slowSending = () =>
+  new Promise<void>((done) => {
+    if (SLOW_SENDING === "signal") heldSends.push(done);
+    else setTimeout(done, 2000);
+  });
 
 /**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
@@ -1300,14 +1319,19 @@ export function createDemoBackend(): Backend {
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
       if (!UNVERIFIED) return;
-      if (!key.trim().startsWith("Es")) {
-        session = {
-          kind: "needsRecovery",
-          userId: ME,
-          error: "Clé de récupération incorrecte. Vérifiez-la et réessayez.",
-        };
-        handlers?.session(session);
-        throw new Error("clé de récupération refusée");
+      const refusal =
+        navigator.onLine === false
+          ? "Le serveur ne répond pas : la vérification n’a pas pu se terminer. Votre clé n’a pas été refusée. Vérifiez votre connexion, puis réessayez."
+          : key.trim().startsWith("Es")
+            ? null
+            : "Clé de récupération incorrecte. Vérifiez-la et réessayez.";
+      if (refusal) {
+        // Comme le moteur : l’app déjà ouverte le reste.
+        if (session.kind !== "ready") {
+          session = { kind: "needsRecovery", userId: ME, error: refusal };
+          handlers?.session(session);
+        }
+        throw new Error(refusal);
       }
       session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
       handlers?.session(session);
@@ -1450,6 +1474,8 @@ export function createDemoBackend(): Backend {
         window.setTimeout(step, 120);
       }),
     sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
+      if (SLOW_SENDING !== null) await slowSending();
+      if (REFUSED_SENDING) throw new Error("refus de la démo");
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
@@ -1803,6 +1829,13 @@ export function createDemoBackend(): Backend {
         canMentionRoom: mine !== "member",
       };
     },
+    knownPeople: async (roomIds): Promise<Person[]> => {
+      const known = new Map<string, Person>();
+      for (const { userId, name, avatar, external, invited } of roomIds.flatMap((id) => place(id).seats))
+        if (userId !== ME && !invited && !ignoredUsers.has(userId)) known.set(userId, { userId, name, avatar, email: null, external });
+      return [...known.values()];
+    },
+    knownIgnored: async () => [...ignoredUsers],
     searchPeople: async (term): Promise<Person[]> => {
       const t = term.trim().toLowerCase();
       if (t.length < 2) return [];

@@ -223,7 +223,9 @@ impl MatrixService {
             Err(e) => {
                 // Une phrase d'ici, ou l'échec de la base locale : jamais le texte du serveur.
                 tracing::warn!("connexion à un autre serveur impossible : {e:#}");
-                Self::erase_store(dir).await;
+                if let Err(error) = Self::erase_store(dir).await {
+                    tracing::warn!("base de la connexion abandonnée pas effacée : {error}");
+                }
                 return Err(e);
             }
         };

@@ -1,9 +1,9 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   channelById,
@@ -75,7 +75,6 @@ import {
   saveRedList,
   saveRoomSettings,
   onOtherServer,
-  searchPeople,
   stopNotificationSound,
   selectTeam,
   sendTestNotification,
@@ -101,6 +100,7 @@ import {
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
+import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import {
@@ -143,6 +143,7 @@ import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
+import { usePeople } from "./usePeople";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
@@ -202,54 +203,13 @@ function DialogHead({ title, sub, onClose = closeModal }: { title: string; sub: 
 
 // ---------------------------------------------------------------- annuaire
 
-/** Recherche dans l’annuaire Tchap, 350 ms après la dernière frappe, dès 2 caractères. */
-export function usePeopleSearch(query: string) {
-  const [results, setResults] = useState<Person[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2) {
-      setResults(null);
-      setError(null);
-      setSearching(false);
-      return;
-    }
-    let alive = true;
-    setSearching(true);
-    const timer = window.setTimeout(() => {
-      searchPeople(term).then(
-        (found) => {
-          if (!alive) return;
-          setResults(found);
-          setError(null);
-          setSearching(false);
-        },
-        (e) => {
-          if (!alive) return;
-          setResults(null);
-          setError(errorText(e));
-          setSearching(false);
-        },
-      );
-    }, 350);
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [query]);
-
-  return { results, searching, error };
-}
-
 /** Ce que l’on sait d’une personne trouvée, sous son nom. */
 function personInfo(p: Person, noAccount: string) {
   if (!p.userId) return noAccount;
   return p.email ? "Compte Tchap trouvé pour cette adresse" : p.userId;
 }
 
-/** Une personne trouvée dans l’annuaire, son nom en entier (#1485), puis ce qu’on peut lui faire : `children`. */
+/** Une personne trouvée, son nom en entier (#1485), puis ce qu’on peut lui faire : `children`. */
 function PersonRow({ p, noAccount, error, children }: { p: Person; noAccount: string; error?: string | null; children: ReactNode }) {
   return (
     <div className="browse-row">
@@ -279,7 +239,7 @@ const score = (c: Channel | Team, q: string) => nameScore(c.name, q);
 type SwitchItem =
   | { kind: "channel"; c: Channel }
   | { kind: "team"; t: Team }
-  | { kind: "person"; p: Person }
+  | { kind: "person"; p: Person; from: "link" | "known" | "directory" }
   | { kind: "link"; href: string }
   | { kind: "message"; h: Hit }
   | { kind: "search"; text: string; count: number };
@@ -312,7 +272,6 @@ export function QuickSwitcher() {
   const text = query.trim();
   // Lien Tchap collé (vu dans un document, un courriel…) : il mène au canal ou à la personne.
   const permalink = useMemo(() => (scoped ? null : parsePermalink(query)), [query, scoped]);
-  const people = usePeopleSearch(permalink || scoped ? "" : query);
   // Les messages : sur le bureau ; le téléphone a son onglet Rechercher.
   const findMessages = !permalink && !IS_MOBILE && longEnough(text);
 
@@ -347,16 +306,18 @@ export function QuickSwitcher() {
   }, [allTeams, query, permalink, scoped]);
   const other = useStore(onOtherServer);
 
-  // Puis les personnes de l’annuaire, comme dans Element ; une conversation
-  // déjà listée ne revient pas en double.
-  const persons = useMemo((): Person[] => {
-    if (permalink?.kind === "user") {
-      const { id } = permalink;
-      return rooms.length ? [] : [{ userId: id, name: nameFromId(id), avatar: null, email: null, external: !other && isExternalUser(id) }];
-    }
+  // Puis les personnes, comme dans Element : celles que l’on connaît, et l’annuaire (#1582).
+  // Une conversation déjà listée ne revient pas en double.
+  const unlisted = useMemo(() => {
     const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
-    return (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 8);
-  }, [people.results, rooms, permalink]);
+    return (p: Person) => !!p.userId && !listed.has(p.userId);
+  }, [rooms]);
+  const people = usePeople(permalink || scoped ? "" : query, { limit: 5, directoryLimit: 8, accepts: unlisted });
+  const linked = useMemo((): Person[] => {
+    if (permalink?.kind !== "user" || rooms.length) return [];
+    const { id } = permalink;
+    return [{ userId: id, name: nameFromId(id), avatar: null, email: null, external: !other && isExternalUser(id) }];
+  }, [rooms, permalink, other]);
 
   const hits = useMemo(
     () => (findMessages ? searchHits(getState(), { ...NO_FILTERS, text, room: scope }) : []),
@@ -365,20 +326,22 @@ export function QuickSwitcher() {
     [findMessages, text, scope, timelines],
   );
 
-  const items: SwitchItem[] = useMemo(
-    () => [
-      ...rooms.map((c) => ({ kind: "channel" as const, c })),
-      ...teams.map((t) => ({ kind: "team" as const, t })),
-      ...persons.map((p) => ({ kind: "person" as const, p })),
-      ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: text }] : []),
-      // Puis les messages les plus récents, et de quoi les voir tous dans le panneau.
-      ...hits.slice(0, scoped ? 8 : 3).map((h) => ({ kind: "message" as const, h })),
-      ...(findMessages ? [{ kind: "search" as const, text, count: hits.length }] : []),
-    ],
-    [rooms, teams, persons, permalink, text, hits, findMessages, scoped],
-  );
+  const items: SwitchItem[] = [
+    ...rooms.map((c) => ({ kind: "channel" as const, c })),
+    ...teams.map((t) => ({ kind: "team" as const, t })),
+    ...linked.map((p) => ({ kind: "person" as const, p, from: "link" as const })),
+    ...people.known.map((p) => ({ kind: "person" as const, p, from: "known" as const })),
+    ...(permalink?.kind === "room" && !rooms.length ? [{ kind: "link" as const, href: text }] : []),
+    // Puis les messages les plus récents, et de quoi les voir tous dans le panneau.
+    ...hits.slice(0, scoped ? 8 : 3).map((h) => ({ kind: "message" as const, h })),
+    ...(findMessages ? [{ kind: "search" as const, text, count: hits.length }] : []),
+    // L’annuaire répond après tout le reste : en dernier, il ne déplace rien (#1582).
+    ...people.directory.map((p) => ({ kind: "person" as const, p, from: "directory" as const })),
+  ];
   const lookingUp = !permalink && !scoped && text.length >= 2;
   const firstMessage = items.findIndex((x) => x.kind === "message");
+  const firstKnown = items.findIndex((x) => x.kind === "person" && x.from === "known");
+  const firstOfDirectory = items.findIndex((x) => x.kind === "person" && x.from === "directory");
   const where = scoped ? channelTitle(scoped) : "";
   const title = scoped
     ? `Rechercher dans ${where}`
@@ -491,15 +454,20 @@ export function QuickSwitcher() {
         </div>
         <div className="switch-list" id="switch-list" role="listbox" aria-label="Résultats" ref={list}>
           {items.map((item, i) => [
-            // Intitulés avant la première équipe et la première personne de l’annuaire.
+            // Intitulés avant la première équipe et la première personne de chaque groupe.
             i === rooms.length && item.kind === "team" && (
               <div key="teams" className="switch-group" role="presentation">
                 Équipes
               </div>
             ),
-            i === rooms.length + teams.length && item.kind === "person" && !permalink && (
-              <div key="people" className="switch-group" role="presentation">
-                Personnes de l’annuaire Tchap
+            i === firstKnown && (
+              <div key="known" className="switch-group" role="presentation">
+                {KNOWN_PEOPLE}
+              </div>
+            ),
+            i === firstOfDirectory && (
+              <div key="directory" className="switch-group" role="presentation">
+                {firstKnown < 0 ? "Personnes de l’annuaire Tchap" : DIRECTORY_PEOPLE}
               </div>
             ),
             i === firstMessage && (
@@ -954,6 +922,52 @@ const nobodyFound = (other: boolean) =>
 
 const personKey = (p: Person) => p.userId ?? `email:${p.email}`;
 
+/**
+ * Les personnes trouvées (#1582) : celles que l’on connaît, tout de suite, puis l’annuaire dessous
+ * quand il répond. Le premier titre est là dès la première personne connue : ajouté avec l’annuaire,
+ * il ferait descendre la liste. En panne, l’annuaire laisse les personnes connues affichées.
+ */
+function FoundPeople({ people, children }: { people: ReturnType<typeof usePeople>; children: (p: Person) => ReactNode }) {
+  const { known, directory, searching, error, nobody } = people;
+  const other = useStore(onOtherServer);
+  const knownId = useId();
+  const directoryId = useId();
+  const both = known.length > 0 && directory.length > 0;
+  return (
+    <>
+      {known.length > 0 && (
+        <div role="group" aria-labelledby={knownId}>
+          <div className="browse-label" id={knownId}>
+            {KNOWN_PEOPLE}
+          </div>
+          {known.map(children)}
+        </div>
+      )}
+      {error && (
+        <p className="empty" role="alert">
+          {error}
+        </p>
+      )}
+      {nobody && <NoMatch>{nobodyFound(other)}</NoMatch>}
+      {directory.length > 0 && (
+        <div role={both ? "group" : undefined} aria-labelledby={both ? directoryId : undefined}>
+          {both && (
+            <div className="browse-label" id={directoryId}>
+              {DIRECTORY_PEOPLE}
+            </div>
+          )}
+          {directory.map(children)}
+        </div>
+      )}
+      {searching && (
+        <div className="history-status">
+          <div className="spinner" style={{ margin: "8px auto" }} />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function InviteDialog() {
   const roomId = useStore((s) => s.modalRoom ?? s.channelId);
   const isTeam = useStore((s) => s.teams.some((t) => t.id === (s.modalRoom ?? s.channelId)));
@@ -964,7 +978,13 @@ export function InviteDialog() {
   const other = useStore(onOtherServer);
   const [info, setInfo] = useState<Members | null>(null);
   const [query, setQuery] = useState("");
-  const { results, searching, error } = usePeopleSearch(query);
+  // Sans rien taper : les personnes connues que l’on peut inviter ici (#1582).
+  const suggest = useMemo(() => {
+    if (!info?.canInvite) return undefined;
+    const here = new Set(info.members.map((m) => m.userId));
+    return (p: Person) => !!p.userId && !here.has(p.userId) && (info.externalAllowed || !p.external);
+  }, [info]);
+  const people = usePeople(query, { suggest });
   // Par personne : "busy", "done" ou le message d’erreur de Tchap.
   const [rows, setRows] = useState<Record<string, string>>({});
   const [opening, setOpening] = useState<"idle" | "confirm" | "busy">("idle");
@@ -983,7 +1003,9 @@ export function InviteDialog() {
 
   const known = new Map((info?.members ?? []).map((m) => [m.userId, m]));
   const closedToExternals = (p: Person) => p.external && !(info?.externalAllowed ?? false);
-  const blocked = (results ?? []).some(closedToExternals);
+  // Une seule explication, juste avant la première personne concernée : au-dessus de la liste, elle
+  // ferait descendre les personnes déjà affichées quand l’annuaire apporte un externe (#1582).
+  const firstBlocked = [...people.known, ...people.directory].find(closedToExternals);
 
   const invite = async (p: Person) => {
     if (!roomId) return;
@@ -1003,6 +1025,33 @@ export function InviteDialog() {
     if (await openToExternals(roomId)) setInfo((i) => i && { ...i, externalAllowed: true, canOpenToExternals: false });
     setOpening("idle");
   };
+
+  const closedNote = (
+    <div className="note warn" style={{ margin: "12px 20px" }}>
+      <IconAlert />
+      <span>
+        {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
+        {info?.canOpenToExternals
+          ? `Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de ${isTeam ? "la" : "le"} refermer ensuite.`
+          : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
+        {info?.canOpenToExternals && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ display: "block", marginTop: 8 }}
+            disabled={opening === "busy"}
+            onClick={() => void openExternals()}
+          >
+            {opening === "busy"
+              ? "…"
+              : opening === "confirm"
+                ? "Confirmer : ouvrir définitivement"
+                : `Ouvrir ${isTeam ? "l’équipe" : "le canal"} aux externes`}
+          </button>
+        )}
+      </span>
+    </div>
+  );
 
   return (
     <Overlay label="Inviter des personnes" top={72}>
@@ -1028,7 +1077,7 @@ export function InviteDialog() {
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
             {other
               ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur)."
-              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez une adresse e-mail. Une personne sans compte Tchap reçoit l’invitation par e-mail."}
+              : "Cherchez un agent par son nom, ou saisissez une adresse e-mail. Une personne sans compte Tchap reçoit l’invitation par e-mail."}
           </p>
         </div>
         {info && !info.canInvite && (
@@ -1037,77 +1086,41 @@ export function InviteDialog() {
             <span>Seuls les modérateurs et les administrateurs de {place} peuvent y inviter des personnes.</span>
           </div>
         )}
-        {blocked && (
-          <div className="note warn" style={{ margin: "0 20px 12px" }}>
-            <IconAlert />
-            <span>
-              {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
-              {info?.canOpenToExternals
-                ? `Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de ${isTeam ? "la" : "le"} refermer ensuite.`
-                : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
-              {info?.canOpenToExternals && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ display: "block", marginTop: 8 }}
-                  disabled={opening === "busy"}
-                  onClick={() => void openExternals()}
-                >
-                  {opening === "busy"
-                    ? "…"
-                    : opening === "confirm"
-                      ? "Confirmer : ouvrir définitivement"
-                      : `Ouvrir ${isTeam ? "l’équipe" : "le canal"} aux externes`}
-                </button>
-              )}
-            </span>
-          </div>
-        )}
         <div className="browse-list">
-          {searching && (
-            <div className="history-status">
-              <div className="spinner" style={{ margin: "8px auto" }} />
-            </div>
-          )}
-          {error && !searching && (
-            <p className="empty" role="alert">
-              {error}
-            </p>
-          )}
-          {results && results.length === 0 && !searching && (
-            <NoMatch>{nobodyFound(other)}</NoMatch>
-          )}
-          {!searching &&
-            results?.map((p) => {
+          <FoundPeople people={people}>
+            {(p) => {
               const key = personKey(p);
               const state = rows[key];
               const member = p.userId ? known.get(p.userId) : undefined;
               return (
-                <PersonRow
-                  key={key}
-                  p={p}
-                  noAccount="Pas encore de compte Tchap : l’invitation partira par e-mail"
-                  error={state && state !== "busy" && state !== "done" ? state : null}
-                >
-                  {member ? (
-                    <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
-                  ) : state === "done" ? (
-                    <span className="msg-time">{p.userId ? "Invité ✓" : "E-mail envoyé ✓"}</span>
-                  ) : closedToExternals(p) ? (
-                    <span className="msg-time">Fermé aux externes</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={state === "busy" || !info?.canInvite}
-                      onClick={() => void invite(p)}
-                    >
-                      {state === "busy" ? "…" : "Inviter"}
-                    </button>
-                  )}
-                </PersonRow>
+                <Fragment key={key}>
+                  {p === firstBlocked && closedNote}
+                  <PersonRow
+                    p={p}
+                    noAccount="Pas encore de compte Tchap : l’invitation partira par e-mail"
+                    error={state && state !== "busy" && state !== "done" ? state : null}
+                  >
+                    {member ? (
+                      <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
+                    ) : state === "done" ? (
+                      <span className="msg-time">{p.userId ? "Invité ✓" : "E-mail envoyé ✓"}</span>
+                    ) : closedToExternals(p) ? (
+                      <span className="msg-time">Fermé aux externes</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={state === "busy" || !info?.canInvite}
+                        onClick={() => void invite(p)}
+                      >
+                        {state === "busy" ? "…" : "Inviter"}
+                      </button>
+                    )}
+                  </PersonRow>
+                </Fragment>
               );
-            })}
+            }}
+          </FoundPeople>
         </div>
         <div className="dialog-foot">
           <span className="grow">
@@ -2593,7 +2606,10 @@ function DoNotDisturbDialog() {
                 className="btn btn-secondary"
                 autoFocus={i === 0}
                 onClick={() => {
-                  void startDoNotDisturb(choice.until());
+                  // Au téléphone (#959), l'heure de fin se dit : le bureau la montre dans le menu du compte.
+                  void startDoNotDisturb(choice.until()).then((quiet) => {
+                    if (quiet && IS_MOBILE) notify(`Ne pas déranger ${doNotDisturbEnd(quiet.until)}.`);
+                  });
                   closeModal();
                 }}
               >
@@ -3109,23 +3125,29 @@ export function NewMessageDialog() {
   const other = useStore(onOtherServer);
   const channels = useStore((s) => s.channels);
   const [query, setQuery] = useState("");
-  const { results, searching, error } = usePeopleSearch(query);
-  const directs = useMemo(
-    () => channels.filter((c) => c.kind === "dm" && !c.invited && c.peer).sort(byRecency),
-    [channels],
-  );
-  const typing = query.trim().length >= 2;
+  const people = usePeople(query);
   // Sans recherche : les conversations récentes.
-  const people: Person[] = typing
-    ? (results ?? [])
-    : directs.slice(0, 8).map((c) => ({ userId: c.peer, name: c.name, avatar: c.avatar, email: null, external: false }));
-  const open = new Set(directs.map((c) => c.peer));
-  const first = people.find((p) => p.userId);
+  const recent = people.typing ? [] : people.directs.slice(0, 8);
+  const open = new Set(channels.filter((c) => c.kind === "dm" && !c.invited).map((c) => c.peer));
+  const first = [...recent, ...people.known, ...people.directory].find((p) => p.userId);
+  const row = (p: Person) => (
+    <PersonRow
+      key={personKey(p)}
+      p={p}
+      noAccount="Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail"
+    >
+      {p.userId && (
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
+          {open.has(p.userId) ? "Ouvrir" : "Écrire"}
+        </button>
+      )}
+    </PersonRow>
+  );
 
   return (
     <Overlay label="Nouveau message" top={72}>
       <div className="dialog dialog-wide">
-        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne de l’annuaire Tchap"} />
+        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne"} />
         <form
           style={{ padding: "0 20px 12px" }}
           onSubmit={(e) => {
@@ -3152,38 +3174,13 @@ export function NewMessageDialog() {
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
             {other
               ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur). La conversation est créée à l’envoi du premier message."
-              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
+              : "Cherchez un agent par son nom, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
           </p>
         </form>
         <div className="browse-list">
-          {!typing && people.length > 0 && <div className="browse-label">Conversations récentes</div>}
-          {searching && (
-            <div className="history-status">
-              <div className="spinner" style={{ margin: "8px auto" }} />
-            </div>
-          )}
-          {typing && error && !searching && (
-            <p className="empty" role="alert">
-              {error}
-            </p>
-          )}
-          {typing && results && results.length === 0 && !searching && (
-            <NoMatch>{nobodyFound(other)}</NoMatch>
-          )}
-          {!searching &&
-            people.map((p) => (
-              <PersonRow
-                key={personKey(p)}
-                p={p}
-                noAccount="Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail"
-              >
-                {p.userId && (
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
-                    {open.has(p.userId) ? "Ouvrir" : "Écrire"}
-                  </button>
-                )}
-              </PersonRow>
-            ))}
+          {recent.length > 0 && <div className="browse-label">Conversations récentes</div>}
+          {recent.map(row)}
+          <FoundPeople people={people}>{row}</FoundPeople>
         </div>
         <div className="dialog-foot">
           <span className="grow">Les conversations directes sont chiffrées.</span>
@@ -4247,6 +4244,12 @@ export function VisioDialog() {
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
   const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
+  // La salle épinglée peut arriver après l’ouverture : « Lancer une réunion Visio », qui avait le focus,
+  // disparaît. Il va alors au champ du lien, comme quand la salle est déjà connue (#1337).
+  const link = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (room && focusIsLost()) link.current?.focus();
+  }, [room]);
 
   const finish = (failure: string | null) => {
     setBusy(false);
@@ -4336,6 +4339,7 @@ export function VisioDialog() {
               Lien de la salle Visio
             </label>
             <input
+              ref={link}
               id="visio-link"
               className="field"
               value={input}

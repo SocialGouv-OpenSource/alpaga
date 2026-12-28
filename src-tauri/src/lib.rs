@@ -240,7 +240,11 @@ fn microphone_done(app: AppHandle) {
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
 #[tauri::command]
 async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String) -> Result<(), String> {
-    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(fail)
+    // Le détail, en anglais, va au journal ; l'agent lit la raison.
+    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(|e| {
+        tracing::warn!("aller au message : {e:#}");
+        e.to_string()
+    })
 }
 
 /// Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms).
@@ -573,6 +577,18 @@ async fn members(service: Service<'_>, room_id: String) -> Result<Members, Strin
 #[tauri::command]
 async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>, String> {
     service.search_people(term).await.map_err(fail)
+}
+
+/// Membres des canaux donnés, d'après la base locale (#1582) : aucune requête.
+#[tauri::command]
+async fn known_people(service: Service<'_>, room_ids: Vec<String>) -> Result<Vec<Person>, String> {
+    service.known_people(room_ids).await.map_err(fail)
+}
+
+/// Personnes ignorées d'après la base locale (#1582) : aucune requête.
+#[tauri::command]
+async fn known_ignored(service: Service<'_>) -> Result<Vec<String>, String> {
+    service.known_ignored().await.map_err(fail)
 }
 
 #[tauri::command]
@@ -1256,6 +1272,8 @@ pub fn run() {
             remove_notify_keyword,
             members,
             search_people,
+            known_people,
+            known_ignored,
             person_email,
             invite,
             open_to_externals,

@@ -237,6 +237,14 @@ export interface Mentionable {
   version: number;
 }
 
+/** Membres connus des canaux d’une équipe (#1582), par ordre alphabétique. */
+export interface KnownTeam {
+  people: Person[];
+  loadedAt: number;
+  /** `membersVersion` au chargement, comme pour `Mentionable`. */
+  version: number;
+}
+
 /** Message à supprimer, en attente de confirmation. */
 /** Message à transférer (#616), avec ce que la fenêtre en montre. */
 export interface Forwarding {
@@ -338,6 +346,11 @@ export interface State {
   pins: Record<string, PinsState>;
   /** Qui écrit dans les canaux ouverts (#605) : noms des autres. */
   typing: Record<string, string[]>;
+  /**
+   * Messages partis de la zone de saisie et pas encore dans la conversation (#1631), par clé de
+   * timeline : leur nombre, une fois l’attente assez longue pour se voir.
+   */
+  sending: Record<string, number>;
   teamId: string;
   teamChosen: boolean;
   channelId: string | null;
@@ -363,6 +376,8 @@ export interface State {
   deleting: Deleting | null;
   /** Personnes ignorées par le compte (#783) : leurs identifiants. Lue à l’ouverture d’une fiche ou de « Mon compte ». */
   ignoredUsers: string[];
+  /** `ignoredUsers` a été lue, sur le serveur ou sur l’appareil : avant, elle est vide sans que l’on sache (#1582). */
+  ignoredKnown: boolean;
   /** La personne de la confirmation « Ignorer » (fenêtre `ignore-person`). */
   ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
@@ -383,6 +398,8 @@ export interface State {
   mentionRefs: Record<string, MentionRef[]>;
   /** Membres mentionnables par canal, lus à la première « @ ». */
   mentionable: Record<string, Mentionable>;
+  /** Personnes connues par équipe, lues à l’ouverture d’une recherche de personnes (#1582). */
+  knownTeams: Record<string, KnownTeam>;
   saved: SavedMessage[];
   /** Rappels à venir (#661), du plus proche au plus lointain. */
   reminders: Reminder[];
@@ -698,6 +715,7 @@ let state: State = {
   unreadFrom: {},
   pins: {},
   typing: {},
+  sending: {},
   teamId: "",
   teamChosen: false,
   channelId: null,
@@ -715,6 +733,7 @@ let state: State = {
   replying: {},
   deleting: null,
   ignoredUsers: [],
+  ignoredKnown: false,
   ignoring: null,
   forwarding: null,
   reporting: null,
@@ -727,6 +746,7 @@ let state: State = {
   rights: {},
   mentionRefs: {},
   mentionable: {},
+  knownTeams: {},
   saved: [],
   mentionLog: [],
   reminders: [],
@@ -1307,6 +1327,7 @@ function emptyAccount(): Partial<State> {
     unreadFrom: {},
     pins: {},
     typing: {},
+    sending: {},
     external: {},
     teamId: "",
     teamChosen: false,
@@ -1325,6 +1346,7 @@ function emptyAccount(): Partial<State> {
     replying: {},
     deleting: null,
     ignoredUsers: [],
+    ignoredKnown: false,
     ignoring: null,
     forwarding: null,
     reporting: null,
@@ -1337,6 +1359,7 @@ function emptyAccount(): Partial<State> {
     rights: {},
     mentionRefs: {},
     mentionable: {},
+    knownTeams: {},
     saved: [],
     mentionLog: [],
     reminders: [],
@@ -1359,11 +1382,15 @@ function emptyAccount(): Partial<State> {
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
   forgetVerdicts();
+  knownFor = {};
+  knownLoading.clear();
   forgetComposerFiles();
   resetSaved();
   resetDrafts();
   resetThreads();
   onSyncStatus(true);
+  // Le moteur arrête la tâche qui aurait dit la fin de la reprise (#1613).
+  onSyncResuming(null);
   digestSession++;
   digestSeenAsked = 0;
   pendingOpen = null;
@@ -1373,6 +1400,9 @@ function forgetAccount() {
   pendingPlaces.clear();
   pendingLayout = null;
   openInEngine.clear();
+  underway = new Map();
+  givenBack.clear();
+  startingWith = new Set();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -1441,7 +1471,8 @@ export async function setChannelUnread(roomId: string, unread: boolean, hold = t
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
     // L'accusé de lecture prévu juste avant ne part plus, même si l'on quitte le canal avant
-    // son heure : la garde ci-dessus tombe en changeant de canal (#827).
+    // son heure : la garde ci-dessus tombe en changeant de canal, ou en revenant à la liste
+    // au téléphone (#827, #1535).
     const key = tlKey(roomId, null);
     window.clearTimeout(markTimers.get(key));
     markTimers.delete(key);
@@ -1673,7 +1704,10 @@ async function bind() {
     syncStatus: onSyncStatus,
     syncResuming: onSyncResuming,
     menu: onMenu,
-    typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
+    // Reçu après la fermeture du canal, un nom y resterait jusqu’au retour (#1614).
+    typing: ({ roomId, names }) => {
+      if (openInEngine.has(roomId)) setState((s) => ({ typing: { ...s.typing, [roomId]: names } }));
+    },
   });
 }
 
@@ -2147,13 +2181,14 @@ export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.ses
 
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
-export async function recover(key: string): Promise<boolean> {
+/** La phrase à afficher si la clé n’a pas suffi, rien sinon (#1610). */
+export async function recover(key: string): Promise<string | null> {
   try {
     await backend.recover(key);
     setState({ showRecovery: false });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (e) {
+    return errorText(e);
   }
 }
 
@@ -2243,8 +2278,19 @@ let visited: string[] = [];
  */
 const openInEngine = new Set<string>();
 
+/**
+ * Canal fermé dans le moteur : plus personne ne dira qui cesse d’y écrire (#1614). Au retour, la
+ * ligne « … écrit » repart de rien.
+ */
+function forgetWriters(roomId: string) {
+  if (!state.typing[roomId]) return;
+  const { [roomId]: _gone, ...typing } = state.typing;
+  setState({ typing });
+}
+
 function closeInEngine(roomId: string): Promise<void> {
   openInEngine.delete(roomId);
+  forgetWriters(roomId);
   return backend.timelineClose(roomId, null);
 }
 
@@ -2583,6 +2629,9 @@ export function setDraft(key: string, value: string) {
  * de saisie reprend le sien à l’ouverture de son canal ou de son fil. Il est rangé
  * peu après la dernière frappe, tout de suite quand le texte est vidé (envoi), et
  * quand l’app quitte l’écran : le système peut alors l’arrêter sans prévenir.
+ *
+ * Un message envoyé y reste jusqu’à ce que le moteur l’ait pris (#1651) : il n’est avant cela
+ * ni dans la zone de saisie ni dans la file d’envoi, et l’arrêt de l’app le perdrait.
  */
 const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
@@ -2638,8 +2687,8 @@ function writeDraft(key: string) {
   draftTimers.delete(key);
   const place = draftPlaces.get(key);
   if (!place) return;
-  const text = state.drafts[key] ?? "";
-  const draft = text.trim() ? { text, html: draftHtml(text, state.mentionRefs[key] ?? []) } : null;
+  const { text, refs } = draftToKeep(key);
+  const draft = text.trim() ? { text, html: draftHtml(text, refs) } : null;
   const value = JSON.stringify(draft);
   if (draftsKept.get(key) === value) return;
   draftsKept.set(key, value);
@@ -2666,30 +2715,170 @@ function resetDrafts() {
   draftTimers.clear();
   draftPlaces.clear();
   draftsKept.clear();
+  untaken.clear();
   draftTurn++;
 }
 
 const setMentionRefs = (key: string, refs: MentionRef[]) =>
   setState((s) => ({ mentionRefs: { ...s.mentionRefs, [key]: refs } }));
 
+/** Le compte ouvert, ou null. */
+const account = () => (state.session.kind === "ready" ? state.session.userId : null);
+
+/**
+ * L’agent tape dans la zone de saisie de `key` quand son texte passe de `draft` à `next` : le
+ * curseur reste où il était, au lieu de sauter à la fin. Seul le texte après `from` s’est décalé.
+ * Le champ prend `next` tout de suite : React, qui l’affiche ensuite, n’y touche plus.
+ */
+function keepCaret(key: string, draft: string, next: string, from: number) {
+  const el = document.activeElement as HTMLTextAreaElement | null;
+  // Pas ce champ, ou un message en cours de modification à sa place, au téléphone.
+  if (!el?.matches?.(`.composer[data-draft="${CSS.escape(key)}"] textarea`) || el.value !== draft) return;
+  const moved = (at: number) => (at < from ? at : Math.max(from, next.length - (draft.length - at)));
+  const [start, end] = [moved(el.selectionStart), moved(el.selectionEnd)];
+  el.value = next;
+  el.setSelectionRange(start, end);
+}
+
+/** Textes refusés déjà revenus en tête d’une zone de saisie. */
+const givenBack = new Map<string, string>();
+
+/** Remet `text` dans `draft` : après `kept`, les textes déjà revenus, et devant ce qui s’est tapé depuis. */
+function putBack(kept: string, draft: string, text: string) {
+  // Retouché, continué ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
+  const before = draft === kept || draft.startsWith(`${kept}\n\n`) ? kept : "";
+  const head = before ? `${before}\n\n${text}` : text;
+  const since = draft.slice(before.length).replace(/^\n+/, "");
+  return { from: before.length, head, next: since.trim() ? `${head}\n\n${since}` : head };
+}
+
+/**
+ * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
+ * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
+ * Plusieurs refus de suite reviennent dans l’ordre des messages.
+ */
+function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
+  if (account() !== author) return;
+  const draft = state.drafts[key] ?? "";
+  const { from, head, next } = putBack(givenBack.get(key) ?? "", draft, text);
+  keepCaret(key, draft, next, from);
+  setDraft(key, next);
+  setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+  givenBack.set(key, head);
+}
+
+/** Messages envoyés que le moteur n’a pas encore pris (#1651), par zone de saisie, dans leur ordre. */
+const untaken = new Map<string, { text: string; refs: MentionRef[] }[]>();
+
+/**
+ * Garde `text` dans le brouillon rangé, sans le montrer : à appeler avant de vider la zone de
+ * saisie. Rend de quoi l’en retirer, une fois le message pris ou refusé.
+ */
+function holdText(key: string, text: string, refs: MentionRef[]) {
+  const mine = { text, refs };
+  untaken.set(key, [...(untaken.get(key) ?? []), mine]);
+  return (taken: boolean) => {
+    const waiting = untaken.get(key) ?? [];
+    // La session a changé : ce brouillon n’est plus le nôtre.
+    if (!waiting.includes(mine)) return;
+    untaken.set(key, waiting.filter((other) => other !== mine));
+    // Refusé, il reste rangé : il revient dans la zone de saisie, qui le range à son tour.
+    if (taken) writeDraft(key);
+  };
+}
+
+/** Le brouillon à ranger : ce que montrerait la zone de saisie si les messages en attente étaient refusés. */
+function draftToKeep(key: string): { text: string; refs: MentionRef[] } {
+  let text = state.drafts[key] ?? "";
+  let refs = state.mentionRefs[key] ?? [];
+  let head = givenBack.get(key) ?? "";
+  for (const waiting of untaken.get(key) ?? []) {
+    ({ head, next: text } = putBack(head, text, waiting.text));
+    refs = [...waiting.refs, ...refs];
+  }
+  return { text, refs };
+}
+
+/** En deçà, l’attente d’un envoi ne se dit pas : le message est presque toujours déjà affiché. */
+export const SENDING_SHOWN = 500;
+/** Le lecteur d’écran ne le dit que plus tard : un aperçu un peu long ne le fait pas parler. */
+export const SENDING_SPOKEN = 2000;
+
+/**
+ * Envois en cours par clé de timeline, affichés ou non, et si cette attente a été annoncée.
+ * Remplacé au changement de compte.
+ */
+let underway = new Map<string, { count: number; spoken: boolean }>();
+
+/** La phrase de l’attente : sous la zone de saisie, et une fois au lecteur d’écran. */
+export const sendingText = (count: number) => (count > 1 ? `Envoi de ${count} messages…` : "Envoi en cours…");
+
+/**
+ * Suit un envoi jusqu’à ce que le moteur l’ait pris, ou refusé (#1631). Un message peut attendre
+ * celui d’avant plusieurs secondes : il n’est alors ni dans la zone de saisie ni dans la
+ * conversation, et la zone de saisie le dit.
+ */
+async function followed<T>(roomId: string, threadRoot: string | null, sent: Promise<T>): Promise<T> {
+  const key = tlKey(roomId, threadRoot);
+  const mine = underway;
+  const show = (now: number) =>
+    setState((s) => {
+      const { [key]: _before, ...rest } = s.sending;
+      return { sending: now > 0 ? { ...rest, [key]: now } : rest };
+    });
+  const wait = mine.get(key) ?? { count: 0, spoken: false };
+  mine.set(key, wait);
+  wait.count++;
+  if (state.sending[key]) show(wait.count);
+  const shown = window.setTimeout(() => {
+    if (mine === underway && !state.sending[key]) show(wait.count);
+  }, SENDING_SHOWN);
+  const spoken = window.setTimeout(() => {
+    if (mine !== underway || wait.spoken) return;
+    wait.spoken = true;
+    announce(sendingText(wait.count));
+  }, SENDING_SPOKEN);
+  try {
+    return await sent;
+  } finally {
+    window.clearTimeout(shown);
+    window.clearTimeout(spoken);
+    if (--wait.count === 0) mine.delete(key);
+    if (mine === underway && state.sending[key]) show(wait.count);
+  }
+}
+
+/** Le texte à envoyer comme un message : tel quel, ou celui de « /shrug » ; null pour une autre commande. */
+function writtenText(parsed: ReturnType<typeof parseCommand>): string | null {
+  if (parsed.kind === "text") return parsed.text;
+  if (parsed.kind !== "command" || parsed.command.name !== "shrug") return null;
+  return parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
+}
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
-  let text = body.trim();
+  const author = account();
+  // Ce qui se garde et revient en cas de refus : le texte tapé, avec son « / » ou son « // ».
+  const typed = body.trim();
+  let text = typed;
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
   if (!text && !files) return;
   // Commandes « / » (#742) : jamais envoyées comme texte par erreur.
   const parsed = parseCommand(text);
   if (parsed.kind === "unknown") return notify(unknownCommand(parsed.name));
-  if (parsed.kind === "text") text = parsed.text;
-  else if (parsed.command.name === "shrug") text = parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
-  else {
+  const written = writtenText(parsed);
+  if (written !== null) text = written;
+  else if (parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
+    // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
+    const release = holdText(key, body, refs);
     setDraft(key, "");
     setMentionRefs(key, []);
-    const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs);
+    // Une erreur imprévue vaut un refus : le texte gardé finit toujours par être retiré ou rendu.
+    const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs).catch(errorText);
+    release(failure === null);
     if (failure !== null) {
-      setDraft(key, body);
-      setMentionRefs(key, refs);
+      giveBack(author, key, body, refs);
       if (failure) notify(failure);
     }
     return;
@@ -2705,23 +2894,35 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
       const { [key]: _gone, ...rest } = s.removedPreviews;
       return { removedPreviews: rest };
     });
+  // Gardé dès maintenant : les fichiers joints, qui partent avant lui, peuvent prendre du temps.
+  const release = text ? holdText(key, typed, refs) : null;
   setDraft(key, "");
   setMentionRefs(key, []);
-  // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
-  if (files) await sendComposerFiles(key, roomId, threadRoot);
-  if (!text) return;
-  const { markdown, mentions } = withMentions(text, refs);
-  // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
-  const reply = state.replying[key];
-  if (reply) cancelReply(key);
+  let reply: Replying | undefined;
+  // Dès les fichiers : une erreur imprévue vaut un refus, et le texte gardé finit toujours par être rendu.
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null);
+    // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
+    if (files) await sendComposerFiles(key, roomId, threadRoot);
+    if (!text) return;
+    // Le compte a changé pendant l’envoi des fichiers : le texte n’est pas pour le suivant.
+    if (account() !== author) return;
+    const { markdown, mentions } = withMentions(text, refs);
+    // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
+    reply = state.replying[key];
+    if (reply) cancelReply(key);
+    await followed(
+      roomId,
+      threadRoot,
+      backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null),
+    );
+    release?.(true);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
-    setDraft(key, text);
-    setMentionRefs(key, refs);
-    if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
+    release?.(false);
+    if (typed) giveBack(author, key, typed, refs);
+    const quoted = reply;
+    if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
@@ -2769,6 +2970,36 @@ async function joinCommand(arg: string): Promise<string | null> {
 }
 
 /**
+ * « /msg » : ouvre la conversation avec cette personne, et y envoie `rest`, et lui seul. Ce qui se
+ * prépare dans cette conversation (brouillon, fichiers joints, citation) reste en place (#1654).
+ */
+async function messageCommand(person: Person, rest: string, refs: MentionRef[]): Promise<string | null> {
+  const author = account();
+  const parsed = parseCommand(rest);
+  if (parsed.kind === "unknown") return unknownCommand(parsed.name);
+  const text = writtenText(parsed);
+  // Sa conversation se crée : on reste ici, où la commande revient.
+  if (rest && startingWith.has(person.userId ?? "")) return stillStarting(person);
+  const roomId = await messagePerson(person);
+  // Rien à envoyer, ou le compte a changé pendant l’ouverture.
+  if (!rest || account() !== author) return null;
+  // Pas encore de conversation : le premier message la crée.
+  if (!roomId) return text === null ? COMMANDS_NEED_CHANNEL : startConversation(person, text);
+  // Dans cette conversation-là, même si l’agent en a déjà ouvert une autre.
+  if (parsed.kind === "command" && text === null)
+    return runCommand(parsed.command.name, parsed.arg, roomId, null, refs);
+  if (!text) return null;
+  if (state.timelines[tlKey(roomId, null)]?.focus) void backToLive(roomId);
+  const { markdown, mentions } = withMentions(text, refs);
+  try {
+    await followed(roomId, null, backend.sendMessage(roomId, null, markdown, mentions, null, null));
+    return null;
+  } catch (e) {
+    return `Message non envoyé : ${errorText(e)}`;
+  }
+}
+
+/**
  * Exécute une commande de la zone de saisie. Rend le message à afficher si elle ne peut pas
  * se faire, le texte restant alors dans la zone ; une chaîne vide si l’erreur est déjà affichée.
  */
@@ -2784,7 +3015,7 @@ async function runCommand(
     case "me":
       if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
       try {
-        await backend.sendEmote(roomId, threadRoot, arg);
+        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, arg));
         return null;
       } catch (e) {
         return `Message non envoyé : ${errorText(e)}`;
@@ -2792,12 +3023,7 @@ async function runCommand(
     case "msg": {
       const target = personArg(arg, refs);
       if (!target) return "Nommez la personne après /msg : tapez « @ » puis choisissez-la dans la liste.";
-      await messagePerson(target.person);
-      if (target.rest) {
-        if (state.view === "direct") await sendFirstMessage(target.rest);
-        else if (state.channelId) await send(state.channelId, null, target.rest);
-      }
-      return null;
+      return messageCommand(target.person, target.rest, refs);
     }
     case "join":
       return joinCommand(arg);
@@ -3451,7 +3677,8 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      notify(`Message introuvable : ${errorText(e)}`);
+      // Quitté entre-temps : l’échec ne regarde plus personne (#1611).
+      if (state.channelId === roomId) notify(`Impossible d’aller à ce message : ${errorText(e)}`);
       return;
     }
   }
@@ -3474,7 +3701,8 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
   try {
     eventId = await backend.eventAt(roomId, day);
   } catch (e) {
-    return `Date introuvable : ${errorText(e)}`;
+    if (state.channelId !== from) return null;
+    return `Impossible d’aller à cette date : ${errorText(e)}`;
   }
   // Un autre canal choisi pendant la recherche : on y reste (#1555).
   if (state.channelId !== from) return null;
@@ -3487,7 +3715,8 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      return `Date introuvable : ${errorText(e)}`;
+      if (state.channelId !== roomId) return null;
+      return `Impossible d’aller à cette date : ${errorText(e)}`;
     }
   }
   // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
@@ -3533,6 +3762,7 @@ export async function backToLive(roomId: string) {
   setTimeline(key, { focus: null, loading: true });
   try {
     await backend.timelineClose(roomId, null);
+    forgetWriters(roomId);
     if (state.channelId !== roomId) return;
     await backend.timelineOpen(roomId, null);
   } catch (e) {
@@ -3647,7 +3877,7 @@ function loadMentionLog() {
 
 let doNotDisturbEnd: number | undefined;
 
-/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. */
+/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. Rend ce qui est en cours. */
 function showDoNotDisturb(quiet: DoNotDisturb | null) {
   window.clearTimeout(doNotDisturbEnd);
   setState({ doNotDisturb: quiet });
@@ -3656,6 +3886,7 @@ function showDoNotDisturb(quiet: DoNotDisturb | null) {
     const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
     doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
   }
+  return quiet;
 }
 
 function loadDoNotDisturb() {
@@ -3670,12 +3901,13 @@ function loadDoNotDisturb() {
     );
 }
 
-/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). */
-export async function startDoNotDisturb(until: number | null) {
+/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). Rend ce qui est en cours, ou null si refusé. */
+export async function startDoNotDisturb(until: number | null): Promise<DoNotDisturb | null> {
   try {
-    showDoNotDisturb(await backend.setDoNotDisturb({ until }));
+    return showDoNotDisturb(await backend.setDoNotDisturb({ until }));
   } catch (e) {
     notify(errorText(e));
+    return null;
   }
 }
 
@@ -3899,7 +4131,7 @@ export async function leaveChannel(roomId: string): Promise<string | null> {
 /** Relit la liste du compte ; en cas d’échec, celle déjà connue reste. */
 export async function loadIgnoredUsers() {
   try {
-    setState({ ignoredUsers: await backend.ignoredUsers() });
+    setState({ ignoredUsers: await backend.ignoredUsers(), ignoredKnown: true });
   } catch (e) {
     console.warn("personnes ignorées illisibles :", errorText(e));
   }
@@ -3912,7 +4144,7 @@ export const askIgnore = (person: { userId: string; name: string }) =>
 /** Ignore une personne, ou cesse de l’ignorer. Rend le message d’erreur, ou null. */
 export async function setUserIgnored(userId: string, name: string, ignored: boolean): Promise<string | null> {
   try {
-    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored) });
+    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored), ignoredKnown: true });
   } catch (e) {
     return errorText(e);
   }
@@ -3924,6 +4156,55 @@ export const canCreateChannels = () => typeof backend.createChannel === "functio
 
 export const loadMembers = (roomId: string): Promise<Members> => backend.members(roomId);
 export const searchPeople = (term: string): Promise<Person[]> => backend.searchPeople(term);
+
+/** Change à la déconnexion et au changement de session : une lecture partie avant ne s’y range pas. */
+let knownFor = {};
+/** Équipes en cours de lecture. */
+const knownLoading = new Set<string>();
+
+/**
+ * Les personnes connues, à l’ouverture d’une recherche (#1582) : lues sur l’appareil, sans requête
+ * au serveur. Les membres des canaux de l’équipe ouverte sont gardés 5 minutes, sauf changement de
+ * membres ; l’ancienne liste sert en attendant la nouvelle.
+ */
+export async function loadKnownPeople() {
+  await Promise.all([loadKnownIgnored(), loadKnownTeam(state.teamId)]);
+}
+
+/** Les personnes ignorées, si aucune lecture ne les a encore données. */
+async function loadKnownIgnored() {
+  if (state.ignoredKnown) return;
+  const session = knownFor;
+  let ignored: string[] = [];
+  try {
+    ignored = await backend.knownIgnored();
+  } catch (e) {
+    // Sans cette liste, la recherche marche quand même.
+    console.warn("personnes ignorées illisibles sur l’appareil :", errorText(e));
+  }
+  if (session === knownFor && !state.ignoredKnown) setState({ ignoredUsers: ignored, ignoredKnown: true });
+}
+
+async function loadKnownTeam(teamId: string) {
+  const known = state.knownTeams[teamId];
+  const version = state.membersVersion;
+  const fresh = known && known.version === version && Date.now() - known.loadedAt < 5 * 60_000;
+  if (fresh || knownLoading.has(teamId)) return;
+  const session = knownFor;
+  const rooms = state.channels.filter((c) => !isDirect(c) && !c.invited && inTeam(c, teamId)).map((c) => c.id);
+  knownLoading.add(teamId);
+  try {
+    const found = await backend.knownPeople(rooms);
+    if (session !== knownFor) return;
+    const people = found.sort((a, b) => collator.compare(a.name, b.name));
+    setState((s) => ({ knownTeams: { ...s.knownTeams, [teamId]: { people, loadedAt: Date.now(), version } } }));
+  } catch (e) {
+    // Restent les conversations privées et l’annuaire.
+    console.warn("personnes connues illisibles :", errorText(e));
+  } finally {
+    if (session === knownFor) knownLoading.delete(teamId);
+  }
+}
 
 /** Invite une personne. Renvoie le message d’erreur, ou null si l’invitation est partie. */
 export async function invitePerson(roomId: string, person: Person): Promise<string | null> {
@@ -4429,11 +4710,11 @@ export const directKey = (userId: string) => `direct:${userId}`;
 /**
  * Écrire à une personne, comme dans Element : la conversation à deux qui
  * existe déjà s’ouvre ; sinon un brouillon, et la conversation ne sera créée
- * qu’au premier message.
+ * qu’au premier message. Rend la conversation ouverte, ou null pour ce brouillon.
  */
-export async function messagePerson(person: Person) {
+export async function messagePerson(person: Person): Promise<string | null> {
   const userId = person.userId;
-  if (!userId) return;
+  if (!userId) return null;
   let existing: string | null = null;
   try {
     existing = await backend.directRoom(userId);
@@ -4441,8 +4722,10 @@ export async function messagePerson(person: Person) {
     // Le premier message la retrouvera de toute façon.
   }
   if (existing && channelById(state, existing)) {
-    await openChannel(existing, true);
-    return;
+    // Remplacée par une nouvelle version : c’est elle qui s’ouvre.
+    const roomId = state.replaced.find((c) => c.id === existing)?.replacedBy ?? existing;
+    await openChannel(roomId, true);
+    return roomId;
   }
   const rhs = state.rhs;
   if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
@@ -4454,6 +4737,7 @@ export async function messagePerson(person: Person) {
     // Le panneau d’un canal (fil, membres) ne concerne pas ce brouillon.
     rhs: rhs?.kind === "thread" || rhs?.kind === "members" ? null : rhs,
   });
+  return null;
 }
 
 /** Adresses e-mail déjà demandées, pour la fiche d’une personne (#503). */
@@ -4470,37 +4754,59 @@ export function personEmail(userId: string): Promise<string | null> {
   return found;
 }
 
+/** Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel. */
+const COMMANDS_NEED_CHANNEL =
+  "Les commandes s’utilisent dans un canal. Pour envoyer ce texte tel quel, commencez-le par « // ».";
+
 /** Premier message : crée la conversation (ou retrouve celle qui existe), puis l’ouvre. */
 export async function sendFirstMessage(body: string) {
   const person = state.directDraft;
   const parsed = parseCommand(body);
-  // Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel.
   if (parsed.kind !== "text") {
-    notify(
-      parsed.kind === "unknown"
-        ? unknownCommand(parsed.name)
-        : `Les commandes s’utilisent dans un canal. Pour envoyer ce texte tel quel, commencez-le par « // ».`,
-    );
+    notify(parsed.kind === "unknown" ? unknownCommand(parsed.name) : COMMANDS_NEED_CHANNEL);
     return;
   }
   const text = parsed.text;
   if (!person?.userId || !text || state.directSending) return;
   const key = directKey(person.userId);
   setDraft(key, "");
+  const failure = await startConversation(person, text);
+  if (failure === null) return;
+  setDraft(key, text);
+  notify(failure);
+}
+
+/**
+ * Personnes dont la conversation se crée. `directSending` ne suffit pas : ouvrir un canal le remet
+ * à faux, et un second message partirait créer une autre conversation (#1654). Remplacé au
+ * changement de compte.
+ */
+let startingWith = new Set<string>();
+
+const stillStarting = (person: Person) =>
+  `La conversation avec ${person.name} s’ouvre : renvoyez le message dans un instant.`;
+
+/** Crée la conversation avec son premier message, puis l’ouvre. Rend l’erreur à afficher, ou null. */
+async function startConversation(person: Person, text: string): Promise<string | null> {
+  const { userId } = person;
+  if (!userId || !text) return null;
+  const starting = startingWith;
+  if (starting.has(userId)) return stillStarting(person);
+  starting.add(userId);
   // Jusqu’à l’ouverture de la conversation : un second message en créerait une autre.
   setState({ directSending: true });
   let roomId: string;
   try {
-    roomId = await backend.startDirect(person.userId, text);
+    roomId = await backend.startDirect(userId, text);
   } catch (e) {
-    setDraft(key, text);
     setState({ directSending: false });
-    notify(`Message non envoyé : ${errorText(e)}`);
-    return;
+    return `Message non envoyé : ${errorText(e)}`;
+  } finally {
+    starting.delete(userId);
   }
   if (channelById(state, roomId)?.invited === false) {
     void openChannel(roomId, true);
-    return;
+    return null;
   }
   pendingOpen = { id: roomId, exact: false };
   window.setTimeout(() => {
@@ -4508,6 +4814,7 @@ export async function sendFirstMessage(body: string) {
     setState({ directSending: false });
     notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
   }, 20000);
+  return null;
 }
 
 // ------------------------------------------------------------------ mobile
@@ -4521,7 +4828,15 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId) void closeInEngine(s.channelId).catch(() => {});
+  const left = s.channelId;
+  if (left) {
+    void closeInEngine(left).catch(() => {});
+    // En sortir comme en changeant de canal (#1535) : la garde du « non lu » tombe, et la marque
+    // « non lu à partir d’ici » relue pendant cette visite aussi. La liste garde le canal non lu
+    // jusqu’au retour, qui le lit.
+    if (heldUnread === left) heldUnread = null;
+    if (unreadFromSeen.has(left)) forgetUnreadFrom(left);
+  }
   setState({ channelId: null });
 }
 
@@ -4564,7 +4879,8 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
   const url = newVisioUrl();
   try {
-    await backend.sendMessage(roomId, threadRoot, `Réunion Visio : rejoignez la salle ${url}`);
+    const text = `Réunion Visio : rejoignez la salle ${url}`;
+    await followed(roomId, threadRoot, backend.sendMessage(roomId, threadRoot, text));
     return null;
   } catch (e) {
     return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
@@ -4583,7 +4899,7 @@ export async function shareLink(roomId: string, url: string, title: string | nul
 }
 
 /** Les serveurs du lien d’un canal, pour un identifiant qui n’en porte pas (#850). */
-const linkServers = (roomId: string) =>
+export const linkServers = (roomId: string) =>
   roomServers(
     channelById(state, roomId),
     state.session.kind === "ready" ? state.session.userId : null,
