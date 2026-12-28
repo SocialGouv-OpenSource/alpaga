@@ -5,6 +5,7 @@ use alpaga_moteur::model::NotifyMode;
 use chrono::Local;
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style, Stylize},
     text::{Line, Span, Text},
@@ -21,7 +22,29 @@ use crate::{
     serveurs::SERVEURS,
 };
 
+/// Tout ce qui s'affiche passe ici.
 pub fn dessiner(frame: &mut Frame, appli: &Appli) {
+    ecran(frame, appli);
+    sans_commande_de_sens(frame.buffer_mut());
+}
+
+/// Retire de l'écran les commandes de sens d'écriture (U+202A à U+202E, U+2066 à
+/// U+2069) : invisibles, elles dérangent l'affichage d'une ligne. Les lettres
+/// restent toutes, en arabe et en hébreu aussi. Une fois l'écran dessiné : aucun
+/// texte, d'où qu'il vienne, n'a à y penser.
+/// La liste est plus courte que `is_direction_control` du moteur, exprès : U+061C,
+/// U+200E et U+200F ne marquent qu'une lettre, et des textes en ont besoin.
+fn sans_commande_de_sens(ecran: &mut Buffer) {
+    let commande = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    for case in &mut ecran.content {
+        if case.symbol().contains(commande) {
+            let reste = case.symbol().replace(commande, "");
+            case.set_symbol(if reste.is_empty() { " " } else { &reste });
+        }
+    }
+}
+
+fn ecran(frame: &mut Frame, appli: &Appli) {
     // Un avis se lit en entier : il prend les lignes qu'il lui faut, trois au plus.
     let bas = appli.avis.as_ref().map_or(1, |a| repliees(&Line::from(a.as_str()), frame.area().width).min(3));
     let [titre, corps, aide] =
@@ -77,6 +100,12 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                         "Entrée : ouvrir   Suppr : retirer   ↑ ↓ : choisir   Échap : fermer"
                     }
                 }
+                _ if appli.vue_epingles.is_some() => {
+                    appli.vue_epingles.as_ref().map_or("", |vue| appli.aide_des_epingles(vue))
+                }
+                _ if appli.partages.is_some() => {
+                    "Entrée : aller au message   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
+                }
                 _ if appli.mentions.is_some() => {
                     "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
                 }
@@ -93,7 +122,7 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
                 _ if appli.cite().is_some() => "Entrée : envoyer la réponse   Échap : ne plus citer ce message",
                 _ if appli.en_main().is_some() => &aide_message,
                 Zone::Canal => {
-                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -158,6 +187,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
         crate::sondages::dessiner_la_cloture(frame, cloture);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
+    } else if let Some(inviter) = &appli.inviter {
+        crate::inviter::dessiner(frame, appli, inviter);
     } else if let Some(membres) = &appli.membres {
         crate::membres::dessiner(frame, appli, membres);
     } else if let Some(alertes) = &appli.alertes {
@@ -217,7 +248,7 @@ pub(crate) fn groupes(touches: &[&str]) -> String {
 }
 
 /// Le nombre de lignes qu'occupe `ligne` repliée mot à mot à `largeur`.
-fn repliees(ligne: &Line, largeur: u16) -> u16 {
+pub(crate) fn repliees(ligne: &Line, largeur: u16) -> u16 {
     let largeur = usize::from(largeur.max(1));
     let texte: String = ligne.spans.iter().map(|s| s.content.as_ref()).collect();
     let (mut lignes, mut courante) = (1usize, 0usize);
@@ -239,16 +270,17 @@ fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 21] = [
     ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
     ("/", "rechercher dans les messages"),
     ("p", "parcourir les canaux de l’équipe, en rejoindre un"),
     ("n", "nouveau message direct"),
-    ("m", "vos mentions"),
+    ("m et f", "vos mentions, et vos fils"),
     ("l", "liste des membres du canal"),
-    ("f", "vos fils"),
+    ("i", "inviter quelqu’un dans le canal"),
+    ("o", "fichiers du canal"),
     ("g", "vos rappels et messages enregistrés"),
     ("u", "marquer le canal comme non lu, ou comme lu"),
     ("+ et -", "mettre en favori, ou en basse priorité ; de nouveau : l’en retirer"),
@@ -394,7 +426,7 @@ fn fenetre_direct(frame: &mut Frame, direct: &Direct) {
         } else if direct.cherche.is_none() {
             Some("Tapez le nom ou l’adresse e-mail de la personne, puis Entrée.")
         } else if direct.personnes.is_empty() {
-            Some("Personne trouvée. Essayez l’adresse e-mail.")
+            Some("Aucune personne trouvée. Essayez l’adresse e-mail.")
         } else {
             None
         };
@@ -541,6 +573,14 @@ fn pret(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &str, 
     }
     if let Some(gardes) = &appli.gardes {
         crate::gardes::dessiner(frame, droite, appli, gardes);
+        return;
+    }
+    if let Some(vue) = &appli.vue_epingles {
+        crate::epingles::dessiner(frame, droite, appli, vue);
+        return;
+    }
+    if let Some(partages) = &appli.partages {
+        crate::partages::dessiner(frame, droite, appli, partages);
         return;
     }
     if let Some(liste) = &appli.mentions {
@@ -727,7 +767,10 @@ fn accueil(frame: &mut Frame, zone: Rect, appli: &Appli, user_id: &str, nom: &st
 fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool) {
     let titre = match &vue.thread_root {
         Some(_) => "Fil".to_owned(),
-        None => appli.salons.canal(&vue.room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal".to_owned()),
+        None => {
+            let nom = appli.salons.canal(&vue.room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal".to_owned());
+            appli.epingles.compte(&vue.room_id).map_or(nom.clone(), |compte| format!("{nom} · {compte}"))
+        }
     };
     let mut bloc = cadre(&titre);
     if actif {
@@ -806,6 +849,9 @@ fn aide_du_message(appli: &Appli) -> String {
     }
     if message.transferable() {
         touches.push("t : transférer");
+    }
+    if let Some(epingler) = appli.epinglage() {
+        touches.push(if epingler { "p : épingler" } else { "p : retirer des épinglés" });
     }
     if message.votable() {
         touches.push("v : voter");
@@ -923,6 +969,85 @@ mod tests {
         assert!(vu.contains("Supprimer ce message ?") && vu.contains("o : supprimer"), "{vu}");
         appli.recevoir(crate::etat::AVIS, r#"{"avis": "Message non supprimé : refus"}"#);
         assert!(ecran(&appli).contains("Message non supprimé : refus"));
+    }
+
+    /// Certains caractères invisibles (#1621) : aucun ne reste à l'écran, d'où que
+    /// vienne le texte, et les lettres y sont toutes.
+    #[test]
+    fn caracteres_invisibles() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use serde_json::json;
+
+        let commandes: Vec<char> = ('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}').collect();
+        // Une devant chaque lettre, à tour de rôle, et une à la fin.
+        let seme = |mot: &str| -> String {
+            let lettres: String = commandes.iter().cycle().zip(mot.chars()).flat_map(|(x, c)| [*x, c]).collect();
+            format!("{lettres}{}", commandes[4])
+        };
+        let voir = |appli: &Appli, attendus: &[&str]| {
+            let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+            terminal.draw(|frame| dessiner(frame, appli)).unwrap();
+            let vu: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+            assert!(!vu.contains(commandes.as_slice()), "{vu:?}");
+            for attendu in attendus {
+                assert!(vu.contains(attendu), "« {attendu} » absent : {vu}");
+            }
+        };
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:serveur".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        let salons = json!({ "teams": [{ "id": "!e", "name": seme("Cabinet") }], "channels": [
+            { "id": "!s", "teamIds": ["!e"], "name": seme("projet"), "kind": "team", "section": "perso" },
+            { "id": "!i", "name": seme("Atelier"), "kind": "equipe", "invited": true, "topic": seme("Sujet"),
+              "inviter": seme("Dominique") }],
+            "sections": [{ "id": "perso", "name": seme("RANGE") }], "sectionOrder": ["perso"] });
+        appli.recevoir("rooms", &salons.to_string());
+        appli.equipe = Some("!e".into());
+        appli.canal = Some("!s".into());
+        appli.touche(KeyCode::Enter.into());
+        let message = |id: &str, corps: &str| {
+            json!({ "id": id, "eventId": id, "kind": "text", "sender": "@c:s", "senderName": seme("Camille"),
+                    "ts": 1_766_000_000_000u64, "body": corps })
+        };
+        let mut cite = message("$b", &seme("réponse"));
+        cite["replyTo"] = json!({ "senderName": seme("Sacha"), "excerpt": seme("extrait") });
+        let mut fichier = message("$c", "");
+        fichier["kind"] = "file".into();
+        fichier["attachment"] = json!({ "name": "note.pdf" });
+        let items = [message("$a", &seme("مرحبا שלום")), cite, fichier];
+        appli.recevoir("timeline", &json!({ "roomId": "!s", "items": items }).to_string());
+        voir(
+            &appli,
+            &[
+                "Cabinet",
+                "projet",
+                "RANGE",
+                "Atelier",
+                "Camille",
+                "مرحبا שלום",
+                "Sacha",
+                "extrait",
+                "réponse",
+                "note.pdf",
+            ],
+        );
+        // Un avis, ce qu'on tape, une fenêtre, les épinglés.
+        appli.recevoir(crate::etat::AVIS, &json!({ "avis": seme("refusé") }).to_string());
+        voir(&appli, &["refusé"]);
+        appli.coller(&seme("brouillon"));
+        appli.recevoir("pins", &json!({ "roomId": "!s", "items": [message("$a", &seme("épingle"))] }).to_string());
+        appli.touche(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+        voir(&appli, &["épingle", "Camille"]);
+        appli.touche(KeyCode::Esc.into());
+        voir(&appli, &["brouillon"]);
+        appli.touche(KeyCode::Esc.into());
+        appli.canal = Some("!i".into());
+        appli.touche(KeyCode::Enter.into());
+        voir(&appli, &["Dominique", "Sujet"]);
     }
 
     /// Les canaux de l'équipe et une invitation (#936), dans un petit terminal.

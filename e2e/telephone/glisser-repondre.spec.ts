@@ -75,7 +75,11 @@ test("glissé assez loin, le message est cité dans la zone de saisie, qui prend
   expect(await decalage(cible)).toBe(0);
 });
 
-test("trop court, ramené, vers la gauche, de biais ou depuis le bord : rien n'est cité (#963)", async ({ page, depart }) => {
+test("trop court, ramené, vers la gauche, de biais ou depuis le bord : rien n'est cité (#963)", async ({
+  page,
+  depart,
+  browserName,
+}) => {
   await ouvrirCanal(page, depart);
   const zone = canal(page);
   const cible = message(zone, "Le plan détaillé");
@@ -91,11 +95,24 @@ test("trop court, ramené, vers la gauche, de biais ou depuis le bord : rien n'e
   await d.lever({ x: de.x + 20, y: de.y });
   await glisser(cible, { x: de.x + 120, y: de.y }, -110);
   await glisser(cible, de, 90, 80);
-  // Le bord gauche est au geste de retour du système.
-  await glisser(cible, { x: 12, y: de.y }, 150);
-
   await expect(cible).not.toHaveAttribute("data-swipe");
   await expect(reponse(zone)).toHaveCount(0);
+
+  // Le bord gauche est au retour : le message ne suit pas le doigt, même assez loin.
+  const bord = { x: 12, y: de.y };
+  await d.poser(bord);
+  await d.aller(bord, { x: bord.x + 150, y: bord.y });
+  await expect(cible).not.toHaveAttribute("data-swipe");
+  await d.lever({ x: bord.x + 150, y: bord.y });
+  // Sur l'iPhone, ce geste ferme le canal (#1447) ; Android a le sien, hors de la page.
+  if (browserName === "webkit") {
+    await expect(zone).toHaveCount(0);
+    await page.getByRole("region", { name: "Canaux" }).getByRole("button", { name: /^migration-tchap(,|$)/ }).tap();
+    await expect(cible).toBeVisible();
+    await immobile(page);
+  }
+  await expect(reponse(zone)).toHaveCount(0);
+
   // Un vrai glissement marche toujours ensuite.
   await glisser(cible, de, 100);
   await expect(reponse(zone)).toContainText("En réponse à Sophie Martin");

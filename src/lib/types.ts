@@ -212,6 +212,9 @@ export type MessageKind =
   | "poll"
   | "other";
 
+/** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
+export const PINNABLE = new Set<MessageKind>(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
 /** Position partagée (`m.location`, #782), lue par le moteur dans son adresse `geo:`. */
 export interface SharedLocation {
   latitude: number;
@@ -374,6 +377,8 @@ export interface PinsUpdate {
   items: Message[];
   /** L’utilisateur peut épingler (sur Tchap, par défaut : les administrateurs du canal). */
   canPin: boolean;
+  /** La lecture est finie : chaque épinglé du canal est dans `items`. Faux tant qu’il en manque un (#1382). */
+  complete: boolean;
 }
 
 /** Droits de suppression dans un canal, d’après ses niveaux de pouvoir Matrix. */
@@ -626,6 +631,14 @@ export interface AvailableUpdate {
   version: string;
   /** Notes de version de `latest.json`, s’il y en a : des sections du journal (`releaseNotes.ts`). */
   notes: string | null;
+  /** Mac : cette version demande un macOS plus récent, et ne s’installe pas ici (#1431). */
+  needs?: MacNeeds | null;
+}
+
+/** Le macOS que demande une version (« 14 »), et celui de ce Mac (« 13.6 »). */
+export interface MacNeeds {
+  minimum: string;
+  system: string;
 }
 
 /**
@@ -945,6 +958,14 @@ export interface Backend {
   members(roomId: string): Promise<Members>;
   /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
   searchPeople(term: string): Promise<Person[]>;
+  /**
+   * Membres de ces canaux que l’app connaît déjà (#1582), chacun une fois, sans les personnes
+   * ignorées : lus sur l’appareil, sans requête au serveur. Un canal jamais ouvert n’y donne
+   * souvent que ceux qui y ont écrit récemment.
+   */
+  knownPeople(roomIds: string[]): Promise<Person[]>;
+  /** Personnes ignorées, telles que l’appareil les connaît : sans requête au serveur (#1582). */
+  knownIgnored(): Promise<string[]>;
   /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */
   personEmail(userId: string): Promise<string | null>;
   invite(roomId: string, person: Person): Promise<void>;

@@ -52,6 +52,7 @@ import {
   IconPlay,
   IconPlus,
 } from "./icons";
+import { MediaPlayer } from "./MediaPlayer";
 import { PAN_STEP, useViewerZoom, ZOOM_STEP } from "./viewerZoom";
 import { Avatar } from "./ui";
 
@@ -380,7 +381,7 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
       <div className="viewer-bar">
         <Avatar id={m.sender} name={m.senderName} size={32} avatar={m.senderAvatar} />
         <div className="viewer-who">
-          <strong className="ellipsis">{name}</strong>
+          <strong className="full-text">{name}</strong>
           <span className="ellipsis">{meta}</span>
         </div>
         {!IS_MOBILE && (
@@ -508,13 +509,13 @@ function FileCard({
   // Le bouton « Écouter » part une fois le son prêt : le focus suit (RGAA 12.8), vers le
   // lecteur, « Réessayer » ou « Télécharger ». Seulement après un clic de la personne.
   const asked = useRef(false);
-  const player = useRef<HTMLMediaElement | null>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
   const unsupportedNote = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!asked.current) return;
-    if (playback.kind === "ready") player.current?.focus();
+    if (playback.kind === "ready") playButton.current?.focus();
     else if (playback.kind === "failed") retryButton.current?.focus();
     // Au téléphone, le premier bouton pour garder le fichier ; sans lui (iPhone, #469), la
     // phrase qui le dit (#835).
@@ -531,9 +532,7 @@ function FileCard({
           {blocked ? <IconAlert size={20} /> : type || <IconFile size={18} />}
         </span>
         <span className="attachment-text">
-          <span className="attachment-name" title={name}>
-            {name}
-          </span>
+          <span className="attachment-name">{name}</span>
           <span className="attachment-meta">
             {scan === "scanning" ? (
               <Scanning />
@@ -598,32 +597,16 @@ function FileCard({
           </button>
         )}
       </div>
-      {playback.kind === "ready" &&
-        (playable === "video" ? (
-          <video
-            ref={(el) => {
-              player.current = el;
-            }}
-            className="attachment-player video"
-            src={playback.url}
-            controls
-            autoPlay
-            aria-label={`Vidéo ${name}`}
-            onError={unsupported}
-          />
-        ) : (
-          <audio
-            ref={(el) => {
-              player.current = el;
-            }}
-            className="attachment-player"
-            src={playback.url}
-            controls
-            autoPlay
-            aria-label={`Son ${name}`}
-            onError={unsupported}
-          />
-        ))}
+      {playback.kind === "ready" && playable && (
+        <MediaPlayer
+          kind={playable}
+          playRef={playButton}
+          src={playback.url}
+          autoPlay
+          label={`${playable === "video" ? "Vidéo" : "Son"} ${name}`}
+          onError={unsupported}
+        />
+      )}
     </>
   );
 }

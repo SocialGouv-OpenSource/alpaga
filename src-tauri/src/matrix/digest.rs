@@ -752,6 +752,12 @@ impl MatrixService {
             }
             (true, Some(key)) => {
                 let key = checked_key(key)?;
+                // La clé se range liée à l'adresse en attente : elle ne la porte pas. Les réglages,
+                // eux, peuvent garder une autre adresse (une écriture en panne derrière l'attente).
+                #[cfg(all(desktop, not(sans_tauri)))]
+                if secret::address_holds_key(&pending.base_url, key) {
+                    return Err(anyhow::anyhow!(secret::ADDRESS_HOLDS_KEY));
+                }
                 // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la
                 // clé, quelle que soit l'adresse que gardent les réglages (une écriture en panne
                 // derrière l'attente leur laisse l'ancienne).
@@ -1249,6 +1255,14 @@ fn checked_key(key: &str) -> Result<&str> {
     if has_hidden(key) {
         return Err(anyhow::anyhow!(
             "Clé du service refusée\u{a0}: elle contient une espace ou un caractère invisible."
+        ));
+    }
+    // Une adresse rangée est tout en ASCII : un hôte non ASCII y passe en punycode
+    // (« xn--… »), où une clé non ASCII tapée comme sous-domaine ne se reconnaît plus.
+    // Les clés des services de modèles sont en ASCII.
+    if !key.is_ascii() {
+        return Err(anyhow::anyhow!(
+            "Clé du service refusée\u{a0}: elle contient une lettre accentuée ou un caractère hors ASCII."
         ));
     }
     Ok(key)

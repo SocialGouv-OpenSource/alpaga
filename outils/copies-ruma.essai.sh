@@ -39,7 +39,9 @@ echo "// changé" >> src-tauri/ruma-html/lib.rs; essai "dossier changé, pas enc
 echo notice > src-tauri/ruma-html/COPIE.md; essai "notice changée seule" 0 "identiques au commit"
 echo nouveau > src-tauri/ruma-events/autre.rs; essai "fichier ajouté" 1 "ruma-events diffère"
 rm src-tauri/ruma-common/lib.rs; essai "fichier retiré" 1 "ruma-common diffère"
-ecrire "$bon" "${bon/?/0}"; essai "app et TUI à deux commits" 1 "autre commit"
+# Un autre commit, même quand celui-ci commence déjà par 0.
+case "$bon" in 0*) autre=1${bon:1} ;; *) autre=0${bon:1} ;; esac
+ecrire "$bon" "$autre"; essai "app et TUI à deux commits" 1 "autre commit"
 ecrire "${bon:0:12}" "${bon:0:12}"; essai "commit abrégé" 1 "commit entier"
 sed -i.b 's|^ruma-html = .*|ruma-html = { path = "ruma-html" }|' src-tauri/Cargo.toml; essai "copie prise dans le dossier" 1 "ne prend pas ruma-html"
 sed -i.b 's|SocialGouv-OpenSource|autre|' tui/Cargo.toml; essai "autre dépôt" 1 "ne prend pas ruma-common"

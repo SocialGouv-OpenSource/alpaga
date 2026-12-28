@@ -124,11 +124,14 @@ function pinnedLinks(items: Message[]): { visio: PinnedLink | null; bookmarks: P
   return { visio, bookmarks: all.filter((link) => link !== visio) };
 }
 
-/** Visio et signets d’un canal ; `loaded` : ses épinglés sont arrivés (et le droit d’épingler est connu). */
+/**
+ * Visio et signets d’un canal ; `loaded` : ses épinglés sont arrivés (et le droit d’épingler est
+ * connu) ; `complete` : leur lecture est finie, chaque épinglé du canal est là (#1382).
+ */
 export function useChannelLinks(roomId: string | null) {
   const pins = useStore((s) => (roomId ? s.pins[roomId] : undefined));
   const links = useMemo(() => pinnedLinks(pins?.items ?? []), [pins]);
-  return { ...links, canPin: !!pins?.canPin, loaded: !!pins };
+  return { ...links, canPin: !!pins?.canPin, loaded: !!pins, complete: !!pins?.complete };
 }
 
 /**

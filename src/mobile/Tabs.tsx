@@ -1,15 +1,17 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { usePeopleSearch } from "../components/Dialogs";
-import { IconBell, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
+import { IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconPen, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
+import { usePeople } from "../components/usePeople";
 import { fold, formatRelative, plainPreview, plural } from "../lib/format";
+import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
 import { nameScore } from "../lib/search";
 import {
   channelById,
   channelTitle,
+  draftList,
   getState,
   knownThreads,
   logout,
@@ -21,10 +23,12 @@ import {
   openThread,
   setSearch,
   setState,
+  stopDoNotDisturb,
   teamLabel,
   useStore,
   type SearchFilters,
 } from "../lib/store";
+import type { Person } from "../lib/types";
 import { IconNext } from "./icons";
 
 export function ThreadsTab() {
@@ -111,7 +115,10 @@ export function SearchTab() {
   );
 }
 
-/** Avant les messages : les canaux dont le nom correspond, et les personnes de l’annuaire. */
+/**
+ * Avant les messages : les canaux dont le nom correspond, les personnes que l’on connaît, puis
+ * celles de l’annuaire (#1582).
+ */
 function FoundPlaces({ text }: { text: string }) {
   const channels = useStore((s) => s.channels);
   const q = fold(text.trim());
@@ -128,12 +135,12 @@ function FoundPlaces({ text }: { text: string }) {
             .map((x) => x.c),
     [channels, q],
   );
-  const people = usePeopleSearch(text);
-  const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
-  const persons = (people.results ?? []).filter((p) => p.userId && !listed.has(p.userId)).slice(0, 5);
+  const unlisted = useMemo(() => {
+    const listed = new Set(rooms.filter((c) => c.kind === "dm").map((c) => c.peer));
+    return (p: Person) => !!p.userId && !listed.has(p.userId);
+  }, [rooms]);
+  const { known, directory } = usePeople(text, { limit: 5, directoryLimit: 5, accepts: unlisted });
   const roomsId = useId();
-  const peopleId = useId();
-  if (!rooms.length && !persons.length) return null;
   return (
     <>
       {rooms.length > 0 && (
@@ -156,27 +163,35 @@ function FoundPlaces({ text }: { text: string }) {
           </div>
         </div>
       )}
-      {persons.length > 0 && (
-        <div className="rhs-group">
-          <div className="result-where" id={peopleId}>
-            Personnes de l’annuaire Tchap
-          </div>
-          <div role="list" aria-labelledby={peopleId}>
-            {persons.map((p) => (
-              <div key={p.userId} role="listitem">
-                <button type="button" className="switch-item" onClick={() => void messagePerson(p)}>
-                  <Avatar id={p.userId ?? p.name} name={p.name} size={20} avatar={p.avatar} />
-                  <span className="ellipsis" style={{ flex: 1 }}>
-                    {p.name}
-                  </span>
-                  <span className="switch-team">Écrire</span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      <FoundPersons title={KNOWN_PEOPLE} people={known} />
+      <FoundPersons title={known.length ? DIRECTORY_PEOPLE : "Personnes de l’annuaire Tchap"} people={directory} />
     </>
+  );
+}
+
+/** Un groupe de personnes trouvées, sous son titre ; rien s’il est vide. */
+function FoundPersons({ title, people }: { title: string; people: Person[] }) {
+  const id = useId();
+  if (!people.length) return null;
+  return (
+    <div className="rhs-group">
+      <div className="result-where" id={id}>
+        {title}
+      </div>
+      <div role="list" aria-labelledby={id}>
+        {people.map((p) => (
+          <div key={p.userId} role="listitem">
+            <button type="button" className="switch-item" onClick={() => void messagePerson(p)}>
+              <Avatar id={p.userId ?? p.name} name={p.name} size={20} avatar={p.avatar} />
+              <span className="ellipsis" style={{ flex: 1 }}>
+                {p.name}
+              </span>
+              <span className="switch-team">Écrire</span>
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -198,6 +213,8 @@ export function AccountTab() {
   const mode = useStore((s) => s.mode);
   const saved = useStore((s) => s.saved.length);
   const reminders = useStore((s) => s.reminders.length);
+  const quiet = useStore((s) => s.doNotDisturb);
+  const drafts = useStore((s) => draftList(s).length);
   if (session.kind !== "ready") return null;
   return (
     <section className="m-screen" aria-label="Compte">
@@ -218,11 +235,23 @@ export function AccountTab() {
             <Item icon={<IconKey size={20} />} label="Vérifier cette session" onClick={() => setState({ showRecovery: true })} />
           )}
           <Item icon={<IconBell size={20} />} label="Notifications" onClick={() => openModal("notifications")} />
+          {/* « Ne pas déranger » (#645) : la durée au choix, puis l’arrêt, comme dans le menu du compte du bureau (#959). */}
+          <Item
+            icon={<IconBellOff size={20} />}
+            label={quiet ? "Arrêter «\u00a0Ne pas déranger\u00a0»" : "Ne pas déranger"}
+            onClick={() => (quiet ? void stopDoNotDisturb() : openModal("do-not-disturb"))}
+          />
           <Item icon={<IconContrast size={20} />} label="Apparence" onClick={() => openModal("appearance")} />
           <Item
             icon={<IconBookmark size={20} />}
             label={saved ? `Messages enregistrés (${saved})` : "Messages enregistrés"}
             onClick={() => openPanel("saved")}
+          />
+          {/* Brouillons (#662) : la vue du bureau, ouverte en couche. */}
+          <Item
+            icon={<IconPen size={20} />}
+            label={drafts ? `Brouillons (${drafts})` : "Brouillons"}
+            onClick={() => openPanel("drafts")}
           />
           {/* Rappels à venir (#699), gardés sur ce téléphone. */}
           <Item

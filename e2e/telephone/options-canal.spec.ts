@@ -9,6 +9,7 @@ const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" })
 const rangee = (page: Page, nom: string) => ecranCanaux(page).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
 const options = (page: Page) => page.getByRole("dialog", { name: "Options du canal" });
 const fichiers = (page: Page) => page.getByRole("complementary", { name: "Fichiers" });
+const epingles = (page: Page) => page.getByRole("complementary", { name: "Messages épinglés" });
 
 async function ouvrirCanal(page: Page, nom: string) {
   await rangee(page, nom).tap();
@@ -76,6 +77,37 @@ test("depuis la liste, appui long sur un canal : « Fichiers du canal » l'ouvre
   await expect(page.getByRole("region", { name: "#support-utilisateurs", exact: true })).toBeVisible();
 });
 
+test("« Messages épinglés » : depuis le canal, leur liste, la plus récente d'abord ; depuis la liste, le canal s'ouvre dessous (#957)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "migration-tchap");
+  await canal.getByRole("button", { name: /^#migration-tchap/ }).tap();
+  await options(page).getByRole("button", { name: "Messages épinglés" }).tap();
+  await expect(options(page)).toBeHidden();
+
+  // Le panneau recouvre le canal, comme les fichiers ; le plus récent en haut.
+  const lignes = epingles(page).getByRole("listitem");
+  await expect(epingles(page).getByRole("heading", { level: 1, name: "Messages épinglés" })).toBeVisible();
+  await expect(lignes).toHaveCount(2);
+  await expect(lignes.first()).toContainText("Le plan détaillé est dans Docs");
+  await expect(lignes.last()).toContainText("Réunion Visio du canal");
+  await expect(canal).toHaveAttribute("inert", "");
+  await page.goBack();
+  await expect(epingles(page)).toBeHidden();
+  await expect(canal).not.toHaveAttribute("inert", /.*/);
+
+  // Depuis la liste : le canal s'ouvre sous le panneau ; « Fermer le panneau » y mène.
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await (await optionsDepuisLaListe(page, "migration-tchap")).getByRole("button", { name: "Messages épinglés" }).tap();
+  await expect(epingles(page).getByRole("listitem")).toHaveCount(2);
+  await epingles(page).getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(epingles(page)).toBeHidden();
+  await expect(page.getByRole("region", { name: "#migration-tchap", exact: true })).toBeVisible();
+});
+
 test("un canal sans fichier le dit, au lieu d'une liste vide (#985)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await (await optionsDepuisLaListe(page, "général")).getByRole("button", { name: "Fichiers du canal" }).tap();
@@ -101,6 +133,30 @@ test("« Marquer comme lu » depuis la liste : le canal perd son nombre sans s'o
   await expect(feuille.getByRole("button", { name: "Marquer comme lu", exact: true })).toHaveCount(0);
   await feuille.getByRole("button", { name: "Marquer comme non lu" }).tap();
   await expect(rangee(page, "annonces")).toHaveAccessibleName("annonces, non lu");
+});
+
+test("« Marquer comme non lu » depuis le canal : la liste le garde non lu, et y retourner le lit, comme au bureau (#1535)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await expect(rangee(page, "général")).toHaveAccessibleName("général");
+  const canal = await ouvrirCanal(page, "général");
+  await canal.getByRole("button", { name: /^#général/ }).tap();
+  await options(page).getByRole("button", { name: "Marquer comme non lu" }).tap();
+  await expect(options(page)).toBeHidden();
+
+  // Revenu à la liste, le canal est non lu : le quitter ne l'a pas lu.
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await expect(rangee(page, "général")).toHaveAccessibleName("général, non lu");
+
+  // Y retourner le lit, comme au bureau : en sortir puis y revenir.
+  await rangee(page, "général").tap();
+  await expect(canal).toBeVisible();
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await expect(rangee(page, "général")).toHaveAccessibleName("général");
 });
 
 test("« Quitter le canal » : la fenêtre dit comment revenir ; « Annuler » ne quitte rien ; quitté, le canal sort de la liste et attend dans « Parcourir les canaux » (#985)", async ({

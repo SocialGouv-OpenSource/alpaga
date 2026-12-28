@@ -25,8 +25,20 @@ on:
       - outils/copies-ruma*
       - outils/menage-caches*
       - outils/dependances-changees.sh
+      # La veille lit les étapes de checks.yml, et la version de Rust se contrôle partout.
+      - .github/workflows/**
+      - .github/actions/**
+      - outils/version-rust*
+      - rust-toolchain.toml
+      # La version de Node et les gardes de npm se contrôlent partout aussi.
+      - outils/gardes-npm*
+      - .npmrc
+      - .node-version
+      - devbox.json
+      - devbox.lock
       - outils/verifier-adr*
-      - .github/workflows/essais-publication.yml
+      - outils/verifier.sh
+      - outils/verifier.essai.sh
   workflow_dispatch:
 
 permissions: {}
@@ -51,7 +63,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             outils
-            .github/workflows
+            .github
 
       - name: Installer minisign
         run: outils/apt-installer.sh minisign
@@ -59,6 +71,13 @@ jobs:
       # Rien à voir avec la publication, mais comme elle, il ne sert que hors des PR : dans la file.
       - name: Veille du Mac de l'utilisateur, cas fabriqués
         run: outils/veille-mac.essai.sh
+
+      # La version de Rust : exacte, et installée par .github/actions/rust seulement.
+      - name: Version de Rust
+        run: outils/version-rust.essai.sh
+
+      - name: Version de Node et gardes de npm
+        run: outils/gardes-npm.essai.sh
 
       # Lu dans les workflows : la file seule sur ce Mac, une version sur des machines neuves.
       - name: Choix de la machine du Mac et versions sans cache
@@ -79,6 +98,9 @@ jobs:
       # Dans des dossiers d'ADR fabriqués : la logique du contrôle des numéros (#1321).
       - name: Numéros d'ADR uniques, cas fabriqués
         run: outils/verifier-adr.essai.sh
+
+      - name: Suites lancées par npm run verifier, cas fabriqués
+        run: outils/verifier.essai.sh
 
       # Avec un faux gh et un petit dépôt fabriqué : aucun cache n'est lu ni effacé.
       - name: Ménage des caches et dépendances changées, cas fabriqués

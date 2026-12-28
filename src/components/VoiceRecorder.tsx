@@ -4,10 +4,12 @@
 // L'enregistrement reste dans la page jusqu'à l'envoi ; jeté, il n'est gardé nulle part.
 
 import { useEffect, useRef, useState } from "react";
+import { clock } from "../lib/format";
 import { isTauri } from "../lib/links";
 import { allowMicrophone, announce, microphoneDone, notify, sendVoice } from "../lib/store";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconSend, IconTrash } from "./icons";
+import { MediaPlayer } from "./MediaPlayer";
 
 /** Au-delà, l'enregistrement s'arrête de lui-même, comme dans Element. */
 export const VOICE_MAX_MS = 5 * 60 * 1000;
@@ -39,12 +41,6 @@ export const canRecordVoice = () =>
 /** Le premier format que le navigateur sait enregistrer : Ogg Opus comme Element, sinon WebM, sinon MP4 (Mac). */
 function recordingType(): string {
   return ["audio/ogg;codecs=opus", "audio/webm;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
-}
-
-/** Durée lisible : « 0:07 », « 2:15 ». */
-export function voiceDuration(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /** L'onde envoyée : `points` niveaux, de 0 à 1, rapportés au plus fort. */
@@ -155,7 +151,7 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
           if (cancelled) return;
           const audio = new Blob(chunks, { type: recorder?.mimeType || type || "audio/webm" });
           setPhase({ kind: "recorded", audio, url: URL.createObjectURL(audio), duration, waveform: waveform(levels) });
-          announce(`Message vocal enregistré : ${voiceDuration(duration)}. Réécoutez-le, envoyez-le ou jetez-le.`);
+          announce(`Message vocal enregistré : ${clock(duration / 1000)}. Réécoutez-le, envoyez-le ou jetez-le.`);
         };
         stopRef.current = () => recorder?.state === "recording" && recorder.stop();
         // L'enregistrement n'est en cours qu'une fois que l'enregistreur le dit.
@@ -210,7 +206,7 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
         <>
           <span className="voice-dot" aria-hidden="true" />
           <span className="voice-status">
-            Enregistrement <span className="voice-time">{voiceDuration(now - phase.started)}</span>
+            Enregistrement <span className="voice-time">{clock((now - phase.started) / 1000)}</span>
           </span>
           <span className="voice-grow" />
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => done.current()}>
@@ -224,17 +220,18 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
       )}
       {phase.kind === "recorded" && (
         <>
-          <audio className="voice-audio" controls src={phase.url} aria-label="Réécouter le message vocal" />
-          <span className="voice-time">{voiceDuration(phase.duration)}</span>
-          <span className="voice-grow" />
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => done.current()}>
-            <IconTrash size={14} />
-            Jeter
-          </button>
-          <button ref={first} type="button" className="btn btn-primary btn-sm" onClick={() => void send()}>
-            <IconSend size={14} />
-            Envoyer
-          </button>
+          <MediaPlayer kind="audio" src={phase.url} label="Réécouter le message vocal" />
+          {/* D’un bloc : dans une fenêtre étroite, tout passe sous le lecteur (#1484). */}
+          <div className="voice-after">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => done.current()}>
+              <IconTrash size={14} />
+              Jeter
+            </button>
+            <button ref={first} type="button" className="btn btn-primary btn-sm" onClick={() => void send()}>
+              <IconSend size={14} />
+              Envoyer
+            </button>
+          </div>
         </>
       )}
       {phase.kind === "sending" && <span className="voice-status">Envoi du message vocal…</span>}

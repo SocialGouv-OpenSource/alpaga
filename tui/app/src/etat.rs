@@ -9,7 +9,11 @@
 
 use std::{cell::Cell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
-use alpaga_moteur::{MatrixService, matrix::URL_SCHEME, model::NotifyMode};
+use alpaga_moteur::{
+    MatrixService,
+    matrix::URL_SCHEME,
+    model::{Members, NotifyMode},
+};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
@@ -21,13 +25,16 @@ use crate::{
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
     depart::Depart,
+    epingles::{self, EpinglesConnus, VueEpingles},
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
     hote::Evenement,
+    inviter::{self, Inviter},
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
     page::{Attente, Haut},
+    partages::{self, Connus, Partages},
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
@@ -260,6 +267,31 @@ pub enum Action {
     },
     /// Lit les membres d'un canal (#947).
     LireLesMembres(String),
+    /// Lit sur l'appareil les personnes connues (#1625) : celles des
+    /// conversations privées, et les membres des canaux de l'équipe.
+    LireLesConnues {
+        directs: Vec<String>,
+        equipe: Vec<String>,
+    },
+    /// Cherche dans l'annuaire quelqu'un à inviter.
+    ChercherAInviter(String),
+    Inviter {
+        room_id: String,
+        personne: Personne,
+    },
+    /// Les fichiers d'un canal (#1587) ; `plus_loin` remonte l'historique d'une page.
+    LireLesFichiers {
+        room_id: String,
+        plus_loin: bool,
+    },
+    /// Épingle un message au canal, ou l'en retire (#1602).
+    Epingler {
+        room_id: String,
+        event_id: String,
+        epingle: bool,
+    },
+    /// Demande à l'antivirus son verdict sur ces fichiers.
+    Analyser(Vec<String>),
     /// Lit les messages enregistrés et les rappels (#944).
     LireLesGardes,
     Garder(Garde),
@@ -470,13 +502,15 @@ pub struct Direct {
 }
 
 /// Une personne de l'annuaire, comme le moteur la rend (`Person`).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Personne {
     /// Absent pour une adresse e-mail sans compte Tchap.
     pub user_id: Option<String>,
     pub name: String,
     pub external: bool,
+    /// L'adresse cherchée, si la recherche en était une.
+    pub email: Option<String>,
 }
 
 /// Une réponse du moteur pour [`Direct`], renvoyée par [`executer`].
@@ -630,6 +664,18 @@ impl Vue {
     pub(crate) fn new(room_id: String, thread_root: Option<String>) -> Self {
         Self { room_id, thread_root, ..Default::default() }
     }
+
+    /// Marque lus les messages affichés, s'il en est arrivé depuis la dernière
+    /// fois. Lire d'anciens messages ne lit pas les derniers (#1215).
+    fn lire(&mut self) -> Option<Action> {
+        let dernier = self.timeline.items.iter().rev().find_map(|m| m.event_id.clone());
+        let au_bout = self.timeline.focus.as_ref().is_none_or(|f| f.at_end);
+        if !au_bout || dernier.is_none() || dernier == self.dernier_lu {
+            return None;
+        }
+        self.dernier_lu = dernier;
+        Some(Action::Lu { room_id: self.room_id.clone(), thread_root: self.thread_root.clone() })
+    }
 }
 
 pub struct Appli {
@@ -692,6 +738,14 @@ pub struct Appli {
     pub signal: Signal,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
+    /// Inviter dans un canal : « i », ou Tab parmi les membres (#1625).
+    pub inviter: Option<Inviter>,
+    /// Les fichiers d'un canal, ouverts par « o » ou Ctrl+O (#1587).
+    pub partages: Option<Partages>,
+    pub(crate) fichiers_connus: Connus,
+    /// Les messages épinglés, ouverts par Ctrl+E (#1602).
+    pub vue_epingles: Option<VueEpingles>,
+    pub(crate) epingles: EpinglesConnus,
     /// Le canal ouvert, et qui y écrit en ce moment (#947).
     pub(crate) ecrivent: (String, Vec<String>),
     /// Les rappels et les messages enregistrés, ouverts par « g » (#944).
@@ -785,6 +839,11 @@ impl Appli {
             cloture: None,
             signal: Signal::default(),
             membres: None,
+            partages: None,
+            fichiers_connus: Connus::default(),
+            vue_epingles: None,
+            inviter: None,
+            epingles: EpinglesConnus::default(),
             ecrivent: Default::default(),
             gardes: None,
             rappel: None,
@@ -924,6 +983,32 @@ impl Appli {
             self.membres_recus(json);
             return None;
         }
+        if nom == inviter::CONNUES {
+            self.connues_recues(json);
+            return None;
+        }
+        if nom == inviter::ANNUAIRE {
+            self.annuaire_recu(json);
+            return None;
+        }
+        if nom == inviter::INVITE {
+            return self.invitation_recue(json);
+        }
+        if nom == epingles::EPINGLES {
+            self.epingles_recus(json);
+            return None;
+        }
+        if nom == epingles::EPINGLE {
+            self.epingle_recue(json);
+            return None;
+        }
+        if nom == partages::FICHIERS {
+            return self.fichiers_recus(json);
+        }
+        if nom == partages::VERDICT {
+            self.verdict_recu(json);
+            return None;
+        }
         if nom == membres::ECRIVENT {
             self.ecrivent_recus(json);
             return None;
@@ -982,6 +1067,11 @@ impl Appli {
                         self.cloture = None;
                         self.signal.fin();
                         self.membres = None;
+                        self.inviter = None;
+                        self.partages = None;
+                        self.fichiers_connus = Connus::default();
+                        self.vue_epingles = None;
+                        self.epingles = EpinglesConnus::default();
                         self.ecrivent = Default::default();
                         self.gardes = None;
                         self.rappel = None;
@@ -1004,26 +1094,29 @@ impl Appli {
     }
 
     fn messages_recus(&mut self, timeline: Timeline) -> Option<Action> {
+        // Les fichiers et les épinglés cachent la conversation : rien n'y est lu.
+        let cachee = self.partages.is_some() || self.vue_epingles.is_some();
         let vue = [self.canal_ouvert.as_mut(), self.fil_ouvert.as_mut()]
             .into_iter()
             .flatten()
             .find(|vue| vue.room_id == timeline.room_id && vue.thread_root == timeline.thread_root)?;
-        let dernier = timeline.items.iter().rev().find_map(|m| m.event_id.clone());
         if vue.choisi.as_ref().is_some_and(|id| !timeline.items.iter().any(|m| &m.id == id)) {
             vue.choisi = None;
         }
         vue.timeline = timeline;
+        self.epingles.marquer(vue);
         vue.montrer_la_page_attendue();
         if let Some(action) = vue.chercher_le_vise() {
             return Some(action);
         }
-        // Lire d'anciens messages ne lit pas les derniers (#1215).
-        let au_bout = vue.timeline.focus.as_ref().is_none_or(|f| f.at_end);
-        if au_bout && dernier.is_some() && dernier != vue.dernier_lu {
-            vue.dernier_lu = dernier;
-            return Some(Action::Lu { room_id: vue.room_id.clone(), thread_root: vue.thread_root.clone() });
-        }
-        None
+        if cachee { None } else { vue.lire() }
+    }
+
+    /// Le canal et le fil affichés de nouveau : ce qui y est arrivé est lu.
+    pub(crate) fn lire_la_conversation(&mut self) -> Option<Action> {
+        let vues = [self.canal_ouvert.as_mut(), self.fil_ouvert.as_mut()];
+        let mut lus: Vec<Action> = vues.into_iter().flatten().filter_map(Vue::lire).collect();
+        if lus.len() > 1 { Some(Action::Suite(lus)) } else { lus.pop() }
     }
 
     /// La vue où vont les touches : le canal ou le fil ouvert.
@@ -1260,7 +1353,10 @@ impl Appli {
             Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
             Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
+            Session::Ready { .. } if self.inviter.is_some() => self.touche_inviter(cle, ctrl),
             Session::Ready { .. } if self.membres.is_some() => self.touche_membres(cle, ctrl),
+            Session::Ready { .. } if self.vue_epingles.is_some() => self.touche_epingles(cle, ctrl),
+            Session::Ready { .. } if self.partages.is_some() => self.touche_partages(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -1277,6 +1373,14 @@ impl Appli {
                 KeyCode::Char('l') => {
                     let room_id = self.canal_choisi()?.id.clone();
                     self.ouvrir_les_membres(room_id)
+                }
+                KeyCode::Char('i') => {
+                    let room_id = self.canal_choisi().filter(|c| !c.invited)?.id.clone();
+                    self.ouvrir_l_invitation(room_id)
+                }
+                KeyCode::Char('o') => {
+                    let room_id = self.canal_choisi().filter(|c| !c.invited)?.id.clone();
+                    self.ouvrir_les_fichiers(room_id)
                 }
                 KeyCode::Char('g') => {
                     self.gardes = Some(Gardes::default());
@@ -1492,6 +1596,9 @@ impl Appli {
         self.alertes = None;
         self.gardes = None;
         self.membres = None;
+        self.inviter = None;
+        self.partages = None;
+        self.vue_epingles = None;
         self.jointe = None;
     }
 
@@ -1757,6 +1864,9 @@ impl Appli {
             && self.alertes.is_none()
             && self.gardes.is_none()
             && self.membres.is_none()
+            && self.inviter.is_none()
+            && self.partages.is_none()
+            && self.vue_epingles.is_none()
             && self.verification.is_none();
         if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
     }
@@ -2006,6 +2116,15 @@ impl Appli {
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
+            KeyCode::Char('o') if ctrl => self.ouvrir_les_fichiers(room_id),
+            KeyCode::Char('e') if ctrl => {
+                self.vue_epingles = Some(VueEpingles { room_id, choisi: 0 });
+                None
+            }
+            KeyCode::Char('p') if !ctrl && self.epinglage().is_some() => {
+                let (epingle, event_id) = (self.epinglage()?, self.en_main()?.event_id.clone()?);
+                self.epingler(room_id, event_id, epingle)
+            }
             KeyCode::Char('n') if ctrl => self.aller_au_nouveau(&room_id),
             KeyCode::Char('p') if ctrl => {
                 if dans_un_fil {
@@ -2269,9 +2388,15 @@ impl Appli {
             recherche.texte.push_str(texte.trim());
             return None;
         }
+        if matches!(self.session, Session::Ready { .. }) && self.inviter.is_some() {
+            self.coller_dans_l_invitation(texte);
+            return None;
+        }
         if self.suppression.is_some()
             || self.depart.is_some()
             || self.position.is_some()
+            || self.partages.is_some()
+            || self.vue_epingles.is_some()
             || self.rappel.is_some()
             || self.vote.is_some()
             || self.cloture.is_some()
@@ -2639,12 +2764,102 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 if let Err(e) = &membres {
                     tracing::warn!("membres : {e:#}");
                 }
-                let tout_le_canal = membres.as_ref().is_ok_and(|m| m.can_mention_room);
-                let membres = membres.ok().map(|m| m.members);
-                let json =
-                    serde_json::json!({ "roomId": room_id, "members": membres, "canMentionRoom": tout_le_canal })
-                        .to_string();
+                let membres = membres.ok();
+                let droit = |lire: fn(&Members) -> bool| membres.as_ref().is_some_and(lire);
+                let json = serde_json::json!({
+                    "roomId": room_id,
+                    "canMentionRoom": droit(|m| m.can_mention_room),
+                    "canInvite": droit(|m| m.can_invite),
+                    "externalAllowed": droit(|m| m.external_allowed),
+                    "members": membres.as_ref().map(|m| &m.members),
+                })
+                .to_string();
                 let _ = retour.send(Evenement { nom: membres::MEMBRES.to_owned(), json });
+            });
+        }
+        Action::LireLesConnues { directs, equipe } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                // Ce qui ne se lit pas manque à la liste ; l'annuaire reste.
+                let lire = async |canaux| {
+                    service.known_people(canaux).await.unwrap_or_else(|e| {
+                        tracing::warn!("personnes connues : {e:#}");
+                        Vec::new()
+                    })
+                };
+                let ignorees = service.known_ignored().await.unwrap_or_else(|e| {
+                    tracing::warn!("personnes ignorées : {e:#}");
+                    Vec::new()
+                });
+                let json = serde_json::json!({
+                    "directs": lire(directs).await,
+                    "equipe": lire(equipe).await,
+                    "ignorees": ignorees,
+                })
+                .to_string();
+                let _ = retour.send(Evenement { nom: inviter::CONNUES.to_owned(), json });
+            });
+        }
+        Action::ChercherAInviter(texte) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let personnes = service.search_people(texte.clone()).await;
+                if let Err(e) = &personnes {
+                    tracing::warn!("annuaire : {e:#}");
+                }
+                let json = serde_json::json!({ "texte": texte, "personnes": personnes.ok() }).to_string();
+                let _ = retour.send(Evenement { nom: inviter::ANNUAIRE.to_owned(), json });
+            });
+        }
+        Action::Inviter { room_id, personne } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let faite = service.invite(room_id.clone(), personne.user_id.clone(), personne.email.clone()).await;
+                if let Err(e) = &faite {
+                    tracing::warn!("invitation : {e:#}");
+                }
+                let erreur = faite.err().map(|e| e.to_string());
+                let json = serde_json::json!({ "roomId": room_id, "personne": personne, "erreur": erreur }).to_string();
+                let _ = retour.send(Evenement { nom: inviter::INVITE.to_owned(), json });
+            });
+        }
+        Action::LireLesFichiers { room_id, plus_loin } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let trouves = service.room_files(room_id.clone(), plus_loin).await;
+                if let Err(e) = &trouves {
+                    tracing::warn!("fichiers du canal : {e:#}");
+                }
+                let json = serde_json::json!({ "roomId": room_id, "trouves": trouves.ok() }).to_string();
+                let _ = retour.send(Evenement { nom: partages::FICHIERS.to_owned(), json });
+            });
+        }
+        Action::Epingler { room_id, event_id, epingle } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let fait = service.set_pinned(room_id, event_id, epingle).await;
+                if let Err(e) = &fait {
+                    tracing::warn!("épinglés : {e:#}");
+                }
+                let erreur = fait.err().map(|e| e.to_string());
+                let json = serde_json::json!({ "epingle": epingle, "erreur": erreur }).to_string();
+                let _ = retour.send(Evenement { nom: epingles::EPINGLE.to_owned(), json });
+            });
+        }
+        // Un fichier après l'autre : une longue liste ne presse pas l'antivirus.
+        Action::Analyser(fichiers) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                for event_id in fichiers {
+                    let json = match service.media_scan(event_id.clone()).await {
+                        Ok(verdict) => serde_json::json!({ "eventId": event_id, "verdict": verdict }),
+                        Err(e) => {
+                            tracing::warn!("antivirus : {e:#}");
+                            serde_json::json!({ "eventId": event_id, "erreur": e.to_string() })
+                        }
+                    };
+                    let _ = retour.send(Evenement { nom: partages::VERDICT.to_owned(), json: json.to_string() });
+                }
             });
         }
         Action::LireLesGardes => {
@@ -2806,7 +3021,10 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_focus(room_id, event_id).await {
                     tracing::warn!("message trouvé : {e:#}");
-                    prevenir(&retour, &Refus { avis: format!("Message introuvable : {e}"), ..Default::default() });
+                    prevenir(
+                        &retour,
+                        &Refus { avis: format!("Impossible d’aller à ce message : {e}"), ..Default::default() },
+                    );
                 }
             });
         }
@@ -2878,10 +3096,14 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             });
         }
         Action::Recuperer(cle) => {
-            // L'erreur revient par l'état de la session ; la clé n'est pas écrite.
+            // L'écran de la clé lit l'erreur dans l'état de la session. L'app déjà ouverte
+            // le reste, et la dit dans un avis (#1610). Le moteur l'a mise au journal.
+            let retour = retour.clone();
             tokio::spawn(async move {
-                if service.recover(cle.0).await.is_err() {
-                    tracing::warn!("clé de récupération refusée");
+                if let Err(e) = service.recover(cle.0).await
+                    && matches!(service.session_state(), alpaga_moteur::model::SessionState::Ready { .. })
+                {
+                    prevenir(&retour, &Refus { avis: e.to_string(), ..Default::default() });
                 }
             });
         }

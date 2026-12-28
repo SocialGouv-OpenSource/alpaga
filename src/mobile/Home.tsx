@@ -22,6 +22,7 @@ import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import { buildSections, withTeamInvites } from "../components/Navigation";
+import { DOWN_BANNER } from "../lib/panne";
 import {
   announce,
   canCreateChannels,
@@ -364,7 +365,7 @@ export function SyncBanner() {
       {down && (
         <div className="m-banner">
           <IconAlert />
-          <span>Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.</span>
+          <span>{DOWN_BANNER[down]}</span>
         </div>
       )}
     </div>

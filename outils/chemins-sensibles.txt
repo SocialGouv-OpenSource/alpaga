@@ -55,6 +55,7 @@ src-tauri/src/lib.rs fn session_state
 
 [Chiffrement et clés]
 src/lib/sas.ts
+src-tauri/src/matrix/key_refusal.rs
 src-tauri/src/matrix.rs fn recover|verification|check_keys|^key$|pins_key
 src-tauri/src/matrix.rs ~ cross_signing|secret_storage|recovery_key
 src-tauri/src/lib.rs fn recover|verification
@@ -105,6 +106,7 @@ src-tauri/Cargo.toml ~ updater
 src-tauri/Cargo.lock @ ^(tauri-plugin-updater|minisign-verify)
 outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
+outils/assembler-latest-json.macos.py
 outils/verifier-signatures.sh
 outils/verifier-latest-json.sh
 outils/retirer-version.sh

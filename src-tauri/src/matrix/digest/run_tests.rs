@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, time::Instant};
 use matrix_sdk::test_utils::{
     mocks::MatrixMockServer,
     wiremock::{
-        Mock, MockServer, ResponseTemplate,
+        Match, Mock, MockServer, ResponseTemplate,
         matchers::{method, path, path_regex},
     },
 };
@@ -32,8 +32,8 @@ use super::{
     *,
 };
 use crate::iterion::workflow::tests::{
-    Dir, Journal, SAID_ON_STDERR, SAID_ON_STDOUT, entries as listed, failing, fake_engine, finishing, keeping_recipe,
-    running, sleeping,
+    Dir, Journal, SAID_ON_STDERR, SAID_ON_STDOUT, entries as listed, failing, fake_engine, finishing, hold,
+    keeping_recipe, running, sleeping,
 };
 
 /// La clé du service : rien de ce que le moteur rend, annonce ou journalise ne la contient.
@@ -1218,21 +1218,15 @@ async fn closed(sent: &mut Sent, count: usize) {
     }
 }
 
-/// Une exécution en cours dont l'arrêt fait attendre : un descendant
-/// d'iterion, sorti de son groupe, garde ses sorties ouvertes.
-async fn hanging_run(bench: &Bench, server: &MatrixMockServer) -> (Dir, JoinHandle<Result<DigestState>>) {
-    history(server, two_messages()).await;
-    configure(bench, config()).await;
-    let dir = Dir::new();
-    let pid = dir.0.join("pid");
-    let script = format!(
-        "setsid sh -c 'sleep 5' &\necho $$ > {pid}.ecrit && mv {pid}.ecrit {pid}\nexec sleep 120\n",
-        pid = quoted(&pid)
-    );
-    install(bench, &dir, &script);
-    let hanging = start(bench);
-    until("iterion lancé", || running(&pid)).await;
-    (dir, hanging)
+/// Occupe la place de la synthèse et tient sa poignée comme le fait iterion.
+/// Un descendant qui garde les sorties ouvertes ne suffit pas à retenir un
+/// lancement : le moteur finit par les abandonner, même si le témoin dort.
+async fn hold_run<'a>(bench: &Bench, handle: &'a Handle) -> impl Drop + 'a {
+    let turn = hold(handle);
+    let mut active = bench.service.active.lock().await;
+    let previous = active.as_mut().expect("session ouverte").digest.current.replace(handle.clone());
+    assert!(previous.is_none(), "une autre exécution occupe la place");
+    turn
 }
 
 /// « Désactiver et effacer » arrête les listes des modèles en cours, demandées
@@ -1259,46 +1253,27 @@ async fn desactiver_arrete_une_liste_des_modeles_en_cours() {
     closed(&mut sent, 2).await;
 }
 
-/// Une liste des modèles en pleine poignée de main TLS, pendant une exécution
-/// dont l'arrêt fait attendre iterion plus d'1,5 s.
-async fn listing_during_hanging_run(
-    bench: &Bench,
-    server: &MatrixMockServer,
-) -> (Dir, JoinHandle<Result<DigestState>>, Sent, JoinHandle<Result<Vec<String>>>) {
-    let (dir, hanging) = hanging_run(bench, server).await;
-    let (base, mut sent) = silent_service().await;
-    secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
-    let list = tokio::spawn(bench.service.clone().digest_models(base));
-    connecting(&mut sent, 1).await;
-    (dir, hanging, sent, list)
-}
-
-/// `ending` (« Désactiver et effacer », ou la déconnexion) arrête la liste
-/// des modèles en cours dès son début, moins d'une seconde après, sans
-/// attendre l'arrêt d'iterion, qui dure ici plus d'1,5 s. La connexion se
-/// ferme avant la fin de la poignée de main.
+/// La liste des modèles s'arrête pendant que la commande attend encore
+/// la fin du lancement. La connexion se ferme sans réponse du service.
 async fn stops_listing_before_iterion<T: Send + 'static>(
     ending: impl FnOnce(Arc<MatrixService>) -> JoinHandle<Result<T>>,
 ) {
     let server = mock_server().await;
     let bench = session(&server).await;
-    let (_dir, hanging, mut sent, list) = listing_during_hanging_run(&bench, &server).await;
-    let begun = Instant::now();
+    configure(&bench, config()).await;
+    let handle = Handle::new();
+    let turn = hold_run(&bench, &handle).await;
+    let (base, mut sent) = silent_service().await;
+    secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
+    let list = tokio::spawn(bench.service.clone().digest_models(base));
+    connecting(&mut sent, 1).await;
+
     let ending = ending(bench.service.clone());
-    let said = stopped(list).await;
-    let list_stopped = begun.elapsed();
+    assert_eq!(stopped(list).await, ERASED);
+    until("arrêt demandé à iterion", || handle.stopped()).await;
+    assert!(!ending.is_finished(), "la liste ne s'est arrêtée qu'à la fin de la commande");
+    drop(turn);
     ended(ending).await.expect("effacement fini");
-    let finished = begun.elapsed();
-    let _ = ended(hanging).await;
-    assert_eq!(said, ERASED);
-    assert!(
-        finished > Duration::from_millis(1500),
-        "l'arrêt d'iterion n'a pas attendu : l'essai ne prouve rien ({finished:?})"
-    );
-    assert!(
-        list_stopped < Duration::from_millis(1000),
-        "la liste ne s'est arrêtée qu'après {list_stopped:?}, avec l'arrêt d'iterion ({finished:?})"
-    );
     closed(&mut sent, 1).await;
 }
 
@@ -1700,46 +1675,44 @@ async fn les_restes_d_un_lancement_interrompu_s_effacent_a_l_ouverture_de_la_ses
     assert!(listed(&runs).is_empty(), "restes d'un lancement après l'ouverture : {:?}", listed(&runs));
 }
 
-/// Un faux iterion qui ne finit pas, et son témoin, sorti de son groupe de
-/// processus (`setsid`) pour survivre à son arrêt. À la mort d'iterion, le
-/// témoin écrit dans `seen` si le dossier de travail du lancement existe
-/// encore : « present » ou « absent ». Il tient la sortie d'iterion jusque-là :
-/// le lancement ne rend pas la main avant, ni qui attend son arrêt.
-#[cfg(target_os = "linux")]
-fn witnessed(pid: &Path, seen: &Path) -> String {
-    // Le témoin guette sans lancer de programme : il voit la mort d'iterion à l'instant.
-    let witness = r#"while kill -0 "$1" 2>/dev/null; do :; done
-if [ -d "$2" ]; then echo present; else echo absent; fi > "$3.ecrit"
-mv "$3.ecrit" "$3""#;
-    format!(
-        "store=\nwhile [ $# -gt 0 ]; do [ \"$1\" = --store-dir ] && store=$2; shift; done\n\
-         setsid sh -c '{witness}' temoin \"$$\" \"$store\" {seen} &\n\
-         echo $$ > {pid}.ecrit && mv {pid}.ecrit {pid}\nexec sleep 120\n",
-        seen = quoted(seen),
-        pid = quoted(pid)
-    )
-}
-
-/// L'ordre se lit par un témoin : quand iterion meurt, son dossier de travail,
-/// qui est dans la base du compte, existe encore.
-#[cfg(target_os = "linux")]
+/// Pendant que la déconnexion attend iterion, son dossier existe encore
+/// dans la base du compte. Il disparaît avec elle dès la fin du lancement.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_deconnexion_arrete_iterion_avant_d_effacer_la_base() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let work = runs_dir(&bench).await.join("en-cours");
+    fs::create_dir_all(&work).unwrap();
+    let handle = Handle::new();
+    let turn = hold_run(&bench, &handle).await;
+
+    let logout = tokio::spawn(bench.service.clone().logout());
+    until("arrêt demandé à iterion", || handle.stopped()).await;
+    assert!(work.is_dir(), "la base effacée avant l'arrêt d'iterion");
+    assert!(!logout.is_finished(), "la déconnexion n'a pas attendu iterion");
+    drop(turn);
+    ended(logout).await.unwrap();
+    assert!(bench.stores().is_empty(), "bases restées après la déconnexion : {:?}", bench.stores());
+}
+
+/// En complément de l'ordre des effacements, vérifier l'arrêt du processus
+/// et ce que rend l'exécution qui perd sa session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_deconnexion_arrete_le_processus_sans_rien_annoncer_ensuite() {
     let server = mock_server().await;
     let bench = session(&server).await;
     history(&server, two_messages()).await;
     configure(&bench, config()).await;
     let dir = Dir::new();
-    let (pid, seen) = (dir.0.join("pid"), dir.0.join("dossier-a-la-mort-d-iterion"));
-    install(&bench, &dir, &witnessed(&pid, &seen));
+    let pid = dir.0.join("pid");
+    install(&bench, &dir, &sleeping(&pid));
 
     let hanging = start(&bench);
     until("iterion lancé", || running(&pid)).await;
     bench.service.clone().logout().await.unwrap();
     let announced_after = announced(&bench).len();
     until("iterion arrêté par la déconnexion", || !running(&pid)).await;
-    until("le témoin a vu iterion mourir", || seen.exists()).await;
-    assert_eq!(fs::read_to_string(&seen).unwrap().trim(), "present", "la base effacée avant l'arrêt d'iterion");
     assert!(bench.stores().is_empty(), "bases restées après la déconnexion : {:?}", bench.stores());
 
     // L'exécution rend la main sans rien ranger ni annoncer : sa session est fermée.
@@ -1783,27 +1756,26 @@ async fn desactiver_arrete_iterion_et_efface_tout() {
     assert_eq!(bench.emitted("digest").last(), Some(&serde_json::to_value(&disabled).unwrap()));
 }
 
-/// La désactivation arrête iterion avant d'effacer les dossiers des
-/// lancements : quand iterion meurt, son dossier de travail existe encore.
-#[cfg(target_os = "linux")]
+/// Les restes d'un autre lancement ne sont effacés qu'après l'arrêt
+/// de celui que la désactivation trouve en cours.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn desactiver_arrete_iterion_avant_d_effacer_les_restes() {
     let server = mock_server().await;
     let bench = session(&server).await;
-    history(&server, two_messages()).await;
     configure(&bench, config()).await;
-    let dir = Dir::new();
-    let (pid, seen) = (dir.0.join("pid"), dir.0.join("dossier-a-la-mort-d-iterion"));
-    install(&bench, &dir, &witnessed(&pid, &seen));
     let runs = runs_dir(&bench).await;
+    let left = runs.join("reste");
+    fs::create_dir_all(&left).unwrap();
+    let handle = Handle::new();
+    let turn = hold_run(&bench, &handle).await;
 
-    let hanging = start(&bench);
-    until("iterion lancé", || running(&pid)).await;
-    bench.service.clone().digest_disable().await.unwrap();
-    until("le témoin a vu iterion mourir", || seen.exists()).await;
-    assert_eq!(fs::read_to_string(&seen).unwrap().trim(), "present", "le ménage est passé avant l'arrêt d'iterion");
+    let disable = tokio::spawn(bench.service.clone().digest_disable());
+    until("arrêt demandé à iterion", || handle.stopped()).await;
+    assert!(left.is_dir(), "le ménage est passé avant l'arrêt d'iterion");
+    assert!(!disable.is_finished(), "la désactivation n'a pas attendu iterion");
+    drop(turn);
+    ended(disable).await.unwrap();
     assert!(listed(&runs).is_empty(), "dossiers restés après la désactivation : {:?}", listed(&runs));
-    ended(hanging).await.unwrap_err();
 }
 
 /// Un reste qui ne s'efface pas : la désactivation le dit, une fois tout le reste effacé.
@@ -1880,23 +1852,23 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     // Une session sans salon : aucun salon n'y ajoute de tâche en cours de route.
     let mut bench = open_session(&server).await;
     let every = |hours| DigestConfig { scope: all(), ..every(hours) };
-    // Sans synthèse activée : pas de tâche du rythme, et douze tâches de session.
+    // Sans synthèse activée : pas de tâche du rythme, et treize tâches de session.
     assert!(rhythm(&bench).await.is_none(), "une tâche du rythme sans synthèse activée");
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // Activée : une tâche, à part de celles de la session.
     kept_all(&bench, every(2)).await;
     configure(&bench, every(2)).await;
     let first = rhythm(&bench).await.expect("une tâche du rythme, la synthèse activée");
     assert!(!first.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // De nouveaux réglages : la tâche précédente est abandonnée, une neuve la remplace.
     configure(&bench, every(4)).await;
     let second = rhythm(&bench).await.expect("une tâche du rythme, après de nouveaux réglages");
     until("tâche précédente abandonnée", || first.is_finished()).await;
     assert!(!second.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // L'app se ferme : la tâche s'arrête. Elle repart à l'ouverture, la synthèse étant activée.
     bench.close_app().await;
@@ -1906,7 +1878,7 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
     let third = rhythm(&bench).await.expect("une tâche du rythme, à l'ouverture de la session");
     assert!(!third.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // Désactivée : plus de tâche.
     bench.service.clone().digest_disable().await.unwrap();
@@ -2909,6 +2881,8 @@ enum Exclude {
     UnknownRule,
     /// La relecture de la règle sur le serveur échoue.
     ReadFails,
+    /// Une règle qui admettrait le canal arrive après le délai de relecture.
+    SlowRule,
 }
 
 /// Le canal du banc, lisible, et le second canal, exclu par `how` ; les deux
@@ -2945,6 +2919,7 @@ async fn run_with_excluded(how: Exclude) -> (Bench, FauxServeur, Vec<String>, Di
             let refused = ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "non" }));
             server_rule(&server, "exclu", refused).await
         }
+        Exclude::SlowRule => server_rule(&server, "exclu", rule("restricted").set_delay(Duration::from_secs(60))).await,
         Exclude::MDirect | Exclude::Space => {}
     }
     history(&server, two_messages()).await;
@@ -2995,11 +2970,21 @@ async fn assert_excluded(how: Exclude, field: &str) {
     assert_eq!(done.last_run.as_ref().and_then(|run| run.error.as_deref()), None, "{how:?} : {done:?}");
     assert_eq!(excluded_asked(&server).await, 0, "{how:?} : le canal exclu a été lu");
     assert!(!texts.iter().any(|text| text == EXCLUDED_TEXT), "{how:?} : parti vers iterion : {texts:?}");
-    assert_eq!(texts.len(), 2, "{how:?} : le canal du banc est lu : {texts:?}");
+    assert_eq!(
+        texts,
+        ["La mise en production est jeudi.", "La recette est finie."],
+        "{how:?} : le canal du banc est lu"
+    );
     assert_eq!(done.entries.first().map(|entry| entry.rooms), Some(1), "{how:?} : compté comme lu");
     let up_to = read_up_to(&bench).await;
     assert!(up_to.contains(&(EXCLUDED.to_owned(), "$repere-exclu".to_owned())), "{how:?} : {up_to:?}");
     assert!(up_to.contains(&(ROOM.to_owned(), "$m2".to_owned())), "{how:?} : {up_to:?}");
+    if matches!(how, Exclude::SlowRule) {
+        let rule = path_regex(rule_path("exclu"));
+        let requests = server.server().received_requests().await.expect("le faux serveur garde ses requêtes");
+        assert!(requests.iter().any(|request| rule.matches(request)), "la règle lente n'a pas été demandée");
+        assert!(journal.contains("règle d'accès pas relue"), "la relecture en échec n'est pas signalée");
+    }
     assert!(journal.contains("canaux exclus au moment de lire : 1"), "{how:?} : {journal}");
     assert!(journal.contains(&format!("{field}=1")), "{how:?} : {journal}");
     let ours: String = journal.lines().filter(|line| line.contains("synthèse")).collect();
@@ -3039,44 +3024,12 @@ async fn un_echec_de_relecture_de_la_regle_saute_le_canal() {
     assert_excluded(Exclude::ReadFails, "unknown_rule").await;
 }
 
-/// Une règle d'accès qui tarde au-delà de son délai exclut son canal, sans
-/// retenir la lecture des autres : la règle d'un canal lu ne date que de sa
-/// relecture, juste avant sa lecture. Le journal compte le canal exclu, sans
-/// dire lequel.
+/// Le délai porte sur la relecture. La durée totale inclut aussi le
+/// lancement d'iterion et le rangement, qui peuvent tarder sous charge.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_regle_d_acces_trop_lente_exclut_son_canal() {
-    const ZETA: &str = "!zeta:localhost";
-    let server = mock_server().await;
-    let me = user_id();
-    let zeta = joined(
-        vec![
-            state("m.room.create", "", OTHER, "$creation-zeta", 1, json!({ "creator": OTHER, "room_version": "10" })),
-            state("m.room.member", &me, &me, "$arrivee-zeta", 2, json!({ "membership": "join" })),
-            restricted("zeta"),
-        ],
-        vec![],
-    );
-    server_rule(&server, "zeta", rule("restricted").set_delay(Duration::from_secs(60))).await;
-    rules_on_server(&server).await;
-    let bench = open_session(&server).await;
-    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: channel(), ZETA: zeta } } })).await;
-    history(&server, two_messages()).await;
-    let both =
-        DigestConfig { scope: DigestScope::Selected { rooms: vec![ROOM.to_owned(), ZETA.to_owned()] }, ..config() };
-    configure(&bench, both).await;
-    let dir = Dir::new();
-    let received = dir.0.join("recette-recue.json");
-    install(&bench, &dir, &keeping_recipe(&received, recipe::NODE, &nothing_output()));
-    let started = Instant::now();
-    let (done, journal) = with_journal(run(&bench)).await;
-    let took = started.elapsed();
-    assert_eq!(done.unwrap().last_run.and_then(|run| run.error), None);
-    assert_eq!(recipe_texts(&received), ["La mise en production est jeudi.", "La recette est finie."]);
-    assert!(journal.contains("règle d'accès pas relue"), "{journal}");
-    assert!(journal.contains("unknown_rule=1"), "{journal}");
-    let ours: String = journal.lines().filter(|line| line.contains("synthèse")).collect();
-    assert_eq!(leaks(&[("journal", ours.as_str())], &["zeta:localhost", "zeta%3A"]), Vec::<String>::new());
-    assert!(took < Duration::from_secs(40), "la lecture a attendu la règle trop lente : {took:?}");
+    assert!(RULE_TIMEOUT <= Duration::from_secs(20), "la relecture dépasse les 20 s prévues");
+    assert_excluded(Exclude::SlowRule, "unknown_rule").await;
 }
 
 /// « Tous » ne lit que les canaux retenus par le moteur : ni un canal à
@@ -3482,42 +3435,26 @@ async fn une_double_panne_a_l_effacement_ne_cite_la_cle_nulle_part() {
     assert!(!returned.contains(KEY), "clé dans l'erreur rendue");
 }
 
-/// Pendant l'arrêt d'iterion par « Désactiver et effacer » (un descendant
-/// garde sa sortie), la clé n'est déjà plus dans la base.
-#[cfg(target_os = "linux")]
+/// Pendant que « Désactiver et effacer » attend la fin du lancement,
+/// la clé n'est déjà plus dans la base.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_part_avant_l_arret_d_iterion() {
     let server = mock_server().await;
     let bench = session(&server).await;
-    history(&server, two_messages()).await;
     configure(&bench, config()).await;
-    let dir = Dir::new();
-    let pid = dir.0.join("pid");
-    let script = format!(
-        "setsid sh -c 'sleep 5' &\necho $$ > {pid}.ecrit && mv {pid}.ecrit {pid}\nexec sleep 120\n",
-        pid = quoted(&pid)
-    );
-    install(&bench, &dir, &script);
     let client = bench.service.client().await.unwrap();
-    let hanging = start(&bench);
-    until("iterion lancé", || running(&pid)).await;
-    let begun = Instant::now();
+    let has_key = async || client.state_store().get_custom_value(b"alpaga.digest.key").await.unwrap().is_some();
+    assert!(has_key().await, "la clé manque avant la désactivation");
+    let handle = Handle::new();
+    let turn = hold_run(&bench, &handle).await;
+
     let disable = tokio::spawn(bench.service.clone().digest_disable());
-    let mut last_seen = None;
-    while !disable.is_finished() {
-        if client.state_store().get_custom_value(b"alpaga.digest.key").await.unwrap().is_some() {
-            last_seen = Some(begun.elapsed());
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let finished = begun.elapsed();
+    until("arrêt demandé à iterion", || handle.stopped()).await;
+    assert!(!has_key().await, "la clé reste dans la base pendant l'arrêt d'iterion");
+    assert!(!disable.is_finished(), "la désactivation n'a pas attendu iterion");
+    drop(turn);
     ended(disable).await.unwrap();
-    let _ = ended(hanging).await;
-    assert!(finished > Duration::from_millis(1500), "l'arrêt n'a pas attendu : l'essai ne prouve rien");
-    assert!(
-        last_seen.is_none_or(|seen| seen < Duration::from_millis(1000)),
-        "la clé reste dans la base pendant l'arrêt d'iterion"
-    );
+    assert!(!has_key().await, "la clé est revenue après la désactivation");
 }
 
 /// « Désactiver et effacer » dont l'effacement de l'attente est en panne ; la

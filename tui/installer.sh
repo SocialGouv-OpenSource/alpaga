@@ -24,12 +24,12 @@ mkdir -p "$dossier"
 temporaire=$(mktemp "$dossier/.alpaga-tui.XXXXXX")
 trap 'rm -f "$temporaire"' EXIT INT TERM
 adresse="$DEPOT/releases/latest/download/$fichier"
-if ! curl -fsSL "$adresse" -o "$temporaire" 2>/dev/null; then
+if ! curl --proto '=https' -fsSL "$adresse" -o "$temporaire" 2>/dev/null; then
   # Juste après une version, ses binaires alpaga-tui arrivent après les autres fichiers (ils
   # se compilent plus longtemps) : on prend alors ceux de la version la plus récente qui les a.
-  adresse=$(curl -fsSL "https://api.github.com/repos/SocialGouv-OpenSource/alpaga/releases?per_page=20" |
+  adresse=$(curl --proto '=https' -fsSL "https://api.github.com/repos/SocialGouv-OpenSource/alpaga/releases?per_page=20" |
     grep -o '"browser_download_url": *"[^"]*/'"$fichier"'"' | head -n 1 | sed 's/.*: *"//; s/"$//') || adresse=
-  if [ -z "$adresse" ] || ! curl -fsSL "$adresse" -o "$temporaire"; then
+  if [ -z "$adresse" ] || ! curl --proto '=https' -fsSL "$adresse" -o "$temporaire"; then
     echo "Téléchargement impossible : $DEPOT/releases/latest/download/$fichier" >&2
     exit 1
   fi
