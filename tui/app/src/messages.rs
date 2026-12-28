@@ -149,14 +149,6 @@ pub(crate) fn nom_visible(nom: &str) -> String {
     nom.chars().map(|c| if cache(c) { '_' } else { c }).collect()
 }
 
-/// Un texte reçu, sur une ligne : ni caractère de contrôle, ni changement du
-/// sens de lecture. Les liants restent : des emojis et des écritures en vivent.
-pub(crate) fn texte_visible(recu: &str) -> String {
-    let blanc = |c: char| c.is_control() || texte::is_line_separator(c);
-    let cache = |c: char| texte::is_format(c) && !matches!(c, '\u{200C}' | '\u{200D}');
-    recu.chars().filter(|&c| !cache(c)).map(|c| if blanc(c) { ' ' } else { c }).collect()
-}
-
 /// L'heure d'un message : « 14:05 », ou « 18/12 14:05 » s'il n'est pas d'aujourd'hui.
 pub fn heure(ts: u64, maintenant: DateTime<Local>) -> String {
     let Some(quand) = i64::try_from(ts).ok().and_then(|ms| Local.timestamp_millis_opt(ms).single()) else {
