@@ -12,6 +12,11 @@
 import { BaseKeyProvider, createKeyMaterialFromBuffer } from "livekit-client";
 import { MatrixRTCSessionEvent, type MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc/index";
 
+/** L'index d'une clé va de 0 à 255. */
+const KEYRING = 256;
+/** La taille d'une clé d'appel, telle que matrix-js-sdk la tire. */
+const KEY_BYTES = 32;
+
 export class CallKeys extends BaseKeyProvider {
   /** Les identités dont une clé est rangée. */
   private readonly known = new Set<string>();
@@ -22,7 +27,7 @@ export class CallKeys extends BaseKeyProvider {
     super({
       sharedKey: false,
       keySize: 128,
-      keyringSize: 256,
+      keyringSize: KEYRING,
       ratchetSalt: "LKFrameEncryptionKey",
       // Matrix distribue une nouvelle clé, il ne fait pas avancer l'ancienne. Et une clé n'est
       // jamais écartée pour de bon : quelques images perdues n'éteignent pas un participant.
@@ -39,6 +44,8 @@ export class CallKeys extends BaseKeyProvider {
   }
 
   receive(key: Uint8Array, index: number, identity: string): Promise<void> {
+    // Chaque index de plus est une entrée de plus dans le trousseau, qui n'a pas de limite à lui.
+    if (!Number.isInteger(index) || index < 0 || index >= KEYRING || key.length !== KEY_BYTES) return this.queue;
     // Une copie : le tampon d'origine peut être plus grand que la clé.
     const bytes = new Uint8Array(key).buffer;
     this.queue = this.queue
