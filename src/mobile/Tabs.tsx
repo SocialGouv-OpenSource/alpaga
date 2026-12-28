@@ -1,7 +1,7 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { IconBell, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
+import { IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
 import { usePeople } from "../components/usePeople";
@@ -22,6 +22,7 @@ import {
   openThread,
   setSearch,
   setState,
+  stopDoNotDisturb,
   teamLabel,
   useStore,
   type SearchFilters,
@@ -211,6 +212,7 @@ export function AccountTab() {
   const mode = useStore((s) => s.mode);
   const saved = useStore((s) => s.saved.length);
   const reminders = useStore((s) => s.reminders.length);
+  const quiet = useStore((s) => s.doNotDisturb);
   if (session.kind !== "ready") return null;
   return (
     <section className="m-screen" aria-label="Compte">
@@ -231,6 +233,12 @@ export function AccountTab() {
             <Item icon={<IconKey size={20} />} label="Vérifier cette session" onClick={() => setState({ showRecovery: true })} />
           )}
           <Item icon={<IconBell size={20} />} label="Notifications" onClick={() => openModal("notifications")} />
+          {/* « Ne pas déranger » (#645) : la durée au choix, puis l’arrêt, comme dans le menu du compte du bureau (#959). */}
+          <Item
+            icon={<IconBellOff size={20} />}
+            label={quiet ? "Arrêter «\u00a0Ne pas déranger\u00a0»" : "Ne pas déranger"}
+            onClick={() => (quiet ? void stopDoNotDisturb() : openModal("do-not-disturb"))}
+          />
           <Item icon={<IconContrast size={20} />} label="Apparence" onClick={() => openModal("appearance")} />
           <Item
             icon={<IconBookmark size={20} />}

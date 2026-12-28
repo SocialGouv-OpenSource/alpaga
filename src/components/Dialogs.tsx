@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   channelById,
@@ -2606,7 +2606,10 @@ function DoNotDisturbDialog() {
                 className="btn btn-secondary"
                 autoFocus={i === 0}
                 onClick={() => {
-                  void startDoNotDisturb(choice.until());
+                  // Au téléphone (#959), l'heure de fin se dit : le bureau la montre dans le menu du compte.
+                  void startDoNotDisturb(choice.until()).then((quiet) => {
+                    if (quiet && IS_MOBILE) notify(`Ne pas déranger ${doNotDisturbEnd(quiet.until)}.`);
+                  });
                   closeModal();
                 }}
               >

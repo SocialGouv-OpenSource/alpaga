@@ -3687,7 +3687,7 @@ function loadMentionLog() {
 
 let doNotDisturbEnd: number | undefined;
 
-/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. */
+/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. Rend ce qui est en cours. */
 function showDoNotDisturb(quiet: DoNotDisturb | null) {
   window.clearTimeout(doNotDisturbEnd);
   setState({ doNotDisturb: quiet });
@@ -3696,6 +3696,7 @@ function showDoNotDisturb(quiet: DoNotDisturb | null) {
     const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
     doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
   }
+  return quiet;
 }
 
 function loadDoNotDisturb() {
@@ -3710,12 +3711,13 @@ function loadDoNotDisturb() {
     );
 }
 
-/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). */
-export async function startDoNotDisturb(until: number | null) {
+/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). Rend ce qui est en cours, ou null si refusé. */
+export async function startDoNotDisturb(until: number | null): Promise<DoNotDisturb | null> {
   try {
-    showDoNotDisturb(await backend.setDoNotDisturb({ until }));
+    return showDoNotDisturb(await backend.setDoNotDisturb({ until }));
   } catch (e) {
     notify(errorText(e));
+    return null;
   }
 }
 

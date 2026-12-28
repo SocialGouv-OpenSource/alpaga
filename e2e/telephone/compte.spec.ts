@@ -1,7 +1,8 @@
 // Onglet « Compte » du téléphone (#985), en mode démo : « Mon compte » et la sortie de la
 // session n'y avaient aucun essai ; « Apparence » a le sien (parcours.spec.ts), « Messages
-// enregistrés » aussi (actions-message.spec.ts). En démo, « Se déconnecter » s'appelle
-// « Quitter la démo », et rend l'écran de connexion comme une vraie déconnexion.
+// enregistrés » aussi (actions-message.spec.ts), « Ne pas déranger » a le sien ici (#959).
+// En démo, « Se déconnecter » s'appelle « Quitter la démo », et rend l'écran de connexion
+// comme une vraie déconnexion.
 import type { Page } from "@playwright/test";
 import { expect, guetter, ouvrirDemo, test } from "../outils";
 
@@ -46,12 +47,26 @@ test("l'onglet Compte : qui est connecté, puis ses réglages et la sortie, en t
   await expect(compte(page).getByRole("button")).toHaveText([
     "Mon compte",
     "Notifications",
+    "Ne pas déranger",
     "Apparence",
     "Messages enregistrés",
     "Rappels",
     "À propos d’Alpaga",
     "Quitter la démo",
   ]);
+});
+
+test("« Ne pas déranger » : la durée au choix, l'heure de fin dite, puis l'arrêt (#959)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await compte(page).getByRole("button", { name: "Ne pas déranger" }).tap();
+  const fenetre = page.getByRole("dialog", { name: "Ne pas déranger" });
+  await fenetre.getByRole("button", { name: "1 heure" }).tap();
+  await expect(fenetre).toBeHidden();
+  // L'heure de fin est dite, et la ligne devient l'arrêt, comme dans le menu du compte du bureau.
+  await expect(page.locator(".toast")).toContainText(/Ne pas déranger jusqu’à (demain )?\d\d:\d\d\./);
+  await compte(page).getByRole("button", { name: "Arrêter « Ne pas déranger »" }).tap();
+  await expect(compte(page).getByRole("button", { name: "Ne pas déranger" })).toBeVisible();
 });
 
 test("« Mon compte » : l'identifiant se copie, la liste rouge se coche et tient ; le retour du système ferme (#985)", async ({
