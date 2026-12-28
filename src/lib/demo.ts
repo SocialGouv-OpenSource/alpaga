@@ -193,6 +193,12 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
 /**
+ * `?envoi-lent` dans l'adresse (essais, maquettes) : un message met deux secondes à entrer dans
+ * la conversation, comme derrière un autre qui attend son aperçu (#1631).
+ */
+const SLOW_SENDING = typeof location !== "undefined" && new URLSearchParams(location.search).has("envoi-lent");
+
+/**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
  * #général une minute après l'ouverture, avec une personne ; une deuxième entre à la deuxième
  * minute ; il finit à la troisième (#1160).
@@ -1450,6 +1456,7 @@ export function createDemoBackend(): Backend {
         window.setTimeout(step, 120);
       }),
     sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
+      if (SLOW_SENDING) await new Promise((done) => setTimeout(done, 2000));
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {

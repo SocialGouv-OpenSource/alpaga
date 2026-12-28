@@ -338,6 +338,11 @@ export interface State {
   pins: Record<string, PinsState>;
   /** Qui écrit dans les canaux ouverts (#605) : noms des autres. */
   typing: Record<string, string[]>;
+  /**
+   * Messages partis de la zone de saisie et pas encore dans la conversation (#1631), par clé de
+   * timeline : leur nombre, une fois l’attente assez longue pour se voir.
+   */
+  sending: Record<string, number>;
   teamId: string;
   teamChosen: boolean;
   channelId: string | null;
@@ -698,6 +703,7 @@ let state: State = {
   unreadFrom: {},
   pins: {},
   typing: {},
+  sending: {},
   teamId: "",
   teamChosen: false,
   channelId: null,
@@ -1307,6 +1313,7 @@ function emptyAccount(): Partial<State> {
     unreadFrom: {},
     pins: {},
     typing: {},
+    sending: {},
     external: {},
     teamId: "",
     teamChosen: false,
@@ -1373,6 +1380,7 @@ function forgetAccount() {
   pendingPlaces.clear();
   pendingLayout = null;
   openInEngine.clear();
+  underway = new Map();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -2687,6 +2695,51 @@ function giveBack(author: string | null, key: string, text: string, refs: Mentio
   setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
 }
 
+/** En deçà, l’attente d’un envoi ne se dit pas : le message est presque toujours déjà affiché. */
+export const SENDING_SHOWN = 500;
+
+/** Envois en cours par clé de timeline, affichés ou non. Remplacé au changement de compte. */
+let underway = new Map<string, number>();
+
+/** La phrase de l’attente : sous la zone de saisie, et une fois au lecteur d’écran. */
+export const sendingText = (count: number) => (count > 1 ? `Envoi de ${count} messages…` : "Envoi en cours…");
+
+/**
+ * Suit un envoi jusqu’à ce que le moteur l’ait pris, ou refusé (#1631). Un message peut attendre
+ * celui d’avant plusieurs secondes : il n’est alors ni dans la zone de saisie ni dans la
+ * conversation, et la zone de saisie le dit.
+ */
+async function followed<T>(roomId: string, threadRoot: string | null, sent: Promise<T>): Promise<T> {
+  const key = tlKey(roomId, threadRoot);
+  const mine = underway;
+  const count = (by: number) => {
+    const now = (mine.get(key) ?? 0) + by;
+    if (now > 0) mine.set(key, now);
+    else mine.delete(key);
+    return now;
+  };
+  const show = (now: number) =>
+    setState((s) => {
+      const { [key]: _before, ...rest } = s.sending;
+      return { sending: now > 0 ? { ...rest, [key]: now } : rest };
+    });
+  const started = count(1);
+  if (state.sending[key]) show(started);
+  const timer = window.setTimeout(() => {
+    if (mine !== underway || state.sending[key]) return;
+    const now = mine.get(key) ?? 0;
+    show(now);
+    announce(sendingText(now));
+  }, SENDING_SHOWN);
+  try {
+    return await sent;
+  } finally {
+    window.clearTimeout(timer);
+    const left = count(-1);
+    if (mine === underway && state.sending[key]) show(left);
+  }
+}
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
   const author = account();
   let text = body.trim();
@@ -2730,7 +2783,11 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   const reply = state.replying[key];
   if (reply) cancelReply(key);
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null);
+    await followed(
+      roomId,
+      threadRoot,
+      backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null),
+    );
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
@@ -2798,7 +2855,7 @@ async function runCommand(
     case "me":
       if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
       try {
-        await backend.sendEmote(roomId, threadRoot, arg);
+        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, arg));
         return null;
       } catch (e) {
         return `Message non envoyé : ${errorText(e)}`;
@@ -4586,7 +4643,8 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
   const url = newVisioUrl();
   try {
-    await backend.sendMessage(roomId, threadRoot, `Réunion Visio : rejoignez la salle ${url}`);
+    const text = `Réunion Visio : rejoignez la salle ${url}`;
+    await followed(roomId, threadRoot, backend.sendMessage(roomId, threadRoot, text));
     return null;
   } catch (e) {
     return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
