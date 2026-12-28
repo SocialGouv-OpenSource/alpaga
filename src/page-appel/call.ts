@@ -40,6 +40,12 @@ export interface CallDeps {
 const ENTRY_MS = 20_000;
 /** Les attentes avant chaque retour au serveur vidéo : deux minutes en tout, environ. */
 export const RETRY_MS = [0, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000, 15_000, 15_000, 15_000, 15_000, 15_000];
+/**
+ * « Reconnexion… » ne dure pas plus, quoi que fassent le salon, la bibliothèque et nos essais :
+ * au-delà, l'appel est dit perdu. Sans ce plafond, les essais de LiveKit puis les nôtres
+ * s'ajoutent, et peuvent passer le quart d'heure.
+ */
+export const RECONNECT_MS = 180_000;
 /** Au-delà, on n'attend plus le serveur pour dire qu'on part. */
 const LEAVE_MS = 1_500;
 
@@ -54,6 +60,8 @@ export class Call {
   readonly sending = { microphone: true, camera: true };
   /** Le micro et la caméra de la salle en cours. */
   private devices?: Devices;
+  /** Court tant qu'on dit « Reconnexion… ». */
+  private deadline?: ReturnType<typeof setTimeout>;
   /** La salle vidéo est là : ni coupée, ni en train de revenir. */
   private media = false;
   /** Change à chaque entrée et à chaque sortie : ce qui attendait l'ancienne s'arrête. */
@@ -139,6 +147,12 @@ export class Call {
   }
 
   private set(phase: Phase): void {
+    if (phase.name !== "reconnecting") {
+      clearTimeout(this.deadline);
+      this.deadline = undefined;
+    } else {
+      this.deadline ??= setTimeout(() => void this.end({ name: "lost", why: "La connexion à l’appel est perdue." }), RECONNECT_MS);
+    }
     this.phase = phase;
     this.deps.changed();
   }

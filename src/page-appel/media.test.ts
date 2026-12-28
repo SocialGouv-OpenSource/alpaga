@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { joinRoom } from "./media";
+import { fetchSeat, joinRoom } from "./media";
 
 const lk = vi.hoisted(() => ({ terminated: 0, refuses: false, listeners: [] as (() => void)[] }));
 
@@ -40,4 +40,22 @@ it("une connexion ratée ne laisse pas de fil derrière elle", async () => {
   lk.refuses = true;
   await expect(join()).rejects.toThrow("injoignable");
   expect(lk.terminated).toBe(1);
+});
+
+it("un service d'appel muet ne retient pas la page", async () => {
+  vi.useFakeTimers();
+  // Comme `fetch` : la promesse n'échoue que si on l'abandonne.
+  vi.stubGlobal(
+    "fetch",
+    (_url: string, { signal }: RequestInit) =>
+      new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("abandon")))),
+  );
+  const client = { getOpenIdToken: () => Promise.resolve({} as never) };
+  const settings = { room: "!salon:exemple.fr", device: "ICI" } as Parameters<typeof fetchSeat>[2];
+  let failed = "";
+  void fetchSeat(client, "https://jetons.exemple.fr", settings).catch((error: Error) => (failed = error.message));
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(failed).toBe("abandon");
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });

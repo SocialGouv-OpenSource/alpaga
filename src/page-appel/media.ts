@@ -5,6 +5,9 @@ import EncryptionWorker from "livekit-client/e2ee-worker?worker";
 import type { MatrixClient } from "matrix-js-sdk/lib/matrix";
 import type { Settings } from "./settings";
 
+/** Le temps laissé au service d'appel pour répondre : `fetch` n'en met pas de lui-même. */
+const SEAT_MS = 15_000;
+
 /** Échange un jeton OpenID, qui dit qui on est, contre une place sur le serveur vidéo. */
 export async function fetchSeat(
   client: Pick<MatrixClient, "getOpenIdToken">,
@@ -12,13 +15,21 @@ export async function fetchSeat(
   { room, device }: Settings,
 ): Promise<{ url: string; jwt: string }> {
   const openid = await client.getOpenIdToken();
-  const answer = await fetch(`${service.replace(/\/+$/, "")}/sfu/get`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ room, openid_token: openid, device_id: device }),
-  });
-  if (!answer.ok) throw new Error(`le service d'appel répond ${answer.status}`);
-  const read = (await answer.json()) as { url?: unknown; jwt?: unknown };
+  const late = new AbortController();
+  const timer = setTimeout(() => late.abort(), SEAT_MS);
+  let read: { url?: unknown; jwt?: unknown };
+  try {
+    const answer = await fetch(`${service.replace(/\/+$/, "")}/sfu/get`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room, openid_token: openid, device_id: device }),
+      signal: late.signal,
+    });
+    if (!answer.ok) throw new Error(`le service d'appel répond ${answer.status}`);
+    read = (await answer.json()) as { url?: unknown; jwt?: unknown };
+  } finally {
+    clearTimeout(timer);
+  }
   if (typeof read.url !== "string" || typeof read.jwt !== "string") throw new Error("réponse du service d'appel illisible");
   return { url: read.url, jwt: read.jwt };
 }

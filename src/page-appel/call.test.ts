@@ -1,6 +1,6 @@
 import { RoomEvent, type Room } from "livekit-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Call, RETRY_MS, type CallDeps } from "./call";
+import { Call, RECONNECT_MS, RETRY_MS, type CallDeps } from "./call";
 
 type Kind = "audio" | "video";
 
@@ -338,4 +338,50 @@ it("couper le micro pendant qu'il s'ouvre : il n'est pas envoyé", async () => {
   expect(rooms[0].published.get("microphone")?.isMuted ?? true).toBe(true);
   expect(rooms[0].live()).toEqual(["video"]);
   expect(deps.tell).toHaveBeenLastCalledWith("micro", { ouvert: false });
+});
+
+// « Reconnexion… » finit toujours, que ce soit le salon ou le serveur vidéo qui ne revient pas.
+
+it("le salon ne nous remontre jamais : perdue au bout du plafond", async () => {
+  const { state, rooms, call, told } = await joined();
+  state.inside = false;
+  call.check();
+  await vi.advanceTimersByTimeAsync(RECONNECT_MS - 1_000);
+  expect(call.phase.name).toBe("reconnecting");
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(call.phase.name).toBe("lost");
+  expect(rooms[0].disconnect).toHaveBeenCalled();
+  expect(told()).toContain("quitte");
+});
+
+it("la bibliothèque reste en reconnexion : perdue au bout du plafond", async () => {
+  const { rooms, call } = await joined();
+  rooms[0].emit(RoomEvent.Reconnecting);
+  await vi.advanceTimersByTimeAsync(RECONNECT_MS);
+  expect(call.phase.name).toBe("lost");
+});
+
+it("une connexion qui ne répond ni oui ni non ne retient pas la page", async () => {
+  const { rooms, deps, call } = await joined();
+  let late = (_: Room) => {};
+  deps.connect.mockImplementation(() => new Promise<Room>((resolve) => (late = resolve)));
+  rooms[0].emit(RoomEvent.Disconnected);
+  await vi.advanceTimersByTimeAsync(RECONNECT_MS);
+  expect(call.phase.name).toBe("lost");
+  // Arrivée trop tard, la salle est refermée sans rien ouvrir.
+  const room = video();
+  late(room as unknown as Room);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(room.disconnect).toHaveBeenCalled();
+  expect(room.opened).toEqual([]);
+});
+
+it("revenus à temps, la coupure suivante a de nouveau tout son délai", async () => {
+  const { rooms, call } = await joined();
+  rooms[0].emit(RoomEvent.Reconnecting);
+  await vi.advanceTimersByTimeAsync(RECONNECT_MS - 1_000);
+  rooms[0].emit(RoomEvent.Reconnected);
+  rooms[0].emit(RoomEvent.Reconnecting);
+  await vi.advanceTimersByTimeAsync(RECONNECT_MS - 1_000);
+  expect(call.phase.name).toBe("reconnecting");
 });
