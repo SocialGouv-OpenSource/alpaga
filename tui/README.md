@@ -61,6 +61,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `f` | les fils où vous participez |
 | `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
 | `l` | les membres du canal ; Entrée écrit à la personne choisie |
+| `i` | inviter quelqu'un dans le canal |
 | `o` | les fichiers du canal |
 | `u` | marquer le canal comme non lu, ou comme lu |
 | `+` | mettre le canal en favori, ou l'en retirer |
@@ -89,12 +90,26 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+D | revenir de là aux derniers messages |
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
 | Ctrl+P | créer un sondage, dans un canal |
-| Ctrl+L | les membres du canal |
+| Ctrl+L | les membres du canal ; de là, Tab invite quelqu'un |
 | Ctrl+O | les fichiers du canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+
+### Inviter quelqu'un
+
+`i` dans la liste, ou Ctrl+L puis Tab dans un canal, ouvre « Inviter ». Les personnes que vous connaissez sont proposées tout de suite, dans le même ordre que dans l'app : celles de vos conversations privées, les plus récentes d'abord, puis les membres des canaux de l'équipe ouverte. L'annuaire de Tchap vient dessous, quand vous le demandez.
+
+| Touche | Effet |
+|---|---|
+| un nom, une adresse e-mail | filtrer les personnes connues |
+| Tab | chercher ce texte dans l'annuaire |
+| ↑ ↓ | choisir une personne |
+| Entrée | l'inviter ; `o` confirme, toute autre touche annule. Si personne de connu ne répond, Entrée cherche dans l'annuaire |
+| Échap | fermer |
+
+Sur chaque ligne, un mot dit si la personne est déjà membre, déjà invitée, externe, ou si le canal est fermé aux externes. Une personne sans compte Tchap reçoit l'invitation par e-mail. Sur Tchap, seuls les modérateurs et les administrateurs d'un canal peuvent y inviter, sauf réglage contraire. Ouvrir un canal aux externes, un choix définitif, se fait dans l'app.
 
 ### Fichiers du canal
 
