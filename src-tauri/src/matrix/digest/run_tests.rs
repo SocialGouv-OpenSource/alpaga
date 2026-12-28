@@ -1880,23 +1880,23 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     // Une session sans salon : aucun salon n'y ajoute de tâche en cours de route.
     let mut bench = open_session(&server).await;
     let every = |hours| DigestConfig { scope: all(), ..every(hours) };
-    // Sans synthèse activée : pas de tâche du rythme, et douze tâches de session.
+    // Sans synthèse activée : pas de tâche du rythme, et treize tâches de session.
     assert!(rhythm(&bench).await.is_none(), "une tâche du rythme sans synthèse activée");
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // Activée : une tâche, à part de celles de la session.
     kept_all(&bench, every(2)).await;
     configure(&bench, every(2)).await;
     let first = rhythm(&bench).await.expect("une tâche du rythme, la synthèse activée");
     assert!(!first.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // De nouveaux réglages : la tâche précédente est abandonnée, une neuve la remplace.
     configure(&bench, every(4)).await;
     let second = rhythm(&bench).await.expect("une tâche du rythme, après de nouveaux réglages");
     until("tâche précédente abandonnée", || first.is_finished()).await;
     assert!(!second.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // L'app se ferme : la tâche s'arrête. Elle repart à l'ouverture, la synthèse étant activée.
     bench.close_app().await;
@@ -1906,7 +1906,7 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
     let third = rhythm(&bench).await.expect("une tâche du rythme, à l'ouverture de la session");
     assert!(!third.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 12);
+    assert_eq!(bench.service.session_tasks().await, 13);
 
     // Désactivée : plus de tâche.
     bench.service.clone().digest_disable().await.unwrap();
