@@ -1402,6 +1402,7 @@ function forgetAccount() {
   openInEngine.clear();
   underway = new Map();
   givenBack.clear();
+  startingWith = new Set();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -2628,6 +2629,9 @@ export function setDraft(key: string, value: string) {
  * de saisie reprend le sien à l’ouverture de son canal ou de son fil. Il est rangé
  * peu après la dernière frappe, tout de suite quand le texte est vidé (envoi), et
  * quand l’app quitte l’écran : le système peut alors l’arrêter sans prévenir.
+ *
+ * Un message envoyé y reste jusqu’à ce que le moteur l’ait pris (#1651) : il n’est avant cela
+ * ni dans la zone de saisie ni dans la file d’envoi, et l’arrêt de l’app le perdrait.
  */
 const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
@@ -2683,8 +2687,8 @@ function writeDraft(key: string) {
   draftTimers.delete(key);
   const place = draftPlaces.get(key);
   if (!place) return;
-  const text = state.drafts[key] ?? "";
-  const draft = text.trim() ? { text, html: draftHtml(text, state.mentionRefs[key] ?? []) } : null;
+  const { text, refs } = draftToKeep(key);
+  const draft = text.trim() ? { text, html: draftHtml(text, refs) } : null;
   const value = JSON.stringify(draft);
   if (draftsKept.get(key) === value) return;
   draftsKept.set(key, value);
@@ -2711,6 +2715,7 @@ function resetDrafts() {
   draftTimers.clear();
   draftPlaces.clear();
   draftsKept.clear();
+  untaken.clear();
   draftTurn++;
 }
 
@@ -2738,6 +2743,15 @@ function keepCaret(key: string, draft: string, next: string, from: number) {
 /** Textes refusés déjà revenus en tête d’une zone de saisie. */
 const givenBack = new Map<string, string>();
 
+/** Remet `text` dans `draft` : après `kept`, les textes déjà revenus, et devant ce qui s’est tapé depuis. */
+function putBack(kept: string, draft: string, text: string) {
+  // Retouché, continué ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
+  const before = draft === kept || draft.startsWith(`${kept}\n\n`) ? kept : "";
+  const head = before ? `${before}\n\n${text}` : text;
+  const since = draft.slice(before.length).replace(/^\n+/, "");
+  return { from: before.length, head, next: since.trim() ? `${head}\n\n${since}` : head };
+}
+
 /**
  * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
  * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
@@ -2746,16 +2760,43 @@ const givenBack = new Map<string, string>();
 function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
   if (account() !== author) return;
   const draft = state.drafts[key] ?? "";
-  // Retouché, continué ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
-  const kept = givenBack.get(key) ?? "";
-  const before = draft === kept || draft.startsWith(`${kept}\n\n`) ? kept : "";
-  const head = before ? `${before}\n\n${text}` : text;
-  const since = draft.slice(before.length).replace(/^\n+/, "");
-  const next = since.trim() ? `${head}\n\n${since}` : head;
-  keepCaret(key, draft, next, before.length);
+  const { from, head, next } = putBack(givenBack.get(key) ?? "", draft, text);
+  keepCaret(key, draft, next, from);
   setDraft(key, next);
   setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
   givenBack.set(key, head);
+}
+
+/** Messages envoyés que le moteur n’a pas encore pris (#1651), par zone de saisie, dans leur ordre. */
+const untaken = new Map<string, { text: string; refs: MentionRef[] }[]>();
+
+/**
+ * Garde `text` dans le brouillon rangé, sans le montrer : à appeler avant de vider la zone de
+ * saisie. Rend de quoi l’en retirer, une fois le message pris ou refusé.
+ */
+function holdText(key: string, text: string, refs: MentionRef[]) {
+  const mine = { text, refs };
+  untaken.set(key, [...(untaken.get(key) ?? []), mine]);
+  return (taken: boolean) => {
+    const waiting = untaken.get(key) ?? [];
+    // La session a changé : ce brouillon n’est plus le nôtre.
+    if (!waiting.includes(mine)) return;
+    untaken.set(key, waiting.filter((other) => other !== mine));
+    // Refusé, il reste rangé : il revient dans la zone de saisie, qui le range à son tour.
+    if (taken) writeDraft(key);
+  };
+}
+
+/** Le brouillon à ranger : ce que montrerait la zone de saisie si les messages en attente étaient refusés. */
+function draftToKeep(key: string): { text: string; refs: MentionRef[] } {
+  let text = state.drafts[key] ?? "";
+  let refs = state.mentionRefs[key] ?? [];
+  let head = givenBack.get(key) ?? "";
+  for (const waiting of untaken.get(key) ?? []) {
+    ({ head, next: text } = putBack(head, text, waiting.text));
+    refs = [...waiting.refs, ...refs];
+  }
+  return { text, refs };
 }
 
 /** En deçà, l’attente d’un envoi ne se dit pas : le message est presque toujours déjà affiché. */
@@ -2807,22 +2848,35 @@ async function followed<T>(roomId: string, threadRoot: string | null, sent: Prom
   }
 }
 
+/** Le texte à envoyer comme un message : tel quel, ou celui de « /shrug » ; null pour une autre commande. */
+function writtenText(parsed: ReturnType<typeof parseCommand>): string | null {
+  if (parsed.kind === "text") return parsed.text;
+  if (parsed.kind !== "command" || parsed.command.name !== "shrug") return null;
+  return parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
+}
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
   const author = account();
-  let text = body.trim();
+  // Ce qui se garde et revient en cas de refus : le texte tapé, avec son « / » ou son « // ».
+  const typed = body.trim();
+  let text = typed;
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
   if (!text && !files) return;
   // Commandes « / » (#742) : jamais envoyées comme texte par erreur.
   const parsed = parseCommand(text);
   if (parsed.kind === "unknown") return notify(unknownCommand(parsed.name));
-  if (parsed.kind === "text") text = parsed.text;
-  else if (parsed.command.name === "shrug") text = parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
-  else {
+  const written = writtenText(parsed);
+  if (written !== null) text = written;
+  else if (parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
+    // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
+    const release = holdText(key, body, refs);
     setDraft(key, "");
     setMentionRefs(key, []);
-    const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs);
+    // Une erreur imprévue vaut un refus : le texte gardé finit toujours par être retiré ou rendu.
+    const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs).catch(errorText);
+    release(failure === null);
     if (failure !== null) {
       giveBack(author, key, body, refs);
       if (failure) notify(failure);
@@ -2840,28 +2894,35 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
       const { [key]: _gone, ...rest } = s.removedPreviews;
       return { removedPreviews: rest };
     });
+  // Gardé dès maintenant : les fichiers joints, qui partent avant lui, peuvent prendre du temps.
+  const release = text ? holdText(key, typed, refs) : null;
   setDraft(key, "");
   setMentionRefs(key, []);
-  // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
-  if (files) await sendComposerFiles(key, roomId, threadRoot);
-  if (!text) return;
-  // Le compte a changé pendant l’envoi des fichiers : le texte n’est pas pour le suivant.
-  if (account() !== author) return;
-  const { markdown, mentions } = withMentions(text, refs);
-  // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
-  const reply = state.replying[key];
-  if (reply) cancelReply(key);
+  let reply: Replying | undefined;
+  // Dès les fichiers : une erreur imprévue vaut un refus, et le texte gardé finit toujours par être rendu.
   try {
+    // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
+    if (files) await sendComposerFiles(key, roomId, threadRoot);
+    if (!text) return;
+    // Le compte a changé pendant l’envoi des fichiers : le texte n’est pas pour le suivant.
+    if (account() !== author) return;
+    const { markdown, mentions } = withMentions(text, refs);
+    // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
+    reply = state.replying[key];
+    if (reply) cancelReply(key);
     await followed(
       roomId,
       threadRoot,
       backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null),
     );
+    release?.(true);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
-    giveBack(author, key, text, refs);
-    if (reply && account() === author) setState((s) => ({ replying: { [key]: reply, ...s.replying } }));
+    release?.(false);
+    if (typed) giveBack(author, key, typed, refs);
+    const quoted = reply;
+    if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
@@ -2909,6 +2970,36 @@ async function joinCommand(arg: string): Promise<string | null> {
 }
 
 /**
+ * « /msg » : ouvre la conversation avec cette personne, et y envoie `rest`, et lui seul. Ce qui se
+ * prépare dans cette conversation (brouillon, fichiers joints, citation) reste en place (#1654).
+ */
+async function messageCommand(person: Person, rest: string, refs: MentionRef[]): Promise<string | null> {
+  const author = account();
+  const parsed = parseCommand(rest);
+  if (parsed.kind === "unknown") return unknownCommand(parsed.name);
+  const text = writtenText(parsed);
+  // Sa conversation se crée : on reste ici, où la commande revient.
+  if (rest && startingWith.has(person.userId ?? "")) return stillStarting(person);
+  const roomId = await messagePerson(person);
+  // Rien à envoyer, ou le compte a changé pendant l’ouverture.
+  if (!rest || account() !== author) return null;
+  // Pas encore de conversation : le premier message la crée.
+  if (!roomId) return text === null ? COMMANDS_NEED_CHANNEL : startConversation(person, text);
+  // Dans cette conversation-là, même si l’agent en a déjà ouvert une autre.
+  if (parsed.kind === "command" && text === null)
+    return runCommand(parsed.command.name, parsed.arg, roomId, null, refs);
+  if (!text) return null;
+  if (state.timelines[tlKey(roomId, null)]?.focus) void backToLive(roomId);
+  const { markdown, mentions } = withMentions(text, refs);
+  try {
+    await followed(roomId, null, backend.sendMessage(roomId, null, markdown, mentions, null, null));
+    return null;
+  } catch (e) {
+    return `Message non envoyé : ${errorText(e)}`;
+  }
+}
+
+/**
  * Exécute une commande de la zone de saisie. Rend le message à afficher si elle ne peut pas
  * se faire, le texte restant alors dans la zone ; une chaîne vide si l’erreur est déjà affichée.
  */
@@ -2932,12 +3023,7 @@ async function runCommand(
     case "msg": {
       const target = personArg(arg, refs);
       if (!target) return "Nommez la personne après /msg : tapez « @ » puis choisissez-la dans la liste.";
-      await messagePerson(target.person);
-      if (target.rest) {
-        if (state.view === "direct") await sendFirstMessage(target.rest);
-        else if (state.channelId) await send(state.channelId, null, target.rest);
-      }
-      return null;
+      return messageCommand(target.person, target.rest, refs);
     }
     case "join":
       return joinCommand(arg);
@@ -4624,11 +4710,11 @@ export const directKey = (userId: string) => `direct:${userId}`;
 /**
  * Écrire à une personne, comme dans Element : la conversation à deux qui
  * existe déjà s’ouvre ; sinon un brouillon, et la conversation ne sera créée
- * qu’au premier message.
+ * qu’au premier message. Rend la conversation ouverte, ou null pour ce brouillon.
  */
-export async function messagePerson(person: Person) {
+export async function messagePerson(person: Person): Promise<string | null> {
   const userId = person.userId;
-  if (!userId) return;
+  if (!userId) return null;
   let existing: string | null = null;
   try {
     existing = await backend.directRoom(userId);
@@ -4636,8 +4722,10 @@ export async function messagePerson(person: Person) {
     // Le premier message la retrouvera de toute façon.
   }
   if (existing && channelById(state, existing)) {
-    await openChannel(existing, true);
-    return;
+    // Remplacée par une nouvelle version : c’est elle qui s’ouvre.
+    const roomId = state.replaced.find((c) => c.id === existing)?.replacedBy ?? existing;
+    await openChannel(roomId, true);
+    return roomId;
   }
   const rhs = state.rhs;
   if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
@@ -4649,6 +4737,7 @@ export async function messagePerson(person: Person) {
     // Le panneau d’un canal (fil, membres) ne concerne pas ce brouillon.
     rhs: rhs?.kind === "thread" || rhs?.kind === "members" ? null : rhs,
   });
+  return null;
 }
 
 /** Adresses e-mail déjà demandées, pour la fiche d’une personne (#503). */
@@ -4665,37 +4754,59 @@ export function personEmail(userId: string): Promise<string | null> {
   return found;
 }
 
+/** Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel. */
+const COMMANDS_NEED_CHANNEL =
+  "Les commandes s’utilisent dans un canal. Pour envoyer ce texte tel quel, commencez-le par « // ».";
+
 /** Premier message : crée la conversation (ou retrouve celle qui existe), puis l’ouvre. */
 export async function sendFirstMessage(body: string) {
   const person = state.directDraft;
   const parsed = parseCommand(body);
-  // Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel.
   if (parsed.kind !== "text") {
-    notify(
-      parsed.kind === "unknown"
-        ? unknownCommand(parsed.name)
-        : `Les commandes s’utilisent dans un canal. Pour envoyer ce texte tel quel, commencez-le par « // ».`,
-    );
+    notify(parsed.kind === "unknown" ? unknownCommand(parsed.name) : COMMANDS_NEED_CHANNEL);
     return;
   }
   const text = parsed.text;
   if (!person?.userId || !text || state.directSending) return;
   const key = directKey(person.userId);
   setDraft(key, "");
+  const failure = await startConversation(person, text);
+  if (failure === null) return;
+  setDraft(key, text);
+  notify(failure);
+}
+
+/**
+ * Personnes dont la conversation se crée. `directSending` ne suffit pas : ouvrir un canal le remet
+ * à faux, et un second message partirait créer une autre conversation (#1654). Remplacé au
+ * changement de compte.
+ */
+let startingWith = new Set<string>();
+
+const stillStarting = (person: Person) =>
+  `La conversation avec ${person.name} s’ouvre : renvoyez le message dans un instant.`;
+
+/** Crée la conversation avec son premier message, puis l’ouvre. Rend l’erreur à afficher, ou null. */
+async function startConversation(person: Person, text: string): Promise<string | null> {
+  const { userId } = person;
+  if (!userId || !text) return null;
+  const starting = startingWith;
+  if (starting.has(userId)) return stillStarting(person);
+  starting.add(userId);
   // Jusqu’à l’ouverture de la conversation : un second message en créerait une autre.
   setState({ directSending: true });
   let roomId: string;
   try {
-    roomId = await backend.startDirect(person.userId, text);
+    roomId = await backend.startDirect(userId, text);
   } catch (e) {
-    setDraft(key, text);
     setState({ directSending: false });
-    notify(`Message non envoyé : ${errorText(e)}`);
-    return;
+    return `Message non envoyé : ${errorText(e)}`;
+  } finally {
+    starting.delete(userId);
   }
   if (channelById(state, roomId)?.invited === false) {
     void openChannel(roomId, true);
-    return;
+    return null;
   }
   pendingOpen = { id: roomId, exact: false };
   window.setTimeout(() => {
@@ -4703,6 +4814,7 @@ export async function sendFirstMessage(body: string) {
     setState({ directSending: false });
     notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
   }, 20000);
+  return null;
 }
 
 // ------------------------------------------------------------------ mobile
