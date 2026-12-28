@@ -12,7 +12,7 @@ Pour un bug, partez de ce que la personne voit :
 
 | Ce qui ne va pas | Où regarder d’abord |
 | --- | --- |
-| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête, canal, vues « Fils de discussion » et « Synthèse »), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres) |
+| Un texte, un bouton, une fenêtre, le focus au clavier | `src/components/` : `Navigation.tsx` (liste des canaux), `Main.tsx` (en-tête, canal, vues « Fils de discussion » et « Synthèse »), `Messages.tsx`, `Composer.tsx` (zone de saisie), `RightPanel.tsx` (fil, recherche, mentions), `Dialogs.tsx` (toutes les fenêtres), `usePeople.ts` (recherche de personnes ; ses règles : `src/lib/people.ts`) |
 | Le même défaut sur téléphone seulement | `src/mobile/` : `Home.tsx`, `ChannelScreen.tsx`, `Sheets.tsx` (feuilles du bas), `swipeReply.ts` (glisser pour répondre), `nav.ts` |
 | Un état faux à l’écran (non-lu, brouillon, canal ouvert) alors que le serveur a raison | `src/lib/store.ts`, le seul magasin d’état de la page |
 | Une donnée fausse dès qu’elle arrive du moteur | le module du moteur qui la produit (tableau plus bas), et `model.rs`, qui la décrit |
@@ -61,6 +61,7 @@ Dans `matrix/`, un module par domaine :
 | `room_rows.rs`, `access_rules.rs` | Liste des salons sans tout recalculer ; règles d’accès Tchap (étiquette EXT) |
 | `leaving.rs` | Quitter un canal ou une équipe, refuser une invitation : ce seul salon, jamais ses anciennes versions. `clippy.toml` refuse `Room::leave` du SDK |
 | `left_rooms.rs` | Canaux quittés ailleurs : à chaque reprise de la synchronisation, les salons rejoints d’après la base sont comparés à ceux du serveur. Au lancement, les invitations que la base gardait lui sont redemandées |
+| `known_people.rs` | Personnes connues, pour les recherches de personnes : les membres des canaux, lus dans la base sans requête au serveur |
 | `replaced.rs` | Canaux remplacés par une nouvelle version : sortis de la liste quand la suite est rejointe et dans les mêmes équipes, et donnés à part (`replaced`) |
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
@@ -171,6 +172,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts`, `store.notificationSound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | | `bureau/rejoindre-creer.spec.ts`, `bureau/invitation-equipe.spec.ts`, `telephone/invitation-equipe.spec.ts`, `telephone/noms-canal-entiers.spec.ts`, `telephone/tiroir-equipes.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
+| Recherche de personnes (inviter, nouveau message, « Aller à… ») | `known_people_tests.rs` | `people.test.ts`, `components/usePeople.test.tsx` | `bureau/membres.spec.ts`, `bureau/nouveau-message.spec.ts` |
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Appel de groupe en cours (#1160) | `calls_tests.rs` | `a11y.test.ts` | `bureau/appel-en-cours.spec.ts` (démo ouverte avec `?appel-qui-passe`) |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |

@@ -128,6 +128,11 @@ test("inviter par l'annuaire : la personne passe dans « Invités, pas encore en
   const recherche = fenetre.getByRole("searchbox", { name: "Nom ou adresse e-mail" });
   const rangees = fenetre.locator(".browse-row");
 
+  // Sans rien taper : les personnes connues qui ne sont pas dans le canal (#1582).
+  await expect(fenetre).toContainText("Personnes que vous connaissez");
+  await expect(rangees).toHaveCount(1);
+  await expect(rangees).toContainText("Nadia Haddad");
+
   // Quelqu'un du canal ne s'invite pas deux fois.
   await recherche.fill("Karim");
   await expect(rangees).toHaveCount(1);

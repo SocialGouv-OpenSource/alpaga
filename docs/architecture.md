@@ -98,7 +98,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Fils | `threads_participated`, `threads_refresh` |
 | Salons | `browse`, `join`, `leave`, `create_channel`, `direct_room`, `start_direct`, `room_settings`, `update_room_settings` |
 | Rangement | `create_section`, `rename_section`, `delete_section`, `set_section_order`, `set_channel_section` |
-| Membres et annuaire | `members`, `search_people`, `invite`, `open_to_externals`, `set_role`, `remove_member` |
+| Membres et annuaire | `members`, `search_people`, `known_people` et `known_ignored` (lus dans la base, sans requête : `matrix/known_people.rs`), `invite`, `open_to_externals`, `set_role`, `remove_member` |
 | Compte | `account`, `set_avatar`, `remove_avatar`, `set_red_list` |
 | Notifications | `notification_prefs`, `set_notification_prefs`, `test_notification`, `set_notify_mode` (réglage d’un canal), `set_room_mention_ignored` (ignorer @room dans un canal, par deux règles du compte : `matrix/room_mentions.rs`) |
 | Apparence | `set_window_theme` (iPhone seulement) |

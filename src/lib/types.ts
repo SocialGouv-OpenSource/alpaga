@@ -945,6 +945,14 @@ export interface Backend {
   members(roomId: string): Promise<Members>;
   /** Annuaire Tchap (par nom) ou recherche par adresse e-mail. */
   searchPeople(term: string): Promise<Person[]>;
+  /**
+   * Membres de ces canaux que l’app connaît déjà (#1582), chacun une fois, sans les personnes
+   * ignorées : lus sur l’appareil, sans requête au serveur. Un canal jamais ouvert n’y donne
+   * souvent que ceux qui y ont écrit récemment.
+   */
+  knownPeople(roomIds: string[]): Promise<Person[]>;
+  /** Personnes ignorées, telles que l’appareil les connaît : sans requête au serveur (#1582). */
+  knownIgnored(): Promise<string[]>;
   /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */
   personEmail(userId: string): Promise<string | null>;
   invite(roomId: string, person: Person): Promise<void>;
