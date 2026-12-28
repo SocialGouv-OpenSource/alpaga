@@ -182,3 +182,16 @@ test("boutons : un texte long passe à la ligne au lieu de sortir de l'écran (#
     expect(await debordements(page, ".dialog .btn"), fenetre).toEqual([]);
   }
 });
+
+test("boutons à icône : 44 px au moins, aussi avec un texte agrandi (#1552)", async ({ page, depart, browserName }) => {
+  await ouvrirCanalAgrandi(page, depart, browserName);
+  await agrandir(page, browserName);
+  const canal = page.locator(".m-channel");
+  for (const bouton of [
+    canal.getByRole("button", { name: "Envoyer", exact: true }),
+    canal.locator(".link-card .btn-icon").first(),
+  ]) {
+    const taille = await bouton.evaluate((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height]);
+    expect(Math.min(...taille), (await bouton.getAttribute("aria-label")) ?? "").toBeGreaterThanOrEqual(44);
+  }
+});
