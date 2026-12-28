@@ -183,3 +183,55 @@ test("au clavier, une touche part de la dernière position demandée, même si l
     await expect(position).toHaveAttribute("aria-valuetext", `${dit} sur 1 minute 20 secondes`);
   }
 });
+
+test("« Pause » pendant que la lecture attend la fin d'un déplacement : le son ne repart pas (#1590)", async ({ page, depart }) => {
+  // Retient les fins de déplacement (`seeked`) quand l'essai le demande, puis les rend.
+  await page.addInitScript(() => {
+    const w = Object.assign(window, { retenir: false, retenus: [] as EventTarget[] });
+    document.addEventListener(
+      "seeked",
+      (e) => {
+        if (!w.retenir || !e.target) return;
+        e.stopImmediatePropagation();
+        w.retenus.push(e.target);
+      },
+      true,
+    );
+  });
+  const retenir = () => page.evaluate(() => void Object.assign(window, { retenir: true }));
+  const rendre = async () => {
+    await page.waitForFunction(() => (window as unknown as { retenus: EventTarget[] }).retenus.length > 0);
+    await page.evaluate(() => {
+      const w = window as unknown as { retenir: boolean; retenus: EventTarget[] };
+      w.retenir = false;
+      w.retenus.splice(0).forEach((son) => son.dispatchEvent(new Event("seeked")));
+    });
+  };
+  await ouvrirDemo(page, depart);
+  const lecteur = await ecouter(page, 80);
+  const lire = lecteur.getByRole("button", { name: "Lire" });
+  const pause = lecteur.getByRole("button", { name: "Pause" });
+  const enPause = () => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.paused);
+  await pause.click();
+
+  // Du bout, « Lire » revient d'abord au début : le bouton dit déjà « Pause », et l'appuyer annule.
+  await lecteur.getByRole("slider").press("End");
+  await expect.poll(() => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.seeking)).toBe(false);
+  await retenir();
+  await lire.click();
+  await pause.click();
+  await rendre();
+  await expect(lire).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await enPause()).toBe(true);
+
+  // Sans « Pause », la lecture part bien à l'arrivée.
+  await lecteur.getByRole("slider").press("End");
+  await expect.poll(() => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.seeking)).toBe(false);
+  await retenir();
+  await lire.click();
+  expect(await enPause()).toBe(true);
+  await rendre();
+  await expect.poll(enPause).toBe(false);
+  await expect(pause).toBeVisible();
+});
