@@ -97,11 +97,20 @@ async function descendre(page: Page, doigt: CDPSession | null): Promise<number> 
   // Une liste sous le doigt défile d'abord ; le geste suivant fait suivre la fenêtre.
   for (let i = 0; i < 20 && (await reste(page)) > 1; i++) {
     if (doigt) await glisser(doigt, width / 2, height * 0.8, height * 0.2);
+    // Un vrai doigt (Chromium) prend du temps ; ici on défile d'un coup, mais en laissant la mise
+    // en page se poser entre deux tours — sinon les 20 passeraient d'affilée sur une mise en page
+    // en retard après le changement de taille, et n'atteindraient pas le bas (#1579).
     else
-      await page.evaluate(() => {
-        for (const e of document.querySelectorAll(".overlay, .overlay *"))
-          if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight;
-      });
+      await page.evaluate(
+        () =>
+          new Promise<void>((pose) =>
+            requestAnimationFrame(() => {
+              for (const e of document.querySelectorAll(".overlay, .overlay *"))
+                if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight;
+              requestAnimationFrame(() => pose());
+            }),
+          ),
+      );
   }
   return reste(page);
 }
