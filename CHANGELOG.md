@@ -27,7 +27,7 @@ de description à la version publiée.
   - Dans « Enregistrés » et « Rappels », choisir un message vous y mène directement, même au clavier.
   - Fermer « Brouillons », « Mentions », « Enregistrés » ou « Rappels » ne fait plus remonter la liste des canaux.
   - Dans « Filtrer les membres », les noms qui correspondent viennent d’abord. Quelques lettres d’un nom d’organisation ne gardent plus toute la liste.
-- **Grand texte.** Le bouton « Envoyer » et les autres boutons de la zone de saisie restent visibles. Les boutons des fenêtres et les sous-titres des volets ne sont plus coupés. Sur téléphone, les menus, les liens vers les fils et les noms de canaux se lisent en entier.
+- **Grand texte.** Le bouton « Envoyer » et les autres boutons de la zone de saisie restent visibles. Sur ordinateur, les boutons des fenêtres et les sous-titres des volets ne sont plus coupés. Sur téléphone, les menus, les liens vers les fils et les noms de canaux se lisent en entier.
 - **Noms longs.** Les noms de fichiers, de canaux et de personnes se lisent en entier quand vous joignez un fichier, transférez un message ou invitez quelqu’un.
 - **Taille du texte.** Sous Windows et Linux, Ctrl et la touche « à 0 » d’un clavier français remettent la taille normale. Le zoom au pavé tactile ne s’emballe plus. Sur Mac, ⌘ + agrandit le texte, comme ⌘ =.
 - **Connexion.** Après un court moment sans rien faire, une action risque moins d’échouer. Sur l’écran de connexion, vous vous connectez bien au serveur affiché dans la liste.
