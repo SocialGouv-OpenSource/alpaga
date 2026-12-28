@@ -107,18 +107,22 @@ async function descendre(page: Page, doigt: CDPSession | null): Promise<number> 
     for (let i = 0; i < 20 && (await reste(page)) > 1; i++) await glisser(doigt, width / 2, height * 0.8, height * 0.2);
     return reste(page);
   }
-  // WebKit (pas de vrai toucher) : on déroule, mais en attendant que le bas devienne atteignable —
-  // pas 20 tours instantanés, qui passaient sur une mise en page encore en retard après le
-  // changement de taille et manquaient le bas (#1579). Le poll ressort dès que c'est bon ; s'il
-  // expire, c'est que le bas reste vraiment hors d'atteinte (un vrai défaut).
-  await expect
-    .poll(async () => {
-      await auBout(page);
-      return reste(page);
-    })
-    .toBeLessThanOrEqual(1)
-    .catch(() => {});
-  return reste(page);
+  // WebKit (pas de vrai toucher) : on déroule en attendant que le bas devienne atteignable — pas 20
+  // tours instantanés, qui passaient sur une mise en page encore en retard après le changement de
+  // taille et manquaient le bas (#1579). La réussite du poll fait foi (ne pas re-mesurer après, la
+  // page pourrait avoir bougé entre-temps) ; s'il expire, le bas reste vraiment hors d'atteinte (un
+  // vrai défaut) et on rend ce qui manque.
+  try {
+    await expect
+      .poll(async () => {
+        await auBout(page);
+        return reste(page);
+      })
+      .toBeLessThanOrEqual(1);
+    return 0;
+  } catch {
+    return reste(page);
+  }
 }
 
 for (const [ecran, taille] of Object.entries(ECRANS))
