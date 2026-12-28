@@ -470,9 +470,14 @@ struct Window {
     progress: Arc<std::sync::Mutex<Progress>>,
     closed: Arc<AtomicUsize>,
     posted: Arc<std::sync::Mutex<Vec<Value>>>,
+    patience: Patience,
 }
 
 impl Desk for Window {
+    fn patience(&self) -> Patience {
+        self.patience
+    }
+
     fn room(&self) -> Option<Room> {
         Some(self.room.clone())
     }
@@ -502,6 +507,10 @@ struct Line<S, G> {
 
 /// Branche la file sur le pilote, et le pilote sur la page, comme à l'ouverture.
 async fn line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
+    line_with(PATIENCE).await
+}
+
+async fn line_with(patience: Patience) -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
     let (server, handle, [widget_id, key], room, session) = banc::line_to_the_driver().await;
     let window = Window {
         room,
@@ -509,6 +518,7 @@ async fn line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
         progress: Arc::default(),
         closed: Arc::default(),
         posted: Arc::default(),
+        patience,
     };
     let pump = window.clone();
     tokio::spawn(async move {
@@ -585,6 +595,105 @@ async fn l_entree_ne_part_qu_apres_la_lecture_des_presences() {
     assert_eq!(line.presences_written().await, 0);
     assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
     assert_eq!(line.presences_written().await, 1);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+/// Entré, l'appel étant en cours : la page tient sa place.
+async fn joined_line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    let entry = line.enter();
+    assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
+    line
+}
+
+/// Une entrée suit un départ encore sans réponse : le serveur montre toujours notre
+/// présence, mais elle ne la redit pas. Personne d'autre : rien ne part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_qui_suit_un_depart_sans_reponse_ne_relance_pas_l_appel() {
+    let mut line = joined_line().await;
+    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    let departure = line.leave();
+    line.enter();
+    line.closes().await;
+    line.answer(&departure).await;
+    assert_eq!(line.presences_written().await, 2, "l'entrée et le départ, rien de plus");
+}
+
+/// Le serveur n'est lu qu'une fois les demandes précédentes répondues : avant, ce
+/// qu'il dit peut encore changer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_n_est_pas_jugee_avant_les_reponses_attendues() {
+    let mut line = joined_line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    line.leave();
+    let entry = line.enter();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(banc::call_reads(&line.server).await.len(), 1, "celle de la première entrée seulement");
+    assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
+    assert_eq!(banc::call_reads(&line.server).await.len(), 2);
+}
+
+/// Rien ne suit une entrée avant sa réponse.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rien_ne_suit_une_entree_avant_sa_reponse() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    line.enter();
+    let departure = line.leave();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(line.window.progress.lock().unwrap().leaving.is_empty(), "le départ attend son tour");
+    line.answer(&departure).await;
+}
+
+/// Sans réponse à une demande précédente, on ne sait pas ce que le serveur en a
+/// fait : l'entrée est refusée, et la page la refera.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_demande_sans_reponse_fait_refuser_l_entree_suivante() {
+    let mut line = line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_secs(5) }).await;
+    banc::slow_write(&line.server, Duration::from_millis(900)).await;
+    line.leave();
+    let entry = line.enter();
+    assert!(line.answer(&entry).await.get("error").is_some());
+    assert_eq!(banc::call_reads(&line.server).await.len(), 0);
+}
+
+/// La réponse à une entrée tarde : le serveur a pu l'appliquer après le départ des
+/// autres. Elle est relue, et l'appel se ferme s'il ne reste personne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_tardive_dans_un_appel_vide_ferme_l_onglet() {
+    // Réponse en retard, puis réponse qui ne vient pas à temps.
+    for answer in [Duration::from_secs(5), Duration::from_millis(300)] {
+        let mut line = line_with(Patience { answer, late: Duration::from_millis(100) }).await;
+        banc::call_says(&line.server, true, false, Duration::ZERO).await;
+        banc::call_says(&line.server, false, true, Duration::ZERO).await;
+        banc::slow_write(&line.server, Duration::from_millis(600)).await;
+        line.enter();
+        line.closes().await;
+    }
+}
+
+/// Tardive, mais quelqu'un d'autre est là : l'appel continue. Et la page restée
+/// seule, qui redit sa présence, n'est pas fermée pour une réponse lente.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_tardive_ne_ferme_pas_un_appel_qui_continue() {
+    let late = Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100) };
+    let mut line = line_with(late).await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::call_says(&line.server, true, true, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(300)).await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    // Restée seule : la redite est lente, et ne ferme rien.
+    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(300)).await;
+    let again = line.enter();
+    line.answer(&again).await;
+    let next = line.leave();
+    line.answer(&next).await;
     assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
 }
 

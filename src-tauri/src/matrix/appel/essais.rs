@@ -439,6 +439,19 @@ pub(crate) async fn call_says(server: &MatrixMockServer, others: bool, ours: boo
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pos": "1", "rooms": rooms })).set_delay(after))
         // Devant la réponse vide que le banc donne à la synchronisation de l'app.
         .with_priority(1)
+        // Une lecture : la suivante peut répondre autre chose.
+        .up_to_n_times(1)
+        .mount(server.server())
+        .await;
+}
+
+/// La prochaine écriture d'état n'a sa réponse qu'au bout de `after`.
+pub(crate) async fn slow_write(server: &MatrixMockServer, after: Duration) {
+    Mock::given(method("PUT"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/state/.+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "event_id": SENT })).set_delay(after))
+        .with_priority(1)
+        .up_to_n_times(1)
         .mount(server.server())
         .await;
 }

@@ -36,7 +36,7 @@ use page as ecran;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
     coque::{
@@ -200,10 +200,13 @@ struct Progress {
     /// n'en sort que quand le serveur a accepté son retrait.
     seats: BTreeSet<String>,
     /// Les clés dont le serveur a accepté une entrée : la page peut y redire sa
-    /// présence, tant que le serveur la montre.
+    /// présence, tant que le serveur la montre et qu'aucun départ n'en est parti.
     held: BTreeSet<String>,
-    /// Les retraits partis, par numéro de demande : la clé qu'ils libèrent.
+    /// Les départs partis et pas encore acceptés, par numéro de demande : la clé
+    /// qu'ils libèrent.
     leaving: BTreeMap<String, String>,
+    /// Où la file des demandes apprend les réponses du pilote : le numéro de la demande.
+    heard: Option<mpsc::UnboundedSender<String>>,
 }
 
 /// Ce que devient une demande de la page au pilote.
@@ -265,16 +268,34 @@ impl Progress {
             return true;
         }
         // Déjà entré, la page redit sa présence de temps en temps, même restée seule.
-        let again = key.as_ref().is_some_and(|key| self.held.contains(key) && now.ours.contains(key));
-        if !again && !now.others {
+        if !self.again(key.as_deref(), now) && !now.others {
             return false;
         }
+        // On y entre de nouveau : un départ d'avant, resté sans réponse, ne la lâche plus.
+        self.leaving.retain(|_, gone| Some(gone.as_str()) != key.as_deref());
         self.seats.extend(key);
         true
     }
 
+    /// Cette entrée redit-elle une présence qu'on tient encore ? Un départ parti la
+    /// lâche, avant même sa réponse : ce que le serveur montre peut dater d'avant lui.
+    fn again(&self, key: Option<&str>, now: &CallNow) -> bool {
+        key.is_some_and(|key| {
+            self.held.contains(key) && now.ours.contains(key) && !self.leaving.values().any(|gone| gone == key)
+        })
+    }
+
     /// Le pilote a répondu à une demande de la page : sa réponse recopie la demande.
     fn answered(&mut self, answer: &Value) -> Next {
+        let next = self.settle(answer);
+        // Une fois l'appel à jour : la file juge la demande suivante sur ce qu'il dit.
+        if let (Some(heard), Some(id)) = (&self.heard, answer["requestId"].as_str()) {
+            let _ = heard.send(id.to_owned());
+        }
+        next
+    }
+
+    fn settle(&mut self, answer: &Value) -> Next {
         let accepted = answer["response"].get("error").is_none();
         if let Some(Presence { key: Some(key), enters: true, .. }) = presence(answer) {
             if accepted {
@@ -289,6 +310,7 @@ impl Progress {
         let Some(key) = self.leaving.remove(answer["requestId"].as_str().unwrap_or_default()) else {
             return Next::Nothing;
         };
+        // Refusé, le départ n'a pas eu lieu : la place est toujours tenue.
         if accepted {
             self.seats.remove(&key);
             self.held.remove(&key);
@@ -689,6 +711,18 @@ async fn call_state(room: &Room, written: &Written) -> Result<CallNow, &'static 
     }
 }
 
+/// Les patiences de la file.
+#[derive(Clone, Copy, Debug)]
+struct Patience {
+    /// Au plus, pour la réponse du pilote à une demande : il n'en rend aucune quand le
+    /// serveur a mis plus de dix secondes.
+    answer: Duration,
+    /// Passé ce temps, la réponse à une entrée est dite tardive.
+    late: Duration,
+}
+
+const PATIENCE: Patience = Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5) };
+
 /// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
 trait Desk: Send + Sync {
     /// Le salon de l'appel, tant qu'il est ouvert.
@@ -699,6 +733,9 @@ trait Desk: Send + Sync {
     fn post(&self, message: &str);
     /// Ferme l'onglet : l'appel est fini.
     fn close(&self);
+    fn patience(&self) -> Patience {
+        PATIENCE
+    }
 }
 
 /// L'onglet d'appel de ce widget.
@@ -725,29 +762,113 @@ impl Desk for Tab {
     }
 }
 
-/// Passe les demandes de la page au pilote, dans leur ordre.
+/// Les demandes parties au pilote et encore sans réponse.
+struct Unanswered {
+    heard: mpsc::UnboundedReceiver<String>,
+    asked: Vec<String>,
+}
+
+impl Unanswered {
+    /// La prochaine réponse avant cette échéance, retirée de l'attente. Aucune : on
+    /// n'attend plus rien de ce qui reste.
+    async fn next(&mut self, deadline: Instant) -> Option<String> {
+        let Ok(Some(id)) = tokio::time::timeout_at(deadline, self.heard.recv()).await else { return None };
+        if let Some(found) = self.asked.iter().position(|asked| *asked == id) {
+            self.asked.remove(found);
+        }
+        Some(id)
+    }
+
+    /// Vrai quand plus rien n'attend ; faux si une réponse n'est pas venue à temps.
+    async fn settle(&mut self, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        while !self.asked.is_empty() {
+            if self.next(deadline).await.is_none() {
+                self.asked.clear();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Attend la réponse à cette demande. Faux : elle n'est pas venue à temps.
+    async fn answer(&mut self, wanted: &str, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        while let Some(id) = self.next(deadline).await {
+            if id == wanted {
+                return true;
+            }
+        }
+        self.asked.retain(|asked| asked != wanted);
+        false
+    }
+}
+
+/// Le serveur dit-il qu'il n'y a plus personne d'autre dans l'appel ? Sans réponse, on
+/// ne le sait pas : faux.
+async fn alone(room: &Room) -> bool {
+    matches!(tokio::time::timeout(CHECK_DELAY, call_now(room)).await, Ok(Ok(now)) if !now.others)
+}
+
+/// Passe les demandes de la page au pilote, dans leur ordre. Le pilote les exécute une
+/// à une ; la file, elle, ne juge une entrée qu'une fois les précédentes répondues, et
+/// ne passe rien d'autre avant la réponse à une entrée.
 async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) {
+    let (heard, answers) = mpsc::unbounded_channel();
+    desk.update(|progress, _| {
+        progress.heard = Some(heard);
+        Next::Nothing
+    });
+    let mut unanswered = Unanswered { heard: answers, asked: Vec::new() };
+    let patience = desk.patience();
     while let Some(item) = inbox.recv().await {
         let Queued::Driver(mut message, written) = item else {
             desk.update(|progress, _| progress.hear(Fact::HungUp));
             continue;
         };
         let Some(room) = desk.room() else { break };
-        let state = call_state(&room, &written).await;
+        // La clé d'une entrée : ce que le serveur dit d'elle doit être à jour.
+        let entry = match &written {
+            Written::Presence(Presence { key, enters: true, .. }) => Some(key.clone()),
+            _ => None,
+        };
+        let state = if entry.is_none() || unanswered.settle(patience.answer).await {
+            call_state(&room, &written).await
+        } else {
+            Err("Alpaga attend encore la réponse à une demande précédente.")
+        };
+        // Une demande au pilote a une réponse ; une réponse à une des siennes, non.
+        let asked = message["requestId"].as_str().filter(|_| message["api"] == "fromWidget").map(str::to_owned);
         let mut gate = Gate::Send;
+        // Une entrée neuve, et non la présence redite.
+        let mut newcomer = false;
         desk.update(|progress, handle| {
             gate = match &state {
-                Ok(now) => progress.gate(written, now),
+                Ok(now) => {
+                    newcomer = entry.as_ref().is_some_and(|key| !progress.again(key.as_deref(), now));
+                    progress.gate(written, now)
+                }
                 Err(why) => Gate::Refuse(why),
             };
             if gate == Gate::Send {
                 // Ce qu'on a lu, réécrit : le pilote ne peut pas y lire autre chose.
                 handle.send(message.to_string());
+                unanswered.asked.extend(asked.clone());
             }
             Next::Nothing
         });
         match gate {
-            Gate::Send => {}
+            Gate::Send => {
+                let Some(id) = asked.filter(|_| entry.is_some()) else { continue };
+                let since = Instant::now();
+                let answered = unanswered.answer(&id, patience.answer).await;
+                // Le SDK redemande de lui-même : une entrée lente a pu arriver après le
+                // départ des autres, et lancer un appel.
+                if newcomer && (!answered || since.elapsed() >= patience.late) && alone(&room).await {
+                    tracing::warn!("appel : entrée sans réponse à temps, et plus personne : l'appel se ferme");
+                    desk.close();
+                }
+            }
             // Sans réponse, la page resterait en attente.
             Gate::Refuse(why) => {
                 message["response"] = refusal(why);
