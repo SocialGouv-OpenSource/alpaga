@@ -43,7 +43,7 @@ Tous les noms et toutes les valeurs des exemples sont inventés.
 - **Après plusieurs ouvertures mal finies**, Alpaga pose une question et attend. Tant que personne n'y répond, la salle voit cette question, pas le mur. « Ouvrir quand même » le fait revenir.
 - **Sans cette clé**, Alpaga revient fenêtre fermée. Il faut ouvrir sa fenêtre depuis son icône, dans la barre des tâches, puis trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ». L'onglet s'ouvre depuis l'écran de connexion, sans passer par le mode démo.
 
-**Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite.
+**Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite. Sur un Mac au trousseau verrouillé, la page ne relit plus d'elle-même, pour ne pas refaire la demande du système. Si la fenêtre du système est affichée, c'est à elle qu'il faut répondre : dans notre essai, rouvrir le trousseau autrement ne l'a pas fermée. Au bout d'une minute sans réponse, la page affiche « la réponse n'est pas venue ». Sans cette fenêtre, déverrouillez le trousseau, puis choisissez « Actualiser ».
 
 ## Les fichiers
 
@@ -130,7 +130,7 @@ Il dit où sont les produits, et ce que veulent dire les valeurs de la table. Il
 
 ### `voix.json`
 
-**Aucune version publiée d'Alpaga ne porte la voix** (#1264) : ce fichier n'y a aucun effet. Il ne sert qu'à une app construite avec la fonction Cargo `voix`.
+**Aucune version publiée d'Alpaga ne porte la voix** (#1264) : ce fichier n'y a aucun effet. Il ne sert qu'à une app construite avec la fonction Cargo `voix`, comme « Alpaga Essai Voix ». Celle-ci a son propre dossier de réglages, `%APPDATA%\fr.gouv.social.alpaga.essai-voix\` : tous les fichiers de cette page y vont.
 
 La voix a besoin d'un modèle, posé à la main sur le PC. Le fichier dit où il est, et porte l'empreinte SHA-256 de chacun de ses fichiers. Un fichier changé, en plus ou en moins, et le modèle n'est pas chargé.
 
@@ -155,6 +155,23 @@ La voix a besoin d'un modèle, posé à la main sur le PC. Le fichier dit où il
 Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre compris, et quand la session se verrouille.
 
 Trente secondes avant cette coupure, la page prévient, une fois, et montre le bouton « Continuer l'écoute ». Un ordre compris, un nom que la page fait relire ou ce bouton font repartir les trois minutes. Une conversation à côté du micro, non. Au bout de trente minutes, l'écoute se coupe dans tous les cas.
+
+L'aide ouverte porte les deux mêmes boutons, « Micro ouvert, couper » et « Continuer l'écoute », avant ses exemples : ils s'atteignent au clavier sans la fermer.
+
+#### Prévenir les personnes de la salle
+
+Ce micro entend des personnes qui n'ont rien demandé. Avant d'ouvrir la voix dans une salle, deux gestes :
+
+1. **Vérifier que le micro ouvert se voit.** Ouvrir le micro, puis aller au fond de la salle : « Micro ouvert, couper » doit se lire de là, sur le mur, sur une fiche et avec l'aide ouverte. Le bouton grandit avec la hauteur de la page ; ses capitales font environ 40 px sur un écran de 1080.
+2. **Poser une affiche à côté de l'écran**, avec ce texte. L'aide de la page le porte aussi.
+
+> Quand l'écran affiche « Micro ouvert », il écoute toute la salle pour suivre des ordres.
+>
+> Le son est lu sur cet ordinateur : il n'est ni enregistré ni envoyé. Seul un ordre compris peut s'afficher à l'écran.
+>
+> Pour couper, utilisez le bouton « Micro ouvert, couper ».
+
+**Ce texte est une proposition.** La personne qui répond de la salle le valide avant qu'il soit affiché. Ses limites sont dans `docs/securite.md`, « Quand une page écoute ».
 
 ## Si quelque chose ne marche pas
 

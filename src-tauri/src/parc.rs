@@ -164,6 +164,9 @@ struct Reading {
     ignorees: usize,
     /// Pourquoi la dernière lecture n'a rien donné.
     erreur: Option<String>,
+    /// La page ne relit plus d'elle-même, jusqu'à « Actualiser ».
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    suspendue: bool,
 }
 
 const VOICE: bool = cfg!(feature = "voix");
@@ -306,7 +309,7 @@ fn current(dir: &Path, state: &State) -> Served {
         let Kept { parc, ignorees } = serde_json::from_value(kept.donnees.clone()).ok()?;
         Some((checked(parc).ok()?, ignorees, kept.quand))
     });
-    let mut reading = Reading { erreur: state.failed.clone(), ..Reading::default() };
+    let mut reading = Reading { erreur: state.failed.clone(), suspendue: state.held, ..Reading::default() };
     let mut shown = match kept {
         Some((park, ignorees, quand)) => {
             (reading.quand, reading.ignorees) = (Some(quand), ignorees);
@@ -439,7 +442,7 @@ mod tests {
         fichiers,
         regles::{Asked, Rules},
         reseau,
-        source::essais::Bench,
+        source::essais::{Bench, asked},
     };
     use matrix_sdk::test_utils::wiremock::{
         Mock, MockServer, ResponseTemplate,
@@ -506,7 +509,7 @@ mod tests {
                 }))
                 .unwrap(),
             ),
-            failed: None,
+            ..State::default()
         };
         // D'autres essais servent la page en même temps, et changent la liste : on s'y reprend.
         for nom in ["Bigorneau", "Galet"] {
@@ -828,7 +831,7 @@ mod tests {
         for hidden in ["SECRET", "127.0.0.1", "docFictif", "cle-fictive"] {
             assert!(!failed.to_string().contains(hidden) && !read.to_string().contains(hidden), "{hidden}");
         }
-        assert_eq!(server.received_requests().await.unwrap().len(), 2);
+        asked(&server).await.exactly(2);
 
         // La clé effacée : plus un produit de la table, et le bandeau revient avec les inventés.
         bench.keep("");
@@ -875,7 +878,7 @@ mod tests {
             "adresse": "x", "quand": 5, "donnees": { "ignorees": 0, "parc": { "titre": "Autre", "produits": [] } },
         }))
         .unwrap();
-        let page = current(&dir, &State { configured: true, kept: Some(bad), failed: None });
+        let page = current(&dir, &State { configured: true, kept: Some(bad), ..State::default() });
         assert_eq!((page.park.titre.as_str(), page.lecture.unwrap().quand), ("Mur d'essai", None));
         let _ = std::fs::remove_dir_all(dir);
     }

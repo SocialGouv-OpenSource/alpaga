@@ -8,12 +8,14 @@ const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCode
 /**
  * HTML de la signature. Tableau et styles en ligne : la seule mise en forme
  * que toutes les messageries respectent. Accents en entités, pour les
- * messageries qui se trompent d’encodage au collage.
+ * messageries qui se trompent d’encodage au collage. Le tableau ne sert qu’à
+ * la mise en page : `role="presentation"` l’annonce aux lecteurs d’écran
+ * (RGAA 5.3).
  */
 export function signatureHtml(permalink: string): string {
   const link = escape(permalink);
   return (
-    '<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;">' +
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-family:Arial,Helvetica,sans-serif;">' +
     "<tr>" +
     '<td style="padding:0 12px 0 0;vertical-align:middle;">' +
     `<a href="${link}"><img src="${TCHAP_LOGO}" width="40" height="40" alt="Tchap" style="display:block;border:0;"></a>` +

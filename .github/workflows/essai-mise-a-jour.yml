@@ -4,7 +4,7 @@
 #
 # - Sur une PR qui change ces essais ou les crochets de l'installateur : la dernière version
 #   publiée, par-dessus celle d'avant.
-# - À la demande : deux versions publiées, au choix.
+# - À la demande : deux versions publiées, au choix. Sur une branche ou un tag, pas sur main.
 #     gh workflow run essai-mise-a-jour.yml --ref <branche> -f precedente=v0.4.17 -f candidate=v0.4.18
 # - Appelé par un autre workflow (`workflow_call`), avant une publication : `artefact-<plateforme>`
 #   donne le paquet qui vient d'être construit, et `candidate` son numéro.
@@ -61,7 +61,7 @@ permissions: {}
 jobs:
   windows:
     name: Mise à jour Windows
-    if: ${{ !inputs.plateforme || inputs.plateforme == 'windows' }}
+    if: ${{ github.ref != 'refs/heads/main' && (!inputs.plateforme || inputs.plateforme == 'windows') }}
     runs-on: windows-latest
     permissions:
       contents: read # la copie du dépôt et les versions publiées
@@ -110,7 +110,7 @@ jobs:
 
   mac:
     name: Mise à jour Mac
-    if: ${{ !inputs.plateforme || inputs.plateforme == 'mac' }}
+    if: ${{ github.ref != 'refs/heads/main' && (!inputs.plateforme || inputs.plateforme == 'mac') }}
   # Un Mac Intel, comme « Démarrage de l'app Mac » de build.yml : ce réservoir sert sans attendre
   # l'après-midi, et le binaire est universel.
     runs-on: macos-26-intel
@@ -157,7 +157,7 @@ jobs:
 
   linux:
     name: Mise à jour AppImage
-    if: ${{ !inputs.plateforme || inputs.plateforme == 'linux' }}
+    if: ${{ github.ref != 'refs/heads/main' && (!inputs.plateforme || inputs.plateforme == 'linux') }}
     runs-on: ubuntu-22.04
     permissions:
       contents: read # la copie du dépôt et les versions publiées

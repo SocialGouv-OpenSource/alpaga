@@ -6,9 +6,13 @@
 #   `gh workflow run audit.yml`). Une faille sur main ouvre un ticket P0 (« Ticket »), ou
 #   complète celui qui est déjà ouvert : six failles de matrix-sdk sont restées sur main faute
 #   d'audit (nuit du 21 au 22/12).
-# - Sur une PR qui touche un Cargo.lock ou package-lock.json : la PR voit tout de suite la faille
-#   qu'elle apporte ou qu'elle laisse. Ce n'est pas une vérification exigée : une alerte publiée
+# - Sur une PR qui touche un Cargo.lock, package-lock.json ou package.json : la PR voit tout de
+#   suite la faille qu'elle apporte ou qu'elle laisse. Ce n'est pas une vérification exigée : une alerte publiée
 #   le jour même ne bloque pas une PR qui n'y est pour rien.
+# - Une faille Rust sans correctif peut avoir une exception écrite, dans
+#   outils/audit-exceptions.txt : un avis, une version, un motif, une date. Sur une PR, la liste
+#   et le script (outils/audit-cargo.sh) sont ceux de main : une PR ne s'accorde pas d'exception.
+#   Les siens sont essayés à part, par « Essais des exceptions ». Voir docs/securite.md.
 # - « Licences des dépendances » : Alpaga est sous licence MIT, aucun code sous GPL, AGPL ou LGPL
 #   n'y entre. Les licences permises sont dans deny.toml, le mode d'emploi dans docs/securite.md.
 #   Le job tourne aussi sur une PR qui touche un Cargo.toml, deny.toml ou outils/licences-npm.* ;
@@ -34,11 +38,15 @@ on:
     paths:
       - "**/Cargo.lock"
       - "package-lock.json"
+      - "package.json"
+      - "npm-shrinkwrap.json"
       - ".github/workflows/audit.yml"
       # Pour « Licences des dépendances ».
       - "**/Cargo.toml"
       - "deny.toml"
       - "outils/licences-npm.*"
+      # Pour les exceptions de « Dépendances vulnérables ».
+      - "outils/audit-*"
   workflow_dispatch:
   schedule:
     # Chaque jour à 6 h 23 UTC (7 h 23 à Paris l'hiver), hors de l'affluence des heures rondes.
@@ -54,26 +62,72 @@ jobs:
       contents: read # la copie du dépôt
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # npm audit lit package-lock.json : inutile d'installer les paquets.
-      - name: npm audit
-        run: npm audit
-
-      # Binaire publié par le projet RustSec, vérifié par l'action : pas de compilation.
+      # Avant la copie du dépôt : l'installation ne voit aucun fichier de la PR. Binaire publié
+      # par le projet RustSec, vérifié par l'action : pas de compilation.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-audit
 
-      - name: cargo audit (app)
+      # Le commit de fusion que prépare GitHub, et ses parents : le premier est main.
+      - &copie
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # Les outils tournent hors de la copie (#1413) : cargo, rustup, cargo-audit et npm lisent
+      # leur configuration dans le dossier courant (`.cargo/config.toml`, `.cargo/audit.toml`,
+      # `rust-toolchain.toml`, `.npmrc`), et une PR y changerait le verdict. De la copie, seuls
+      # comptent les fichiers de verrouillage, et package.json, que npm demande à côté du sien.
+      # npm audit n'installe rien. npm préfère npm-shrinkwrap.json à package-lock.json : refusé, ici
+      # et par « Fichiers changés » (checks.yml), que la fusion exige.
+      - name: npm audit
+        run: |
+          set -euo pipefail
+          trouve=$(git ls-files ':(icase)npm-shrinkwrap.json')
+          if [ -n "$trouve" ]; then
+            echo "::error title=npm-shrinkwrap.json::npm le lirait à la place de package-lock.json, le seul fichier contrôlé ici."
+            exit 1
+          fi
+          la="$RUNNER_TEMP/audit-npm"
+          mkdir -p "$la"
+          cp package.json package-lock.json "$la/"
+          cd "$la"
+          npm audit
+
+      # Posés hors de la copie. Sur une PR, `git show` les lit dans main ; s'ils n'y sont pas
+      # (la PR qui les crée), l'étape échoue, et la faille reste rouge.
+      - name: Les exceptions, celles de main sur une PR
+        id: exceptions
         if: ${{ !cancelled() }}
-        run: cargo audit --file src-tauri/Cargo.lock
+        env:
+          EVENEMENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          source=HEAD
+          if [ "$EVENEMENT" = pull_request ]; then source=$(git rev-parse --verify 'HEAD^1'); fi
+          mkdir -p "$RUNNER_TEMP/audit"
+          for fichier in audit-cargo.sh audit-exceptions.txt; do
+            if ! git show "$source:outils/$fichier" > "$RUNNER_TEMP/audit/$fichier"; then
+              echo "::error title=Exceptions absentes de main::outils/$fichier n'est pas encore dans main : cette PR n'a droit à aucune exception."
+              exit 1
+            fi
+          done
+          if ! git diff --quiet "$source" HEAD -- outils/audit-cargo.sh outils/audit-exceptions.txt; then
+            echo "::notice title=Exceptions changées::Cette PR change les exceptions : elle est jugée par celles de main, les siennes sont essayées à part, dans « Essais des exceptions »."
+          fi
+
+      # Le script lance `cargo-audit audit`, par le nom du binaire : `cargo audit` passerait par un
+      # alias ou par le cargo que la PR choisit.
+      - name: cargo audit (app)
+        if: ${{ !cancelled() && steps.exceptions.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}
+        run: bash audit/audit-cargo.sh "$GITHUB_WORKSPACE/src-tauri/Cargo.lock"
 
       - name: cargo audit (TUI)
-        if: ${{ !cancelled() && hashFiles('tui/Cargo.lock') != '' }}
-        run: cargo audit --file tui/Cargo.lock
+        if: ${{ !cancelled() && steps.exceptions.outcome == 'success' && hashFiles('tui/Cargo.lock') != '' }}
+        working-directory: ${{ runner.temp }}
+        run: bash audit/audit-cargo.sh "$GITHUB_WORKSPACE/tui/Cargo.lock"
 
   # Les licences des dépendances (#1373) : aucune sous GPL, AGPL ou LGPL. Rien n'est compilé ni
   # installé : npm se lit dans package-lock.json, et cargo-deny lit le Cargo.toml de chaque
@@ -86,12 +140,7 @@ jobs:
       contents: read # la copie du dépôt
     timeout-minutes: 10
     steps:
-      # Le commit de fusion que prépare GitHub, et ses parents : le premier est main.
-      - &copie
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
+      - *copie
 
       # La règle est posée hors de la copie : sur une PR, celle de main, lue par `git show`. Une
       # PR qui ajoute une dépendance sous GPL ne peut donc pas, du même geste, permettre la GPL
@@ -245,6 +294,57 @@ jobs:
           for manifeste in src-tauri/Cargo.toml tui/Cargo.toml; do
             [ -f "$manifeste" ] || continue
             cargo deny --locked --manifest-path "$manifeste" --config deny.toml check licenses
+          done
+
+  # Les exceptions de la PR, sur une autre machine que le verdict : l'essai du script, puis sa
+  # liste à elle sur ses dépendances. Vert ici et rouge au verdict : la PR passe avec ses
+  # exceptions, qui restent à relire.
+  essais-exceptions:
+    name: Essais des exceptions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 10
+    steps:
+      - *copie
+
+      # Hors d'une PR, le verdict lit déjà la liste de la branche : seul l'essai du script compte.
+      - name: La PR touche-t-elle aux exceptions ?
+        id: concerne
+        env:
+          EVENEMENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          essai=oui
+          liste=non
+          if [ "$EVENEMENT" = pull_request ]; then
+            if git diff --quiet 'HEAD^1' HEAD -- 'outils/audit-*' .github/workflows/audit.yml; then
+              essai=non
+              echo "Cette PR ne touche pas aux exceptions : rien à essayer."
+            else
+              liste=oui
+            fi
+          fi
+          {
+            echo "essai=$essai"
+            echo "liste=$liste"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Exceptions, cas fabriqués
+        if: ${{ steps.concerne.outputs.essai == 'oui' }}
+        run: outils/audit-cargo.essai.sh
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: ${{ !cancelled() && steps.concerne.outputs.liste == 'oui' }}
+        with:
+          tool: cargo-audit
+
+      - name: Les exceptions de la PR, sur ses dépendances
+        if: ${{ !cancelled() && steps.concerne.outputs.liste == 'oui' }}
+        run: |
+          set -euo pipefail
+          for verrou in src-tauri/Cargo.lock tui/Cargo.lock; do
+            outils/audit-cargo.sh "$verrou"
           done
 
   # Une faille sur main : un ticket P0, ou un commentaire sur celui qui est déjà ouvert.

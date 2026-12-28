@@ -70,6 +70,7 @@ use std::{
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
+use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, REFRESH_GENRE, SHELL_GENRE};
 use epingles::Pins;
@@ -236,6 +237,8 @@ struct Open {
     front: Option<bool>,
     /// Ouvert au lancement (`lancement.rs`) : tout l'écran reste à proposer à sa page.
     launching: bool,
+    /// Le numéro de sa dernière écoute.
+    heard: u64,
 }
 
 impl Open {
@@ -259,6 +262,7 @@ impl Open {
             refused: 0,
             counting: false,
             reloading: None,
+            heard: 0,
             rules: Weak::new(),
             front: None,
             launching: false,
@@ -812,6 +816,9 @@ impl Shell {
         let (key, turn) = (tab.key(), inner.turns + 1);
         inner.turns = turn;
         inner.listening = Some((key, turn));
+        for tab in inner.tabs.iter_mut().filter(|tab| tab.key() == key) {
+            tab.heard = turn;
+        }
         Ok(turn)
     }
 
@@ -821,10 +828,12 @@ impl Shell {
 
     /// Le micro de cette page, qu'on vient de couper, peut-il être encore ouvert ? `captures` :
     /// ce qu'en dit la vue. Vrai aussi tant qu'elle ne s'est pas rechargée. Rien si la question
-    /// ne se pose plus : la page a fini, ou la personne a rouvert le micro.
-    fn still_captures(&self, key: &str, page: u64, captures: bool) -> Option<bool> {
+    /// ne se pose plus : la page a fini, ou la personne a rouvert le micro depuis l'écoute `turn`,
+    /// même pour le recouper aussitôt. La coupure suivante a sa propre relecture.
+    fn still_captures(&self, key: &str, page: u64, turn: u64, captures: bool) -> Option<bool> {
         let inner = self.0.lock().unwrap();
-        let tab = inner.tabs.iter().find(|tab| tab.key() == key && tab.loaded && tab.page == page)?;
+        let same = |tab: &&Open| tab.key() == key && tab.loaded && tab.page == page && tab.heard == turn;
+        let tab = inner.tabs.iter().find(same)?;
         let listens = inner.listening.is_some_and(|(open, _)| open == key);
         (!listens).then_some(captures || tab.reloading.is_some())
     }
@@ -1225,7 +1234,7 @@ fn cut(app: &AppHandle, stop: Stop, why: &str) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             if vue::mute(key) {
-                prove_muted(&handle, key, page, Muting::new(Instant::now()));
+                prove_muted(&handle, key, (page, turn), Muting::new(Instant::now()));
             } else {
                 still_open(&handle, key, page);
             }
@@ -1240,17 +1249,20 @@ struct Patience {
     /// Le micro peut rester ouvert ce temps, le temps que la coupure prenne ; après, la page
     /// se ferme.
     open: Duration,
-    /// On relit l'état pendant ce temps : une demande accordée juste avant la coupure peut
-    /// ouvrir le micro juste après.
+    /// On relit l'état de près pendant ce temps : une demande accordée juste avant la coupure
+    /// peut ouvrir le micro juste après.
     watch: Duration,
+    /// Ensuite, on le relit de loin en loin, tant que la page est là et n'écoute pas ; ou plus.
+    then: Option<Duration>,
 }
 
 /// WebKit coupe en place, et dit si c'est fait, mais son « ouvert » peut être en retard : pour que
 /// le témoin du micro se voie, il le dit au moins 3 s depuis le début de la capture, même coupée
 /// avant. En dessous, une écoute à peine ouverte puis fermée fermerait la page pour rien.
-const IN_PLACE: Patience = Patience { open: Duration::from_secs(5), watch: Duration::from_secs(5) };
+const IN_PLACE: Patience =
+    Patience { open: Duration::from_secs(5), watch: Duration::from_secs(5), then: Some(Duration::from_secs(1)) };
 /// Une page rechargée ne garde rien d'une demande d'avant : son retour suffit.
-const BY_RELOADING: Patience = Patience { open: Duration::from_secs(10), watch: Duration::ZERO };
+const BY_RELOADING: Patience = Patience { open: Duration::from_secs(10), watch: Duration::ZERO, then: None };
 const PATIENCE: Patience = if vue::MUTE_RELOADS { BY_RELOADING } else { IN_PLACE };
 
 /// Une coupure dont on attend la preuve.
@@ -1267,6 +1279,8 @@ enum Step {
     Done,
     /// Coupé à l'instant : à relire.
     Wait,
+    /// Coupé depuis un moment : à relire dans ce temps.
+    Later(Duration),
     /// Encore ouvert : à recouper.
     Again,
     /// Resté ouvert trop longtemps : la page se ferme.
@@ -1286,37 +1300,42 @@ impl Muting {
             Some(true) => Step::Again,
             Some(false) => {
                 self.open = None;
-                if now - self.cut >= patience.watch { Step::Done } else { Step::Wait }
+                match patience.then {
+                    _ if now - self.cut < patience.watch => Step::Wait,
+                    Some(pause) => Step::Later(pause),
+                    None => Step::Done,
+                }
             }
         }
     }
 }
 
-/// Attend la preuve que le micro est coupé : WebKit le dit, et le dit encore quelques
-/// secondes, ou la page rechargée est revenue. Sans elle, la page se ferme. Sur le fil
-/// principal.
-fn prove_muted(app: &AppHandle, key: &'static str, page: u64, mut muting: Muting) {
-    let open = SHELL.still_captures(key, page, vue::captures(key));
-    match muting.next(open, Instant::now(), PATIENCE) {
+/// Attend la preuve que le micro est coupé : WebKit le dit, et le dit encore tant que la page
+/// est là, ou la page rechargée est revenue. Sans elle, la page se ferme. Sur le fil principal.
+/// `turn` : l'écoute coupée ; une autre arrête cette relecture-ci.
+fn prove_muted(app: &AppHandle, key: &'static str, (page, turn): (u64, u64), mut muting: Muting) {
+    let open = SHELL.still_captures(key, page, turn, vue::captures(key));
+    let pause = match muting.next(open, Instant::now(), PATIENCE) {
         Step::Done => return,
         Step::Close => return still_open(app, key, page),
         // Recharger encore ne ferait que retarder le retour de la page.
         Step::Again if !vue::MUTE_RELOADS && !vue::mute(key) => return still_open(app, key, page),
-        Step::Again | Step::Wait => {}
-    }
+        Step::Again | Step::Wait => Duration::from_millis(100),
+        Step::Later(pause) => pause,
+    };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(pause).await;
         let handle = app.clone();
-        let _ = app.run_on_main_thread(move || prove_muted(&handle, key, page, muting));
+        let _ = app.run_on_main_thread(move || prove_muted(&handle, key, (page, turn), muting));
     });
 }
 
 /// Une écoute ne dure jamais plus, quoi que dise la page.
 const MAX_LISTENING: Duration = Duration::from_secs(30 * 60);
 
-/// Deux relectures de l'écoute, d'une seconde, plus éloignées que cela à l'horloge murale : le
-/// poste s'est mis en veille. Une horloge remise à l'heure coupe aussi, pour rien.
+/// Deux relectures de l'écoute plus éloignées que cela à l'horloge murale : le poste s'est mis en
+/// veille. Une horloge remise à l'heure coupe aussi, pour rien.
 const ASLEEP: Duration = Duration::from_secs(5);
 
 /// Ce qu'une relecture de l'écoute a vu.
@@ -1348,30 +1367,67 @@ fn must_stop(seen: Seen) -> Option<&'static str> {
     }
 }
 
-/// Regarde chaque seconde si cette écoute doit s'arrêter, tant qu'elle dure.
+/// Regarde si cette écoute doit s'arrêter, tant qu'elle dure.
 fn watch_listening(app: &AppHandle, turn: u64) {
-    let (app, since, mut last) = (app.clone(), Instant::now(), SystemTime::now());
+    let (app, handle) = (app.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            if SHELL.listening().is_none_or(|(_, now)| now != turn) {
-                return;
-            }
-            let now = SystemTime::now();
-            let seen = Seen {
-                gap: now.duration_since(last).unwrap_or_else(|back| back.duration()),
-                attended: presence::attended(),
-                hidden: app.get_webview_window("main").is_none_or(|window| {
+        let listening = || SHELL.listening().is_some_and(|(_, now)| now == turn);
+        let hidden = move || {
+            let (answer, asked) = oneshot::channel();
+            let window = handle.get_webview_window("main");
+            // C'est le fil principal qui répond : bloqué, il retient celui qui demande.
+            tauri::async_runtime::spawn_blocking(move || {
+                answer.send(window.is_none_or(|window| {
                     window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false)
-                }),
-                since: since.elapsed(),
-            };
-            last = now;
-            if let Some(why) = must_stop(seen) {
-                return cut(&app, Stop::Turn(turn), why);
-            }
+                }))
+            });
+            asked
+        };
+        if let Some(why) = watch(tokio::time::sleep, listening, presence::attended, hidden).await {
+            cut(&app, Stop::Turn(turn), why);
         }
     });
+}
+
+/// Relit la session quatre fois par seconde : verrouillée, elle ne doit pas garder un micro ouvert.
+/// La fenêtre, une fois : un passage en plein écran pourrait la dire masquée un instant. Sa
+/// réponse se lit au tour suivant, ou quand elle vient : rien ne l'attend, et la question ne se
+/// repose pas avant (#1443). Finit quand l'écoute se ferme, ou doit se couper : rend alors la raison.
+async fn watch<P: Future<Output = ()>>(
+    pause: impl Fn(Duration) -> P,
+    listening: impl Fn() -> bool,
+    attended: impl Fn() -> bool,
+    hidden: impl Fn() -> oneshot::Receiver<bool>,
+) -> Option<&'static str> {
+    let (since, mut last) = (Instant::now(), SystemTime::now());
+    let mut asked: Option<oneshot::Receiver<bool>> = None;
+    for look in (1..=4).cycle() {
+        pause(Duration::from_millis(250)).await;
+        if !listening() {
+            return None;
+        }
+        let now = SystemTime::now();
+        let gap = now.duration_since(last).unwrap_or_else(|back| back.duration());
+        last = now;
+        let answer = match asked.as_mut().map(oneshot::Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => None,
+            Some(Ok(hidden)) => Some(hidden),
+            // Personne ne répondra plus : dans le doute, masquée.
+            Some(Err(TryRecvError::Closed)) => Some(true),
+        };
+        let seen = Seen { gap, attended: attended(), hidden: answer == Some(true), since: since.elapsed() };
+        let why = must_stop(seen);
+        if why.is_some() {
+            return why;
+        }
+        if answer.is_some() {
+            asked = None;
+        }
+        if look == 4 && asked.is_none() {
+            asked = Some(hidden());
+        }
+    }
+    None
 }
 
 /// Le micro ne se coupe pas : détruire la vue le ferme à coup sûr, et l'onglet dit pourquoi.
