@@ -119,7 +119,9 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 
 La page est la nôtre. Côté moteur, deux fichiers lui sont propres : `appel/page.rs` (ses fichiers, ce qu'elle dit à l'app) et `matrix/appel/page.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
 
-Sa source est dans `src/page-appel/`, construite à part (`vite.config.appel.ts`, que `npm run build` lance) vers `dist-appel/`, que `src-tauri/tauri.macos.conf.json` joint aux ressources de l'app. `matrix-js-sdk` y tient la présence et échange les clés, `livekit-client` porte le son et l'image et les chiffre. `call.ts` mène l'appel et le retour après une coupure : on revient s'il reste quelqu'un, sinon l'appel est dit fini.
+Sa source est dans `src/page-appel/`, construite à part (`vite.config.appel.ts`, que `npm run build` lance) vers `dist-appel/`, que `src-tauri/tauri.macos.conf.json` joint aux ressources de l'app. `matrix-js-sdk` y tient la présence et échange les clés, `livekit-client` porte le son et l'image et les chiffre. `call.ts` mène l'appel et le retour après une coupure : on revient s'il reste quelqu'un, sinon l'appel est dit fini, sans en lancer un autre.
+
+Le banc `outils/banc-appel/banc.mjs` met trois de ces pages dans un appel chiffré, sans serveur Tchap : la page construite, sous la politique de contenu de l'onglet, le moteur de l'app et trois clients du SDK face à un faux serveur Matrix (`appel/banc.rs`). Il rejoue une entrée refusée, une clé en retard, des départs et des coupures, et vérifie que rien ne part en clair. Par défaut le serveur vidéo y est faux (`video.ts`, à la place de `media.ts`). Avec `--livekit`, la page garde son vrai `media.ts` et parle à un serveur LiveKit que le banc lance et arrête, à l'écoute de la machine seulement (`brew install livekit`, hors du dépôt). Il se lance à la main, pas en CI.
 
 ### Ajouter une commande
 

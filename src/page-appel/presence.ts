@@ -21,6 +21,8 @@ export class Presence {
   private wanted = false;
   private tries: number[] = [];
   private timer?: ReturnType<typeof setTimeout>;
+  /** Le salon nous a montrés dans l'appel depuis cette entrée. */
+  private shown = false;
 
   constructor(
     private readonly session: MatrixRTCSession,
@@ -30,10 +32,12 @@ export class Presence {
     private readonly events: PresenceEvents,
   ) {
     session.on(MatrixRTCSessionEvent.MembershipManagerError, (error) => this.stopped(error));
+    session.on(MatrixRTCSessionEvent.MembershipsChanged, () => this.changed());
   }
 
   enter(): void {
     this.wanted = true;
+    this.shown = false;
     this.tries = [];
     this.write();
   }
@@ -56,6 +60,24 @@ export class Presence {
   others(): number {
     const { user, device } = this.settings;
     return this.session.memberships.filter((member) => !(member.userId === user && member.deviceId === device)).length;
+  }
+
+  /**
+   * Retirés du salon alors qu'il n'y reste personne : l'appel est fini. matrix-js-sdk nous y
+   * remettrait aussitôt, ce qui en lancerait un autre, et le moteur fermerait l'onglet sans un mot.
+   * Elle nous prévient avant de le faire : quitter ici l'en empêche.
+   */
+  private changed(): void {
+    if (!this.wanted) return;
+    const { user, device } = this.settings;
+    if (this.session.memberships.some((member) => member.userId === user && member.deviceId === device)) {
+      this.shown = true;
+    } else if (this.shown && this.others() === 0) {
+      this.wanted = false;
+      clearTimeout(this.timer);
+      void this.session.leave().catch(() => undefined);
+      this.events.nobody();
+    }
   }
 
   private stopped(error: unknown): void {

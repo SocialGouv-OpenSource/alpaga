@@ -18,9 +18,11 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::*;
+/// Le faux serveur partagé, pour le banc de la page (`appel/banc.rs`) aussi.
+pub(crate) use crate::matrix::session_tests::mock_server;
 use crate::matrix::{
     rooms_tests::{joined, open_session, state as event, sync},
-    session_tests::{Bench, FauxServeur, mock_server, user_id as own_id},
+    session_tests::{Bench, FauxServeur, user_id as own_id},
 };
 
 const PAGE: &str = "alpaga-appel://localhost/index.html";

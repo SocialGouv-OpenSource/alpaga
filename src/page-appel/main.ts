@@ -5,7 +5,7 @@ import "./silence";
 import { Call } from "./call";
 import { CallKeys } from "./keys";
 import { openMatrix, writePresence } from "./matrix";
-import { encryptedRoom, fetchSeat } from "./media";
+import { joinRoom, fetchSeat } from "./media";
 import { Presence } from "./presence";
 import { Screen } from "./screen";
 import { readSettings } from "./settings";
@@ -35,8 +35,7 @@ async function start(): Promise<void> {
     identity,
     connect: async () => {
       const seat = await fetchSeat(client, service, settings);
-      const video = await encryptedRoom(keys);
-      await video.connect(seat.url, seat.jwt);
+      const video = await joinRoom(keys, seat);
       if (video.localParticipant.identity !== identity) {
         // Nos clés seraient rangées sous un autre nom : personne ne nous déchiffrerait.
         await video.disconnect(true);

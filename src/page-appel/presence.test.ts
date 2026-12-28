@@ -9,6 +9,7 @@ const them = { userId: "@autre:exemple.fr", deviceId: "AILLEURS" };
 
 function fake() {
   const stopped: ((error: unknown) => void)[] = [];
+  const changed: (() => void)[] = [];
   const session = {
     memberships: [them] as (typeof them)[],
     probablyLeft: false,
@@ -16,13 +17,18 @@ function fake() {
     isJoined: () => session.joined,
     on: (event: string, listener: (error: unknown) => void) => {
       if (event === MatrixRTCSessionEvent.MembershipManagerError) stopped.push(listener);
+      if (event === MatrixRTCSessionEvent.MembershipsChanged) changed.push(() => listener(undefined));
     },
     leave: vi.fn(() => Promise.resolve(((session.joined = false), true))),
   };
   const events = { refused: vi.fn(), nobody: vi.fn(), gaveUp: vi.fn() };
   const write = vi.fn(() => void (session.joined = true));
   const presence = new Presence(session as unknown as MatrixRTCSession, settings, write, events);
-  return { session, events, write, presence, stop: (error: unknown) => stopped.forEach((listener) => listener(error)) };
+  const show = (...memberships: (typeof them)[]) => {
+    session.memberships = memberships;
+    changed.forEach((listener) => listener());
+  };
+  return { session, events, write, presence, show, stop: (error: unknown) => stopped.forEach((listener) => listener(error)) };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -81,4 +87,19 @@ it("après être parti, un arrêt ne fait plus rien", async () => {
   vi.runAllTimers();
   expect(write).toHaveBeenCalledTimes(1);
   expect(events.gaveUp).not.toHaveBeenCalled();
+});
+
+it("retirés du salon sans personne : on part avant que la bibliothèque nous y remette", () => {
+  const { session, presence, show, events } = fake();
+  presence.enter();
+  // Pas encore montrés : le salon n'a rien à nous retirer.
+  show();
+  expect(events.nobody).not.toHaveBeenCalled();
+  show(them, us);
+  show(them);
+  expect(events.nobody).not.toHaveBeenCalled();
+  show(them, us);
+  show();
+  expect(session.leave).toHaveBeenCalled();
+  expect(events.nobody).toHaveBeenCalledTimes(1);
 });

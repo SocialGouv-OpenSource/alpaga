@@ -22,6 +22,8 @@
 //! et aucune commande n'y mène. L'interface viendra avec sa propre PR.
 
 #[cfg(test)]
+mod banc;
+#[cfg(test)]
 mod essais;
 mod page;
 
