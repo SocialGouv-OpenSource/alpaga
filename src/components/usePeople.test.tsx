@@ -140,7 +140,7 @@ describe("recherches de personnes", () => {
     await attendre(5_000);
     expect(lignes()).toEqual(["Yves Martin"]);
     await taper("marti");
-    expect(lignes()).toEqual(["Alain Martin", "Zoé Martin"]);
+    expect(lignes()).toEqual(["Alain Martin", "Zoé Martin", "Yves Martin"]);
   });
 
   it("une personne ignorée n’est pas proposée parmi les connues, mais l’annuaire la trouve", async () => {
@@ -171,6 +171,41 @@ describe("recherches de personnes", () => {
     // Invitée, elle garde sa place.
     expect(lignes()).toEqual(["Nadia Haddad", "Zoé Martin"]);
     expect(container.textContent).toContain("Invité ✓");
+  });
+
+  it("« Inviter » : l’explication sur les externes ne passe pas au-dessus des personnes déjà affichées", async () => {
+    faux.annuaire = [YVES, { ...personne("eve", "Ève Martin"), external: true }];
+    openModal("invite");
+    await ouvrir(<InviteDialog />);
+    await taper("martin");
+    const ordre = () =>
+      [...container.querySelectorAll(".browse-row, .browse-list .note")].map((n) =>
+        n.matches(".note") ? "explication" : n.querySelector(".full-text")?.textContent?.replace(/[\u2066-\u2069]/g, ""),
+      );
+    expect(ordre()).toEqual(["Alain Martin", "Zoé Martin"]);
+    await attendre(700);
+    expect(ordre()).toEqual(["Alain Martin", "Zoé Martin", "Yves Martin", "explication", "Ève MartinEXT"]);
+    expect(container.querySelectorAll(".note")).toHaveLength(1);
+  });
+
+  it("à la lettre suivante, l’annuaire garde ceux qui correspondent encore, à leur place", async () => {
+    faux.membres = [];
+    faux.annuaire = [YVES, ZOE, personne("max", "Max Marin")];
+    await ouvrir(<NewMessageDialog />);
+    await taper("mar");
+    await attendre(700);
+    // Marie : une conversation privée.
+    expect(lignes()).toEqual(["Marie Lefèvre", "Yves Martin", "Zoé Martin", "Max Marin"]);
+    faux.annuaire = [ALAIN, ZOE, YVES];
+    await taper("mart");
+    expect(lignes()).toEqual(["Yves Martin", "Zoé Martin"]);
+    await attendre(700);
+    expect(lignes()).toEqual(["Yves Martin", "Zoé Martin", "Alain Martin"]);
+    faux.panne = true;
+    await taper("marti");
+    await attendre(700);
+    expect(lignes()).toEqual([]);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it("« Aller à… » : l’annuaire arrive en dernier, sans déplacer les lignes déjà là", async () => {

@@ -1,6 +1,6 @@
 // Fenêtres : « Aller à… » (Ctrl K), parcourir les canaux, nouveau canal, inviter, paramètres.
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
@@ -943,11 +943,6 @@ function FoundPeople({ people, children }: { people: ReturnType<typeof usePeople
           {known.map(children)}
         </div>
       )}
-      {searching && (
-        <div className="history-status">
-          <div className="spinner" style={{ margin: "8px auto" }} />
-        </div>
-      )}
       {error && (
         <p className="empty" role="alert">
           {error}
@@ -962,6 +957,11 @@ function FoundPeople({ people, children }: { people: ReturnType<typeof usePeople
             </div>
           )}
           {directory.map(children)}
+        </div>
+      )}
+      {searching && (
+        <div className="history-status">
+          <div className="spinner" style={{ margin: "8px auto" }} />
         </div>
       )}
     </>
@@ -1003,7 +1003,9 @@ export function InviteDialog() {
 
   const known = new Map((info?.members ?? []).map((m) => [m.userId, m]));
   const closedToExternals = (p: Person) => p.external && !(info?.externalAllowed ?? false);
-  const blocked = [...people.known, ...people.directory].some(closedToExternals);
+  // Une seule explication, juste avant la première personne concernée : au-dessus de la liste, elle
+  // ferait descendre les personnes déjà affichées quand l’annuaire apporte un externe (#1582).
+  const firstBlocked = [...people.known, ...people.directory].find(closedToExternals);
 
   const invite = async (p: Person) => {
     if (!roomId) return;
@@ -1023,6 +1025,33 @@ export function InviteDialog() {
     if (await openToExternals(roomId)) setInfo((i) => i && { ...i, externalAllowed: true, canOpenToExternals: false });
     setOpening("idle");
   };
+
+  const closedNote = (
+    <div className="note warn" style={{ margin: "12px 20px" }}>
+      <IconAlert />
+      <span>
+        {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
+        {info?.canOpenToExternals
+          ? `Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de ${isTeam ? "la" : "le"} refermer ensuite.`
+          : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
+        {info?.canOpenToExternals && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            style={{ display: "block", marginTop: 8 }}
+            disabled={opening === "busy"}
+            onClick={() => void openExternals()}
+          >
+            {opening === "busy"
+              ? "…"
+              : opening === "confirm"
+                ? "Confirmer : ouvrir définitivement"
+                : `Ouvrir ${isTeam ? "l’équipe" : "le canal"} aux externes`}
+          </button>
+        )}
+      </span>
+    </div>
+  );
 
   return (
     <Overlay label="Inviter des personnes" top={72}>
@@ -1048,39 +1077,13 @@ export function InviteDialog() {
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
             {other
               ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur)."
-              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez une adresse e-mail. Une personne sans compte Tchap reçoit l’invitation par e-mail."}
+              : "Cherchez un agent par son nom, ou saisissez une adresse e-mail. Une personne sans compte Tchap reçoit l’invitation par e-mail."}
           </p>
         </div>
         {info && !info.canInvite && (
           <div className="note warn" style={{ margin: "0 20px 12px" }}>
             <IconAlert />
             <span>Seuls les modérateurs et les administrateurs de {place} peuvent y inviter des personnes.</span>
-          </div>
-        )}
-        {blocked && (
-          <div className="note warn" style={{ margin: "0 20px 12px" }}>
-            <IconAlert />
-            <span>
-              {isTeam ? "Cette équipe est fermée" : "Ce canal est fermé"} aux externes.{" "}
-              {info?.canOpenToExternals
-                ? `Vous pouvez l’ouvrir, mais c’est définitif : Tchap ne permet pas de ${isTeam ? "la" : "le"} refermer ensuite.`
-                : `Seul un administrateur de ${place} peut l’ouvrir aux externes.`}
-              {info?.canOpenToExternals && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ display: "block", marginTop: 8 }}
-                  disabled={opening === "busy"}
-                  onClick={() => void openExternals()}
-                >
-                  {opening === "busy"
-                    ? "…"
-                    : opening === "confirm"
-                      ? "Confirmer : ouvrir définitivement"
-                      : `Ouvrir ${isTeam ? "l’équipe" : "le canal"} aux externes`}
-                </button>
-              )}
-            </span>
           </div>
         )}
         <div className="browse-list">
@@ -1090,29 +1093,31 @@ export function InviteDialog() {
               const state = rows[key];
               const member = p.userId ? known.get(p.userId) : undefined;
               return (
-                <PersonRow
-                  key={key}
-                  p={p}
-                  noAccount="Pas encore de compte Tchap : l’invitation partira par e-mail"
-                  error={state && state !== "busy" && state !== "done" ? state : null}
-                >
-                  {member ? (
-                    <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
-                  ) : state === "done" ? (
-                    <span className="msg-time">{p.userId ? "Invité ✓" : "E-mail envoyé ✓"}</span>
-                  ) : closedToExternals(p) ? (
-                    <span className="msg-time">Fermé aux externes</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={state === "busy" || !info?.canInvite}
-                      onClick={() => void invite(p)}
-                    >
-                      {state === "busy" ? "…" : "Inviter"}
-                    </button>
-                  )}
-                </PersonRow>
+                <Fragment key={key}>
+                  {p === firstBlocked && closedNote}
+                  <PersonRow
+                    p={p}
+                    noAccount="Pas encore de compte Tchap : l’invitation partira par e-mail"
+                    error={state && state !== "busy" && state !== "done" ? state : null}
+                  >
+                    {member ? (
+                      <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
+                    ) : state === "done" ? (
+                      <span className="msg-time">{p.userId ? "Invité ✓" : "E-mail envoyé ✓"}</span>
+                    ) : closedToExternals(p) ? (
+                      <span className="msg-time">Fermé aux externes</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={state === "busy" || !info?.canInvite}
+                        onClick={() => void invite(p)}
+                      >
+                        {state === "busy" ? "…" : "Inviter"}
+                      </button>
+                    )}
+                  </PersonRow>
+                </Fragment>
               );
             }}
           </FoundPeople>
@@ -3137,7 +3142,7 @@ export function NewMessageDialog() {
   return (
     <Overlay label="Nouveau message" top={72}>
       <div className="dialog dialog-wide">
-        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne de l’annuaire Tchap"} />
+        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne"} />
         <form
           style={{ padding: "0 20px 12px" }}
           onSubmit={(e) => {
@@ -3164,7 +3169,7 @@ export function NewMessageDialog() {
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
             {other
               ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur). La conversation est créée à l’envoi du premier message."
-              : "Cherchez un agent par son nom dans l’annuaire Tchap, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
+              : "Cherchez un agent par son nom, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
           </p>
         </form>
         <div className="browse-list">

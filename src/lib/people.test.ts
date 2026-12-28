@@ -1,7 +1,7 @@
 // Recherches de personnes (#1582) : l’ordre, les doublons, et la liste qui ne bouge pas.
 
 import { describe, expect, it } from "vitest";
-import { directPeople, keepShown, knownPeople, restOfDirectory, type KnownPerson } from "./people";
+import { directPeople, keepShown, knownPeople, restOfDirectory, stillFound, type KnownPerson } from "./people";
 import type { Channel, Person } from "./types";
 
 const person = (id: string, name: string): KnownPerson => ({
@@ -61,6 +61,13 @@ describe("liste affichée", () => {
   it("ce qui arrive ensuite s’ajoute dessous, sans déplacer ni répéter personne", () => {
     expect(keepShown([denis], [alice, bruno, denis], 20)).toEqual([denis, alice, bruno]);
     expect(names(keepShown([denis], [alice, bruno], 2))).toEqual(names([denis, alice]));
+  });
+
+  it("de la réponse précédente restent ceux qui correspondent encore, dans leur ordre", () => {
+    const mail: Person = { ...denis, email: "denis.martin@exemple.fr" };
+    expect(stillFound([denis, alice, bruno, mail], "marti")).toEqual([denis, alice]);
+    // Une adresse ou un identifiant donne une personne à chaque frappe : rien n’est gardé.
+    expect(stillFound([denis], "@denis.martin")).toEqual([]);
   });
 
   it("l’annuaire garde son ordre, sans les personnes connues déjà affichées", () => {

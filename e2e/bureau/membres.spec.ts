@@ -211,6 +211,18 @@ test("inviter un externe : refusé dans un canal fermé, jusqu'à l'ouverture d�
   await expect(page.getByRole("main").locator("header")).toContainText("externes autorisés");
 });
 
+test("inviter : l'annuaire arrive sans déplacer les personnes connues, même avec un externe (#1582)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const fenetre = await ouvrirInviter(page);
+  const rangee = (nom: string) => fenetre.locator(".browse-row").filter({ hasText: nom });
+  await fenetre.getByRole("searchbox", { name: "Nom ou adresse e-mail" }).fill("le");
+  await expect(rangee("Marie Lefèvre")).toBeVisible();
+  const avant = await rangee("Marie Lefèvre").boundingBox();
+  await expect(rangee("Nora Lemoine")).toContainText("Fermé aux externes");
+  await expect(fenetre).toContainText("Ce canal est fermé aux externes.");
+  expect(await rangee("Marie Lefèvre").boundingBox()).toEqual(avant);
+});
+
 test("inviter un externe : l'avertissement s'accorde avec le canal", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const fenetre = await ouvrirInviter(page);

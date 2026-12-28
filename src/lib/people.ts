@@ -61,6 +61,17 @@ export function keepShown<T extends Person>(shown: T[], next: T[], limit: number
   return onlyOnce([...shown, ...next]).slice(0, limit);
 }
 
+/**
+ * De la réponse précédente de l’annuaire, les personnes qui répondent encore à ce qui est tapé :
+ * elles restent affichées en attendant la nouvelle. Rien pour une adresse ou un identifiant, qui
+ * donne une personne à chaque frappe.
+ */
+export function stillFound(shown: Person[], query: string): Person[] {
+  if (query.includes("@")) return [];
+  const matching = new Set<Person>(filterPeople(shown.filter(hasAccount), query));
+  return shown.filter((p) => !p.email && matching.has(p));
+}
+
 /** Le reste de l’annuaire, dans son ordre : sans les personnes connues déjà affichées. */
 export function restOfDirectory(directory: Person[], known: KnownPerson[]): Person[] {
   const shown = new Set(known.map((p) => p.userId));

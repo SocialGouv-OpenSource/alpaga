@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, plural } from "../lib/format";
-import { directPeople, keepShown, knownPeople, restOfDirectory, type KnownPerson } from "../lib/people";
+import { directPeople, keepShown, knownPeople, restOfDirectory, stillFound, type KnownPerson } from "../lib/people";
 import { isExternalUser } from "../lib/permalinks";
 import { announce, byRecency, loadKnownPeople, onOtherServer, searchPeople, useStore } from "../lib/store";
 import type { Person } from "../lib/types";
@@ -81,12 +81,23 @@ export function usePeople(query: string, { limit = 20, directoryLimit = 20, acce
 
   // Ce qui est affiché pour ce texte y reste, à sa place : les membres de l’équipe, lus un peu
   // après, s’ajoutent dessous. Une fois l’annuaire affiché, plus rien ne s’intercale.
-  const shown = useRef<{ term: string; people: KnownPerson[]; closed: boolean }>({ term: "", people: [], closed: false });
-  const last = shown.current.term === term ? shown.current : { term, people: [], closed: false };
+  // La réponse précédente de l’annuaire reste pour les noms qui correspondent encore : l’effacer à
+  // chaque lettre ferait remonter puis redescendre ce qui est dessous.
+  const shown = useRef<{ term: string; people: KnownPerson[]; rest: Person[]; closed: boolean }>({
+    term: "",
+    people: [],
+    rest: [],
+    closed: false,
+  });
+  const last =
+    shown.current.term === term
+      ? shown.current
+      : { term, people: [], rest: typing ? stillFound(shown.current.rest, term) : [], closed: false };
   const kept = wanted ? last.people.filter(wanted) : [];
   const known = last.closed ? kept : keepShown(kept, found, limit);
-  const rest = restOfDirectory(directory.results ?? [], known).filter(accepts).slice(0, directoryLimit);
-  shown.current = { term, people: known, closed: last.closed || rest.length > 0 };
+  const answered = directory.error ? [] : [...last.rest, ...(directory.results ?? [])];
+  const rest = restOfDirectory(answered, known).filter(accepts).slice(0, directoryLimit);
+  shown.current = { term, people: known, rest, closed: last.closed || rest.length > 0 };
 
   // Le nombre de résultats, dit une fois par recherche : quand l’annuaire a répondu.
   const count = known.length + rest.length;
