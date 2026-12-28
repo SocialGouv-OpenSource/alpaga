@@ -1087,6 +1087,8 @@ async fn reel_epingler() {
     tui.aller_sur(AUTRES, &id);
     tui.touche(KeyCode::Enter);
     tui.envoyer("Ordre du jour");
+    // Chaque envoi est une tâche à part : le second attend que le premier soit à l'écran.
+    tui.attendre("premier message", |a| ecran(a).contains("Ordre du jour")).await;
     tui.envoyer("Autre chose");
     tui.choisir("Autre chose").await;
     tui.choisir("Ordre du jour").await;

@@ -220,7 +220,7 @@ export function VoiceRecorder({ roomId, threadRoot, onDone }: Props) {
       )}
       {phase.kind === "recorded" && (
         <>
-          <MediaPlayer src={phase.url} label="Réécouter le message vocal" />
+          <MediaPlayer kind="audio" src={phase.url} label="Réécouter le message vocal" />
           {/* D’un bloc : dans une fenêtre étroite, tout passe sous le lecteur (#1484). */}
           <div className="voice-after">
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => done.current()}>
