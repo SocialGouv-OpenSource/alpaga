@@ -232,6 +232,10 @@ Chacun a coûté un bug. Le numéro renvoie au ticket ou à la PR.
 - **Un essai qui lance un faux iterion vit sous `cfg(unix)`.** Un faux iterion est un script `sh` : il n’existe que sur Mac et Linux. Or la file de fusion compile tous les essais pour Windows (clippy `--all-targets`, avertissements refusés). L’essai, et toute aide ou tout import qui ne sert qu’à lui, vont sous `#[cfg(unix)]`. Un essai sans processus reste sans condition (#1021).
 - **Deux copies du dépôt ne partagent pas un dossier `target` pendant des essais.** Vu pendant #1021, avec deux worktrees qui compilaient dans le même `CARGO_TARGET_DIR` : il n’y avait qu’un exécutable d’essais, que chaque copie réécrivait. Chaque lancement recompilait, et l’exécutable a été remplacé pendant que les essais tournaient : `open_files::tests::au_dela_de_256_fichiers_apres_le_relevement`, qui relance son propre exécutable, échouait alors par « No such file or directory ». Un `cargo test` peut aussi lancer l’exécutable que l’autre copie vient d’écrire : un code de retour 0 ne vaut que si le nombre d’essais passés est celui qu’on attend.
 
+**Dans les versions**
+
+- **Une machine Mac de GitHub peut se perdre en pleine compilation.** Le travail `macos-binaire` s’arrête sur « The hosted runner lost communication with the server », sans journal (#1568). D’autres projets le voient sur les mêmes machines (actions/runner-images#15596). Relancer les seuls travaux en échec (« Re-run failed jobs »), rien d’autre. Ne pas tout relancer, ne pas reposer le tag, ne pas changer le numéro de version. Les binaires déjà construits resservent, s’ils ont moins d’un jour ; au-delà, relancer aussi l’autre `macos-binaire`.
+
 ## Avant d’ouvrir la PR
 
 1. Les essais de la zone touchée, puis `npm run verifier`.

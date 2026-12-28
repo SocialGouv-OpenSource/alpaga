@@ -190,7 +190,9 @@ jobs:
     name: macos-binaire (${{ matrix.cibles }})
     if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
     strategy:
-      fail-fast: true
+      # Une machine de GitHub peut se perdre en pleine compilation (#1568) : l'autre binaire va au
+      # bout, et « Re-run failed jobs » ne refait que le travail perdu.
+      fail-fast: false
       matrix:
         cibles: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-26-intel' || 'macos-latest' }}
