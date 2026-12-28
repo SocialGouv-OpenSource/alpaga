@@ -91,7 +91,6 @@ async function glisser(doigt: CDPSession, x: number, de: number, a: number) {
   await toucher("touchEnd", []);
 }
 
-/** Fait défiler jusqu'au bout, au doigt, puis dit ce qui reste hors de l'écran. */
 /** Déroule jusqu'en bout tout ce qui défile dans la fenêtre. */
 const auBout = (page: Page) =>
   page.evaluate(() => {
@@ -99,6 +98,7 @@ const auBout = (page: Page) =>
       if (/auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = e.scrollHeight;
   });
 
+/** Fait défiler jusqu'au bout, au doigt, puis dit ce qui reste hors de l'écran. */
 async function descendre(page: Page, doigt: CDPSession | null): Promise<number> {
   const { width, height } = page.viewportSize()!;
   if (doigt) {
