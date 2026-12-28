@@ -195,3 +195,16 @@ test("boutons à icône : 44 px au moins, aussi avec un texte agrandi (#1552)", 
     expect(Math.min(...taille), (await bouton.getAttribute("aria-label")) ?? "").toBeGreaterThanOrEqual(44);
   }
 });
+
+test("vérification de la session : chaque bouton prend la hauteur de son texte (#1552)", async ({
+  page,
+  depart,
+  browserName,
+}) => {
+  if (browserName === "chromium") await pontAndroid(page, 2);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto(`${depart}${depart.includes("?") ? "&" : "?"}session-a-verifier`);
+  await expect(page.getByRole("button", { name: "Saisir ma clé de récupération" })).toBeVisible();
+  await agrandir(page, browserName);
+  expect(await debordements(page, ".welcome-form .btn")).toEqual([]);
+});
