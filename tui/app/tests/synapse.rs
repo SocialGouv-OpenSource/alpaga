@@ -317,6 +317,21 @@ async fn reel_messages_fichier_et_sondage() {
     assert_eq!(recu["content"]["info"]["mimetype"], "text/plain");
     assert!(recu["content"]["file"]["url"].is_string(), "fichier chiffré : {recu:#}");
 
+    // Le retrouver dans les fichiers du canal (#1587). Synapse n'a pas l'antivirus
+    // de Tchap : sans feu vert, la vue le dit et rien ne se télécharge.
+    tui.ctrl('o');
+    tui.attendre("fichier retrouvé", |a| {
+        let trouves = a.partages.as_ref().map(|p| &p.trouves).filter(|t| t.files.len() == 1);
+        trouves.is_some_and(|t| t.files[0].message.attachment.as_ref().is_some_and(|p| p.name == "note de réunion.txt"))
+            && ecran(a).contains("analyse antivirus impossible")
+    })
+    .await;
+    tui.touche(KeyCode::Char('s'));
+    tui.attendre("refus", |a| a.avis.as_deref().is_some_and(|avis| avis.starts_with("Fichier non enregistré"))).await;
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.message_choisi().map(|m| m.kind.as_str()), Some("file"));
+    tui.touche(KeyCode::Esc);
+
     // Créer un sondage (#1075), voter, puis changer d'avis.
     tui.ctrl('p');
     for ligne in ["Quel jour ?", "Lundi", "Mardi"] {

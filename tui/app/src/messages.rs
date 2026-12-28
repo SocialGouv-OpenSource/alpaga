@@ -60,7 +60,10 @@ pub struct Message {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PieceJointe {
+    /// Tel que reçu : à afficher par [`nom_visible`].
     pub name: String,
+    /// En octets.
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -131,6 +134,14 @@ impl Message {
     pub fn modifiable(&self) -> bool {
         self.supprimable() && matches!(self.kind.as_str(), "text" | "emote")
     }
+}
+
+/// Le nom d'un fichier reçu, à l'affichage : un caractère de contrôle ou
+/// invisible devient « _ », comme au bureau (`attachmentName`) et à
+/// l'enregistrement. Un nom ne peut pas se lire à l'envers.
+pub(crate) fn nom_visible(nom: &str) -> String {
+    let cache = |c: char| c.is_control() || matches!(c, '\u{200b}' | '\u{202e}' | '\u{2028}');
+    nom.chars().map(|c| if cache(c) { '_' } else { c }).collect()
 }
 
 /// L'heure d'un message : « 14:05 », ou « 18/12 14:05 » s'il n'est pas d'aujourd'hui.
@@ -229,7 +240,7 @@ pub fn lignes(
         "redacted" => vec![Line::from(format!("{retrait}Message supprimé").italic().dim())],
         "image" | "file" | "video" | "audio" => {
             let nom = message.attachment.as_ref().map(|p| p.name.clone()).unwrap_or_default();
-            let mut l = vec![Line::from(format!("{retrait}[pièce jointe : {nom}]").italic())];
+            let mut l = vec![Line::from(format!("{retrait}[pièce jointe : {}]", nom_visible(&nom)).italic())];
             if !message.body.is_empty() && message.body != nom {
                 l.extend(couper(&message.body, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))));
             }

@@ -28,6 +28,7 @@ use crate::{
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
     page::{Attente, Haut},
+    partages::{self, Connus, Partages},
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
@@ -260,6 +261,13 @@ pub enum Action {
     },
     /// Lit les membres d'un canal (#947).
     LireLesMembres(String),
+    /// Les fichiers d'un canal (#1587) ; `plus_loin` remonte l'historique d'une page.
+    LireLesFichiers {
+        room_id: String,
+        plus_loin: bool,
+    },
+    /// Demande à l'antivirus son verdict sur ces fichiers.
+    Analyser(Vec<String>),
     /// Lit les messages enregistrés et les rappels (#944).
     LireLesGardes,
     Garder(Garde),
@@ -630,6 +638,18 @@ impl Vue {
     pub(crate) fn new(room_id: String, thread_root: Option<String>) -> Self {
         Self { room_id, thread_root, ..Default::default() }
     }
+
+    /// Marque lus les messages affichés, s'il en est arrivé depuis la dernière
+    /// fois. Lire d'anciens messages ne lit pas les derniers (#1215).
+    fn lire(&mut self) -> Option<Action> {
+        let dernier = self.timeline.items.iter().rev().find_map(|m| m.event_id.clone());
+        let au_bout = self.timeline.focus.as_ref().is_none_or(|f| f.at_end);
+        if !au_bout || dernier.is_none() || dernier == self.dernier_lu {
+            return None;
+        }
+        self.dernier_lu = dernier;
+        Some(Action::Lu { room_id: self.room_id.clone(), thread_root: self.thread_root.clone() })
+    }
 }
 
 pub struct Appli {
@@ -692,6 +712,9 @@ pub struct Appli {
     pub signal: Signal,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
+    /// Les fichiers d'un canal, ouverts par « o » ou Ctrl+O (#1587).
+    pub partages: Option<Partages>,
+    pub(crate) fichiers_connus: Connus,
     /// Le canal ouvert, et qui y écrit en ce moment (#947).
     pub(crate) ecrivent: (String, Vec<String>),
     /// Les rappels et les messages enregistrés, ouverts par « g » (#944).
@@ -785,6 +808,8 @@ impl Appli {
             cloture: None,
             signal: Signal::default(),
             membres: None,
+            partages: None,
+            fichiers_connus: Connus::default(),
             ecrivent: Default::default(),
             gardes: None,
             rappel: None,
@@ -924,6 +949,13 @@ impl Appli {
             self.membres_recus(json);
             return None;
         }
+        if nom == partages::FICHIERS {
+            return self.fichiers_recus(json);
+        }
+        if nom == partages::VERDICT {
+            self.verdict_recu(json);
+            return None;
+        }
         if nom == membres::ECRIVENT {
             self.ecrivent_recus(json);
             return None;
@@ -982,6 +1014,8 @@ impl Appli {
                         self.cloture = None;
                         self.signal.fin();
                         self.membres = None;
+                        self.partages = None;
+                        self.fichiers_connus = Connus::default();
                         self.ecrivent = Default::default();
                         self.gardes = None;
                         self.rappel = None;
@@ -1004,11 +1038,12 @@ impl Appli {
     }
 
     fn messages_recus(&mut self, timeline: Timeline) -> Option<Action> {
+        // La vue des fichiers cache la conversation : rien n'y est lu.
+        let cachee = self.partages.is_some();
         let vue = [self.canal_ouvert.as_mut(), self.fil_ouvert.as_mut()]
             .into_iter()
             .flatten()
             .find(|vue| vue.room_id == timeline.room_id && vue.thread_root == timeline.thread_root)?;
-        let dernier = timeline.items.iter().rev().find_map(|m| m.event_id.clone());
         if vue.choisi.as_ref().is_some_and(|id| !timeline.items.iter().any(|m| &m.id == id)) {
             vue.choisi = None;
         }
@@ -1017,13 +1052,14 @@ impl Appli {
         if let Some(action) = vue.chercher_le_vise() {
             return Some(action);
         }
-        // Lire d'anciens messages ne lit pas les derniers (#1215).
-        let au_bout = vue.timeline.focus.as_ref().is_none_or(|f| f.at_end);
-        if au_bout && dernier.is_some() && dernier != vue.dernier_lu {
-            vue.dernier_lu = dernier;
-            return Some(Action::Lu { room_id: vue.room_id.clone(), thread_root: vue.thread_root.clone() });
-        }
-        None
+        if cachee { None } else { vue.lire() }
+    }
+
+    /// Le canal et le fil affichés de nouveau : ce qui y est arrivé est lu.
+    pub(crate) fn lire_la_conversation(&mut self) -> Option<Action> {
+        let vues = [self.canal_ouvert.as_mut(), self.fil_ouvert.as_mut()];
+        let mut lus: Vec<Action> = vues.into_iter().flatten().filter_map(Vue::lire).collect();
+        if lus.len() > 1 { Some(Action::Suite(lus)) } else { lus.pop() }
     }
 
     /// La vue où vont les touches : le canal ou le fil ouvert.
@@ -1261,6 +1297,7 @@ impl Appli {
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
             Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
             Session::Ready { .. } if self.membres.is_some() => self.touche_membres(cle, ctrl),
+            Session::Ready { .. } if self.partages.is_some() => self.touche_partages(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
                 KeyCode::Enter => self.ouvrir_canal(),
@@ -1277,6 +1314,10 @@ impl Appli {
                 KeyCode::Char('l') => {
                     let room_id = self.canal_choisi()?.id.clone();
                     self.ouvrir_les_membres(room_id)
+                }
+                KeyCode::Char('o') => {
+                    let room_id = self.canal_choisi().filter(|c| !c.invited)?.id.clone();
+                    self.ouvrir_les_fichiers(room_id)
                 }
                 KeyCode::Char('g') => {
                     self.gardes = Some(Gardes::default());
@@ -1492,6 +1533,7 @@ impl Appli {
         self.alertes = None;
         self.gardes = None;
         self.membres = None;
+        self.partages = None;
         self.jointe = None;
     }
 
@@ -1757,6 +1799,7 @@ impl Appli {
             && self.alertes.is_none()
             && self.gardes.is_none()
             && self.membres.is_none()
+            && self.partages.is_none()
             && self.verification.is_none();
         if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
     }
@@ -2006,6 +2049,7 @@ impl Appli {
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
+            KeyCode::Char('o') if ctrl => self.ouvrir_les_fichiers(room_id),
             KeyCode::Char('n') if ctrl => self.aller_au_nouveau(&room_id),
             KeyCode::Char('p') if ctrl => {
                 if dans_un_fil {
@@ -2272,6 +2316,7 @@ impl Appli {
         if self.suppression.is_some()
             || self.depart.is_some()
             || self.position.is_some()
+            || self.partages.is_some()
             || self.rappel.is_some()
             || self.vote.is_some()
             || self.cloture.is_some()
@@ -2645,6 +2690,33 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                     serde_json::json!({ "roomId": room_id, "members": membres, "canMentionRoom": tout_le_canal })
                         .to_string();
                 let _ = retour.send(Evenement { nom: membres::MEMBRES.to_owned(), json });
+            });
+        }
+        Action::LireLesFichiers { room_id, plus_loin } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let trouves = service.room_files(room_id.clone(), plus_loin).await;
+                if let Err(e) = &trouves {
+                    tracing::warn!("fichiers du canal : {e:#}");
+                }
+                let json = serde_json::json!({ "roomId": room_id, "trouves": trouves.ok() }).to_string();
+                let _ = retour.send(Evenement { nom: partages::FICHIERS.to_owned(), json });
+            });
+        }
+        // Un fichier après l'autre : une longue liste ne presse pas l'antivirus.
+        Action::Analyser(fichiers) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                for event_id in fichiers {
+                    let json = match service.media_scan(event_id.clone()).await {
+                        Ok(verdict) => serde_json::json!({ "eventId": event_id, "verdict": verdict }),
+                        Err(e) => {
+                            tracing::warn!("antivirus : {e:#}");
+                            serde_json::json!({ "eventId": event_id, "erreur": e.to_string() })
+                        }
+                    };
+                    let _ = retour.send(Evenement { nom: partages::VERDICT.to_owned(), json: json.to_string() });
+                }
             });
         }
         Action::LireLesGardes => {

@@ -61,6 +61,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `f` | les fils où vous participez |
 | `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
 | `l` | les membres du canal ; Entrée écrit à la personne choisie |
+| `o` | les fichiers du canal |
 | `u` | marquer le canal comme non lu, ou comme lu |
 | `+` | mettre le canal en favori, ou l'en retirer |
 | `-` | mettre le canal en basse priorité, ou l'en retirer |
@@ -89,9 +90,26 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
 | Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal |
+| Ctrl+O | les fichiers du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+
+### Fichiers du canal
+
+`o` dans la liste, ou Ctrl+O dans un canal, montre ses fichiers, fils compris, les plus récents d'abord.
+
+| Touche | Effet |
+|---|---|
+| ↑ ↓ | choisir un fichier |
+| Entrée | aller au message qui le porte |
+| `s` | télécharger le fichier dans Téléchargements ; un fichier du même nom n'est jamais remplacé, le nouveau s'appelle « rapport (1).pdf » |
+| `p` | chercher plus loin dans le passé |
+| Échap | fermer |
+
+Alpaga cherche dans l'historique lu par votre appareil, car le serveur ne lit pas les canaux chiffrés. En haut, une phrase dit jusqu'à quelle date il a cherché.
+
+L'antivirus de Tchap passe avant tout téléchargement. Sous chaque fichier, une ligne dit s'il est bloqué, pas encore analysé, ou si l'analyse a échoué ; sans rien d'écrit, il est sain. Un fichier bloqué ne se télécharge pas.
 
 ### Qui a lu
 
