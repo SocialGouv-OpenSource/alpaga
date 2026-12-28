@@ -909,15 +909,18 @@ async fn un_droit_refuse_ne_met_pas_son_nom_au_journal() {
     assert!(!text.contains(FROM_THE_PAGE), "{text}");
 }
 
-/// Une réponse que le pilote du SDK ne sait pas lire : il la citait dans le journal.
+/// Une réponse que le pilote du SDK ne sait pas lire : il la cite dans son journal, que
+/// le nôtre coupe. Le premier passage prouve que l'essai la verrait.
 #[tokio::test]
 async fn une_reponse_illisible_n_est_pas_citee_par_le_pilote() {
-    let (journal, _guard) = crate::journal_tests::Captured::of_the_app();
-    let (server, mut page) = banc::page_before_rights().await;
-    page.reply("capabilities", json!({ "capabilities": FROM_THE_PAGE })).await;
-    // Le pilote a fini de la lire quand il répond à la demande suivante.
-    page.ask("supported_api_versions", json!({})).await;
-    done((page, server)).await;
-    let text = journal.text();
-    assert!(!text.contains(FROM_THE_PAGE), "{text}");
+    for (filter, quoted) in [("matrix_sdk::widget=warn", true), (crate::JOURNAL_PAR_DEFAUT, false)] {
+        let (journal, _guard) = crate::journal_tests::Captured::keeping(filter);
+        let (server, mut page) = banc::page_before_rights().await;
+        page.reply("capabilities", json!({ "capabilities": FROM_THE_PAGE })).await;
+        // Le pilote a fini de la lire quand il répond à la demande suivante.
+        page.ask("supported_api_versions", json!({})).await;
+        done((page, server)).await;
+        let text = journal.text();
+        assert_eq!(text.contains(FROM_THE_PAGE), quoted, "{filter}\u{a0}: {text}");
+    }
 }

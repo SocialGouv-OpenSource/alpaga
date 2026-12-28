@@ -52,10 +52,15 @@ pub(crate) struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 impl Captured {
     /// Capte, sur ce fil et tant que la garde vit, ce que le journal de l'app garderait.
     pub(crate) fn of_the_app() -> (Self, tracing::dispatcher::DefaultGuard) {
+        Self::keeping(crate::JOURNAL_PAR_DEFAUT)
+    }
+
+    /// Ce que ce filtre garderait.
+    pub(crate) fn keeping(filter: &str) -> (Self, tracing::dispatcher::DefaultGuard) {
         let captured = Self::default();
         let writer = captured.clone();
         let subscriber = tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new(crate::JOURNAL_PAR_DEFAUT))
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
             .with_ansi(false)
             .with_writer(move || writer.clone())
             .finish();
