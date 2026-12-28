@@ -27,6 +27,7 @@ import type {
   NotificationPrefs,
   ParticipatedThread,
   Person,
+  PinsUpdate,
   Placement,
   ReactionSender,
   Reminder,
@@ -91,6 +92,8 @@ const DIRECTORY: Person[] = [
   { userId: "@antoine.bernard:demo", name: "Antoine Bernard", avatar: null, email: null, external: false },
   { userId: "@elodie.fontaine:demo", name: "Élodie Fontaine", avatar: null, email: null, external: false },
   { userId: "@paul.durand:externe.demo", name: "Paul Durand (prestataire)", avatar: null, email: null, external: true },
+  // Externe que personne ne connaît : dans aucun canal.
+  { userId: "@nora.lemoine:externe.demo", name: "Nora Lemoine (partenaire)", avatar: null, email: null, external: true },
 ];
 
 /** Membre fictif ; les droits sur lui se calculent à la lecture. */
@@ -197,6 +200,32 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
 /**
+ * `?envoi-lent` dans l'adresse (essais, maquettes) : un message met deux secondes à entrer dans
+ * la conversation, comme derrière un autre qui attend son aperçu (#1631). `?refus-envoi` : après
+ * ces deux secondes, il est refusé. Avec `=signal`, pour un essai qui ne dépende pas de la
+ * vitesse de la machine : le plus ancien message attend l'événement `demo-envoi` de la page.
+ */
+const SENDING = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const SLOW_SENDING = SENDING.get("envoi-lent") ?? SENDING.get("refus-envoi");
+const REFUSED_SENDING = SENDING.has("refus-envoi");
+const heldSends: (() => void)[] = [];
+if (SLOW_SENDING === "signal") window.addEventListener("demo-envoi", () => heldSends.shift()?.());
+const slowSending = () =>
+  new Promise<void>((done) => {
+    if (SLOW_SENDING === "signal") heldSends.push(done);
+    else setTimeout(done, 2000);
+  });
+
+/**
+ * `?epingles-retardes` dans l'adresse (essais) : comme quand le moteur tarde à lire les épinglés
+ * d'un canal (#1382), la démo envoie d'abord une liste vide, à la lecture inachevée, puis, à
+ * l'événement « epingles », la salle du canal sans le dernier épinglé, lecture encore inachevée,
+ * et toute la liste, finie, à l'événement « epingles-complets ». Sans ces événements, rien
+ * n'arrive : c'est la lecture refusée.
+ */
+const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
+
+/**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
  * #général une minute après l'ouverture, avec une personne ; une deuxième entre à la deuxième
  * minute ; il finit à la troisième (#1160).
@@ -215,9 +244,12 @@ const UNVERIFIED =
 /**
  * `?mise-a-jour` dans l'adresse (essais, maquettes) : la démo propose Alpaga 9.9.0, pour voir le
  * bandeau et « À propos » (#913). La première installation s'arrête à 50 % sur une erreur ;
- * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre.
+ * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre. Avec
+ * `?mise-a-jour=macos`, elle demande un macOS plus récent que celui du Mac (#1431).
  */
 const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(location.search).has("mise-a-jour");
+const UPDATE_BLOCKED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).get("mise-a-jour") === "macos";
 /**
  * `?paquet-deb` dans l'adresse (essais, maquettes) : la démo se dit installée par le paquet
  * `.deb`, qui ne se met pas à jour seul, pour voir ce qu'en dit « À propos » (#918).
@@ -1331,6 +1363,22 @@ export function createDemoBackend(): Backend {
 
   // Messages épinglés par canal : visio du canal et signets.
   const pins: Record<string, string[]> = { migration: ["$m0", "$m8"], produit: ["$p0"] };
+  // `?epingles-retardes` : ce qui est retenu, par canal, jusqu'aux événements « epingles » et
+  // « epingles-complets ».
+  const heldPins = new Map<string, PinsUpdate>();
+  if (PINS_HELD) {
+    // La liste sans son dernier épinglé, comme quand un épinglé tarde à arriver : dans la démo,
+    // la salle du canal « migration-tchap » est épinglée en premier, elle reste.
+    window.addEventListener("epingles", () => {
+      for (const update of heldPins.values()) {
+        handlers?.pins({ ...update, items: update.items.slice(0, -1), complete: false });
+      }
+    });
+    window.addEventListener("epingles-complets", () => {
+      for (const update of heldPins.values()) handlers?.pins(update);
+      heldPins.clear();
+    });
+  }
 
   // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
   let sections = demoSections();
@@ -1488,7 +1536,12 @@ export function createDemoBackend(): Backend {
       // Salon inconnu de la démo.
     }
     const items = (pins[roomId] ?? []).map((id) => findMessage(roomId, id)).filter((m): m is Message => !!m);
-    handlers?.pins({ roomId, items: items.map((m) => ({ ...m })), canPin });
+    const update: PinsUpdate = { roomId, items: items.map((m) => ({ ...m })), canPin, complete: true };
+    if (PINS_HELD) {
+      // La première liste du moteur, avant sa lecture finie : vide, et pas finie.
+      handlers?.pins({ roomId, items: [], canPin, complete: false });
+      heldPins.set(roomId, update);
+    } else handlers?.pins(update);
   }
 
   return {
@@ -1548,14 +1601,19 @@ export function createDemoBackend(): Backend {
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
       if (!UNVERIFIED) return;
-      if (!key.trim().startsWith("Es")) {
-        session = {
-          kind: "needsRecovery",
-          userId: ME,
-          error: "Clé de récupération incorrecte. Vérifiez-la et réessayez.",
-        };
-        handlers?.session(session);
-        throw new Error("clé de récupération refusée");
+      const refusal =
+        navigator.onLine === false
+          ? "Le serveur ne répond pas : la vérification n’a pas pu se terminer. Votre clé n’a pas été refusée. Vérifiez votre connexion, puis réessayez."
+          : key.trim().startsWith("Es")
+            ? null
+            : "Clé de récupération incorrecte. Vérifiez-la et réessayez.";
+      if (refusal) {
+        // Comme le moteur : l’app déjà ouverte le reste.
+        if (session.kind !== "ready") {
+          session = { kind: "needsRecovery", userId: ME, error: refusal };
+          handlers?.session(session);
+        }
+        throw new Error(refusal);
       }
       session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
       handlers?.session(session);
@@ -1698,6 +1756,8 @@ export function createDemoBackend(): Backend {
         window.setTimeout(step, 120);
       }),
     sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
+      if (SLOW_SENDING !== null) await slowSending();
+      if (REFUSED_SENDING) throw new Error("refus de la démo");
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
@@ -2216,6 +2276,13 @@ export function createDemoBackend(): Backend {
         canMentionRoom: mine !== "member",
       };
     },
+    knownPeople: async (roomIds): Promise<Person[]> => {
+      const known = new Map<string, Person>();
+      for (const { userId, name, avatar, external, invited } of roomIds.flatMap((id) => place(id).seats))
+        if (userId !== ME && !invited && !ignoredUsers.has(userId)) known.set(userId, { userId, name, avatar, email: null, external });
+      return [...known.values()];
+    },
+    knownIgnored: async () => [...ignoredUsers],
     searchPeople: async (term): Promise<Person[]> => {
       const t = term.trim().toLowerCase();
       if (t.length < 2) return [];
@@ -2445,7 +2512,11 @@ export function createDemoBackend(): Backend {
       if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
       autostart = enabled;
     },
-    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: DEMO_NOTES } : null),
+    updateCheck: async () => {
+      if (!UPDATE_OFFERED) return null;
+      const needs = UPDATE_BLOCKED ? { minimum: "14", system: "13.6" } : null;
+      return { version: DEMO_UPDATE, notes: DEMO_NOTES, needs };
+    },
     updateInstall: () =>
       new Promise<void>((_, reject) => {
         const total = 40_000_000;

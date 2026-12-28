@@ -120,6 +120,32 @@ describe("clé de récupération d'une session vérifiée (#551)", () => {
   });
 });
 
+describe("bandeau de reprise (#1613)", () => {
+  it.each([
+    ["affiché", true],
+    ["pas encore affiché", false],
+  ])("%s à la déconnexion, il ne passe pas à la session suivante", async (_, shown) => {
+    const { onSyncResuming, SYNC_RESUMING_DELAY } = await import("./store");
+    const ready = { kind: "ready", userId: "@vous:exemple.fr", displayName: "Vous", avatar: null, verified: true } as const;
+    vi.useFakeTimers();
+    try {
+      onSession(ready);
+      onSyncResuming("veille");
+      if (shown) vi.advanceTimersByTime(SYNC_RESUMING_DELAY);
+      expect(getState().syncResuming).toBe(shown ? "veille" : null);
+      // Le moteur arrête la tâche qui aurait dit la fin de la reprise : elle ne viendra pas.
+      onSession({ kind: "loggedOut", error: null });
+      expect(getState().syncResuming).toBeNull();
+      onSession({ ...ready, userId: "@autre:exemple.fr" });
+      vi.advanceTimersByTime(SYNC_RESUMING_DELAY * 2);
+      expect(getState().syncResuming).toBeNull();
+    } finally {
+      onSyncResuming(null);
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("synchronisation en panne (#563)", () => {
   it("le bandeau vient après une panne qui dure, et part au retour", async () => {
     const { onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
@@ -129,7 +155,7 @@ describe("synchronisation en panne (#563)", () => {
       vi.advanceTimersByTime(SYNC_DOWN_DELAY - 1);
       expect(getState().syncDown).toBe(false);
       vi.advanceTimersByTime(1);
-      expect(getState().syncDown).toBe(true);
+      expect(getState().syncDown).toBe("serveur");
       onSyncStatus(true);
       expect(getState().syncDown).toBe(false);
     } finally {
@@ -147,6 +173,49 @@ describe("synchronisation en panne (#563)", () => {
       vi.advanceTimersByTime(SYNC_DOWN_DELAY);
       expect(getState().syncDown).toBe(false);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Le serveur refuse la synchronisation à chaque reprise (#1544) : le moteur redit la panne.
+  it("une panne redite ne repousse pas le bandeau", async () => {
+    const { onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
+    vi.useFakeTimers();
+    try {
+      onSyncStatus(false);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY - 1);
+      onSyncStatus(false);
+      vi.advanceTimersByTime(1);
+      expect(getState().syncDown).toBe("serveur");
+    } finally {
+      onSyncStatus(true);
+      vi.useRealTimers();
+    }
+  });
+
+  it("sans réseau, l'appareil est en cause ; le réseau revenu, le serveur ne l'est qu'après un délai", async () => {
+    const { onNetworkChange, onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
+    vi.useFakeTimers();
+    const reseau = (onLine: boolean) => {
+      vi.stubGlobal("navigator", { onLine });
+      onNetworkChange();
+    };
+    try {
+      reseau(false);
+      expect(getState().syncDown).toBe(false);
+      onSyncStatus(false);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY);
+      expect(getState().syncDown).toBe("reseau");
+      reseau(true);
+      vi.advanceTimersByTime(SYNC_DOWN_DELAY - 1);
+      expect(getState().syncDown).toBe("reseau");
+      vi.advanceTimersByTime(1);
+      expect(getState().syncDown).toBe("serveur");
+      reseau(false);
+      expect(getState().syncDown).toBe("reseau");
+    } finally {
+      onSyncStatus(true);
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });

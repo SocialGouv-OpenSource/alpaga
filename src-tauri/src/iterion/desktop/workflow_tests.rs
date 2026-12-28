@@ -844,6 +844,13 @@ exit 1
     )
 }
 
+/// Garde la poignée occupée comme pendant un lancement. L'essai choisit
+/// quand il finit en lâchant la garde, même si l'arrêt a déjà été demandé.
+#[cfg(unix)]
+pub(crate) fn hold(handle: &Handle) -> impl Drop + '_ {
+    handle.take().expect("poignée libre").expect("poignée encore active")
+}
+
 /// Le script d'un faux iterion qui ne finit pas : il écrit son numéro de
 /// processus dans `pid`, puis dort.
 ///

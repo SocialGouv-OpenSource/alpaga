@@ -356,6 +356,12 @@ input[type="checkbox"]:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* L’inverse de .ellipsis : le texte entier, à la ligne même au milieu d’un mot. Pour un nom qui
+   ne se lit en entier nulle part ailleurs sans la souris (#1485, RGAA 10.4). */
+.full-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
 /* ------------------------------------------------------------ boutons */
 
@@ -575,7 +581,8 @@ input[type="checkbox"]:disabled {
   resize: vertical;
   line-height: 1.45;
 }
-.field:disabled {
+.field:disabled,
+.dialog .field[readonly] {
   background: var(--line-soft);
   color: var(--muted);
 }

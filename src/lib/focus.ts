@@ -131,7 +131,7 @@ export function returnFocusQuietly() {
  * classe `quiet-focus` efface alors l’anneau, jusqu’à la prochaine touche du clavier.
  */
 function focusQuietly(el: HTMLElement) {
-  el.focus({ focusVisible: false } as FocusOptions);
+  el.focus({ focusVisible: false, preventScroll: true } as FocusOptions);
   if (!el.matches(":focus-visible")) return;
   el.classList.add("quiet-focus");
   const done = () => {
@@ -143,7 +143,11 @@ function focusQuietly(el: HTMLElement) {
   el.addEventListener("blur", done);
 }
 
-/** Le focus s'est perdu (l'élément qui l'avait a disparu) : il revient au premier élément encore là. */
+/**
+ * Le focus s'est perdu (l'élément qui l'avait a disparu) : il revient au premier élément encore là.
+ * Sans défilement : la liste des canaux remontait jusqu'au bouton qui avait ouvert le volet
+ * (#1417). Tab repart de ce bouton, et le navigateur le montre alors.
+ */
 function giveBack(...candidates: (HTMLElement | null)[]) {
   const quiet = quietReturn;
   quietReturn = false;
@@ -153,7 +157,7 @@ function giveBack(...candidates: (HTMLElement | null)[]) {
   // Au doigt, rendre le focus à un champ de texte ouvrirait le clavier sans qu'on l'ait demandé.
   if (IS_MOBILE && target?.matches("textarea, input, [contenteditable]")) return;
   if (target && quiet) focusQuietly(target);
-  else if (target) target.focus();
+  else if (target) target.focus({ preventScroll: true });
   else focusComposer();
 }
 

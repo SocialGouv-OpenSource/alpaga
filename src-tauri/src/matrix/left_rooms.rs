@@ -26,9 +26,9 @@ use matrix_sdk::{
     Client, Room, RoomState,
     ruma::{OwnedRoomId, RoomId, api::client::membership::joined_rooms},
 };
-use matrix_sdk_ui::{room_list_service::State, sync_service::SyncService};
+use matrix_sdk_ui::room_list_service::State;
 
-use super::{Active, MatrixService};
+use super::{Active, MatrixService, sync_loops::Synchro};
 
 /// Attente de la réponse du serveur, pour un essai.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -44,7 +44,7 @@ impl MatrixService {
     pub(super) async fn left_rooms_task(
         self: Arc<Self>,
         client: Client,
-        sync: Arc<SyncService>,
+        sync: Arc<Synchro>,
         mut invitations: Vec<Room>,
     ) {
         let mut states = sync.room_list_service().state();
@@ -162,7 +162,7 @@ fn missing(believed: Vec<Room>, joined: &[OwnedRoomId]) -> Vec<Room> {
 
 #[cfg(test)]
 mod tests {
-    use crate::matrix::session_tests::mock_server;
+    use crate::matrix::session_tests::{FauxServeur, mock_server, sans_reponse_commune};
     use std::{
         sync::{
             Arc,
@@ -173,12 +173,9 @@ mod tests {
 
     use matrix_sdk::{
         RoomState,
-        test_utils::{
-            mocks::MatrixMockServer,
-            wiremock::{
-                Mock, Request, ResponseTemplate,
-                matchers::{method, path},
-            },
+        test_utils::wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{method, path},
         },
     };
     use serde_json::{Value, json};
@@ -193,7 +190,7 @@ mod tests {
 
     /// Un faux serveur, et si l'app a été relancée.
     struct Fake {
-        server: MatrixMockServer,
+        server: FauxServeur,
         relaunched: Arc<AtomicBool>,
     }
 
@@ -203,6 +200,8 @@ mod tests {
     /// session ouvre le canal, donc s'y abonne, et doit le garder rejoint.
     async fn server(joined: Value) -> Fake {
         let server = mock_server().await;
+        // Ce serveur répond lui-même à la synchronisation glissante, avec un état.
+        sans_reponse_commune(&server).await;
         let relaunched = Arc::new(AtomicBool::new(false));
         let left = relaunched.clone();
         Mock::given(method("POST"))
@@ -322,6 +321,8 @@ mod tests {
         const REFUSED: &str = "!refusee:localhost";
         const PENDING: &str = "!attente:localhost";
         let server = mock_server().await;
+        // Ce serveur répond lui-même à la synchronisation glissante, avec un état.
+        sans_reponse_commune(&server).await;
         Mock::given(method("POST"))
             .and(path(SLIDING_SYNC))
             .respond_with(|request: &Request| {

@@ -4,8 +4,14 @@
 //! déconnexion. Sur le banc d'essai de `session_tests` : faux hôte, et faux
 //! serveur Matrix quand il faut un client.
 
-use crate::matrix::session_tests::mock_server;
-use std::{sync::atomic::Ordering, time::Duration};
+use crate::matrix::session_tests::{FauxServeur, mock_server};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 
 use matrix_sdk::{
     encryption::{VerificationState, recovery::RecoveryState},
@@ -19,15 +25,17 @@ use matrix_sdk::{
     test_utils::{
         mocks::MatrixMockServer,
         wiremock::{
-            Mock, ResponseTemplate,
-            matchers::{method, path_regex},
+            Mock, Request, ResponseTemplate,
+            matchers::{any, method, path_regex},
         },
     },
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{
     Me,
+    key_refusal::{self, KeyRefusal},
+    other_server_tests::Journal,
     session_tests::{Bench, open_for, user_id},
 };
 use crate::model::SessionState;
@@ -157,7 +165,7 @@ fn key_description() -> SecretStorageKeyEventContent {
 /// description de celle-ci, mais aucun secret dedans. Une donnée de compte
 /// absente reçoit un 404 `M_NOT_FOUND`, comme de Synapse. Pas de sauvegarde
 /// des clés non plus.
-async fn server_with_secret_storage() -> MatrixMockServer {
+async fn server_with_secret_storage() -> FauxServeur {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     let me = UserId::parse(user_id()).unwrap();
@@ -178,6 +186,10 @@ async fn server_with_secret_storage() -> MatrixMockServer {
 }
 
 /// La session rangée, ouverte contre ce serveur comme au lancement de l'app.
+///
+/// La synchronisation glissante de l'app y reçoit la réponse sans rien de
+/// neuf du banc (`mock_server()`) : refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s (#1425).
 async fn open_session(server: &MatrixMockServer) -> Bench {
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base");
@@ -187,67 +199,145 @@ async fn open_session(server: &MatrixMockServer) -> Bench {
     bench
 }
 
-/// Clé refusée : celle d'un autre coffre, une faute de frappe, ou rien.
-/// L'interface la redemande avec un message, et rien n'est tenu pour vérifié.
+/// Clé refusée : celle d'un autre coffre, une faute de frappe, ou rien. Le message est
+/// dans la réponse, et rien n'est tenu pour vérifié.
 ///
-/// Le message se lit dans ce que `recover` envoie à l'interface, pas dans l'état
-/// du moment (#1025). Ici la clé est tapée dès l'ouverture, avant que la tâche
-/// de fond ait fini de calculer l'état de l'appareil : elle le réécrit plusieurs
-/// fois au démarrage, et peut le faire entre le refus et sa lecture. Dans l'app,
-/// la clé n'est demandée qu'après ce calcul. Preuve de la course :
-/// [`le_refus_reste_quand_la_tache_de_fond_reecrit_l_etat`].
+/// Il ne se lit pas dans l'état du moment (#1025) : ici la clé est tapée dès
+/// l'ouverture, avant que la tâche de fond ait fini de calculer l'état de l'appareil,
+/// et elle le réécrit plusieurs fois au démarrage. L'état porte aussi le message quand
+/// l'écran de la clé est affiché : `cle_tapee_pendant_une_panne` (`panne_tests`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cle_refusee() {
     let server = server_with_secret_storage().await;
     let bench = open_session(&server).await;
     let service = &bench.service;
-    for (already, key) in [OTHER_KEY, MISTYPED_KEY, ""].into_iter().enumerate() {
-        assert!(service.recover(key.into()).await.is_err(), "clé acceptée : {key}");
-        let refused = refused_errors(&bench);
-        assert_eq!(refused.len(), already + 1, "un refus par clé, après la clé {key} : {refused:?}");
-        assert!(refused[already].contains("incorrecte"), "{refused:?}");
+    for key in [OTHER_KEY, MISTYPED_KEY, ""] {
+        let refused = service.recover(key.into()).await.expect_err("clé acceptée").to_string();
+        assert_eq!(refused, KeyRefusal::Wrong.message(), "clé {key}");
         assert!(!service.stop_asking_recovery.load(Ordering::Relaxed), "la clé n'est plus demandée");
         assert!(!service.verified_here.load(Ordering::Relaxed), "tenue pour vérifiée");
     }
 }
 
-/// Les messages de refus que le moteur a envoyés à l'interface, dans l'ordre.
-fn refused_errors(bench: &Bench) -> Vec<String> {
-    bench
-        .emitted("session")
-        .iter()
-        .filter(|state| state["kind"] == "needsRecovery")
-        .filter_map(|state| Some(state["error"].as_str()?.to_owned()))
-        .collect()
-}
-
-/// Preuve de la cause de #1025. Après un refus, l'état vivant porte « clé
-/// refusée » ; mais la tâche de fond qui calcule l'état de l'appareil le réécrit
-/// (ici `apply_verification`, comme au démarrage) et efface l'erreur de l'état
-/// du moment. Elle reste dans ce que le moteur a émis : c'est là que
-/// `cle_refusee` la lit. L'ordre fautif est forcé, sans délai ni hasard.
+/// Tapée plus tard, dans l'app déjà ouverte, une clé refusée ne ferme pas l'app : l'écran
+/// de la clé ne prend pas sa place, et ce qui est tapé reste dans la fenêtre (#1610).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn le_refus_reste_quand_la_tache_de_fond_reecrit_l_etat() {
+async fn cle_refusee_dans_l_app_ouverte() {
     let server = server_with_secret_storage().await;
     let bench = open_session(&server).await;
-    let service = &bench.service;
+    bench.service.skip_recovery();
+    let refused = bench.service.recover(OTHER_KEY.into()).await.expect_err("clé acceptée").to_string();
+    assert_eq!(refused, KeyRefusal::Wrong.message());
+    assert_eq!(shown(&bench), "non vérifiée");
+    let errors: Vec<_> = bench.emitted("session").into_iter().filter(|state| state["error"].is_string()).collect();
+    assert!(errors.is_empty(), "l'écran de la clé a pris la place de l'app : {errors:?}");
+}
 
-    assert!(service.recover(OTHER_KEY.into()).await.is_err(), "clé acceptée");
+/// Ce que le serveur répond sur le coffre, et ce qu'on dit de la clé (#1610). Seule une
+/// clé qui n'ouvre pas le coffre est dite incorrecte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pourquoi_la_cle_n_a_pas_suffi() {
+    use KeyRefusal::{Other, Unreachable, Wrong};
+    const ALGORITHM: &str = "m.secret_storage.v1.aes-hmac-sha2";
+    let checked = json!({ "algorithm": ALGORITHM, "iv": KEY_IV, "mac": KEY_MAC });
+    let unchecked = json!({ "algorithm": ALGORITHM });
+    let found = |body: &Value| ResponseTemplate::new(200).set_body_json(body);
+    let error = |status| ResponseTemplate::new(status).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "" }));
+    // Un secret chiffré par une autre clé, sous le nom de celle-ci.
+    let foreign = json!({ "encrypted": { KEY_ID: { "iv": KEY_IV, "ciphertext": "AAAA", "mac": KEY_MAC } } });
+    let cases = [
+        ("clé d'un autre coffre", OTHER_KEY, found(&checked), None, Wrong),
+        ("faute de frappe", MISTYPED_KEY, found(&checked), None, Wrong),
+        ("clé trop courte", "1111 1111", found(&checked), None, Wrong),
+        ("caractère impossible", "EsTj 0OIl", found(&checked), None, Wrong),
+        ("coffre sans contrôle de la clé", OTHER_KEY, found(&unchecked), Some(&foreign), Wrong),
+        ("secret illisible, clé reconnue", RECOVERY_KEY, found(&checked), Some(&foreign), Other),
+        (
+            "contrôle de la clé abîmé",
+            RECOVERY_KEY,
+            found(&json!({ "algorithm": ALGORITHM, "iv": "AAAA", "mac": KEY_MAC })),
+            None,
+            Other,
+        ),
+        (
+            "contrôle trop court",
+            RECOVERY_KEY,
+            found(&json!({ "algorithm": ALGORITHM, "iv": KEY_IV, "mac": "AAAA" })),
+            None,
+            Other,
+        ),
+        ("coffre d'une autre sorte", RECOVERY_KEY, found(&json!({ "algorithm": "org.exemple.autre" })), None, Other),
+        ("coffre absent", RECOVERY_KEY, not_found(), None, Other),
+        ("refus du serveur", RECOVERY_KEY, error(403), None, Other),
+        ("serveur en panne", RECOVERY_KEY, error(503), None, Unreachable),
+        ("trop de demandes", RECOVERY_KEY, error(429), None, Unreachable),
+        ("serveur muet", RECOVERY_KEY, found(&checked).set_delay(Duration::from_secs(60)), None, Unreachable),
+    ];
+    for (case, key, description, secret, expected) in cases {
+        let server = mock_server().await;
+        for (path, response) in [
+            ("/account_data/m.secret_storage.default_key$", found(&json!({ "key": KEY_ID }))),
+            ("/account_data/m.secret_storage.key.abc$", description),
+            ("/account_data/", secret.map_or_else(not_found, found)),
+        ] {
+            Mock::given(method("GET")).and(path_regex(path)).respond_with(response).mount(server.server()).await;
+        }
+        let client = server.client_builder().build().await;
+        // Les deux derniers cas attendent toute la limite ; les autres répondent bien avant.
+        let limit = Duration::from_secs(if expected == Unreachable { 2 } else { 60 });
+        let started = Instant::now();
+        assert_eq!(key_refusal::recover(&client, key, limit).await, Err(expected), "{case}");
+        assert!(started.elapsed() < Duration::from_secs(30), "{case} : {:?}", started.elapsed());
+    }
+}
 
-    // La tâche de fond réécrit l'état après le refus : vérifié, coffre complet
-    // donne « prêt », qui n'a pas d'erreur. C'est l'ordre qui faisait rougir
-    // l'ancienne lecture de l'état du moment.
-    service.apply_verification(VerificationState::Verified, RecoveryState::Enabled);
-    assert!(
-        !matches!(service.session_state(), SessionState::NeedsRecovery { error: Some(_), .. }),
-        "l'état du moment garde encore l'erreur : {:?}",
-        service.session_state()
-    );
+/// L'attente dépassée abandonne l'appel du SDK en route, à la lecture du coffre ou après.
+/// Le serveur revenu, la même clé passe (#1610).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_passe_apres_une_attente_abandonnee() {
+    for stalled in ["/account_data/m.secret_storage.key.abc", "/keys/query"] {
+        let server = server_with_secret_storage().await;
+        let silent = Arc::new(AtomicBool::new(true));
+        let stalls = silent.clone();
+        Mock::given(any())
+            .and(move |request: &Request| stalls.load(Ordering::Relaxed) && request.url.path().ends_with(stalled))
+            .respond_with(ResponseTemplate::new(503))
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        let client = server.client_builder().build().await;
+        let refused = key_refusal::recover(&client, RECOVERY_KEY, Duration::from_secs(2)).await;
+        assert_eq!(refused, Err(KeyRefusal::Unreachable), "{stalled}");
+        silent.store(false, Ordering::Relaxed);
+        assert_eq!(key_refusal::recover(&client, RECOVERY_KEY, key_refusal::LIMIT).await, Ok(()), "{stalled}");
+    }
+}
 
-    // Mais le refus a bien été émis : la lecture de #1025 le retrouve.
-    let refused = refused_errors(&bench);
-    assert_eq!(refused.len(), 1, "un seul refus émis : {refused:?}");
-    assert!(refused[0].contains("incorrecte"), "{refused:?}");
+fn not_found() -> ResponseTemplate {
+    ResponseTemplate::new(404).set_body_json(json!({ "errcode": "M_NOT_FOUND", "error": "Account data not found" }))
+}
+
+/// Rien de la clé n'arrive au journal, même au niveau le plus bavard : le SDK cite le
+/// caractère qui ne va pas dans une clé mal formée (#1610). Le journal n'écoute que le fil
+/// de l'essai : c'est celui où `recover` est attendu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_n_arrive_jamais_au_journal() {
+    let server = server_with_secret_storage().await;
+    let bench = open_session(&server).await;
+    let journal = Journal::default();
+    let _listening = journal.listen();
+    let malformed = format!("{RECOVERY_KEY}0");
+    for key in [malformed.as_str(), MISTYPED_KEY, OTHER_KEY, RECOVERY_KEY] {
+        let _ = bench.service.recover(key.into()).await;
+    }
+    let text = journal.text();
+    assert_eq!(text.matches("par la clé de récupération : clé incorrecte").count(), 3, "l'essai n'écoute pas");
+    for part in RECOVERY_KEY.split(' ').chain(OTHER_KEY.split(' ')).chain(["jXEe"]) {
+        assert!(!text.contains(part), "un morceau de la clé est au journal");
+    }
+    for clue in ["invalid character", "parity byte", "InvalidCharacter", "Parity("] {
+        assert!(!text.contains(clue), "« {clue} » : le texte de l'erreur est au journal");
+    }
 }
 
 /// La bonne clé, collée avec des espaces autour, ouvre un coffre qui n'a pas la

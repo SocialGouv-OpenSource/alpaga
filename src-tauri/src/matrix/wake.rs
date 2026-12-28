@@ -24,10 +24,10 @@ use std::{
     time::Duration,
 };
 
-use matrix_sdk_ui::{room_list_service::State as RoomListState, sync_service::SyncService};
+use matrix_sdk_ui::room_list_service::State as RoomListState;
 use serde::Serialize;
 
-use super::MatrixService;
+use super::{MatrixService, sending::stop_sync, sync_loops::Synchro};
 
 /// Rythme de la surveillance.
 pub(super) const TICK: Duration = Duration::from_secs(5);
@@ -108,7 +108,7 @@ fn now_ms() -> u64 {
 impl MatrixService {
     /// Surveillance de la veille et du réseau, le temps de la session.
     #[cfg_attr(test, allow(dead_code))]
-    pub(super) async fn wake_task(self: Arc<Self>, sync: Arc<SyncService>) {
+    pub(super) async fn wake_task(self: Arc<Self>, sync: Arc<Synchro>) {
         let mut watch = Watch::new(now_ms(), route());
         loop {
             tokio::time::sleep(TICK).await;
@@ -122,7 +122,7 @@ impl MatrixService {
 
     /// Arrête puis relance la synchronisation, et attend la réponse du serveur.
     #[cfg_attr(test, allow(dead_code))]
-    async fn resume_sync_after(&self, sync: &SyncService, reason: Reason) {
+    async fn resume_sync_after(&self, sync: &Arc<Synchro>, reason: Reason) {
         tracing::info!("synchronisation relancée : {reason:?}");
         let shown = match reason {
             Reason::Wake { .. } => Resuming::Veille,
@@ -136,7 +136,7 @@ impl MatrixService {
             alerts.catch_up_since(slept_at.saturating_sub(TICK.as_millis() as u64));
         }
         let mut states = sync.room_list_service().state();
-        sync.stop().await;
+        stop_sync(sync.clone()).await;
         sync.start().await;
         let answered = tokio::time::timeout(RESUME_LIMIT, async {
             while let Some(state) = states.next().await {

@@ -126,3 +126,17 @@ test("« Nouveautés » depuis « À propos » : Échap y ramène, et l'installa
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(bandeau(page)).toContainText("Installation d’Alpaga 9.9.0");
 });
+
+test("nouvelle version pour un macOS plus récent : pas de bandeau, et « À propos » dit quoi faire (#1431)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, `${avecMiseAJour(depart)}=macos`);
+  const fenetre = await aPropos(page);
+  await expect(fenetre.getByRole("status")).toHaveText(
+    "Alpaga 9.9.0 demande macOS 14 ou plus. Ce Mac est sous macOS 13.6. Mettez macOS à jour pour recevoir cette version.",
+  );
+  await expect(fenetre.getByRole("button", { name: "Rechercher une mise à jour" })).toBeEnabled();
+  await expect(fenetre.getByRole("button", { name: "Installer et redémarrer" })).toHaveCount(0);
+  await expect(bandeau(page)).toHaveCount(0);
+});

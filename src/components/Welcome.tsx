@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { copyText } from "../lib/clipboard";
 import { useDialogFocus } from "../lib/focus";
 import { isTauri } from "../lib/links";
+import { DOWN_WAITING } from "../lib/panne";
 import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
 import { sasLabel } from "../lib/sas";
@@ -73,13 +74,28 @@ export function ErrorBox({ text }: { text?: string | null }) {
   );
 }
 
-export function LoadingScreen({ text = "Ouverture de votre session…" }: { text?: string }) {
+export function LoadingScreen() {
   return (
     <Card>
       <div className="waiting">
         <div className="spinner" />
-        <span>{text}</span>
+        <span>Ouverture de votre session…</span>
       </div>
+    </Card>
+  );
+}
+
+/** « Synchronisation de vos salons… », et la panne du serveur si elle dure. */
+export function SyncingScreen() {
+  const down = useStore((s) => s.syncDown);
+  return (
+    <Card>
+      <div className="waiting">
+        <div className="spinner" />
+        <span>Synchronisation de vos salons…</span>
+      </div>
+      {/* En place avant son texte : une zone insérée déjà remplie n’est pas toujours lue. */}
+      <div role="status">{down && <p className="welcome-hint">{DOWN_WAITING[down]}</p>}</div>
     </Card>
   );
 }
@@ -325,6 +341,7 @@ function Waiting({ text }: { text: string }) {
 function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => void }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState(error);
   return (
     <form
       className="welcome-form"
@@ -332,7 +349,9 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
         e.preventDefault();
         if (!key.trim()) return;
         setBusy(true);
-        await recover(key);
+        // Effacée pendant l’essai : la même phrase, rendue deux fois, est de nouveau annoncée.
+        setRefusal(null);
+        setRefusal(await recover(key));
         setBusy(false);
       }}
     >
@@ -357,7 +376,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
           cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
         </p>
       </div>
-      <ErrorBox text={error} />
+      <ErrorBox text={refusal} />
       <button type="submit" className="btn btn-primary" disabled={!key.trim() || busy}>
         {busy ? "Vérification…" : "Vérifier cette session"}
       </button>

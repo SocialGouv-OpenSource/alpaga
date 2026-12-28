@@ -499,6 +499,10 @@ pub struct PinsUpdate {
     /// L'utilisateur peut épingler et désépingler (droit d'envoyer
     /// `m.room.pinned_events` : les administrateurs, par défaut sur Tchap).
     pub can_pin: bool,
+    /// La lecture est finie : chaque message épinglé connu du salon est dans
+    /// `items`. Faux tant qu'il en manque un : le SDK charge la liste en tâche
+    /// de fond, et la première qu'il rend est vide (#1382).
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]

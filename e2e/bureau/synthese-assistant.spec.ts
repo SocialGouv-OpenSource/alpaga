@@ -1059,10 +1059,10 @@ test("la question « Envoyer ce fichier quand même ? », arrivée pendant l'ass
   await expect(page.locator(".toast")).toHaveCount(0);
   await question.getByRole("button", { name: "Envoyer quand même" }).focus();
   await page.keyboard.press("Enter");
-  await passer(page, 2000);
+  // La lecture du fichier est asynchrone : les minuteries de l'envoi ne démarrent qu'après elle.
+  await page.clock.resume();
   await expect(page.getByRole("main").locator(".msg", { hasText: TEXTE })).toHaveCount(1);
   // L'assistant rouvert retrouve les réponses.
-  await page.clock.resume();
   await rouvrir(page);
   await expect(etape(page, "Le service")).toBeFocused();
   await expect(fenetre(page).getByLabel("Adresse du service")).toHaveValue(ADRESSE);

@@ -67,7 +67,7 @@ test("simple membre du canal : les champs sont en lecture seule, et la raison es
   await expect(page.getByRole("heading", { level: 1, name: /annonces/ })).toBeVisible();
   const fenetre = await ouvrirParametres(page);
   await expect(fenetre).toContainText("Seuls les administrateurs du canal peuvent changer son nom et sa description.");
-  await expect(fenetre.getByRole("textbox", { name: "Nom", exact: true })).toBeDisabled();
-  await expect(fenetre.getByRole("textbox", { name: /^Description/ })).toBeDisabled();
+  await expect(fenetre.getByRole("textbox", { name: "Nom", exact: true })).not.toBeEditable();
+  await expect(fenetre.getByRole("textbox", { name: /^Description/ })).not.toBeEditable();
   await expect(fenetre.getByRole("button", { name: "Enregistrer" })).toBeDisabled();
 });

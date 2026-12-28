@@ -102,6 +102,11 @@ async fn session_with_room(server: &MatrixMockServer) -> Bench {
 
 /// Une session ouverte sur le faux serveur, après une synchronisation qui
 /// renvoie `sync`.
+///
+/// La synchronisation glissante de l'app y reçoit la réponse sans rien de
+/// neuf du banc (`mock_server()`) : refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : sur une machine lente, avant que la timeline
+/// montre les messages, qui ne reviendraient plus (#1126).
 async fn session_synced(server: &MatrixMockServer, sync: Value) -> Bench {
     server.mock_versions().ok().mount().await;
     server.mock_room_state_encryption().plain().mount().await;

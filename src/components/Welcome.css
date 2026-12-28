@@ -84,7 +84,7 @@
   gap: 14px;
 }
 .welcome-form .btn {
-  height: 42px;
+  min-height: 42px;
   width: 100%;
 }
 .error {

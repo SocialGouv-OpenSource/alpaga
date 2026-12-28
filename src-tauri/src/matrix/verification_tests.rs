@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use crate::matrix::session_tests::mock_server;
+use crate::matrix::session_tests::{FauxServeur, mock_server};
 use matrix_sdk::{
     Client,
     reqwest::{self, StatusCode},
@@ -26,7 +26,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, PATIENCE, quiet_sliding_sync, user_id};
+use super::session_tests::{Bench, PATIENCE, user_id};
 
 /// L'autre appareil du compte.
 const OTHER: &str = "ANCIEN";
@@ -34,7 +34,7 @@ const OTHER: &str = "ANCIEN";
 /// Un faux serveur qui tient les clés de chiffrement des appareils, et l'autre
 /// appareil du compte. Il a les clés de signature du compte, et s'est signé
 /// avec, seulement si `signed`.
-async fn server_with_other_device(signed: bool) -> (MatrixMockServer, Client) {
+async fn server_with_other_device(signed: bool) -> (FauxServeur, Client) {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     // L'appareil d'Alpaga, que le faux serveur ne connaît pas : ses clés sont
@@ -48,7 +48,6 @@ async fn server_with_other_device(signed: bool) -> (MatrixMockServer, Client) {
         .await;
     server.mock_crypto_endpoints_preset().await;
     server.mock_room_keys_version().none().mount().await;
-    quiet_sliding_sync(&server).await;
     Mock::given(method("PUT"))
         .and(path_regex("/sendToDevice/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
