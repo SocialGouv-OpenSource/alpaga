@@ -184,6 +184,9 @@ jobs:
   # 23/12 : 49 min pour aarch64, 55 pour x86_64) : les Mac arm64 manquent trop souvent, et GitHub a
   # abandonné deux jobs ce jour-là après 17 min sans en trouver (#1200). Un build à la demande garde
   # les Mac arm64 : les Mac Intel sont 5 pour toute l'organisation.
+  # macos-15-intel, et non macos-26-intel, dont les machines se figent parfois en plein travail
+  # (#1568). Xcode y est choisi, ici et dans « macos » : par défaut, cette image prend Xcode 16.4,
+  # dont le kit garde à une app l'aspect d'avant macOS 26. Un build à la demande prend le même.
   macos-binaire:
     name: macos-binaire (${{ matrix.cibles }})
     if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
@@ -193,10 +196,12 @@ jobs:
       fail-fast: false
       matrix:
         cibles: [aarch64-apple-darwin, x86_64-apple-darwin]
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-26-intel' || 'macos-latest' }}
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 110
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,7 +242,8 @@ jobs:
     if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' }}
     # Mac Intel (#775) : lipo, paquets et notarisation ne compilent rien, et ce réservoir sert sans
     # attendre l'après-midi (à la 0.4.11, ce job d'une minute a attendu 25 min un Mac arm64).
-    runs-on: macos-26-intel
+    # La même image et le même Xcode que « macos-binaire » (#1568).
+    runs-on: macos-15-intel
     permissions:
       contents: read # la copie du dépôt
     # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
@@ -246,6 +252,8 @@ jobs:
     # de l'app et du .dmg par Apple.
     needs: macos-binaire
     timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     outputs:
       # adhoc, developer-id ou notarisee : lu par « publication », pour les notes de version.
       signature: ${{ steps.mac.outputs.signature }}

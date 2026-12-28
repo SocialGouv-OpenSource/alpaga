@@ -579,6 +579,18 @@ async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>
     service.search_people(term).await.map_err(fail)
 }
 
+/// Membres des canaux donnés, d'après la base locale (#1582) : aucune requête.
+#[tauri::command]
+async fn known_people(service: Service<'_>, room_ids: Vec<String>) -> Result<Vec<Person>, String> {
+    service.known_people(room_ids).await.map_err(fail)
+}
+
+/// Personnes ignorées d'après la base locale (#1582) : aucune requête.
+#[tauri::command]
+async fn known_ignored(service: Service<'_>) -> Result<Vec<String>, String> {
+    service.known_ignored().await.map_err(fail)
+}
+
 #[tauri::command]
 async fn person_email(service: Service<'_>, user_id: String) -> Result<Option<String>, String> {
     service.person_email(user_id).await.map_err(fail)
@@ -1260,6 +1272,8 @@ pub fn run() {
             remove_notify_keyword,
             members,
             search_people,
+            known_people,
+            known_ignored,
             person_email,
             invite,
             open_to_externals,

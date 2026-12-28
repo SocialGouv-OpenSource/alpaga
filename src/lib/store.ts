@@ -237,6 +237,14 @@ export interface Mentionable {
   version: number;
 }
 
+/** Membres connus des canaux d’une équipe (#1582), par ordre alphabétique. */
+export interface KnownTeam {
+  people: Person[];
+  loadedAt: number;
+  /** `membersVersion` au chargement, comme pour `Mentionable`. */
+  version: number;
+}
+
 /** Message à supprimer, en attente de confirmation. */
 /** Message à transférer (#616), avec ce que la fenêtre en montre. */
 export interface Forwarding {
@@ -363,6 +371,8 @@ export interface State {
   deleting: Deleting | null;
   /** Personnes ignorées par le compte (#783) : leurs identifiants. Lue à l’ouverture d’une fiche ou de « Mon compte ». */
   ignoredUsers: string[];
+  /** `ignoredUsers` a été lue, sur le serveur ou sur l’appareil : avant, elle est vide sans que l’on sache (#1582). */
+  ignoredKnown: boolean;
   /** La personne de la confirmation « Ignorer » (fenêtre `ignore-person`). */
   ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
@@ -383,6 +393,8 @@ export interface State {
   mentionRefs: Record<string, MentionRef[]>;
   /** Membres mentionnables par canal, lus à la première « @ ». */
   mentionable: Record<string, Mentionable>;
+  /** Personnes connues par équipe, lues à l’ouverture d’une recherche de personnes (#1582). */
+  knownTeams: Record<string, KnownTeam>;
   saved: SavedMessage[];
   /** Rappels à venir (#661), du plus proche au plus lointain. */
   reminders: Reminder[];
@@ -715,6 +727,7 @@ let state: State = {
   replying: {},
   deleting: null,
   ignoredUsers: [],
+  ignoredKnown: false,
   ignoring: null,
   forwarding: null,
   reporting: null,
@@ -727,6 +740,7 @@ let state: State = {
   rights: {},
   mentionRefs: {},
   mentionable: {},
+  knownTeams: {},
   saved: [],
   mentionLog: [],
   reminders: [],
@@ -1325,6 +1339,7 @@ function emptyAccount(): Partial<State> {
     replying: {},
     deleting: null,
     ignoredUsers: [],
+    ignoredKnown: false,
     ignoring: null,
     forwarding: null,
     reporting: null,
@@ -1337,6 +1352,7 @@ function emptyAccount(): Partial<State> {
     rights: {},
     mentionRefs: {},
     mentionable: {},
+    knownTeams: {},
     saved: [],
     mentionLog: [],
     reminders: [],
@@ -1359,6 +1375,8 @@ function emptyAccount(): Partial<State> {
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
   forgetVerdicts();
+  knownFor = {};
+  knownLoading.clear();
   forgetComposerFiles();
   resetSaved();
   resetDrafts();
@@ -2148,13 +2166,14 @@ export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.ses
 
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
-export async function recover(key: string): Promise<boolean> {
+/** La phrase à afficher si la clé n’a pas suffi, rien sinon (#1610). */
+export async function recover(key: string): Promise<string | null> {
   try {
     await backend.recover(key);
     setState({ showRecovery: false });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (e) {
+    return errorText(e);
   }
 }
 
@@ -3903,7 +3922,7 @@ export async function leaveChannel(roomId: string): Promise<string | null> {
 /** Relit la liste du compte ; en cas d’échec, celle déjà connue reste. */
 export async function loadIgnoredUsers() {
   try {
-    setState({ ignoredUsers: await backend.ignoredUsers() });
+    setState({ ignoredUsers: await backend.ignoredUsers(), ignoredKnown: true });
   } catch (e) {
     console.warn("personnes ignorées illisibles :", errorText(e));
   }
@@ -3916,7 +3935,7 @@ export const askIgnore = (person: { userId: string; name: string }) =>
 /** Ignore une personne, ou cesse de l’ignorer. Rend le message d’erreur, ou null. */
 export async function setUserIgnored(userId: string, name: string, ignored: boolean): Promise<string | null> {
   try {
-    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored) });
+    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored), ignoredKnown: true });
   } catch (e) {
     return errorText(e);
   }
@@ -3928,6 +3947,55 @@ export const canCreateChannels = () => typeof backend.createChannel === "functio
 
 export const loadMembers = (roomId: string): Promise<Members> => backend.members(roomId);
 export const searchPeople = (term: string): Promise<Person[]> => backend.searchPeople(term);
+
+/** Change à la déconnexion et au changement de session : une lecture partie avant ne s’y range pas. */
+let knownFor = {};
+/** Équipes en cours de lecture. */
+const knownLoading = new Set<string>();
+
+/**
+ * Les personnes connues, à l’ouverture d’une recherche (#1582) : lues sur l’appareil, sans requête
+ * au serveur. Les membres des canaux de l’équipe ouverte sont gardés 5 minutes, sauf changement de
+ * membres ; l’ancienne liste sert en attendant la nouvelle.
+ */
+export async function loadKnownPeople() {
+  await Promise.all([loadKnownIgnored(), loadKnownTeam(state.teamId)]);
+}
+
+/** Les personnes ignorées, si aucune lecture ne les a encore données. */
+async function loadKnownIgnored() {
+  if (state.ignoredKnown) return;
+  const session = knownFor;
+  let ignored: string[] = [];
+  try {
+    ignored = await backend.knownIgnored();
+  } catch (e) {
+    // Sans cette liste, la recherche marche quand même.
+    console.warn("personnes ignorées illisibles sur l’appareil :", errorText(e));
+  }
+  if (session === knownFor && !state.ignoredKnown) setState({ ignoredUsers: ignored, ignoredKnown: true });
+}
+
+async function loadKnownTeam(teamId: string) {
+  const known = state.knownTeams[teamId];
+  const version = state.membersVersion;
+  const fresh = known && known.version === version && Date.now() - known.loadedAt < 5 * 60_000;
+  if (fresh || knownLoading.has(teamId)) return;
+  const session = knownFor;
+  const rooms = state.channels.filter((c) => !isDirect(c) && !c.invited && inTeam(c, teamId)).map((c) => c.id);
+  knownLoading.add(teamId);
+  try {
+    const found = await backend.knownPeople(rooms);
+    if (session !== knownFor) return;
+    const people = found.sort((a, b) => collator.compare(a.name, b.name));
+    setState((s) => ({ knownTeams: { ...s.knownTeams, [teamId]: { people, loadedAt: Date.now(), version } } }));
+  } catch (e) {
+    // Restent les conversations privées et l’annuaire.
+    console.warn("personnes connues illisibles :", errorText(e));
+  } finally {
+    if (session === knownFor) knownLoading.delete(teamId);
+  }
+}
 
 /** Invite une personne. Renvoie le message d’erreur, ou null si l’invitation est partie. */
 export async function invitePerson(roomId: string, person: Person): Promise<string | null> {
