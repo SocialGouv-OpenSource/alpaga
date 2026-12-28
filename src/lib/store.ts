@@ -1904,12 +1904,11 @@ function onDigest(digest: DigestState) {
   }));
   markDigestSeen();
   digestActivated(digest);
-  // Ouverte sur un état illisible, la fenêtre s’est crue avant l’activation : relue activée, elle devient les
-  // réglages. L’assistant, mené au bout, remplacerait ce qui est rangé. Une demande partie d’elle rendra la suite.
+  // Ouverte sur un état illisible, la fenêtre s’est crue avant l’activation : lue, elle repart de cet état. Activée,
+  // l’assistant mené au bout remplacerait ce qui est rangé ; désactivée, il montrerait le refus d’un effacement
+  // comme celui d’une activation, et il garde ses réponses. Une demande partie d’elle rendra la suite.
   const setup = state.digestSetup;
-  if (unreadable && state.modal === "digest" && setup?.kind === "setup" && !setup.saving && digest.enabled && digest.config) {
-    openDigestSetup();
-  }
+  if (unreadable && state.modal === "digest" && setup?.kind === "setup" && !setup.saving) openDigestSetup();
 }
 
 /**
@@ -2548,9 +2547,10 @@ export async function disableDigest() {
   } catch (e) {
     const failed = `Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`;
     // Un effacement en panne a pu désactiver la Synthèse : des réglages restés à l’écran la réactiveraient à
-    // « Enregistrer ». Et l’assistant n’affiche aucun refus. La fenêtre à l’écran qui ne suit plus l’état, ou
-    // la sienne devenue un assistant (une vue illisible rendue lisible par l’annonce), repart de ce qui
-    // reste — rien d’autre n’en est parti (`digestPending`) —, et le refus est dit par un message.
+    // « Enregistrer ». Et l’assistant dirait ce refus comme celui d’une activation. La fenêtre à l’écran
+    // qui ne suit plus l’état, ou la sienne devenue un assistant (une vue illisible rendue lisible par
+    // l’annonce), repart de ce qui reste — rien d’autre n’en est parti (`digestPending`) —, et le refus
+    // est dit par un message.
     const shown = sameAccount() && state.modal === "digest" ? state.digestSetup : null;
     const settings = state.digest.enabled && !!state.digest.config;
     const stale = !!shown && state.digestUnreadable === null && (shown.kind === "setup" ? settings || live() : !settings);

@@ -2169,7 +2169,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
         }
         await settle();
         // Un effacement refusé est dit : par un message, ou dans une fenêtre à l'écran qui affiche son refus
-        // (les réglages, la vue illisible ; l'assistant ne l'affiche pas).
+        // (les réglages, la vue illisible ; l'assistant le dirait comme le refus d'une activation).
         if (head.kind === "disable" && mode !== "ok") {
           // Un message identique au précédent est vidé, puis réécrit 100 ms plus tard (pour qu'un lecteur d'écran le relise).
           await vi.advanceTimersByTimeAsync(150);

@@ -1375,6 +1375,21 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     });
   }
 
+  it("illisible, effacement refusé, puis relue désactivée : l'assistant ne montre pas ce refus comme celui d'une activation, et garde les réponses", async () => {
+    engine.unreadable = 1;
+    await start(OFFERED);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    await act(async () => engine.disables[0].reject(new Error("écriture\u00a0: base verrouillée.")));
+    expect(says("base verrouillée")).toBe(true);
+    await act(async () => store.editDigestDraft({ step: 0 }));
+    const { answers } = store.getState().digestSetup!.draft;
+    await act(async () => engine.events?.digest(OFFERED));
+    expect(says("étape 1 sur 6")).toBe(true);
+    expect(says("refusé d’activer")).toBe(false);
+    expect(store.getState().digestSetup?.draft.answers).toEqual(answers);
+  });
+
   for (const when of ["avant", "depuis"]) {
     it(`réglages changés ${when} le clic d'effacement, Échap, refus sans rien effacer : le refus, puis ce qui s'est perdu`, async () => {
       await start(ENABLED);
