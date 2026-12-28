@@ -2,6 +2,7 @@
 //! (`TimelineUpdate`, événement `timeline`), et leur mise en lignes pour
 //! l'écran.
 
+use alpaga_moteur::texte;
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{
     style::Stylize,
@@ -138,9 +139,10 @@ impl Message {
 
 /// Le nom d'un fichier reçu, à l'affichage : un caractère de contrôle ou
 /// invisible devient « _ », comme au bureau (`attachmentName`) et à
-/// l'enregistrement. Un nom ne peut pas se lire à l'envers.
+/// l'enregistrement (`antivirus::visible_name`, même règle et même liste). Un
+/// nom ne peut pas se lire à l'envers.
 pub(crate) fn nom_visible(nom: &str) -> String {
-    let cache = |c: char| c.is_control() || matches!(c, '\u{200b}' | '\u{202e}' | '\u{2028}');
+    let cache = |c: char| c.is_control() || texte::is_format(c) || texte::is_line_separator(c);
     nom.chars().map(|c| if cache(c) { '_' } else { c }).collect()
 }
 

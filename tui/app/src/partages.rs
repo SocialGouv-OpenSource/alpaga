@@ -447,6 +447,12 @@ mod tests {
         assert_eq!(nom_visible("facture\u{202e}fdp.exe"), "facture_fdp.exe");
         assert_eq!(nom_visible("a\u{1b}[31m\nb\u{200b}\u{2028}.txt"), "a_[31m_b__.txt");
         assert_eq!(nom_visible("été 🚀.pdf"), "été 🚀.pdf");
+        // Les exemples du moteur (`antivirus::visible_name`) : le nom affiché est
+        // celui qui sera enregistré.
+        assert_eq!(nom_visible("photo\u{2067}gpj.\u{2069}app"), "photo_gpj._app");
+        assert_eq!(nom_visible("note\u{200F}\u{200B}\u{FEFF}.txt"), "note___.txt");
+        assert_eq!(nom_visible("ligne\nsuivante\u{2028}.txt"), "ligne_suivante_.txt");
+        assert_eq!(nom_visible("سلمى.pdf"), "سلمى.pdf");
         let mut appli = ouverte();
         appli.touche(KeyCode::Char('o').into());
         let long = format!("{}-fin.pdf", "compte-rendu".repeat(9));
