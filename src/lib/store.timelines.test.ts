@@ -99,7 +99,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { backToLive, enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openThread, selectTeam } = await import("./store");
+const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openThread, selectTeam } = await import("./store");
 
 const channel = (id: string): Channel => ({
   id,
@@ -165,6 +165,46 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
       await loadOlder(roomId, null);
     }
   }
+
+  /** Le moteur dit qui écrit dans un canal ; la ligne « … écrit » du canal, telle que la page la tient. */
+  const write = (roomId: string, ...names: string[]) => events?.typing({ roomId, names });
+  const writers = (roomId: string) => getState().typing[roomId] ?? [];
+
+  it("rouvert : qui écrivait au départ n'y écrit plus, qui écrit maintenant s'affiche (#1614)", async () => {
+    await open(LONG);
+    write(LONG, "Alice");
+    expect(writers(LONG)).toEqual(["Alice"]);
+    await open(others[0]);
+    // Parti juste avant la fermeture, reçu après.
+    write(LONG, "Alice");
+    const reopening = openChannel(LONG, true);
+    expect(writers(LONG)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    await reopening;
+    expect(writers(LONG)).toEqual([]);
+    write(LONG, "Bob");
+    expect(writers(LONG)).toEqual(["Bob"]);
+  });
+
+  it("revenu aux messages récents : qui écrivait avant n'y écrit plus (#1614)", async () => {
+    await leaveLong();
+    await settle(goToMessage(LONG, `$${LONG}/100`));
+    const { backToLive } = await import("./store");
+    const returning = backToLive(LONG);
+    // Reçu pendant que le moteur ferme le canal.
+    write(LONG, "Alice");
+    await settle(returning);
+    expect(writers(LONG)).toEqual([]);
+  });
+
+  it("équipe sans canal, le moteur tient toujours le canal ouvert : la fin d'une saisie compte (#1614)", async () => {
+    await open(LONG);
+    write(LONG, "Alice");
+    selectTeam("equipe-vide");
+    write(LONG);
+    await open(LONG);
+    expect(writers(LONG)).toEqual([]);
+  });
 
   it("un canal raccourci se rouvre avec ses derniers messages, puis se remonte en entier", async () => {
     await open(LONG);
@@ -257,43 +297,6 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     await vi.advanceTimersByTimeAsync(100);
     await reopening;
     expect(numbers(LONG)).toHaveLength(HISTORY);
-  });
-
-  /** Le moteur dit qui écrit dans un canal ; la ligne « … écrit » du canal, telle que la page la tient. */
-  const write = (roomId: string, ...names: string[]) => events?.typing({ roomId, names });
-  const writers = (roomId: string) => getState().typing[roomId] ?? [];
-
-  it("rouvert : qui écrivait au départ n'y écrit plus, qui écrit maintenant s'affiche (#1614)", async () => {
-    await open(LONG);
-    write(LONG, "Alice");
-    expect(writers(LONG)).toEqual(["Alice"]);
-    await open(others[0]);
-    // Parti juste avant la fermeture, reçu après.
-    write(LONG, "Alice");
-    const reopening = openChannel(LONG, true);
-    expect(writers(LONG)).toEqual([]);
-    await vi.advanceTimersByTimeAsync(100);
-    await reopening;
-    expect(writers(LONG)).toEqual([]);
-    write(LONG, "Bob");
-    expect(writers(LONG)).toEqual(["Bob"]);
-  });
-
-  it("revenu aux messages récents : qui écrivait avant n'y écrit plus (#1614)", async () => {
-    await leaveLong();
-    await settle(goToMessage(LONG, `$${LONG}/100`));
-    write(LONG, "Alice");
-    await settle(backToLive(LONG));
-    expect(writers(LONG)).toEqual([]);
-  });
-
-  it("équipe sans canal, le moteur tient toujours le canal ouvert : la fin d'une saisie compte (#1614)", async () => {
-    await open(LONG);
-    write(LONG, "Alice");
-    selectTeam("equipe-vide");
-    write(LONG);
-    await open(LONG);
-    expect(writers(LONG)).toEqual([]);
   });
 
   it("le moteur refuse de le rouvrir : l'erreur s'affiche, et une nouvelle ouverture repart de zéro (#1489)", async () => {

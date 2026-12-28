@@ -3546,9 +3546,9 @@ export async function backToLive(roomId: string) {
   const key = tlKey(roomId, null);
   if (!state.timelines[key]?.focus) return;
   setTimeline(key, { focus: null, loading: true });
-  forgetWriters(roomId);
   try {
     await backend.timelineClose(roomId, null);
+    forgetWriters(roomId);
     if (state.channelId !== roomId) return;
     await backend.timelineOpen(roomId, null);
   } catch (e) {
