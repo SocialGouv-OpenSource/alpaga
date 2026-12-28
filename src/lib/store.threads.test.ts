@@ -13,6 +13,7 @@ let events: BackendEvents | null = null;
 let channels: Channel[] = [];
 /** Salons demandés pour « Tous les fils ». */
 const demandes: string[][] = [];
+let panne = false;
 
 vi.mock("./demo", () => ({
   // Un moteur qui ne répond rien de lui-même : l'essai envoie ses événements à la main.
@@ -29,6 +30,7 @@ vi.mock("./demo", () => ({
         threadsParticipated: async () => ({ items: [], loading: false }),
         threadsAll: async (roomIds: string[]) => {
           demandes.push(roomIds);
+          if (panne) throw new Error("moteur absent");
           return { items: [], loading: true, missing: [] };
         },
         savedMessages: async () => [],
@@ -199,6 +201,16 @@ describe("fils connus par les canaux ouverts (#517)", () => {
       selectTeam(B);
       expect(threadRoomsMissing(getState(), "all")).toBe(1);
       expect(threadRoomsMissing(getState(), "mine")).toBe(0);
+    });
+
+    it("« Tous les fils » : la demande qui échoue dit que ses canaux manquent, pas qu'il n'y a aucun fil (#1644)", async () => {
+      panne = true;
+      void searchAllThreads([ROOM]);
+      expect(getState().allThreadsLoading).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      panne = false;
+      expect(getState().allThreadsLoading).toBe(false);
+      expect(threadRoomsMissing(getState(), "all")).toBe(1);
     });
 
     it("un résultat de recherche ouvre le fil lui-même, dans son équipe", async () => {

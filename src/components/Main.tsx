@@ -418,7 +418,7 @@ function ThreadsView() {
   const loading = useStore((s) => s.participatedLoading || (s.threadsFilter === "all" && s.allThreadsLoading));
   const threads = useThreads(knownThreads);
   const place = useThreadsPlace();
-  const missing = useThreadsMissing(filter);
+  const missing = useThreadsMissing(filter, loading);
   const mine = filter === "mine";
   useAllThreads(!mine);
   return (
@@ -446,10 +446,10 @@ function ThreadsView() {
       <div className="cards">
         {threads.length === 0 && (
           <EmptyState pose={loading ? "ordinateur" : "casque"}>
-            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, mine)}
+            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, mine, missing)}
           </EmptyState>
         )}
-        {missing && !loading && <p className="member-note">{missing}</p>}
+        {missing && threads.length > 0 && <p className="cards-note">{missing}</p>}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
           {threads.map(({ roomId, root, fresh }) => {

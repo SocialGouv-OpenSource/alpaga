@@ -1284,10 +1284,12 @@ export const threadRooms = (s: State) => s.channels.filter((c) => !c.invited && 
 
 /** « Tous les fils » : demande au serveur ceux de ces salons. Le moteur saute ceux qu’il vient de lire. */
 export async function searchAllThreads(roomIds: string[]) {
+  setState({ allThreadsLoading: true });
   try {
     onAllThreads(await backend.threadsAll(roomIds));
   } catch {
-    setState({ allThreadsLoading: false });
+    // Rien n’a été cherché : la vue ne doit pas dire qu’il n’y a aucun fil.
+    setState({ allThreadsLoading: false, allThreadsMissing: roomIds });
   }
 }
 

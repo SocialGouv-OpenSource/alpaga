@@ -1,8 +1,9 @@
 // Ce que l’on tire des fils connus : la liste, la pastille, les équipes où un fil attend (#1643).
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { plural } from "../lib/format";
 import {
+  announce,
   getState,
   OTHER_TEAM,
   searchAllThreads,
@@ -44,10 +45,18 @@ export function useThreadsPlace(): ReactNode {
   return team.id === OTHER_TEAM ? "dans vos canaux hors équipe" : sentence`dans l’équipe ${team.name}`;
 }
 
-/** Aucun fil à montrer (#1643) : la vue vide dit de quelle équipe, et où sont les autres fils. */
-export function noThreads(place: ReactNode, mine: boolean): ReactNode {
+/**
+ * Aucun fil à montrer (#1643) : la vue vide dit de quelle équipe, et où sont les autres fils.
+ * `missing` : la phrase des canaux que le serveur a refusés, à la suite.
+ */
+export function noThreads(place: ReactNode, mine: boolean, missing: string | null): ReactNode {
+  const none = noThreadsHere(place, mine);
+  return missing ? sentence`${none} ${missing}` : none;
+}
+
+function noThreadsHere(place: ReactNode, mine: boolean): ReactNode {
   // « Tous les fils » : la recherche se fait seule (#1644), il n’y a rien à faire de plus.
-  if (!mine) return sentence`Aucun fil ${place ?? "dans vos canaux"}.`;
+  if (!mine) return sentence`Aucun fil trouvé ${place ?? "dans vos canaux"}.`;
   const next = place
     ? sentence`Aucun fil pour l’instant ${place} : répondez dans un fil, il apparaîtra ici.`
     : "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.";
@@ -65,8 +74,19 @@ export function useAllThreads(shown: boolean) {
   }, [rooms]);
 }
 
-/** Des canaux que le serveur n’a pas laissé lire : la liste le dit, au lieu de sembler complète. */
-export function useThreadsMissing(filter: "mine" | "all"): string | null {
-  const count = useStore((s) => threadRoomsMissing(s, filter));
-  return count ? `Alpaga n’a pas pu chercher dans ${plural(count, "canal", "canaux")} : des fils peuvent manquer.` : null;
+/**
+ * La recherche finie, des canaux que le serveur n’a pas laissé lire : la liste le dit, au lieu de
+ * sembler complète. La phrase arrive après coup : elle est dite une fois aux lecteurs d’écran.
+ */
+export function useThreadsMissing(filter: "mine" | "all", loading: boolean): string | null {
+  const count = useStore((s) => (loading ? 0 : threadRoomsMissing(s, filter)));
+  const missing = count
+    ? `Alpaga n’a pas pu chercher dans ${plural(count, "canal", "canaux")} : des fils peuvent manquer.`
+    : null;
+  const searching = useRef(loading);
+  useEffect(() => {
+    if (searching.current && !loading && missing) announce(missing);
+    searching.current = loading;
+  }, [loading, missing]);
+  return missing;
 }

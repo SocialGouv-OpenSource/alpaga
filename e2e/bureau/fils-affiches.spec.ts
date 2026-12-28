@@ -84,3 +84,21 @@ test("chaque équipe montre ses fils et ceux des conversations privées ; un fil
   await equipe(/^Direction du numérique/).click();
   await expect(equipe(/^Projet Atlas/)).toHaveAccessibleName("Projet Atlas");
 });
+
+test("des canaux refusés : une ligne le dit, et les fils restent juste dessous (#1644)", async ({ page, depart }) => {
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}refus-fils`);
+  await page.getByRole("navigation", { name: "Équipes" }).getByRole("button", { name: /^Communauté dev/ }).click();
+  await ouvrirLesFils(page);
+  const ligne = page.getByRole("main").getByText("Alpaga n’a pas pu chercher dans 2 canaux : des fils peuvent manquer.");
+  await expect(ligne).toBeVisible();
+  // Une liste courte : la ligne ne doit pas prendre la place libre et repousser les fils en bas.
+  await expect(fils(page)).toHaveCount(2);
+  // Du haut de la ligne au premier fil : étirée, elle garderait son bas contre lui. Les deux
+  // rectangles se lisent d'un coup, dans la même mise en page.
+  const ecart = await fils(page).first().evaluate((fil) => {
+    const ligne = fil.closest(".cards")!.querySelector(".cards-note")!;
+    return fil.getBoundingClientRect().top - ligne.getBoundingClientRect().top;
+  });
+  expect(ecart).toBeGreaterThan(0);
+  expect(ecart).toBeLessThan(60);
+});

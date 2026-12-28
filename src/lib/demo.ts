@@ -168,6 +168,13 @@ const REPORT_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-signalement");
 
 /**
+ * `?refus-fils` dans l'adresse (essais, maquettes) : Tchap refuse les fils de deux canaux de
+ * « Communauté dev », pour voir la phrase de « Fils de discussion » (#1644).
+ */
+const THREADS_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-fils") ? ["dev-gen", "dev-front"] : [];
+
+/**
  * `?refus-ouverture-session` dans l'adresse (essais, maquettes) : le système refuse de déclarer
  * Alpaga à l'ouverture de session, pour voir l'erreur sous la case d'« Apparence » (#895).
  */
@@ -2127,13 +2134,13 @@ export function createDemoBackend(): Backend {
     setActiveRoom: async () => {},
     // Comme le moteur : la liste arrive un peu après, le temps de parcourir les salons.
     threadsParticipated: async () => {
-      window.setTimeout(() => handlers?.participatedThreads({ items: participated(), loading: false }), 700);
+      window.setTimeout(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }), 700);
       return { items: [], loading: true };
     },
     // La démo a déjà tous ses messages : rien à demander.
-    threadsAll: async () => ({ items: [], loading: false }),
+    threadsAll: async () => ({ items: [], loading: false, missing: THREADS_REFUSED }),
     threadsRefresh: async () => {
-      later(() => handlers?.participatedThreads({ items: participated(), loading: false }));
+      later(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }));
     },
     on: async (next) => {
       handlers = next;
