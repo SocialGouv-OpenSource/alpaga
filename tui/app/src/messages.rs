@@ -47,6 +47,9 @@ pub struct Message {
     /// Le message mentionne l'utilisateur.
     pub highlighted: bool,
     pub edited: bool,
+    /// Épinglé au canal (#1602) : posé par la TUI, d'après les épinglés du moteur.
+    #[serde(skip)]
+    pub epingle: bool,
     pub reactions: Vec<Reaction>,
     pub thread: Option<Fil>,
     /// `sending` ou `failed` tant que le message n'est pas parti.
@@ -218,6 +221,9 @@ pub fn lignes(
     }
     if message.edited {
         tete.push(Span::raw("  (modifié)").dim());
+    }
+    if message.epingle {
+        tete.push(Span::raw("  épinglé").dim());
     }
     let mut tete = Line::from(tete);
     // Les lecteurs (#1430) ; l'en-tête abrégé, le message choisi les nomme tous.

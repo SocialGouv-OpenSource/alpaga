@@ -466,6 +466,17 @@ export const IconPlay = ({ size }: P) => (
     <path d="M7 4.5v15l12-7.5z" />
   </Icon>
 );
+/** Plein écran d'une vidéo (#1484) : quatre coins, vers l'extérieur ou vers l'intérieur. */
+export const IconFullscreen = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+  </Icon>
+);
+export const IconFullscreenExit = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M9 4v5H4M15 4v5h5M20 15h-5v5M9 20v-5H4" />
+  </Icon>
+);
 /** Lecteur des sons (#1484) : deux barres, puis le haut-parleur, avec ses ondes ou barré. */
 export const IconPause = ({ size }: P) => (
   <Icon size={size}>
