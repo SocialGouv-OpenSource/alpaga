@@ -90,6 +90,8 @@ src-tauri/src/matrix/appel/*
 # au moteur ; ses trois bibliothèques et sa construction.
 src/page-appel/*
 vite.config.appel.ts
+vite.config.ts
+package-lock.json ~ (matrix-js-sdk|matrix-widget-api|livekit|webrtc-adapter)
 src-tauri/tauri.macos.conf.json
 package.json ~ "(matrix-js-sdk|matrix-widget-api|livekit-client)"
 
