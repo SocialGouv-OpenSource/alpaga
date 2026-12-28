@@ -2608,7 +2608,8 @@ async fn un_rythme_quotidien_jamais_execute_part_quand_l_app_s_ouvre_apres_l_heu
         let started = local(days, opened, 0);
         let mut now = started + MINUTE_MS;
         while now <= local(days, 18, 0) {
-            let due = |schedule: &DigestSchedule, after: u64, now: u64| Ok(schedule::due(schedule, after, now, 60));
+            let due =
+                |schedule: &DigestSchedule, after: u64, now: u64| schedule::due(schedule, after, now, &|_| Ok(60));
             bench.service.digest_tick(started, now, due).await.unwrap();
             if launched.exists() {
                 first = Some((days, (now - local(days, 0, 0)) / MINUTE_MS));
@@ -2665,7 +2666,8 @@ async fn un_rythme_range_invalide_se_dit_et_ne_lance_rien() {
         let passes = async {
             let mut noted = Vec::new();
             for minutes in 1..=3 {
-                let due = |schedule: &DigestSchedule, after: u64, now: u64| Ok(schedule::due(schedule, after, now, 0));
+                let due =
+                    |schedule: &DigestSchedule, after: u64, now: u64| schedule::due(schedule, after, now, &|_| Ok(0));
                 bench.service.digest_tick(now, now + minutes * MINUTE_MS, due).await.expect("un passage sans erreur");
                 noted.push(read_state(&bench).await.last_run);
             }
