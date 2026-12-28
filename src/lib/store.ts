@@ -2696,9 +2696,9 @@ const givenBack = new Map<string, string>();
 function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
   if (account() !== author) return;
   const draft = state.drafts[key] ?? "";
-  // Retouché ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
+  // Retouché, continué ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
   const kept = givenBack.get(key) ?? "";
-  const before = draft.startsWith(kept) ? kept : "";
+  const before = draft === kept || draft.startsWith(`${kept}\n\n`) ? kept : "";
   const head = before ? `${before}\n\n${text}` : text;
   const since = draft.slice(before.length).replace(/^\n+/, "");
   setDraft(key, since.trim() ? `${head}\n\n${since}` : head);

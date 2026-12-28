@@ -251,6 +251,19 @@ describe("commandes « / » (#742)", () => {
     expect(getState().replying[ROOM]?.eventId).toBe("$un");
   });
 
+  it("un texte revenu puis continué est à l'agent : le refus suivant passe devant, sans le couper (#1631)", async () => {
+    const [first, second] = [held(), held()];
+    const one = send(ROOM, null, "Oui");
+    const two = send(ROOM, null, "Bonjour");
+    first.refuse();
+    await one;
+    expect(getState().drafts[ROOM]).toBe("Oui");
+    setDraft(ROOM, "Oui, merci");
+    second.refuse();
+    await two;
+    expect(getState().drafts[ROOM]).toBe("Bonjour\n\nOui, merci");
+  });
+
   it("refusé après un changement de compte : le texte ne passe pas au compte suivant (#1631)", async () => {
     let refuse = () => {};
     refusal = new Promise((resolve) => (refuse = resolve));
