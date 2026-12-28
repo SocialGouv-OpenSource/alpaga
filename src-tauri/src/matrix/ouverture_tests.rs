@@ -21,6 +21,7 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::{
+    SessionTasks,
     messages_tests::received,
     session_tests::{Bench, FauxServeur, PATIENCE, mock_server},
     unread_tests::{OTHER, message, open_session, room, sync, timeline_with},
@@ -271,4 +272,73 @@ async fn les_fichiers_d_un_canal_qui_attend_ne_retiennent_pas_les_autres() {
     assert!(!fichiers.is_finished(), "fichiers donnés sans la réponse du serveur");
     essai.repond();
     finie(fichiers, "fichiers du canal lent").await.unwrap();
+}
+
+/// La liste des membres, demandée à l'ouverture d'un canal, arrive après la déconnexion
+/// (#1612) : aucun nom n'en reste pour la session suivante, et rien n'est redemandé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rien_d_un_canal_ne_survit_a_la_deconnexion() {
+    const TARD: Duration = Duration::from_secs(4);
+    let essai = Essai::new().await;
+    essai.repond();
+    let membre = json!({
+        "type": "m.room.member", "state_key": OTHER, "sender": OTHER, "event_id": "$membre", "room_id": LENT,
+        "origin_server_ts": 1, "content": { "membership": "join", "displayname": "Autre Membre" },
+    });
+    Mock::given(method("GET"))
+        .and(path_regex("/members$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [membre] })).set_delay(TARD))
+        .with_priority(1)
+        .mount(essai.serveur.server())
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex("/logout$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(essai.serveur.server())
+        .await;
+    let service = &essai.bench.service;
+    service.clone().timeline_open(LENT.into(), None).await.unwrap();
+    let membres = |requete: &Request| requete.url.path().ends_with("/members");
+    essai.attendre("membres du canal", membres).await;
+    let demandes = Instant::now();
+
+    tokio::time::timeout(PATIENCE, service.clone().logout()).await.expect("déconnexion sans fin").unwrap();
+    assert!(demandes.elapsed() < TARD, "membres arrivés avant la fin de la déconnexion : l'essai ne prouve rien");
+    let avant = essai.recues(membres).await;
+    tokio::time::sleep(TARD + Duration::from_secs(1)).await;
+    assert_eq!(*service.names.lock().unwrap(), Default::default(), "noms de la session fermée");
+    assert_eq!(essai.recues(membres).await, avant, "membres redemandés après la déconnexion");
+}
+
+/// Prévient quand elle est lâchée.
+struct Temoin(Arc<AtomicBool>);
+
+impl Drop for Temoin {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Les tâches d'une session (#1612) : arrêtées et lâchées quand `end` rend la main. Ce qui
+/// garde l'ancienne session (ses gestionnaires d'événements) ne lance plus rien, et celles
+/// de la session suivante tournent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_taches_s_arretent_avec_leur_session() {
+    let ancienne = SessionTasks::new();
+    let lachee = Arc::new(AtomicBool::new(false));
+    let temoin = Temoin(lachee.clone());
+    ancienne.spawn(async move {
+        let _temoin = temoin;
+        std::future::pending::<()>().await;
+    });
+    ancienne.end().await;
+    assert!(lachee.load(Ordering::Relaxed), "tâche encore en vie après la fin de la session");
+
+    let lance = |taches: &SessionTasks| {
+        let (dire, attendre) = tokio::sync::oneshot::channel();
+        taches.spawn(async move { dire.send(()).unwrap() });
+        tokio::time::timeout(PATIENCE, attendre)
+    };
+    assert!(lance(&ancienne).await.expect("tâche ni lancée ni lâchée").is_err(), "lancée après la fin de sa session");
+    assert!(lance(&SessionTasks::new()).await.unwrap().is_ok(), "la session suivante ne lance plus rien");
 }

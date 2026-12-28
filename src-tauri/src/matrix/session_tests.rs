@@ -891,7 +891,7 @@ async fn trousseau_illisible() {
     let bench = Bench::new();
     bench.store_session("https://matrix.exemple.invalid", "base-actuelle");
     bench.add_store("base-actuelle");
-    bench.seen.locked.store(true, Ordering::Relaxed);
+    bench.lock_keyring();
 
     bench.service.clone().restore().await;
     match bench.service.session_state() {

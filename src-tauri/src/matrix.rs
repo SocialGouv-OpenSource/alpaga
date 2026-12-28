@@ -195,6 +195,7 @@ pub(crate) mod search;
 #[cfg(all(test, desktop, not(sans_tauri)))]
 mod search_tests;
 mod sending;
+mod session_tasks;
 #[cfg(test)]
 mod session_tests;
 mod sso;
@@ -215,6 +216,8 @@ mod verification_tests;
 mod videos;
 #[cfg(desktop)]
 mod wake;
+
+use session_tasks::SessionTasks;
 
 pub use host::Host;
 #[cfg(windows)]
@@ -257,11 +260,11 @@ const REACTION_SENDERS_SHOWN: usize = 50;
 /// Fils dont on demande le nombre de réponses au serveur à l'ouverture d'un
 /// canal (les plus actifs d'abord).
 const THREADS_FETCHED: u32 = 50;
+/// Fichier témoin d'une base locale qu'aucune session ne rouvrira : sa session n'a pas
+/// pu être rangée dans le trousseau (#547), ou elle n'a pas pu s'effacer (#1612).
+const UNSAVED_MARK: &str = "session-non-rangee";
 /// Pages de 50 messages chargées au plus à l'ouverture d'un fil : 2000
 /// réponses, bien au-delà des fils de Tchap.
-/// Fichier témoin d'une base locale dont la session n'a pas pu être rangée
-/// dans le trousseau (#547).
-const UNSAVED_MARK: &str = "session-non-rangee";
 const THREAD_PAGES: usize = 40;
 /// Messages cités cherchés en même temps (#1093).
 const QUOTES_AT_ONCE: usize = 4;
@@ -423,6 +426,8 @@ pub struct MatrixService {
     app: Box<dyn Host>,
     state: StdMutex<SessionState>,
     active: AsyncMutex<Option<Active>>,
+    /// Tâches lancées au fil de la session, arrêtées avec elle (#1612).
+    session_tasks: StdMutex<SessionTasks>,
     me: StdMutex<Option<Me>>,
     login_cancel: StdMutex<Option<Arc<Notify>>>,
     sso_wait: StdMutex<Option<SsoWait>>,
@@ -542,6 +547,7 @@ impl MatrixService {
             alerts,
             state: StdMutex::new(SessionState::Loading),
             active: AsyncMutex::new(None),
+            session_tasks: StdMutex::new(SessionTasks::new()),
             me: StdMutex::new(None),
             login_cancel: StdMutex::new(None),
             sso_wait: StdMutex::new(None),
@@ -724,6 +730,8 @@ impl MatrixService {
             Err(e) => {
                 tracing::warn!("trousseau illisible : {e:#}");
                 // La session et sa base restent : elles reprendront quand l'accès sera accordé.
+                // Seules partent les bases marquées, qui ne resserviront pas.
+                self.cleanup_unsaved_stores();
                 self.session_kept.store(true, Ordering::Relaxed);
                 self.logged_out(Some(format!("Impossible de lire le trousseau\u{a0}: {e}")));
                 return;
@@ -739,8 +747,8 @@ impl MatrixService {
         }
     }
 
-    /// Sans trousseau (#547) : supprime les bases des sessions qui n'ont pas pu
-    /// y être rangées, marquées à leur connexion. Aucune session ne les rouvrira.
+    /// Trousseau absent (#547) ou illisible : supprime les seules bases marquées,
+    /// qu'aucune session ne rouvrira.
     fn cleanup_unsaved_stores(&self) {
         let Ok(root) = self.stores_root() else { return };
         let Ok(entries) = std::fs::read_dir(&root) else { return };
@@ -801,16 +809,30 @@ impl MatrixService {
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
-            Self::erase_store(dir).await;
+            if let Err(error) = Self::erase_store(dir).await {
+                tracing::warn!("base de la connexion abandonnée pas effacée : {error}");
+            }
             return Err(e);
         }
         self.keep_and_start(client, homeserver, store_id, passphrase, false).await
     }
 
     /// Efface la base d'un compte, qui peut être lourde, hors des fils du moteur
-    /// (#1336). Un échec ne se dit pas : le lancement suivant réessaie.
-    async fn erase_store(dir: PathBuf) {
-        let _ = tauri::async_runtime::spawn_blocking(move || std::fs::remove_dir_all(dir)).await;
+    /// (#1336). Un fichier encore ouvert l'en empêche sous Windows : la base est alors
+    /// marquée, et le lancement suivant réessaie, même sans lire le trousseau (#1612).
+    /// Rend l'erreur, pour le journal.
+    async fn erase_store(dir: PathBuf) -> std::io::Result<()> {
+        let erased = tauri::async_runtime::spawn_blocking(move || {
+            std::fs::remove_dir_all(&dir).or_else(|error| {
+                if !dir.exists() {
+                    return Ok(());
+                }
+                // Après l'échec : l'effacement commencé aurait pu emporter la marque.
+                let _ = std::fs::write(dir.join(UNSAVED_MARK), b"");
+                Err(error)
+            })
+        });
+        erased.await.unwrap_or_else(|error| Err(std::io::Error::other(error)))
     }
 
     /// Une fois connecté : range la session dans le trousseau, et l'ouvre.
@@ -931,6 +953,8 @@ impl MatrixService {
     }
 
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
+        let session_tasks = SessionTasks::new();
+        *self.session_tasks.lock().unwrap() = session_tasks.clone();
         // Jeton refusé : abonnement avant la première requête de la session. Le
         // SDK ne garde pas les refus d'avant l'abonnement (#149).
         let session_changes = client.subscribe_to_session_changes();
@@ -952,13 +976,15 @@ impl MatrixService {
         if let Some(alerts) = self.alerts.clone() {
             alerts.session_started(client.rooms().iter().map(|room| room.room_id().to_string()).collect());
             let refresh = self.rooms_refresh.clone();
+            let tasks = session_tasks.clone();
             client
                 .register_notification_handler(move |notification, room, _| {
                     let alerts = alerts.clone();
                     let refresh = refresh.clone();
+                    let tasks = tasks.clone();
                     async move {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
-                        tauri::async_runtime::spawn(async move {
+                        tasks.spawn(async move {
                             let shown = alerts.on_notification(notification, room).await;
                             // Android et Mac : la notification sera retirée quand son salon sera
                             // lu (#491, #787). La liste est recalculée une fois les compteurs du salon
@@ -975,12 +1001,14 @@ impl MatrixService {
         // Mentions récentes (#629) : chaque message que le SDK juge « highlight »
         // (mention, mot-clé, @room), déchiffré, rejoint le journal de l'appareil.
         let journal = Arc::downgrade(&self);
+        let tasks = session_tasks.clone();
         client
             .register_notification_handler(move |notification, room, _| {
                 let journal = journal.clone();
+                let tasks = tasks.clone();
                 async move {
                     if let Some(service) = journal.upgrade() {
-                        tauri::async_runtime::spawn(service.record_mention(notification, room));
+                        tasks.spawn(service.record_mention(notification, room));
                     }
                 }
             })
@@ -993,13 +1021,14 @@ impl MatrixService {
         client.add_event_handler(move |event: Raw<AnyGlobalAccountDataEvent>| {
             let refresh = refresh.clone();
             let service = service.clone();
+            let tasks = session_tasks.clone();
             async move {
                 match event.get_field::<String>("type").ok().flatten().as_deref() {
                     Some(sections::SETTINGS_EVENT) => refresh.notify_one(),
                     Some(saved::SAVED_EVENT) => {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         if let Some(service) = service.upgrade() {
-                            tauri::async_runtime::spawn(service.saved_changed());
+                            tasks.spawn(service.saved_changed());
                         }
                     }
                     _ => {}
@@ -1694,11 +1723,22 @@ impl MatrixService {
         Ok(())
     }
 
+    /// Lance une tâche qui s'arrête avec la session (#1612).
+    fn spawn_in_session(&self, task: impl Future<Output = ()> + Send + 'static) {
+        self.session_tasks.lock().unwrap().spawn(task);
+    }
+
+    async fn end_session_tasks(&self) {
+        let tasks = self.session_tasks.lock().unwrap().clone();
+        tasks.end().await;
+    }
+
     async fn teardown(self: Arc<Self>, error: Option<String>, server_logout: bool) {
         // Avant toute attente : l'app quittée au milieu ne se rouvre pas connectée (#1608).
         self.app.clear_session();
         self.session_kept.store(false, Ordering::Relaxed);
         let mut notice = None;
+        let mut erased = Ok(());
         let _ = tokio::time::timeout(CANCEL_LIMIT, self.verification_cancel()).await;
         // Verrou tenu jusqu'à l'écran de connexion : une connexion attend la fin de
         // l'effacement. Aucune attente ne suit celle de la base.
@@ -1713,6 +1753,7 @@ impl MatrixService {
                 task.abort();
             }
             active.stop_timelines();
+            self.end_session_tasks().await;
             // Synthèse : les listes des modèles en cours tiennent la clé ; elles
             // s'arrêtent avant l'effacement de la base qui la range.
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -1733,7 +1774,7 @@ impl MatrixService {
             }
             let dir = active.store_dir.clone();
             drop(active);
-            Self::erase_store(dir).await;
+            erased = Self::erase_store(dir).await;
         }
         self.forget(|service| &service.saved_cipher);
         if let Some(alerts) = &self.alerts {
@@ -1770,6 +1811,10 @@ impl MatrixService {
             crate::logs::clear();
             let cause = if server_logout { "déconnexion" } else { "session fermée par le serveur" };
             tracing::info!("fin de session ({cause}) : journal effacé");
+        }
+        // Après l'effacement du journal, qui l'emporterait.
+        if let Err(error) = erased {
+            tracing::warn!("base locale pas effacée, le lancement suivant réessaie : {error}");
         }
         self.set_state(SessionState::LoggedOut { error, kept: false, notice });
     }
@@ -1989,7 +2034,7 @@ impl MatrixService {
                             diff.apply(&mut rooms);
                         }
                         if !listed && !self.on_other_server() {
-                            tauri::async_runtime::spawn(self.clone().fetch_access_rules(client.clone()));
+                            self.spawn_in_session(self.clone().fetch_access_rules(client.clone()));
                         }
                         listed = true;
                     }
@@ -2018,7 +2063,7 @@ impl MatrixService {
             // Un salon arrivé dans la liste : sa règle d'accès, s'il n'en a pas (#734). La
             // première liste comprise : la lecture des règles gardées, lancée au premier
             // changement, a pu passer avant qu'il soit rejoint. Rien tant qu'elle n'est pas finie.
-            tauri::async_runtime::spawn(self.clone().fetch_new_access_rules(client.clone()));
+            self.spawn_in_session(self.clone().fetch_new_access_rules(client.clone()));
             if first_build {
                 first_build = false;
                 startup::step(
@@ -2038,7 +2083,7 @@ impl MatrixService {
             let _ = self.app.emit("rooms", update);
             // Les canaux de la synthèse suivent la liste (#1033).
             if self.digest_room_facts(&client, &rows).is_some() {
-                tauri::async_runtime::spawn(self.clone().digest_rooms_listed(client.clone()));
+                self.spawn_in_session(self.clone().digest_rooms_listed(client.clone()));
             }
         }
         drop(controller);
@@ -2072,6 +2117,7 @@ impl MatrixService {
                 task.abort();
             }
             active.stop_timelines();
+            self.end_session_tasks().await;
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -3211,7 +3257,7 @@ impl MatrixService {
                 {
                     let pins = pins.timeline.clone();
                     let this = self.clone();
-                    tauri::async_runtime::spawn(async move {
+                    self.spawn_in_session(async move {
                         let items = pins.items().await;
                         this.emit_pins(&pins, &items).await;
                     });
@@ -3250,20 +3296,23 @@ impl MatrixService {
             let typing =
                 thread_root.is_none().then(|| tauri::async_runtime::spawn(self.clone().typing_task(room.clone())));
             place.insert(TimelineHandle { timeline: timeline.clone(), task, typing });
-            tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
+            self.spawn_in_session(self.clone().load_names(timeline, thread_root.clone()));
         }
         if thread_root.is_none() {
             // Abonnement au salon ouvert, comme dans Element X : la
             // synchronisation y envoie plus de messages récents et l'état
             // affiché à l'écran, dont la liste des messages épinglés.
             active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
-            tauri::async_runtime::spawn(self.clone().refresh_threads(room.clone()));
-            tauri::async_runtime::spawn(self.clone().open_pins(room.clone()));
+            self.spawn_in_session(self.clone().refresh_threads(room.clone()));
+            self.spawn_in_session(self.clone().open_pins(room.clone()));
             if !self.on_other_server()
                 && !self.access_rules.lock().unwrap().contains_key(&room_id)
                 && local_access_rule(&room).await.is_none()
             {
-                tauri::async_runtime::spawn(self.clone().fetch_access_rule(room));
+                let this = self.clone();
+                self.spawn_in_session(async move {
+                    this.fetch_access_rule(room).await;
+                });
             }
         }
         Ok(())
@@ -3315,7 +3364,7 @@ impl MatrixService {
                 && let Some(handle) = &main
             {
                 let timeline = handle.timeline.clone();
-                tauri::async_runtime::spawn(async move { advance_read_marker(&timeline).await });
+                self.spawn_in_session(async move { advance_read_marker(&timeline).await });
             }
             for handle in [main, pins].into_iter().flatten() {
                 handle.abort();
@@ -3507,7 +3556,7 @@ impl MatrixService {
             // peu plus tard ; au-delà, l'erreur va au journal et au bandeau.
             let timeline = timeline.clone();
             let this = self.clone();
-            tauri::async_runtime::spawn(async move {
+            self.spawn_in_session(async move {
                 let mut pages = 0;
                 let mut failures = 0;
                 let outcome = loop {
@@ -3534,7 +3583,7 @@ impl MatrixService {
             });
         } else if items.len() < 30 {
             let timeline = timeline.clone();
-            tauri::async_runtime::spawn(async move {
+            self.spawn_in_session(async move {
                 let _ = timeline.paginate_backwards(50).await;
             });
         }
@@ -3655,14 +3704,14 @@ impl MatrixService {
             unknown.into_iter().filter(|user: &OwnedUserId| asked.insert(user.to_string())).collect()
         };
         if !unknown.is_empty() {
-            tauri::async_runtime::spawn(self.clone().ask_names(room.clone(), thread.map(str::to_owned), unknown));
+            self.spawn_in_session(self.clone().ask_names(room.clone(), thread.map(str::to_owned), unknown));
         }
         let empty_roots: Vec<OwnedEventId> = {
             let mut asked = self.thread_roots_asked.lock().unwrap();
             empty_roots.into_iter().filter(|root| asked.insert(root.to_string())).collect()
         };
         if !empty_roots.is_empty() {
-            tauri::async_runtime::spawn(self.clone().ask_thread_roots(room.clone(), empty_roots));
+            self.spawn_in_session(self.clone().ask_thread_roots(room.clone(), empty_roots));
         }
         // Messages cités hors de la timeline : le SDK les cherche dans son cache,
         // puis auprès du serveur, et met la réponse à jour ; la timeline repart.
@@ -3672,7 +3721,7 @@ impl MatrixService {
             replies.into_iter().filter(|reply| asked.insert((address, reply.clone()))).collect()
         };
         if !replies.is_empty() {
-            tauri::async_runtime::spawn(self.clone().ask_quotes(timeline.clone(), thread.map(str::to_owned), replies));
+            self.spawn_in_session(self.clone().ask_quotes(timeline.clone(), thread.map(str::to_owned), replies));
         }
         // Nouvelle réponse dans un fil : le SDK ne compte que ce qu'il a vu
         // passer, on redemande les nombres au serveur (une fois pour plusieurs).
@@ -3683,7 +3732,7 @@ impl MatrixService {
             if changed && self.threads_due.lock().unwrap().insert(room_id.to_owned()) {
                 let this = self.clone();
                 let room = room.clone();
-                tauri::async_runtime::spawn(async move {
+                self.spawn_in_session(async move {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     this.threads_due.lock().unwrap().remove(room.room_id().as_str());
                     this.refresh_threads(room).await;
@@ -3927,7 +3976,7 @@ impl MatrixService {
         );
         let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), None));
         active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing });
-        tauri::async_runtime::spawn(self.clone().load_names(timeline, None));
+        self.spawn_in_session(self.clone().load_names(timeline, None));
         Ok(())
     }
 
