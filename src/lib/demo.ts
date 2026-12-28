@@ -211,9 +211,12 @@ const UNVERIFIED =
 /**
  * `?mise-a-jour` dans l'adresse (essais, maquettes) : la démo propose Alpaga 9.9.0, pour voir le
  * bandeau et « À propos » (#913). La première installation s'arrête à 50 % sur une erreur ;
- * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre.
+ * « Réessayer » va jusqu'à 100 %, puis attend, comme l'app qui redémarre. Avec
+ * `?mise-a-jour=macos`, elle demande un macOS plus récent que celui du Mac (#1431).
  */
 const UPDATE_OFFERED = typeof location !== "undefined" && new URLSearchParams(location.search).has("mise-a-jour");
+const UPDATE_BLOCKED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).get("mise-a-jour") === "macos";
 /**
  * `?paquet-deb` dans l'adresse (essais, maquettes) : la démo se dit installée par le paquet
  * `.deb`, qui ne se met pas à jour seul, pour voir ce qu'en dit « À propos » (#918).
@@ -2029,7 +2032,11 @@ export function createDemoBackend(): Backend {
       if (AUTOSTART_REFUSED) throw new Error("le système a refusé.");
       autostart = enabled;
     },
-    updateCheck: async () => (UPDATE_OFFERED ? { version: DEMO_UPDATE, notes: DEMO_NOTES } : null),
+    updateCheck: async () => {
+      if (!UPDATE_OFFERED) return null;
+      const needs = UPDATE_BLOCKED ? { minimum: "14", system: "13.6" } : null;
+      return { version: DEMO_UPDATE, notes: DEMO_NOTES, needs };
+    },
     updateInstall: () =>
       new Promise<void>((_, reject) => {
         const total = 40_000_000;

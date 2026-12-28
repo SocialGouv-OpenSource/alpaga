@@ -147,7 +147,7 @@ import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, s
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
 import { RichBody } from "../lib/markdown";
-import { notesOf } from "../lib/releaseNotes";
+import { blockedLine, notesOf } from "../lib/releaseNotes";
 
 interface OverlayProps {
   children: ReactNode;
@@ -2985,6 +2985,8 @@ function updateLine(update: UpdateStatus): string {
       return "Alpaga est à jour.";
     case "available":
       return `Alpaga ${update.version} est disponible.`;
+    case "blocked":
+      return blockedLine(update);
     case "installing":
       return `Installation d’Alpaga ${update.version}…`;
     case "failed":

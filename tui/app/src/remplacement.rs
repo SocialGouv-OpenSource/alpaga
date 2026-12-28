@@ -48,6 +48,7 @@ impl Appli {
             && self.edition.is_none()
             && self.suppression.is_none()
             && self.jointe.is_none()
+            && self.partages.is_none()
             && self.position.is_none()
             && self.rappel.is_none()
             && self.vote.is_none()

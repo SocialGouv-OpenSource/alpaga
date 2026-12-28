@@ -4,13 +4,13 @@
 // la recherche et l'installation réelles (`updates.rs`, greffon de Tauri) ne passent pas ici.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Backend, Channel } from "./types";
+import type { AvailableUpdate, Backend, Channel } from "./types";
 
 const ROOM = "!canal:exemple.org";
 
 const engine = vi.hoisted(() => ({
   /** Recherches en attente de réponse du moteur. */
-  checks: [] as Array<{ resolve: (found: { version: string; notes: string | null } | null) => void; reject: (e: unknown) => void }>,
+  checks: [] as Array<{ resolve: (found: AvailableUpdate | null) => void; reject: (e: unknown) => void }>,
   /** Installations en attente : le moteur n'y répond que par un échec, sinon l'app redémarre. */
   installs: [] as Array<{ reject: (e: unknown) => void }>,
   /** L'écoute de l'avancement, tant que l'installation dure. */
@@ -72,7 +72,7 @@ const update = () => getState().update;
 /** Laisse passer les promesses en cours, sans avancer l'horloge. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
 /** Le moteur répond à la plus ancienne recherche en attente. */
-async function answer(found: { version: string; notes: string | null } | null) {
+async function answer(found: AvailableUpdate | null) {
   engine.checks.shift()?.resolve(found);
   await settle();
 }
@@ -144,6 +144,24 @@ describe("mise à jour de l'app de bureau (#10)", () => {
 
     void checkForUpdate(true);
     await answer({ version: "0.5.0", notes: null });
+    expect(update()).toEqual({ kind: "available", version: "0.5.0", notes: null });
+  });
+
+  it("une version pour un macOS plus récent : dite, jamais installée (#1431)", async () => {
+    const needs = { minimum: "14", system: "13.6" };
+    void checkForUpdate();
+    await answer({ version: "0.5.0", notes: "Notes.", needs });
+    expect(update()).toEqual({ kind: "blocked", version: "0.5.0", ...needs });
+    await installUpdate();
+    // L'écran de secours cherche de nouveau, puis n'installe rien.
+    void updateNow();
+    await answer({ version: "0.5.0", notes: null, needs });
+    expect(update()).toMatchObject({ kind: "blocked" });
+    expect(engine.calls).toEqual(["recherche", "recherche"]);
+
+    // macOS mis à jour : la recherche suivante la propose.
+    void checkForUpdate(true);
+    await answer({ version: "0.5.0", notes: null, needs: null });
     expect(update()).toEqual({ kind: "available", version: "0.5.0", notes: null });
   });
 

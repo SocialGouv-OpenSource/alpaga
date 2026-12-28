@@ -87,7 +87,7 @@ a_supprimer() {
 adresse_donne() { # adresse_donne <vX.Y.Z>
   local _
   for _ in $(seq 1 24); do
-    lue=$(curl -fsSL --max-time 20 "https://github.com/$DEPOT/releases/latest/download/latest.json" 2>/dev/null | jq -r .version 2>/dev/null || true)
+    lue=$(curl --proto '=https' -fsSL --max-time 20 "https://github.com/$DEPOT/releases/latest/download/latest.json" 2>/dev/null | jq -r .version 2>/dev/null || true)
     [ "v$lue" != "$1" ] || return 0
     sleep "$ATTENTE"
   done
@@ -183,7 +183,7 @@ if [ "$latest" = "$tag" ]; then
   done <<<"$fichiers"
   gh release download "$precedente" -R "$DEPOT" -D "$travail" -p latest.json -p '*.sig' ||
     { echo "$precedente n'a pas de latest.json : retrait refusé, rien n'est changé." >&2; exit 1; }
-  if ! "$ici/verifier-latest-json.sh" "$precedente" "https://github.com/$DEPOT/releases/download/$precedente" "$travail"; then
+  if ! "$ici/verifier-latest-json.sh" --sans-archives "$precedente" "https://github.com/$DEPOT/releases/download/$precedente" "$travail"; then
     echo "Le latest.json de $precedente est faux : retrait refusé, rien n'est changé." >&2
     exit 1
   fi
