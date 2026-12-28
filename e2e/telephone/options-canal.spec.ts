@@ -26,6 +26,19 @@ async function optionsDepuisLaListe(page: Page, nom: string) {
   return options(page);
 }
 
+/** Retient dans la page ce que l'app ouvre dans le navigateur : en mode démo, `window.open`. */
+async function noterLesOuvertures(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __ouverts: string[]; open: (url?: string | URL) => Window | null };
+    w.__ouverts = [];
+    w.open = (url?: string | URL) => {
+      w.__ouverts.push(String(url));
+      return null;
+    };
+  });
+}
+const ouvertures = (page: Page) => page.evaluate(() => (window as unknown as { __ouverts: string[] }).__ouverts);
+
 test("toucher le nom du canal, « Fichiers du canal » : ses fichiers, les plus récents d'abord, filtrés par genre ; le retour du système rend le canal (#985)", async ({
   page,
   depart,
@@ -223,4 +236,32 @@ test("seul administrateur : la fenêtre conseille de donner ce rôle avant de pa
   await expect(conversation).toBeHidden();
   await expect(rangee(page, "Karim Benali")).toHaveCount(0);
   await expect(rangee(page, "Nadia Haddad")).toBeVisible();
+});
+
+test("réunion Visio du canal : depuis la liste, « Réunion Visio » ouvre le canal ; sans salle, « Lancer » pose son lien et l'ouvre ; avec une salle, « Rejoindre » l'ouvre (#961)", async ({
+  page,
+  depart,
+}) => {
+  await noterLesOuvertures(page);
+  await ouvrirDemo(page, depart);
+  // Canal jamais ouvert : ses épinglés ne sont pas tous lus, on ne sait pas s'il a une salle.
+  // « Réunion Visio » ouvre le canal, et sa feuille se rouvre : sans salle, on peut en lancer une.
+  await (await optionsDepuisLaListe(page, "général")).getByRole("button", { name: "Réunion Visio", exact: true }).tap();
+  const general = page.getByRole("region", { name: "#général", exact: true });
+  await expect(general).toBeVisible();
+  await options(page).getByRole("button", { name: "Lancer une réunion Visio" }).tap();
+  await expect(options(page)).toBeHidden();
+  // Le lien d'une nouvelle salle part dans le canal, et le navigateur l'ouvre.
+  await expect.poll(() => ouvertures(page)).toHaveLength(1);
+  const salle = (await ouvertures(page))[0];
+  await expect(general.locator(".msg[data-id]").filter({ hasText: salle })).toHaveCount(1);
+
+  // Une salle associée : on la rejoint, et rien ne part dans le canal.
+  await general.getByRole("button", { name: "Retour aux canaux" }).tap();
+  const migration = await ouvrirCanal(page, "migration-tchap");
+  await migration.getByRole("button", { name: /^#migration-tchap/ }).tap();
+  await options(page).getByRole("button", { name: "Rejoindre la réunion Visio" }).tap();
+  await expect(options(page)).toBeHidden();
+  await expect.poll(() => ouvertures(page)).toEqual([salle, "https://visio.numerique.gouv.fr/mig-tcha-pdx"]);
+  await expect(migration.locator(".msg[data-id]").filter({ hasText: "rejoignez la salle" })).toHaveCount(0);
 });

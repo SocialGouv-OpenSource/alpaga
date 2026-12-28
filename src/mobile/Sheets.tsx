@@ -1,7 +1,7 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
 // une réaction), canal, équipe, lien.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EmojiPicker } from "../components/EmojiPickerLazy";
 import {
   IconAlert,
@@ -32,6 +32,7 @@ import {
   IconUnread,
   IconUserPlus,
   IconUsers,
+  IconVideo,
 } from "../components/icons";
 import { PersonDetails, usePersonEmail, type PersonRef } from "../components/PersonCard";
 import { Avatar, channelName } from "../components/ui";
@@ -39,6 +40,8 @@ import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview, stripReplyFallback } from "../lib/format";
+import { openExternal } from "../lib/links";
+import { PINS_WAIT_MS, pinnedLinks } from "../lib/pinned";
 import { messagePermalink } from "../lib/permalinks";
 import {
   channelById,
@@ -57,6 +60,7 @@ import {
   channelTitle,
   getState,
   isDirect,
+  launchVisio,
   linkServers,
   loadNotificationPrefs,
   markUnreadFrom,
@@ -100,7 +104,7 @@ import {
 } from "../lib/reactions";
 import { PINNABLE, type Channel, type Message, type NotificationPrefs, type NotifyMode, type Section } from "../lib/types";
 import { IconCamera, IconPhone, IconPhotos } from "./icons";
-import { closeSheet, useNav, type Sheet } from "./nav";
+import { closeSheet, openSheet, useNav, type Sheet } from "./nav";
 import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachment } from "./keep";
 import { LinkSheet } from "./LinkSheet";
 import { SYSTEM_COPY_FEEDBACK } from "./platform";
@@ -539,6 +543,18 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
+  // La réunion Visio du canal (#961), comme le bouton de l’en-tête au bureau (#843) : sa salle si
+  // elle est associée, sinon en lancer une ; l’une ou l’autre s’ouvre dans le navigateur. Épinglés
+  // pas encore tous lus (#1382), et aucune salle connue : une salle est peut-être associée, on
+  // attend pour le savoir, cinq secondes au plus.
+  const pins = useStore((s) => s.pins[roomId]);
+  const salle = useMemo(() => pinnedLinks(pins?.items ?? []).visio?.href ?? null, [pins]);
+  const [waitedEnough, setWaitedEnough] = useState(false);
+  useEffect(() => {
+    if (salle || pins?.complete) return;
+    const timer = window.setTimeout(() => setWaitedEnough(true), PINS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [salle, pins?.complete]);
   // Les choix d’une feuille sont des boutons radio, dans un groupe nommé par son titre
   // (#387) : une feuille est une fenêtre, pas un menu, et VoiceOver et TalkBack pouvaient
   // taire l’état coché d’un menuitemradio hors de son menu.
@@ -579,6 +595,15 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   const files = () => (fromList ? void openChannel(c.id, true).then(() => openFiles(c.id)) : openFiles(c.id));
   // Les messages épinglés du canal (#957) : le même panneau qu'au bureau, en couche.
   const epingles = () => (fromList ? void openChannel(c.id, true).then(() => openPins(c.id)) : openPins(c.id));
+  // « Lancer » : la salle est tirée, son lien posé dans le canal, puis le navigateur l’ouvre (#961).
+  const lancer = async () => {
+    const issue = await launchVisio(c.id);
+    if ("error" in issue) notify(issue.error);
+    else openExternal(issue.url);
+  };
+  // Depuis la liste, le canal n’est pas ouvert et ses épinglés ne sont pas lus : il s’ouvre, et sa
+  // feuille se rouvre, qui sait alors quoi proposer.
+  const depuisLaListe = () => void openChannel(c.id, true).then(() => openSheet({ kind: "channel", roomId: c.id }));
   return (
     <>
       <div className="m-sheet-title">{channelTitle(c)}</div>
@@ -612,6 +637,17 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
       )}
       {!c.invited && (
         <Action icon={<IconPin size={20} />} label="Messages épinglés" onClick={epingles} />
+      )}
+      {/* La réunion Visio du canal. Sans salle connue, rien ne se propose tant que les épinglés ne
+          sont pas tous lus : en lancer une autre serait en créer une de trop. */}
+      {!c.invited && salle && (
+        <Action icon={<IconVideo size={20} />} label="Rejoindre la réunion Visio" onClick={() => openExternal(salle)} />
+      )}
+      {!c.invited && !salle && fromList && (
+        <Action icon={<IconVideo size={20} />} label="Réunion Visio" onClick={depuisLaListe} />
+      )}
+      {!c.invited && !salle && !fromList && (pins?.complete || waitedEnough) && (
+        <Action icon={<IconVideo size={20} />} label="Lancer une réunion Visio" onClick={() => void lancer()} />
       )}
       {!isDirect(c) && !c.invited && (
         <Action icon={<IconUserPlus size={20} />} label="Inviter des personnes" onClick={() => openModal("invite", c.id)} />
