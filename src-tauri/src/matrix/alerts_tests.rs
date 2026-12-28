@@ -284,6 +284,7 @@ async fn de_la_synchronisation_a_la_banniere() {
             title: "autre".into(),
             body: "Tu as une minute ?".into(),
             room_id: Some(DIRECT.into()),
+            thread_root: None,
             sound: true
         }
     );
@@ -302,7 +303,15 @@ async fn de_la_synchronisation_a_la_banniere() {
         ],
     )
     .await;
-    assert_eq!(shown("autre\u{a0}: Une question pour toi").await.room_id.as_deref(), Some(CHANNEL));
+    let question = shown("autre\u{a0}: Une question pour toi").await;
+    assert_eq!((question.room_id.as_deref(), question.thread_root), (Some(CHANNEL), None));
+
+    // Une réponse dans un fil : la bannière porte ce fil, que son clic ouvrira (#1646).
+    let mut answer = message("$reponse", OTHER, now, "Une réponse pour toi", mention.clone());
+    answer["content"]["m.relates_to"] = json!({ "rel_type": "m.thread", "event_id": "$racine" });
+    receive("s3-fil", CHANNEL, vec![answer]).await;
+    let answer = shown("autre\u{a0}: Une réponse pour toi").await;
+    assert_eq!((answer.room_id.as_deref(), answer.thread_root.as_deref()), (Some(CHANNEL), Some("$racine")));
 
     // La conversation ouverte, la fenêtre derrière une autre : la bannière part.
     // La fenêtre au premier plan : la personne lit le message, pas de bannière.
@@ -318,6 +327,12 @@ async fn de_la_synchronisation_a_la_banniere() {
     all.sort();
     assert_eq!(
         all,
-        ["Et maintenant ?", "Tu as une minute ?", "autre\u{a0}: Encore toi", "autre\u{a0}: Une question pour toi"]
+        [
+            "Et maintenant ?",
+            "Tu as une minute ?",
+            "autre\u{a0}: Encore toi",
+            "autre\u{a0}: Une question pour toi",
+            "autre\u{a0}: Une réponse pour toi"
+        ]
     );
 }

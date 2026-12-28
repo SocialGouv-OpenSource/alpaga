@@ -1416,6 +1416,8 @@ export function createDemoBackend(): Backend {
       if (!first?.eventId) throw new Error("aucun message à partir de cette date.");
       return first.eventId;
     },
+    threadOf: async (_roomId, eventId) =>
+      Object.keys(replies).find((root) => replies[root].some((m) => m.eventId === eventId)) ?? null,
     timelinePaginateForward: async () => true,
     uploadLimit: async () => 20 * 1024 * 1024,
     // Dans un navigateur, c’est lui qui demande le micro (#964).

@@ -51,8 +51,12 @@ mod tests {
 
     #[test]
     fn la_banniere_porte_son_lien_et_son_son() {
-        let xml =
-            toast_xml("Camille <Dupont>", "Tu viens & tu ramènes \"ça\" ?", &crate::matrix::room_link("!a:b"), true);
+        let xml = toast_xml(
+            "Camille <Dupont>",
+            "Tu viens & tu ramènes \"ça\" ?",
+            &crate::matrix::room_link("!a:b", None),
+            true,
+        );
         assert!(
             xml.starts_with(r#"<toast activationType="protocol" launch="fr.gouv.social.alpaga://salon?id=%21a%3Ab">"#),
             "{xml}"

@@ -36,7 +36,7 @@ use serde::Serialize;
 
 use super::{
     Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,
-    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name, receipts,
+    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, extract_thread_root, fallback_name, receipts,
 };
 use crate::model::{Message, ThreadInfo};
 
@@ -58,6 +58,8 @@ const MIN_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Pendant une passe, la liste est renvoyée à l'interface tous les N salons.
 const EMIT_EVERY: usize = 10;
+/// Un lien n'attend pas plus la réponse du serveur : il s'ouvre dans le canal.
+const LINK_PATIENCE: Duration = Duration::from_secs(3);
 
 /// Fil où l'utilisateur a participé, avec sa racine.
 #[derive(Clone, Debug, Serialize)]
@@ -261,6 +263,17 @@ impl MatrixService {
             List::Mine => &self.participated,
             List::All => &self.team_threads,
         }
+    }
+
+    /// La racine du fil où est ce message, pour un lien qui n'en dit rien (#1646).
+    /// `None` : il est dans le canal, racine d'un fil comprise.
+    pub async fn thread_of(&self, room_id: String, event_id: String) -> Result<Option<String>> {
+        let client = self.client().await?;
+        let room = client.get_room(&RoomId::parse(&room_id)?).context("salon inconnu")?;
+        let event_id = EventId::parse(&event_id)?;
+        let event = room.load_or_fetch_event(&event_id, None);
+        let event = tokio::time::timeout(LINK_PATIENCE, event).await.context("le serveur tarde")??;
+        Ok(extract_thread_root(event.raw()).map(|root| root.to_string()))
     }
 
     /// Redemande tout de suite les fils d'un salon (réponse envoyée, fil lu,

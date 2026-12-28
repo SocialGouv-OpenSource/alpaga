@@ -243,6 +243,12 @@ async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String)
     service.inner().clone().timeline_focus(room_id, event_id).await.map_err(fail)
 }
 
+/// Le fil où est un message, pour un lien qui n'en dit rien (#1646).
+#[tauri::command]
+async fn thread_of(service: Service<'_>, room_id: String, event_id: String) -> Result<Option<String>, String> {
+    service.thread_of(room_id, event_id).await.map_err(fail)
+}
+
 /// Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms).
 #[tauri::command]
 async fn event_at(service: Service<'_>, room_id: String, ts: u64) -> Result<String, String> {
@@ -1226,6 +1232,7 @@ pub fn run() {
             timeline_paginate,
             timeline_focus,
             event_at,
+            thread_of,
             allow_microphone_once,
             microphone_done,
             timeline_paginate_forward,
