@@ -95,7 +95,7 @@ Les nouveautés de chaque version sont décrites dans les [notes de version](../
 2. La page de connexion de Tchap s’ouvre dans votre navigateur. Connectez-vous comme d’habitude. À la fin, acceptez d’ouvrir Alpaga. Alpaga ne voit jamais votre mot de passe. Si le navigateur ne s’ouvre pas, l’écran « Connexion en cours » d’Alpaga donne le lien : « Copier le lien », puis collez-le dans votre navigateur.
 3. Alpaga vous demande de vérifier cette session. Sans cette vérification, vous ne pourriez pas lire vos messages chiffrés. Vous avez trois choix :
    - **Vérifier avec un autre appareil.** Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur, et acceptez la demande de vérification. Les deux appareils affichent alors une suite d’emojis : s’ils sont les mêmes, dans le même ordre, confirmez. Rien ne s’affiche ? Laissez Tchap ouvert quelques secondes sur l’autre appareil, puis cliquez sur « Renvoyer la demande ».
-   - **Saisir ma clé de récupération.** Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es ».
+   - **Saisir ma clé de récupération.** Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es ». Si le serveur ne répond pas, Alpaga le dit : votre clé n’a pas été refusée, elle reste dans le champ, et il suffit de réessayer.
    - **Plus tard.** Vous pourrez vérifier la session ensuite, depuis le menu de votre compte : « Vérifier cette session ».
 4. Sur ordinateur, à la première connexion, un court accueil en trois écrans vous montre où trouver vos canaux, les raccourcis utiles et les réglages de notification. Passez-le si vous voulez : il ne revient pas, et vous le retrouvez dans le menu de votre compte, sous « Découvrir Alpaga ».
 
@@ -202,7 +202,8 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 ## Messages directs
 
-- Pour écrire à quelqu’un, cliquez sur « Nouveau message », dans la section Messages directs, et cherchez la personne dans l’annuaire de Tchap.
+- Pour écrire à quelqu’un, cliquez sur « Nouveau message », dans la section Messages directs, et cherchez la personne par son nom.
+- Dans toutes les recherches de personnes, les personnes que vous connaissez viennent en premier : celles de vos conversations privées, les plus récentes en tête, puis les membres des canaux de l’équipe ouverte. L’annuaire de Tchap s’ajoute dessous dès qu’il répond. D’un canal que vous n’avez jamais ouvert sur cet appareil, Alpaga ne connaît souvent que les personnes qui y ont écrit récemment : les autres se trouvent par l’annuaire. Une personne que vous ignorez ne se trouve que par l’annuaire.
 - Si vous avez déjà une conversation avec elle, cette conversation s’ouvre. Sinon, elle n’est créée qu’à votre premier message.
 - Cliquez sur le nom ou la photo de l’auteur d’un message (au téléphone, touchez-les) : sa fiche s’ouvre, avec son adresse e-mail à copier et un bouton « Envoyer un message ».
 
@@ -213,7 +214,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - ouvert à toute l’équipe, ou sur invitation ;
   - ouvert ou non aux externes. Ce dernier choix est définitif.
 - **Gérer un canal.** Le menu du canal permet, selon vos droits :
-  - d’inviter des personnes, par l’annuaire ou par adresse e-mail ;
+  - d’inviter des personnes, par leur nom ou par adresse e-mail. Sans rien taper, la fenêtre propose déjà des personnes que vous connaissez et qui ne sont pas dans le canal ;
   - de voir les membres, de changer leur rôle ou de les retirer. « Filtrer les membres » montre d’abord les personnes dont le nom correspond, puis celles de l’organisation cherchée ;
   - de modifier le nom et la description ;
   - de copier le lien du canal ;

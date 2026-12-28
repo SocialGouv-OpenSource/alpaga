@@ -50,7 +50,7 @@ use matrix_sdk_ui::{
 };
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
-use super::{Arc, MatrixService};
+use super::{Arc, MatrixService, sync_loops::Synchro};
 
 /// Premier délai avant une relance.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
@@ -129,7 +129,7 @@ impl MatrixService {
     }
 
     /// Après une coupure : voir le haut du module.
-    pub(super) async fn recovery_task(self: Arc<Self>, client: Client, sync: Arc<SyncService>) {
+    pub(super) async fn recovery_task(self: Arc<Self>, client: Client, sync: Arc<Synchro>) {
         let mut errors = client.send_queue().subscribe_errors();
         let mut updates = client.send_queue().subscribe();
         let mut states = sync.state();
@@ -262,8 +262,11 @@ impl MatrixService {
 
 /// Arrête la synchronisation, et redonne l'ordre tant qu'elle ne s'arrête pas (#1609).
 /// Le SDK l'envoie à une boucle qui ne l'écoute qu'à son premier passage : donné juste
-/// après le départ, l'ordre se perd, et le SDK attend une boucle qui continue.
-pub(super) async fn stop_sync(sync: Arc<SyncService>) {
+/// après le départ, l'ordre se perd, et le SDK attend une boucle qui continue. L'ordre
+/// attend donc que les deux boucles écoutent : à celle du chiffrement, il ne se redonne pas
+/// (#1636).
+pub(super) async fn stop_sync(sync: Arc<Synchro>) {
+    sync.listening().await;
     let mut stop = std::pin::pin!(sync.stop());
     loop {
         tokio::select! {
