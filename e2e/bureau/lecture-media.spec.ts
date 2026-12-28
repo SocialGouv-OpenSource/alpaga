@@ -10,13 +10,7 @@ const ecouter = (page: Page, secondes: number, dureeConnue = true) =>
 /** Pareil pour une vidéo de 30 secondes. */
 const regarder = (page: Page) => lire(page, { nom: "visite.webm", type: "video/webm", base64: VIDEO }, "Regarder", "Vidéo");
 
-async function lire(
-  page: Page,
-  fichier: { nom: string; type: string; base64: string },
-  verbe: string,
-  genre: string,
-  dureeConnue = true,
-) {
+async function ouvrirLecteur(page: Page, fichier: { nom: string; type: string; base64: string }, verbe: string, genre: string) {
   const zone = page.getByRole("main");
   await joindre(zone.locator('input[type="file"]'), [fichier]);
   // Entrée n'envoie que ce qui est déjà joint (#1034) : attendre le fichier dans la zone de saisie.
@@ -25,8 +19,19 @@ async function lire(
   const bouton = zone.getByRole("button", { name: `${verbe} ${fichier.nom}` });
   await bouton.click();
   await expect(bouton).toHaveCount(0);
-  const lecteur = zone.getByRole("group", { name: `${genre} ${fichier.nom}` });
-  // Prêt : la durée est connue, et la lecture a commencé d'elle-même.
+  return zone.getByRole("group", { name: `${genre} ${fichier.nom}` });
+}
+
+/** Pareil, et attend que la lecture soit lancée. */
+async function lire(
+  page: Page,
+  fichier: { nom: string; type: string; base64: string },
+  verbe: string,
+  genre: string,
+  dureeConnue = true,
+) {
+  const lecteur = await ouvrirLecteur(page, fichier, verbe, genre);
+  // Prêt : la durée est connue, et la lecture est partie d'elle-même (sans durée, elle attend encore la recherche).
   if (dureeConnue) await expect(lecteur).toContainText(" / ");
   await expect(lecteur.getByRole("button", { name: "Pause" })).toBeVisible();
   return lecteur;
@@ -148,9 +153,9 @@ for (const [cas, deplacement] of [
     }, deplacement);
     await ouvrirDemo(page, depart);
     const lecteur = await ecouter(page, 60, false);
-    const temps = () => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime);
-    await expect.poll(temps).toBeGreaterThan(1);
-    expect(await temps()).toBeLessThan(20);
+    // Pendant la recherche, la position est au bout (60) : attendre la vraie lecture, près du début.
+    const pres = (el: HTMLAudioElement) => !el.paused && el.currentTime > 1 && el.currentTime < 20;
+    await expect.poll(() => lecteur.locator("audio").evaluate(pres)).toBe(true);
     await expect(lecteur.getByRole("button", { name: "Pause" })).toBeVisible();
     const enDeplacement = await page.evaluate(() => (window as unknown as { enDeplacement: boolean[] }).enDeplacement);
     expect(enDeplacement).not.toContain(true);
@@ -192,12 +197,16 @@ test("au clavier, une touche part de la dernière position demandée, même si l
     await position.press(touche);
     await expect(position).toHaveAttribute("aria-valuetext", `${dit} sur 1 minute 20 secondes`);
   }
+  // Du bout, la lecture revient au début une seule fois, puis part.
+  await position.press("End");
+  await lecteur.getByRole("button", { name: "Lire" }).click();
+  await expect.poll(() => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.paused)).toBe(false);
 });
 
-test("« Pause » pendant que la lecture attend la fin d'un déplacement : le son ne repart pas (#1590)", async ({ page, depart }) => {
-  // Retient les fins de déplacement (`seeked`) quand l'essai le demande, puis les rend.
-  await page.addInitScript(() => {
-    const w = Object.assign(window, { retenir: false, retenus: [] as EventTarget[] });
+/** Retient les fins de déplacement (`seeked`) après `retenir`, ou dès le départ ; `rendre` les donne. */
+async function finsDeDeplacement(page: Page, desLeDepart = false) {
+  await page.addInitScript((desLeDepart) => {
+    const w = Object.assign(window, { retenir: desLeDepart, retenus: [] as EventTarget[] });
     document.addEventListener(
       "seeked",
       (e) => {
@@ -207,7 +216,7 @@ test("« Pause » pendant que la lecture attend la fin d'un déplacement : le so
       },
       true,
     );
-  });
+  }, desLeDepart);
   const retenir = () => page.evaluate(() => void Object.assign(window, { retenir: true }));
   const rendre = async () => {
     await page.waitForFunction(() => (window as unknown as { retenus: EventTarget[] }).retenus.length > 0);
@@ -217,6 +226,11 @@ test("« Pause » pendant que la lecture attend la fin d'un déplacement : le so
       w.retenus.splice(0).forEach((son) => son.dispatchEvent(new Event("seeked")));
     });
   };
+  return { retenir, rendre };
+}
+
+test("« Pause » pendant que la lecture attend la fin d'un déplacement : le son ne repart pas (#1590)", async ({ page, depart }) => {
+  const { retenir, rendre } = await finsDeDeplacement(page);
   await ouvrirDemo(page, depart);
   const lecteur = await ecouter(page, 80);
   const lire = lecteur.getByRole("button", { name: "Lire" });
@@ -244,6 +258,20 @@ test("« Pause » pendant que la lecture attend la fin d'un déplacement : le so
   await rendre();
   await expect.poll(enPause).toBe(false);
   await expect(pause).toBeVisible();
+});
+
+test("« Pause » pendant la recherche de la durée : le son ne part pas (#1590)", async ({ page, depart }) => {
+  const { rendre } = await finsDeDeplacement(page, true);
+  await page.addInitScript(() => Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => Infinity }));
+  await ouvrirDemo(page, depart);
+  const son = { nom: "note-vocale.wav", type: "audio/wav", base64: silence(60) };
+  const lecteur = await ouvrirLecteur(page, son, "Écouter", "Son");
+  // La lecture demandée à l'ouverture attend la durée : le bouton dit déjà « Pause ».
+  await lecteur.getByRole("button", { name: "Pause" }).click();
+  await rendre();
+  await page.waitForTimeout(1_000);
+  await expect(lecteur.getByRole("button", { name: "Lire" })).toBeVisible();
+  expect(await lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
 });
 
 test("une vidéo se regarde dans la conversation, avec les mêmes commandes (#1484)", async ({ page, depart }) => {
