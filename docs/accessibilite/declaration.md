@@ -22,13 +22,13 @@ Cette déclaration d’accessibilité s’applique à **Alpaga**, l’applicatio
 
 ## État de conformité
 
-Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2, en raison des non-conformités énumérées ci-dessous.
+Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2 : un critère applicable reste à vérifier (4.13).
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **96 % des critères évalués du RGAA version 4.1.2 sont respectés** :
-- 65 critères conformes ;
-- 3 non conformes ;
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **100 % des critères évalués du RGAA version 4.1.2 sont respectés** :
+- 68 critères conformes ;
+- aucun non conforme ;
 - 37 non applicables ;
 - 1 critère encore à vérifier (4.13), hors du taux.
 
@@ -38,11 +38,9 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-Elles concernent toutes la lecture d’un son ou d’une vidéo dans l’application sur Mac, avec le lecteur fourni par le système :
+Aucune connue à ce jour.
 
-- La durée n’est pas assez contrastée (critère 3.2).
-- Le bouton qui coupe le son disparaît quand la place manque, par exemple dans un fil de discussion (critère 4.11).
-- Le focus ne se voit pas sur le curseur de lecture, ni sur celui du volume d’une vidéo (critère 10.7).
+Un critère reste à vérifier : l’utilisation du lecteur de sons et de vidéos avec un lecteur d’écran (critère 4.13).
 
 ### Dérogations pour charge disproportionnée
 

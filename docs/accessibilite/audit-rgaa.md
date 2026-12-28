@@ -30,33 +30,30 @@ Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nom
 - **Règle retenue pour un texte coupé par « … »** (10.4, 10.11, 10.12) : il est accepté si le texte entier se lit sans souris, sur le même écran ou un écran plus loin. Une infobulle seule ne suffit pas.
 - **Ajouté** : le retour depuis le bord gauche sur l’iPhone (#1447), aux lignes 13.10 et 13.11.
 
+**28 décembre 2026, lecteur des sons et des vidéos** (`main` avec #1484) : l’app a ses propres commandes de lecture, les mêmes partout.
+- **Les trois derniers critères non conformes redeviennent conformes** : 3.2, 4.11 et 10.7.
+- **Mesuré** sur un son et une vidéo, dans Chromium et WebKit, en clair et en sombre : contraste des textes, nom et focus de chaque commande au clavier, place des commandes dans une fenêtre de 1280 à 320 px. Au téléphone : cibles de 44 px, et texte à 200 % sur 320 px pour un son.
+- **Pas essayé** : l’app construite, un vrai téléphone, un lecteur d’écran. Le critère 4.13 reste donc à vérifier.
+
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
 ## Résultat
 
 | | Critères |
 |---|---|
-| Conformes (C) | 65 |
-| Non conformes (NC) | 3 |
+| Conformes (C) | 68 |
+| Non conformes (NC) | 0 |
 | Non applicables (NA) | 37 |
 | À vérifier sur appareil (AV) | 1 |
 
-**Taux de conformité : 96 % des critères évalués** (65 sur 68). Alpaga est **partiellement conforme**. Le critère à vérifier (4.13) n’entre pas dans le taux.
+**Taux de conformité : 100 % des critères évalués** (68 sur 68). Le critère à vérifier (4.13) n’entre pas dans le taux. Tant qu’il ne l’est pas, Alpaga reste déclaré **partiellement conforme** : « totalement conforme » demande que tous les critères applicables soient vérifiés.
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
 - un seul écran en échec suffit à le rendre non conforme ;
 - il n’est non applicable que s’il l’est partout.
 
-Les trois non-conformités ont la même cause et le même ticket, #1484 : le lecteur natif de WebKit, dans l’app Mac. Vu dans le WebKit des essais, sur Mac ; pas encore dans l’app construite.
-
-| Critère | Défaut |
-|---|---|
-| 3.2 | La durée est à environ 3:1, pour 4,5:1 demandés |
-| 4.11 | Là où le lecteur fait moins de 420 px, WebKit cache le bouton du son : dans le panneau d’un fil, une fenêtre étroite ou un texte agrandi |
-| 10.7 | Le focus ne se voit pas sur le curseur de lecture, ni sur celui du volume d’une vidéo |
-
-Le RGAA n’a pas d’exception pour les commandes du navigateur sur ces trois critères. Seules des commandes à nous les régleraient ; ce n’est pas prévu pour l’instant (P3).
+Aucune non-conformité connue. Les trois dernières (3.2, 4.11 et 10.7) venaient du lecteur natif de WebKit, dans l’app Mac ; il est remplacé (#1484).
 
 Un critère redevient conforme quand tous ses tickets sont corrigés et que l’écran a été mesuré de nouveau. Le résultat reste à confirmer avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)).
 
@@ -137,7 +134,7 @@ Depuis le 27 décembre 2026, s’y ajoutent les volets et les fenêtres du burea
 | Critère | Résultat | Constat |
 |---|---|---|
 | 3.1 Information pas seulement par la couleur | C | Les liens du texte des messages sont soulignés, au repos comme au survol, en clair comme en sombre : la couleur n’est pas seule. C’était déjà le style par défaut du navigateur ; #195 l’écrit dans le style d’Alpaga. Une version précédente de cette grille les disait distingués par leur seule couleur : c’était une erreur de constat. Le reste est conforme : rangée ouverte (filet, #171), onglet actif du téléphone (trait, #171), non-lus (gras et pastille chiffrée). → #180 |
-| 3.2 Contraste du texte | NC | Dans l’app Mac, la durée du lecteur de sons et de vidéos est en blanc sur gris moyen, à environ 3:1 (#1484).<br>Le reste est conforme. Mesuré dans Chromium, en clair et en sombre, après corrections (#30, #171) : plus aucun texte sous 4,5:1. Les couleurs sont les mêmes dans WebKit. Depuis #315, les essais mesurent aussi, en clair et en sombre, le tiroir des équipes, la barre du bas, le sélecteur d’emoji et les pastilles de réaction : rien sous 4,5:1. Depuis #433, aussi les pièces jointes et l’image en grand. Le type en pastille d’un fichier (« PDF ») sort de la mesure : il répète la ligne du dessous et il est caché aux lecteurs d’écran. Il reste pâle en sombre (#434). |
+| 3.2 Contraste du texte | C | Mesuré dans Chromium, en clair et en sombre, après corrections (#30, #171) : plus aucun texte sous 4,5:1. Les couleurs sont les mêmes dans WebKit. Depuis #315, les essais mesurent aussi, en clair et en sombre, le tiroir des équipes, la barre du bas, le sélecteur d’emoji et les pastilles de réaction : rien sous 4,5:1. Depuis #433, aussi les pièces jointes et l’image en grand. Le type en pastille d’un fichier (« PDF ») sort de la mesure : il répète la ligne du dessous et il est caché aux lecteurs d’écran. Il reste pâle en sombre (#434).<br>Lecteur des sons et des vidéos (#1484) : la durée est à 9,7:1 au moins, en clair et en sombre. Avant, celle du lecteur de WebKit était à environ 3:1. |
 | 3.3 Contraste des composants et éléments graphiques | C | Bords des champs à 3:1 au moins (#171), focus de 3,4 à 5,6:1, icônes au-dessus de 3:1. |
 
 ### 4. Multimédia
@@ -145,8 +142,8 @@ Depuis le 27 décembre 2026, s’y ajoutent les volets et les fenêtres du burea
 | Critère | Résultat | Constat |
 |---|---|---|
 | 4.1 à 4.10, 4.12 | NA | L’interface n’a ni vidéo ni son à elle. Les médias envoyés par les utilisateurs sont des contenus de tiers ; ils ne se lancent que sur « Écouter » ou « Regarder ». Les sons des notifications sont ceux du système. |
-| 4.11 Contrôle des médias | NC | Depuis #779, l’app lit elle-même les vidéos et les sons reçus, avec les commandes du navigateur (`controls`).<br>Dans WebKit, l’app Mac, le bouton du son est caché quand le lecteur fait moins de 420 px (#1484). Depuis #1492, il est là dès que la place le permet. Lecture et pause répondent au clavier, et Tab ressort du lecteur.<br>Dans Chromium, l’app Windows : conforme. Lecture, position, volume et coupure du son répondent au clavier.<br>Pas essayé sur un téléphone, ni sous Linux. |
-| 4.13 Médias et technologies d’assistance | AV | Le lecteur a un nom, « Vidéo … », « Son … » ou « Réécouter le message vocal ». Le nom de chaque commande vient du navigateur : à écouter avec VoiceOver, NVDA et TalkBack. |
+| 4.11 Contrôle des médias | C | L’app lit elle-même les vidéos et les sons reçus (#779), avec ses propres commandes depuis #1484 : lecture et pause, position, son coupé ou non, et plein écran d’une vidéo, sauf sous Android.<br>Toutes s’utilisent au clavier et à la souris. Sur le curseur, ← et → font 5 secondes, Début et Fin vont aux deux bouts. Tab entre dans le lecteur et en ressort. Aucune commande ne disparaît quand la place manque, jusqu’à une fenêtre de 320 px.<br>Mesuré dans Chromium et WebKit ; pas essayé dans l’app construite ni sur un vrai téléphone. |
+| 4.13 Médias et technologies d’assistance | AV | Le lecteur a un nom, « Vidéo … », « Son … » ou « Réécouter le message vocal ». Depuis #1484, chaque commande a le sien, donné par l’app, et le curseur dit « 7 secondes sur 1 minute ». Pendant la lecture, il ne parle pas à chaque seconde. Reste à l’écouter avec VoiceOver, NVDA et TalkBack. |
 
 ### 5. Tableaux
 
@@ -205,7 +202,7 @@ Depuis le 27 décembre 2026, s’y ajoutent les volets et les fenêtres du burea
 | 10.4 Texte à 200 % | C | Bureau (⌘ + et Ctrl +, #161) : à 150 % et 200 %, « Envoyer » reste dans la zone de saisie (#1460), et les boutons des fenêtres et les sous-titres des volets se lisent en entier (#1461).<br>Téléphone : le texte suit le réglage du système, sur l’iPhone (#953) et sur Android (#1003), jusqu’à 200 %. À cette taille :<br>- les fenêtres longues défilent jusqu’en bas (#1467) ;<br>- les lignes des feuilles et « N réponses » se lisent en entier (#1469), comme les noms de canal là où on en choisit un (#1470) et les boutons (#1552).<br>Au bureau comme au téléphone, les noms longs de fichiers, de canaux et de personnes passent à la ligne (#1485). Restent coupés des aperçus dont le texte entier se lit un écran plus loin : extrait d’un message, carte d’un lien, dernière réponse d’un fil, nom d’équipe ou de canal dans une liste ou un en-tête.<br>À essayer aussi dans l’app construite, et sur de vrais téléphones. |
 | 10.5 Couleurs de fond et de police | C | Couleurs de texte et de fond déclarées ensemble, par les variables du thème. Vérification partielle. |
 | 10.6 Liens visibles | C | Les liens du texte des messages sont soulignés (voir 3.1). Les pastilles de personne et de canal se distinguent par leur fond et leur gras. |
-| 10.7 Focus visible | NC | Dans l’app Mac, le curseur de lecture d’un son ou d’une vidéo, et celui du volume d’une vidéo, ne montrent pas le focus (#1484). C’est le lecteur natif de WebKit : l’app ne change pas son style.<br>Le reste est conforme. Contour à chaque arrêt, en clair et en sombre, dans Chromium et WebKit (essais automatiques). |
+| 10.7 Focus visible | C | Contour à chaque arrêt, en clair et en sombre, dans Chromium et WebKit (essais automatiques). Depuis #1484, aussi sur chaque commande du lecteur des sons et des vidéos, à 3,8:1 au moins. |
 | 10.8 Contenus cachés | C | Depuis #170, les écrans recouverts du téléphone sont inertes. Les zones réservées aux lecteurs d’écran (`sr-only`) ont vocation à être lues. |
 | 10.9, 10.10 Forme, taille ou position | C | Aucune information portée par la seule forme, taille ou position : l’état d’une rangée est aussi dans son nom. |
 | 10.11 Pas de double défilement à 320 px | C | Aucun défilement horizontal, et aucune commande hors de l’écran. Corrigés : « Envoyer » (#1460), les boutons des fenêtres (#1461), le nom des thèmes et les noms de « Aller à… » (#1552) au bureau ; le bas des fenêtres longues (#1467) et les noms de canal (#1470) au téléphone.<br>Depuis #173, la colonne des canaux passe en tiroir dans une fenêtre très étroite. À 320 px, sur les écrans relevés alors, plus aucun contrôle ne sortait de l’écran, sans défilement horizontal, dans Chromium et WebKit (essai, #315). Le téléphone tient en 320 px. Sa barre de la zone de saisie aussi depuis #369 : avant, « Envoyer » y était écrasé, et sortait de l’écran dès qu’il manquait quelques pixels (essai, `e2e/telephone/barre-saisie.spec.ts`). |
