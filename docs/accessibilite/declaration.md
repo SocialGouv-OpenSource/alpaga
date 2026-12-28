@@ -16,7 +16,7 @@ Les ministères sociaux s’engagent à rendre leurs services numériques access
 - schéma pluriannuel de mise en accessibilité : [lien] ;
 - plan d’actions [année] : [lien].
 
-Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version [version qui contient #1552] :
+Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version [0.4.29, une fois publiée] :
 - sur ordinateur : macOS, Windows et Linux ;
 - sur téléphone : iPhone et Android.
 

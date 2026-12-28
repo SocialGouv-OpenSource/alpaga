@@ -96,7 +96,7 @@ Depuis le 27 décembre 2026, s’y ajoutent les volets et les fenêtres du burea
   - Texte à 200 % (police d’Android simulée), espacement du critère 10.12, largeur de 320 px et paysage : plus de trente écrans, dans Chromium seulement.
   - Clavier et focus visible : seize des nouveaux écrans, dans Chromium.
   - Défilement des fenêtres : un vrai toucher simulé dans Chromium, puis l’app dans le simulateur d’iPhone, pour « Apparence ».
-- **Relevé du 28 décembre 2026**, par script : textes coupés, commandes hors de l’écran et lignes superposées, sur 28 écrans du téléphone et 27 du bureau.
+- **Relevé du 28 décembre 2026**, par script : textes coupés, commandes hors de l’écran et lignes superposées, sur 32 écrans du téléphone et 29 du bureau, connexion et vérification de la session comprises.
   - Téléphone : 200 % (police d’Android simulée, Chromium), 320 px et espacement du texte (Chromium et WebKit).
   - Bureau : fenêtres équivalentes à 150 % et 200 %, 320 px et espacement du texte, dans Chromium et WebKit.
   - Défilement des fenêtres du téléphone : 18 fenêtres, sur un petit écran, en paysage et clavier ouvert (essai, `e2e/telephone/fenetres-defilent.spec.ts`).
