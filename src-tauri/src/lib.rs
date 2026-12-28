@@ -205,7 +205,12 @@ async fn link_preview(url: String) -> Result<Option<matrix::opengraph::PagePrevi
 }
 
 #[tauri::command]
-async fn logout(service: Service<'_>) -> Result<(), String> {
+async fn logout(app: tauri::AppHandle, service: Service<'_>) -> Result<(), String> {
+    // Tant qu'il y a une session : la page d'appel ne se ferme qu'après la déconnexion.
+    #[cfg(desktop)]
+    appel::hang_up(&app).await;
+    #[cfg(not(desktop))]
+    let _ = app;
     service.inner().clone().logout().await.map_err(fail)
 }
 

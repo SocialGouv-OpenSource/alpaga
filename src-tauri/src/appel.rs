@@ -989,12 +989,22 @@ fn refusal(why: &str) -> Value {
 /// le moteur retire du salon les présences du compte qui y seraient encore.
 fn finish(app: &AppHandle, widget_id: &str) {
     let Some(call) = take(widget_id) else { return };
+    tauri::async_runtime::spawn(close(app.clone(), call));
+}
+
+/// Raccroche à la place de la page, et n'en revient qu'une fois la présence retirée :
+/// avant une déconnexion, qui ne laisserait plus de session pour le faire.
+pub async fn hang_up(app: &AppHandle) {
+    let Some(call) = open_widget().and_then(|widget_id| take(&widget_id)) else { return };
+    close(app.clone(), call).await;
+}
+
+/// Ferme l'onglet de cet appel, déjà retiré, puis le termine.
+async fn close(app: AppHandle, call: Call) {
     tracing::info!("appel : fin (présences à retirer par le moteur : {})", call.progress.seats.len());
-    coque::close(app, CALL_TAB.key);
+    coque::close(&app, CALL_TAB.key);
     let service = app.state::<Arc<MatrixService>>().inner().clone();
-    tauri::async_runtime::spawn(async move {
-        end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, LEAVE_DELAY).await;
-    });
+    end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, LEAVE_DELAY).await;
 }
 
 type Tasks = Vec<tauri::async_runtime::JoinHandle<()>>;

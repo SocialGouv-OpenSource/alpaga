@@ -34,7 +34,8 @@ fn l_onglet_d_appel_est_eteint() {
     assert!(registre::all().iter().all(|(integration, _)| integration.key != CALL_TAB.key));
     let lib = include_str!("../lib.rs");
     assert!(commandes::commands(lib).iter().all(|name| !name.contains("appel")));
-    assert!(!lib.contains("appel::"));
+    // La déconnexion raccroche, et rien d'autre ne passe par là : rien n'ouvre un appel.
+    assert_eq!(lib.matches("appel::").count(), lib.matches("appel::hang_up(").count());
 }
 
 // ------------------------------------------------------ ce que la page reçoit
@@ -816,6 +817,18 @@ async fn le_retrait_des_presences_a_une_limite() {
     let since = std::time::Instant::now();
     end(&service, "!salon:localhost", &[key].into(), Vec::new(), Duration::from_millis(300)).await;
     assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+}
+
+/// Se déconnecter pendant un appel : la page ne se ferme qu'à la fin de la
+/// déconnexion, quand il n'y a plus de session pour retirer la présence. On raccroche
+/// donc avant.
+#[test]
+fn la_deconnexion_raccroche_d_abord() {
+    let lib = include_str!("../lib.rs");
+    let logout = &lib[lib.find("async fn logout(").unwrap()..];
+    let logout = &logout[..logout.find("\n}").unwrap()];
+    let places = [logout.find("appel::hang_up("), logout.find(".logout()")];
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{places:?}");
 }
 
 // ------------------------------------------------------ les erreurs ne citent pas la demande
