@@ -159,6 +159,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Pièces jointes | `files_tests.rs`, et les essais de `antivirus.rs`, `photos.rs`, `videos.rs` | `attachments.test.ts`, `store-uploads.test.ts` | `commun/pieces-jointes.spec.ts`, `bureau/textes-entiers.spec.ts`, `telephone/textes-entiers.spec.ts` (noms longs), `commun/fichiers-refuses.spec.ts`, `telephone/envoyer.spec.ts` |
 | Partage reçu d’une autre app (Android) | | `incoming.test.ts` | `telephone/partage-recu.spec.ts` ; la copie d’Android (`IncomingShares.kt`) se vérifie à la recette |
 | Message vocal | essais de `capture.rs` et `uploads.rs` | `VoiceRecorder.test.ts` | `bureau/message-vocal.spec.ts` |
+| Lecteur des sons (`MediaPlayer.tsx`) | | `format.test.ts` | `bureau/lecture-media.spec.ts`, `telephone/lecteur.spec.ts`, `telephone/media-illisible.spec.ts` |
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
