@@ -185,6 +185,35 @@ test("« Plus d'actions », « Enregistrer » : le message est marqué, compté 
   await expect(compte.getByRole("button", { name: "Messages enregistrés", exact: true })).toBeVisible();
 });
 
+test("« Messages enregistrés » : toucher un message enregistré referme la vue et montre son canal (#1538)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const cible = message(canal, "tu nous fais le point");
+  await (await parBouton(page, cible)).getByRole("button", { name: "Enregistrer", exact: true }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await expect(cible).toContainText("Enregistré");
+
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await page.getByRole("region", { name: "Compte" }).getByRole("button", { name: "Messages enregistrés (1)" }).tap();
+  const enregistres = page.getByRole("complementary", { name: "Messages enregistrés" });
+
+  // Toucher le message : la vue s'efface, et le canal paraît, le message en vue. La vue restée
+  // par-dessus, le toucher semblait sans effet. Le canal se referme comme toujours.
+  await enregistres.getByRole("button", { name: /tu nous fais le point/ }).tap();
+  await expect(enregistres).toBeHidden();
+  await expect(canal).toBeVisible();
+  await expect(cible).toBeInViewport();
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await expect(page.getByRole("region", { name: "Compte" })).toBeVisible();
+});
+
 test("« Répondre en citant » : le message cité n'a plus ses marques de mise en forme (#1130)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const canal = await ouvrirCanal(page, "général");

@@ -3667,6 +3667,10 @@ async function answered(roomId: string): Promise<boolean> {
  * centré sur lui, et « Aller aux messages récents » ramène au direct.
  */
 export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
+  // Au téléphone, « Enregistrés », « Rappels », « Épinglés » ou un fil ouvert sont des couches
+  // par-dessus le canal : on les referme, sinon le message s’ouvre dessous, sans rien montrer
+  // (#1538). Vers un fil, il prend leur place. Au bureau, le panneau reste ouvert.
+  if (IS_MOBILE && !threadRoot && state.rhs && state.rhs.kind !== "search") closeRhs();
   if (threadRoot) await openThread(roomId, threadRoot);
   else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!threadRoot && !(await answered(roomId))) return;
