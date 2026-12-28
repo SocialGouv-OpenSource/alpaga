@@ -2,6 +2,7 @@
 // ou la caméra, quitter. Ce fichier ne fait que relier les autres.
 
 import "./silence";
+import "./compat";
 import { Call } from "./call";
 import { CallKeys } from "./keys";
 import { openMatrix, writePresence } from "./matrix";
