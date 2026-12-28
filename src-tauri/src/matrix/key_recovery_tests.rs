@@ -248,6 +248,7 @@ async fn pourquoi_la_cle_n_a_pas_suffi() {
     let cases = [
         ("clé d'un autre coffre", OTHER_KEY, found(&checked), None, Wrong),
         ("faute de frappe", MISTYPED_KEY, found(&checked), None, Wrong),
+        ("clé trop courte", "1111 1111", found(&checked), None, Wrong),
         ("caractère impossible", "EsTj 0OIl", found(&checked), None, Wrong),
         ("coffre sans contrôle de la clé", OTHER_KEY, found(&unchecked), Some(&foreign), Wrong),
         ("secret illisible, clé reconnue", RECOVERY_KEY, found(&checked), Some(&foreign), Other),

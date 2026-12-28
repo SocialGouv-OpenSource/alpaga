@@ -68,9 +68,10 @@ pub(super) async fn recover(client: &Client, key: &str, limit: Duration) -> Resu
     tokio::time::timeout(limit, attempt).await.unwrap_or(Err(KeyRefusal::Unreachable))
 }
 
-/// Les cas où c'est le coffre qui est abîmé, ou d'une sorte que le SDK ne connaît pas.
-/// Dans tous les autres, la clé est mal formée ou n'est pas la bonne.
-const DAMAGED_STORE: [&str; 4] = ["MacLength", "IvLength", "UnsupportedAlgorithm", "KdfIterationCount"];
+/// Les cas de `DecodeError` où la clé est en cause : mal formée, ou pas la bonne. Tout
+/// autre cas, même inconnu, n'accuse pas la clé. L'essai `pourquoi_la_cle_n_a_pas_suffi`
+/// le vérifie contre le vrai SDK, à chaque montée de version.
+const KEY_AT_FAULT: [&str; 6] = ["Prefix(", "Parity(", "Base58(", "Base64(", "KeyLength(", "Mac("];
 
 /// Rien quand un secret ne se déchiffre pas : tout dépend alors de [`key_was_checked`].
 fn refusal(error: &RecoveryError) -> Option<KeyRefusal> {
@@ -83,11 +84,7 @@ fn refusal(error: &RecoveryError) -> Option<KeyRefusal> {
         SecretStorageError::SecretStorageKey(error) => {
             // Le SDK ne laisse pas nommer ce type : on lit le nom du cas, et rien d'autre.
             let case = format!("{error:?}");
-            if DAMAGED_STORE.iter().any(|damaged| case.starts_with(damaged)) {
-                KeyRefusal::Other
-            } else {
-                KeyRefusal::Wrong
-            }
+            if KEY_AT_FAULT.iter().any(|fault| case.starts_with(fault)) { KeyRefusal::Wrong } else { KeyRefusal::Other }
         }
         SecretStorageError::Decryption(DecryptionError::Mac(_))
         | SecretStorageError::ImportError { error: ImportError::Decryption(DecryptionError::Mac(_)), .. } => {

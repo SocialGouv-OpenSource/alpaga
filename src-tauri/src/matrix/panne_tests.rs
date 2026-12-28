@@ -27,7 +27,6 @@ use serde_json::{Value, json};
 
 use super::{
     first_sync,
-    key_refusal::KeyRefusal,
     session_tests::{Bench, FauxServeur, PATIENCE, mock_server, user_id},
     unread_tests::{channel, message, room, rooms_when, state, sync, timeline_with},
 };
@@ -484,6 +483,23 @@ async fn session_non_verifiee() -> (Serveur, Bench) {
     (serveur, bench)
 }
 
+/// La clé tapée pendant que le réseau manque n'est pas dite incorrecte, et l'écran de la
+/// clé le dit (#1610).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cle_tapee_pendant_une_panne() {
+    let (serveur, mut bench) = session_non_verifiee().await;
+    let deja = etats(&bench).len();
+    bench.reopen_app();
+    tauri::async_runtime::spawn(bench.service.clone().restore());
+    attendre_etat(&bench, deja, "needsRecovery").await;
+    serveur.coupe(TOUT).await;
+    let cle = "EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE4d";
+    let refus = bench.service.recover(cle.into()).await.expect_err("clé acceptée sans réseau").to_string();
+    assert_eq!(refus, super::key_refusal::KeyRefusal::Unreachable.message());
+    let etat = bench.emitted("session").pop().unwrap();
+    assert_eq!((&etat["kind"], &etat["error"]), (&json!("needsRecovery"), &json!(refus)), "{etat}");
+}
+
 /// À la première connexion, l'écran de la clé suit directement l'attente (#1547) : l'app
 /// ne se montre pas entre les deux.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -540,23 +556,6 @@ async fn session_non_verifiee_lancee_pendant_une_panne() {
     serveur.revient();
     attendre_etat(&bench, deja, "needsRecovery").await;
     assert_eq!(etats(&bench)[deja..], ["loading", "syncing", "needsRecovery"]);
-}
-
-/// La clé tapée pendant que le réseau manque n'est pas dite incorrecte, et l'écran de la
-/// clé le dit (#1610).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn cle_tapee_pendant_une_panne() {
-    let (serveur, mut bench) = session_non_verifiee().await;
-    let deja = etats(&bench).len();
-    bench.reopen_app();
-    tauri::async_runtime::spawn(bench.service.clone().restore());
-    attendre_etat(&bench, deja, "needsRecovery").await;
-    serveur.coupe(TOUT).await;
-    let cle = "EsTc LW2K PGiF wKEA 3As5 g5c4 BXwk qeeJ ZJV8 Q9fu gUMN UE4d";
-    let refus = bench.service.recover(cle.into()).await.expect_err("clé acceptée sans réseau").to_string();
-    assert_eq!(refus, KeyRefusal::Unreachable.message());
-    let etat = bench.emitted("session").pop().unwrap();
-    assert_eq!((&etat["kind"], &etat["error"]), (&json!("needsRecovery"), &json!(refus)), "{etat}");
 }
 
 /// Un coffre de secrets, dont seule la clé par défaut compte ici.
