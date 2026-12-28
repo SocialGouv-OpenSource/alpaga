@@ -87,6 +87,14 @@ impl Serveur {
         .await;
     }
 
+    /// La panne d'une passerelle : elle attend trois secondes avant de répondre 503 (#1591).
+    async fn tombe_lentement(&self, touche: &'static [&'static str]) {
+        self.monter_panne(touche, |reponse| {
+            reponse.respond_with(ResponseTemplate::new(503).set_delay(Duration::from_secs(3)))
+        })
+        .await;
+    }
+
     /// Le réseau coupe : la connexion se ferme sans aucune réponse.
     async fn coupe(&self, touche: &'static [&'static str]) {
         self.monter_panne(touche, |reponse| {
@@ -346,6 +354,48 @@ async fn synchronisation_refusee_a_chaque_reprise() {
         .until_emitted(|| (recus().len() >= 3).then_some(()).ok_or(format!("trois pannes attendues : {:?}", recus())))
         .await;
     assert!(recus().iter().all(|marche| marche == &json!(false)), "{:?}", recus());
+}
+
+/// Le serveur met trois secondes à refuser chaque reprise (#1591) : plus que le temps au
+/// bout duquel une reprise passe pour stable. Aucun retour n'est annoncé tant qu'il n'a
+/// pas répondu ; il l'est ensuite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn synchronisation_refusee_lentement() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe_lentement(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    trois_echecs(&bench, deja).await;
+    let recus = || bench.emitted("sync-status").split_off(deja);
+    assert!(recus().iter().all(|marche| marche == &json!(false)), "{:?}", recus());
+
+    serveur.revient();
+    bench
+        .until_emitted(|| {
+            (recus().last() == Some(&json!(true))).then_some(()).ok_or(format!("retour attendu : {:?}", recus()))
+        })
+        .await;
+}
+
+/// Pendant ces refus lents, les envois en pause repartent sans attendre que la
+/// synchronisation réponde (#1591) : le serveur les prend peut-être.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn envois_relances_pendant_un_refus_lent() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    serveur.tombe_lentement(&["/sync"]).await;
+    let (_, deja) = relancer(&mut bench).await;
+    let envois = bench.service.client().await.unwrap().send_queue();
+    envois.set_enabled(false).await;
+    tokio::time::timeout(PATIENCE, async {
+        while !envois.is_enabled() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("envois encore en pause");
+    let recus = bench.emitted("sync-status").split_off(deja);
+    assert!(!recus.contains(&json!(true)), "relancés après un retour annoncé : {recus:?}");
 }
 
 /// Attend que la synchronisation ait raté trois fois : bien après les deux reprises

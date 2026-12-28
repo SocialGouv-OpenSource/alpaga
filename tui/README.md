@@ -91,6 +91,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal |
 | Ctrl+O | les fichiers du canal |
+| Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
@@ -111,6 +112,19 @@ Alpaga cherche dans l'historique lu par votre appareil, car le serveur ne lit pa
 
 L'antivirus de Tchap passe avant tout téléchargement. Sous chaque fichier, une ligne dit s'il est bloqué, pas encore analysé, ou si l'analyse a échoué ; sans rien d'écrit, il est sain. Un fichier bloqué ne se télécharge pas.
 
+### Messages épinglés
+
+Ctrl+E, dans un canal, montre ses messages épinglés, les plus récents d'abord. Leur nombre est dans le titre du canal, et « épinglé » suit le nom de l'auteur dans la conversation.
+
+| Touche | Effet |
+|---|---|
+| ↑ ↓ | choisir un message |
+| Entrée | aller au message |
+| `p` | le retirer des épinglés, si vous en avez le droit ; il reste dans le canal |
+| Échap | fermer |
+
+Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage contraire. Tous les membres voient les messages épinglés.
+
 ### Qui a lu
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
@@ -125,6 +139,7 @@ Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui 
 | `t` | transférer le message : taper le nom du canal ou de la personne, Entrée, puis `o` pour confirmer |
 | `e` | modifier son propre message |
 | Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| `p` | épingler le message au canal, ou le retirer des épinglés, si vous en avez le droit |
 | `v` | voter à un sondage |
 | `c` | clore son propre sondage, après confirmation |
 | `s` | télécharger la pièce jointe dans Téléchargements |
