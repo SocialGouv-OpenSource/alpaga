@@ -1,6 +1,7 @@
 import { RoomEvent, type Room } from "livekit-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Call, RECONNECT_MS, RETRY_MS, type CallDeps } from "./call";
+import { EncryptionFailed } from "./encryption";
 
 type Kind = "audio" | "video";
 
@@ -136,7 +137,7 @@ function fake() {
       others: () => state.others,
     },
     keys: { knows: () => state.key, forget: vi.fn() },
-    connect: vi.fn(() => {
+    connect: vi.fn((_broken: () => void) => {
       const room = video();
       prepare(room);
       rooms.push(room);
@@ -384,4 +385,46 @@ it("revenus à temps, la coupure suivante a de nouveau tout son délai", async (
   rooms[0].emit(RoomEvent.Reconnecting);
   await vi.advanceTimersByTimeAsync(RECONNECT_MS - 1_000);
   expect(call.phase.name).toBe("reconnecting");
+});
+
+const NO_ENCRYPTION = { name: "lost", why: "Le chiffrement de l’appel ne fonctionne pas : l’appel est arrêté." };
+
+it("le chiffrement ne démarre pas : rien n'est publié ni réessayé, et la page le dit", async () => {
+  const { rooms, deps, call, told } = fake();
+  deps.connect.mockImplementation(() => Promise.reject(new EncryptionFailed()));
+  await call.join();
+  expect(call.phase).toEqual(NO_ENCRYPTION);
+  expect(deps.presence.enter).not.toHaveBeenCalled();
+  expect(deps.connect).toHaveBeenCalledTimes(1);
+  expect(rooms).toEqual([]);
+  expect(told()).toEqual(["quitte"]);
+});
+
+it("le fil de chiffrement tombe pendant l'appel : micro et caméra coupés aussitôt, puis l'appel finit", async () => {
+  const { rooms, deps, call } = await joined();
+  expect(rooms[0].live()).toEqual(["audio", "video"]);
+  deps.connect.mock.calls[0][0]();
+  // Avant même que le salon ait répondu.
+  expect(rooms[0].live()).toEqual([]);
+  expect(call.phase).toEqual(NO_ENCRYPTION);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(rooms[0].disconnect).toHaveBeenCalled();
+  expect(deps.presence.leave).toHaveBeenCalled();
+});
+
+it("au retour d'une coupure, un chiffrement qui ne démarre pas arrête l'appel sans réessayer", async () => {
+  const { rooms, deps, call } = await joined();
+  deps.connect.mockImplementation(() => Promise.reject(new EncryptionFailed()));
+  rooms[0].emit(RoomEvent.Disconnected);
+  await vi.advanceTimersByTimeAsync(RETRY_MS.reduce((sum, wait) => sum + wait) + 100);
+  expect(deps.connect).toHaveBeenCalledTimes(2);
+  expect(call.phase).toEqual(NO_ENCRYPTION);
+});
+
+it("la panne d'un fil d'avant ne finit pas l'appel suivant", async () => {
+  const { deps, call } = await joined();
+  await call.end();
+  await call.join();
+  deps.connect.mock.calls[0][0]();
+  expect(call.phase.name).toBe("inside");
 });

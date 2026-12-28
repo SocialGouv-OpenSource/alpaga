@@ -232,8 +232,11 @@ const POLICY =
   "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 const NAMES = ["p0", "p1", "p2"];
 const COLOURS = { p0: ["#d00000", "rouge"], p1: ["#00a000", "verte"], p2: ["#0000d0", "bleue"] };
+/** Le fichier du fil de chiffrement n'est pas servi. */
+let noWorker = false;
 const site = createServer((request, response) => {
   const name = request.url.split("?")[0];
+  if (noWorker && name.includes("e2ee.worker")) return response.writeHead(404).end();
   if (name === "/hote.html") {
     return response.setHeader("content-type", "text/html; charset=utf-8").end(
       `<!doctype html><title>Banc</title>${NAMES.map((id) => `<iframe name="${id}|teinte=${encodeURIComponent(COLOURS[id][0])}" width="420" height="640" allow="autoplay"></iframe>`).join("")}`,
@@ -378,6 +381,18 @@ try {
   };
 
   for (const name of NAMES) check(`${name} s'ouvre, reliée au moteur`, await says(name, "Prêt"), await status(name));
+
+  console.log("== Le fichier du fil de chiffrement manque");
+  noWorker = true;
+  // Avec `--livekit` : les connexions que la page ouvre vers le serveur vidéo.
+  let calls = 0;
+  const count = () => calls++;
+  page.on("websocket", count);
+  await click("p0", "join");
+  check("la page le dit, et l'appel s'arrête", await says("p0", "Le chiffrement de l’appel ne fonctionne pas", 20_000), await status("p0"));
+  check("la page ne se connecte pas au serveur vidéo, donc ne publie rien", calls === 0, { calls });
+  page.off("websocket", count);
+  noWorker = false;
 
   console.log("== Une entrée refusée");
   await order("fantome");

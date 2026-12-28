@@ -12,8 +12,8 @@ export { fetchSeat };
 const receivers = (room: Room, identity: string) =>
   [...(room.getParticipantByIdentity(identity)?.trackPublications.values() ?? [])].map((publication) => (publication.track as RemoteTrack | undefined)?.receiver);
 
-export async function joinRoom(keyProvider: BaseKeyProvider, seat: { url: string; jwt: string }): Promise<Room> {
-  const room = await realJoin(keyProvider, seat).catch((error: Error) => {
+export async function joinRoom(keyProvider: BaseKeyProvider, seat: { url: string; jwt: string }, broken: () => void): Promise<Room> {
+  const room = await realJoin(keyProvider, seat, broken).catch((error: Error) => {
     // La page ne dit pas pourquoi une connexion échoue : le banc le garde.
     ((window as unknown as { rates?: string[] }).rates ??= []).push(`${error.name} ${error.message}`);
     throw error;

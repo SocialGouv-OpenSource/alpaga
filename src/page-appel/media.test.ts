@@ -1,11 +1,25 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { ENCRYPTION_MS, EncryptionFailed } from "./encryption";
 import { fetchSeat, joinRoom } from "./media";
 import { withoutTrailingSlashes } from "./settings";
 
-const lk = vi.hoisted(() => ({ terminated: 0, refuses: false, listeners: [] as (() => void)[] }));
+const lk = vi.hoisted(() => ({
+  terminated: 0,
+  refuses: false,
+  listeners: [] as (() => void)[],
+  /** Le fil ne répond pas à « chiffre ». */
+  silent: false,
+  connects: 0,
+  /** La réponse du fil, et sa panne. */
+  confirm: () => {},
+  fail: () => {},
+}));
 
 vi.mock("livekit-client/e2ee-worker?worker", () => ({
   default: class {
+    addEventListener(type: string, listener: () => void) {
+      if (type === "error") lk.fail = listener;
+    }
     terminate() {
       lk.terminated++;
     }
@@ -13,22 +27,38 @@ vi.mock("livekit-client/e2ee-worker?worker", () => ({
 }));
 vi.mock("livekit-client", () => ({
   LogLevel: { silent: 6 },
-  RoomEvent: { Disconnected: "disconnected" },
+  RoomEvent: { Disconnected: "disconnected", ParticipantEncryptionStatusChanged: "participantEncryptionStatusChanged" },
   setLogLevel: () => undefined,
   Room: class {
     once(_event: string, listener: () => void) {
       lk.listeners.push(listener);
     }
-    setE2EEEnabled = () => Promise.resolve();
-    connect = () => (lk.refuses ? Promise.reject(new Error("injoignable")) : Promise.resolve());
+    // Comme la bibliothèque : la demande est partie quand la promesse aboutit, mais `isE2EEEnabled`
+    // ne passe à vrai qu'à la réponse du fil.
+    isE2EEEnabled = false;
+    on(_event: string, listener: () => void) {
+      lk.confirm = () => {
+        this.isE2EEEnabled = true;
+        listener();
+      };
+    }
+    setE2EEEnabled = () => {
+      if (!lk.silent) queueMicrotask(() => lk.confirm());
+      return Promise.resolve();
+    };
+    connect = () => {
+      lk.connects++;
+      return lk.refuses ? Promise.reject(new Error("injoignable")) : Promise.resolve();
+    };
     disconnect = () => Promise.resolve();
   },
 }));
 
 const seat = { url: "wss://video.exemple.fr", jwt: "un.jeton.invente" };
-const join = () => joinRoom({} as Parameters<typeof joinRoom>[0], seat);
+const join = (broken = () => {}) => joinRoom({} as Parameters<typeof joinRoom>[0], seat, broken);
+const settled = () => new Promise((resolve) => setTimeout(resolve));
 
-beforeEach(() => Object.assign(lk, { terminated: 0, refuses: false, listeners: [] }));
+beforeEach(() => Object.assign(lk, { terminated: 0, refuses: false, listeners: [], silent: false, connects: 0 }));
 
 it("le fil de chiffrement s'arrête avec la salle", async () => {
   await join();
@@ -41,6 +71,47 @@ it("une connexion ratée ne laisse pas de fil derrière elle", async () => {
   lk.refuses = true;
   await expect(join()).rejects.toThrow("injoignable");
   expect(lk.terminated).toBe(1);
+});
+
+it("rien n'est connecté avant que le fil ait dit qu'il chiffre", async () => {
+  lk.silent = true;
+  const joining = join();
+  await settled();
+  expect(lk.connects).toBe(0);
+  lk.confirm();
+  await joining;
+  expect(lk.connects).toBe(1);
+});
+
+it("un fil qui ne répond pas : au bout du délai, l'entrée est refusée, sans connexion", async () => {
+  vi.useFakeTimers();
+  lk.silent = true;
+  let failed: unknown;
+  void join().catch((error: unknown) => (failed = error));
+  await vi.advanceTimersByTimeAsync(ENCRYPTION_MS - 1);
+  expect(failed).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(failed).toBeInstanceOf(EncryptionFailed);
+  expect([lk.connects, lk.terminated]).toEqual([0, 1]);
+  vi.useRealTimers();
+});
+
+it("un fil dont le fichier ne se charge pas : refusé sans attendre le délai, sans connexion", async () => {
+  lk.silent = true;
+  const joining = join();
+  await settled();
+  lk.fail();
+  await expect(joining).rejects.toBeInstanceOf(EncryptionFailed);
+  expect([lk.connects, lk.terminated]).toEqual([0, 1]);
+});
+
+it("un fil qui tombe après l'entrée le dit à l'appel", async () => {
+  const broken = vi.fn();
+  await join(broken);
+  expect(broken).not.toHaveBeenCalled();
+  lk.fail();
+  await settled();
+  expect(broken).toHaveBeenCalledTimes(1);
 });
 
 it("un service d'appel muet ne retient pas la page", async () => {

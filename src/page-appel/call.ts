@@ -3,6 +3,7 @@
 
 import { RoomEvent, type Room } from "livekit-client";
 import { Devices, type Device } from "./devices";
+import { EncryptionFailed } from "./encryption";
 
 export type Phase =
   | { name: "loading" }
@@ -25,8 +26,8 @@ export interface CallDeps {
     others(): number;
   };
   keys: { knows(identity: string): boolean; forget(identity: string): void };
-  /** Une salle chiffrée, connectée sous notre identité. */
-  connect(): Promise<Room>;
+  /** Une salle chiffrée, connectée sous notre identité. `broken` : son chiffrement a lâché depuis. */
+  connect(broken: () => void): Promise<Room>;
   /** Notre identité sur le serveur vidéo : `compte:appareil`. */
   identity: string;
   /** Redonne à une salle neuve les clés déjà reçues. */
@@ -37,6 +38,7 @@ export interface CallDeps {
 }
 
 const LEFT: Phase = { name: "left" };
+const UNENCRYPTED: Phase = { name: "lost", why: "Le chiffrement de l’appel ne fonctionne pas : l’appel est arrêté." };
 /** Le temps laissé à notre présence et à notre clé pour arriver. */
 const ENTRY_MS = 20_000;
 /** Les attentes avant chaque retour au serveur vidéo : deux minutes en tout, environ. */
@@ -93,8 +95,9 @@ export class Call {
       this.set({ name: "inside" });
       this.deps.tell("entre");
       await this.publish();
-    } catch {
-      if (turn === this.turn) await this.end({ name: "lost", why: "L’appel n’a pas pu être rejoint." });
+    } catch (error) {
+      const why: Phase = error instanceof EncryptionFailed ? UNENCRYPTED : { name: "lost", why: "L’appel n’a pas pu être rejoint." };
+      if (turn === this.turn) await this.end(why);
     }
   }
 
@@ -159,7 +162,10 @@ export class Call {
   }
 
   private async open(turn: number): Promise<Room | undefined> {
-    const room = await this.deps.connect();
+    const room = await this.deps.connect(() => {
+      // Le micro et la caméra d'abord : `end` les coupe avant toute attente.
+      if (turn === this.turn) void this.end(UNENCRYPTED);
+    });
     if (turn !== this.turn) {
       await room.disconnect(true).catch(() => undefined);
       return undefined;
@@ -214,8 +220,14 @@ export class Call {
       await pause(wait);
       if (turn !== this.turn) return;
       if (this.deps.presence.others() === 0) return this.end({ name: "over" });
-      const room = await this.open(turn).catch(() => undefined);
+      let unencrypted = false;
+      const room = await this.open(turn).catch((error: unknown) => {
+        unencrypted = error instanceof EncryptionFailed;
+        return undefined;
+      });
       if (turn !== this.turn) return;
+      // Réessayer n'y changerait rien.
+      if (unencrypted) return this.end(UNENCRYPTED);
       if (!room) continue;
       this.deps.resendKeys();
       await this.publish();

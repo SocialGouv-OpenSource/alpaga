@@ -33,9 +33,9 @@ async function start(): Promise<void> {
     presence,
     keys,
     identity,
-    connect: async () => {
+    connect: async (broken) => {
       const seat = await fetchSeat(client, service, settings);
-      const video = await joinRoom(keys, seat);
+      const video = await joinRoom(keys, seat, broken);
       if (video.localParticipant.identity !== identity) {
         // Nos clés seraient rangées sous un autre nom : personne ne nous déchiffrerait.
         await video.disconnect(true);

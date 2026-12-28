@@ -87,7 +87,7 @@ Dans `matrix/`, un module par domaine :
 ### L’interface (`src/`)
 
 - `App.tsx` choisit l’écran d’après l’état de la session ; `main.tsx` choisit bureau ou téléphone.
-- `page-appel/` : la page d’un appel de groupe, à part de l’interface (#1161) : elle ne l’importe pas, et l’interface ne l’importe pas. `call.ts` (le déroulé), `devices.ts` (micro et caméra), `presence.ts`, `matrix.ts`, `keys.ts` et `media.ts` (clés et chiffrement), `screen.ts` (ce qu’elle montre).
+- `page-appel/` : la page d’un appel de groupe, à part de l’interface (#1161) : elle ne l’importe pas, et l’interface ne l’importe pas. `call.ts` (le déroulé), `devices.ts` (micro et caméra), `presence.ts`, `matrix.ts`, `keys.ts` et `media.ts` (clés et chiffrement), `encryption.ts` (rien ne part avant que le chiffrement soit confirmé), `screen.ts` (ce qu’elle montre).
 - `lib/store.ts` : l’état et toutes les actions. Les composants le lisent avec `useStore()` et n’appellent jamais le moteur eux-mêmes.
 - `lib/types.ts` : le contrat `Backend`. `lib/tauri.ts` l’appelle par `invoke` ; `lib/demo.ts` le simule.
 - `lib/markdown.tsx` : mise en forme des messages, sans jamais injecter de HTML reçu.
