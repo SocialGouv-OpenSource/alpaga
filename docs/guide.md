@@ -139,11 +139,11 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 - **Envoyer.** Entrée envoie le message. Maj + Entrée passe à la ligne.
 - **Répondre au dernier message.** Dans la zone de saisie vide d’un canal, Maj ↑ ouvre le fil de son dernier message, prêt pour votre réponse, comme dans Mattermost.
-- **Reprendre un message commencé.** Ce que vous tapez reste dans la zone de saisie de son canal ou de son fil, même si vous quittez Alpaga ou si le téléphone l’arrête. Il en part quand vous l’envoyez, et la déconnexion l’efface.
+- **Reprendre un message commencé.** Ce que vous tapez reste dans la zone de saisie de son canal ou de son fil, même si vous quittez Alpaga ou si le téléphone l’arrête. Il en part quand vous l’envoyez, et la déconnexion l’efface. Si Alpaga s’arrête pendant « Envoi en cours… », le texte vous attend au retour dans la zone de saisie : il ne part pas tout seul. S’il est déjà dans la conversation, effacez-le.
 - **Aller à une date.** Sur ordinateur, cliquez sur le jour écrit au-dessus des messages d’un canal, par exemple « Aujourd’hui » : choisissez « Hier », « Il y a une semaine », « Il y a un mois », ou une date. Le canal s’ouvre sur le premier message de ce jour ; « Aller aux messages récents » vous ramène en bas. Au clavier, tapez `/date`. Si le serveur ne répond pas, Alpaga vous le dit en moins d’une demi-minute, comme pour un lien ou un résultat de recherche.
 - **Commandes.** Tapez « / » au début d’un message : la liste des commandes s’ouvre, chacune avec son aide, comme dans Mattermost. Les lettres suivantes la filtrent ; Entrée ou Tab insère la commande choisie.
   - `/me action` écrit une action à la troisième personne ; `/shrug message` ajoute ¯\\\_(ツ)\_/¯ à la fin.
-  - `/msg @personne message` ouvre la conversation directe avec la personne et y envoie le message ; `/invite @personne` l’invite dans le canal. Tapez « @ » et choisissez la personne dans la liste.
+  - `/msg @personne message` ouvre la conversation directe avec la personne et y envoie le message, sans toucher à ce que vous y prépariez ; `/invite @personne` l’invite dans le canal. Tapez « @ » et choisissez la personne dans la liste.
   - `/join canal` rejoint un canal de l’équipe, par son nom ou son adresse ; `/leave` quitte le canal, après confirmation.
   - `/mute` coupe ou rétablit les notifications du canal ; `/header description` change sa description ; `/dnd` active ou arrête « Ne pas déranger ».
   - `/visio` pose dans la conversation le lien d’une nouvelle salle Visio.
