@@ -128,6 +128,11 @@ test("inviter par l'annuaire : la personne passe dans « Invités, pas encore en
   const recherche = fenetre.getByRole("searchbox", { name: "Nom ou adresse e-mail" });
   const rangees = fenetre.locator(".browse-row");
 
+  // Sans rien taper : les personnes connues qui ne sont pas dans le canal (#1582).
+  await expect(fenetre).toContainText("Personnes que vous connaissez");
+  await expect(rangees).toHaveCount(1);
+  await expect(rangees).toContainText("Nadia Haddad");
+
   // Quelqu'un du canal ne s'invite pas deux fois.
   await recherche.fill("Karim");
   await expect(rangees).toHaveCount(1);
@@ -204,6 +209,18 @@ test("inviter un externe : refusé dans un canal fermé, jusqu'à l'ouverture d�
   await fenetre.getByRole("button", { name: "Terminé" }).click();
   // L'en-tête du canal dit désormais qu'il accueille des externes.
   await expect(page.getByRole("main").locator("header")).toContainText("externes autorisés");
+});
+
+test("inviter : l'annuaire arrive sans déplacer les personnes connues, même avec un externe (#1582)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const fenetre = await ouvrirInviter(page);
+  const rangee = (nom: string) => fenetre.locator(".browse-row").filter({ hasText: nom });
+  await fenetre.getByRole("searchbox", { name: "Nom ou adresse e-mail" }).fill("le");
+  await expect(rangee("Marie Lefèvre")).toBeVisible();
+  const avant = await rangee("Marie Lefèvre").boundingBox();
+  await expect(rangee("Nora Lemoine")).toContainText("Fermé aux externes");
+  await expect(fenetre).toContainText("Ce canal est fermé aux externes.");
+  expect(await rangee("Marie Lefèvre").boundingBox()).toEqual(avant);
 });
 
 test("inviter un externe : l'avertissement s'accorde avec le canal", async ({ page, depart }) => {

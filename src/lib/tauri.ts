@@ -166,6 +166,8 @@ export function createTauriBackend(): Backend {
     setRoomMentionIgnored: (roomId, ignored) => invoke("set_room_mention_ignored", { roomId, ignored }),
     members: (roomId) => invoke<Members>("members", { roomId }),
     searchPeople: (term) => invoke<Person[]>("search_people", { term }),
+    knownPeople: (roomIds) => invoke<Person[]>("known_people", { roomIds }),
+    knownIgnored: () => invoke<string[]>("known_ignored"),
     personEmail: (userId) => invoke<string | null>("person_email", { userId }),
     invite: (roomId, person) =>
       invoke("invite", { roomId, userId: person.userId, email: person.userId ? null : person.email }),
