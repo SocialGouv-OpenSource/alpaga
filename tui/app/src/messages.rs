@@ -47,6 +47,9 @@ pub struct Message {
     /// Le message mentionne l'utilisateur.
     pub highlighted: bool,
     pub edited: bool,
+    /// Épinglé au canal (#1602) : posé par la TUI, d'après les épinglés du moteur.
+    #[serde(skip)]
+    pub epingle: bool,
     pub reactions: Vec<Reaction>,
     pub thread: Option<Fil>,
     /// `sending` ou `failed` tant que le message n'est pas parti.
@@ -146,6 +149,14 @@ pub(crate) fn nom_visible(nom: &str) -> String {
     nom.chars().map(|c| if cache(c) { '_' } else { c }).collect()
 }
 
+/// Un texte reçu, sur une ligne : ni caractère de contrôle, ni changement du
+/// sens de lecture. Les liants restent : des emojis et des écritures en vivent.
+pub(crate) fn texte_visible(recu: &str) -> String {
+    let blanc = |c: char| c.is_control() || texte::is_line_separator(c);
+    let cache = |c: char| texte::is_format(c) && !matches!(c, '\u{200C}' | '\u{200D}');
+    recu.chars().filter(|&c| !cache(c)).map(|c| if blanc(c) { ' ' } else { c }).collect()
+}
+
 /// L'heure d'un message : « 14:05 », ou « 18/12 14:05 » s'il n'est pas d'aujourd'hui.
 pub fn heure(ts: u64, maintenant: DateTime<Local>) -> String {
     let Some(quand) = i64::try_from(ts).ok().and_then(|ms| Local.timestamp_millis_opt(ms).single()) else {
@@ -218,6 +229,9 @@ pub fn lignes(
     }
     if message.edited {
         tete.push(Span::raw("  (modifié)").dim());
+    }
+    if message.epingle {
+        tete.push(Span::raw("  épinglé").dim());
     }
     let mut tete = Line::from(tete);
     // Les lecteurs (#1430) ; l'en-tête abrégé, le message choisi les nomme tous.
