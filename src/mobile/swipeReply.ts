@@ -6,8 +6,8 @@ import { canReply, startReply } from "../lib/store";
 import { getNav } from "./nav";
 import { findMessage } from "./Sheets";
 
-/** Bande laissée au retour du système, de chaque côté de l’écran, en pixels. */
-const EDGE = 32;
+/** Bande laissée au geste de retour, de chaque côté de l’écran, en pixels (swipeBack.ts sur iPhone, le système sur Android). */
+export const EDGE = 32;
 /** Au-delà, en pixels, le doigt glisse : son premier mouvement dit dans quel sens. */
 const SLOP = 10;
 /** Glissement, une fois `SLOP` passé, à partir duquel lever le doigt répond. */
@@ -15,11 +15,11 @@ const REPLY_AT = 56;
 /** Le message ne va pas plus loin, même si le doigt continue. */
 const FARTHEST = 76;
 
-/** Le premier mouvement net : vers la droite, il glisse le message ; sinon, le navigateur le garde. */
-function direction(dx: number, dy: number): "wait" | "reply" | "leave" {
+/** Le premier mouvement net : vers la droite, le geste est à nous ; sinon, le navigateur le garde. */
+export function direction(dx: number, dy: number): "wait" | "right" | "leave" {
   if (Math.hypot(dx, dy) < SLOP) return "wait";
   // Nettement plus en largeur qu’en hauteur : un défilement un peu penché reste un défilement.
-  return dx > Math.abs(dy) * 1.5 ? "reply" : "leave";
+  return dx > Math.abs(dy) * 1.5 ? "right" : "leave";
 }
 
 /** Déplacement du message sous le doigt : il suit, puis résiste une fois la réponse acquise. */

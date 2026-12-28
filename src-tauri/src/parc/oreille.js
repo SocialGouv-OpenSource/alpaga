@@ -7,9 +7,16 @@ import { normaliser } from "./commandes.js";
 /** Noms proposés pour une seconde lecture. */
 export const PROCHES = 12;
 
+/** Sans les lettres muettes de la fin. Une expression régulière relirait chaque suite de ces lettres. */
+function sansFinMuette(texte) {
+  let fin = texte.length;
+  while (fin && "tdse".includes(texte[fin - 1])) fin--;
+  return texte.slice(0, fin);
+}
+
 /** Écriture sonore, grossière : « Nénuphar » et « nénufard » s'y ressemblent. */
 export function sonore(texte) {
-  return normaliser(texte)
+  const entier = normaliser(texte)
     .replace(/ph/g, "f")
     .replace(/[cs]h/g, "x")
     .replace(/qu?|c(?=[^eiy]|$)/g, "k")
@@ -19,9 +26,8 @@ export function sonore(texte) {
     .replace(/ai|ei/g, "e")
     .replace(/y/g, "i")
     .replace(/z/g, "s")
-    .replace(/h/g, "")
-    .replace(/[tdse]+$/, "")
-    .replace(/(.)\1+/g, "$1");
+    .replace(/h/g, "");
+  return sansFinMuette(entier).replace(/(.)\1+/g, "$1");
 }
 
 function ecart(a, b) {

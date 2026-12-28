@@ -144,7 +144,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   const preview = (
     <div className="m-sheet-preview">
       <strong>{m.senderName}</strong>
-      <span className="ellipsis">{quotePreview(m.body)}</span>
+      {/* Une pièce jointe : son nom entier (#1485). Un texte, lui, se lit dans la conversation. */}
+      <span className={m.attachment ? "full-text" : "ellipsis"}>{quotePreview(m.body)}</span>
     </div>
   );
   // Supprimé pendant que la feuille est ouverte : plus rien à en faire (#995).
@@ -308,7 +309,7 @@ function ReactionsSheet({ sheet }: { sheet: Extract<Sheet, { kind: "reactions" }
         {others.map((p) => (
           <li key={p.userId} className="m-sheet-person">
             <Avatar id={p.userId} name={p.name} size={32} avatar={p.avatar} />
-            <span className="ellipsis">{p.name}</span>
+            <span className="full-text">{p.name}</span>
           </li>
         ))}
         {mine && me && (
@@ -419,7 +420,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
             <button
               key={key}
               type="button"
-              className={`m-sheet-item${level.shortDesc ? " two-lines" : ""}`}
+              className="m-sheet-item"
               role="radio"
               aria-checked={level.mode === c.notify}
               // Le nom, puis sa ligne d’explication : un seul énoncé, le même partout.
@@ -444,7 +445,7 @@ function NotifySheet({ roomId, titleId }: { roomId: string; titleId: string }) {
           <div className="m-sheet-sep" role="separator" />
           <button
             type="button"
-            className="m-sheet-item two-lines"
+            className="m-sheet-item"
             role="switch"
             aria-checked={ignored}
             // Inactif mais atteignable (#172) : VoiceOver et TalkBack lisent pourquoi.
