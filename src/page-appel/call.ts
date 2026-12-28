@@ -142,6 +142,7 @@ export class Call {
   check(): void {
     const { name } = this.phase;
     if (name !== "inside" && name !== "reconnecting") return;
+    this.resync();
     const inside = this.deps.presence.inside();
     if (inside && this.media) {
       if (name === "reconnecting") this.set({ name: "inside" });
@@ -165,6 +166,31 @@ export class Call {
     if (devices !== this.devices) return;
     if (device === "microphone") this.deps.tell("micro", { ouvert: this.sending.microphone });
     this.deps.changed();
+  }
+
+  /**
+   * Une piste peut changer sans nous : le serveur vidéo la coupe ou la rouvre. Rouverte, elle est
+   * recoupée ; coupée, les boutons le montrent. Dans les deux cas la page le dit.
+   */
+  private resync(): void {
+    const { devices, sending } = this;
+    if (!devices) return;
+    for (const device of ["microphone", "camera"] as const) {
+      const actual = devices.actual(device);
+      if (actual === undefined || actual === sending[device]) continue;
+      const mic = device === "microphone";
+      if (actual) {
+        this.problem = mic
+          ? "Le micro s’est rouvert sans que vous le demandiez : il est recoupé."
+          : "La caméra s’est rouverte sans que vous le demandiez : elle est recoupée.";
+        void devices.apply(device).catch(() => undefined);
+      } else {
+        sending[device] = false;
+        this.problem = mic ? "Le micro a été coupé sans que vous le demandiez." : "La caméra a été coupée sans que vous le demandiez.";
+        if (mic) this.deps.tell("micro", { ouvert: false });
+      }
+      this.deps.changed();
+    }
   }
 
   private closeDevices(): void {
@@ -197,6 +223,12 @@ export class Call {
     this.media = true;
     const here = () => turn === this.turn && this.room === room;
     room
+      .on(RoomEvent.TrackMuted, () => {
+        if (here()) this.check();
+      })
+      .on(RoomEvent.TrackUnmuted, () => {
+        if (here()) this.check();
+      })
       .on(RoomEvent.Reconnecting, () => {
         if (!here()) return;
         this.media = false;

@@ -34,6 +34,12 @@ export class Devices {
     return !!publication && !publication.isMuted;
   }
 
+  /** Ce que la salle envoie vraiment ; rien à en dire sans piste publiée, ou pendant qu'on la règle. */
+  actual(device: Device): boolean | undefined {
+    if (this.closed || this.running.has(device) || !this.local.getTrackPublication(SOURCES[device])) return undefined;
+    return this.sending(device);
+  }
+
   /** Met un appareil dans l'état voulu. Un geste fait pendant une ouverture est repris à sa fin. */
   apply(device: Device): Promise<void> {
     let job = this.running.get(device);

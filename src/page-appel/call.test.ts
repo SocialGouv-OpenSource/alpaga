@@ -289,6 +289,31 @@ it("un départ qui n'aboutit jamais n'est pas doublé par une entrée : elle le 
   expect(deps.presence.enter).toHaveBeenCalledTimes(1);
 });
 
+it("un micro coupé qui se rouvre tout seul est recoupé, et la page le dit", async () => {
+  const { rooms, call } = await joined();
+  await call.toggle("microphone");
+  const microphone = rooms[0].published.get("microphone")!;
+  // Le serveur vidéo peut demander à la bibliothèque de rouvrir une piste.
+  await microphone.unmute();
+  rooms[0].emit(RoomEvent.TrackUnmuted);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(microphone.isMuted).toBe(true);
+  expect(call.sending.microphone).toBe(false);
+  expect(call.problem).toBe("Le micro s’est rouvert sans que vous le demandiez : il est recoupé.");
+});
+
+it("une caméra coupée par un autre n'est plus affichée comme envoyée", async () => {
+  const { rooms, deps, call } = await joined();
+  await rooms[0].published.get("camera")!.mute();
+  call.check();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(call.sending).toEqual({ microphone: true, camera: false });
+  expect(call.problem).toBe("La caméra a été coupée sans que vous le demandiez.");
+  await rooms[0].published.get("microphone")!.mute();
+  call.check();
+  expect(deps.tell).toHaveBeenLastCalledWith("micro", { ouvert: false });
+});
+
 it("le serveur vidéo injoignable : des essais espacés, puis on le dit", async () => {
   const { rooms, deps, call } = await joined();
   deps.connect.mockImplementation(() => Promise.reject(new Error("injoignable")));
