@@ -40,7 +40,7 @@ export interface CallDeps {
 }
 
 const LEFT: Phase = { name: "left" };
-const UNENCRYPTED: Phase = { name: "lost", why: "Le chiffrement de l’appel ne fonctionne pas : l’appel est arrêté." };
+const UNENCRYPTED: Phase = { name: "lost", why: "Le chiffrement de l’appel ne fonctionne pas : l’appel est arrêté." };
 /** Le temps laissé à notre présence et à notre clé pour arriver. */
 const ENTRY_MS = 20_000;
 /** Les attentes avant chaque retour au serveur vidéo : deux minutes en tout, environ. */
@@ -184,8 +184,8 @@ export class Call {
       const mic = device === "microphone";
       if (actual) {
         this.problem = mic
-          ? "Le micro s’est rouvert sans que vous le demandiez : il est recoupé."
-          : "La caméra s’est rouverte sans que vous le demandiez : elle est recoupée.";
+          ? "Le micro s’est rouvert sans que vous le demandiez : il est recoupé."
+          : "La caméra s’est rouverte sans que vous le demandiez : elle est recoupée.";
         void devices.apply(device).catch(() => undefined);
       } else {
         sending[device] = false;

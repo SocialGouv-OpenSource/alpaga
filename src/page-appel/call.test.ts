@@ -302,7 +302,7 @@ it("un micro coupé qui se rouvre tout seul est recoupé, et la page le dit", as
   await vi.advanceTimersByTimeAsync(0);
   expect(microphone.isMuted).toBe(true);
   expect(call.sending.microphone).toBe(false);
-  expect(call.problem).toBe("Le micro s’est rouvert sans que vous le demandiez : il est recoupé.");
+  expect(call.problem).toBe("Le micro s’est rouvert sans que vous le demandiez : il est recoupé.");
 });
 
 it("une caméra coupée par un autre n'est plus affichée comme envoyée", async () => {
@@ -458,7 +458,7 @@ it("revenus à temps, la coupure suivante a de nouveau tout son délai", async (
   expect(call.phase.name).toBe("reconnecting");
 });
 
-const NO_ENCRYPTION = { name: "lost", why: "Le chiffrement de l’appel ne fonctionne pas : l’appel est arrêté." };
+const NO_ENCRYPTION = { name: "lost", why: "Le chiffrement de l’appel ne fonctionne pas : l’appel est arrêté." };
 
 it("le chiffrement ne démarre pas : rien n'est publié ni réessayé, et la page le dit", async () => {
   const { rooms, deps, call, told } = fake();
