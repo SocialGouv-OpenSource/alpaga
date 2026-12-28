@@ -1364,6 +1364,8 @@ function forgetAccount() {
   resetDrafts();
   resetThreads();
   onSyncStatus(true);
+  // Le moteur arrête la tâche qui aurait dit la fin de la reprise (#1613).
+  onSyncResuming(null);
   digestSession++;
   digestSeenAsked = 0;
   pendingOpen = null;
