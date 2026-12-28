@@ -47,10 +47,15 @@ for (const [volet, phrase] of [
     const entete = page.locator("aside .rhs-head");
     const phraseEntiere = entete.getByText(phrase);
     await expect(phraseEntiere).toBeVisible();
+    // Les deux cadres mesurés d’un coup dans le poll : séparés, ils tomberaient de part et d’autre
+    // d’un reflux de largeur et compareraient deux mises en page (#1564). Le sous-titre tient en
+    // entier, et dans l’en-tête, qui a grandi avec lui.
     await expect
-      .poll(() => phraseEntiere.evaluate((e) => e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight))
+      .poll(() =>
+        phraseEntiere.evaluate((e) => {
+          const bas = e.closest(".rhs-head")!.getBoundingClientRect().bottom;
+          return e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight && e.getBoundingClientRect().bottom <= bas;
+        }),
+      )
       .toBe(true);
-    // Le texte reste dans l’en-tête, qui a grandi avec lui.
-    const [e, p] = [await entete.boundingBox(), await phraseEntiere.boundingBox()];
-    expect(p!.y + p!.height).toBeLessThanOrEqual(e!.y + e!.height);
   });
