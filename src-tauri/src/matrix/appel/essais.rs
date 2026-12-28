@@ -480,6 +480,21 @@ pub(crate) async fn delayed_updates(server: &MatrixMockServer) -> Vec<String> {
     paths.filter(|path| path.contains("delayed_events")).map(str::to_owned).collect()
 }
 
+/// Une session dont le serveur refuse le retrait de la présence : la clé à retirer,
+/// et le service qui l'essaie. La session vit tant que la garde est là.
+pub(crate) async fn leaving_refused() -> (FauxServeur, String, std::sync::Arc<MatrixService>, impl Sized) {
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    Mock::given(method("PUT"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/state/.+$"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "non" })))
+        .mount(server.server())
+        .await;
+    let [key, _] = own_device_keys(&UserId::parse(own_id().to_string()).unwrap(), device_id!("MYD3V1C31D"));
+    (server, key, bench.service.clone(), bench)
+}
+
 /// Les écritures reçues par le serveur dont l'adresse contient ce morceau.
 pub(crate) async fn written(server: &MatrixMockServer, part: &str) -> Vec<String> {
     let requests = server.server().received_requests().await.unwrap();

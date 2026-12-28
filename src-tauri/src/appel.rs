@@ -31,7 +31,7 @@ use std::{
     time::Duration,
 };
 
-use matrix_sdk::{Room, widget::WidgetDriverHandle};
+use matrix_sdk::{HttpError, Room, ruma, widget::WidgetDriverHandle};
 use page as ecran;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -498,15 +498,52 @@ fn note_failure(message: &Value) {
     let Some(error) = message["response"].get("error") else { return };
     let action = message["action"].as_str().and_then(|action| DRIVER_ACTIONS.iter().find(|known| **known == action));
     let server = &error["matrix_api_error"];
-    let code = server["response"]["errcode"]
-        .as_str()
-        .filter(|code| code.len() <= 64 && code.chars().all(|c| c.is_ascii_uppercase() || c == '_'));
+    let code = server["response"]["errcode"].as_str().filter(|code| is_code(code));
     tracing::warn!(
         "appel : {} refusé (HTTP {}, {})",
         action.copied().unwrap_or("action inconnue"),
         server["http_status"].as_u64().map_or_else(|| "?".to_owned(), |status| status.to_string()),
         code.unwrap_or("sans code"),
     );
+}
+
+// ------------------------------------------------------ ce qui se dit d'une erreur
+
+// Une erreur du SDK cite l'adresse de sa demande, qui porte le salon et le compte :
+// ni le journal ni l'écran ne la recopient.
+
+/// Cette erreur est-elle du SDK ? Alors, la réponse du serveur, s'il en a donné une.
+fn from_sdk<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<Option<&'a ruma::api::error::Error>> {
+    if let Some(error) = error.downcast_ref::<matrix_sdk::Error>() {
+        return Some(error.as_client_api_error());
+    }
+    error.downcast_ref::<HttpError>().map(HttpError::as_client_api_error)
+}
+
+/// Ce que le journal dit d'une erreur : du SDK, le statut et le code du serveur ;
+/// sinon nos phrases, qui ne citent rien.
+fn cause(error: &anyhow::Error) -> String {
+    match error.chain().find_map(from_sdk) {
+        None => error.to_string(),
+        Some(None) => "échange avec le serveur raté".to_owned(),
+        Some(Some(answer)) => {
+            let code = answer.error_kind().map(|kind| kind.errcode().to_string()).filter(|code| is_code(code));
+            format!("HTTP {}, {}", answer.status_code.as_u16(), code.as_deref().unwrap_or("sans code"))
+        }
+    }
+}
+
+/// La phrase montrée à la personne : la nôtre, sans la cause.
+fn shown(error: &anyhow::Error) -> String {
+    match error.chain().next().and_then(from_sdk) {
+        None => error.to_string(),
+        Some(_) => "L’appel n’a pas pu s’ouvrir.".to_owned(),
+    }
+}
+
+/// Un code d'erreur Matrix, et non un texte libre.
+fn is_code(code: &str) -> bool {
+    code.len() <= 64 && code.chars().all(|c| c.is_ascii_uppercase() || c == '_')
 }
 
 // ------------------------------------------------------ l'onglet ouvert
@@ -548,7 +585,10 @@ pub async fn join(
     room_id: String,
     anyway: bool,
 ) -> Result<Joining, String> {
-    let fail = |error: anyhow::Error| format!("{error:#}");
+    let fail = |error: anyhow::Error| {
+        tracing::warn!("appel : non ouvert : {}", cause(&error));
+        shown(&error)
+    };
     if !HERE {
         return Err("Les appels de groupe ne se rejoignent que dans Alpaga pour Mac.".into());
     }
@@ -576,7 +616,7 @@ pub async fn join(
         }
     }
     let video = service.call_server(&room_id, &service_url).await.map_err(|error| {
-        tracing::warn!("appel : serveur d'appel non lu : {error:#}");
+        tracing::warn!("appel : serveur d'appel non lu : {}", cause(&error));
         "Le serveur d’appel n’a pas pu être lu\u{a0}: l’appel ne s’ouvre pas. Réessayez dans un instant.".to_owned()
     })?;
     let hosts = hosts(&service_host, &video)?;
@@ -945,7 +985,7 @@ fn finish(app: &AppHandle, widget_id: &str) {
 async fn leave(service: &MatrixService, call: &Call) {
     for key in &call.progress.seats {
         if let Err(error) = service.call_leave(call.room.room_id().as_str(), key).await {
-            tracing::warn!("appel : présence non retirée : {error:#}");
+            tracing::warn!("appel : présence non retirée : {}", cause(&error));
         }
     }
 }

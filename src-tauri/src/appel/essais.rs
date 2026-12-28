@@ -744,6 +744,44 @@ async fn une_entree_dans_un_appel_vide_ferme_l_onglet_sans_rien_envoyer() {
     assert_eq!(line.presences_written().await, 0);
 }
 
+// ------------------------------------------------------ les erreurs ne citent pas la demande
+
+const ASKED: &str = "http://127.0.0.1:9/_matrix/client/v3/rooms/!salon:localhost/state";
+
+/// Une erreur du client HTTP, qui porte l'adresse demandée : rien n'écoute là.
+async fn unreachable_server() -> anyhow::Error {
+    let failed = matrix_sdk::reqwest::get(ASKED).await.unwrap_err();
+    assert!(failed.to_string().contains("!salon"), "le cas jugé : {failed}");
+    matrix_sdk::Error::from(matrix_sdk::HttpError::from(failed)).into()
+}
+
+/// L'adresse d'une demande porte le salon et le compte : ni le journal ni l'écran
+/// n'en reçoivent rien.
+#[tokio::test]
+async fn une_erreur_ne_dit_ni_l_adresse_ni_le_salon() {
+    let bare = unreachable_server().await;
+    let told = unreachable_server().await.context("Les membres du salon n’ont pas pu être lus.");
+    for error in [&bare, &told] {
+        for said in [cause(error), shown(error)] {
+            assert!(!said.contains("salon:") && !said.contains("127.0.0.1"), "{said}");
+        }
+    }
+    // Nos phrases restent ; celle du SDK laisse la place à la nôtre.
+    assert_eq!(shown(&told), "Les membres du salon n’ont pas pu être lus.");
+    assert_eq!(shown(&bare), "L’appel n’a pas pu s’ouvrir.");
+    assert_eq!(shown(&anyhow::anyhow!(NO_CALL)), NO_CALL);
+    assert_eq!(cause(&anyhow::anyhow!("salon introuvable")), "salon introuvable");
+}
+
+/// Un refus du serveur : son statut et son code suffisent à comprendre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn d_un_refus_le_journal_garde_le_statut_et_le_code() {
+    let (server, key, service, _session) = banc::leaving_refused().await;
+    let error = service.call_leave("!salon:localhost", &key).await.unwrap_err();
+    assert_eq!(cause(&error), "HTTP 403, M_FORBIDDEN");
+    drop(server);
+}
+
 // ------------------------------------------------------ la page n'écrit pas dans le journal
 
 const FROM_THE_PAGE: &str = "texte-choisi-par-la-page";
