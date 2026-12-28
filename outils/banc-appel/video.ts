@@ -61,7 +61,10 @@ class BenchRoom {
       identity: "",
       isLocal: true,
       trackPublications: new Map<string, Publication>(),
-      createTracks: (asked: { audio?: boolean }) => Promise.resolve([{ kind: asked.audio ? "audio" : "video", stop() {} }]),
+      createTracks: (asked: { audio?: boolean }) => {
+        const kind: Kind = asked.audio ? "audio" : "video";
+        return Promise.resolve([{ kind, mute: () => room.publish(kind, false), unmute: () => room.publish(kind, true), stop() {} }]);
+      },
       publishTrack: (track: { kind: Kind }) => room.publish(track.kind, true),
       getTrackPublication: (source: Track.Source) => [...this.localParticipant.trackPublications.values()].find((one) => one.source === source),
     };

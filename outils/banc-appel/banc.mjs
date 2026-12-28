@@ -412,9 +412,19 @@ try {
     const seen = await received("p0", late);
     return seen.packets > 20 && seen;
   }, 5_000);
-  check("sans la clé de p2, p0 reçoit ses paquets et n'en déchiffre rien", waitingKey && waitingKey.images === 0 && waitingKey.energy === 0, waitingKey);
+  await pause(1_000);
+  const stillWaiting = await received("p0", late);
+  // Sous WebKit, un premier paquet chiffré peut atteindre le décodeur avant la pose du
+  // déchiffrement : un bruit, que le compteur garde. On juge donc ce qui s'ajoute ensuite.
+  check(
+    "sans la clé de p2, p0 reçoit ses paquets et n'en déchiffre rien",
+    waitingKey && stillWaiting.packets > waitingKey.packets && stillWaiting.images === 0 && stillWaiting.energy === waitingKey.energy,
+    { waitingKey, stillWaiting },
+  );
   for (const name of NAMES) for (const other of NAMES) if (name !== other) await sees(name, other);
   check("chacun voit trois participants", await until(async () => (await Promise.all(NAMES.map(tiles))).every((list) => list.length === 3)), await Promise.all(NAMES.map(tiles)));
+  const problems = await Promise.all(NAMES.map((name) => frames[name].locator("#problem").innerText()));
+  check("aucune page ne dit que son micro ou sa caméra ne s'ouvre pas", problems.every((said) => !said), problems);
 
   console.log("== Le chiffrement");
   const wire = await frames.p0.evaluate(() => window.epreuve());
@@ -440,8 +450,10 @@ try {
       tints,
     ]);
     const others = seen.filter((one) => one.identity !== "temoin");
-    check("un espion sans les clés lit l'image d'un témoin qui ne chiffre pas", seen.some((one) => one.identity === "temoin" && one.clear), seen);
+    const witness = seen.find((one) => one.identity === "temoin");
+    check("un espion sans les clés lit l'image d'un témoin qui ne chiffre pas, et voit son son en clair", witness?.clear && witness.sound?.bare > 0, seen);
     check("il reçoit les paquets des trois pages et ne lit aucune de leurs images", others.length === 3 && others.every((one) => one.packets > 0 && !one.clear), seen);
+    check("toutes les trames de son des trois pages sont chiffrées", others.every((one) => one.sound?.sealed > 0 && one.sound.bare === 0), seen);
   }
 
   console.log("== Quelqu'un part et revient");
