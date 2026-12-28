@@ -33,7 +33,7 @@ Mise à jour depuis, ligne par ligne : menus et fenêtres au clavier (#172), nom
 **28 décembre 2026, lecteur des sons et des vidéos** (`main` avec #1484) : l’app a ses propres commandes de lecture, les mêmes partout.
 - **Les trois derniers critères non conformes redeviennent conformes** : 3.2, 4.11 et 10.7.
 - **Mesuré** sur un son et une vidéo, dans Chromium et WebKit, en clair et en sombre : contraste des textes, nom et focus de chaque commande au clavier, place des commandes dans une fenêtre de 1280 à 320 px. Au téléphone : cibles de 44 px, et texte à 200 % sur 320 px pour un son.
-- **Pas essayé** : l’app construite, un vrai téléphone, un lecteur d’écran. Le critère 4.13 reste donc à vérifier.
+- **Pas essayé** : l’app construite, un vrai téléphone, un lecteur d’écran. Le critère 4.13 reste donc à vérifier avec un vrai lecteur d’écran.
 
 C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle sert à suivre les corrections et à préparer la [déclaration d’accessibilité](declaration.md). Les passages avec les lecteurs d’écran ([protocole](lecteurs-ecran.md)) la confirmeront ou la corrigeront.
 
@@ -44,9 +44,9 @@ C’est une **auto-évaluation** de l’équipe, pas un audit externe : elle ser
 | Conformes (C) | 68 |
 | Non conformes (NC) | 0 |
 | Non applicables (NA) | 37 |
-| À vérifier sur appareil (AV) | 1 |
+| À vérifier avec un vrai lecteur d’écran (AV) | 1 |
 
-**Taux de conformité : 100 % des critères évalués** (68 sur 68). Le critère à vérifier (4.13) n’entre pas dans le taux. Tant qu’il ne l’est pas, Alpaga reste déclaré **partiellement conforme** : « totalement conforme » demande que tous les critères applicables soient vérifiés.
+**Au moins 98 % des critères applicables sont conformes** (68 sur 69). Le 69e, 4.13, reste à vérifier avec un vrai lecteur d’écran. Tant qu’il ne l’est pas, il compte comme non acquis et Alpaga reste déclaré **partiellement conforme**. Jusqu’ici, le taux laissait de côté les critères à vérifier : 96 %, soit 65 sur 68.
 
 Le taux suit la méthode du RGAA :
 - un critère est conforme s’il l’est sur tous les écrans de l’échantillon où il s’applique ;
@@ -143,7 +143,7 @@ Depuis le 27 décembre 2026, s’y ajoutent les volets et les fenêtres du burea
 |---|---|---|
 | 4.1 à 4.10, 4.12 | NA | L’interface n’a ni vidéo ni son à elle. Les médias envoyés par les utilisateurs sont des contenus de tiers ; ils ne se lancent que sur « Écouter » ou « Regarder ». Les sons des notifications sont ceux du système. |
 | 4.11 Contrôle des médias | C | L’app lit elle-même les vidéos et les sons reçus (#779), avec ses propres commandes depuis #1484 : lecture et pause, position, son coupé ou non, et plein écran d’une vidéo, sauf sous Android.<br>Toutes s’utilisent au clavier et à la souris. Sur le curseur, ← et → font 5 secondes, Début et Fin vont aux deux bouts. Tab entre dans le lecteur et en ressort. Aucune commande ne disparaît quand la place manque, jusqu’à une fenêtre de 320 px.<br>Mesuré dans Chromium et WebKit ; pas essayé dans l’app construite ni sur un vrai téléphone. |
-| 4.13 Médias et technologies d’assistance | AV | Le lecteur a un nom, « Vidéo … », « Son … » ou « Réécouter le message vocal ». Depuis #1484, chaque commande a le sien, donné par l’app, et le curseur dit « 7 secondes sur 1 minute ». Pendant la lecture, il ne parle pas à chaque seconde. Reste à l’écouter avec VoiceOver, NVDA et TalkBack. |
+| 4.13 Médias et technologies d’assistance | AV | Le lecteur a un nom, « Vidéo … », « Son … » ou « Réécouter le message vocal ». Depuis #1484, chaque commande a le sien, donné par l’app, et le curseur dit « 7 secondes sur 1 minute ». Pendant la lecture, sa valeur ne change pas à chaque seconde. **À vérifier avec un vrai lecteur d’écran** : VoiceOver, NVDA et TalkBack ([protocole](lecteurs-ecran.md)). |
 
 ### 5. Tableaux
 

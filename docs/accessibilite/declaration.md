@@ -22,15 +22,15 @@ Cette déclaration d’accessibilité s’applique à **Alpaga**, l’applicatio
 
 ## État de conformité
 
-Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2 : un critère applicable reste à vérifier (4.13).
+Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2 : un critère applicable (4.13) reste à vérifier avec un vrai lecteur d’écran.
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **100 % des critères évalués du RGAA version 4.1.2 sont respectés** :
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle qu’**au moins 98 % des critères applicables du RGAA version 4.1.2 sont respectés** (68 sur 69) :
 - 68 critères conformes ;
 - aucun non conforme ;
 - 37 non applicables ;
-- 1 critère encore à vérifier (4.13), hors du taux.
+- 1 critère encore à vérifier avec un vrai lecteur d’écran (4.13), compté comme non acquis.
 
 Le détail est dans la grille d’évaluation : [lien vers la grille].
 
