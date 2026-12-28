@@ -842,6 +842,9 @@ jobs:
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 20
+    outputs:
+      # success, failure, ou vide si l'essai n'a pas eu lieu : lu par « glisser-ticket ».
+      essai: ${{ steps.essai.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -852,29 +855,46 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node_modules/.bin/playwright install webkit
       - run: npm run build
-      - run: node_modules/.bin/playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
+      - id: essai
+        run: node_modules/.bin/playwright test e2e/bureau/glisser-canal.spec.ts --project=bureau-webkit
 
   # Un échec sur main ne se voit plus dans la file, et version.yml ne le regarde pas : un ticket
-  # le dit, comme pour l'audit (audit.yml).
+  # le dit, comme pour l'audit (audit.yml). Seulement si l'essai lui-même échoue : une machine sans
+  # réseau n'est pas un défaut de l'app (#1566). Un passage vert le ferme.
   glisser-ticket:
     name: Ticket du glisser-déposer
     needs: glisser-mac
-    if: ${{ !cancelled() && needs.glisser-mac.result == 'failure' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.glisser-mac.outputs.essai) && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
-      issues: write # ouvrir ou compléter le ticket
+      issues: write # ouvrir, compléter ou fermer le ticket
+      contents: read # l'ordre de deux commits
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
       DEPOT: ${{ github.repository }}
       LANCEMENT: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      ESSAI: ${{ needs.glisser-mac.outputs.essai }}
     steps:
-      - name: Ouvrir ou compléter le ticket
+      - name: Ouvrir, compléter ou fermer le ticket
         run: |
           titre="P1 — Glisser-déposer cassé sur macOS (main)"
           existant=$(gh issue list -R "$DEPOT" --state open --search "\"$titre\" in:title" --json number,title \
             --jq ".[] | select(.title == \"$titre\") | .number" | head -1)
-          if [ -n "$existant" ]; then
+          if [ "$ESSAI" = success ]; then
+            [ -n "$existant" ] || { echo "Essai réussi, aucun ticket ouvert."; exit 0; }
+            # Le dernier commit en échec que ce workflow a cité. Un lancement plus ancien peut finir
+            # après lui : son succès ne dit rien de l'échec, et ne ferme pas le ticket.
+            rouge=$(gh issue view "$existant" -R "$DEPOT" --json author,body,comments \
+              --jq '[{author, body}] + .comments | map(select(.author.login | test("^(app/)?github-actions(\\[bot\\])?$")) | .body | scan("[0-9a-f]{40}")) | last // empty')
+            [ -n "$rouge" ] || { echo "Ticket #$existant sans commit cité : à fermer à la main."; exit 0; }
+            ordre=$(gh api "repos/$DEPOT/compare/$rouge...$GITHUB_SHA" --jq .status)
+            if [ "$ordre" = ahead ] || [ "$ordre" = identical ]; then
+              gh issue close "$existant" -R "$DEPOT" --comment "L'essai réussit de nouveau sur $GITHUB_SHA : $LANCEMENT"
+            else
+              echo "Ticket #$existant laissé ouvert : l'échec de $rouge est plus récent."
+            fi
+          elif [ -n "$existant" ]; then
             gh issue comment "$existant" -R "$DEPOT" --body "Encore en échec sur $GITHUB_SHA : $LANCEMENT"
           else
             gh issue create -R "$DEPOT" --title "$titre" --label QUALITE --body "Le job « Glisser-déposer sur macOS » échoue sur main ($GITHUB_SHA) : $LANCEMENT
