@@ -48,6 +48,23 @@ it("sans clé : un champ masqué, nommé, qui dit où elle ira", async () => {
   expect(boite.querySelector("button")?.disabled).toBe(true);
 });
 
+it("gardée par le poste, sans compte : une phrase le dit avant la saisie, et le champ la porte", async () => {
+  const phrase = "Cette clé sera gardée par ce poste, sans compte. Toute personne qui ouvre cette session de l’ordinateur verra les données.";
+  const rendreAu = (etat: SecretAttendu["etat"], sansCompte: boolean) =>
+    act(async () => racine.render(<Secret cle="notes" secret={{ libelle: "Clé d’accès", pour: "marees.exemple.fr", etat, sansCompte }} garder={garder} />));
+  const decrit = () => (champ()?.getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent);
+  await rendreAu("absent", true);
+  expect(decrit()[0]).toBe(phrase);
+  expect(boite.innerHTML.indexOf(phrase)).toBeLessThan(boite.innerHTML.indexOf("<input"));
+  await rendreAu("absent", false);
+  expect(boite.textContent).not.toContain(phrase);
+  // Déjà gardée, on ne saisit rien : la phrase revient avec le champ.
+  await rendreAu("garde", true);
+  expect(boite.textContent).not.toContain(phrase);
+  await cliquer("Remplacer la clé");
+  expect(decrit()[0]).toBe(phrase);
+});
+
 it("enregistrée : le champ se vide et disparaît, le focus reste dans le formulaire", async () => {
   // Comme dans l'app : l'état relu au moteur arrive avant la fin du geste.
   garder.mockImplementation(async () => poser("garde"));
@@ -159,6 +176,24 @@ it("une clé qui reste : rien à saisir, on ne peut que l'effacer", async () => 
   expect(boutons()).toEqual(["Supprimer la clé et les données lues"]);
 });
 
+it("ce que le moteur n'a pas pu effacer : l'état le dit, et ce qu'on peut faire", async () => {
+  garder.mockImplementation(async () => poser("absent"));
+  await rendre("a-effacer");
+  const etat = boite.querySelector('[role="status"]')?.textContent;
+  expect(etat).toContain("n’a pas encore pu être effacé en entier");
+  expect(etat).toContain("Pour ne pas attendre, déverrouillez le trousseau s’il ne l’est pas, puis choisissez «\u00a0Supprimer la clé et les données lues\u00a0».");
+  expect(champ()).toBeNull();
+  expect(boutons()).toEqual(["Supprimer la clé et les données lues"]);
+  // Elle partira de toute façon : on ne propose pas de la garder.
+  await cliquer("Supprimer la clé et les données lues");
+  expect(boutons()).toEqual(["Annuler", "Confirmer la suppression"]);
+  await cliquer("Annuler");
+  expect(garder).not.toHaveBeenCalled();
+  await supprimer();
+  expect(garder.mock.calls).toEqual([["notes", "", "marees.exemple.fr"]]);
+  expect(document.activeElement).toBe(champ());
+});
+
 it("éteinte, une intégration montre la clé qui reste ; effacée, le focus revient à la case", async () => {
   const montrer = (etat?: SecretAttendu["etat"]) =>
     racine.render(
@@ -170,6 +205,8 @@ it("éteinte, une intégration montre la clé qui reste ; effacée, le focus rev
   // Un moteur qui dirait autre chose d'une intégration éteinte n'ouvre pas de champ.
   await act(async () => montrer("absent"));
   expect(boite.querySelector("form")).toBeNull();
+  await act(async () => montrer("a-effacer"));
+  expect(boutons()).toEqual(["Supprimer la clé et les données lues"]);
   await act(async () => montrer("reste"));
   await act(async () => boite.querySelector<HTMLElement>("form button")?.focus());
   await supprimer();

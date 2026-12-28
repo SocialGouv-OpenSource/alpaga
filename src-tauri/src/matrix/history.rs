@@ -64,11 +64,11 @@ fn version_of(event: &TimelineEvent, original: bool) -> Option<(OwnedUserId, Mes
             message,
         ))) => {
             let body = match (&message.content.relates_to, original) {
-                (Some(Relation::Replacement(edit)), false) => edit.new_content.msgtype.body().to_owned(),
-                (relation, true) => {
-                    let reply = matches!(relation, Some(Relation::Reply { .. }));
-                    strip_reply_fallback(message.content.body(), reply).to_owned()
+                // Element Android recopie la citation de repli dans le nouveau texte d'une réponse modifiée.
+                (Some(Relation::Replacement(edit)), false) => {
+                    strip_reply_fallback(edit.new_content.msgtype.body()).to_owned()
                 }
+                (_, true) => strip_reply_fallback(message.content.body()).to_owned(),
                 // Une réponse ou un message de fil rendus parmi les modifications.
                 (_, false) => return None,
             };
@@ -237,6 +237,47 @@ mod tests {
         let versions = bench.service.message_versions(ROOM.into(), MESSAGE.into()).await.unwrap();
         // La citation de repli d'une réponse n'est pas le texte du message.
         assert_eq!(bodies(&versions), [None, Some("Demain")]);
+    }
+
+    /// Le message d'origine, vraie réponse dans un fil, se lit sans sa
+    /// citation de repli ; un message de fil, qui porte un `m.in_reply_to` de
+    /// repli, garde ses lignes citées tapées.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn la_version_d_origine_d_une_reponse_de_fil_n_a_pas_sa_citation_de_repli() {
+        for (body, falling_back, expected) in [
+            ("> <@julie:exemple.org> On se voit ?\n\nOui, à 14 h", false, "Oui, à 14 h"),
+            ("> <3 merci\n\nÀ tous", true, "> <3 merci\n\nÀ tous"),
+            // Une réponse montrée dans le fil (Element Android) porte sa citation sous le repli de fil.
+            ("> <@julie:exemple.org> Le badge marche ?\n\nOui, à 14 h", true, "Oui, à 14 h"),
+        ] {
+            let server = mock_server().await;
+            let mut original = message(OTHER, MESSAGE, 100, body);
+            original["content"]["m.relates_to"] = json!({
+                "rel_type": "m.thread", "event_id": "$racine", "is_falling_back": falling_back,
+                "m.in_reply_to": { "event_id": "$question" },
+            });
+            let bench = bench_with(&server, original).await;
+            server.mock_room_relations().ok(relations(Vec::new())).mount().await;
+
+            let versions = bench.service.message_versions(ROOM.into(), MESSAGE.into()).await.unwrap();
+            assert_eq!(bodies(&versions), [Some(expected)], "is_falling_back : {falling_back}");
+        }
+    }
+
+    /// Element Android recopie la citation de repli dans le nouveau texte d'une réponse qu'on
+    /// modifie : la version modifiée se lit sans elle, comme le message d'origine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn la_version_modifiee_d_une_reponse_n_a_pas_sa_citation_de_repli() {
+        let server = mock_server().await;
+        let mut original = message(OTHER, MESSAGE, 100, "> <@julie:exemple.org> Le badge marche ?\n\nOui, à 14 h");
+        original["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$question" } });
+        let bench = bench_with(&server, original).await;
+        let changed = edit(OTHER, "$modif", 200, "> <@julie:exemple.org> Le badge marche ?\n\nOui, à 15 h");
+        server.mock_room_relations().ok(relations(vec![changed])).mount().await;
+        let versions = bench.service.message_versions(ROOM.into(), MESSAGE.into()).await.unwrap();
+        let mut seen = bodies(&versions);
+        seen.sort_unstable();
+        assert_eq!(seen, [Some("Oui, à 14 h"), Some("Oui, à 15 h")]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

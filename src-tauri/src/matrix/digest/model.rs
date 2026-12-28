@@ -10,11 +10,11 @@
 //! La dernière exécution et les repères se rangent dans une seule valeur
 //! ([`Progress`]) : ils avancent ensemble, ou pas du tout.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use super::{DigestItem, DigestRun};
+use super::{DigestExclusion, DigestItem, DigestRun};
 
 /// Le dossier des lancements d'iterion, dans celui de la base du compte : il
 /// part avec elle à la déconnexion.
@@ -87,6 +87,31 @@ pub(super) struct Progress {
     /// Absents d'une valeur rangée sans eux : aucun canal n'a encore de repère.
     #[serde(default)]
     pub(super) cursors: Cursors,
+    /// La dernière exécution a refusé en entier la sortie du service : de quoi
+    /// reconnaître le même lot au passage suivant. Rien d'un message n'y est
+    /// gardé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) refused: Option<Refused>,
+}
+
+/// Un lot dont la sortie a été refusée en entier. Un second refus du lot parti
+/// des mêmes repères, sous les mêmes réglages, fait avancer les repères
+/// jusqu'à la fin de ce lot, pas au-delà : les messages arrivés depuis n'ont
+/// été envoyés qu'une fois. Rien d'un message n'y est gardé.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Refused {
+    /// Les repères d'où le lot est parti.
+    pub(super) start: Cursors,
+    /// Les repères où il s'arrêtait.
+    pub(super) read: Cursors,
+    /// Ses messages.
+    pub(super) messages: usize,
+    /// Des messages lus étaient restés hors du lot ([`Batch::truncated`]).
+    pub(super) truncated: bool,
+    /// L'empreinte des réglages qui l'ont lu et envoyé : le service, les
+    /// canaux et la consigne (`run.rs`, `settings_print`).
+    pub(super) settings: String,
 }
 
 /// Le lot collecté.
@@ -102,12 +127,16 @@ pub(super) struct Batch {
     pub(super) rooms: u32,
     /// Canaux sautés : lecture en échec, ou plus longue que son délai.
     pub(super) skipped: u32,
+    /// Canaux exclus au moment de les lire, par raison : ni lus, ni sautés.
+    pub(super) excluded: HashMap<DigestExclusion, u32>,
     /// Des messages, ou la fin d'un message trop long, sont restés hors du
     /// lot, faute de place.
     pub(super) truncated: bool,
     /// Messages des canaux lus que l'appareil ne sait pas déchiffrer : ils ne
     /// sont pas dans le lot, et les nouveaux repères passent au-dessus d'eux.
     pub(super) undecryptable: u32,
+    /// Textes et noms du lot dont la clé du service a été retirée.
+    pub(super) key_removed: u32,
 }
 
 /// La synthèse, une fois la sortie du modèle revalidée : chaque point a au
@@ -130,4 +159,6 @@ pub(super) enum Invalid {
     Title,
     /// `points` manque, ou n'est pas un tableau.
     Points,
+    /// Des points rendus, et aucun de valide.
+    NoValidPoint,
 }

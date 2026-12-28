@@ -178,6 +178,7 @@ export function createTauriBackend(): Backend {
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     notificationSound: () => invoke<ArrayBuffer>("notification_sound"),
+    notificationSoundFailed: (reason) => invoke("notification_sound_failed", { reason }),
     // Les octets tels quels dans le corps de la requête ; le nom et le type dans un en-tête.
     setNotificationSound: (bytes, sound) =>
       invoke<NotificationPrefs>("set_notification_sound", bytes, { headers: { "alpaga-sound": asciiJson(sound) } }),

@@ -62,6 +62,7 @@ pub struct Canal {
     pub unread: bool,
     pub unread_count: u64,
     pub mentions: u64,
+    pub encrypted: bool,
     /// Fils qui ont des réponses non lues.
     pub unread_threads: Vec<String>,
     pub favourite: bool,
@@ -243,15 +244,49 @@ impl Salons {
     }
 }
 
-/// Par nom, sans casse ni accents, les canaux « général » en tête, comme l'app.
+/// Par nom, partie par partie, comme l'app (`byName`, #1585) : un canal vient avant
+/// ceux qu'il contient, puis « Général », puis l'ordre alphabétique.
 fn par_nom(mut canaux: Vec<&Canal>) -> Vec<&Canal> {
-    canaux.sort_by(|a, b| general(b).cmp(&general(a)).then_with(|| plier(&a.name).cmp(&plier(&b.name))));
+    canaux.sort_by_cached_key(|c| rang(&c.name));
     canaux
 }
 
-fn general(c: &Canal) -> bool {
-    let nom = plier(&c.name);
-    let nom = nom.trim_start_matches('#').trim_start();
+/// Ce qui range un nom : pour chaque partie de « Projet / Général », « Général »
+/// d'abord (`false` avant `true`), puis ses signes.
+fn rang(nom: &str) -> Vec<(bool, Vec<Signe>)> {
+    let parties = nom.split('/').map(|p| plier(p.trim())).filter(|p| !p.is_empty());
+    parties.map(|p| (!general(&p), signes(&p))).collect()
+}
+
+/// Dans l'ordre de l'app : la ponctuation et les symboles, les nombres, les lettres.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Signe {
+    Autre(char),
+    /// Sa longueur puis ses chiffres, sans zéro devant : « 2 » avant « 10 ».
+    Nombre(usize, String),
+    Lettre(char),
+}
+
+fn signes(partie: &str) -> Vec<Signe> {
+    let mut signes = Vec::new();
+    let mut reste = partie;
+    while let Some(c) = reste.chars().next() {
+        if c.is_ascii_digit() {
+            let fin = reste.find(|c: char| !c.is_ascii_digit()).unwrap_or(reste.len());
+            let nombre = reste[..fin].trim_start_matches('0');
+            signes.push(Signe::Nombre(nombre.len(), nombre.to_owned()));
+            reste = &reste[fin..];
+        } else {
+            signes.push(if c.is_alphabetic() { Signe::Lettre(c) } else { Signe::Autre(c) });
+            reste = &reste[c.len_utf8()..];
+        }
+    }
+    signes
+}
+
+/// « Général », avec ou sans « # » devant ; le nom est déjà plié.
+fn general(partie: &str) -> bool {
+    let nom = partie.trim_start_matches('#').trim_start();
     nom.strip_prefix("general").is_some_and(|reste| !reste.starts_with(|ch: char| ch.is_alphanumeric() || ch == '_'))
 }
 
@@ -432,7 +467,43 @@ mod tests {
     #[test]
     fn noms_plies() {
         assert_eq!(plier("Écoles Œuvre"), "ecoles oeuvre");
-        assert!(general(&canal("!g", "# Général")));
-        assert!(!general(&canal("!g", "Généralités")));
+        assert!(general(&plier("# Général")));
+        assert!(!general(&plier("Généralités")));
+    }
+
+    /// Les exemples de l'app (`store.test.ts`, #1581) : la TUI donne le même ordre.
+    #[test]
+    fn noms_en_plusieurs_parties() {
+        let ranger = |noms: &[&str]| -> Vec<String> {
+            let canaux: Vec<Canal> = noms.iter().map(|nom| canal("!c", nom)).collect();
+            par_nom(canaux.iter().collect()).into_iter().map(|c| c.name.clone()).collect()
+        };
+        let ordre = [
+            "Général",
+            "Achats",
+            "Projet",
+            "Projet / Général",
+            "Projet / Achats",
+            "Projet / Équipe",
+            "Projet / Équipe / Général",
+            "Projet / Équipe / Budget",
+            "Projet / Équipe - externes",
+            "Zone",
+        ];
+        assert_eq!(ranger(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map(|i| ordre[i])), ordre);
+        assert_eq!(ranger(&[6, 3, 9, 0, 8, 1, 5, 2, 7, 4].map(|i| ordre[i])), ordre);
+        // Avec ou sans espaces autour de « / », sans tenir compte des accents ni de la casse.
+        assert_eq!(
+            ranger(&["projet/Budget", "Projet / achats", "PROJET/GÉNÉRAL", "Projet"]),
+            ["Projet", "PROJET/GÉNÉRAL", "Projet / achats", "projet/Budget"]
+        );
+        assert_eq!(ranger(&["Projet / Achats", "Projet /general"]), ["Projet /general", "Projet / Achats"]);
+        // « Généralités » n'est pas « Général ».
+        assert_eq!(ranger(&["Projet / Généralités", "Projet / Achats"]), ["Projet / Achats", "Projet / Généralités"]);
+        // Les nombres dans leur ordre, et l'emoji avant les lettres.
+        assert_eq!(
+            ranger(&["zèbre", "Éco", "canal 10", "canal 2", "alpha", "Général", "🚀 Lancement"]),
+            ["Général", "🚀 Lancement", "alpha", "canal 2", "canal 10", "Éco", "zèbre"]
+        );
     }
 }

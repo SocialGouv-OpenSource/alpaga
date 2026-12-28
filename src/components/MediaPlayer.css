@@ -1,0 +1,119 @@
+/* Lecteur des sons et des vidéos (MediaPlayer.tsx, #1484). Le curseur est un <input type="range"> transparent,
+   posé sur une barre et un point dessinés ici : les mêmes sur tous les moteurs, à 3:1 au moins. */
+.media-player {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 360px);
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.media-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  padding: 3px 6px 3px 3px;
+}
+/* Une vidéo : l'image, puis les commandes dessous, jamais par-dessus. */
+.media-player.video {
+  width: min(100%, 480px);
+}
+.media-player video {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  border-radius: 9px 9px 0 0;
+  background: #000;
+}
+/* Plein écran : l'image prend toute la place que laissent les commandes. */
+.media-player.full {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+}
+.media-player.full video {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  border-radius: 0;
+}
+.media-seek {
+  --thumb: 14px;
+  position: relative;
+  flex: 1 1 96px;
+  height: 32px;
+}
+.media-seek::before,
+.media-seek::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.media-seek::before {
+  inset: 14px 0;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--control-on) calc(var(--at) * 100%), var(--field-edge) 0);
+}
+.media-seek::after {
+  top: calc(50% - var(--thumb) / 2);
+  left: calc(var(--at) * (100% - var(--thumb)));
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: var(--control-on);
+}
+.media-seek input {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+/* L'anneau du focus reste dans la carte. */
+.media-seek input:focus-visible {
+  outline-offset: 0;
+}
+.media-seek input::-webkit-slider-runnable-track {
+  height: 100%;
+}
+.media-seek input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--thumb);
+  height: 100%;
+  background: transparent;
+}
+.media-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.media-time {
+  padding-left: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+/* Au doigt : des cibles de 44 px. */
+html.mobile .media-player .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+/* Un curseur assez long pour viser : sur un petit écran, la durée et le son passent dessous. */
+html.mobile .media-seek {
+  flex-basis: 140px;
+  height: 44px;
+}
+html.mobile .media-seek::before {
+  inset: 20px 0;
+}

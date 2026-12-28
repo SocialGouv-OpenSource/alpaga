@@ -2,8 +2,10 @@
 // qu'on retire d'une infobulle, qui ne sait pas isoler.
 
 import { describe, expect, it } from "vitest";
+import repli from "./citation-de-repli.json";
 import communs from "./sans-marques.json";
 import {
+  clock,
   doNotDisturbEnd,
   formatCoordinates,
   formatUncertainty,
@@ -13,7 +15,9 @@ import {
   mapLink,
   needsIsolation,
   quotePreview,
+  spokenTime,
   stripBidiControls,
+  stripReplyFallback,
   tomorrowAtNine,
 } from "./format";
 
@@ -143,5 +147,30 @@ describe("quotePreview", () => {
     for (const text of ["2 * 3 * 4", "mon_nom_de_fichier.txt", "#équipe-produit", "5 > 3", "a*b*c", "https://example.org/_a_b"]) {
       expect(quotePreview(text)).toBe(text);
     }
+  });
+});
+
+describe("stripReplyFallback", () => {
+  it("ôte la citation de repli comme le moteur, à sa forme et quelle que soit la relation (#1021)", () => {
+    expect(repli.exemples.length).toBeGreaterThanOrEqual(10);
+    for (const [body, kept] of repli.exemples) expect(stripReplyFallback(body), JSON.stringify(body)).toBe(kept);
+  });
+
+  it("garde dans l’aperçu les lignes citées tapées (#1021)", () => {
+    expect(quotePreview("> <3 merci\n\nÀ tous")).toBe("<3 merci\nÀ tous");
+    expect(quotePreview("> * <https://exemple.gouv.fr/demarche> : la procédure\n\nDès lundi")).toBe(
+      "• <https://exemple.gouv.fr/demarche> : la procédure\nDès lundi",
+    );
+    expect(quotePreview("> * <@a:exemple.fr> applaudit\n\nRéponse")).toBe("Réponse");
+  });
+});
+
+describe("durée d’un son (#964, #1484)", () => {
+  it("s’affiche en minutes et secondes", () => {
+    expect([0, 7.9, 135].map(clock)).toEqual(["0:00", "0:07", "2:15"]);
+  });
+
+  it("se dit en toutes lettres, sans zéro inutile", () => {
+    expect([0, 1.4, 60, 135].map(spokenTime)).toEqual(["0 seconde", "1 seconde", "1 minute", "2 minutes 15 secondes"]);
   });
 });

@@ -4,7 +4,7 @@
 
 import { type Browser, type Page } from "@playwright/test";
 import { contraste, expect, focus, test } from "./outils";
-import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, direLaTaille, etat, ouvrirParc, panneau, recus, tuile, viser } from "./parc-page";
+import { DEMO, GRAND_MUR, QUATRE_PAGES, accorder, champ, commander, direLaTaille, etat, guetter, moteurDe, ouvrirParc, panneau, phrase, recharger, recus, simulerLeMicro, tuile, viser } from "./parc-page";
 
 test("le mur : chaque tuile dit produit, département et phase ; rien n'est demandé ailleurs", async ({ page }) => {
   const { ailleurs, erreurs } = await ouvrirParc(page);
@@ -205,6 +205,82 @@ test("le champ de commande garde le focus, et l'état dit le résultat", async (
   await expect(etat(page)).toHaveText(/^Aucun résultat/);
   await commander(page, "retour au mur");
   await expect(page.locator("#voile")).toBeHidden();
+});
+
+test("la fiche s'annonce une fois : par le focus qui y entre, sinon par l'état", async ({ page }) => {
+  await ouvrirParc(page);
+  const { annonces } = await guetter(page);
+  // Le focus entre dans la fiche : elle porte son nom et ses faits. L'état s'écrit, sans parler.
+  await tuile(page, "Bigorneau").focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toBeFocused();
+  await expect(phrase(page)).toHaveText(/^Fiche ouverte\s?: Bigorneau, département Littoral/);
+  expect(await annonces()).toEqual([]);
+  // Il y est déjà : une flèche change la fiche sous lui, et c'est l'état qui le dit.
+  await page.keyboard.press("ArrowRight");
+  await expect(panneau(page)).toHaveAccessibleName("Marée");
+  await expect.poll(annonces).toEqual([expect.stringMatching(/^Fiche ouverte\s?: Marée/)]);
+  // « Suivant » et « Précédent » le gardent.
+  for (const [bouton, nom] of [["Suivant", "Coquillage"], ["Précédent", "Marée"]]) {
+    const avant = (await annonces()).length;
+    await panneau(page).getByRole("button", { name: bouton }).focus();
+    await page.keyboard.press("Enter");
+    await expect(panneau(page)).toHaveAccessibleName(nom);
+    await expect(panneau(page).getByRole("button", { name: bouton })).toBeFocused();
+    await expect.poll(async () => (await annonces()).slice(avant)).toEqual([expect.stringMatching(new RegExp(`^Fiche ouverte\\s?: ${nom}`))]);
+  }
+  // Une commande écrite le laisse au champ.
+  const avant = (await annonces()).length;
+  await commander(page, "zoome sur le bigorneau");
+  await expect(champ(page)).toBeFocused();
+  await expect.poll(async () => (await annonces()).slice(avant)).toEqual([expect.stringMatching(/^Fiche ouverte\s?: Bigorneau/)]);
+});
+
+test("depuis une liste, le focus entre dans la fiche : elle non plus ne s'annonce pas deux fois", async ({ page }) => {
+  await ouvrirParc(page);
+  await page.locator("#departements button", { hasText: "Rivière" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(etat(page)).toHaveText(/^Rivière\s?: 7 produits/);
+  const { annonces } = await guetter(page);
+  await panneau(page).getByRole("button", { name: /Méandre/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toHaveAccessibleName("Méandre");
+  await expect(panneau(page)).toBeFocused();
+  await expect(phrase(page)).toHaveText(/^Fiche ouverte\s?: Méandre/);
+  expect(await annonces()).toEqual([]);
+});
+
+test("un refus répété s'annonce à chaque fois, sans clignoter ; la phrase de repos, une seule", async ({ page }) => {
+  await ouvrirParc(page);
+  const { annonces, lus } = await guetter(page);
+  const refus = expect.stringMatching(/^Aucun résultat\./);
+  for (let i = 1; i <= 3; i++) {
+    await commander(page, "xvw".repeat(i));
+    await expect.poll(annonces).toEqual(Array(i).fill(refus));
+  }
+  await expect(phrase(page)).toHaveAttribute("data-genre", "erreur");
+  // La phrase d'avant, puis le refus : il n'a jamais disparu de l'écran.
+  expect(await lus()).toEqual([expect.stringMatching(/^Choisissez/), refus]);
+  // Un ordre qui aboutit aussitôt après prend la place, et le refus ne revient pas.
+  await commander(page, "xvw");
+  await commander(page, "retour au mur");
+  await page.waitForTimeout(400);
+  await expect(phrase(page)).toHaveText(/^Choisissez/);
+  const avant = (await annonces()).length;
+  await commander(page, "retour au mur");
+  await page.waitForTimeout(400);
+  expect((await annonces()).slice(avant)).toEqual([]);
+});
+
+test("la fiche : le département et « Fiche produit » se lisent séparés", async ({ page }) => {
+  await ouvrirParc(page);
+  await commander(page, "bigorneau");
+  await expect(panneau(page)).toMatchAriaSnapshot(`
+    - paragraph: Littoral
+    - paragraph: Fiche produit
+    - button "Remonter d’un niveau (Échap)"
+    - heading "Bigorneau"
+  `);
 });
 
 test("Entrée et « Valider » lancent la commande ; l'Entrée qui valide une composition, non", async ({ page }) => {
@@ -481,6 +557,40 @@ for (const [quoi, raison] of [["sans fichier", INVENTE], ["fichier refusé", REF
     expect(await contraste(bandeau)).toBeGreaterThanOrEqual(4.5);
   });
 
+const proposer = (page: Page) => page.evaluate(() => window.dispatchEvent(new CustomEvent("alpaga-au-lancement")));
+
+test("ouverte au lancement : elle demande le plein écran, dit comment en sortir, et Échap l'en sort", async ({ page }) => {
+  await ouvrirParc(page);
+  expect(await recus(page)).toEqual([]);
+  // Ce qu'un lecteur d'écran entend : chaque nouveau texte de la zone d'état.
+  await page.evaluate(() => {
+    const zone = document.querySelector('[role="status"]')!;
+    const dits: string[] = [];
+    Object.assign(window, { dits });
+    new MutationObserver(() => dits.push(zone.textContent ?? "")).observe(zone, { childList: true, characterData: true, subtree: true });
+  });
+  await proposer(page);
+  await expect.poll(() => recus(page)).toEqual(["plein-ecran"]);
+  // Proposer n'est pas accorder : c'est la coque qui le dit ensuite.
+  await expect(page.locator("html")).not.toHaveAttribute("data-plein");
+  await accorder(page, true);
+  await expect(etat(page)).toContainText("Échap quitte le plein écran");
+  expect(await page.evaluate(() => (window as unknown as { dits: string[] }).dits)).toEqual([expect.stringContaining("Échap quitte le plein écran")]);
+  // Sans un clic : le clavier suffit.
+  await page.keyboard.press("Escape");
+  expect(await recus(page)).toEqual(["plein-ecran", "fin-plein-ecran"]);
+});
+
+test("ouverte au lancement sans pouvoir lire ses produits : elle le dit, et reste dans la fenêtre", async ({ page }) => {
+  await ouvrirParc(page);
+  await page.route("**/parc.json", (route) => route.fulfill({ status: 500 }));
+  await page.reload();
+  await expect(etat(page)).toContainText("Les produits n’ont pas pu être lus");
+  await proposer(page);
+  await page.evaluate(() => new Promise((fini) => setTimeout(fini, 100)));
+  expect(await recus(page)).toEqual([]);
+});
+
 test("les produits du poste : aucun bandeau, plein écran compris", async ({ page }) => {
   await ouvrirParc(page, { ...GRAND_MUR, demonstration: null });
   await expect(page.locator("#demonstration")).toBeHidden();
@@ -500,6 +610,377 @@ test("la page ne demande rien au moteur, hors le focus et le plein écran", asyn
   expect(await recus(page)).toEqual([]);
 });
 
+/** Ce qui se voit et ce qui a le focus, animations finies. */
+const vue = (page: Page) =>
+  page.evaluate(async () => {
+    // Deux images : ce qui suit la taille de la scène a répondu.
+    for (let i = 0; i < 2; i++) await new Promise((suite) => requestAnimationFrame(suite));
+    await Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {})));
+    const ici = document.activeElement as HTMLElement;
+    // Chaque élément, ses attributs dans un ordre fixe, et son texte.
+    const lire = (id: string) =>
+      [document.getElementById(id)!, ...document.querySelectorAll(`#${id} *`)].map((el) =>
+        [el.tagName, ...[...el.attributes].filter((a) => a.value || !["class", "style"].includes(a.name)).map((a) => `${a.name}=${a.value}`).sort(), el.children.length ? "" : el.textContent].join(" "),
+      );
+    return {
+      mur: lire("mur"),
+      panneau: lire("panneau"),
+      voile: [document.getElementById("voile")!.hidden, document.getElementById("voile")!.inert],
+      filtres: lire("departements"),
+      focus: [ici.tagName, ici.id, ici.getAttribute("aria-label") ?? "", ici.textContent],
+      champ: (document.getElementById("commande") as HTMLInputElement).value,
+      plein: document.documentElement.hasAttribute("data-plein"),
+      defile: [document.getElementById("mur")!.scrollTop, document.getElementById("panneau")!.scrollTop],
+    };
+  });
+
+test("la voix : ouverte par la coque, coupée par elle, et rien ne part sans geste", async ({ page, browserName }) => {
+  test.skip(browserName === "chromium", "Playwright n'y sert pas le module du processeur de son ; l'app Mac est dans WebKit");
+  await page.addInitScript(() => {
+    // Un micro simulé : une piste muette, dont on suit l'arrêt.
+    const ouvrir = async () => {
+      const piste = new AudioContext().createMediaStreamDestination().stream.getAudioTracks()[0];
+      Object.assign(window, { piste });
+      return new MediaStream([piste]);
+    };
+    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: ouvrir } });
+  });
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const micro = page.locator("#micro");
+  const moteur = (detail: object) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("alpaga-voix", { detail: d })), detail);
+  await expect(micro).toHaveText("Parler");
+  expect(await recus(page)).toEqual([]);
+  // Refusé : la raison se lit, et rien n'est ouvert.
+  await micro.click();
+  expect(await recus(page)).toEqual(["ouvrir"]);
+  await moteur({ etat: "refus", raison: "Un autre onglet se sert du micro." });
+  await expect(etat(page)).toHaveText("Un autre onglet se sert du micro.");
+  // Son nom dit ce qu'il fera : un état « enfoncé » en plus dirait le contraire.
+  await expect(micro).toHaveText("Parler");
+  await expect(micro).not.toHaveAttribute("aria-pressed");
+  // Accordé : le signe se voit, fiche ouverte comprise.
+  await micro.click();
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau." });
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await expect(phrase(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
+  await expect(micro).toBeInViewport();
+  expect((await recus(page)).at(-1)).toBe("compris");
+  // Une conversation n'efface rien ; un nom mal écrit demande une seconde lecture.
+  const avant = (await recus(page)).length;
+  await moteur({ etat: "texte", rang: 2, texte: "Je te rappelle dans cinq minutes, promis." });
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  expect(await recus(page)).toHaveLength(avant);
+  await moteur({ etat: "texte", rang: 3, texte: "Zoom sur, Bel vais d’air" });
+  const rangs = (await recus(page)).at(-1).split(",").map(Number);
+  expect(rangs.map((i: number) => DEMO[i].nom)).toContain("Belvédère");
+  await moteur({ etat: "texte", rang: 3, texte: "Zoome sur Belvédère", seconde: true });
+  await expect(panneau(page)).toHaveAccessibleName("Belvédère");
+  // La coque coupe : la page le dit, et ne tient plus rien.
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: (await ecoutes(page)).filter(([dit]) => dit === "ouvrir").at(-1)![1] });
+  await expect(micro).toHaveText("Parler");
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: trois minutes sans ordre\.$/);
+  expect(await page.evaluate(() => (window as unknown as { piste: MediaStreamTrack }).piste.readyState)).toBe("ended");
+  // Un texte arrivé après la coupure est oublié.
+  await moteur({ etat: "texte", rang: 4, texte: "Retour au mur" });
+  await expect(panneau(page)).toHaveAccessibleName("Belvédère");
+});
+
+test("dicté, le nom exact d'un produit passe avant un mot réservé ; le micro se coupe toujours à la voix", async ({ page }) => {
+  await simulerLeMicro(page);
+  const reserves = ["Suivant", "Accueil", "Stop micro"].map((nom) => ({ nom, departement: "Prairie", phase: 0, audience: 0 }));
+  await ouvrirParc(page, { ...GRAND_MUR, produits: [...DEMO, ...reserves], voix: true });
+  const moteur = moteurDe(page);
+  await page.locator("#micro").click();
+  await moteur({ etat: "pret" });
+  for (const [texte, nom] of [["Suivant.", "Suivant"], ["Zoom sur, Accueil.", "Accueil"]]) {
+    await moteur({ etat: "texte", rang: 1, texte });
+    await expect(panneau(page), texte).toHaveAccessibleName(nom);
+  }
+  // Sous une autre forme, le mot réservé reste un ordre.
+  await moteur({ etat: "texte", rang: 2, texte: "Retour au mur." });
+  await expect(page.locator("#voile")).toBeHidden();
+  // Écrit, « Stop micro » est ce produit ; dicté, il coupe.
+  await commander(page, "stop micro");
+  await expect(panneau(page)).toHaveAccessibleName("Stop micro");
+  await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
+  await moteur({ etat: "texte", rang: 3, texte: "Stop micro." });
+  await expect(page.locator("#micro")).toHaveText("Parler");
+});
+
+test("« coupe le micro », écrit : inconnu sans la voix, dit déjà fait si le micro est fermé, et coupe s'il est ouvert", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO });
+  await commander(page, "coupe le micro");
+  await expect(etat(page)).toHaveText(/^Aucun résultat\./);
+  await page.unrouteAll();
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  await commander(page, "coupe le micro");
+  await expect(etat(page)).toHaveText("Le micro est déjà coupé.");
+  await page.locator("#micro").click();
+  await moteurDe(page)({ etat: "pret" });
+  await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
+  await commander(page, "coupe le micro");
+  await expect(etat(page)).toHaveText("Micro coupé.");
+});
+
+test("la barre d'espace n'ouvre et ne coupe le micro que depuis son bouton", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const micro = page.locator("#micro");
+  const ouvertures = async () => (await ecoutes(page)).filter(([dit]) => dit === "ouvrir").length;
+  // Nulle part, puis sur une fiche ouverte : une touche appuyée sans y penser ne fait rien.
+  await page.keyboard.press("Space");
+  await tuile(page, "Galet").focus();
+  await page.keyboard.press("Enter");
+  await expect(panneau(page)).toBeFocused();
+  await page.keyboard.press("Space");
+  expect(await ouvertures()).toBe(0);
+  await micro.focus();
+  await page.keyboard.press("Space");
+  await moteurDe(page)({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  expect(await ouvertures()).toBe(1);
+  // Ouvert, il ne se coupe pas non plus d'ailleurs.
+  await panneau(page).focus();
+  await page.keyboard.press("Space");
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await micro.focus();
+  await page.keyboard.press("Space");
+  await expect(etat(page)).toHaveText("Micro coupé.");
+});
+
+test("rechargée, la page revient où elle était, sans que rien ne bouge", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const { erreurs } = await ouvrirParc(page, GRAND_MUR);
+  const pareil = async (quoi: string) => {
+    const avant = await vue(page);
+    await recharger(page);
+    expect(await page.evaluate(() => document.getAnimations().length), `${quoi} : aucune animation`).toBe(0);
+    expect(await vue(page), quoi).toEqual(avant);
+  };
+  await page.locator(".tuile").nth(130).focus();
+  await pareil("le mur, défilé, une tuile au focus");
+  await page.keyboard.press("Enter");
+  await pareil("une fiche ouverte depuis le mur");
+  // Le chemin du retour est gardé : la tuile d'où l'on était parti.
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".tuile").nth(130)).toBeFocused();
+  await page.locator("#departements button").nth(2).click();
+  await page.getByRole("button", { name: "Suivant" }).click();
+  await page.getByRole("button", { name: "Suivant" }).focus();
+  await pareil("la deuxième page d'un département");
+  await page.locator(".option").nth(3).focus();
+  await pareil("un produit de la liste au focus");
+  await page.locator(".option").nth(3).click();
+  await pareil("une fiche dans un département");
+  await page.keyboard.press("Escape");
+  await expect(panneau(page)).toContainText("Page 2 sur 4");
+  await commander(page, "en cadrage");
+  await champ(page).fill("zoome sur gué");
+  await champ(page).evaluate((el) => (el as HTMLInputElement).setSelectionRange(3, 8));
+  await pareil("une liste par phase, une commande en cours");
+  expect(await champ(page).evaluate((el) => [(el as HTMLInputElement).selectionStart, (el as HTMLInputElement).selectionEnd])).toEqual([3, 8]);
+  await accorder(page, true);
+  await pareil("le plein écran");
+  // La coque le redit : rien ne change. Puis elle le retire.
+  await accorder(page, true);
+  await expect(page.locator("html")).toHaveAttribute("data-plein");
+  await accorder(page, false);
+  await expect(page.locator("html")).not.toHaveAttribute("data-plein");
+  // Le champ aussi est un point de départ.
+  await panneau(page).focus();
+  await pareil("la liste, ouverte depuis le champ");
+  await page.keyboard.press("Escape");
+  await expect(champ(page)).toBeFocused();
+  await page.getByRole("button", { name: "Aide et exemples" }).click();
+  await recharger(page);
+  await expect(page.getByRole("dialog", { name: "Parcourir le mur" })).toBeVisible();
+  // Son bouton, pas celui du panneau, qui lui ressemble.
+  await page.getByRole("button", { name: "Fermer l’aide" }).focus();
+  await recharger(page);
+  await expect(page.getByRole("button", { name: "Fermer l’aide" })).toBeFocused();
+  expect(erreurs).toEqual([]);
+});
+
+test("rechargée sur une page plus courte, ses boutons restent sous la main", async ({ page }) => {
+  await ouvrirParc(page, QUATRE_PAGES);
+  await page.locator("#departements button").first().click();
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Suivant" }).click();
+  await expect(panneau(page)).toContainText("Page 4 sur 4");
+  const place = await viser(page, "Précédent");
+  expect(await panneau(page).evaluate((el) => parseFloat(el.style.translate.split(" ")[1] ?? "0"))).toBeGreaterThan(20);
+  await recharger(page);
+  await expect(panneau(page)).toContainText("Page 4 sur 4");
+  expect(await viser(page, "Précédent")).toEqual(place);
+  // Une autre taille de fenêtre le remet à sa place ordinaire.
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await expect.poll(() => panneau(page).evaluate((el) => el.style.translate)).toBe("");
+});
+
+test("rechargée, une place illisible ou un produit disparu ramène au mur, sans erreur", async ({ page }) => {
+  let produits = DEMO;
+  const { erreurs } = await ouvrirParc(page, () => ({ ...GRAND_MUR, produits }));
+  await tuile(page, "Bigorneau").click();
+  produits = DEMO.filter((p) => p.nom !== "Bigorneau");
+  await recharger(page);
+  await expect(page.locator("#accueil")).toHaveText("31 produits");
+  await expect(page.locator("#voile")).toBeHidden();
+  for (const place of ["{", "null", "3", "{}", '{"commande":["a",0,0],"groupe":{"produits":3}}', '{"commande":["a",0,0],"page":"x","defile":null,"fiche":7}']) {
+    // Posée après l'adieu de la page d'avant, qui écrit la sienne.
+    await page.evaluate((texte) => window.addEventListener("pagehide", () => sessionStorage.setItem("parc-place", texte)), place);
+    await recharger(page);
+    await expect(page.locator("#voile"), place).toBeHidden();
+    expect(await page.locator("#mur").evaluate((el) => (el as HTMLElement).inert), place).toBe(false);
+    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  }
+  expect(erreurs).toEqual([]);
+});
+
+/** Les messages de la page sur l'écoute, du plus ancien au plus récent : ce qu'ils disent, et leur numéro. */
+const ecoutes = (page: Page) =>
+  page.evaluate(() => (window as unknown as { recu: string[] }).recu.map((m) => JSON.parse(m)).filter((m) => m.genre === "ecoute").map((m) => [m.contenu, m.rang] as [string, number]));
+
+test("le micro coupé par un rechargement : la raison est dite une fois, et rien d'entendu n'est gardé", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = (detail: object) => page.evaluate((d) => window.dispatchEvent(new CustomEvent("alpaga-voix", { detail: d })), detail);
+  const dits = () => page.evaluate(() => (window as unknown as { dits: string[] }).dits);
+  const micro = page.locator("#micro");
+  const ecouter = async () => {
+    await micro.click();
+    await moteur({ etat: "pret" });
+    await expect(micro).toHaveText("Micro ouvert, couper");
+    await moteur({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau s’il vous plaît" });
+    await expect(phrase(page)).toContainText("Entendu");
+  };
+  await ecouter();
+  const sauve = await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    return JSON.stringify(sessionStorage);
+  });
+  expect(sauve).toContain("Bigorneau");
+  expect(sauve).not.toMatch(/Entendu|vous plaît|Zoome/);
+  await recharger(page);
+  await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
+  await expect(micro).toHaveText("Parler");
+  expect(await dits()).toEqual([]);
+  // La raison arrive quand la coque sait la page revenue. Dite deux fois, elle ne s'annonce qu'une.
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre" });
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre" });
+  await page.waitForTimeout(3300);
+  expect(await dits()).toEqual(["Micro coupé\u00a0: trois minutes sans ordre."]);
+  // Coupé par son bouton : la phrase reste écrite, et la raison de la coque ne la remplace pas.
+  await ecouter();
+  await micro.click();
+  await expect(etat(page)).toHaveText("Micro coupé.");
+  // Safari ne donne pas le focus au clic ; WebView2, si.
+  await micro.focus();
+  await recharger(page);
+  await moteur({ etat: "coupe", raison: "demandé" });
+  await expect(etat(page)).toHaveText("Micro coupé.");
+  await expect(micro).toBeFocused();
+  // Coupé par un ordre dicté : la phrase revient, sans ce qui a été entendu.
+  await micro.click();
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await moteur({ etat: "texte", rang: 2, texte: "Coupe le micro." });
+  await expect(etat(page)).toHaveText(/^Entendu «\s?Coupe le micro\.\s?»\. Micro coupé\.$/);
+  const garde = await page.evaluate(() => {
+    window.dispatchEvent(new Event("pagehide"));
+    return JSON.stringify(sessionStorage);
+  });
+  expect(garde).toContain("Micro coupé.");
+  expect(garde).not.toMatch(/Entendu|Coupe le/);
+  await recharger(page);
+  await moteur({ etat: "coupe", raison: "demandé" });
+  await expect(etat(page)).toHaveText("Micro coupé.");
+  expect(await dits()).toEqual(["Micro coupé."]);
+});
+
+test("poste lent : la raison arrivée tard est dite quand même, et la page l'a demandée dès son retour", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = moteurDe(page);
+  await page.locator("#micro").click();
+  const [, numero] = (await ecoutes(page)).at(-1)!;
+  await moteur({ etat: "pret" });
+  await expect(page.locator("#micro")).toHaveText("Micro ouvert, couper");
+  await recharger(page);
+  // Elle n'attend pas la fin du chargement, que le moindre fichier lent retarde : elle demande.
+  expect((await ecoutes(page)).map(([dit]) => dit)).toEqual(["revenue"]);
+  await page.waitForTimeout(4000);
+  // Sans réponse encore, elle dit ce qu'elle sait : jamais « Micro coupé. » tout court.
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: .+\.$/);
+  await moteur({ etat: "coupe", raison: "fenêtre réduite ou masquée", ecoute: numero });
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: fenêtre réduite ou masquée\.$/);
+});
+
+test("poste lent : la coupure d'avant, arrivée tard, ne ferme pas une écoute rouverte", async ({ page }) => {
+  await simulerLeMicro(page);
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = moteurDe(page);
+  const micro = page.locator("#micro");
+  await micro.click();
+  const [, avant] = (await ecoutes(page)).at(-1)!;
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await recharger(page);
+  await micro.click();
+  const [dit, apres] = (await ecoutes(page)).at(-1)!;
+  expect([dit, apres === avant]).toEqual(["ouvrir", false]);
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: avant });
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: avant });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  // La sienne, elle, la ferme.
+  await moteur({ etat: "coupe", raison: "trois minutes sans ordre", ecoute: apres });
+  await expect(micro).toHaveText("Parler");
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: trois minutes sans ordre\.$/);
+});
+
+test("le micro s'arrête seul, ou est refusé : la raison est dite, et survit au rechargement", async ({ page, browserName }) => {
+  // Chromium se dit ici sous Windows, WebKit sur Mac : à chacun les mots de ses réglages.
+  const refuse = browserName === "chromium" ? /^Le micro est refusé\. .* dans Paramètres, / : /^Le micro est refusé\. .* dans Réglages Système, /;
+  await simulerLeMicro(page);
+  await page.addInitScript(() => {
+    const ouvrir = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = async (voulu) => {
+      if (sessionStorage.getItem("refuser")) throw new DOMException("", "NotAllowedError");
+      return Object.assign(window, { flux: await ouvrir(voulu) }).flux;
+    };
+  });
+  await ouvrirParc(page, { ...GRAND_MUR, produits: DEMO, voix: true });
+  const moteur = moteurDe(page);
+  const micro = page.locator("#micro");
+  // Débranché : la page le signale, et n'attend de la coque que la raison.
+  await micro.click();
+  await moteur({ etat: "pret" });
+  await expect(micro).toHaveText("Micro ouvert, couper");
+  await page.evaluate(() => (window as unknown as { flux: MediaStream }).flux.getAudioTracks()[0].dispatchEvent(new Event("ended")));
+  await expect(micro).toHaveText("Parler");
+  expect((await ecoutes(page)).map(([dit]) => dit)).toEqual(["ouvrir", "perdu"]);
+  await recharger(page);
+  expect((await ecoutes(page)).map(([dit]) => dit)).toEqual(["revenue"]);
+  await moteur({ etat: "coupe", raison: "le micro ne répond plus", ecoute: 1 });
+  await expect(etat(page)).toHaveText(/^Micro coupé\s?: le micro ne répond plus\.$/);
+  // Refusé : la phrase qui dit quoi faire est encore là après le rechargement.
+  await page.evaluate(() => sessionStorage.setItem("refuser", "oui"));
+  await micro.click();
+  await moteur({ etat: "pret" });
+  await expect(etat(page)).toHaveText(refuse);
+  await recharger(page);
+  await expect(etat(page)).toHaveText(refuse);
+  expect(await ecoutes(page)).toEqual([]);
+});
+
+test("sans la voix, aucun bouton de micro", async ({ page }) => {
+  await ouvrirParc(page);
+  await expect(page.locator("#micro")).toBeHidden();
+});
+
 test("contrastes : 4,5:1 pour les textes, 3:1 pour les contours", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await ouvrirParc(page);
@@ -507,7 +988,7 @@ test("contrastes : 4,5:1 pour les textes, 3:1 pour les contours", async ({ page 
     expect(await contraste(page.locator(".groupe").nth(i).locator(".tuile span")), `tuile ${i}`).toBeGreaterThanOrEqual(4.5);
     expect(await contraste(page.locator(".repere").nth(i)), `repère ${i}`).toBeGreaterThanOrEqual(4.5);
   }
-  for (const quoi of ["#etat", "#source", "#entete", "#departements .etiquette", "#accueil"])
+  for (const quoi of ["#phrase", "#source", "#entete", "#departements .etiquette", "#accueil"])
     expect(await contraste(page.locator(quoi)), quoi).toBeGreaterThanOrEqual(4.5);
   for (const quoi of ["#formulaire", "#aide"]) expect(await contraste(page.locator(quoi), "borderTopColor"), quoi).toBeGreaterThanOrEqual(3);
   await tuile(page, "Bigorneau").focus();

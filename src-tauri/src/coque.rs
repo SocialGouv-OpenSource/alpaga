@@ -46,7 +46,9 @@ pub mod epingles;
 #[cfg(test)]
 mod essais;
 pub mod fichiers;
+mod lancement;
 pub mod menus;
+mod presence;
 pub mod registre;
 pub mod reglage;
 pub mod regles;
@@ -60,14 +62,15 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::{
-        Arc, Mutex, Once,
+        Arc, Mutex, Once, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
+use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use declaration::{Integration, MAX_CLOSING, OPEN_ACTION, Permission, REFRESH_GENRE, SHELL_GENRE};
 use epingles::Pins;
@@ -96,6 +99,9 @@ const DEFAULT_TOP: f64 = 40.0;
 /// Temps laissé à une vue pour se créer. Sous Windows, la première démarre un
 /// WebView2 à elle, avec un dossier neuf.
 const BUILDING: Duration = Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
+
+/// Scripts gardés, au plus, pour une page qui se recharge.
+const MAX_WAITING: usize = 32;
 
 /// Ce qu'une intégration calcule sans retenir la coque.
 pub type Pending<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -130,6 +136,9 @@ pub trait Behaviour: Send + Sync + 'static {
     /// On ferme sa page : elle a le délai de sa déclaration pour finir, puis
     /// sa vue est détruite. Elle peut finir plus tôt avec [`close`].
     fn closing(&self, app: &AppHandle, why: &str);
+    /// La coque a coupé l'écoute `turn` (`why` : pour le journal, et pour la page). Une autre
+    /// peut déjà s'être ouverte.
+    fn silenced(&self, _app: &AppHandle, _turn: u64, _why: &str) {}
     /// Sa vue est détruite.
     fn closed(&self, app: &AppHandle);
     /// On quitte l'app, sa vue est détruite : un dernier geste, deux secondes
@@ -220,8 +229,16 @@ struct Open {
     received: usize,
     refused: usize,
     counting: bool,
+    /// Sa page se recharge : ce que le moteur lui dit attend qu'elle soit revenue.
+    reloading: Option<Vec<String>>,
+    /// Les règles de sa vue, tant qu'elle existe : elles portent les fichiers écrits pour elle.
+    rules: Weak<Rules>,
     /// Ce que sa page sait : est-elle devant ? Rien tant qu'elle n'a pas fini de se charger.
     front: Option<bool>,
+    /// Ouvert au lancement (`lancement.rs`) : tout l'écran reste à proposer à sa page.
+    launching: bool,
+    /// Le numéro de sa dernière écoute.
+    heard: u64,
 }
 
 impl Open {
@@ -244,7 +261,11 @@ impl Open {
             received: 0,
             refused: 0,
             counting: false,
+            reloading: None,
+            heard: 0,
+            rules: Weak::new(),
             front: None,
+            launching: false,
         }
     }
 
@@ -269,6 +290,11 @@ struct Inner {
     zoom: f64,
     /// L'onglet qui a tout l'écran. Toujours celui qui est devant.
     full: Option<&'static str>,
+    /// L'onglet qui écoute des ordres au micro, et le numéro de cette écoute. Toujours celui
+    /// qui est devant.
+    listening: Option<(&'static str, u64)>,
+    /// Le numéro de la dernière écoute : jamais deux fois le même.
+    turns: u64,
     /// Les onglets épinglés ont été refaits, une fois par lancement.
     restored: bool,
 }
@@ -413,6 +439,8 @@ impl Shell {
             top: DEFAULT_TOP,
             zoom: 1.0,
             full: None,
+            listening: None,
+            turns: 0,
             restored: false,
         }))
     }
@@ -456,6 +484,8 @@ impl Shell {
         match inner.tabs.iter_mut().find(|tab| tab.key() == integration.key) {
             Some(tab) if tab.loaded => Err(OpenError::AlreadyOpen),
             Some(tab) => {
+                // La même intégration, dont le micro peut manquer sur ce système.
+                tab.integration = integration;
                 tab.loaded = true;
                 tab.front = None;
                 tab.page = Open::next_page();
@@ -463,6 +493,7 @@ impl Shell {
                 tab.closing = None;
                 tab.status = Status::default();
                 tab.failure = None;
+                tab.reloading = None;
                 tab.received = 0;
                 tab.refused = 0;
                 Ok(tab.page)
@@ -484,6 +515,8 @@ impl Shell {
             return false;
         }
         inner.active = target;
+        // Autre chose est passé devant : l'écran ne se propose plus.
+        inner.tabs.iter_mut().filter(|tab| Some(tab.key()) != target).for_each(|tab| tab.launching = false);
         true
     }
 
@@ -514,6 +547,7 @@ impl Shell {
             Finished { behaviour: tab.behaviour.clone(), key: tab.key(), told: counts(tab.received, tab.refused) };
         if tab.pinned && tab.closing != Some(true) {
             tab.loaded = false;
+            tab.launching = false;
             tab.closing = None;
             tab.status = Status::default();
         } else {
@@ -533,9 +567,20 @@ impl Shell {
     /// La page ne s'est pas ouverte. L'onglet redevient vide, avec la raison et de
     /// quoi réessayer, s'il a sa place sans page ; sinon il s'en va.
     fn fail(&self, key: &str, why: String) {
+        self.fail_if(key, |_| true, why);
+    }
+
+    /// Comme [`Shell::fail`], pour une page déjà ouverte, si l'onglet a toujours celle-là.
+    /// Rend de quoi prévenir son intégration.
+    fn fail_page(&self, key: &str, page: u64, why: String) -> Option<Arc<dyn Behaviour>> {
+        self.fail_if(key, |current| current == page, why)
+    }
+
+    fn fail_if(&self, key: &str, wanted: impl Fn(u64) -> bool, why: String) -> Option<Arc<dyn Behaviour>> {
         let mut inner = self.0.lock().unwrap();
-        let Some(index) = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded) else { return };
+        let index = inner.tabs.iter().position(|tab| tab.key() == key && tab.loaded && wanted(tab.page))?;
         let tab = &mut inner.tabs[index];
+        let behaviour = tab.behaviour.clone();
         if tab.pinned || tab.integration.opens_alone {
             tab.loaded = false;
             tab.closing = None;
@@ -544,6 +589,7 @@ impl Shell {
         } else {
             Self::drop_tab(&mut inner, index);
         }
+        Some(behaviour)
     }
 
     fn drop_tab(inner: &mut Inner, index: usize) {
@@ -577,9 +623,33 @@ impl Shell {
         true
     }
 
+    /// Cet onglet s'ouvre au lancement, ou ne s'y ouvre plus.
+    fn launching(&self, key: &str, on: bool) {
+        let mut inner = self.0.lock().unwrap();
+        inner.tabs.iter_mut().filter(|tab| tab.key() == key).for_each(|tab| tab.launching = on);
+    }
+
+    fn is_launching(&self, key: &str) -> bool {
+        self.0.lock().unwrap().tabs.iter().any(|tab| tab.key() == key && tab.launching)
+    }
+
+    /// Faut-il proposer tout l'écran à cette page ? Une seule fois, celle du lancement, quand
+    /// elle a fini de se charger et qu'elle est devant.
+    fn take_offer(&self, key: &str) -> bool {
+        let mut inner = self.0.lock().unwrap();
+        let active = inner.active;
+        let ready = |tab: &&mut Open| tab.key() == key && tab.front.is_some() && tab.is_front(active);
+        inner.tabs.iter_mut().find(ready).is_some_and(|tab| std::mem::take(&mut tab.launching))
+    }
+
     /// Un autre onglet que le chat est devant.
     fn covered(&self) -> bool {
         self.0.lock().unwrap().active.is_some()
+    }
+
+    /// Cet onglet est devant, page chargée ou non.
+    fn is_front(&self, key: &str) -> bool {
+        self.0.lock().unwrap().active == Some(key)
     }
 
     /// L'onglet devant, si sa page est une vue.
@@ -660,6 +730,51 @@ impl Shell {
         self.loaded()
     }
 
+    /// Les règles de la vue qui s'ouvre dans cet onglet.
+    fn ruled_by(&self, key: &str, rules: &Arc<Rules>) {
+        if let Some(tab) = self.0.lock().unwrap().tabs.iter_mut().find(|tab| tab.key() == key) {
+            tab.rules = Arc::downgrade(rules);
+        }
+    }
+
+    /// Refait un fichier écrit pour la page de cet onglet : rechargée, elle lira celui-là.
+    fn rewrite(&self, key: &str, file: &str, body: Vec<u8>) {
+        let rules = self.0.lock().unwrap().tabs.iter().find(|tab| tab.key() == key).and_then(|tab| tab.rules.upgrade());
+        if let Some(rules) = rules {
+            rules.rewrite(file, body);
+        }
+    }
+
+    /// La page de cet onglet se recharge.
+    fn reload(&self, key: &str) {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(tab) = inner.tabs.iter_mut().find(|tab| tab.key() == key && tab.loaded) {
+            tab.reloading.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// Un script pour la page de cet onglet. Rendu s'il peut partir ; gardé si elle se
+    /// recharge, car il se perdrait avec la page d'avant.
+    fn hold(&self, key: &str, script: String) -> Option<String> {
+        let mut inner = self.0.lock().unwrap();
+        match inner.tabs.iter_mut().find(|tab| tab.key() == key).and_then(|tab| tab.reloading.as_mut()) {
+            Some(waiting) => {
+                if waiting.len() < MAX_WAITING {
+                    waiting.push(script);
+                }
+                None
+            }
+            None => Some(script),
+        }
+    }
+
+    /// Sa page est revenue : ce qui l'attendait, dans l'ordre.
+    fn reloaded(&self, key: &str) -> Vec<String> {
+        let mut inner = self.0.lock().unwrap();
+        let tab = inner.tabs.iter_mut().find(|tab| tab.key() == key);
+        tab.and_then(|tab| tab.reloading.take()).unwrap_or_default()
+    }
+
     fn full(&self) -> Option<&'static str> {
         self.0.lock().unwrap().full
     }
@@ -678,6 +793,77 @@ impl Shell {
         true
     }
 
+    /// Ouvre l'écoute de cet onglet : il doit la déclarer, être devant avec sa
+    /// page, et aucun autre onglet ouvert ne doit se servir du micro. Rend le numéro de cette
+    /// écoute : ce qui la suit ou la coupe le vérifie, et ne touche jamais la suivante.
+    /// `recording` : un message vocal s'enregistre dans le chat. WebKit rendrait sa vue muette.
+    fn listen(&self, key: &str, recording: bool) -> Result<u64, NotListening> {
+        // « Devant » se lit sous le verrou qui ouvre l'écoute. Un changement d'onglet passe avant, et
+        // elle ne s'ouvre pas ; ou après, et la coupure qui le suit la trouve.
+        let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view() == Some(key);
+        let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else { return Err(NotListening::NotFront) };
+        if !tab.integration.listens || !front || tab.closing.is_some() {
+            return Err(NotListening::NotFront);
+        }
+        let busy = |tab: &Open| tab.loaded && tab.key() != key && tab.integration.allows(Permission::Microphone);
+        if inner.tabs.iter().any(busy) {
+            return Err(NotListening::MicrophoneTaken);
+        }
+        if recording {
+            return Err(NotListening::Recording);
+        }
+        let (key, turn) = (tab.key(), inner.turns + 1);
+        inner.turns = turn;
+        inner.listening = Some((key, turn));
+        for tab in inner.tabs.iter_mut().filter(|tab| tab.key() == key) {
+            tab.heard = turn;
+        }
+        Ok(turn)
+    }
+
+    fn listening(&self) -> Option<(&'static str, u64)> {
+        self.0.lock().unwrap().listening
+    }
+
+    /// Le micro de cette page, qu'on vient de couper, peut-il être encore ouvert ? `captures` :
+    /// ce qu'en dit la vue. Vrai aussi tant qu'elle ne s'est pas rechargée. Rien si la question
+    /// ne se pose plus : la page a fini, ou la personne a rouvert le micro depuis l'écoute `turn`,
+    /// même pour le recouper aussitôt. La coupure suivante a sa propre relecture.
+    fn still_captures(&self, key: &str, page: u64, turn: u64, captures: bool) -> Option<bool> {
+        let inner = self.0.lock().unwrap();
+        let same = |tab: &&Open| tab.key() == key && tab.loaded && tab.page == page && tab.heard == turn;
+        let tab = inner.tabs.iter().find(same)?;
+        let listens = inner.listening.is_some_and(|(open, _)| open == key);
+        (!listens).then_some(captures || tab.reloading.is_some())
+    }
+
+    fn page(&self, key: &str) -> Option<u64> {
+        self.0.lock().unwrap().tabs.iter().find(|tab| tab.key() == key && tab.loaded).map(|tab| tab.page)
+    }
+
+    /// Ferme l'écoute. Rend son onglet, son numéro, et de quoi prévenir l'intégration.
+    fn stop_listening(&self, stop: Stop) -> Option<(&'static str, u64, Arc<dyn Behaviour>)> {
+        let mut inner = self.0.lock().unwrap();
+        let front = inner.front_view();
+        let (key, turn) = inner.listening?;
+        if matches!(stop, Stop::Turn(asked) if asked != turn) {
+            return None;
+        }
+        let Some(tab) = inner.tabs.iter().find(|tab| tab.key() == key) else {
+            inner.listening = None;
+            return None;
+        };
+        let taken = |tab: &Open| tab.loaded && tab.key() != key && tab.integration.allows(Permission::Microphone);
+        let stays = front == Some(key) && tab.closing.is_none() && !inner.tabs.iter().any(taken);
+        if stop == Stop::IfGone && stays {
+            return None;
+        }
+        let behaviour = tab.behaviour.clone();
+        inner.listening = None;
+        Some((key, turn, behaviour))
+    }
+
     /// Sort du plein écran : `only_if_gone`, seulement si son onglet n'est plus
     /// devant avec sa page, ou se ferme. Rend l'onglet qui l'avait.
     fn leave_full(&self, only_if_gone: bool) -> Option<&'static str> {
@@ -691,6 +877,29 @@ impl Shell {
         inner.full = None;
         Some(key)
     }
+}
+
+/// Quelle écoute couper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// Celle du moment, quelle qu'elle soit.
+    Now,
+    /// Celle-là, si c'est encore elle.
+    Turn(u64),
+    /// Celle du moment, si son onglet n'est plus devant avec sa page, s'il se ferme, ou si un
+    /// autre prend le micro.
+    IfGone,
+}
+
+/// Pourquoi un onglet n'écoute pas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotListening {
+    /// Il n'est pas devant, ou ne le déclare pas.
+    NotFront,
+    /// Un autre onglet se sert du micro.
+    MicrophoneTaken,
+    /// Un message vocal s'enregistre dans le chat.
+    Recording,
 }
 
 /// Un onglet recouvre le chat : il n'est plus « à l'écran ». Vaut pour tout
@@ -742,11 +951,15 @@ fn counts(received: usize, refused: usize) -> String {
 
 /// Le micro et la caméra ne vont qu'aux systèmes où la vue web demande d'abord
 /// son accord à l'app : ailleurs, une intégration qui les déclare n'ouvre pas
-/// d'onglet.
-fn suits(integration: &Integration, asks_before_capture: bool) -> Result<(), String> {
+/// d'onglet. Celle qui écoute des ordres n'en ouvre que là où la coque peut couper son
+/// micro ; à elle de s'ouvrir sans la voix ailleurs ([`can_listen`]).
+fn suits(integration: &Integration, asks_before_capture: bool, can_mute: bool) -> Result<(), String> {
     let captures = integration.allows(Permission::Microphone) || integration.allows(Permission::Camera);
     if captures && !asks_before_capture {
         return Err("le micro et la caméra demandent macOS 12 ou une version plus récente".into());
+    }
+    if integration.listens && !can_mute {
+        return Err("ce système ne permet pas à Alpaga de couper le micro".into());
     }
     Ok(())
 }
@@ -758,13 +971,14 @@ pub fn open(app: &AppHandle, opening: Opening) -> Result<(), OpenError> {
     let Opening { integration, url, bridge, hosts, root, generated, behaviour } = opening;
     let failed = |message: String| OpenError::Failed(anyhow::Error::msg(message));
     reglage::current(app).require(integration.key).map_err(failed)?;
-    suits(integration, vue::asks_before_capture()).map_err(failed)?;
+    suits(integration, vue::asks_before_capture(), vue::can_mute()).map_err(failed)?;
     let rules = Arc::new(Rules::new(integration, hosts, root, generated).map_err(failed)?);
     if !rules.navigation(&url) {
         return Err(failed("adresse de la page hors de l'origine de l'intégration".into()));
     }
     restore(app);
     let page = SHELL.reserve(integration, behaviour.clone())?;
+    SHELL.ruled_by(integration.key, &rules);
 
     let key = integration.key;
     let spec = vue::Spec {
@@ -901,14 +1115,30 @@ fn leave_fullscreen(app: &AppHandle, only_if_gone: bool, why: &str) {
 
 /// La page vient de se charger, ou de se recharger : elle ne sait plus ni si elle a
 /// tout l'écran, ni la taille du texte, ni si elle est devant. On les lui redit, sinon
-/// Échap ne la sortirait plus du plein écran. Sur le fil principal.
+/// Échap ne la sortirait plus du plein écran. Puis ce que le moteur lui a dit pendant
+/// qu'elle se rechargeait. Sur le fil principal.
 pub fn page_ready(app: &AppHandle, key: &'static str) {
+    let waiting = SHELL.reloaded(key);
     tell_fullscreen(app, key, SHELL.full() == Some(key));
     if let Some(front) = SHELL.front_anew(key) {
         run(key, &front_told(front));
     }
     // WebView2 peut aussi changer la taille d'une page en la chargeant.
     zoom_page(key, chat_zoom());
+    for script in waiting {
+        eval(app, key, script);
+    }
+    offer_fullscreen(key);
+}
+
+/// Propose tout l'écran à la page ouverte au lancement (`lancement.rs`). À elle de le
+/// demander, comme sur un geste : elle seule sait qu'elle marche, et que sa touche pour en
+/// sortir répond. Sur le fil principal.
+fn offer_fullscreen(key: &'static str) {
+    if SHELL.take_offer(key) {
+        tracing::info!("coque : plein écran proposé à l'onglet «\u{a0}{key}\u{a0}», ouvert au lancement");
+        run(key, "window.dispatchEvent(new CustomEvent('alpaga-au-lancement'))");
+    }
 }
 
 /// Taille du texte du chat : celle qu'une page d'onglet prend en s'ouvrant.
@@ -963,8 +1193,269 @@ fn tell_fullscreen(app: &AppHandle, key: &'static str, on: bool) {
     eval(app, key, format!("window.dispatchEvent(new CustomEvent('alpaga-plein-ecran', {{ detail: {on} }}))"));
 }
 
-/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte. Aucune n'annonce encore rien.
-#[allow(dead_code)]
+/// Un onglet peut-il écouter ici ? Il faut pouvoir lui refuser le micro, et le couper.
+pub fn can_listen() -> bool {
+    vue::asks_before_capture() && vue::can_mute()
+}
+
+/// Ouvre l'écoute de cet onglet, à la demande de sa page, et rend son numéro. Tant qu'elle
+/// est fermée, la page n'obtient pas le micro. La coque ne vérifie pas qu'une personne l'a
+/// voulu : c'est à la page de ne le demander que sur un geste. Admis parce que nous écrivons
+/// cette page, et qu'elle est livrée avec l'app.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
+pub fn listen_to(app: &AppHandle, key: &str) -> Result<u64, NotListening> {
+    let turn = SHELL.listen(key, crate::capture::is_recording())?;
+    tracing::info!("coque : l'onglet «\u{a0}{key}\u{a0}» écoute");
+    watch_listening(app, turn);
+    Ok(turn)
+}
+
+/// Coupe l'écoute, si elle est ouverte ; `turn`, seulement si c'est celle-là. Le micro est
+/// coupé dans la vue elle-même : la page n'a rien à faire, ni à décider.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
+pub fn stop_listening(app: &AppHandle, turn: Option<u64>, why: &str) {
+    cut(app, turn.map_or(Stop::Now, Stop::Turn), why);
+}
+
+/// Le numéro de l'écoute de cet onglet, si elle est ouverte.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
+pub fn listening(key: &str) -> Option<u64> {
+    SHELL.listening().filter(|(open, _)| *open == key).map(|(_, turn)| turn)
+}
+
+fn cut(app: &AppHandle, stop: Stop, why: &str) {
+    let Some((key, turn, behaviour)) = SHELL.stop_listening(stop) else { return };
+    tracing::info!("coque : l'onglet «\u{a0}{key}\u{a0}» n'écoute plus ({why})");
+    // Avant tout le reste : la raison, dite juste après, attend alors la page revenue.
+    if vue::MUTE_RELOADS {
+        SHELL.reload(key);
+    }
+    if let Some(page) = SHELL.page(key) {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if vue::mute(key) {
+                prove_muted(&handle, key, (page, turn), Muting::new(Instant::now()));
+            } else {
+                still_open(&handle, key, page);
+            }
+        });
+    }
+    behaviour.silenced(app, turn, why);
+}
+
+/// Ce qu'une coupure laisse au système.
+#[derive(Clone, Copy)]
+struct Patience {
+    /// Le micro peut rester ouvert ce temps, le temps que la coupure prenne ; après, la page
+    /// se ferme.
+    open: Duration,
+    /// On relit l'état de près pendant ce temps : une demande accordée juste avant la coupure
+    /// peut ouvrir le micro juste après.
+    watch: Duration,
+    /// Ensuite, on le relit de loin en loin, tant que la page est là et n'écoute pas ; ou plus.
+    then: Option<Duration>,
+}
+
+/// WebKit coupe en place, et dit si c'est fait, mais son « ouvert » peut être en retard : pour que
+/// le témoin du micro se voie, il le dit au moins 3 s depuis le début de la capture, même coupée
+/// avant. En dessous, une écoute à peine ouverte puis fermée fermerait la page pour rien.
+const IN_PLACE: Patience =
+    Patience { open: Duration::from_secs(5), watch: Duration::from_secs(5), then: Some(Duration::from_secs(1)) };
+/// Une page rechargée ne garde rien d'une demande d'avant : son retour suffit.
+const BY_RELOADING: Patience = Patience { open: Duration::from_secs(10), watch: Duration::ZERO, then: None };
+const PATIENCE: Patience = if vue::MUTE_RELOADS { BY_RELOADING } else { IN_PLACE };
+
+/// Une coupure dont on attend la preuve.
+#[derive(Clone, Copy)]
+struct Muting {
+    cut: Instant,
+    /// Depuis quand le micro est resté ouvert, ou s'est rouvert.
+    open: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// Prouvée, ou sans objet.
+    Done,
+    /// Coupé à l'instant : à relire.
+    Wait,
+    /// Coupé depuis un moment : à relire dans ce temps.
+    Later(Duration),
+    /// Encore ouvert : à recouper.
+    Again,
+    /// Resté ouvert trop longtemps : la page se ferme.
+    Close,
+}
+
+impl Muting {
+    fn new(now: Instant) -> Self {
+        Self { cut: now, open: Some(now) }
+    }
+
+    /// `open` : ce que [`Shell::still_captures`] en dit.
+    fn next(&mut self, open: Option<bool>, now: Instant, patience: Patience) -> Step {
+        match open {
+            None => Step::Done,
+            Some(true) if now - *self.open.get_or_insert(now) >= patience.open => Step::Close,
+            Some(true) => Step::Again,
+            Some(false) => {
+                self.open = None;
+                match patience.then {
+                    _ if now - self.cut < patience.watch => Step::Wait,
+                    Some(pause) => Step::Later(pause),
+                    None => Step::Done,
+                }
+            }
+        }
+    }
+}
+
+/// Attend la preuve que le micro est coupé : WebKit le dit, et le dit encore tant que la page
+/// est là, ou la page rechargée est revenue. Sans elle, la page se ferme. Sur le fil principal.
+/// `turn` : l'écoute coupée ; une autre arrête cette relecture-ci.
+fn prove_muted(app: &AppHandle, key: &'static str, (page, turn): (u64, u64), mut muting: Muting) {
+    let open = SHELL.still_captures(key, page, turn, vue::captures(key));
+    let pause = match muting.next(open, Instant::now(), PATIENCE) {
+        Step::Done => return,
+        Step::Close => return still_open(app, key, page),
+        // Recharger encore ne ferait que retarder le retour de la page.
+        Step::Again if !vue::MUTE_RELOADS && !vue::mute(key) => return still_open(app, key, page),
+        Step::Again | Step::Wait => Duration::from_millis(100),
+        Step::Later(pause) => pause,
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(pause).await;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || prove_muted(&handle, key, (page, turn), muting));
+    });
+}
+
+/// Une écoute ne dure jamais plus, quoi que dise la page.
+const MAX_LISTENING: Duration = Duration::from_secs(30 * 60);
+
+/// Deux relectures de l'écoute plus éloignées que cela à l'horloge murale : le poste s'est mis en
+/// veille. Une horloge remise à l'heure coupe aussi, pour rien.
+const ASLEEP: Duration = Duration::from_secs(5);
+
+/// Ce qu'une relecture de l'écoute a vu.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    /// Depuis la relecture d'avant, à l'horloge murale.
+    gap: Duration,
+    /// Quelqu'un est devant le poste.
+    attended: bool,
+    /// La fenêtre est réduite ou masquée. Aucun événement ne le dit à coup sûr : elle peut
+    /// l'être sans avoir le focus.
+    hidden: bool,
+    /// Depuis l'ouverture de l'écoute.
+    since: Duration,
+}
+
+/// Ce qui coupe une écoute que personne n'a fermée.
+fn must_stop(seen: Seen) -> Option<&'static str> {
+    if seen.gap > ASLEEP {
+        Some("poste mis en veille")
+    } else if !seen.attended {
+        Some("session verrouillée ou quittée")
+    } else if seen.hidden {
+        Some("fenêtre réduite ou masquée")
+    } else if seen.since >= MAX_LISTENING {
+        Some("trente minutes d’écoute")
+    } else {
+        None
+    }
+}
+
+/// Regarde si cette écoute doit s'arrêter, tant qu'elle dure.
+fn watch_listening(app: &AppHandle, turn: u64) {
+    let (app, handle) = (app.clone(), app.clone());
+    tauri::async_runtime::spawn(async move {
+        let listening = || SHELL.listening().is_some_and(|(_, now)| now == turn);
+        let hidden = move || {
+            let (answer, asked) = oneshot::channel();
+            let window = handle.get_webview_window("main");
+            // C'est le fil principal qui répond : bloqué, il retient celui qui demande.
+            tauri::async_runtime::spawn_blocking(move || {
+                answer.send(window.is_none_or(|window| {
+                    window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false)
+                }))
+            });
+            asked
+        };
+        if let Some(why) = watch(tokio::time::sleep, listening, presence::attended, hidden).await {
+            cut(&app, Stop::Turn(turn), why);
+        }
+    });
+}
+
+/// Relit la session quatre fois par seconde : verrouillée, elle ne doit pas garder un micro ouvert.
+/// La fenêtre, une fois : un passage en plein écran pourrait la dire masquée un instant. Sa
+/// réponse se lit au tour suivant, ou quand elle vient : rien ne l'attend, et la question ne se
+/// repose pas avant (#1443). Finit quand l'écoute se ferme, ou doit se couper : rend alors la raison.
+async fn watch<P: Future<Output = ()>>(
+    pause: impl Fn(Duration) -> P,
+    listening: impl Fn() -> bool,
+    attended: impl Fn() -> bool,
+    hidden: impl Fn() -> oneshot::Receiver<bool>,
+) -> Option<&'static str> {
+    let (since, mut last) = (Instant::now(), SystemTime::now());
+    let mut asked: Option<oneshot::Receiver<bool>> = None;
+    for look in (1..=4).cycle() {
+        pause(Duration::from_millis(250)).await;
+        if !listening() {
+            return None;
+        }
+        let now = SystemTime::now();
+        let gap = now.duration_since(last).unwrap_or_else(|back| back.duration());
+        last = now;
+        let answer = match asked.as_mut().map(oneshot::Receiver::try_recv) {
+            None | Some(Err(TryRecvError::Empty)) => None,
+            Some(Ok(hidden)) => Some(hidden),
+            // Personne ne répondra plus : dans le doute, masquée.
+            Some(Err(TryRecvError::Closed)) => Some(true),
+        };
+        let seen = Seen { gap, attended: attended(), hidden: answer == Some(true), since: since.elapsed() };
+        let why = must_stop(seen);
+        if why.is_some() {
+            return why;
+        }
+        if answer.is_some() {
+            asked = None;
+        }
+        if look == 4 && asked.is_none() {
+            asked = Some(hidden());
+        }
+    }
+    None
+}
+
+/// Le micro ne se coupe pas : détruire la vue le ferme à coup sûr, et l'onglet dit pourquoi.
+/// Une page qui dit « micro coupé » ne reste jamais là avec un micro ouvert.
+fn still_open(app: &AppHandle, key: &'static str, page: u64) {
+    let why = "Alpaga a fermé cette page\u{a0}: son micro ne se coupait pas.";
+    let Some(behaviour) = SHELL.fail_page(key, page, why.into()) else { return };
+    tracing::error!("coque : micro de l'onglet «\u{a0}{key}\u{a0}» non coupé, sa page est fermée");
+    source::abandon(key);
+    let handle = app.clone();
+    // Au prochain tour de la boucle, comme toute fermeture.
+    tauri::async_runtime::spawn(async move {
+        let _ = handle.run_on_main_thread(move || vue::destroy(key));
+    });
+    apply(app, "micro non coupé");
+    behaviour.closed(app);
+}
+
+/// La page peut-elle avoir le micro à l'instant ? Celle qui écoute des ordres,
+/// seulement pendant que la coque l'écoute.
+fn microphone_open(integration: &Integration) -> bool {
+    // La demande de la page ne porte pas le numéro de l'écoute. Celle d'une écoute coupée puis
+    // rouverte passe donc ; si la coupure revient entre-temps, `prove_muted` recoupe.
+    !integration.listens || SHELL.listening().is_some_and(|(open, _)| open == integration.key)
+}
+
+/// Ce qu'une intégration annonce d'elle-même. L'onglet le dit en texte.
+#[cfg_attr(not(feature = "voix"), allow(dead_code))]
 pub fn status(app: &AppHandle, key: &str, status: Status) {
     let before = SHELL.state();
     SHELL.note(key, status);
@@ -974,11 +1465,12 @@ pub fn status(app: &AppHandle, key: &str, status: Status) {
 }
 
 /// Exécute un script dans la page de l'onglet de cette intégration. Faux si
-/// elle n'est plus là.
+/// elle n'est plus là. Si elle se recharge, il attend qu'elle soit revenue.
 pub fn eval(app: &AppHandle, key: &'static str, script: String) -> bool {
     if !SHELL.is_loaded(key) {
         return false;
     }
+    let Some(script) = SHELL.hold(key, script) else { return true };
     app.run_on_main_thread(move || run(key, &script)).is_ok()
 }
 
@@ -1025,6 +1517,7 @@ pub fn request_close(app: &AppHandle, key: &str, how: Close, why: &str) {
     };
     tracing::info!("coque : fermeture de l'onglet «\u{a0}{key}\u{a0}» demandée ({why})");
     source::abandon(key);
+    cut(app, Stop::IfGone, why);
     leave_fullscreen(app, true, why);
     let _ = app.run_on_main_thread(tell_front);
     emit(app);
@@ -1125,13 +1618,18 @@ fn open_alone(app: &AppHandle, key: &str, dark: bool) {
         emit(app);
     }
     let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        if let Err(error) = act(&app, integration.key, behaviour, OPEN_ACTION.to_owned(), dark).await {
-            tracing::warn!("coque : onglet «\u{a0}{}\u{a0}» non ouvert : {error}", integration.key);
-            // L'onglet vide reste, avec de quoi réessayer.
-            activate(&app, integration.key);
-        }
-    });
+    tauri::async_runtime::spawn(async move { act_or_show(&app, integration.key, behaviour, dark).await });
+}
+
+/// Ouvre la page d'un onglet vide. Sinon il passe devant, avec de quoi réessayer. Vrai si elle
+/// s'est ouverte.
+async fn act_or_show(app: &AppHandle, key: &'static str, behaviour: Arc<dyn Behaviour>, dark: bool) -> bool {
+    let done = act(app, key, behaviour, OPEN_ACTION.to_owned(), dark).await;
+    if let Err(error) = &done {
+        tracing::warn!("coque : onglet «\u{a0}{key}\u{a0}» non ouvert : {error}");
+        activate(app, key);
+    }
+    done.is_ok()
 }
 
 /// L'action d'une intégration, qui peut ouvrir sa page. Si la session du chat se ferme
@@ -1183,6 +1681,7 @@ pub fn menu(app: &AppHandle, id: &str) {
 /// Place les vues et donne le focus selon l'onglet devant, puis prévient la barre.
 fn apply(app: &AppHandle, why: &'static str) {
     COVERED.store(SHELL.covered(), Ordering::Relaxed);
+    cut(app, Stop::IfGone, why);
     leave_fullscreen(app, true, why);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -1361,6 +1860,7 @@ pub async fn coque_reglages(app: AppHandle, secrets: Option<bool>) -> Vec<Settin
     // La page appelle au lancement, puis après chaque réglage : la session du chat est
     // suivie dès qu'une intégration de ce poste a pu garder un secret.
     source::watch(&app);
+    lancement::follow(&app);
     let without = boxes(&app);
     if secrets != Some(true) {
         return without;

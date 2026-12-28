@@ -59,6 +59,9 @@ struct Settings {
     entete: String,
     #[serde(default)]
     source: String,
+    /// Ce poste garde lui-même la clé, sans compte du chat.
+    #[serde(default)]
+    sans_compte: bool,
 }
 
 /// La demande que décrit ce poste ; rien s'il n'a pas de `grist.json`.
@@ -161,6 +164,10 @@ impl Query for Settings {
 
     fn address(&self) -> String {
         self.records().map(String::from).unwrap_or_default()
+    }
+
+    fn without_account(&self) -> bool {
+        self.sans_compte
     }
 
     fn read(&self, body: &[u8]) -> Result<Rows, Refusal> {
@@ -403,6 +410,22 @@ pub mod tests {
         assert!(said.iter().all(|text| !text.contains("SECRET") && !text.contains("exemple.fr")), "{said:?}");
         assert!(!words.iter().any(|word| word.contains("Public")), "{words:?}");
         assert_eq!((refused(500, "SECRET"), refused(401, "SECRET")), (None, None));
+    }
+
+    /// Garder la clé sans compte se demande en toutes lettres : absent, c'est non.
+    #[test]
+    fn la_cle_sans_compte_se_demande() {
+        let read = |change: fn(&mut Value)| {
+            let mut value = written("https://grist.exemple.fr");
+            change(&mut value);
+            Settings::parse(value.to_string().as_bytes()).map(|settings| settings.without_account())
+        };
+        assert_eq!(read(|_| {}), Ok(false));
+        assert_eq!(read(|v| v["sans_compte"] = json!(false)), Ok(false));
+        assert_eq!(read(|v| v["sans_compte"] = json!(true)), Ok(true));
+        assert!(
+            read(|v| v["sans_compte"] = json!("oui")).is_err() && read(|v| v["sans_compte"] = Value::Null).is_err()
+        );
     }
 
     /// `grist.json` : un document, des colonnes, des rangs connus ; rien de plus, et

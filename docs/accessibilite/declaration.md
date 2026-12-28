@@ -1,9 +1,9 @@
 # Déclaration d’accessibilité d’Alpaga : brouillon
 
 > **Brouillon, non publié.**
-> - Il suit le modèle officiel de la déclaration et reprend l’[auto-évaluation RGAA](audit-rgaa.md) de la 0.3.0, du 14 décembre 2026 (#138).
+> - Il suit le modèle officiel de la déclaration et reprend l’[auto-évaluation RGAA](audit-rgaa.md) du 28 décembre 2026 (#30).
 > - Les passages entre crochets sont à compléter par la DNUM : contact, schéma pluriannuel, plan d’actions.
-> - Avant de publier, vérifier le critère 10.4 sur un téléphone et passer le [protocole des lecteurs d’écran](lecteurs-ecran.md), puis mettre le taux et l’état de conformité à jour.
+> - Avant de publier, vérifier le critère 4.13, essayer un texte agrandi sur de vrais téléphones, passer le [protocole des lecteurs d’écran](lecteurs-ecran.md), puis mettre le taux et l’état de conformité à jour.
 > - La déclaration sera publiée sur le site d’Alpaga. L’état de conformité doit aussi figurer dans l’app, par exemple dans « À propos d’Alpaga ».
 
 ---
@@ -16,21 +16,21 @@ Les ministères sociaux s’engagent à rendre leurs services numériques access
 - schéma pluriannuel de mise en accessibilité : [lien] ;
 - plan d’actions [année] : [lien].
 
-Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version 0.3.0 :
+Cette déclaration d’accessibilité s’applique à **Alpaga**, l’application de messagerie Tchap des agents des ministères sociaux, dans sa version [0.4.29, une fois publiée] :
 - sur ordinateur : macOS, Windows et Linux ;
 - sur téléphone : iPhone et Android.
 
 ## État de conformité
 
-Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2 : l’auto-évaluation ne relève aucune non-conformité, mais un critère reste à vérifier sur téléphone.
+Alpaga est **partiellement conforme** avec le référentiel général d’amélioration de l’accessibilité (RGAA), version 4.1.2, en raison des non-conformités énumérées ci-dessous.
 
 ## Résultats des tests
 
-L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **100 % des critères évalués du RGAA version 4.1.2 sont respectés** :
-- 64 critères conformes ;
-- aucun non conforme ;
-- 41 non applicables ;
-- 1 critère encore à vérifier sur téléphone (10.4). S’il ne l’était pas, le taux serait de 98 %.
+L’auto-évaluation réalisée par l’équipe d’Alpaga en décembre 2026 révèle que **96 % des critères évalués du RGAA version 4.1.2 sont respectés** :
+- 65 critères conformes ;
+- 3 non conformes ;
+- 37 non applicables ;
+- 1 critère encore à vérifier (4.13), hors du taux.
 
 Le détail est dans la grille d’évaluation : [lien vers la grille].
 
@@ -38,7 +38,11 @@ Le détail est dans la grille d’évaluation : [lien vers la grille].
 
 ### Non-conformités
 
-Aucune. Reste à vérifier sur téléphone qu’un texte agrandi par le réglage du système reste lisible, sans perte de contenu ni de fonction (critère 10.4).
+Elles concernent toutes la lecture d’un son ou d’une vidéo dans l’application sur Mac, avec le lecteur fourni par le système :
+
+- La durée n’est pas assez contrastée (critère 3.2).
+- Le bouton qui coupe le son disparaît quand la place manque, par exemple dans un fil de discussion (critère 4.11).
+- Le focus ne se voit pas sur le curseur de lecture, ni sur celui du volume d’une vidéo (critère 10.7).
 
 ### Dérogations pour charge disproportionnée
 
@@ -80,7 +84,8 @@ Cette déclaration a été établie le [date de publication]. Elle a été mise 
   - fil de discussion ;
   - recherche ;
   - paramètres (notifications, apparence, compte) ;
-  - pièces jointes : envoi, réception, image en grand.
+  - pièces jointes : envoi, réception, image en grand ;
+  - volets et fenêtres.
 - Téléphone :
   - connexion ;
   - liste des canaux ;
@@ -88,7 +93,8 @@ Cette déclaration a été établie le [date de publication]. Elle a été mise 
   - fil de discussion ;
   - recherche ;
   - compte ;
-  - pièces jointes : envoi, réception, image en grand.
+  - pièces jointes : envoi, réception, image en grand ;
+  - feuilles et fenêtres, dont le partage vers Alpaga.
 
 ## Retour d’information et contact
 

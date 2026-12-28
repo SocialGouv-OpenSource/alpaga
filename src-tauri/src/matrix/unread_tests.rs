@@ -26,6 +26,12 @@ pub(super) const OTHER: &str = "@autre:localhost";
 const FULLY_READ: &str = r"/receipt/m\.fully_read/";
 
 /// Une session ouverte sur le faux serveur, sans salon.
+///
+/// La synchronisation glissante de l'app y reçoit la réponse sans rien de
+/// neuf du banc (`mock_server()`) : refusée, elle ferait vider le cache
+/// d'événements au bout de 5 s : les messages des salons disparaissent, la
+/// timeline ne les montre plus et les mentions recomptent à zéro (#1125,
+/// comme #1298).
 pub(super) async fn open_session(server: &MatrixMockServer) -> Bench {
     server.mock_versions().ok().mount().await;
     // Salons non chiffrés : la timeline le vérifie auprès du serveur.

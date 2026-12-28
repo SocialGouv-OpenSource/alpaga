@@ -685,6 +685,20 @@ async fn notification_sound(alerts: Notifications<'_>) -> Result<tauri::ipc::Res
     alerts.custom_sound().map(tauri::ipc::Response::new).map_err(fail)
 }
 
+/// Linux (#1293) : la page n'a pas pu jouer le son d'une bannière ; le journal
+/// le dit, avec sa raison.
+#[tauri::command]
+fn notification_sound_failed(reason: String) {
+    tracing::warn!("son de la bannière non joué par la page : {}", page_reason(&reason));
+}
+
+/// La raison donnée par la page, pour le journal : sans caractère de contrôle
+/// ni du sens d'écriture, qui couperaient ou maquilleraient la ligne, et coupée
+/// à 200 caractères.
+fn page_reason(reason: &str) -> String {
+    notifications::without_direction_controls(reason).chars().filter(|c| !c.is_control()).take(200).collect()
+}
+
 /// Retient le son choisi pour les bannières (#993). Ses octets arrivent tels
 /// quels dans le corps de la requête ; son nom et son type, en JSON, dans
 /// l'en-tête `alpaga-sound` (la page y échappe tout caractère non ASCII).
@@ -770,6 +784,10 @@ fn set_window_theme(window: tauri::Window, theme: Option<tauri::Theme>) -> Resul
 /// ([`zoom::window_zoom`]) (#1033).
 #[cfg(all(desktop, not(target_os = "macos")))]
 const ZOOM_KEYS: &str = include_str!("zoom-clavier.js");
+/// Mac : seulement ⌘ Maj = et le « + » du pavé numérique, que le menu
+/// Présentation ne prend pas (#1395).
+#[cfg(target_os = "macos")]
+const ZOOM_KEYS: &str = include_str!("zoom-clavier-mac.js");
 
 /// Fenêtre principale, décrite dans tauri.conf.json avec `create: false` :
 /// créée ici comme Tauri l'aurait fait, pour lui ajouter un gestionnaire. Sur
@@ -787,8 +805,8 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Jamais hors de l'app (#364).
     let builder = navigation::guard(tauri::WebviewWindowBuilder::from_config(app, config)?, app);
     // Mac : la taille du texte passe par le menu Présentation (#636), qui a les
-    // mêmes raccourcis. Windows et Linux : par `ZOOM_KEYS`.
-    #[cfg(all(desktop, not(target_os = "macos")))]
+    // mêmes raccourcis, sauf ⌘ +. Le reste passe par `ZOOM_KEYS`.
+    #[cfg(desktop)]
     let builder = builder.initialization_script(ZOOM_KEYS);
     #[cfg(desktop)]
     let builder = builder.on_document_title_changed(|window, title| {
@@ -802,6 +820,11 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Alpaga reste caché dans la barre des menus.
     #[cfg(desktop)]
     let builder = builder.visible(false);
+    // Windows : créée avec le focus, la page le prend même dans une fenêtre
+    // cachée (`MoveFocus`, wry), et ce que la personne tape ailleurs se perd
+    // (#1380). `show_main` le lui donne quand la fenêtre s'ouvre.
+    #[cfg(windows)]
+    let builder = builder.focused(!autostart::at_login());
     let _window = builder.build()?;
     #[cfg(desktop)]
     if !autostart::at_login() {
@@ -817,6 +840,21 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(desktop)]
 fn window_title(page_title: &str) -> String {
     notifications::without_direction_controls(page_title)
+}
+
+/// La raison d'un son non joué arrive de la page : le journal la garde sur
+/// une ligne, sans contrôle, et bornée (#1293).
+#[cfg(test)]
+mod page_reason_tests {
+    #[test]
+    fn la_raison_venue_de_la_page_tient_sur_une_ligne_bornee() {
+        assert_eq!(
+            super::page_reason("NotAllowedError:\nplay()\r\u{1b}[31m refusé\u{202E}"),
+            "NotAllowedError:play()[31m refusé"
+        );
+        let long = "é".repeat(250);
+        assert_eq!(super::page_reason(&long), "é".repeat(200));
+    }
 }
 
 #[cfg(all(test, desktop))]
@@ -843,7 +881,54 @@ pub(crate) fn show_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        #[cfg(target_os = "linux")]
+        if let Err(e) = app.run_on_main_thread(move || raise_on_x11(&window)) {
+            tracing::warn!("fenêtre pas remise au premier plan : {e}");
+        }
     }
+}
+
+/// Linux, X11 : affiche la fenêtre et l'active avec l'heure du serveur X, sur
+/// le fil principal (#1291). Un gestionnaire de fenêtres qui empêche le vol
+/// de focus, comme Muffin sous Cinnamon, compare l'heure d'une fenêtre qui
+/// s'affiche ou demande le focus à celle du dernier geste dans une autre
+/// fenêtre : plus ancienne, elle reste dessous. Or `set_focus` (tao) passe
+/// l'horodatage 0, que GTK remplace par l'heure du dernier geste dans Alpaga ;
+/// un clic sur l'icône de la zone de notification arrive par D-Bus, sans
+/// événement GTK, et ne la rafraîchit pas. D'où, dans cet ordre :
+/// - l'heure du serveur posée comme heure du dernier geste sur la fenêtre,
+///   avant de l'afficher : Muffin la lit à l'affichage ;
+/// - la fenêtre affichée, puis activée et remontée : cachée,
+///   `present_with_time` ne fait que l'afficher, sans transmettre l'heure.
+///
+/// Sous Wayland, la fenêtre n'est pas une fenêtre X11 : `set_focus` fait ce
+/// que permet le compositeur.
+#[cfg(target_os = "linux")]
+fn raise_on_x11(window: &tauri::WebviewWindow) {
+    use gtk::prelude::*;
+    let gtk_window = match window.gtk_window() {
+        Ok(gtk_window) => gtk_window,
+        Err(e) => {
+            tracing::warn!("fenêtre GTK introuvable, pas de premier plan : {e}");
+            return;
+        }
+    };
+    if gtk_window.window().is_none() {
+        gtk_window.realize();
+    }
+    let Some(surface) = gtk_window.window() else {
+        tracing::warn!("fenêtre GTK sans fenêtre GDK, pas de premier plan");
+        return;
+    };
+    let Ok(x11) = surface.downcast::<gdkx11::X11Window>() else { return };
+    let now = gdkx11::x11_get_server_time(&x11);
+    x11.set_user_time(now);
+    gtk_window.deiconify();
+    gtk_window.show_all();
+    gtk_window.present_with_time(now);
+    // Muffin active sans remonter quand « remonter au clic » est décoché :
+    // la fenêtre déjà à l'écran, derrière une autre, resterait dessous.
+    x11.upcast_ref::<gtk::gdk::Window>().raise();
 }
 
 /// Range la fenêtre sans quitter : Alpaga continue de prévenir des nouveaux
@@ -1194,6 +1279,7 @@ pub fn run() {
             notification_prefs,
             set_notification_prefs,
             notification_sound,
+            notification_sound_failed,
             set_notification_sound,
             reset_notification_sound,
             do_not_disturb,

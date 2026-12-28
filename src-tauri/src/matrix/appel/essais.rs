@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::matrix::{
     rooms_tests::{joined, open_session, state as event, sync},
-    session_tests::{Bench, mock_server, user_id as own_id},
+    session_tests::{Bench, FauxServeur, mock_server, user_id as own_id},
 };
 
 const PAGE: &str = "alpaga-appel://localhost/index.html";
@@ -369,7 +369,7 @@ pub(crate) const SENT: &str = "$ecrit";
 
 /// Un appel en cours, et une page reliée au pilote avec ces droits demandés. Le
 /// serveur accepte tout ce qui part.
-pub(crate) async fn page_in_call(wanted: &[&str]) -> (MatrixMockServer, FakePage) {
+pub(crate) async fn page_in_call(wanted: &[&str]) -> (FauxServeur, FakePage) {
     let server = mock_server().await;
     server.mock_room_state_encryption().plain().mount().await;
     let bench = open_session(&server).await;

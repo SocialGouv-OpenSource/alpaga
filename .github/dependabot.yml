@@ -7,7 +7,8 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: "/"
+    # Les workflows, puis les actions du dépôt, que « / » ne couvre pas.
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: monthly
       time: "06:00"
@@ -19,4 +20,18 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: "CI : "
+    labels: [DEVOPS]
+  # La version de Rust (rust-toolchain.toml) : une nouvelle arrive par une PR, où clippy la juge,
+  # au lieu de rougir main le jour de sa sortie.
+  - package-ecosystem: rust-toolchain
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "Rust : "
     labels: [DEVOPS]
