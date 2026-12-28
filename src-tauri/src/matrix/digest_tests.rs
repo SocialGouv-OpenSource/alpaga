@@ -975,6 +975,38 @@ async fn une_cle_non_ascii_tapee_dans_l_hote_n_est_pas_rangee() {
     assert!(!read_state(&bench).await.has_key, "la page reçoit une clé rangée");
 }
 
+/// L'adresse rangée perd ses « / » de fin, et le « : » d'un port vide : une
+/// clé qui finit par eux (une clé en base64 finit par « / » une fois sur 64),
+/// collée en fin d'adresse ou tapée comme hôte, y est reconnue sans eux, par
+/// la fenêtre de confirmation comme à l'enregistrement.
+#[cfg(all(desktop, not(sans_tauri)))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_finie_par_une_barre_ou_deux_points_n_est_pas_rangee() {
+    const SLASHED: &str = "Zx9QwErTy7UiOp3AsDfGhJkL5ZxCvBnM/";
+    const COLON: &str = "cle-factice-deux-points-1543:";
+    for (key, typed) in [
+        (SLASHED, format!("{SERVICE}/{SLASHED}")),
+        (SLASHED, format!("{SERVICE}/{SLASHED}/")),
+        (COLON, format!("https://{COLON}/v1")),
+    ] {
+        let server = mock_server().await;
+        let bench = digest_bench(&server).await;
+        bench.service.clone().digest_configure(config_at(&typed)).await.expect("réglages rangés");
+        let refused = decide(&bench, true, Some(key)).await.expect_err(&format!("clé rangée : {typed}"));
+        assert_eq!(format!("{refused:#}"), secret::ADDRESS_HOLDS_KEY, "{typed}");
+        assert_eq!(stored_key(&bench).await, None, "la clé est rangée : {typed}");
+        // Déjà rangée, puis collée dans l'adresse : les réglages sont refusés.
+        activate(&bench, config(), key).await;
+        let refused = bench
+            .service
+            .clone()
+            .digest_configure(config_at(&typed))
+            .await
+            .expect_err(&format!("réglages rangés : {typed}"));
+        assert_eq!(format!("{refused:#}"), secret::ADDRESS_HOLDS_KEY, "{typed}");
+    }
+}
+
 /// L'adresse du service va à la page : une adresse dont le chemin porte la clé
 /// est refusée, que la clé arrive par la fenêtre de confirmation ou soit déjà
 /// rangée, et la clé n'en est pas rangée.
@@ -1470,6 +1502,7 @@ async fn une_cle_mal_formee_est_refusee_sans_rien_ranger() {
         ),
         ("clé avec une lettre accentuée", "clé-secrète-factice", "elle contient une lettre accentuée"),
         ("clé en pleine largeur", "ｃｌｅ-ｓｅｃｒｅｔｅ", "elle contient une lettre accentuée"),
+        ("clé avec un symbole hors ASCII", "cle-secrete-🔑-factice", "hors ASCII"),
     ] {
         let message = format!("{:#}", decide(&bench, true, Some(key)).await.unwrap_err());
         assert!(message.contains(&nbsp(expected)), "{what} : {message}");
@@ -1477,6 +1510,18 @@ async fn une_cle_mal_formee_est_refusee_sans_rien_ranger() {
         assert_eq!(stored_key(&bench).await, None, "{what}");
         assert_eq!(pending_url(&bench).await.as_deref(), Some(SERVICE), "{what}");
     }
+}
+
+/// La clé collée entre des blancs, même hors ASCII (espace insécable, espace
+/// idéographique) : rognée d'abord, elle est acceptée et rangée sans eux.
+#[cfg(all(desktop, not(sans_tauri)))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_collee_entre_des_blancs_est_rangee_rognee() {
+    let server = mock_server().await;
+    let bench = digest_bench(&server).await;
+    configure(&bench, config()).await.unwrap();
+    assert!(decide(&bench, true, Some("\u{a0}nouvelle-cle-factice-1543\u{3000}")).await.unwrap().has_key);
+    assert_eq!(stored_key(&bench).await, Some(("nouvelle-cle-factice-1543".to_owned(), SERVICE.to_owned())));
 }
 
 /// « Tous » retient les canaux admis du moment ; un canal rejoint ensuite est

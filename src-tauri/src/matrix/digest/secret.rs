@@ -66,11 +66,15 @@ pub(super) const SETTINGS_HOLD_KEY: &str =
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) const ADDRESS_HOLDS_KEY: &str = "Adresse du service refusée\u{a0}: elle contient la clé du service.";
 
-/// L'adresse `url` porte la clé `key`, quelle que soit la casse : la
-/// vérification de l'adresse met son hôte en minuscules avant qu'elle ne soit
-/// rangée, et une clé tapée comme sous-domaine y arrive ainsi.
+/// L'adresse `url` porte la clé `key`, telle que l'adresse est rangée : quelle
+/// que soit la casse, la vérification de l'adresse mettant son hôte en
+/// minuscules ; et sans les « / » ni les « : » qui finissent la clé, que
+/// l'adresse rangée perd en fin de chemin (`checked_url`) ou d'hôte (un port
+/// vide). Une clé tapée comme sous-domaine, ou collée en fin d'adresse, y
+/// arrive ainsi.
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) fn address_holds_key(url: &str, key: &str) -> bool {
+    let key = key.trim_end_matches(['/', ':']);
     Service::new(String::new(), key.to_lowercase()).names_key(&url.to_lowercase())
 }
 
