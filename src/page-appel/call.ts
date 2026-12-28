@@ -226,6 +226,12 @@ export class Call {
     this.media = true;
     const here = () => turn === this.turn && this.room === room;
     room
+      // Une piste passée en clair est masquée sans attendre la relecture suivante.
+      .on(RoomEvent.ParticipantEncryptionStatusChanged, () => {
+        if (!here()) return;
+        this.check();
+        this.deps.changed();
+      })
       .on(RoomEvent.TrackMuted, () => {
         if (here()) this.check();
       })

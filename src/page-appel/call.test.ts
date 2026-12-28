@@ -519,3 +519,10 @@ it("une publication refaite en clair pendant l'appel l'arrête aussi", async () 
   expect(rooms[0].live()).toEqual([]);
   expect(call.phase).toEqual(NO_ENCRYPTION);
 });
+
+it("un chiffrement qui change chez un autre est montré aussitôt, sans attendre la relecture", async () => {
+  const { rooms, deps } = await joined();
+  deps.changed.mockClear();
+  rooms[0].emit(RoomEvent.ParticipantEncryptionStatusChanged);
+  expect(deps.changed).toHaveBeenCalled();
+});
