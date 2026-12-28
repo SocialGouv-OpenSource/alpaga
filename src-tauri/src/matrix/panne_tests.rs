@@ -26,7 +26,7 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::{
-    first_sync,
+    first_sync, sending,
     session_tests::{Bench, FauxServeur, PATIENCE, mock_server, user_id},
     unread_tests::{channel, message, room, rooms_when, state, sync, timeline_with},
 };
@@ -539,6 +539,136 @@ async fn session_non_verifiee_lancee_pendant_une_panne() {
     serveur.revient();
     attendre_etat(&bench, deja, "needsRecovery").await;
     assert_eq!(etats(&bench)[deja..], ["loading", "syncing", "needsRecovery"]);
+}
+
+/// Le serveur répond à chaque synchronisation, sans rien de neuf.
+async fn synchro_qui_repond(serveur: &Serveur) {
+    let reponse = ResponseTemplate::new(200).set_body_json(json!({ "pos": "1" }));
+    Mock::given(method("POST"))
+        .and(path_regex("/sync$"))
+        .respond_with(reponse.set_delay(Duration::from_millis(200)))
+        .with_priority(2)
+        .mount(serveur.faux.server())
+        .await;
+}
+
+/// Le serveur accepte la déconnexion. Pas `mock_logout` : elle n'accepte que le jeton par
+/// défaut du SDK.
+async fn deconnexion_acceptee(serveur: &Serveur) {
+    Mock::given(method("POST"))
+        .and(path_regex("/logout$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(serveur.faux.server())
+        .await;
+}
+
+/// Requêtes reçues dont le chemin finit par `fin`.
+async fn recues(serveur: &Serveur, fin: &str) -> usize {
+    let recues = serveur.faux.server().received_requests().await.unwrap();
+    recues.iter().filter(|requete| requete.url.path().ends_with(fin)).count()
+}
+
+/// Déconnecte et attend l'écran de connexion, bien avant le quart d'heure du SDK. Rend
+/// ce que cet écran affiche.
+async fn deconnecter(bench: &Bench) -> Value {
+    // Abandonnée avec l'essai s'il échoue : le banc l'attendrait pour se fermer.
+    let mut sortie = tokio::task::JoinSet::new();
+    sortie.spawn(bench.service.clone().logout());
+    let finie = tokio::time::timeout(Duration::from_secs(60), sortie.join_next()).await.is_ok();
+    assert!(finie, "toujours pas déconnecté, session rangée : {}", bench.stored().is_some());
+    bench.emitted("session").pop().unwrap()
+}
+
+/// Se déconnecter pendant une panne (#1608) : la session quitte le trousseau avant
+/// toute attente, puis la base s'efface sans l'accord du serveur, et l'écran le dit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deconnexion_pendant_une_panne() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    serveur.tombe(TOUT).await;
+    let service = bench.service.clone();
+    // Une autre commande tient la session : la déconnexion n'en est qu'au début.
+    let tenu = service.active.lock().await;
+    let debut = async {
+        let limite = Instant::now() + PATIENCE;
+        while bench.stored().is_some() {
+            assert!(Instant::now() < limite, "session toujours rangée pendant l'attente");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(etats(&bench).last().unwrap(), "ready");
+        drop(tenu);
+    };
+    // Un second clic pendant l'attente ne retire pas l'avertissement de l'écran.
+    let (_, _, ()) = tokio::join!(deconnecter(&bench), deconnecter(&bench), debut);
+    let etat = bench.emitted("session").pop().unwrap();
+    assert_eq!(etat["kind"], "loggedOut");
+    assert!(etat["notice"].as_str().unwrap_or_default().contains("Le serveur n’a pas répondu"), "{etat}");
+    assert_eq!(etat["error"], Value::Null);
+    assert!(bench.stored().is_none());
+    assert_eq!(bench.stores(), Vec::<String>::new(), "base gardée");
+}
+
+/// Une recherche par e-mail attend le jeton du serveur d'identité pendant la panne : la
+/// déconnexion n'attend pas ce jeton (#1608).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deconnexion_pendant_une_recherche_par_adresse() {
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    deconnexion_acceptee(&serveur).await;
+    serveur.tombe(&["/openid/"]).await;
+    let (service, client) = (bench.service.clone(), bench.service.client().await.unwrap());
+    let recherche = tokio::spawn(async move { service.identity_token(&client).await });
+    let limite = Instant::now() + PATIENCE;
+    while recues(&serveur, "/openid/request_token").await == 0 {
+        assert!(Instant::now() < limite, "jeton jamais demandé");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let etat = deconnecter(&bench).await;
+    assert!(!recherche.is_finished(), "la recherche n'attendait plus");
+    recherche.abort();
+    assert_eq!((&etat["kind"], &etat["notice"]), (&json!("loggedOut"), &Value::Null), "{etat}");
+}
+
+/// Arrêtée juste après son départ, la synchronisation s'arrête vraiment (#1609) : le SDK
+/// perd ce premier ordre, Alpaga le redonne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn synchronisation_arretee_juste_apres_son_depart() {
+    let serveur = Serveur::new(false).await;
+    synchro_qui_repond(&serveur).await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
+    for tour in 0..20 {
+        let arret = tokio::time::timeout(Duration::from_secs(20), sending::stop_sync(sync.clone())).await;
+        assert!(arret.is_ok(), "tour {tour} : toujours pas arrêtée après 20 s");
+        let avant = recues(&serveur, "/sync").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(recues(&serveur, "/sync").await, avant, "tour {tour} : arrêtée, et demande encore");
+        sync.start().await;
+    }
+}
+
+/// Déconnecté juste après le départ de la synchronisation, le serveur répondant : il est
+/// prévenu, l'écran ne montre pas d'avertissement, et plus rien ne part ensuite avec
+/// l'ancien compte. L'ordre d'arrêt perdu (#1609) a son essai plus haut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deconnexion_juste_apres_le_depart() {
+    let serveur = Serveur::new(false).await;
+    synchro_qui_repond(&serveur).await;
+    deconnexion_acceptee(&serveur).await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    let sync = bench.service.active.lock().await.as_ref().unwrap().sync.clone();
+    sending::stop_sync(sync.clone()).await;
+    sync.start().await;
+    let etat = deconnecter(&bench).await;
+    assert_eq!((&etat["kind"], &etat["notice"]), (&json!("loggedOut"), &Value::Null), "{etat}");
+    assert_eq!(recues(&serveur, "/logout").await, 1);
+    let avant = recues(&serveur, "/sync").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(recues(&serveur, "/sync").await, avant, "synchronisation encore en marche");
 }
 
 /// Un coffre de secrets, dont seule la clé par défaut compte ici.

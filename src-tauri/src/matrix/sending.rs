@@ -62,6 +62,8 @@ const SYNC_STABLE: Duration = Duration::from_secs(2);
 /// Reprises ratées d'affilée avant de chercher si le cache d'événements est en
 /// cause (#562).
 const CACHE_CHECK_AFTER: u32 = 2;
+/// L'ordre d'arrêt se redonne à ce rythme (#1609).
+const STOP_AGAIN: Duration = Duration::from_millis(500);
 /// Une erreur du cache vient avec la réponse du serveur. Au-delà, la
 /// synchronisation attend des nouveautés : elle marche.
 const CACHE_CHECK_LIMIT: Duration = Duration::from_secs(10);
@@ -174,7 +176,7 @@ impl MatrixService {
                     stable_at = None;
                     back_at = None;
                     has_answered = false;
-                    sync.stop().await;
+                    stop_sync(sync.clone()).await;
                     quick_failures += 1;
                     let fault = match quick_failures >= CACHE_CHECK_AFTER && !cache_cleared {
                         true => cache_error(&sync).await,
@@ -256,6 +258,27 @@ impl MatrixService {
             }
         }
     }
+}
+
+/// Arrête la synchronisation, et redonne l'ordre tant qu'elle ne s'arrête pas (#1609).
+/// Le SDK l'envoie à une boucle qui ne l'écoute qu'à son premier passage : donné juste
+/// après le départ, l'ordre se perd, et le SDK attend une boucle qui continue.
+pub(super) async fn stop_sync(sync: Arc<SyncService>) {
+    let mut stop = std::pin::pin!(sync.stop());
+    loop {
+        tokio::select! {
+            () = &mut stop => break,
+            () = tokio::time::sleep(STOP_AGAIN) => {
+                // Sans boucle en marche, l'ordre est refusé : rien à arrêter.
+                if sync.room_list_service().stop_sync().is_ok() {
+                    tracing::info!("synchronisation toujours en marche : ordre d'arrêt redonné");
+                }
+            }
+        }
+    }
+    // Un arrêt interrompu plus tôt, sa tâche abandonnée, laisse le SDK croire que tout est
+    // arrêté : l'ordre repart une fois pour la boucle qui tournerait encore.
+    let _ = sync.room_list_service().stop_sync();
 }
 
 /// État de la synchronisation, pour le journal.

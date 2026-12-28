@@ -322,6 +322,15 @@ const VERIFICATION_KNOWN: Duration = Duration::from_secs(10);
 const PROFILE_RETRY: Duration = Duration::from_secs(5);
 const PROFILE_LAST_RETRY: Duration = Duration::from_secs(300);
 
+/// Déconnexion (#1608, #1609) : le temps laissé à ce qui dépend du serveur. Au-delà,
+/// la session s'efface de l'appareil sans lui.
+const CANCEL_LIMIT: Duration = Duration::from_secs(2);
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+const LOGOUT_LIMIT: Duration = Duration::from_secs(5);
+
+/// Après une déconnexion que le serveur n'a pas confirmée.
+const LOGOUT_UNCONFIRMED: &str = "Votre session est fermée sur cet appareil. Le serveur n’a pas répondu\u{a0}: elle peut rester dans la liste de vos appareils connectés, d’où vous pourrez la retirer.";
+
 /// Messages chargés autour du message visé (#614), de chaque côté.
 const FOCUS_CONTEXT: u16 = 20;
 
@@ -1695,8 +1704,20 @@ impl MatrixService {
     }
 
     async fn teardown(self: Arc<Self>, error: Option<String>, server_logout: bool) {
-        self.verification_cancel().await;
-        if let Some(active) = self.active.lock().await.take() {
+        // Avant toute attente : l'app quittée au milieu ne se rouvre pas connectée (#1608).
+        self.app.clear_session();
+        self.session_kept.store(false, Ordering::Relaxed);
+        let mut notice = None;
+        let _ = tokio::time::timeout(CANCEL_LIMIT, self.verification_cancel()).await;
+        // Verrou tenu jusqu'à l'écran de connexion : une connexion attend la fin de
+        // l'effacement. Aucune attente ne suit celle de la base.
+        let mut session = self.active.lock().await;
+        let active = session.take();
+        // Second clic, ou jeton refusé entre-temps : ce que la première a dit reste affiché.
+        if active.is_none() && matches!(self.session_state(), SessionState::LoggedOut { .. }) {
+            return;
+        }
+        if let Some(active) = active {
             for task in &active.tasks {
                 task.abort();
             }
@@ -1711,17 +1732,19 @@ impl MatrixService {
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
-            active.sync.stop().await;
-            if server_logout {
-                let _ = active.client.logout().await;
+            // À part : passé la limite, l'ordre d'arrêt est encore redonné.
+            let stop = tauri::async_runtime::spawn(sending::stop_sync(active.sync.clone()));
+            if tokio::time::timeout(STOP_LIMIT, stop).await.is_err() {
+                tracing::warn!("synchronisation pas arrêtée après {STOP_LIMIT:?} : la session s'efface quand même");
+            }
+            if server_logout && !server_told(&active.client).await {
+                notice = Some(LOGOUT_UNCONFIRMED.to_owned());
             }
             let dir = active.store_dir.clone();
             drop(active);
             Self::erase_store(dir).await;
         }
-        self.app.clear_session();
-        self.session_kept.store(false, Ordering::Relaxed);
-        *self.saved_cipher.lock().await = None;
+        self.forget(|service| &service.saved_cipher);
         if let Some(alerts) = &self.alerts {
             alerts.session_ended();
         }
@@ -1745,7 +1768,7 @@ impl MatrixService {
         self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
         self.antivirus.clear();
-        *self.identity.lock().await = None;
+        self.forget(|service| &service.identity);
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
         self.keys_missing.store(false, Ordering::Relaxed);
         self.verified_here.store(false, Ordering::Relaxed);
@@ -1757,7 +1780,19 @@ impl MatrixService {
             let cause = if server_logout { "déconnexion" } else { "session fermée par le serveur" };
             tracing::info!("fin de session ({cause}) : journal effacé");
         }
-        self.logged_out(error);
+        self.set_state(SessionState::LoggedOut { error, kept: false, notice });
+    }
+
+    /// Oublie une valeur de la session. Une requête au serveur peut tenir son verrou :
+    /// la déconnexion ne l'attend pas, et la valeur s'efface dès qu'il se libère, avant
+    /// que la session suivante ne la lise.
+    fn forget<T: Send + 'static>(self: &Arc<Self>, slot: fn(&Self) -> &AsyncMutex<Option<T>>) {
+        if let Ok(mut value) = slot(self).try_lock() {
+            *value = None;
+            return;
+        }
+        let this = self.clone();
+        tauri::async_runtime::spawn(async move { *slot(&this).lock().await = None });
     }
 
     /// Écran de connexion. Le trousseau est vide ou vient d'être effacé, sauf
@@ -2050,7 +2085,7 @@ impl MatrixService {
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
             active.digest.halt(digest::HALT_PATIENCE).await;
-            active.sync.stop().await;
+            sending::stop_sync(active.sync.clone()).await;
         }
     }
 
@@ -4563,6 +4598,22 @@ async fn email_server(client: &Client, email: &str) -> Result<String> {
     let text = response.error_for_status().context("serveur Tchap")?.text().await?;
     let value: serde_json::Value = serde_json::from_str(&text).context("réponse illisible du serveur Tchap")?;
     value.get("hs").and_then(|h| h.as_str()).map(str::to_owned).context("aucun serveur Tchap pour cette adresse")
+}
+
+/// Le serveur a fermé la session, ou ne la connaît déjà plus. Il a quelques secondes
+/// pour répondre : en panne, le SDK insisterait un quart d'heure (#1608).
+async fn server_told(client: &Client) -> bool {
+    match tokio::time::timeout(LOGOUT_LIMIT, client.logout()).await {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            tracing::warn!("déconnexion refusée par le serveur : {error}");
+            matches!(error.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::UnknownToken { .. }))
+        }
+        Err(_) => {
+            tracing::warn!("déconnexion sans réponse du serveur après {LOGOUT_LIMIT:?}");
+            false
+        }
+    }
 }
 
 /// Niveaux de pouvoir d'un salon, tels que la synchro les a reçus. Sans eux,
