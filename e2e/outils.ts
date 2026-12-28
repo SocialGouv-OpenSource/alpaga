@@ -61,7 +61,40 @@ export async function ouvrirDemo(page: Page, depart: string) {
   await page.goto(depart);
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
   await expect(page.locator(".m-app, main .msg[data-id]").first()).toBeVisible();
+  // La police web (Inter) chargée avant toute mesure de mise en page (#1559) : avant elle, le
+  // repli (system-ui) a d'autres métriques, et un texte se mesure un peu plus large ou plus haut.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
 }
+
+/** Joint des fichiers par le champ du trombone. `base64` : leur contenu, si l'essai les affiche. */
+export const joindre = (champ: Locator, fichiers: { nom: string; type: string; base64?: string }[]) =>
+  champ.evaluate((el, fichiers) => {
+    const transfert = new DataTransfer();
+    for (const { nom, type, base64 } of fichiers) {
+      const octets = Uint8Array.from(atob(base64 ?? "QWxwYWdh"), (c) => c.charCodeAt(0));
+      transfert.items.add(new File([octets], nom, { type }));
+    }
+    (el as HTMLInputElement).files = transfert.files;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }, fichiers);
+
+/** Le texte de `element` est coupé : par des points de suspension, un cadre trop court, ou le bord de l'écran (#1485). */
+export const coupe = (element: Locator) =>
+  element.evaluate((el) => {
+    const texte = document.createRange();
+    texte.selectNodeContents(el);
+    const t = texte.getBoundingClientRect();
+    if (t.left < -1 || t.right > innerWidth + 1) return true;
+    for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
+      const cadre = e.getBoundingClientRect();
+      const { overflowX, overflowY } = getComputedStyle(e);
+      if (overflowX !== "visible" && (t.left < cadre.left - 1 || t.right > cadre.right + 1)) return true;
+      if (/hidden|clip/.test(overflowY) && (t.top < cadre.top - 1 || t.bottom > cadre.bottom + 1)) return true;
+    }
+    return false;
+  });
 
 /**
  * Retient, à partir de maintenant, chaque texte que prend `zone`, ou chaque élément de la zone
