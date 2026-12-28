@@ -212,6 +212,9 @@ export type MessageKind =
   | "poll"
   | "other";
 
+/** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
+export const PINNABLE = new Set<MessageKind>(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
 /** Position partagée (`m.location`, #782), lue par le moteur dans son adresse `geo:`. */
 export interface SharedLocation {
   latitude: number;
@@ -374,6 +377,8 @@ export interface PinsUpdate {
   items: Message[];
   /** L’utilisateur peut épingler (sur Tchap, par défaut : les administrateurs du canal). */
   canPin: boolean;
+  /** La lecture est finie : chaque épinglé du canal est dans `items`. Faux tant qu’il en manque un (#1382). */
+  complete: boolean;
 }
 
 /** Droits de suppression dans un canal, d’après ses niveaux de pouvoir Matrix. */

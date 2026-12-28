@@ -44,6 +44,7 @@ import {
   replyToLast,
   setDraft,
   setEditText,
+  sendingText,
   stopTyping,
   useStore,
 } from "../lib/store";
@@ -134,6 +135,8 @@ export function Composer({
   // et montre qui écrit (#605). `m.typing` vaut pour tout le salon, sans distinguer les fils.
   const live = roomId && !threadRoot && !inPlace ? roomId : null;
   const writers = useStore((s) => (live ? s.typing[live] : undefined));
+  // Messages qui attendent leur tour (#1631) : dans un fil aussi, chacun sous sa zone de saisie.
+  const sending = useStore((s) => (inPlace ? 0 : (s.sending[draftKey] ?? 0)));
   useEffect(() => (live ? () => stopTyping(live) : undefined), [live]);
   const setValue = (next: string) => (editing ? setEditText(draftKey, next) : setDraft(draftKey, next));
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -1027,7 +1030,12 @@ export function Composer({
           </div>
         )}
       </div>
-      {writers && writers.length > 0 && <TypingLine names={writers} />}
+      {/* L’envoi en cours prend la place de qui écrit. Le lecteur d’écran l’a déjà eu, par `announce`. */}
+      {sending > 0 ? (
+        <div className="typing-line">{sendingText(sending)}</div>
+      ) : (
+        writers && writers.length > 0 && <TypingLine names={writers} />
+      )}
     </div>
   );
 }

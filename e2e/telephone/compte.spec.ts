@@ -1,7 +1,8 @@
 // Onglet « Compte » du téléphone (#985), en mode démo : « Mon compte » et la sortie de la
 // session n'y avaient aucun essai ; « Apparence » a le sien (parcours.spec.ts), « Messages
-// enregistrés » aussi (actions-message.spec.ts). En démo, « Se déconnecter » s'appelle
-// « Quitter la démo », et rend l'écran de connexion comme une vraie déconnexion.
+// enregistrés » aussi (actions-message.spec.ts), « Ne pas déranger » a le sien ici (#959), « Brouillons » plus bas (#960).
+// En démo, « Se déconnecter » s'appelle « Quitter la démo », et rend l'écran de connexion comme une
+// vraie déconnexion.
 import type { Page } from "@playwright/test";
 import { expect, guetter, ouvrirDemo, test } from "../outils";
 
@@ -46,12 +47,81 @@ test("l'onglet Compte : qui est connecté, puis ses réglages et la sortie, en t
   await expect(compte(page).getByRole("button")).toHaveText([
     "Mon compte",
     "Notifications",
+    "Ne pas déranger",
     "Apparence",
     "Messages enregistrés",
+    "Brouillons",
     "Rappels",
     "À propos d’Alpaga",
     "Quitter la démo",
   ]);
+});
+
+test("« Ne pas déranger » : la durée au choix, l'heure de fin dite, puis l'arrêt (#959)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await compte(page).getByRole("button", { name: "Ne pas déranger" }).tap();
+  const fenetre = page.getByRole("dialog", { name: "Ne pas déranger" });
+  await fenetre.getByRole("button", { name: "1 heure" }).tap();
+  await expect(fenetre).toBeHidden();
+  // L'heure de fin est dite, et la ligne devient l'arrêt, comme dans le menu du compte du bureau.
+  await expect(page.locator(".toast")).toContainText(/Ne pas déranger jusqu’à (demain )?\d\d:\d\d\./);
+  await compte(page).getByRole("button", { name: "Arrêter « Ne pas déranger »" }).tap();
+  await expect(compte(page).getByRole("button", { name: "Ne pas déranger" })).toBeVisible();
+});
+
+test("« Brouillons » : les messages commencés, et en toucher un rouvre son canal ou son fil (#960)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  // Un brouillon dans #général, puis un autre dans le fil de #équipe-produit.
+  await page
+    .getByRole("region", { name: "Canaux" })
+    .getByRole("button", { name: /^général(,|$)/ })
+    .tap();
+  const canal = page.getByRole("region", { name: "#général", exact: true });
+  await canal.getByRole("textbox", { name: "Message dans #général" }).fill("Brouillon à reprendre");
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+
+  await onglets(page).getByRole("button", { name: /^Fils/ }).tap();
+  const fils = page.getByRole("region", { name: "Fils de discussion" });
+  await fils.getByRole("button", { name: /^#équipe-produit/ }).tap();
+  const fil = page.getByRole("complementary", { name: "Fil de discussion" });
+  const equipe = page.getByRole("region", { name: "#équipe-produit", exact: true });
+  await fil.getByRole("textbox", { name: "Répondre dans le fil" }).fill("Brouillon dans le fil");
+  await fil.getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(fil).toBeHidden();
+  // Le canal du fil reste ouvert dessous : le refermer, pour retrouver les onglets.
+  await equipe.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(equipe).toBeHidden();
+
+  // La rangée compte les deux ; la vue du bureau les liste, du plus récent au plus ancien.
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await compte(page).getByRole("button", { name: "Brouillons (2)" }).tap();
+  const brouillons = page.getByRole("complementary", { name: "Brouillons" });
+  await expect(brouillons).toContainText("Messages commencés, pas encore envoyés");
+  await expect(brouillons.getByRole("listitem")).toHaveCount(2);
+  await expect(brouillons.getByRole("listitem").nth(0)).toContainText("#équipe-produit");
+  await expect(brouillons.getByRole("listitem").nth(0)).toContainText("dans un fil");
+  await expect(brouillons.getByRole("listitem").nth(1)).toContainText("#général");
+
+  // Toucher le brouillon d'un fil : la vue s'efface, le fil ouvre sa zone de saisie.
+  await brouillons.getByRole("button", { name: /^#équipe-produit/ }).tap();
+  await expect(brouillons).toBeHidden();
+  await expect(fil.getByRole("textbox", { name: "Répondre dans le fil" })).toHaveValue("Brouillon dans le fil");
+  await fil.getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(fil).toBeHidden();
+  await equipe.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(equipe).toBeHidden();
+
+  // Puis celui de #général : le canal s'ouvre, avec son brouillon dans la zone de saisie.
+  await compte(page).getByRole("button", { name: "Brouillons (2)" }).tap();
+  await brouillons.getByRole("button", { name: /^#général/ }).tap();
+  await expect(brouillons).toBeHidden();
+  await expect(canal).toBeVisible();
+  await expect(canal.getByRole("textbox", { name: "Message dans #général" })).toHaveValue("Brouillon à reprendre");
 });
 
 test("« Mon compte » : l'identifiant se copie, la liste rouge se coche et tient ; le retour du système ferme (#985)", async ({
