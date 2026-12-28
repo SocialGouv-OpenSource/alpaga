@@ -4230,6 +4230,8 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
 
 /** Épinglés d’un canal pas encore tous lus au bout de ce temps : la fenêtre fait comme s’il n’avait pas de salle (#1382). */
 const PINS_WAIT_MS = 5000;
+/** Canaux dont les épinglés ont déjà tardé une fois pendant cette session : on ne les attend plus (#1382). */
+const gaveUpChannels = new Set<string>();
 /** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
 const RECHERCHE = "Recherche d’une salle Visio déjà associée…";
 
@@ -4253,24 +4255,29 @@ export function VisioDialog() {
   // et au champ sinon : salle connue, ou épinglés pas encore tous lus — un bouton qui se montrerait
   // alors pourrait disparaître, et le focus avec lui (#1382).
   const [launchAtOpen] = useState(() => complete && !room);
-  // Épinglés pas encore tous lus (#1382) : une salle est peut-être déjà associée, on ne propose
-  // pas d’en lancer une autre tant qu’on ne sait pas. Si leur lecture échoue, ils n’arrivent
-  // jamais : lancer redevient possible au bout d’un temps.
+  // Épinglés pas encore tous lus (#1382), et aucune salle connue : une salle est peut-être déjà
+  // associée, on ne propose pas d’en lancer une autre tant qu’on ne sait pas. Une salle qui
+  // arrive y met fin, sa lecture finie ou pas. Si rien n’arrive, lancer redevient possible au
+  // bout d’un temps, une fois par canal et par session.
   const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
+  const waitedEnough = gaveUpOn === roomId || (!!roomId && gaveUpChannels.has(roomId));
   useEffect(() => {
-    if (complete) return;
-    const timer = window.setTimeout(() => setGaveUpOn(roomId), PINS_WAIT_MS);
+    if (complete || room || !roomId || gaveUpChannels.has(roomId)) return;
+    const timer = window.setTimeout(() => {
+      gaveUpChannels.add(roomId);
+      setGaveUpOn(roomId);
+    }, PINS_WAIT_MS);
     return () => window.clearTimeout(timer);
-  }, [complete, roomId]);
-  const waiting = !!roomId && !complete && gaveUpOn !== roomId;
+  }, [complete, room, roomId]);
+  const waiting = !!roomId && !complete && !room && !waitedEnough;
   // Ce qu’il y a à dire du résultat, une fois qu’on le connaît ou qu’on a cessé de l’attendre.
-  const result = complete
-    ? room
-      ? `Salle ${room} déjà associée à ${direct ? "cette conversation" : "ce canal"}.`
-      : "Vous pouvez lancer une réunion Visio."
-    : gaveUpOn === roomId
-      ? `Les messages épinglés de ${direct ? "cette conversation" : "ce canal"} tardent à arriver. Vous pouvez lancer une réunion Visio.`
-      : null;
+  const result = room
+    ? `Salle ${room} déjà associée à ${direct ? "cette conversation" : "ce canal"}.`
+    : complete
+      ? "Vous pouvez lancer une réunion Visio."
+      : waitedEnough
+        ? `Les messages épinglés de ${direct ? "cette conversation" : "ce canal"} tardent à arriver. Vous pouvez lancer une réunion Visio.`
+        : null;
   // Annonces (RGAA 7.5), par la région de l’app : la recherche si elle dure, puis son résultat,
   // seulement quand la fenêtre a attendu. Le paragraphe visible n’est pas une région `status` :
   // montée avec son texte, elle n’est pas toujours lue, ou l’est deux fois (#1474).
@@ -4281,13 +4288,16 @@ export function VisioDialog() {
     const dit = window.setTimeout(() => announce(RECHERCHE), 500);
     return () => window.clearTimeout(dit);
   }, [waiting]);
+  // Un résultat se dit une fois : la salle qui arrive met fin à l’attente et se dit, lue ou pas ;
+  // la lecture finie ensuite n’a rien de nouveau. Après une attente abandonnée, seule une salle
+  // qui arrive encore en est une.
+  const said = useRef<string | null>(null);
   useEffect(() => {
-    if (waiting || !waited.current || result === null) return;
+    if (waiting || !waited.current || result === null || said.current === result) return;
+    if (said.current !== null && !room) return;
+    said.current = result;
     announce(result);
-    // Lu : le résultat est dit une fois, ce qui suit est l’affaire de l’agent. Sans réponse, la
-    // salle qui arrive encore se dit.
-    waited.current = !complete;
-  }, [result, waiting, complete]);
+  }, [result, waiting, room]);
   // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
   // de « Fermer », premier bouton de la fenêtre.
   const join = useRef<HTMLButtonElement>(null);

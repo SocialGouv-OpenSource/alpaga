@@ -535,6 +535,8 @@ pub struct MatrixService {
     /// Réponses dont la recherche a échoué alors que le SDK la dit toujours en
     /// cours : « Message introuvable » (#1093).
     replies_lost: StdMutex<HashSet<OwnedEventId>>,
+    /// Ce que le serveur a dit d'épinglé dans les salons dont l'état ne le dit pas (#1382).
+    pins_answers: StdMutex<HashMap<String, PinsAnswer>>,
     /// Empreinte des fils vus par le SDK dans chaque canal : quand elle change
     /// (nouvelle réponse), on redemande les nombres au serveur.
     thread_marks: StdMutex<HashMap<String, u64>>,
@@ -616,6 +618,7 @@ impl MatrixService {
             thread_roots_asked: StdMutex::new(HashSet::new()),
             replies_asked: StdMutex::new(HashSet::new()),
             replies_lost: StdMutex::new(HashSet::new()),
+            pins_answers: StdMutex::new(HashMap::new()),
             thread_marks: StdMutex::new(HashMap::new()),
             threads_due: StdMutex::new(HashSet::new()),
             emitting: StdMutex::new(()),
@@ -1855,6 +1858,7 @@ impl MatrixService {
         self.thread_roots_asked.lock().unwrap().clear();
         self.replies_asked.lock().unwrap().clear();
         self.replies_lost.lock().unwrap().clear();
+        self.pins_answers.lock().unwrap().clear();
         self.thread_marks.lock().unwrap().clear();
         self.threads_due.lock().unwrap().clear();
         self.known_threads.lock().unwrap().clear();
@@ -3525,8 +3529,23 @@ impl MatrixService {
         }
     }
 
-    async fn emit_pins(self: &Arc<Self>, timeline: &Timeline, items: &Vector<Arc<TimelineItem>>) {
+    /// Envoie les épinglés du salon à l'interface, sans attendre : la liste, le droit
+    /// d'épingler, et si la lecture est finie (#1382). L'état du salon ne dit pas ce qui est
+    /// épinglé (pas encore arrivé, ou rien d'épinglé jamais) et le serveur n'a pas répondu :
+    /// la question lui part à côté, une fois par salon, et la réponse repartira d'ici. Rien
+    /// n'attend le serveur (#1544) : sur une erreur 5xx, ses essais durent un quart d'heure.
+    async fn emit_pins(self: &Arc<Self>, timeline: &Arc<Timeline>, items: &Vector<Arc<TimelineItem>>) {
+        if self.send_pins(timeline, items).await {
+            tauri::async_runtime::spawn(self.clone().ask_pins(timeline.clone()));
+        }
+    }
+
+    /// Ce qu'`emit_pins` envoie, et s'il faut poser la question au serveur. Elle y est notée
+    /// « posée » dès ici : elle ne part qu'une fois. La lecture est finie quand chaque épinglé
+    /// connu du salon est dans la liste, parmi ceux que le SDK charge, les derniers.
+    async fn send_pins(self: &Arc<Self>, timeline: &Arc<Timeline>, items: &Vector<Arc<TimelineItem>>) -> bool {
         let room = timeline.room();
+        let room_id = room.room_id().to_string();
         let own = room.own_user_id();
         // Sur Tchap, seuls les administrateurs peuvent épingler par défaut.
         let can_pin = room_levels(room)
@@ -3547,18 +3566,52 @@ impl MatrixService {
                 })
                 .collect()
         };
-        let complete = match known_pins(room).await {
-            Ok(known) => known
-                .iter()
-                .all(|id| items.iter().any(|item| item.as_event().is_some_and(|event| event.event_id() == Some(id)))),
-            Err(error) => {
-                tracing::warn!("messages épinglés de {} : lecture inachevée : {error:#}", room.room_id());
-                false
+        let mut ask = false;
+        let known: Option<Vec<OwnedEventId>> = match room.pinned_event_ids() {
+            Some(ids) => Some(ids),
+            None => {
+                let mut answers = self.pins_answers.lock().unwrap();
+                match answers.get(&room_id).cloned() {
+                    Some(PinsAnswer::Nothing) => Some(Vec::new()),
+                    Some(PinsAnswer::Events(pinned)) => Some(pinned),
+                    Some(PinsAnswer::Asked | PinsAnswer::Unanswered) => None,
+                    None => {
+                        answers.insert(room_id.clone(), PinsAnswer::Asked);
+                        ask = true;
+                        None
+                    }
+                }
             }
         };
-        let _ = self
-            .app
-            .emit("pins", PinsUpdate { room_id: room.room_id().to_string(), items: messages, can_pin, complete });
+        // Ce que le SDK charge, au plus : les derniers épinglés.
+        let most = room.client().event_cache().map_or(usize::MAX, |cache| cache.config().max_pinned_events_to_load);
+        let complete =
+            known.is_some_and(|known| {
+                known.iter().rev().take(most).all(|id| {
+                    items.iter().any(|item| item.as_event().is_some_and(|event| event.event_id() == Some(id)))
+                })
+            });
+        let _ = self.app.emit("pins", PinsUpdate { room_id, items: messages, can_pin, complete });
+        ask
+    }
+
+    /// La question posée au serveur, une fois par salon et par session (#1382) : ce qui y est
+    /// épinglé, quand l'état du salon ne le dit pas. En peu d'essais : sans réponse, on ne
+    /// sait pas, et la fenêtre décide. La réponse rangée, les épinglés repartent à l'interface.
+    async fn ask_pins(self: Arc<Self>, timeline: Arc<Timeline>) {
+        let room = timeline.room();
+        let answer = match pinned_by_server(room).await {
+            Ok(Some(pinned)) => PinsAnswer::Events(pinned),
+            Ok(None) => PinsAnswer::Nothing,
+            Err(error) => {
+                tracing::warn!("messages épinglés de {} : le serveur n'a pas répondu : {error:#}", room.room_id());
+                PinsAnswer::Unanswered
+            }
+        };
+        self.pins_answers.lock().unwrap().insert(room.room_id().to_string(), answer);
+        let items = timeline.items().await;
+        // La réponse est rangée : la question, déjà posée, ne repart pas.
+        self.send_pins(&timeline, &items).await;
     }
 
     /// Envoie un lien dans le canal et l'épingle : visio du canal ou signet.
@@ -4555,9 +4608,48 @@ where
     }
 }
 
+/// La réponse du serveur à « qu'a-t-on épinglé ? », pour un salon dont l'état ne le dit pas (#1382).
+#[derive(Clone)]
+enum PinsAnswer {
+    /// Posée, la réponse n'est pas venue.
+    Asked,
+    /// Rien n'a jamais été épinglé.
+    Nothing,
+    /// Ces messages-là.
+    Events(Vec<OwnedEventId>),
+    /// Le serveur n'a pas répondu : on ne sait pas, et on ne redemande pas de la session.
+    Unanswered,
+}
+
+/// Ce que le serveur dit d'épinglé dans un salon, en deux essais au plus (#1382) : facultative,
+/// contrairement à la relance par défaut du SDK, qui insiste 15 min sur une erreur 5xx (#1544).
+/// `None` : rien ne l'a jamais été (`M_NOT_FOUND`, une réponse ordinaire) ; un 404 qui n'est
+/// pas du Matrix reste un échec (#735).
+async fn pinned_by_server(room: &Room) -> std::result::Result<Option<Vec<OwnedEventId>>, matrix_sdk::Error> {
+    let client = room.client();
+    let request = get_state_event_for_key::v3::Request::new(
+        room.room_id().to_owned(),
+        StateEventType::RoomPinnedEvents,
+        String::new(),
+    );
+    let response = client.send(request).with_request_config(client.request_config().retry_limit(2)).await;
+    match response {
+        Ok(response) => {
+            Ok(Some(response.into_content().deserialize_as_unchecked::<RoomPinnedEventsEventContent>()?.pinned))
+        }
+        Err(error)
+            if matches!(error.client_api_error_kind(), Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Les messages épinglés que le salon connaît : ceux de son état. Sans état
 /// d'épinglage — pas encore arrivé, ou rien d'épinglé jamais —, ce que le
-/// serveur en dit, et rien sinon.
+/// serveur en dit, et rien sinon. Pour qui veut écrire la liste : les envois
+/// à l'interface n'attendent pas (`emit_pins`).
 async fn known_pins(room: &Room) -> Result<Vec<OwnedEventId>> {
     match room.pinned_event_ids() {
         Some(ids) => Ok(ids),

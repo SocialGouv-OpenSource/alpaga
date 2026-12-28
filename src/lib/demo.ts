@@ -214,9 +214,10 @@ const slowSending = () =>
 
 /**
  * `?epingles-retardes` dans l'adresse (essais) : comme quand le moteur tarde à lire les épinglés
- * d'un canal (#1382), la démo envoie d'abord une liste vide, à la lecture inachevée, et retient
- * la bonne jusqu'à ce que la fenêtre reçoive l'événement « epingles ». Sans cet événement, elle
- * n'arrive jamais : c'est la lecture refusée.
+ * d'un canal (#1382), la démo envoie d'abord une liste vide, à la lecture inachevée, puis, à
+ * l'événement « epingles », la salle du canal sans le dernier épinglé, lecture encore inachevée,
+ * et toute la liste, finie, à l'événement « epingles-complets ». Sans ces événements, rien
+ * n'arrive : c'est la lecture refusée.
  */
 const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
 
@@ -1111,13 +1112,22 @@ export function createDemoBackend(): Backend {
 
   // Messages épinglés par canal : visio du canal et signets.
   const pins: Record<string, string[]> = { migration: ["$m0", "$m8"], produit: ["$p0"] };
-  // `?epingles-retardes` : ce qui est retenu, par canal, jusqu'à l'événement « epingles ».
+  // `?epingles-retardes` : ce qui est retenu, par canal, jusqu'aux événements « epingles » et
+  // « epingles-complets ».
   const heldPins = new Map<string, PinsUpdate>();
-  if (PINS_HELD)
+  if (PINS_HELD) {
+    // La liste sans son dernier épinglé, comme quand un épinglé tarde à arriver : dans la démo,
+    // la salle du canal « migration-tchap » est épinglée en premier, elle reste.
     window.addEventListener("epingles", () => {
+      for (const update of heldPins.values()) {
+        handlers?.pins({ ...update, items: update.items.slice(0, -1), complete: false });
+      }
+    });
+    window.addEventListener("epingles-complets", () => {
       for (const update of heldPins.values()) handlers?.pins(update);
       heldPins.clear();
     });
+  }
 
   // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
   let sections = demoSections();
