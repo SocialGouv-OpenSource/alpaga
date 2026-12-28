@@ -15,7 +15,7 @@ interface Publication {
   source: Track.Source;
   isMuted: boolean;
   isEncrypted: boolean;
-  track: { sid: string; source: Track.Source; attach(): HTMLMediaElement };
+  track: { sid: string; source: Track.Source; attach(): HTMLMediaElement; mute?(): Promise<void>; unmute?(): Promise<void>; stop?(): void };
 }
 
 /** Une piste d'un autre cadre, vue d'ici. */
@@ -61,8 +61,9 @@ class BenchRoom {
       identity: "",
       isLocal: true,
       trackPublications: new Map<string, Publication>(),
-      setMicrophoneEnabled: (on: boolean) => room.publish("audio", on),
-      setCameraEnabled: (on: boolean) => room.publish("video", on),
+      createTracks: (asked: { audio?: boolean }) => Promise.resolve([{ kind: asked.audio ? "audio" : "video", stop() {} }]),
+      publishTrack: (track: { kind: Kind }) => room.publish(track.kind, true),
+      getTrackPublication: (source: Track.Source) => [...this.localParticipant.trackPublications.values()].find((one) => one.source === source),
     };
   }
 
@@ -147,7 +148,12 @@ class BenchRoom {
       source: which,
       isMuted: !on,
       isEncrypted: true,
-      track: shown(sid, which, track),
+      track: {
+        ...shown(sid, which, track),
+        mute: () => this.publish(kind, false),
+        unmute: () => this.publish(kind, true),
+        stop() {},
+      },
     });
     for (const { pc } of this.links.values()) {
       const sender = pc.getTransceivers()[kind === "audio" ? 0 : 1].sender;

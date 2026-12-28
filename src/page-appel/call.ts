@@ -2,6 +2,7 @@
 // Rien ici ne touche à la page : `screen.ts` la dessine d'après cet état.
 
 import { RoomEvent, type Room } from "livekit-client";
+import { Devices, type Device } from "./devices";
 
 export type Phase =
   | { name: "loading" }
@@ -51,6 +52,8 @@ export class Call {
   problem = "";
   /** Ce qu'on veut envoyer, gardé d'une salle vidéo à la suivante. */
   readonly sending = { microphone: true, camera: true };
+  /** Le micro et la caméra de la salle en cours. */
+  private devices?: Devices;
   /** La salle vidéo est là : ni coupée, ni en train de revenir. */
   private media = false;
   /** Change à chaque entrée et à chaque sortie : ce qui attendait l'ancienne s'arrête. */
@@ -80,17 +83,18 @@ export class Call {
       }
       this.set({ name: "inside" });
       this.deps.tell("entre");
-      await this.publish(room);
+      await this.publish();
     } catch {
       if (turn === this.turn) await this.end({ name: "lost", why: "L’appel n’a pas pu être rejoint." });
     }
   }
 
-  /** Quitte le salon, puis le serveur vidéo : le micro et la caméra s'éteignent. */
+  /** Éteint le micro et la caméra, puis quitte le salon et le serveur vidéo. */
   async end(phase: Phase = { name: "left" }): Promise<void> {
     if (this.phase.name === "loading") return;
     ++this.turn;
     const room = this.room;
+    this.closeDevices();
     this.room = undefined;
     this.media = false;
     this.set(phase);
@@ -114,18 +118,24 @@ export class Call {
     }
   }
 
-  async toggle(device: "microphone" | "camera"): Promise<void> {
-    const local = this.room?.localParticipant;
-    if (!local || (this.phase.name !== "inside" && this.phase.name !== "reconnecting")) return;
-    const on = !this.sending[device];
-    this.sending[device] = on;
+  async toggle(device: Device): Promise<void> {
+    const { devices } = this;
+    if (!devices || (this.phase.name !== "inside" && this.phase.name !== "reconnecting")) return;
+    this.sending[device] = !this.sending[device];
     this.problem = "";
-    await (device === "microphone" ? local.setMicrophoneEnabled(on) : local.setCameraEnabled(on)).catch(() => {
-      this.sending[device] = !on;
+    await devices.apply(device).catch(() => {
+      if (devices !== this.devices) return;
+      this.sending[device] = devices.sending(device);
       this.problem = device === "microphone" ? "Le micro ne répond pas." : "La caméra ne répond pas.";
     });
+    if (devices !== this.devices) return;
     if (device === "microphone") this.deps.tell("micro", { ouvert: this.sending.microphone });
     this.deps.changed();
+  }
+
+  private closeDevices(): void {
+    this.devices?.close();
+    this.devices = undefined;
   }
 
   private set(phase: Phase): void {
@@ -140,6 +150,7 @@ export class Call {
       return undefined;
     }
     this.room = room;
+    this.devices = new Devices(room.localParticipant, this.sending);
     this.media = true;
     const here = () => turn === this.turn && this.room === room;
     room
@@ -161,13 +172,18 @@ export class Call {
     return room;
   }
 
-  private async publish(room: Room): Promise<void> {
+  private async publish(): Promise<void> {
+    const { devices, sending } = this;
+    if (!devices) return;
     const failed: string[] = [];
-    const local = room.localParticipant;
-    const { sending } = this;
-    if (sending.microphone)
-      await local.setMicrophoneEnabled(true).catch(() => ((sending.microphone = false), failed.push("le micro")));
-    if (sending.camera) await local.setCameraEnabled(true).catch(() => ((sending.camera = false), failed.push("la caméra")));
+    for (const [device, name] of [["microphone", "le micro"], ["camera", "la caméra"]] as const) {
+      await devices.apply(device).catch(() => {
+        if (devices !== this.devices) return;
+        sending[device] = false;
+        failed.push(name);
+      });
+    }
+    if (devices !== this.devices) return;
     if (failed.length) this.problem = `Impossible d’ouvrir ${failed.join(" ni ")}.`;
     this.deps.tell("micro", { ouvert: sending.microphone });
     this.deps.changed();
@@ -175,6 +191,7 @@ export class Call {
 
   /** Le serveur vidéo nous a perdus : on y retourne, s'il reste quelqu'un dans l'appel. */
   private async comeBack(turn: number): Promise<void> {
+    this.closeDevices();
     this.room = undefined;
     this.media = false;
     this.check();
@@ -186,7 +203,7 @@ export class Call {
       if (turn !== this.turn) return;
       if (!room) continue;
       this.deps.resendKeys();
-      await this.publish(room);
+      await this.publish();
       this.check();
       return;
     }

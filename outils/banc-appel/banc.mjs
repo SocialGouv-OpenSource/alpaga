@@ -169,8 +169,17 @@ if (real) await video.prepare();
 function inventedDevices() {
   const tint = new URLSearchParams(window.name.split("|")[1] ?? "").get("teinte") ?? "#808080";
   let sound;
+  // Ce que la page a demandé et tient ; `retenir` fait durer la demande, comme celle de macOS.
+  const devices = (window.appareils = { demandes: [], pistes: [], refuses: [], attente: undefined, rendre: () => {} });
+  devices.retenir = () => {
+    devices.attente = new Promise((done) => (devices.rendre = () => ((devices.attente = undefined), done())));
+  };
   // Sur le prototype : WebKit oublie une méthode posée sur l'objet lui-même.
   MediaDevices.prototype.getUserMedia = async (asked) => {
+    const kind = asked.video ? "video" : "audio";
+    devices.demandes.push(kind);
+    await devices.attente;
+    if (devices.refuses.includes(kind)) throw new DOMException("refus du banc", "NotAllowedError");
     const tracks = [];
     if (asked.video) {
       const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 180 });
@@ -195,6 +204,7 @@ function inventedDevices() {
       note.start();
       tracks.push(...out.stream.getAudioTracks());
     }
+    devices.pistes.push(...tracks);
     return new MediaStream(tracks);
   };
 }
@@ -465,6 +475,67 @@ try {
     } else await frames[name].evaluate((ms) => window.banc.drop(ms), away);
     check(`${name} dit qu'il se reconnecte`, await says(name, "Reconnexion", 3_000), await status(name));
   };
+
+  // Sur le faux serveur vidéo, la page n'ouvre aucun appareil : c'est la bibliothèque qui le fait.
+  if (real) {
+    console.log("== Partir pendant qu'un appareil s'ouvre");
+    const devices = (name) => frames[name].evaluate(() => window.appareils);
+    const live = () => frames.p2.evaluate(() => window.appareils.pistes.filter((track) => track.readyState === "live").map((track) => track.kind));
+    const device = (what, ...args) => frames.p2.evaluate(([what, args]) => window.appareils[what](...args), [what, args]);
+    const forget = () => frames.p2.evaluate(() => (window.appareils.demandes.length = 0));
+    const asked = (kind) => until(async () => (await devices("p2")).demandes.includes(kind), 20_000);
+    /** Quitte pendant la demande, la laisse aboutir, et dit ce qui reste tenu et demandé. */
+    const leaveMeanwhile = async (said) => {
+      await click("p2", "leave");
+      await says("p2", "Vous avez quitté");
+      // La réponse arrive une fois la salle fermée.
+      await pause(3_000);
+      await device("rendre");
+      await pause(1_000);
+      const left = { tenus: await live(), demandes: (await devices("p2")).demandes };
+      check(said, left.tenus.length === 0 && left.demandes.length === 1, left);
+      // Le départ programmé d'une entrée quittée trop vite doit être passé.
+      await pause(11_000);
+    };
+
+    await click("p2", "leave");
+    await click("p2", "join").catch(() => undefined);
+    await says("p2", "Vous êtes dans l’appel");
+    await click("p2", "leave");
+    check("quitter lâche micro et caméra tout de suite", (await live()).length === 0, await live());
+    await pause(11_000);
+
+    await forget();
+    await device("retenir");
+    await click("p2", "join");
+    await asked("audio");
+    await leaveMeanwhile("à l'entrée : le micro est arrêté dès qu'il arrive, la caméra n'est pas demandée");
+
+    await frames.p2.evaluate(() => window.appareils.refuses.push("audio"));
+    await click("p2", "join");
+    await says("p2", "Vous êtes dans l’appel");
+    await until(async () => (await live()).includes("video"));
+    await frames.p2.evaluate(() => (window.appareils.refuses.length = 0));
+    await forget();
+    await device("retenir");
+    await click("p2", "microphone");
+    await asked("audio");
+    await leaveMeanwhile("au bouton du micro : rien ne reste ouvert");
+
+    await click("p2", "join");
+    await says("p2", "Vous êtes dans l’appel");
+    await until(async () => (await live()).length === 2);
+    await forget();
+    await device("retenir");
+    const [, owner] = [...owners].find(([, one]) => one.name === "p2");
+    await video.remove(owner.identity, owner.room);
+    await asked("audio");
+    await leaveMeanwhile("au retour d'une coupure : rien ne reste ouvert ni ne s'ouvre");
+
+    check("p2 revient pour la suite", await join("p2"), await status("p2"));
+    await frames.p2.locator("h1").click();
+    await sees("p0", "p2");
+  }
 
   console.log("== Une coupure courte");
   const before_cut = expired();

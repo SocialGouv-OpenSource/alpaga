@@ -2,20 +2,123 @@ import { RoomEvent, type Room } from "livekit-client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Call, RETRY_MS, type CallDeps } from "./call";
 
-/** Ce que l'appel attend d'une salle LiveKit. */
+type Kind = "audio" | "video";
+
+/** Retient une étape, le temps d'un essai : la demande de macOS, ou la publication. */
+function gate() {
+  let open = () => {};
+  let waiting: Promise<void> | undefined;
+  return {
+    hold: () => (waiting = new Promise<void>((resolve) => (open = resolve))),
+    release: () => ((waiting = undefined), open()),
+    pass: () => waiting ?? Promise.resolve(),
+  };
+}
+
+/** Ce que l'appel attend d'une salle LiveKit, avec les gestes de `livekit-client` 2.26.3 : une
+ *  piste créée tient l'appareil, et n'est rendue qu'une fois publiée. Pour une publication sur une
+ *  salle fermée, les essais supposent le pire : elle n'aboutit jamais. Le banc, avec `--livekit`,
+ *  joue les mêmes départs contre la vraie bibliothèque. */
 function video() {
   const listeners = new Map<string, () => void>();
+  const devices = gate();
+  const publishing = gate();
+  /** Les appareils demandés, dans l'ordre. */
+  const opened: Kind[] = [];
+  const tracks: ReturnType<typeof track>[] = [];
+  const published = new Map<string, ReturnType<typeof track>>();
+  const refused = new Set<Kind>();
+  const pending = new Map<Kind, Promise<void>>();
+  let connected = true;
+
+  function track(kind: Kind) {
+    let stops = 0;
+    const made = {
+      kind,
+      /** L'appareil est tenu : le voyant est allumé. */
+      live: true,
+      isMuted: false,
+      stop() {
+        stops++;
+        made.live = false;
+      },
+      async mute() {
+        made.isMuted = true;
+        if (kind === "video") made.live = false;
+      },
+      async unmute() {
+        if (!made.isMuted) return;
+        if (kind === "video") {
+          const before = stops;
+          await devices.pass();
+          if (stops === before) made.live = true;
+        }
+        made.isMuted = false;
+      },
+    };
+    return made;
+  }
+
+  async function open(kind: Kind) {
+    opened.push(kind);
+    await devices.pass();
+    if (refused.has(kind)) throw new Error("NotAllowedError");
+    const made = track(kind);
+    tracks.push(made);
+    return made;
+  }
+
+  async function publish(made: ReturnType<typeof track>) {
+    await publishing.pass();
+    if (!connected) return new Promise<void>(() => {});
+    published.set(made.kind === "audio" ? "microphone" : "camera", made);
+  }
+
+  /** `setTrackEnabled` de la bibliothèque : la piste n'est rendue qu'une fois publiée. */
+  async function enable(kind: Kind, on: boolean): Promise<void> {
+    const existing = published.get(kind === "audio" ? "microphone" : "camera");
+    if (existing) return on ? existing.unmute() : existing.mute();
+    const running = pending.get(kind);
+    if (running) return running.then(() => (on ? undefined : enable(kind, false)));
+    if (!on) return;
+    const job = open(kind)
+      .then(publish)
+      .finally(() => pending.delete(kind));
+    pending.set(kind, job);
+    return job;
+  }
+
   const room = {
     localParticipant: {
-      setMicrophoneEnabled: vi.fn(() => Promise.resolve()),
-      setCameraEnabled: vi.fn(() => Promise.resolve()),
+      setMicrophoneEnabled: (on: boolean) => enable("audio", on),
+      setCameraEnabled: (on: boolean) => enable("video", on),
+      createTracks: async (options: { audio?: boolean }) => [await open(options.audio ? "audio" : "video")],
+      publishTrack: publish,
+      getTrackPublication: (source: string) => {
+        const made = published.get(source);
+        return made && { track: made, isMuted: made.isMuted };
+      },
     },
     on(event: string, listener: () => void) {
       listeners.set(event, listener);
       return room;
     },
-    disconnect: vi.fn(() => Promise.resolve()),
-    emit: (event: string) => listeners.get(event)?.(),
+    disconnect: vi.fn(async () => {
+      connected = false;
+      for (const made of published.values()) made.stop();
+      published.clear();
+    }),
+    emit(event: string) {
+      // La bibliothèque arrête les pistes publiées avant de dire la coupure.
+      if (event === RoomEvent.Disconnected) void room.disconnect();
+      listeners.get(event)?.();
+    },
+    devices,
+    publishing,
+    opened,
+    refused,
+    published,
+    live: () => tracks.filter((made) => made.live).map((made) => made.kind),
   };
   return room;
 }
@@ -23,6 +126,8 @@ function video() {
 function fake() {
   const state = { key: true, inside: true, others: 1 };
   const rooms: ReturnType<typeof video>[] = [];
+  let prepare: (room: ReturnType<typeof video>) => void = () => {};
+  const next = (what: typeof prepare) => (prepare = what);
   const deps = {
     presence: {
       enter: vi.fn(),
@@ -33,6 +138,7 @@ function fake() {
     keys: { knows: () => state.key, forget: vi.fn() },
     connect: vi.fn(() => {
       const room = video();
+      prepare(room);
       rooms.push(room);
       return Promise.resolve(room as unknown as Room);
     }),
@@ -44,7 +150,7 @@ function fake() {
   const call = new Call(deps);
   call.ready();
   const told = () => deps.tell.mock.calls.map(([fact]) => fact);
-  return { state, rooms, deps, call, told };
+  return { state, rooms, deps, call, told, next };
 }
 
 async function joined() {
@@ -62,16 +168,15 @@ it("rien n'est publié avant notre clé et notre présence", async () => {
   const joining = call.join();
   await vi.advanceTimersByTimeAsync(2_000);
   expect(call.phase.name).toBe("joining");
-  expect(rooms[0].localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+  expect(rooms[0].opened).toEqual([]);
   state.inside = true;
   await vi.advanceTimersByTimeAsync(400);
-  expect(rooms[0].localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+  expect(rooms[0].opened).toEqual([]);
   state.key = true;
   await vi.advanceTimersByTimeAsync(400);
   await joining;
   expect(call.phase.name).toBe("inside");
-  expect(rooms[0].localParticipant.setMicrophoneEnabled).toHaveBeenCalledWith(true);
-  expect(rooms[0].localParticipant.setCameraEnabled).toHaveBeenCalledWith(true);
+  expect([...rooms[0].published.keys()]).toEqual(["microphone", "camera"]);
   expect(told()).toEqual(["entre", "micro"]);
 });
 
@@ -86,7 +191,7 @@ it("une entrée refusée s'arrête, sans rien publier ni réessayer", async () =
   expect(call.phase).toEqual({ name: "refused", why: "Alpaga refuse." });
   expect(deps.presence.enter).toHaveBeenCalledTimes(1);
   expect(deps.connect).toHaveBeenCalledTimes(1);
-  expect(rooms[0].localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+  expect(rooms[0].opened).toEqual([]);
   expect(rooms[0].disconnect).toHaveBeenCalled();
   expect(told()).toEqual(["quitte"]);
 });
@@ -136,8 +241,7 @@ it("le serveur vidéo perdu : on y retourne, clés redonnées, micro resté coup
   await vi.advanceTimersByTimeAsync(100);
   expect(rooms).toHaveLength(2);
   expect(deps.resendKeys).toHaveBeenCalled();
-  expect(rooms[1].localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
-  expect(rooms[1].localParticipant.setCameraEnabled).toHaveBeenCalledWith(true);
+  expect(rooms[1].opened).toEqual(["video"]);
   expect(call.phase.name).toBe("inside");
 });
 
@@ -160,4 +264,78 @@ it("parti pendant qu'il revient, il ne revient pas", async () => {
   await vi.advanceTimersByTimeAsync(200_000);
   expect(deps.connect).toHaveBeenCalledTimes(tries);
   expect(call.phase.name).toBe("left");
+});
+
+// Après un départ, rien ne s'ouvre, et ce qui s'ouvrait est arrêté tout de suite.
+
+it("quitter pendant que le micro s'ouvre : il est arrêté, et la caméra n'est pas demandée", async () => {
+  const { rooms, call, next } = fake();
+  next((room) => void room.devices.hold());
+  void call.join();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(rooms[0].opened).toEqual(["audio"]);
+  await call.end();
+  rooms[0].devices.release();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(rooms[0].opened).toEqual(["audio"]);
+  expect(rooms[0].live()).toEqual([]);
+});
+
+it("quitter pendant la publication : l'appareil est lâché sans attendre le serveur", async () => {
+  const { rooms, deps, call, next } = fake();
+  next((room) => void room.publishing.hold());
+  void call.join();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(rooms[0].live()).toEqual(["audio"]);
+  deps.presence.leave.mockImplementation(() => new Promise<void>(() => {}));
+  void call.end();
+  expect(rooms[0].live()).toEqual([]);
+});
+
+it("quitter : micro et caméra lâchés avant même que le salon ait répondu", async () => {
+  const { rooms, deps, call } = await joined();
+  deps.presence.leave.mockImplementation(() => new Promise<void>(() => {}));
+  void call.end();
+  expect(rooms[0].live()).toEqual([]);
+});
+
+it("quitter pendant qu'un appareil rouvert à la main s'ouvre : il est arrêté", async () => {
+  const { rooms, call, next } = fake();
+  next((room) => room.refused.add("audio"));
+  await call.join();
+  rooms[0].refused.clear();
+  rooms[0].devices.hold();
+  void call.toggle("microphone");
+  await vi.advanceTimersByTimeAsync(0);
+  await call.end();
+  rooms[0].devices.release();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(rooms[0].live()).toEqual([]);
+});
+
+it("quitter pendant le retour après une coupure : rien ne reste ouvert ni ne s'ouvre", async () => {
+  const { rooms, call, next } = await joined();
+  next((room) => void room.devices.hold());
+  rooms[0].emit(RoomEvent.Disconnected);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(rooms[1].opened).toEqual(["audio"]);
+  await call.end();
+  rooms[1].devices.release();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(rooms[1].opened).toEqual(["audio"]);
+  expect([...rooms[0].live(), ...rooms[1].live()]).toEqual([]);
+});
+
+it("couper le micro pendant qu'il s'ouvre : il n'est pas envoyé", async () => {
+  const { rooms, deps, call, next } = fake();
+  next((room) => void room.devices.hold());
+  const joining = call.join();
+  await vi.advanceTimersByTimeAsync(400);
+  const toggled = call.toggle("microphone");
+  rooms[0].devices.release();
+  await Promise.all([joining, toggled]);
+  expect(call.sending.microphone).toBe(false);
+  expect(rooms[0].published.get("microphone")?.isMuted ?? true).toBe(true);
+  expect(rooms[0].live()).toEqual(["video"]);
+  expect(deps.tell).toHaveBeenLastCalledWith("micro", { ouvert: false });
 });
