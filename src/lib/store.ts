@@ -2831,6 +2831,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
   if (files) await sendComposerFiles(key, roomId, threadRoot);
   if (!text) return;
+  // Le compte a changé pendant l’envoi des fichiers : le texte n’est pas pour le suivant.
+  if (account() !== author) return;
   const { markdown, mentions } = withMentions(text, refs);
   // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
   const reply = state.replying[key];
