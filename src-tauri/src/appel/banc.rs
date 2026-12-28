@@ -25,7 +25,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::{Gate, Progress, Route, call_state, refusal, route};
+use super::{CHECK_DELAY, Gate, Progress, Route, call_state, refusal, route};
 use crate::matrix::appel::{essais::mock_server, page::prepare};
 
 const ROOM: &str = "!salon:example.org";
@@ -346,7 +346,7 @@ async fn banc_des_pages() {
                 let routed = route(&widget_id, &message);
                 // Une entrée attend ce que dit le serveur, avant de prendre le verrou.
                 let read = match &routed {
-                    Route::Driver(written) => Some(runtime.block_on(call_state(&judged, written))),
+                    Route::Driver(written) => Some(runtime.block_on(call_state(&judged, written, CHECK_DELAY))),
                     _ => None,
                 };
                 let mut progress = progress.lock().unwrap();
