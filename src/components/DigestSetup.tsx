@@ -851,6 +851,7 @@ function QuestionsFields({ setup }: FieldsProps) {
           type="text"
           maxLength={500}
           placeholder="Autre chose qui compte"
+          title="Autre chose qui compte"
           autoComplete="off"
           value={answers.mattersMore}
           onChange={(e) => answer({ mattersMore: e.target.value })}
@@ -871,6 +872,7 @@ function QuestionsFields({ setup }: FieldsProps) {
           type="text"
           maxLength={500}
           placeholder="Autre chose qui ne compte pas"
+          title="Autre chose qui ne compte pas"
           autoComplete="off"
           value={answers.ignoreMore}
           onChange={(e) => answer({ ignoreMore: e.target.value })}
