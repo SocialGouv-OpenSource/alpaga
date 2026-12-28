@@ -2,7 +2,7 @@
 
 Alpaga est une application [Tauri 2](https://tauri.app). Elle a deux parties :
 
-- un **moteur** en Rust (`src-tauri/`), qui parle à Tchap par [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) 0.20 et sa surcouche `matrix-sdk-ui`, celles d’Element X et des applis mobiles Tchap ;
+- un **moteur** en Rust (`src-tauri/`), qui parle à Tchap par [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) 0.21 et sa surcouche `matrix-sdk-ui`, celles d’Element X et des applis mobiles Tchap ;
 - une **interface** en React et TypeScript (`src/`), affichée par la WebView du système : WebKit sur Mac et iOS, WebView2 (Edge) sous Windows, la WebView d’Android.
 
 Le même code donne l’app de bureau (Mac, Windows) et l’app mobile (iOS, Android). Seule l’interface change sur téléphone, avec quelques réglages du moteur.

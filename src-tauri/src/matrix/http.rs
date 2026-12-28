@@ -1,5 +1,5 @@
-//! Client HTTP du moteur (#253) : celui que matrix-sdk construit, plus des
-//! pings HTTP/2.
+//! Client HTTP du moteur (#253) : celui que matrix-sdk construit, avec nos
+//! délais pour les pings HTTP/2.
 //!
 //! En HTTP/2, toutes les requêtes passent par une même connexion. Morte sans
 //! avoir été fermée (veille, changement de réseau), elle n'est pas vue : une
@@ -39,7 +39,7 @@ use std::{pin::Pin, time::Duration};
 
 use anyhow::{Context, Result};
 use matrix_sdk::{
-    Client, Error,
+    Client, Error, SharedObservable, TransmissionProgress,
     config::RequestConfig,
     media::{DefaultMediaFetcher, MediaFetcher, MediaRequestParameters},
     reqwest,
@@ -86,10 +86,11 @@ pub(super) fn other_client() -> Result<reqwest::Client> {
     builder(PING_INTERVAL, PING_TIMEOUT).redirect(redirects).build().context("client HTTP")
 }
 
-/// Les réglages de matrix-sdk 0.20 (`HttpSettings::make_client`) : son nom,
+/// Les réglages de matrix-sdk 0.21 (`HttpSettings::make_client`) : son nom,
 /// TLS 1.2 au moins, le délai par défaut, et les certificats du système ;
-/// sans proxy ni certificat ajouté. Plus les pings, et le délai des connexions
-/// inactives.
+/// sans proxy ni certificat ajouté. Les pings sont les nôtres, plus espacés que
+/// les siens (10 s, puis 5 s d'attente), surtout au téléphone (#393). Plus le
+/// délai des connexions inactives.
 fn builder(ping_interval: Duration, ping_timeout: Duration) -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .user_agent("matrix-rust-sdk")
@@ -118,10 +119,15 @@ pub(super) struct MediaDownloads;
 type Download<'a> = Pin<Box<dyn Future<Output = matrix_sdk::Result<Vec<u8>, Error>> + Send + 'a>>;
 
 impl MediaFetcher for MediaDownloads {
-    fn fetch_media_content<'a>(&'a self, client: &'a Client, request: &'a MediaRequestParameters) -> Download<'a> {
+    fn fetch_media_content<'a>(
+        &'a self,
+        client: &'a Client,
+        request: &'a MediaRequestParameters,
+        progress: Option<SharedObservable<TransmissionProgress>>,
+    ) -> Download<'a> {
         // Sans délai, comme le SDK : un gros fichier peut être long à recevoir.
         let config = client.request_config().timeout(Some(Duration::MAX)).retry_limit(MEDIA_ATTEMPTS);
-        self.fetch_media_content_with_config(client, request, config)
+        self.fetch_media_content_with_config(client, request, config, progress)
     }
 
     fn fetch_media_content_with_config<'a>(
@@ -129,8 +135,9 @@ impl MediaFetcher for MediaDownloads {
         client: &'a Client,
         request: &'a MediaRequestParameters,
         config: RequestConfig,
+        progress: Option<SharedObservable<TransmissionProgress>>,
     ) -> Download<'a> {
-        DefaultMediaFetcher.fetch_media_content_with_config(client, request, config)
+        DefaultMediaFetcher.fetch_media_content_with_config(client, request, config, progress)
     }
 }
 

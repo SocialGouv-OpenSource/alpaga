@@ -32,10 +32,10 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-matrix-sdk = { version = "0.20.1", features = ["bundled-sqlite", "markdown"] }
-matrix-sdk-ui = "0.20.1"
+matrix-sdk = { version = "0.21.0", features = ["bundled-sqlite", "markdown"] }
+matrix-sdk-ui = "0.21.0"
 # Chiffrement des messages enregistrés, comme le SDK chiffre sa base (voir matrix/saved.rs).
-matrix-sdk-store-encryption = "0.20.1"
+matrix-sdk-store-encryption = "0.21.0"
 tokio = { version = "1.54.2", features = ["sync", "time", "macros", "rt-multi-thread"] }
 futures-util = "0.3.34"
 anyhow = "1.0.105"
@@ -51,7 +51,7 @@ tauri-plugin-notification = "2"
 # serveur Matrix de matrix-sdk, sans réseau. Le résolveur de l'édition 2024
 # garde cette option hors de l'app livrée (`cargo tree -e features,no-dev`).
 [dev-dependencies]
-matrix-sdk = { version = "0.20.1", features = ["testing"] }
+matrix-sdk = { version = "0.21.0", features = ["testing"] }
 # Essais de la mise à jour (#912) : l'app factice de Tauri, sans fenêtre. Une
 # option de Tauri, sans paquet nouveau, et hors de l'app livrée comme ci-dessus.
 tauri = { version = "2", features = ["test"] }
@@ -95,7 +95,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # Recherche dans tout l'historique (#672) : l'index chiffré du SDK, bâti sur
 # tantivy. Bureau seulement : sa compression (zstd-sys) n'est pas vérifiée pour
 # iOS et Android. Décision ALPAGA du 2026-12-20 ; tout passe par matrix/search.rs.
-matrix-sdk = { version = "0.20.1", features = ["experimental-search"] }
+matrix-sdk = { version = "0.21.0", features = ["experimental-search"] }
 # Mise à jour de l'app (#10) : le moteur lit latest.json, vérifie la signature
 # avec la clé publique de tauri.conf.json, installe et redémarre. Décision
 # ALPAGA du 2026-12-20. Le redémarrage est dans Tauri : pas de tauri-plugin-process.
