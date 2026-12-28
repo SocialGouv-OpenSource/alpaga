@@ -5,12 +5,18 @@ import { VIDEO } from "../video-essai";
 import { contrastesFaibles, expect, focusAuClavier, joindre, ouvrirDemo, silence, test } from "../outils";
 
 /** Envoie un son de `secondes` dans le canal ouvert, clique sur « Écouter », et rend le lecteur. */
-const ecouter = (page: Page, secondes: number) =>
-  lire(page, { nom: "note-vocale.wav", type: "audio/wav", base64: silence(secondes) }, "Écouter", "Son");
+const ecouter = (page: Page, secondes: number, dureeConnue = true) =>
+  lire(page, { nom: "note-vocale.wav", type: "audio/wav", base64: silence(secondes) }, "Écouter", "Son", dureeConnue);
 /** Pareil pour une vidéo de 30 secondes. */
 const regarder = (page: Page) => lire(page, { nom: "visite.webm", type: "video/webm", base64: VIDEO }, "Regarder", "Vidéo");
 
-async function lire(page: Page, fichier: { nom: string; type: string; base64: string }, verbe: string, genre: string) {
+async function lire(
+  page: Page,
+  fichier: { nom: string; type: string; base64: string },
+  verbe: string,
+  genre: string,
+  dureeConnue = true,
+) {
   const zone = page.getByRole("main");
   await joindre(zone.locator('input[type="file"]'), [fichier]);
   // Entrée n'envoie que ce qui est déjà joint (#1034) : attendre le fichier dans la zone de saisie.
@@ -21,7 +27,7 @@ async function lire(page: Page, fichier: { nom: string; type: string; base64: st
   await expect(bouton).toHaveCount(0);
   const lecteur = zone.getByRole("group", { name: `${genre} ${fichier.nom}` });
   // Prêt : la durée est connue, et la lecture a commencé d'elle-même.
-  await expect(lecteur).not.toContainText("/ 0:00");
+  if (dureeConnue) await expect(lecteur).toContainText(" / ");
   await expect(lecteur.getByRole("button", { name: "Pause" })).toBeVisible();
   return lecteur;
 }
@@ -120,6 +126,27 @@ for (const theme of ["light", "dark"] as const) {
       await expect(controle).toHaveCSS("outline-style", "solid");
       await expect(controle).toHaveCSS("outline-width", "2px");
     }
+  });
+}
+
+for (const [cas, deplacement] of [
+  ["introuvable au bout du fichier", true],
+  ["d'un fichier où l'on ne peut pas se déplacer", false],
+] as const) {
+  test(`durée ${cas} : le son s'écoute quand même, depuis le début (#1484)`, async ({ page, depart }) => {
+    await page.addInitScript((deplacement) => {
+      Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => Infinity });
+      if (!deplacement) Object.defineProperty(HTMLMediaElement.prototype, "seekable", { get: () => ({ length: 0 }) });
+    }, deplacement);
+    await ouvrirDemo(page, depart);
+    const lecteur = await ecouter(page, 60, false);
+    const temps = () => lecteur.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime);
+    await expect.poll(temps).toBeGreaterThan(1);
+    expect(await temps()).toBeLessThan(20);
+    await expect(lecteur.getByRole("button", { name: "Pause" })).toBeVisible();
+    // Le temps écoulé, sans durée inventée.
+    await expect(lecteur.locator(".media-time")).toHaveText(/^0:0[1-9]$/);
+    await expect(lecteur.getByRole("slider")).toHaveAttribute("aria-valuetext", /^\d+ secondes?$/);
   });
 }
 

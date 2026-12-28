@@ -77,7 +77,11 @@ test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", 
 
   const dernier = page.getByRole("main").locator(".msg[data-id]").last();
   await expect(dernier).toContainText(/Message vocal\.(webm|ogg|m4a)/);
-  await expect(dernier.getByRole("button", { name: /^Écouter/ })).toBeVisible();
+  // Le WebM de Chromium ne dit pas sa durée : il se lance quand même, et la durée s'affiche (#1484).
+  await dernier.getByRole("button", { name: /^Écouter/ }).click();
+  const recu = dernier.getByRole("group", { name: /^Son Message vocal/ });
+  await expect(recu).toContainText(/ \/ 0:0[1-9]/);
+  await expect.poll(() => recu.locator("audio").evaluate((el: HTMLAudioElement) => el.played.length)).toBeGreaterThan(0);
 });
 
 test("jeter un enregistrement : rien ne part, la saisie reprend le focus (#964)", async ({ page, depart }) => {

@@ -14,7 +14,7 @@ async function ecouter(page: Page, depart: string, fichier = SON) {
   await canal.getByRole("button", { name: "Envoyer", exact: true }).tap();
   await canal.getByRole("button", { name: new RegExp(`^(Écouter|Regarder) ${fichier.nom}`) }).tap();
   const lecteur = canal.getByRole("group", { name: new RegExp(`^(Son|Vidéo) ${fichier.nom}`) });
-  await expect(lecteur).not.toContainText("/ 0:00");
+  await expect(lecteur).toContainText(" / ");
   await immobile(page);
   return lecteur;
 }
