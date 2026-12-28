@@ -2997,10 +2997,14 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             });
         }
         Action::Recuperer(cle) => {
-            // L'erreur revient par l'état de la session ; la clé n'est pas écrite.
+            // L'écran de la clé lit l'erreur dans l'état de la session. L'app déjà ouverte
+            // le reste, et la dit dans un avis (#1610). Le moteur l'a mise au journal.
+            let retour = retour.clone();
             tokio::spawn(async move {
-                if service.recover(cle.0).await.is_err() {
-                    tracing::warn!("clé de récupération refusée");
+                if let Err(e) = service.recover(cle.0).await
+                    && matches!(service.session_state(), alpaga_moteur::model::SessionState::Ready { .. })
+                {
+                    prevenir(&retour, &Refus { avis: e.to_string(), ..Default::default() });
                 }
             });
         }
