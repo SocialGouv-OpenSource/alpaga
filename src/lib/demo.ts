@@ -1302,14 +1302,19 @@ export function createDemoBackend(): Backend {
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
       if (!UNVERIFIED) return;
-      if (!key.trim().startsWith("Es")) {
-        session = {
-          kind: "needsRecovery",
-          userId: ME,
-          error: "Clé de récupération incorrecte. Vérifiez-la et réessayez.",
-        };
-        handlers?.session(session);
-        throw new Error("clé de récupération refusée");
+      const refusal =
+        navigator.onLine === false
+          ? "Le serveur ne répond pas : la vérification n’a pas pu se terminer. Votre clé n’a pas été refusée. Vérifiez votre connexion, puis réessayez."
+          : key.trim().startsWith("Es")
+            ? null
+            : "Clé de récupération incorrecte. Vérifiez-la et réessayez.";
+      if (refusal) {
+        // Comme le moteur : l’app déjà ouverte le reste.
+        if (session.kind !== "ready") {
+          session = { kind: "needsRecovery", userId: ME, error: refusal };
+          handlers?.session(session);
+        }
+        throw new Error(refusal);
       }
       session = { kind: "ready", userId: ME, displayName: "Vous", avatar: null, verified: true };
       handlers?.session(session);

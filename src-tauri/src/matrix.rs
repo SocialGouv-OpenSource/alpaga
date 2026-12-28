@@ -147,6 +147,7 @@ mod http;
 mod ignored;
 #[cfg(test)]
 mod key_recovery_tests;
+mod key_refusal;
 mod keywords;
 mod known_people;
 #[cfg(test)]
@@ -1278,9 +1279,10 @@ impl MatrixService {
         tauri::async_runtime::spawn(self.teardown(Some(error.into()), false));
     }
 
+    /// L'erreur rendue est la phrase à afficher (#1610).
     pub async fn recover(&self, key: String) -> Result<()> {
         let client = self.client().await?;
-        let result = client.encryption().recovery().recover(key.trim()).await;
+        let result = key_refusal::recover(&client, key.trim(), key_refusal::LIMIT).await;
         // Vérifiée seulement si le coffre avait la clé de signature des
         // appareils : le SDK s'en sert alors pour signer celui-ci. Sans elle
         // (coffre incomplet, ou secrets chiffrés avec une autre clé), la clé
@@ -1311,13 +1313,17 @@ impl MatrixService {
                 });
                 Ok(())
             }
-            Err(e) => {
-                tracing::warn!("clé de récupération refusée : {e:#}");
-                self.set_state(SessionState::NeedsRecovery {
-                    user_id: me.user_id,
-                    error: Some("Clé de récupération incorrecte. Vérifiez-la et réessayez.".into()),
-                });
-                Err(anyhow!("clé de récupération refusée"))
+            Err(refusal) => {
+                tracing::warn!("session non vérifiée par la clé de récupération : {}", refusal.log());
+                // Clé tapée dans l'app déjà ouverte : elle le reste, et l'erreur rendue
+                // se lit dans la fenêtre de la clé.
+                if !matches!(self.session_state(), SessionState::Ready { .. }) {
+                    self.set_state(SessionState::NeedsRecovery {
+                        user_id: me.user_id,
+                        error: Some(refusal.message().into()),
+                    });
+                }
+                Err(anyhow!(refusal.message()))
             }
         }
     }

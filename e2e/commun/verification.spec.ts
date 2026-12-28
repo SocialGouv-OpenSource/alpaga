@@ -123,6 +123,27 @@ test("par la clé de récupération : une clé refusée le dit, une clé accept�
   await expect(page.getByRole("heading", { name: "Vérifiez cette session" })).toHaveCount(0);
 });
 
+test("clé tapée sans réseau : elle n'est pas dite incorrecte, reste dans le champ, et passe au retour du réseau (#1610)", async ({
+  page,
+  depart,
+  isMobile,
+  context,
+}) => {
+  await ouvrirAVerifier(page, depart);
+  await appuyer(page.getByRole("button", { name: "Saisir ma clé de récupération" }), isMobile);
+  const cle = page.getByLabel("Clé de récupération ou phrase de sécurité");
+  const verifier = page.getByRole("button", { name: "Vérifier cette session" });
+  await cle.fill("EsTc clé de la démo");
+  await context.setOffline(true);
+  await appuyer(verifier, isMobile);
+  await expect(page.getByRole("alert")).toContainText("Le serveur ne répond pas");
+  await expect(page.getByRole("alert")).not.toContainText("incorrecte");
+  await expect(cle).toHaveValue("EsTc clé de la démo");
+  await context.setOffline(false);
+  await appuyer(verifier, isMobile);
+  await expect(appOuverte(page)).toBeVisible();
+});
+
 test("« Plus tard » ouvre l'app ; un message illisible ramène à la vérification", async ({
   page,
   depart,
@@ -154,7 +175,13 @@ test("« Plus tard » ouvre l'app ; un message illisible ramène à la vérifica
   await appuyer(illisible.getByRole("button", { name: "Saisir la clé de récupération" }), isMobile);
 
   await appuyer(fenetre.getByRole("button", { name: "Saisir ma clé de récupération" }), isMobile);
-  await fenetre.getByLabel("Clé de récupération ou phrase de sécurité").fill("EsTc clé de la démo");
+  const cle = fenetre.getByLabel("Clé de récupération ou phrase de sécurité");
+  // Une clé refusée ici ne ferme pas l'app : la fenêtre le dit, et garde ce qui est tapé (#1610).
+  await cle.fill("une clé qui n'est pas la bonne");
+  await appuyer(fenetre.getByRole("button", { name: "Vérifier cette session" }), isMobile);
+  await expect(fenetre.getByRole("alert")).toHaveText(CLE_REFUSEE);
+  await expect(cle).toHaveValue("une clé qui n'est pas la bonne");
+  await cle.fill("EsTc clé de la démo");
   await appuyer(fenetre.getByRole("button", { name: "Vérifier cette session" }), isMobile);
   await expect(fenetre).toBeHidden();
   // Session vérifiée : plus rien à proposer sur ce message.

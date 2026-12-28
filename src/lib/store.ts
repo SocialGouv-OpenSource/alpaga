@@ -2166,13 +2166,14 @@ export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.ses
 
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
-export async function recover(key: string): Promise<boolean> {
+/** La phrase à afficher si la clé n’a pas suffi, rien sinon (#1610). */
+export async function recover(key: string): Promise<string | null> {
   try {
     await backend.recover(key);
     setState({ showRecovery: false });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (e) {
+    return errorText(e);
   }
 }
 
