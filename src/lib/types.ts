@@ -212,6 +212,9 @@ export type MessageKind =
   | "poll"
   | "other";
 
+/** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
+export const PINNABLE = new Set<MessageKind>(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
 /** Position partagée (`m.location`, #782), lue par le moteur dans son adresse `geo:`. */
 export interface SharedLocation {
   latitude: number;

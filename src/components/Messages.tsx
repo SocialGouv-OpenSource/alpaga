@@ -48,7 +48,7 @@ import {
   useStore,
 } from "../lib/store";
 import { openExternal } from "../lib/links";
-import type { Message, ReplyTo, SharedLocation } from "../lib/types";
+import { PINNABLE, type Message, type ReplyTo, type SharedLocation } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
@@ -105,9 +105,6 @@ const FILE_LABEL: Record<string, string> = { image: "Image", file: "Fichier", vi
 
 /** Sous le texte : une carte par lien Visio, Docs… */
 const cards = (links: MessageLink[]) => <LinkCards links={links} />;
-
-/** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
-const PINNABLE = new Set(["text", "notice", "emote", "image", "file", "video", "audio"]);
 
 function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string; threadRoot: string | null }) {
   // Sous le texte : les cartes de la Suite numérique, puis les aperçus joints par l’expéditeur (#16).
