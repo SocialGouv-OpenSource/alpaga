@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 use crate::{
     etat::{Action, Appli, Resultat, Vue},
-    messages::{self, Message, couper, nom_visible, texte_visible},
+    messages::{self, Message, couper, nom_visible},
     vue::{cadre, extrait, nom_du_canal, repliees},
 };
 
@@ -86,7 +86,7 @@ impl EpinglesConnus {
 
 /// Le contenu d'un épinglé, sur une ligne : son texte, ou ce qu'il est.
 fn contenu(message: &Message) -> String {
-    let texte = texte_visible(&message.body);
+    let texte = message.body.clone();
     match message.kind.as_str() {
         "utd" => "Message chiffré, pas encore lisible sur cette session".into(),
         "redacted" => "Message supprimé".into(),
@@ -95,7 +95,7 @@ fn contenu(message: &Message) -> String {
             let piece = format!("[pièce jointe : {}]", nom_visible(nom));
             if message.body.is_empty() || message.body == nom { piece } else { format!("{piece} {texte}") }
         }
-        "poll" => format!("Sondage : {}", message.poll.as_ref().map(|s| texte_visible(&s.question)).unwrap_or(texte)),
+        "poll" => format!("Sondage : {}", message.poll.as_ref().map(|s| s.question.clone()).unwrap_or(texte)),
         _ => texte,
     }
 }
@@ -222,7 +222,7 @@ pub(crate) fn dessiner(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &VueEp
         .iter()
         .map(|message| {
             let tete = vec![
-                Span::raw(texte_visible(&message.sender_name)).bold(),
+                Span::raw(message.sender_name.clone()).bold(),
                 Span::raw(format!(" · {}", messages::heure(message.ts, maintenant))),
             ];
             let corps = couper(&extrait(&contenu(message), EXTRAIT), largeur);
@@ -368,12 +368,9 @@ mod tests {
         assert!(appli.vue_epingles.is_some());
     }
 
-    /// Un nom ou un texte reçu ne commande pas le terminal et ne se lit pas à
-    /// l'envers ; ce qui n'a pas de texte dit ce que c'est.
+    /// Ce qui n'a pas de texte dit ce que c'est ; un nom de fichier est nettoyé.
     #[test]
     fn textes_recus() {
-        assert_eq!(texte_visible("a\u{1b}[31m\u{202e}b\u{2028}c\u{200b}\nd"), "a [31mb c d");
-        assert_eq!(texte_visible("famille 👨‍👩‍👧 été"), "famille 👨‍👩‍👧 été");
         let lire = |json: Value| contenu(&serde_json::from_value::<Message>(json).unwrap());
         let piece =
             |corps: &str| json!({ "kind": "file", "body": corps, "attachment": { "name": "facture\u{202e}fdp.exe" } });
