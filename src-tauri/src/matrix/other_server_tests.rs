@@ -45,7 +45,7 @@ impl Journal {
     /// Un second abonné, inscrit pour de bon, l'accompagne (#1227) : avec un seul,
     /// `tracing` tait pour tous une ligne qu'un autre essai, sur un autre fil,
     /// rencontre le premier.
-    fn listen(&self) -> tracing::subscriber::DefaultGuard {
+    pub(super) fn listen(&self) -> tracing::subscriber::DefaultGuard {
         static SECOND: LazyLock<tracing::Dispatch> =
             LazyLock::new(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
         LazyLock::force(&SECOND);

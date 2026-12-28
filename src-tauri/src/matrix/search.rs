@@ -220,12 +220,12 @@ mod desktop {
         Client, Room, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy, ruma::OwnedEventId,
         search_index::SearchIndexStoreKind,
     };
-    use matrix_sdk_ui::sync_service::{State, SyncService};
+    use matrix_sdk_ui::sync_service::State;
     use serde_json::Value;
     use sha2::{Digest, Sha256};
 
     use super::{Arc, IndexState, MAX_RESULTS, MatrixService, Result, SavedMessage};
-    use crate::matrix::threads;
+    use crate::matrix::{sync_loops::Synchro, threads};
 
     /// Entre la première synchronisation et la remontée de l'historique pour
     /// l'index (#703) : la liste des salons et le canal ouvert d'abord.
@@ -355,7 +355,7 @@ mod desktop {
     /// (#703) : le démarrage passe d'abord. Avant, elle se lançait avec la
     /// session, en même temps que la synchronisation et la liste des salons.
     #[cfg_attr(test, allow(dead_code))]
-    pub async fn backfill(service: Arc<MatrixService>, client: Client, sync: Arc<SyncService>) {
+    pub async fn backfill(service: Arc<MatrixService>, client: Client, sync: Arc<Synchro>) {
         if !index_on_disk() {
             service.set_index_state(IndexState::Unavailable);
             return;
