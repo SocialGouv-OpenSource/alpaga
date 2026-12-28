@@ -2704,6 +2704,21 @@ const setMentionRefs = (key: string, refs: MentionRef[]) =>
 /** Le compte ouvert, ou null. */
 const account = () => (state.session.kind === "ready" ? state.session.userId : null);
 
+/**
+ * L’agent tape dans la zone de saisie de `key` quand son texte passe de `draft` à `next` : le
+ * curseur reste où il était, au lieu de sauter à la fin. Seul le texte après `from` s’est décalé.
+ * Le champ prend `next` tout de suite : React, qui l’affiche ensuite, n’y touche plus.
+ */
+function keepCaret(key: string, draft: string, next: string, from: number) {
+  const el = document.activeElement as HTMLTextAreaElement | null;
+  // Pas ce champ, ou un message en cours de modification à sa place, au téléphone.
+  if (!el?.matches?.(`.composer[data-draft="${CSS.escape(key)}"] textarea`) || el.value !== draft) return;
+  const moved = (at: number) => (at < from ? at : Math.max(from, next.length - (draft.length - at)));
+  const [start, end] = [moved(el.selectionStart), moved(el.selectionEnd)];
+  el.value = next;
+  el.setSelectionRange(start, end);
+}
+
 /** Textes refusés déjà revenus en tête d’une zone de saisie. */
 const givenBack = new Map<string, string>();
 
@@ -2720,7 +2735,9 @@ function giveBack(author: string | null, key: string, text: string, refs: Mentio
   const before = draft === kept || draft.startsWith(`${kept}\n\n`) ? kept : "";
   const head = before ? `${before}\n\n${text}` : text;
   const since = draft.slice(before.length).replace(/^\n+/, "");
-  setDraft(key, since.trim() ? `${head}\n\n${since}` : head);
+  const next = since.trim() ? `${head}\n\n${since}` : head;
+  keepCaret(key, draft, next, before.length);
+  setDraft(key, next);
   setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
   givenBack.set(key, head);
 }

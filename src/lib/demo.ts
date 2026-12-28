@@ -199,6 +199,8 @@ const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(loc
  * la conversation, comme derrière un autre qui attend son aperçu (#1631).
  */
 const SLOW_SENDING = typeof location !== "undefined" && new URLSearchParams(location.search).has("envoi-lent");
+/** `?refus-envoi` dans l'adresse (essais, maquettes) : après ces deux secondes, le message est refusé. */
+const REFUSED_SENDING = typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-envoi");
 
 /**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
@@ -1463,7 +1465,8 @@ export function createDemoBackend(): Backend {
         window.setTimeout(step, 120);
       }),
     sendMessage: async (roomId, threadRoot, body, mentions, previews, replyTo) => {
-      if (SLOW_SENDING) await new Promise((done) => setTimeout(done, 2000));
+      if (SLOW_SENDING || REFUSED_SENDING) await new Promise((done) => setTimeout(done, 2000));
+      if (REFUSED_SENDING) throw new Error("refus de la démo");
       // Réponse citée (#603) : le bloc de citation, comme le moteur le remplit (#602).
       const quoted = replyTo ? findMessage(roomId, replyTo) : undefined;
       const sent: Message = {
