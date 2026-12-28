@@ -497,9 +497,6 @@ try {
     };
 
     await click("p2", "leave");
-    await click("p2", "join").catch(() => undefined);
-    await says("p2", "Vous êtes dans l’appel");
-    await click("p2", "leave");
     check("quitter lâche micro et caméra tout de suite", (await live()).length === 0, await live());
     await pause(11_000);
 

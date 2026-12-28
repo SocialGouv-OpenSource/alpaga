@@ -11,6 +11,8 @@
 //!   entrée de la page ne part que si le serveur montre à cet instant quelqu'un
 //!   d'autre dans l'appel, ou notre présence qu'elle ne fait que redire
 //!   ([`Progress::writes`]).
+//! - **Un salon chiffré seulement.** En clair, ou de chiffrement encore inconnu,
+//!   rien ne s'ouvre et rien ne part (`matrix/appel.rs`).
 //! - **Fermer, c'est raccrocher.** Onglet fermé, fenêtre fermée, session finie, app
 //!   quittée ou pilote arrêté : la vue est détruite, donc le micro et la caméra
 //!   relâchés, en deux secondes au plus ; et le compte n'est plus dans l'appel.

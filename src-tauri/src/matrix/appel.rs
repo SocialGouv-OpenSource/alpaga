@@ -9,6 +9,10 @@
 //! **On rejoint, on ne lance pas** : tout ce qui prépare un appel refuse un salon
 //! sans appel en cours ([`NO_CALL`]), avant la moindre demande au réseau.
 //!
+//! **Un salon chiffré seulement** : de même pour un salon en clair
+//! ([`NOT_ENCRYPTED`]), et pour un salon dont le chiffrement n'est pas encore connu
+//! ([`ENCRYPTION_UNKNOWN`]).
+//!
 //! Ici, ce qui vaut pour tout écran d'appel de Tchap : le service de jetons, le
 //! serveur vidéo, la présence du compte dans l'appel. Ce que la page peut lire et
 //! envoyer est dans `droits.rs`. Ce qui est propre à la page d'Alpaga est dans
@@ -26,7 +30,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use matrix_sdk::{
-    Room,
+    EncryptionState, Room,
     deserialized_responses::RawAnySyncOrStrippedState,
     reqwest,
     ruma::{
@@ -47,6 +51,13 @@ pub const CALL_MEMBER: &str = "org.matrix.msc3401.call.member";
 
 /// Ce qui se dit quand il n'y a rien à rejoindre.
 pub const NO_CALL: &str = "Aucun appel en cours dans cette conversation.";
+
+/// Alpaga ne rejoint que les appels chiffrés.
+pub const NOT_ENCRYPTED: &str =
+    "Cette conversation n’est pas chiffrée\u{a0}: Alpaga n’y rejoint pas l’appel. Rejoignez-le dans Tchap web.";
+
+/// Un état pas encore reçu n'est pas « chiffré ».
+pub const ENCRYPTION_UNKNOWN: &str = "Alpaga ne sait pas encore si cette conversation est chiffrée\u{a0}: l’appel ne s’ouvre pas. Réessayez dans un instant.";
 
 /// Tout ce qu'il faut pour ouvrir l'écran d'appel d'un salon.
 pub struct PreparedCall {
@@ -193,11 +204,16 @@ impl MatrixService {
         client.get_room(&RoomId::parse(room_id)?).context("salon introuvable")
     }
 
-    /// Le salon, si un appel y est en cours. Lu dans l'état local, sans réseau.
+    /// Le salon, si un appel y est en cours et qu'il est chiffré. Lu dans l'état
+    /// local, sans réseau : tout ce qui prépare un appel passe par ici.
     async fn room_in_call(&self, room_id: &str) -> Result<Room> {
         let room = self.call_room(room_id).await?;
         anyhow::ensure!(room.has_active_room_call(), NO_CALL);
-        Ok(room)
+        match room.encryption_state() {
+            state if state.is_encrypted() => Ok(room),
+            EncryptionState::Unknown => anyhow::bail!(ENCRYPTION_UNKNOWN),
+            _ => anyhow::bail!(NOT_ENCRYPTED),
+        }
     }
 
     /// Retire du salon la présence d'appel écrite sous cette clé d'état, comme
