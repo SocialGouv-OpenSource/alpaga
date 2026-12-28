@@ -1,7 +1,7 @@
 # 0006. La page d'appel est écrite par nous, sans code sous AGPL
 
 - **Date** : 2026-12-24, consignée le 2026-12-25
-- **Statut** : proposé
+- **Statut** : accepté
 - **Équipe** : appels
 - **Équipes engagées** : appels, onglets, chat
 - **Tickets et PR** : #1158, #1161, #1225, #1317, #1331
@@ -37,7 +37,7 @@ Toute bibliothèque ajoutée à la page a une licence permissive, vérifiée dan
 - Tout est à écrire : l'affichage des participants, le choix du micro et de la caméra, les erreurs, les reconnexions, l'accessibilité.
 - La page doit rester compatible avec celle de Tchap web. Les formats de MatrixRTC bougent encore, dont les clés et les présences. Un vrai appel avec Tchap web est donc à refaire à chaque mise à jour de ces bibliothèques, ou quand Tchap change de version.
 - Le chiffrement du son et de l'image tient à la jonction entre `matrix-js-sdk` et `livekit-client`, que nous écrivons. Elle demande une relecture de sécurité avant d'être ouverte aux agents.
-- La décision tient sous réserve de l'essai en cours (#1161). Un appel chiffré avec un participant sur Tchap web a réussi le 2026-12-24 ; l'appel à trois reste à faire. Si l'essai la renverse, un nouvel ADR la remplace.
+- La décision tient à un essai réussi le 2026-12-28 (#1161), sur Mac, avec une app jetable : un appel chiffré à trois avec Tchap web, sans sortie de l'appel. Le même jour, dans un appel à deux, l'app est revenue seule après une coupure du réseau d'environ vingt secondes.
 
 ## Options écartées
 
