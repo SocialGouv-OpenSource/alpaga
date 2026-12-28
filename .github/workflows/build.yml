@@ -961,6 +961,8 @@ jobs:
     # artefacts de cette exécution se téléchargent sans ce droit.
     permissions:
       contents: write
+      id-token: write # l'identité de ce lancement, pour signer l'attestation (#1477)
+      attestations: write # déposer l'attestation dans le dépôt
     timeout-minutes: 15
     env:
       DEPOT: ${{ github.repository }}
@@ -1033,6 +1035,20 @@ jobs:
           gh api -H "Accept: application/vnd.github.raw+json" \
             "repos/$DEPOT/contents/src-tauri/tauri.conf.json?ref=$precedente" > "$RUNNER_TEMP/precedente.json"
           outils/verifier-signatures.sh publication "$RUNNER_TEMP/precedente.json"
+
+      # L'origine de chaque fichier : ce dépôt, ce workflow, ce commit (#1477). docs/securite.md dit
+      # comment la contrôler. En cas d'échec, la version part sans elle, avec un avertissement.
+      - name: Attester l'origine des fichiers
+        id: attestation
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: publication/*
+      - name: Vérifier les attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION: ${{ steps.attestation.outputs.bundle-path }}
+        run: outils/verifier-provenance.sh "$ATTESTATION" build.yml publication/*
 
       - name: Publier la version, stable et marquée « Latest »
         env:

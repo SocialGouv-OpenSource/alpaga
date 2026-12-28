@@ -85,6 +85,8 @@ jobs:
     # Joindre les binaires à la version publiée par « publication ».
     permissions:
       contents: write
+      id-token: write # l'identité de ce lancement, pour signer l'attestation (#1477)
+      attestations: write # déposer l'attestation dans le dépôt
     timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -92,6 +94,24 @@ jobs:
           pattern: alpaga-tui-*
           path: tui
           merge-multiple: true
+
+      # Comme dans « publication » (build.yml, #1477) : sans bloquer.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+          path: depot
+      - name: Attester l'origine des fichiers
+        id: attestation
+        continue-on-error: true
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: tui/alpaga-tui-*
+      - name: Vérifier les attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION: ${{ steps.attestation.outputs.bundle-path }}
+        run: depot/outils/verifier-provenance.sh "$ATTESTATION" tui-version.yml tui/alpaga-tui-*
 
       - name: Joindre alpaga-tui à la version
         env:
