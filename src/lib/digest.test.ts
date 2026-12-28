@@ -5,11 +5,16 @@ import {
   checkedDigest,
   clip,
   coverage,
+  DIGEST_STOPPED,
   digestStatus,
+  KEY_WAITING_STATUS,
   digestTitle,
   EXCERPT_MAX,
+  exclusionText,
   groupItems,
   latestDigest,
+  NO_CONFIRMED_KEY,
+  NO_KEY_STATUS,
   NO_DIGEST,
   period,
   unreadDigests,
@@ -122,7 +127,7 @@ describe("titres et textes venus d’ailleurs", () => {
 
   it("l’erreur du service du modèle est bornée dans la ligne d’état", () => {
     const page = `<html>${"x".repeat(12_000)}</html>`;
-    const line = digestStatus({ ...NO_DIGEST, enabled: true, lastRun: { ts: 0, error: page, found: false } }, null, 0);
+    const line = digestStatus({ ...NO_DIGEST, enabled: true, hasKey: true, lastRun: { ts: 0, error: page, found: false } }, null, 0);
     expect(line.error).toBe(true);
     expect(line.text.length).toBeLessThan(600);
     expect(line.text.endsWith("…")).toBe(true);
@@ -162,6 +167,44 @@ describe("ligne d’état", () => {
     expect(digestStatus(state({ lastRun: { ts: at(21, 18), error: null, found: true } }), null, now).text).toBe(
       "Dernière vérification le 21 décembre à 18:00.",
     );
+  });
+
+  it("une exécution arrêtée (réglages, clé, canaux changés) n'est pas un échec", () => {
+    const stopped = { text: "La dernière synthèse a été arrêtée\u00a0: ses réglages, sa clé ou ses canaux ont changé.", error: false };
+    expect(digestStatus(state(), DIGEST_STOPPED, now)).toEqual(stopped);
+    expect(digestStatus(state({ lastRun: { ts: at(22, 14), error: DIGEST_STOPPED, found: false } }), null, now)).toEqual(stopped);
+    // La phrase est celle du moteur, à la lettre (`run.rs`).
+    expect(DIGEST_STOPPED).toBe("La synthèse a été arrêtée.");
+  });
+
+  it("activée sans clé confirmée : dit avant tout échec que rien ne s'écrira, et propose la clé", () => {
+    const noKey = { text: NO_KEY_STATUS, error: true, needsKey: true };
+    expect(NO_KEY_STATUS).toBe("Aucune clé n’est confirmée pour cette adresse\u00a0: la Synthèse ne peut rien écrire.");
+    expect(digestStatus(state({ hasKey: false }), null, now)).toEqual(noKey);
+    // Ni une vérification réussie ni l'échec faute de clé ne le cachent.
+    expect(digestStatus(state({ hasKey: false, lastRun: { ts: at(22, 14), error: null, found: true } }), null, now)).toEqual(noKey);
+    expect(digestStatus(state({ hasKey: false }), NO_CONFIRMED_KEY, now)).toEqual(noKey);
+    // La fenêtre de confirmation attend l'agent.
+    expect(digestStatus(state({ hasKey: false, pendingAddress: "https://modeles.exemple.fr" }), null, now)).toEqual({
+      text: KEY_WAITING_STATUS,
+      error: true,
+      needsKey: true,
+    });
+    // Pas activée : la vue n'existe pas, rien à dire de la clé.
+    expect(digestStatus(state({ enabled: false, hasKey: false }), null, now).needsKey).toBeUndefined();
+  });
+
+  it("l'échec faute de clé, la clé confirmée depuis : la ligne dit qu'« Actualiser » relance ; un autre échec reste dit", () => {
+    expect(NO_CONFIRMED_KEY).toBe(
+      "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.",
+    );
+    const confirmed = { text: "Une clé est confirmée\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.", error: false };
+    expect(digestStatus(state(), NO_CONFIRMED_KEY, now)).toEqual(confirmed);
+    expect(digestStatus(state({ lastRun: { ts: at(22, 14), error: NO_CONFIRMED_KEY, found: false } }), null, now)).toEqual(confirmed);
+    expect(digestStatus(state(), "Le service refuse la clé.", now)).toEqual({
+      text: "La dernière synthèse a échoué\u00a0: Le service refuse la clé.",
+      error: true,
+    });
   });
 
   it("jamais vérifié", () => {
@@ -253,5 +296,62 @@ describe("réponse du moteur", () => {
     for (const reply of [undefined, null, "non", {}, { entries: [] }, { entries: "x", seen: 0 }, { seen: 0 }]) {
       expect(() => checkedDigest(reply)).toThrow("réponse du moteur illisible.");
     }
+  });
+});
+
+describe("canaux de la Synthèse dans l’état du moteur (#1023)", () => {
+  const full = (over: Record<string, unknown> = {}) => ({
+    ...state(),
+    hasKey: false,
+    pendingAddress: "https://modeles.exemple.fr/v1",
+    joinedRooms: [
+      { roomId: "!a:exemple.org", exclusion: null },
+      { roomId: "!d:exemple.org", exclusion: "direct" },
+      { roomId: "!e:exemple.org", exclusion: "external" },
+      { roomId: "!n:exemple.org", exclusion: "notJoined" },
+      { roomId: "!s:exemple.org", exclusion: "space" },
+      { roomId: "!u:exemple.org", exclusion: "unknownRule" },
+    ],
+    pendingRooms: ["!b:exemple.org"],
+    excludedRooms: [{ roomId: "!d:exemple.org", reason: "direct" }],
+    ...over,
+  });
+
+  it("NO_DIGEST porte les nouveaux champs, vides", () => {
+    expect(NO_DIGEST).toMatchObject({ pendingAddress: null, joinedRooms: [], pendingRooms: [], excludedRooms: [] });
+    expect(checkedDigest(NO_DIGEST)).toBe(NO_DIGEST);
+  });
+
+  it("un état complet est accepté, tel quel", () => {
+    const reply = full();
+    expect(checkedDigest(reply)).toBe(reply);
+    expect(checkedDigest(full({ pendingAddress: null })).pendingAddress).toBeNull();
+  });
+
+  it("des listes de canaux illisibles sont une erreur, pas un canal lu", () => {
+    const broken: [string, Record<string, unknown>][] = [
+      ["joinedRooms absent", { joinedRooms: undefined }],
+      ["joinedRooms pas un tableau", { joinedRooms: {} }],
+      ["une exclusion inconnue", { joinedRooms: [{ roomId: "!a:exemple.org", exclusion: "private" }] }],
+      ["une exclusion absente", { joinedRooms: [{ roomId: "!a:exemple.org" }] }],
+      ["un identifiant qui n’est pas un texte", { joinedRooms: [{ roomId: 3, exclusion: null }] }],
+      ["un salon nul", { joinedRooms: [null] }],
+      ["pendingRooms absent", { pendingRooms: undefined }],
+      ["pendingRooms non textuel", { pendingRooms: [3] }],
+      ["excludedRooms absent", { excludedRooms: undefined }],
+      ["une raison inconnue", { excludedRooms: [{ roomId: "!d:exemple.org", reason: "private" }] }],
+      ["une raison nulle", { excludedRooms: [{ roomId: "!d:exemple.org", reason: null }] }],
+      ["pendingAddress non textuel", { pendingAddress: 42 }],
+      ["pendingAddress absent", { pendingAddress: undefined }],
+    ];
+    for (const [what, over] of broken) expect(() => checkedDigest(full(over)), what).toThrow("réponse du moteur illisible.");
+  });
+
+  it("chaque raison d’exclusion a sa phrase", () => {
+    expect(exclusionText("notJoined")).toBe("vous ne l’avez pas rejoint");
+    expect(exclusionText("space")).toBe("c’est un espace, pas un canal");
+    expect(exclusionText("direct")).toBe("message direct, jamais lu");
+    expect(exclusionText("external")).toBe("ouvert aux externes, jamais lu");
+    expect(exclusionText("unknownRule")).toBe("règle d’accès pas encore connue");
   });
 });
