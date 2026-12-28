@@ -19,12 +19,16 @@ async function start(): Promise<void> {
   const { service } = (await (await fetch("./config.json")).json()) as { service: string };
   const { client, room, session, widget } = await openMatrix(settings);
   const identity = `${settings.user}:${settings.device}`;
-  const keys = new CallKeys();
+  const keys = new CallKeys(identity);
   keys.follow(session);
 
   let screen: Screen | undefined;
   const render = () => screen?.render();
-  const presence = new Presence(session, settings, () => writePresence(session, settings, service), {
+  const write = () => {
+    const own = writePresence(session, settings, service);
+    if (own) keys.entering(own);
+  };
+  const presence = new Presence(session, settings, write, {
     refused: (why) => void call.end({ name: "refused", why }),
     nobody: () => void call.end({ name: "over" }),
     gaveUp: () => void call.end({ name: "lost", why: "La présence dans l’appel n’a pas pu être tenue." }),

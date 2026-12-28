@@ -22,8 +22,10 @@ export class CallKeys extends BaseKeyProvider {
   private readonly known = new Set<string>();
   /** Une clé à la fois : deux clés du même participant gardent leur ordre d'arrivée. */
   private queue: Promise<void> = Promise.resolve();
+  /** Notre présence en cours, telle que la page l'a écrite. */
+  private own?: object;
 
-  constructor() {
+  constructor(private readonly identity: string) {
     super({
       sharedKey: false,
       keySize: 128,
@@ -38,9 +40,17 @@ export class CallKeys extends BaseKeyProvider {
 
   /** Range chaque clé de l'appel, la nôtre comprise. À faire avant d'entrer. */
   follow(session: MatrixRTCSession): void {
-    session.on(MatrixRTCSessionEvent.EncryptionKeyChanged, (key, index, _member, identity) => {
+    session.on(MatrixRTCSessionEvent.EncryptionKeyChanged, (key, index, member, identity) => {
+      // Un envoi d'une présence quittée peut aboutir après coup : sa clé, que les autres
+      // n'attendent plus, ne doit ni compter comme la nôtre ni servir à chiffrer.
+      if (identity === this.identity && (member as object) !== this.own) return;
       void this.receive(key, index, identity);
     });
+  }
+
+  /** Une présence est écrite : nos clés viennent d'elle désormais. */
+  entering(own: object): void {
+    this.own = own;
   }
 
   receive(key: Uint8Array, index: number, identity: string): Promise<void> {
@@ -70,5 +80,6 @@ export class CallKeys extends BaseKeyProvider {
   /** Quitter l'appel : la prochaine entrée attend notre nouvelle clé avant de rien publier. */
   forget(identity: string): void {
     this.known.delete(identity);
+    if (identity === this.identity) this.own = undefined;
   }
 }

@@ -72,14 +72,20 @@ const HOLD = {
   maximumNetworkErrorRetryCount: 120,
 };
 
-/** Écrit notre présence dans l'appel, et envoie notre clé aux participants. */
-export function writePresence(session: MatrixRTCSession, settings: Settings, service: string): void {
+/**
+ * Écrit notre présence dans l'appel, et envoie notre clé aux participants. Rend cette présence,
+ * que la session redira avec chacune de nos clés ; rien si une présence est déjà en cours.
+ */
+export function writePresence(session: MatrixRTCSession, settings: Settings, service: string): object | undefined {
+  if (session.isJoined()) return undefined;
   const { user, device, room } = settings;
+  const own = { userId: user, deviceId: device, memberId: `${user}:${device}` };
   // `livekit_alias` : les clients plus anciens l'attendent.
   const transport = { type: "livekit", livekit_service_url: service, livekit_alias: room };
-  session.join({ userId: user, deviceId: device, memberId: `${user}:${device}` }, [transport], {
+  session.join(own, [transport], {
     manageMediaKeys: true,
     callIntent: "m.video",
     ...HOLD,
   });
+  return own;
 }

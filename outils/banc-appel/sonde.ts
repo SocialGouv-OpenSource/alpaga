@@ -110,7 +110,7 @@ export function isTint(colour: number[], wanted: string): boolean {
  * puis avec. Le trousseau, la salle et le fil de chiffrement sont ceux de la page.
  */
 async function wire() {
-  const keys = new CallKeys();
+  const keys = new CallKeys("seul");
   const { room: real, stop } = await realRoom(keys);
   const inside = real as unknown as { slots: { e2eeManager: Cryptor }; localParticipant: { identity: string } };
   const cryptor = inside.slots.e2eeManager;
