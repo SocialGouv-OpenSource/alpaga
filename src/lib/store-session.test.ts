@@ -120,6 +120,32 @@ describe("clé de récupération d'une session vérifiée (#551)", () => {
   });
 });
 
+describe("bandeau de reprise (#1613)", () => {
+  it.each([
+    ["affiché", true],
+    ["pas encore affiché", false],
+  ])("%s à la déconnexion, il ne passe pas à la session suivante", async (_, shown) => {
+    const { onSyncResuming, SYNC_RESUMING_DELAY } = await import("./store");
+    const ready = { kind: "ready", userId: "@vous:exemple.fr", displayName: "Vous", avatar: null, verified: true } as const;
+    vi.useFakeTimers();
+    try {
+      onSession(ready);
+      onSyncResuming("veille");
+      if (shown) vi.advanceTimersByTime(SYNC_RESUMING_DELAY);
+      expect(getState().syncResuming).toBe(shown ? "veille" : null);
+      // Le moteur arrête la tâche qui aurait dit la fin de la reprise : elle ne viendra pas.
+      onSession({ kind: "loggedOut", error: null });
+      expect(getState().syncResuming).toBeNull();
+      onSession({ ...ready, userId: "@autre:exemple.fr" });
+      vi.advanceTimersByTime(SYNC_RESUMING_DELAY * 2);
+      expect(getState().syncResuming).toBeNull();
+    } finally {
+      onSyncResuming(null);
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("synchronisation en panne (#563)", () => {
   it("le bandeau vient après une panne qui dure, et part au retour", async () => {
     const { onSyncStatus, SYNC_DOWN_DELAY } = await import("./store");
