@@ -13,6 +13,29 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.28 — 28 décembre 2026
+
+- **Serveur en panne.** Quand le serveur Tchap est en panne, Alpaga s’ouvre quand même : vous relisez les messages déjà reçus, et les nouveaux arrivent au retour du serveur. Si c’est votre appareil qui n’a plus de réseau, Alpaga vous le dit.
+- **Mac.** Alpaga demande maintenant macOS 13 ou une version plus récente. Sur macOS 13.0 à 13.2, téléchargez de nouveau Alpaga depuis son site : la mise à jour automatique ne s’y fait pas. Sur macOS 11 ou 12, n’installez pas cette version : elle ne s’y ouvre pas.
+  - Vous pouvez couper le son d’un enregistrement pendant que vous l’écoutez.
+- **Ordinateur.** Alpaga se rouvre sur le canal que vous aviez ouvert, même après une mise à jour. Un canal ouvert au lancement n’est plus marqué comme lu tant que vous ne l’avez pas sous les yeux.
+  - Sous Windows, quand Alpaga s’ouvre seule à l’ouverture de session, elle ne prend plus le clavier à l’application que vous utilisez.
+- **Téléphone.** Glissez un message vers la droite pour y répondre en le citant.
+  - Sur iPhone, glissez le doigt depuis le bord gauche de l’écran pour revenir en arrière.
+  - Les fenêtres longues, comme « Apparence » ou « Mon compte », défilent jusqu’en bas.
+- **Retrouver un message.** Ouvrir un ancien message depuis la recherche ou un lien vous y mène aussi dans un canal dont vous aviez déjà remonté l’historique.
+  - Dans « Enregistrés » et « Rappels », choisir un message vous y mène directement, même au clavier.
+  - Fermer « Brouillons », « Mentions », « Enregistrés » ou « Rappels » ne fait plus remonter la liste des canaux.
+  - Dans « Filtrer les membres », les noms qui correspondent viennent d’abord. Quelques lettres d’un nom d’organisation ne gardent plus toute la liste.
+- **Grand texte.** Le bouton « Envoyer » et les autres boutons de la zone de saisie restent visibles. Sur ordinateur, les boutons des fenêtres et les sous-titres des volets ne sont plus coupés. Sur téléphone, les menus, les liens vers les fils et les noms de canaux se lisent en entier.
+- **Noms longs.** Les noms de fichiers, de canaux et de personnes se lisent en entier quand vous joignez un fichier, transférez un message ou invitez quelqu’un.
+- **Taille du texte.** Sous Windows et Linux, Ctrl et la touche « à 0 » d’un clavier français remettent la taille normale. Le zoom au pavé tactile ne s’emballe plus. Sur Mac, ⌘ + agrandit le texte, comme ⌘ =.
+- **Connexion.** Après un court moment sans rien faire, une action risque moins d’échouer. Sur l’écran de connexion, vous vous connectez bien au serveur affiché dans la liste.
+- **Image en grand.** Ses raccourcis figurent maintenant dans la fenêtre « Raccourcis clavier ». Quand vous zoomez au clavier, aux boutons ou d’un double clic, les lecteurs d’écran annoncent le niveau de zoom.
+- **Lecteurs d’écran.** Au lancement, « Chargement de vos salons… » est annoncé si l’attente dure. La liste de « Aller à… » est annoncée avec son nom, et votre signature mail n’est plus lue comme un tableau. Une recherche sans résultat et l’essai de notification sont annoncés.
+- **Champs de saisie.** Laissez la souris sur un champ de recherche ou de filtre : son nom s’affiche, même quand vous avez commencé à taper.
+- **Version terminal.** Avec « t » sur un message, vous pouvez le transférer dans un canal ou une conversation. « Lu par … », à côté du nom de l’auteur, vous dit qui a lu un message.
+
 ## 0.4.27 — 26 décembre 2026
 
 - **Mises à jour.** Dès la prochaine mise à jour, le bouton « Nouveautés » vous montrera ce qu’elle change, avant de l’installer.

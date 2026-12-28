@@ -35,12 +35,13 @@ use matrix_sdk::{
         RoomId, RoomVersionId,
         api::client::{
             membership::joined_rooms,
+            receipt::create_receipt::v3::ReceiptType,
             room::{
                 create_room::v3::{Request as NouveauSalon, RoomPreset},
                 upgrade_room::v3::Request as Remplacer,
             },
         },
-        events::{Mentions, room::message::RoomMessageEventContent},
+        events::{Mentions, receipt::ReceiptThread, room::message::RoomMessageEventContent},
         serde::Raw,
     },
 };
@@ -315,6 +316,21 @@ async fn reel_messages_fichier_et_sondage() {
     let recu = chez_bob(&bob, &salon, "fichier", |e| e["content"]["msgtype"] == "m.file").await;
     assert_eq!(recu["content"]["info"]["mimetype"], "text/plain");
     assert!(recu["content"]["file"]["url"].is_string(), "fichier chiffré : {recu:#}");
+
+    // Le retrouver dans les fichiers du canal (#1587). Synapse n'a pas l'antivirus
+    // de Tchap : sans feu vert, la vue le dit et rien ne se télécharge.
+    tui.ctrl('o');
+    tui.attendre("fichier retrouvé", |a| {
+        let trouves = a.partages.as_ref().map(|p| &p.trouves).filter(|t| t.files.len() == 1);
+        trouves.is_some_and(|t| t.files[0].message.attachment.as_ref().is_some_and(|p| p.name == "note de réunion.txt"))
+            && ecran(a).contains("analyse antivirus impossible")
+    })
+    .await;
+    tui.touche(KeyCode::Char('s'));
+    tui.attendre("refus", |a| a.avis.as_deref().is_some_and(|avis| avis.starts_with("Fichier non enregistré"))).await;
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.message_choisi().map(|m| m.kind.as_str()), Some("file"));
+    tui.touche(KeyCode::Esc);
 
     // Créer un sondage (#1075), voter, puis changer d'avis.
     tui.ctrl('p');
@@ -722,6 +738,42 @@ async fn reel_transferer() {
     assert!(!alerte, "bob est prévenu de nouveau : {recu:#}");
     tui.attendre("transfert dit", |a| a.info.as_deref() == Some(&format!("Message transféré dans {vers}."))).await;
     assert_eq!(tui.appli.avis, None);
+}
+
+/// Qui a lu (#1430) : bob figure sur le message qu'il a lu, puis sur le suivant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_qui_a_lu() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let salon = invitation_de_bob(&bob, &identifiant(&tui)).await;
+    let id = salon.room_id().to_string();
+    tui.attendre("invitation", |a| canal(a, &id).is_some_and(|c| c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("canal ouvert", |a| a.zone == Zone::Canal).await;
+
+    let lecteurs = |a: &Appli, corps: &str| {
+        let vue = a.vue_active()?;
+        Some(vue.timeline.items.iter().find(|m| m.body == corps)?.readers_count)
+    };
+    let mut avant = None;
+    for corps in ["Premier message", "Second message"] {
+        tui.envoyer(corps);
+        let recu = chez_bob(&bob, &salon, corps, |e| e["content"]["body"] == corps).await;
+        assert_eq!(lecteurs(&tui.appli, corps).unwrap_or(0), 0, "{corps} : pas encore lu");
+        let lu = recu["event_id"].as_str().unwrap().try_into().unwrap();
+        salon.send_single_receipt(ReceiptType::Read, ReceiptThread::Main, lu).await.expect("accusé de bob");
+        // Il a lu plus loin : son nom quitte le message d'avant.
+        tui.attendre("lecture de bob", |a| {
+            lecteurs(a, corps) == Some(1) && avant.is_none_or(|avant| lecteurs(a, avant) == Some(0))
+        })
+        .await;
+        avant = Some(corps);
+        assert_eq!(ecran(&tui.appli).matches("lu par ").count(), 1, "{}", ecran(&tui.appli));
+    }
 }
 
 /// Les messages de bob après sa mention. Au-delà d'une centaine, le moteur ne la retrouverait

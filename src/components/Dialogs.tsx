@@ -147,7 +147,7 @@ import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, s
 import icone from "../mobile/mascotte/icone.webp";
 import { version } from "../../package.json";
 import { RichBody } from "../lib/markdown";
-import { notesOf } from "../lib/releaseNotes";
+import { blockedLine, notesOf } from "../lib/releaseNotes";
 
 interface OverlayProps {
   children: ReactNode;
@@ -247,6 +247,28 @@ export function usePeopleSearch(query: string) {
 function personInfo(p: Person, noAccount: string) {
   if (!p.userId) return noAccount;
   return p.email ? "Compte Tchap trouvé pour cette adresse" : p.userId;
+}
+
+/** Une personne trouvée dans l’annuaire, son nom en entier (#1485), puis ce qu’on peut lui faire : `children`. */
+function PersonRow({ p, noAccount, error, children }: { p: Person; noAccount: string; error?: string | null; children: ReactNode }) {
+  return (
+    <div className="browse-row">
+      <Avatar id={personKey(p)} name={p.name} size={32} avatar={p.avatar} />
+      <div className="grow">
+        <div className="full-text" style={{ fontWeight: 700 }}>
+          {isolated(p.name)}
+          {p.external && (
+            <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
+              EXT
+            </span>
+          )}
+        </div>
+        <div className="browse-info full-text">{personInfo(p, noAccount)}</div>
+        {error && <div className="row-error" role="alert">{error}</div>}
+      </div>
+      {children}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------- Aller à…
@@ -617,8 +639,8 @@ export function QuickSwitcher() {
             ),
           ])}
           {lookingUp && people.searching && <p className="switch-note">Recherche dans l’annuaire Tchap…</p>}
-          {lookingUp && !people.searching && people.error && <p className="switch-note">{people.error}</p>}
-          {items.length === 0 && !(lookingUp && people.searching) && <p className="empty">Aucun résultat.</p>}
+          {lookingUp && !people.searching && people.error && <NoMatch className="switch-note">{people.error}</NoMatch>}
+          {items.length === 0 && !(lookingUp && people.searching) && <NoMatch>Aucun résultat.</NoMatch>}
         </div>
         <div className="switch-foot">Flèches pour naviguer · Entrée pour ouvrir · Échap pour fermer</div>
       </div>
@@ -705,11 +727,11 @@ export function BrowseDialog() {
                     <AvatarImage avatar={b.avatar} />
                   </span>
                   <div className="grow">
-                    <div style={{ fontWeight: 700 }}>
+                    <div className="full-text" style={{ fontWeight: 700 }}>
                       {isolated(b.name)}
                       {b.kind === "space" && <span className="msg-time"> · sous-espace</span>}
                     </div>
-                    <div className="browse-info ellipsis">
+                    <div className="browse-info full-text">
                       {plural(b.memberCount, "membre", "membres")}
                       {b.topic ? sentence` · ${b.topic}` : ""}
                     </div>
@@ -732,7 +754,7 @@ export function BrowseDialog() {
                   )}
                 </div>
               ))}
-              {items && shown.length === 0 && <p className="empty">Aucun canal ne correspond.</p>}
+              {items && shown.length === 0 && <NoMatch>Aucun canal ne correspond.</NoMatch>}
             </div>
           </>
         ) : (
@@ -914,6 +936,17 @@ export function CreateChannelDialog() {
 
 /** Hors Tchap (#1179), pas de recherche par adresse e-mail. */
 const peopleField = (other: boolean) => (other ? "Nom ou identifiant" : "Nom ou adresse e-mail");
+
+/**
+ * « Aucun résultat » et autres phrases d’une liste vide : montrées, et dites aux lecteurs
+ * d’écran (RGAA 7.5, #1462). Une région `status` ajoutée avec son texte n’est pas toujours lue :
+ * la phrase passe par celle de l’app, déjà en place.
+ */
+function NoMatch({ className = "empty", children }: { className?: string; children: string }) {
+  useEffect(() => announce(children), [children]);
+  return <p className={className}>{children}</p>;
+}
+
 const nobodyFound = (other: boolean) =>
   other
     ? "Personne ne correspond. Essayez avec son identifiant (@nom:serveur)."
@@ -1042,7 +1075,7 @@ export function InviteDialog() {
             </p>
           )}
           {results && results.length === 0 && !searching && (
-            <p className="empty">{nobodyFound(other)}</p>
+            <NoMatch>{nobodyFound(other)}</NoMatch>
           )}
           {!searching &&
             results?.map((p) => {
@@ -1050,22 +1083,12 @@ export function InviteDialog() {
               const state = rows[key];
               const member = p.userId ? known.get(p.userId) : undefined;
               return (
-                <div className="browse-row" key={key}>
-                  <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
-                  <div className="grow">
-                    <div className="ellipsis" style={{ fontWeight: 700 }}>
-                      {isolated(p.name)}
-                      {p.external && (
-                        <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
-                          EXT
-                        </span>
-                      )}
-                    </div>
-                    <div className="browse-info ellipsis">
-                      {personInfo(p, "Pas encore de compte Tchap : l’invitation partira par e-mail")}
-                    </div>
-                    {state && state !== "busy" && state !== "done" && <div className="row-error" role="alert">{state}</div>}
-                  </div>
+                <PersonRow
+                  key={key}
+                  p={p}
+                  noAccount="Pas encore de compte Tchap : l’invitation partira par e-mail"
+                  error={state && state !== "busy" && state !== "done" ? state : null}
+                >
                   {member ? (
                     <span className="msg-time">{member.invited ? "Déjà invité" : "Déjà membre"}</span>
                   ) : state === "done" ? (
@@ -1082,7 +1105,7 @@ export function InviteDialog() {
                       {state === "busy" ? "…" : "Inviter"}
                     </button>
                   )}
-                </div>
+                </PersonRow>
               );
             })}
         </div>
@@ -1175,7 +1198,7 @@ export function RoomSettingsDialog() {
               value={name}
               maxLength={100}
               autoComplete="off"
-              disabled={!settings?.canEditName}
+              readOnly={!settings?.canEditName}
               onChange={(e) => setName(e.target.value)}
               {...nameFieldError(settings?.canEditName ? name : "", "sname-error")}
             />
@@ -1191,7 +1214,7 @@ export function RoomSettingsDialog() {
               className="field field-area"
               rows={3}
               value={topic}
-              disabled={!settings?.canEditTopic}
+              readOnly={!settings?.canEditTopic}
               placeholder={isTeam ? "À quoi sert cette équipe ?" : "À quoi sert ce canal ?"}
               onChange={(e) => setTopic(e.target.value)}
             />
@@ -1468,7 +1491,7 @@ function NotifyKeywords() {
         >
           {keywords.map((keyword) => (
             <li key={keyword} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
-              <span className="ellipsis grow">{keyword}</span>
+              <span className="full-text grow">{keyword}</span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -1749,7 +1772,10 @@ export function NotificationsDialog() {
   const test = () => {
     setError(null);
     sendTestNotification().then(
-      () => setTested(true),
+      () => {
+        setTested(true);
+        announce(mode === "demo" ? testedHint : `Notification envoyée. ${testedHint}`);
+      },
       (e) => setError(errorText(e)),
     );
   };
@@ -1762,6 +1788,10 @@ export function NotificationsDialog() {
     : IS_MAC
       ? "Réglages Système, puis Notifications"
       : "Paramètres, Système, puis Notifications";
+  const testedHint =
+    mode === "demo"
+      ? "En démo, aucune notification n’est envoyée."
+      : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`;
   return (
     <Overlay label="Notifications" top={56}>
       <div className="dialog">
@@ -1883,9 +1913,7 @@ export function NotificationsDialog() {
           )}
           {tested && (
             <p className="field-hint" style={{ margin: 0 }}>
-              {mode === "demo"
-                ? "En démo, aucune notification n’est envoyée."
-                : `Rien ne s’affiche ? Autorisez Alpaga dans ${settingsPath}.`}
+              {testedHint}
             </p>
           )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
@@ -2471,7 +2499,7 @@ function IgnoredPeople() {
             const name = personName(getState(), userId);
             return (
               <li key={userId} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 32 }}>
-                <span className="ellipsis grow" title={userId}>
+                <span className="full-text grow" title={userId}>
                   {name}
                 </span>
                 <button
@@ -2957,6 +2985,8 @@ function updateLine(update: UpdateStatus): string {
       return "Alpaga est à jour.";
     case "available":
       return `Alpaga ${update.version} est disponible.`;
+    case "blocked":
+      return blockedLine(update);
     case "installing":
       return `Installation d’Alpaga ${update.version}…`;
     case "failed":
@@ -3138,35 +3168,22 @@ export function NewMessageDialog() {
             </p>
           )}
           {typing && results && results.length === 0 && !searching && (
-            <p className="empty">{nobodyFound(other)}</p>
+            <NoMatch>{nobodyFound(other)}</NoMatch>
           )}
           {!searching &&
-            people.map((p) => {
-              const key = personKey(p);
-              return (
-                <div className="browse-row" key={key}>
-                  <Avatar id={key} name={p.name} size={32} avatar={p.avatar} />
-                  <div className="grow">
-                    <div className="ellipsis" style={{ fontWeight: 700 }}>
-                      {isolated(p.name)}
-                      {p.external && (
-                        <span className="ext-tag" style={{ marginLeft: 6 }} title="Externe">
-                          EXT
-                        </span>
-                      )}
-                    </div>
-                    <div className="browse-info ellipsis">
-                      {personInfo(p, "Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail")}
-                    </div>
-                  </div>
-                  {p.userId && (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
-                      {open.has(p.userId) ? "Ouvrir" : "Écrire"}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            people.map((p) => (
+              <PersonRow
+                key={personKey(p)}
+                p={p}
+                noAccount="Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail"
+              >
+                {p.userId && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
+                    {open.has(p.userId) ? "Ouvrir" : "Écrire"}
+                  </button>
+                )}
+              </PersonRow>
+            ))}
         </div>
         <div className="dialog-foot">
           <span className="grow">Les conversations directes sont chiffrées.</span>
@@ -3958,7 +3975,7 @@ export function ChannelPicker({
         />
       </div>
       <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
-        {options.length === 0 && <p className="forward-empty">Aucun canal ni conversation ne correspond.</p>}
+        {options.length === 0 && <NoMatch className="forward-empty">Aucun canal ni conversation ne correspond.</NoMatch>}
         {options.map((c, i) => (
           <button
             key={c.id}
@@ -3969,7 +3986,7 @@ export function ChannelPicker({
             tabIndex={-1}
             aria-selected={i === index}
             aria-disabled={blocked(c) !== null || undefined}
-            className="switch-item"
+            className="switch-item switch-dest"
             onMouseMove={() => setIndex(i)}
             onClick={() => void pick(c)}
           >

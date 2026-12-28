@@ -7,6 +7,7 @@ import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "..
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
 import { openExternal } from "../lib/links";
+import { DOWN_BANNER } from "../lib/panne";
 import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
@@ -87,7 +88,7 @@ function SessionBanner() {
         <div className="banner">
           <IconAlert />
           <span style={{ flex: 1 }}>
-            Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+            {DOWN_BANNER[syncDown]}
           </span>
         </div>
       )}
@@ -362,7 +363,9 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
   const markedFrom = useStore((s) => s.unreadFrom[c.id] ?? null);
   const readMarker = markedFrom ?? timeline?.readMarker ?? null;
   const { from, more } = newMessagesLine({
-    items: timeline?.items ?? [],
+    // Un canal rouvert montre d’abord des messages gardés, sans les nouveaux : le repère se
+    // cherche dans la réponse du moteur (#1489).
+    items: timeline && !timeline.loading ? timeline.items : [],
     atStart: timeline?.atStart ?? false,
     readMarker,
     unread: markedFrom ? Number.MAX_SAFE_INTEGER : unread,
