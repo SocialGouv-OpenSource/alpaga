@@ -2,6 +2,7 @@
 //! (`TimelineUpdate`, événement `timeline`), et leur mise en lignes pour
 //! l'écran.
 
+use alpaga_moteur::texte;
 use chrono::{DateTime, Local, TimeZone};
 use ratatui::{
     style::Stylize,
@@ -46,6 +47,9 @@ pub struct Message {
     /// Le message mentionne l'utilisateur.
     pub highlighted: bool,
     pub edited: bool,
+    /// Épinglé au canal (#1602) : posé par la TUI, d'après les épinglés du moteur.
+    #[serde(skip)]
+    pub epingle: bool,
     pub reactions: Vec<Reaction>,
     pub thread: Option<Fil>,
     /// `sending` ou `failed` tant que le message n'est pas parti.
@@ -60,7 +64,10 @@ pub struct Message {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PieceJointe {
+    /// Tel que reçu : à afficher par [`nom_visible`].
     pub name: String,
+    /// En octets.
+    pub size: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -131,6 +138,23 @@ impl Message {
     pub fn modifiable(&self) -> bool {
         self.supprimable() && matches!(self.kind.as_str(), "text" | "emote")
     }
+}
+
+/// Le nom d'un fichier reçu, à l'affichage : un caractère de contrôle ou
+/// invisible devient « _ », comme au bureau (`attachmentName`) et à
+/// l'enregistrement (`antivirus::visible_name`, même règle et même liste). Un
+/// nom ne peut pas se lire à l'envers.
+pub(crate) fn nom_visible(nom: &str) -> String {
+    let cache = |c: char| c.is_control() || texte::is_format(c) || texte::is_line_separator(c);
+    nom.chars().map(|c| if cache(c) { '_' } else { c }).collect()
+}
+
+/// Un texte reçu, sur une ligne : ni caractère de contrôle, ni changement du
+/// sens de lecture. Les liants restent : des emojis et des écritures en vivent.
+pub(crate) fn texte_visible(recu: &str) -> String {
+    let blanc = |c: char| c.is_control() || texte::is_line_separator(c);
+    let cache = |c: char| texte::is_format(c) && !matches!(c, '\u{200C}' | '\u{200D}');
+    recu.chars().filter(|&c| !cache(c)).map(|c| if blanc(c) { ' ' } else { c }).collect()
 }
 
 /// L'heure d'un message : « 14:05 », ou « 18/12 14:05 » s'il n'est pas d'aujourd'hui.
@@ -206,6 +230,9 @@ pub fn lignes(
     if message.edited {
         tete.push(Span::raw("  (modifié)").dim());
     }
+    if message.epingle {
+        tete.push(Span::raw("  épinglé").dim());
+    }
     let mut tete = Line::from(tete);
     // Les lecteurs (#1430) ; l'en-tête abrégé, le message choisi les nomme tous.
     let mut abrege = false;
@@ -229,7 +256,7 @@ pub fn lignes(
         "redacted" => vec![Line::from(format!("{retrait}Message supprimé").italic().dim())],
         "image" | "file" | "video" | "audio" => {
             let nom = message.attachment.as_ref().map(|p| p.name.clone()).unwrap_or_default();
-            let mut l = vec![Line::from(format!("{retrait}[pièce jointe : {nom}]").italic())];
+            let mut l = vec![Line::from(format!("{retrait}[pièce jointe : {}]", nom_visible(&nom)).italic())];
             if !message.body.is_empty() && message.body != nom {
                 l.extend(couper(&message.body, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))));
             }

@@ -35,29 +35,56 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
   const probing = useRef<{ resume: boolean } | null>(null);
   /** Une seule recherche par fichier : introuvable, la durée reste vide, et le son s'écoute quand même. */
   const probed = useRef(false);
+  /** Lecture demandée pendant un déplacement : elle part à son arrivée, sauf si « Pause » l'annule avant. */
+  const waiting = useRef(false);
+  /**
+   * Le dernier endroit demandé, tant que la lecture n'en est pas repartie. Sous Linux, WebKit rend
+   * parfois l'ancienne position juste après un déplacement : la touche suivante en partait (#1590).
+   */
+  const aimed = useRef<number | null>(null);
+  const position = () => aimed.current ?? media.current?.currentTime ?? 0;
 
   const play = () => {
     const el = media.current;
     if (!el) return;
     // Du bout, la lecture repart du début : placé là par le curseur, Chromium s'y arrêtait aussitôt.
-    if (length && el.currentTime >= length - 0.1) el.currentTime = 0;
+    if (length && position() >= length - 0.1) {
+      aimed.current = null;
+      el.currentTime = 0;
+    }
+    // Dans WebKit, une première lecture lancée pendant un déplacement reste parfois bloquée là, sans
+    // erreur, bouton sur « Pause » (#1590).
+    waiting.current = el.seeking;
+    if (waiting.current) {
+      setPlaying(true);
+      return;
+    }
     void el.play().catch(() => {});
   };
-  const toggle = () => (media.current?.paused ? play() : media.current?.pause());
+  const toggle = () => {
+    if (waiting.current) {
+      waiting.current = false;
+      setPlaying(false);
+    } else if (media.current?.paused) play();
+    else media.current?.pause();
+  };
 
   /** La position a changé. Pendant la lecture, le curseur qui a le focus se tait : sinon, il parlerait chaque seconde. */
   const follow = () => {
     const el = media.current;
     if (!el || probing.current) return;
-    setAt(el.currentTime);
-    if (el.paused || (document.activeElement !== range.current && !dragging.current)) setSaid(el.currentTime);
+    // En lecture, le son repart de là : sa position fait de nouveau foi.
+    if (!el.paused && !el.seeking) aimed.current = null;
+    setAt(position());
+    if (el.paused || (document.activeElement !== range.current && !dragging.current)) setSaid(position());
   };
   const seek = (to: number) => {
     const el = media.current;
     if (!el || !length) return;
-    el.currentTime = Math.min(length, Math.max(0, to));
-    setAt(el.currentTime);
-    setSaid(el.currentTime);
+    aimed.current = Math.min(length, Math.max(0, to));
+    el.currentTime = aimed.current;
+    setAt(aimed.current);
+    setSaid(aimed.current);
   };
 
   /** Fin de la recherche, durée trouvée ou non : la lecture reprend du début si elle était lancée. */
@@ -68,6 +95,10 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
     probing.current = null;
     el.currentTime = 0;
     if (probe.resume) play();
+  };
+  const onSeeked = () => {
+    if (probing.current) return endProbe();
+    if (waiting.current) play();
   };
   // Un enregistrement de Chromium (WebM) ne dit pas sa durée : aller tout au bout la fait trouver.
   const measure = () => {
@@ -89,7 +120,7 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const now = media.current?.currentTime ?? 0;
+    const now = position();
     const action: Record<string, () => void> = {
       ArrowRight: () => seek(now + STEP),
       ArrowUp: () => seek(now + STEP),
@@ -109,7 +140,7 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
   // baisse à partir de celle qu'il connaît, plus ancienne pendant la lecture : seul l'écart compte.
   const onChange = (e: ChangeEvent<HTMLInputElement>) => {
     const value = Number(e.target.value);
-    seek(dragging.current ? value : (media.current?.currentTime ?? 0) + value - said);
+    seek(dragging.current ? value : position() + value - said);
   };
   const onPointerDown = () => {
     dragging.current = true;
@@ -132,7 +163,7 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
         onLoadedMetadata={measure}
         onDurationChange={measure}
         onTimeUpdate={follow}
-        onSeeked={endProbe}
+        onSeeked={onSeeked}
         onPlay={() => setPlaying(true)}
         onPause={() => {
           setPlaying(false);
@@ -166,7 +197,7 @@ export function MediaPlayer({ src, label, autoPlay, playRef, onError }: Props) {
           onChange={onChange}
           onKeyDown={onKeyDown}
           onPointerDown={onPointerDown}
-          onFocus={() => setSaid(media.current?.currentTime ?? 0)}
+          onFocus={() => setSaid(position())}
         />
       </span>
       {/* D’un bloc : quand la place manque, la durée et le son passent ensemble à la ligne. */}

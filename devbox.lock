@@ -91,42 +91,42 @@
         }
       }
     },
-    "nodejs@22": {
+    "nodejs@24.24.0": {
       "last_modified": "2026-12-24T13:03:40Z",
       "plugin_version": "0.0.6",
-      "resolved": "github:NixOS/nixpkgs/c6886d43ba48ee635b6fdd0959ce725b4d72efd2#nodejs_22",
+      "resolved": "github:NixOS/nixpkgs/c6886d43ba48ee635b6fdd0959ce725b4d72efd2#nodejs_24",
       "source": "devbox-search",
-      "version": "22.24.0",
+      "version": "24.24.0",
       "systems": {
         "aarch64-darwin": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/5cz27irg1wnja95228c77dkd2slcdrrh-nodejs-22.24.0",
+              "path": "/nix/store/80nhzv3qfpx48wkpas489783ibqpnmc6-nodejs-24.24.0",
               "default": true
             }
           ],
-          "store_path": "/nix/store/5cz27irg1wnja95228c77dkd2slcdrrh-nodejs-22.24.0"
+          "store_path": "/nix/store/80nhzv3qfpx48wkpas489783ibqpnmc6-nodejs-24.24.0"
         },
         "aarch64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/dada9c9fdjz7qs1an2y0n0j88mf593y6-nodejs-22.24.0",
+              "path": "/nix/store/x6wq49p279jv616jm5fr2agzxpj05nw6-nodejs-24.24.0",
               "default": true
             }
           ],
-          "store_path": "/nix/store/dada9c9fdjz7qs1an2y0n0j88mf593y6-nodejs-22.24.0"
+          "store_path": "/nix/store/x6wq49p279jv616jm5fr2agzxpj05nw6-nodejs-24.24.0"
         },
         "x86_64-linux": {
           "outputs": [
             {
               "name": "out",
-              "path": "/nix/store/hiz92yfbl0x4ra8j3mj5vxvcs8a53mky-nodejs-22.24.0",
+              "path": "/nix/store/r7mxyf6ff5gsnfsgqinmq0hm11kqx8xb-nodejs-24.24.0",
               "default": true
             }
           ],
-          "store_path": "/nix/store/hiz92yfbl0x4ra8j3mj5vxvcs8a53mky-nodejs-22.24.0"
+          "store_path": "/nix/store/r7mxyf6ff5gsnfsgqinmq0hm11kqx8xb-nodejs-24.24.0"
         }
       }
     },

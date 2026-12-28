@@ -53,6 +53,10 @@ export function releaseNotes(notes: string | null, current: string, offered: str
   return found.length && compare(found[0].version, offered) === 0 ? found : [];
 }
 
+/** Pourquoi cette version ne se propose pas sur ce Mac, et quoi faire (#1431). */
+export const blockedLine = ({ version, minimum, system }: Extract<UpdateStatus, { kind: "blocked" }>) =>
+  `Alpaga ${version} demande macOS ${minimum} ou plus. Ce Mac est sous macOS ${system}. Mettez macOS à jour pour recevoir cette version.`;
+
 /** Les notes à proposer pour cette mise à jour : aucune tant qu'aucune n'est proposée. */
 export function notesOf(update: UpdateStatus): ReleaseNote[] {
   return update.kind === "available" ? releaseNotes(update.notes, installed, update.version) : [];

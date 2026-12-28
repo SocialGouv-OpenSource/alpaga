@@ -6,14 +6,17 @@
 //! synchronisation : le SDK la relancerait sans délai, en boucle, des
 //! centaines de fois par seconde. Le moteur l'arrête alors, et la relance après
 //! un délai qui double (5 s, puis jusqu'à 1 min).
-//! L'interface n'apprend le retour qu'une fois la reprise stable (2 s, #1544).
+//! L'interface n'apprend le retour qu'une fois la reprise stable (2 s, #1544) et
+//! une réponse du serveur reçue (#1591) : une passerelle peut mettre plus de temps
+//! à refuser. Les délais et le compte des reprises ratées attendent de même.
 //!
 //! Après une erreur réseau ou serveur (5xx), trois essais passés, le SDK met
 //! en pause la file d'envoi du salon : plus rien n'en part, ni message, ni
 //! modification, ni suppression, ni réaction. Il compte sur l'app pour la
 //! relancer. Le moteur la relance :
 //! - quand la synchronisation tourne depuis 2 s sans erreur : au démarrage, ce
-//!   qui renvoie aussi ce qui restait en file, et au retour du serveur ;
+//!   qui renvoie aussi ce qui restait en file, et au retour du serveur. Sans
+//!   attendre sa réponse : il peut prendre les envois et tarder sur le reste ;
 //! - après un délai qui double à chaque nouvel échec (5 s, puis jusqu'à 1 min),
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
@@ -53,7 +56,8 @@ use super::{Arc, MatrixService};
 const FIRST_RETRY: Duration = Duration::from_secs(5);
 /// Délai le plus long entre deux relances.
 const LAST_RETRY: Duration = Duration::from_secs(60);
-/// Synchronisation sans erreur depuis ce temps : le serveur répond de nouveau.
+/// Synchronisation sans erreur depuis ce temps : la reprise tient. Que le serveur
+/// ait répondu se vérifie à part (#1591).
 const SYNC_STABLE: Duration = Duration::from_secs(2);
 /// Reprises ratées d'affilée avant de chercher si le cache d'événements est en
 /// cause (#562).
@@ -61,6 +65,12 @@ const CACHE_CHECK_AFTER: u32 = 2;
 /// Une erreur du cache vient avec la réponse du serveur. Au-delà, la
 /// synchronisation attend des nouveautés : elle marche.
 const CACHE_CHECK_LIMIT: Duration = Duration::from_secs(10);
+
+/// La liste des salons ne prend ces états qu'après une réponse réussie du serveur.
+fn answered(state: &room_list_service::State) -> bool {
+    use room_list_service::State;
+    matches!(state, State::SettingUp | State::Recovering | State::Running)
+}
 
 /// L'erreur vient du cache d'événements ou de sa base. Tout le reste, réseau et
 /// serveur compris, le laisse intact.
@@ -125,6 +135,11 @@ impl MatrixService {
         // Depuis quand la synchronisation tourne ; fin de ses 2 premières secondes.
         let mut running_since: Option<Instant> = None;
         let mut stable_at: Option<Instant> = None;
+        // Le serveur a répondu depuis la dernière panne ; retour encore à annoncer,
+        // au plus tôt à cet instant (#1591).
+        let mut answers = sync.room_list_service().state();
+        let mut has_answered = answered(&answers.next_now());
+        let mut back_at: Option<Instant> = None;
         // Relance de la synchronisation arrêtée après une reprise ratée.
         let mut sync_delay = FIRST_RETRY;
         let mut sync_restart: Option<Instant> = None;
@@ -140,8 +155,8 @@ impl MatrixService {
                 // La page montre un bandeau quand elle reste en panne (#563).
                 match current {
                     State::Offline | State::Error(_) => self.emit_sync_status(false),
-                    // Le retour se dit une fois la reprise stable, plus bas : un
-                    // serveur qui la refuse ferait clignoter le bandeau (#1544).
+                    // Le retour se dit plus bas, la reprise stable et le serveur
+                    // entendu : un refus ferait clignoter le bandeau (#1544).
                     State::Running | State::Idle | State::Terminated => {}
                 }
             }
@@ -150,18 +165,23 @@ impl MatrixService {
                     if running_since.is_none() {
                         running_since = Some(Instant::now());
                         stable_at = Some(Instant::now() + SYNC_STABLE);
+                        back_at = stable_at;
                     }
                 }
                 Some(State::Offline) if running_since.is_some_and(|since| since.elapsed() < SYNC_STABLE) => {
                     // Reprise ratée aussitôt : arrêt, puis relance après un délai.
                     running_since = None;
                     stable_at = None;
+                    back_at = None;
+                    has_answered = false;
                     sync.stop().await;
                     quick_failures += 1;
                     let fault = match quick_failures >= CACHE_CHECK_AFTER && !cache_cleared {
                         true => cache_error(&sync).await,
                         false => None,
                     };
+                    // La réponse au tour fait ici ne dit rien de la reprise à venir.
+                    let _ = answers.next_now();
                     if let Some(fault) = fault {
                         cache_cleared = true;
                         match clear_event_cache(&client).await {
@@ -179,13 +199,20 @@ impl MatrixService {
                 Some(_) => {
                     running_since = None;
                     stable_at = None;
+                    back_at = None;
+                    has_answered = false;
                 }
                 None => {}
             }
             let (stable, queue_at, restart_at) = (stable_at, queue_retry, sync_restart);
+            let back = back_at.filter(|_| has_answered);
             tokio::select! {
                 next = states.next() => match next {
                     Some(next) => state = Some(next),
+                    None => return,
+                },
+                answer = answers.next() => match answer {
+                    Some(answer) => has_answered |= answered(&answer),
                     None => return,
                 },
                 error = errors.recv() => match error {
@@ -205,12 +232,15 @@ impl MatrixService {
                 },
                 () = wait_until(stable) => {
                     stable_at = None;
-                    self.emit_sync_status(true);
-                    quick_failures = 0;
-                    sync_delay = FIRST_RETRY;
                     queue_delay = FIRST_RETRY;
                     queue_retry = None;
                     client.send_queue().set_enabled(true).await;
+                }
+                () = wait_until(back) => {
+                    back_at = None;
+                    self.emit_sync_status(true);
+                    quick_failures = 0;
+                    sync_delay = FIRST_RETRY;
                 }
                 () = wait_until(queue_at) => {
                     queue_retry = None;

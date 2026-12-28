@@ -65,6 +65,8 @@ Rien ne s’installe sans votre clic. Dans « À propos d’Alpaga », le bouton
 
 Avant d’installer, le bouton « Nouveautés », dans le bandeau et dans « À propos d’Alpaga », montre ce que changent toutes les versions plus récentes que la vôtre, la dernière en tête.
 
+**Sur un Mac dont le système est trop ancien**, une nouvelle version peut demander un macOS plus récent. Alpaga ne vous la propose alors pas. « À propos d’Alpaga » dit quel macOS il faut, et lequel vous avez. Mettez macOS à jour pour la recevoir ; en attendant, votre version continue de marcher.
+
 **Avec le paquet `.deb` de Linux et sur Android**, Alpaga ne se met pas à jour tout seul. Téléchargez chaque nouvelle version sur le site, et refaites les étapes de l’installation. Sous Linux, « À propos d’Alpaga » vous le rappelle, avec un bouton « Télécharger la dernière version » qui ouvre le site. Sur Android, la nouvelle version s’installe par-dessus la précédente, et vous restez connecté.
 
 **Sur iPhone**, TestFlight vous propose chaque nouvelle version.
@@ -115,7 +117,7 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
   - vos propres sections ;
   - Basse priorité.
 
-  Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte. Pour laisser chaque canal non lu dans sa section, décochez « Regrouper les non-lus en tête », dans les Préférences. Comme dans Mattermost, un canal ne change pas de place sous vos yeux : celui que vous lisez, et celui que vous marquez lu ou non lu depuis son menu, restent où ils sont jusqu’à ce que vous ouvriez un autre canal. Le bouton « … » d’une section choisit son tri, comme dans Mattermost : par nom, ou par activité récente. Par défaut, les messages directs sont triés par activité, et les autres sections par nom. Ce choix reste sur l’appareil.
+  Ces sections sont les mêmes que dans Tchap. Les messages directs restent visibles quelle que soit l’équipe ouverte. Pour laisser chaque canal non lu dans sa section, décochez « Regrouper les non-lus en tête », dans les Préférences. Comme dans Mattermost, un canal ne change pas de place sous vos yeux : celui que vous lisez, et celui que vous marquez lu ou non lu depuis son menu, restent où ils sont jusqu’à ce que vous ouvriez un autre canal. Le bouton « … » d’une section choisit son tri, comme dans Mattermost : par nom, ou par activité récente. Par défaut, les messages directs sont triés par activité, et les autres sections par nom. Dans les noms en plusieurs parties, comme « Projet / Équipe / Général », le canal « Général » vient en tête de son groupe, juste après le canal parent. Ce choix de tri reste sur l’appareil.
 - **Au centre, la conversation** du canal ouvert.
 - **À droite**, quand vous en ouvrez un, le fil de discussion d’un message. Faites glisser le bord gauche de ce panneau pour l’élargir ou le rétrécir ; un double clic lui rend sa largeur de départ. Sans glisser, les boutons « Élargir le panneau » et « Rétrécir le panneau », en haut du panneau, la changent d’un clic. Au clavier, Tab atteint ce bord, et les flèches ← et → en changent la largeur. Alpaga retient la largeur choisie.
 

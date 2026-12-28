@@ -25,6 +25,7 @@ use futures_util::{
 };
 use matrix_sdk::{
     Client, Room, RoomMemberships, RoomState, SessionChange, ThreadingSupport,
+    deserialized_responses::TimelineEvent,
     encryption::{
         BackupDownloadStrategy, EncryptionSettings, VerificationState,
         backups::BackupState,
@@ -33,6 +34,7 @@ use matrix_sdk::{
             CancelInfo, SasState, SasVerification, Verification, VerificationRequest, VerificationRequestState,
         },
     },
+    event_cache::EventCacheError,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     notification_settings::{NotificationSettings, RoomNotificationMode},
     room::{
@@ -89,6 +91,7 @@ use matrix_sdk::{
         },
         thirdparty::Medium,
     },
+    serde_helpers::extract_thread_root,
     utils::UrlOrQuery,
 };
 use matrix_sdk_ui::{
@@ -97,10 +100,10 @@ use matrix_sdk_ui::{
     spaces::{SpaceService, room_list::SpaceRoomListPaginationState},
     sync_service::{State as SyncState, SyncService},
     timeline::{
-        EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange, Message as TimelineMessage, MsgLikeKind,
-        PollState, Profile, ReactionInfo, RoomExt, Timeline, TimelineDetails, TimelineEventFocusThreadMode,
-        TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent, TimelineReadReceiptTracking,
-        VirtualTimelineItem,
+        Error as TimelineError, EventSendState, EventTimelineItem, InReplyToDetails, MembershipChange,
+        Message as TimelineMessage, MsgLikeKind, PollState, Profile, ReactionInfo, RoomExt, Timeline, TimelineDetails,
+        TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus, TimelineItem, TimelineItemContent,
+        TimelineReadReceiptTracking, VirtualTimelineItem,
     },
 };
 use sha2::{Digest, Sha256};
@@ -318,6 +321,10 @@ const PROFILE_LAST_RETRY: Duration = Duration::from_secs(300);
 
 /// Messages chargés autour du message visé (#614), de chaque côté.
 const FOCUS_CONTEXT: u16 = 20;
+
+/// Voisins demandés pour s'ouvrir autour de l'un d'eux (#1575) : moins que
+/// `FOCUS_CONTEXT`, pour que le message visé reste parmi les messages chargés.
+const NEIGHBOURS: u16 = 10;
 
 /// Ouverture en cours d'un canal ou d'un fil (#1549) : le SDK attend parfois le serveur
 /// pour construire sa timeline. De même quand un canal s'ouvre autour d'un message
@@ -2131,10 +2138,7 @@ impl MatrixService {
         let Some(event_cache) = client.event_cache() else { return (false, Vec::new()) };
         let roots: Vec<OwnedEventId> = match event_cache.room(room_id).await {
             Ok((cache, _drop_handles)) => match cache.events().await {
-                Ok(events) => events
-                    .iter()
-                    .filter_map(|event| matrix_sdk::serde_helpers::extract_thread_root(event.raw()))
-                    .collect(),
+                Ok(events) => events.iter().filter_map(|event| extract_thread_root(event.raw())).collect(),
                 Err(_) => Vec::new(),
             },
             Err(_) => Vec::new(),
@@ -3811,6 +3815,46 @@ impl MatrixService {
         }
     }
 
+    /// Le canal autour d'un message. Un message d'un fil montre son fil ; sinon, le canal
+    /// sans les réponses des fils.
+    async fn focused_timeline(room: &Room, target: OwnedEventId) -> Result<Timeline, TimelineError> {
+        let focus = TimelineFocus::Event {
+            target,
+            num_context_events: FOCUS_CONTEXT,
+            thread_mode: TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true },
+        };
+        room.timeline_builder()
+            .with_focus(focus)
+            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+            .build()
+            .await
+    }
+
+    /// Comme `focused_timeline`, même si le serveur a échoué une première fois sur ce
+    /// message (#1575). Le SDK (0.20.1) garde alors un état à moitié fait et refuse ce
+    /// message jusqu'au redémarrage : le canal s'ouvre autour d'un voisin, qui le montre aussi.
+    async fn timeline_around(room: &Room, target: OwnedEventId) -> Result<Timeline> {
+        let stuck = |built: &Result<Timeline, TimelineError>| {
+            matches!(built, Err(TimelineError::EventCacheError(EventCacheError::CacheStateAlreadyExists)))
+        };
+        let mut built = Self::focused_timeline(room, target.clone()).await;
+        if stuck(&built) {
+            let around = room.event_with_context(&target, true, NEIGHBOURS.into(), None).await?;
+            // Un voisin d'un autre fil, ou d'un fil quand le message n'y est pas, montrerait
+            // autre chose que lui.
+            let thread = |event: &TimelineEvent| extract_thread_root(event.raw());
+            let root = around.event.as_ref().and_then(thread);
+            let neighbours = around.events_before.iter().chain(&around.events_after);
+            for neighbour in neighbours.filter(|event| thread(event) == root).filter_map(TimelineEvent::event_id) {
+                built = Self::focused_timeline(room, neighbour.to_owned()).await;
+                if !stuck(&built) {
+                    break;
+                }
+            }
+        }
+        Ok(built?)
+    }
+
     /// Ouvre un canal sur un message (#614) : résultat de recherche, lien ou
     /// citation. Sa timeline est remplacée par une timeline centrée sur ce
     /// message, chargée vers le haut (`timeline_paginate`) et vers le bas
@@ -3828,22 +3872,9 @@ impl MatrixService {
             active.openings.insert(focusing.clone(), Arc::downgrade(&opening));
             room
         };
-        // Un message d'un fil montre son fil ; sinon, le canal sans les réponses des fils.
-        let focus = TimelineFocus::Event {
-            target,
-            num_context_events: FOCUS_CONTEXT,
-            thread_mode: TimelineEventFocusThreadMode::Automatic { hide_threaded_events: true },
-        };
         // Va jusqu'au bout même canal fermé, puis se jette : arrêtée en route, le SDK
         // refuserait ce message jusqu'au redémarrage (`EventFocusedCache`, matrix-sdk 0.20.1).
-        let timeline = Arc::new(
-            room.timeline_builder()
-                .with_focus(focus)
-                .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
-                .build()
-                .await
-                .context("message introuvable")?,
-        );
+        let timeline = Arc::new(Self::timeline_around(&room, target).await.context("message introuvable")?);
         let mut guard = self.active.lock().await;
         let active = guard.as_mut().context("non connecté")?;
         if !active.end_opening(&focusing, &opening) {
@@ -4207,8 +4238,7 @@ impl MatrixService {
                 .rev()
                 .filter_map(|item| {
                     let event = item.as_event().filter(|event| !event.content().is_redacted())?;
-                    let in_thread = matrix_sdk::serde_helpers::extract_thread_root(event.original_json()?)
-                        .is_some_and(|thread| thread == root);
+                    let in_thread = extract_thread_root(event.original_json()?).is_some_and(|thread| thread == root);
                     in_thread.then(|| event.event_id().map(ToOwned::to_owned)).flatten()
                 })
                 .collect()
