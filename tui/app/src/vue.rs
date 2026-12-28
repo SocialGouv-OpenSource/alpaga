@@ -32,6 +32,8 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
 /// U+2069) : invisibles, elles dérangent l'affichage d'une ligne. Les lettres
 /// restent toutes, en arabe et en hébreu aussi. Une fois l'écran dessiné : aucun
 /// texte, d'où qu'il vienne, n'a à y penser.
+/// La liste est plus courte que `is_direction_control` du moteur, exprès : U+061C,
+/// U+200E et U+200F ne marquent qu'une lettre, et des textes en ont besoin.
 fn sans_commande_de_sens(ecran: &mut Buffer) {
     let commande = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     for case in &mut ecran.content {
