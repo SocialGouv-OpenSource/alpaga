@@ -25,7 +25,7 @@ it("une réponse du serveur reste ce qu'elle est", async () => {
 });
 
 it("un refus d'Alpaga n'est pas une coupure : il ne se réessaie pas", async () => {
-  const refused = answer("Alpaga n’a pas pu vérifier que l’appel est toujours là.");
+  const refused = answer("Alpaga ne sait pas lire cet envoi.");
   await expect(failing(refused)).rejects.toBe(refused);
   expect(refusalOf(Object.assign(new Error("présence arrêtée"), { cause: refused }))).toBe(refused.message);
   expect(refusalOf(answer("error sending request"))).toBeUndefined();
@@ -35,6 +35,12 @@ it("tous les refus du moteur commencent comme la page les reconnaît", () => {
   const said = [...engine.matchAll(/(?:Gate::Refuse|Err)\("([^"]+)"\)/g)].map(([, message]) => message);
   expect(said.length, "refus introuvables dans appel.rs").toBeGreaterThanOrEqual(3);
   expect(said.filter((message) => !message.startsWith("Alpaga "))).toEqual([]);
+});
+
+it("les attentes du moteur, présences illisibles ou demande sans réponse, se réessaient", async () => {
+  const waits = [...engine.matchAll(/^const (?:UNREAD|WAITING): &str = "([^"]+)";/gm)].map(([, message]) => message);
+  expect(waits, "attentes introuvables dans appel.rs").toHaveLength(2);
+  for (const said of waits) await expect(failing(answer(said))).rejects.toBeInstanceOf(ConnectionError);
 });
 
 it("notre clé est renvoyée tant que la coupure dure, pas après un refus", async () => {

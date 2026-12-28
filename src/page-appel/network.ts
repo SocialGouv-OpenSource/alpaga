@@ -5,9 +5,11 @@
 // la présence dans l'appel, et le serveur nous en retire peu après. Ici, elle prend le type que
 // la bibliothèque réessaie d'elle-même, `ConnectionError`.
 //
-// Les refus d'Alpaga (`appel.rs`, une entrée qui lancerait un appel ou qu'il n'a pas pu
-// vérifier) n'ont pas non plus de « matrix_api_error ». Eux ne se réessaient pas : ils
-// commencent tous par « Alpaga », et un essai le vérifie.
+// Les refus d'Alpaga (`appel.rs` : un envoi qu'il ne veut pas faire ou ne sait pas lire) n'ont
+// pas non plus de « matrix_api_error ». Eux ne se réessaient pas : ils commencent tous par
+// « Alpaga », et un essai le vérifie. Ses attentes (présences qu'il n'a pas pu lire, demande
+// encore sans réponse) ne commencent pas ainsi : elles se réessaient comme une coupure, et
+// `call.ts` borne ce que cela dure.
 
 import { ConnectionError, type MatrixClient } from "matrix-js-sdk/lib/matrix";
 import { WidgetApiResponseError, type WidgetApi } from "matrix-widget-api";

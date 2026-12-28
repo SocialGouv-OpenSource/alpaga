@@ -48,11 +48,20 @@ it("on n'est dedans que si le salon nous montre", () => {
 it("un refus du moteur arrête tout : aucune autre entrée n'est écrite", () => {
   const { presence, stop, write, events } = fake();
   presence.enter();
-  const message = "Alpaga n’a pas pu vérifier que l’appel est toujours là.";
+  const message = "Alpaga ne sait pas lire cet envoi.";
   stop(new WidgetApiResponseError(message, {}));
   vi.runAllTimers();
   expect(events.refused).toHaveBeenCalledWith(message);
   expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("des présences que le moteur n'a pas pu lire font rentrer à nouveau, sans refus", () => {
+  const { presence, stop, write, events } = fake();
+  presence.enter();
+  stop(new WidgetApiResponseError("L’appel n’a pas pu être vérifié auprès du serveur Matrix.", {}));
+  vi.runAllTimers();
+  expect(events.refused).not.toHaveBeenCalled();
+  expect(write).toHaveBeenCalledTimes(2);
 });
 
 it("un autre arrêt fait rentrer s'il reste quelqu'un, cinq fois par minute au plus", () => {
