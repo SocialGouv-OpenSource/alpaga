@@ -701,14 +701,19 @@ async fn rien_ne_suit_une_entree_avant_sa_reponse() {
 }
 
 /// Sans réponse à une demande précédente, on ne sait pas ce que le serveur en a
-/// fait : l'entrée est refusée, et la page la refera.
+/// fait : l'entrée est refusée, et la page la refera. La page tient pour définitif un
+/// refus qui commence par « Alpaga », et arrête l'appel : celui-ci n'est qu'une attente,
+/// qui se réessaie comme une coupure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_demande_sans_reponse_fait_refuser_l_entree_suivante() {
     let mut line = line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_secs(5) }).await;
     banc::slow_write(&line.server, Duration::from_millis(900)).await;
     line.leave();
     let entry = line.enter();
-    assert!(line.answer(&entry).await.get("error").is_some());
+    let answer = line.answer(&entry).await;
+    let why = answer["error"]["message"].as_str().expect("un refus");
+    assert!(!why.starts_with("Alpaga "), "{why}");
+    assert!(answer["error"].get("matrix_api_error").is_none(), "{answer}");
     assert_eq!(banc::call_reads(&line.server).await.len(), 0);
 }
 

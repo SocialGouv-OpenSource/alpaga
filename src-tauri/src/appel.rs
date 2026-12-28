@@ -899,6 +899,10 @@ async fn alone(room: &Room) -> bool {
     matches!(tokio::time::timeout(CHECK_DELAY, call_now(room)).await, Ok(Ok(now)) if !now.others)
 }
 
+/// Une attente, et non un refus : la page tient pour définitif ce qui commence par
+/// « Alpaga », et réessaie le reste comme après une coupure.
+const WAITING: &str = "Le serveur Matrix n’a pas encore répondu à une demande précédente.";
+
 /// Passe les demandes de la page au pilote, dans leur ordre. Le pilote les exécute une
 /// à une ; la file, elle, ne juge une entrée qu'une fois les précédentes répondues, et
 /// ne passe rien d'autre avant la réponse à une entrée.
@@ -924,7 +928,7 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
         let state = if entry.is_none() || unanswered.settle(patience.answer).await {
             call_state(&room, &written).await
         } else {
-            Err("Alpaga attend encore la réponse à une demande précédente.")
+            Err(WAITING)
         };
         // Une demande au pilote a une réponse ; une réponse à une des siennes, non.
         let asked = message["requestId"].as_str().filter(|_| message["api"] == "fromWidget").map(str::to_owned);
