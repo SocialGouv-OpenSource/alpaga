@@ -1,6 +1,6 @@
 import { KeyProviderEvent } from "livekit-client";
 import { expect, it } from "vitest";
-import { CallKeys } from "./keys";
+import { CallKeys, Keyring } from "./keys";
 
 const OTHER = "@autre:exemple.fr:LA";
 const OWN = "@moi:exemple.fr:ICI";
@@ -8,7 +8,7 @@ const OWN = "@moi:exemple.fr:ICI";
 const key = (byte: number, size = 32) => new Uint8Array(size).fill(byte);
 
 it("le trousseau est réglé comme MSC4195 le demande", () => {
-  expect(new CallKeys(OWN).getOptions()).toMatchObject({
+  expect(new Keyring().getOptions()).toMatchObject({
     sharedKey: false,
     keySize: 128,
     keyringSize: 256,
@@ -19,7 +19,7 @@ it("le trousseau est réglé comme MSC4195 le demande", () => {
 });
 
 it("les clés d'un participant sont posées dans leur ordre d'arrivée, sous son identité", async () => {
-  const keys = new CallKeys(OWN);
+  const keys = new Keyring();
   const posed: [string | undefined, number | undefined][] = [];
   keys.on(KeyProviderEvent.SetKey, (info) => posed.push([info.participantIdentity, info.keyIndex]));
   for (const index of [3, 0, 255, 1]) void keys.receive(key(index), index, OTHER);
@@ -29,7 +29,7 @@ it("les clés d'un participant sont posées dans leur ordre d'arrivée, sous son
 });
 
 it("un index hors de 0 à 255, ou une clé qui n'a pas la bonne taille, est écarté", async () => {
-  const keys = new CallKeys(OWN);
+  const keys = new Keyring();
   for (const index of [-1, 256, 1.5, Number.NaN]) void keys.receive(key(1), index, OTHER);
   for (const size of [0, 16, 31, 33]) void keys.receive(key(1, size), 0, OTHER);
   await keys.settled();
@@ -57,7 +57,7 @@ it("notre clé ne compte que si elle vient de la présence en cours", async () =
   expect(keys.knows(OWN)).toBe(true);
 
   // Parti, puis revenu pendant qu'un envoi de l'ancienne présence courait encore.
-  keys.forget(OWN);
+  keys.renew();
   room.give(before, OWN);
   await keys.settled();
   expect(keys.knows(OWN)).toBe(false);
@@ -72,4 +72,21 @@ it("notre clé ne compte que si elle vient de la présence en cours", async () =
   room.give({}, OTHER);
   await keys.settled();
   expect(keys.knows(OTHER)).toBe(true);
+});
+
+it("un trousseau neuf par entrée : rien de l'appel quitté ne passe à la salle suivante", async () => {
+  const keys = new CallKeys(OWN);
+  const room = session();
+  keys.follow(room as unknown as Parameters<CallKeys["follow"]>[0]);
+  const own = {};
+  keys.entering(own);
+  room.give(own, OWN);
+  room.give({}, OTHER);
+  await keys.settled();
+  const left = keys.ring;
+  expect(left.getKeys()).toHaveLength(2);
+  keys.renew();
+  expect(keys.ring).not.toBe(left);
+  expect(keys.ring.getKeys()).toEqual([]);
+  expect(keys.knows(OTHER)).toBe(false);
 });

@@ -2,7 +2,7 @@
 // dans la page : ce qui est déchiffré, et ce qui sort d'un envoi.
 
 import { createKeyMaterialFromBuffer, type BaseKeyProvider } from "livekit-client";
-import { CallKeys } from "../../src/page-appel/keys";
+import { Keyring } from "../../src/page-appel/keys";
 import { encryptedRoom as realRoom } from "../../src/page-appel/media";
 
 export type Kind = "audio" | "video";
@@ -110,7 +110,7 @@ export function isTint(colour: number[], wanted: string): boolean {
  * puis avec. Le trousseau, la salle et le fil de chiffrement sont ceux de la page.
  */
 async function wire() {
-  const keys = new CallKeys("seul");
+  const keys = new Keyring();
   const { room: real, stop } = await realRoom(keys);
   const inside = real as unknown as { slots: { e2eeManager: Cryptor }; localParticipant: { identity: string } };
   const cryptor = inside.slots.e2eeManager;

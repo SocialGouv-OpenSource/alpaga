@@ -25,7 +25,7 @@ export interface CallDeps {
     inside(): boolean;
     others(): number;
   };
-  keys: { knows(identity: string): boolean; forget(identity: string): void };
+  keys: { knows(identity: string): boolean; renew(): void };
   /** Une salle chiffrée, connectée sous notre identité. `broken` : son chiffrement a lâché depuis. */
   connect(broken: () => void): Promise<Room>;
   /** Notre identité sur le serveur vidéo : `compte:appareil`. */
@@ -112,7 +112,7 @@ export class Call {
     this.set(phase);
     await this.deps.presence.leave(LEAVE_MS);
     await room?.disconnect(true).catch(() => undefined);
-    this.deps.keys.forget(this.deps.identity);
+    this.deps.keys.renew();
     this.deps.tell("quitte");
   }
 

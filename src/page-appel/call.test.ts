@@ -136,7 +136,7 @@ function fake() {
       inside: () => state.inside,
       others: () => state.others,
     },
-    keys: { knows: () => state.key, forget: vi.fn() },
+    keys: { knows: () => state.key, renew: vi.fn() },
     connect: vi.fn((_broken: () => void) => {
       const room = video();
       prepare(room);

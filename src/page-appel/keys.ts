@@ -17,15 +17,14 @@ const KEYRING = 256;
 /** La taille d'une clé d'appel, telle que matrix-js-sdk la tire. */
 const KEY_BYTES = 32;
 
-export class CallKeys extends BaseKeyProvider {
+/** Le trousseau d'une entrée dans l'appel : celui que LiveKit lit. */
+export class Keyring extends BaseKeyProvider {
   /** Les identités dont une clé est rangée. */
   private readonly known = new Set<string>();
   /** Une clé à la fois : deux clés du même participant gardent leur ordre d'arrivée. */
   private queue: Promise<void> = Promise.resolve();
-  /** Notre présence en cours, telle que la page l'a écrite. */
-  private own?: object;
 
-  constructor(private readonly identity: string) {
+  constructor() {
     super({
       sharedKey: false,
       keySize: 128,
@@ -36,21 +35,6 @@ export class CallKeys extends BaseKeyProvider {
       ratchetWindowSize: 0,
       failureTolerance: -1,
     });
-  }
-
-  /** Range chaque clé de l'appel, la nôtre comprise. À faire avant d'entrer. */
-  follow(session: MatrixRTCSession): void {
-    session.on(MatrixRTCSessionEvent.EncryptionKeyChanged, (key, index, member, identity) => {
-      // Un envoi d'une présence quittée peut aboutir après coup : sa clé, que les autres
-      // n'attendent plus, ne doit ni compter comme la nôtre ni servir à chiffrer.
-      if (identity === this.identity && (member as object) !== this.own) return;
-      void this.receive(key, index, identity);
-    });
-  }
-
-  /** Une présence est écrite : nos clés viennent d'elle désormais. */
-  entering(own: object): void {
-    this.own = own;
   }
 
   receive(key: Uint8Array, index: number, identity: string): Promise<void> {
@@ -76,10 +60,46 @@ export class CallKeys extends BaseKeyProvider {
   knows(identity: string): boolean {
     return this.known.has(identity);
   }
+}
+
+/**
+ * Les clés de l'appel, un trousseau neuf par entrée : LiveKit ne sait pas en retirer une, et
+ * redonne toutes celles d'un trousseau à chaque salle. D'une salle à la suivante après une
+ * coupure, c'est le même.
+ */
+export class CallKeys {
+  ring = new Keyring();
+  /** Notre présence en cours, telle que la page l'a écrite. */
+  private own?: object;
+
+  constructor(private readonly identity: string) {}
+
+  /** Range chaque clé de l'appel, la nôtre comprise. À faire avant d'entrer. */
+  follow(session: MatrixRTCSession): void {
+    session.on(MatrixRTCSessionEvent.EncryptionKeyChanged, (key, index, member, identity) => {
+      // Un envoi d'une présence quittée peut aboutir après coup : sa clé, que les autres
+      // n'attendent plus, ne doit ni compter comme la nôtre ni servir à chiffrer.
+      if (identity === this.identity && (member as object) !== this.own) return;
+      void this.ring.receive(key, index, identity);
+    });
+  }
+
+  /** Une présence est écrite : nos clés viennent d'elle désormais. */
+  entering(own: object): void {
+    this.own = own;
+  }
+
+  knows(identity: string): boolean {
+    return this.ring.knows(identity);
+  }
+
+  settled(): Promise<void> {
+    return this.ring.settled();
+  }
 
   /** Quitter l'appel : la prochaine entrée attend notre nouvelle clé avant de rien publier. */
-  forget(identity: string): void {
-    this.known.delete(identity);
-    if (identity === this.identity) this.own = undefined;
+  renew(): void {
+    this.ring = new Keyring();
+    this.own = undefined;
   }
 }
