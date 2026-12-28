@@ -509,14 +509,13 @@ function FileCard({
   // Le bouton « Écouter » part une fois le son prêt : le focus suit (RGAA 12.8), vers le
   // lecteur, « Réessayer » ou « Télécharger ». Seulement après un clic de la personne.
   const asked = useRef(false);
-  const player = useRef<HTMLVideoElement>(null);
   const playButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
   const unsupportedNote = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!asked.current) return;
-    if (playback.kind === "ready") (playButton.current ?? player.current)?.focus();
+    if (playback.kind === "ready") playButton.current?.focus();
     else if (playback.kind === "failed") retryButton.current?.focus();
     // Au téléphone, le premier bouton pour garder le fichier ; sans lui (iPhone, #469), la
     // phrase qui le dit (#835).
@@ -598,20 +597,16 @@ function FileCard({
           </button>
         )}
       </div>
-      {playback.kind === "ready" &&
-        (playable === "video" ? (
-          <video
-            ref={player}
-            className="attachment-player"
-            src={playback.url}
-            controls
-            autoPlay
-            aria-label={`Vidéo ${name}`}
-            onError={unsupported}
-          />
-        ) : (
-          <MediaPlayer playRef={playButton} src={playback.url} autoPlay label={`Son ${name}`} onError={unsupported} />
-        ))}
+      {playback.kind === "ready" && playable && (
+        <MediaPlayer
+          kind={playable}
+          playRef={playButton}
+          src={playback.url}
+          autoPlay
+          label={`${playable === "video" ? "Vidéo" : "Son"} ${name}`}
+          onError={unsupported}
+        />
+      )}
     </>
   );
 }

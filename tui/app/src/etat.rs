@@ -21,6 +21,7 @@ use crate::{
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
     depart::Depart,
+    epingles::{self, EpinglesConnus, VueEpingles},
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
     hote::Evenement,
@@ -265,6 +266,12 @@ pub enum Action {
     LireLesFichiers {
         room_id: String,
         plus_loin: bool,
+    },
+    /// Épingle un message au canal, ou l'en retire (#1602).
+    Epingler {
+        room_id: String,
+        event_id: String,
+        epingle: bool,
     },
     /// Demande à l'antivirus son verdict sur ces fichiers.
     Analyser(Vec<String>),
@@ -715,6 +722,9 @@ pub struct Appli {
     /// Les fichiers d'un canal, ouverts par « o » ou Ctrl+O (#1587).
     pub partages: Option<Partages>,
     pub(crate) fichiers_connus: Connus,
+    /// Les messages épinglés, ouverts par Ctrl+E (#1602).
+    pub vue_epingles: Option<VueEpingles>,
+    pub(crate) epingles: EpinglesConnus,
     /// Le canal ouvert, et qui y écrit en ce moment (#947).
     pub(crate) ecrivent: (String, Vec<String>),
     /// Les rappels et les messages enregistrés, ouverts par « g » (#944).
@@ -810,6 +820,8 @@ impl Appli {
             membres: None,
             partages: None,
             fichiers_connus: Connus::default(),
+            vue_epingles: None,
+            epingles: EpinglesConnus::default(),
             ecrivent: Default::default(),
             gardes: None,
             rappel: None,
@@ -949,6 +961,14 @@ impl Appli {
             self.membres_recus(json);
             return None;
         }
+        if nom == epingles::EPINGLES {
+            self.epingles_recus(json);
+            return None;
+        }
+        if nom == epingles::EPINGLE {
+            self.epingle_recue(json);
+            return None;
+        }
         if nom == partages::FICHIERS {
             return self.fichiers_recus(json);
         }
@@ -1016,6 +1036,8 @@ impl Appli {
                         self.membres = None;
                         self.partages = None;
                         self.fichiers_connus = Connus::default();
+                        self.vue_epingles = None;
+                        self.epingles = EpinglesConnus::default();
                         self.ecrivent = Default::default();
                         self.gardes = None;
                         self.rappel = None;
@@ -1038,8 +1060,8 @@ impl Appli {
     }
 
     fn messages_recus(&mut self, timeline: Timeline) -> Option<Action> {
-        // La vue des fichiers cache la conversation : rien n'y est lu.
-        let cachee = self.partages.is_some();
+        // Les fichiers et les épinglés cachent la conversation : rien n'y est lu.
+        let cachee = self.partages.is_some() || self.vue_epingles.is_some();
         let vue = [self.canal_ouvert.as_mut(), self.fil_ouvert.as_mut()]
             .into_iter()
             .flatten()
@@ -1048,6 +1070,7 @@ impl Appli {
             vue.choisi = None;
         }
         vue.timeline = timeline;
+        self.epingles.marquer(vue);
         vue.montrer_la_page_attendue();
         if let Some(action) = vue.chercher_le_vise() {
             return Some(action);
@@ -1297,6 +1320,7 @@ impl Appli {
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
             Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
             Session::Ready { .. } if self.membres.is_some() => self.touche_membres(cle, ctrl),
+            Session::Ready { .. } if self.vue_epingles.is_some() => self.touche_epingles(cle, ctrl),
             Session::Ready { .. } if self.partages.is_some() => self.touche_partages(cle, ctrl),
             Session::Ready { .. } if self.zone != Zone::Liste => self.touche_messages(cle, ctrl),
             Session::Ready { verified, keys_missing, .. } => match cle.code {
@@ -1534,6 +1558,7 @@ impl Appli {
         self.gardes = None;
         self.membres = None;
         self.partages = None;
+        self.vue_epingles = None;
         self.jointe = None;
     }
 
@@ -1800,6 +1825,7 @@ impl Appli {
             && self.gardes.is_none()
             && self.membres.is_none()
             && self.partages.is_none()
+            && self.vue_epingles.is_none()
             && self.verification.is_none();
         if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
     }
@@ -2050,6 +2076,14 @@ impl Appli {
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
             KeyCode::Char('o') if ctrl => self.ouvrir_les_fichiers(room_id),
+            KeyCode::Char('e') if ctrl => {
+                self.vue_epingles = Some(VueEpingles { room_id, choisi: 0 });
+                None
+            }
+            KeyCode::Char('p') if !ctrl && self.epinglage().is_some() => {
+                let (epingle, event_id) = (self.epinglage()?, self.en_main()?.event_id.clone()?);
+                self.epingler(room_id, event_id, epingle)
+            }
             KeyCode::Char('n') if ctrl => self.aller_au_nouveau(&room_id),
             KeyCode::Char('p') if ctrl => {
                 if dans_un_fil {
@@ -2317,6 +2351,7 @@ impl Appli {
             || self.depart.is_some()
             || self.position.is_some()
             || self.partages.is_some()
+            || self.vue_epingles.is_some()
             || self.rappel.is_some()
             || self.vote.is_some()
             || self.cloture.is_some()
@@ -2701,6 +2736,18 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
                 let json = serde_json::json!({ "roomId": room_id, "trouves": trouves.ok() }).to_string();
                 let _ = retour.send(Evenement { nom: partages::FICHIERS.to_owned(), json });
+            });
+        }
+        Action::Epingler { room_id, event_id, epingle } => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let fait = service.set_pinned(room_id, event_id, epingle).await;
+                if let Err(e) = &fait {
+                    tracing::warn!("épinglés : {e:#}");
+                }
+                let erreur = fait.err().map(|e| e.to_string());
+                let json = serde_json::json!({ "epingle": epingle, "erreur": erreur }).to_string();
+                let _ = retour.send(Evenement { nom: epingles::EPINGLE.to_owned(), json });
             });
         }
         // Un fichier après l'autre : une longue liste ne presse pas l'antivirus.
