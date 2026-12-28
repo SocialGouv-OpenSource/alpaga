@@ -101,8 +101,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
+      actions: read # « Mac de clippy » : une version est-elle en construction ?
     timeout-minutes: 5
     outputs:
+      mac: ${{ steps.mac.outputs.machine }}
       moteur: ${{ steps.liste.outputs.moteur }}
       interface: ${{ steps.liste.outputs.interface }}
       android: ${{ steps.liste.outputs.android }}
@@ -155,6 +157,28 @@ jobs:
             echo "iphone=$(version=false touche '^src-tauri/gen/apple/|^src-tauri/Info\.ios\.plist$|^src-tauri/tauri\.ios\.conf\.json$|^outils/verifier-iphone\.py$')"
           } | tee -a "$GITHUB_OUTPUT"
 
+      # Une version construit ses binaires sur macos-15-intel, où les machines manquent parfois.
+      # Pendant ce temps, clippy laisse la place et prend macos-26-intel (#1647) : une machine s'y
+      # fige de temps en temps (#1568), mais sur main personne n'attend ces deux jobs. L'arrivée de
+      # la PR de version compte aussi : son build part quelques secondes après.
+      - name: Mac de clippy
+        id: mac
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.liste.outputs.version }}
+        run: |
+          machine=macos-15-intel
+          if [ "$VERSION" = true ]; then
+            machine=macos-26-intel
+          elif ! en_cours=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?per_page=20" \
+            --jq '[.workflow_runs[] | select(.status != "completed" and (.head_branch | startswith("v")))] | length'); then
+            echo "::warning::Builds en cours illisibles : clippy reste sur $machine."
+          elif [ "$en_cours" -gt 0 ]; then
+            machine=macos-26-intel
+          fi
+          echo "machine=$machine" | tee -a "$GITHUB_OUTPUT"
+
       # Sur main, le moteur, Windows et Android ne tournent que pour refaire leur cache de Rust
       # (#1223). La comparaison part du dernier lancement réussi sur main, pas du commit précédent :
       # la file fusionne parfois plusieurs PR d'un coup, et un échec laisse le cache à refaire.
@@ -205,13 +229,14 @@ jobs:
   # perdent le réseau (#1568), et le même Xcode que les versions (build.yml).
   iphone:
     name: Code de l'iPhone (clippy)
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: changements
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     # Sur main, seul le dernier commit compte : un commit plus récent annule ce job, en file ou
     # en cours. Ailleurs, un groupe par lancement : rien n'est annulé ici.
     concurrency:
       group: ${{ github.workflow }}-iphone-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    runs-on: macos-15-intel
+    runs-on: ${{ needs.changements.outputs.mac || 'macos-15-intel' }} # « Mac de clippy » (#1647)
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 60
@@ -410,8 +435,9 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-mac-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: true
-    # La même image et le même Xcode que les versions (#1568, build.yml).
-    runs-on: macos-15-intel
+    # La même image et le même Xcode que les versions (#1568, build.yml), sauf pendant une version
+    # (« Mac de clippy », #1647).
+    runs-on: ${{ needs.changements.outputs.mac || 'macos-15-intel' }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 25
