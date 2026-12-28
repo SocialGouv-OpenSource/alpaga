@@ -201,7 +201,8 @@ jobs:
   # Pas sur les PR : sur main et à la demande seulement (voir en tête).
   # Mac Intel (#367) : l'après-midi, GitHub manque de Mac arm64 et abandonne des jobs au bout
   # d'environ 40 minutes. clippy vise l'iPhone de la même façon depuis un Mac Intel. Son cache
-  # de Rust lui est propre.
+  # de Rust lui est propre. macos-15-intel et non macos-26-intel, dont les machines se figent ou
+  # perdent le réseau (#1568), et le même Xcode que les versions (build.yml).
   iphone:
     name: Code de l'iPhone (clippy)
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
@@ -210,11 +211,12 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-iphone-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'push' }}
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 60
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -408,11 +410,13 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-mac-${{ github.event_name == 'push' && github.ref || github.run_id }}
       cancel-in-progress: true
-    runs-on: macos-26-intel
+    # La même image et le même Xcode que les versions (#1568, build.yml).
+    runs-on: macos-15-intel
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 25
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps: *clippy-mac
@@ -838,7 +842,7 @@ jobs:
     name: Glisser-déposer sur macOS
     needs: changements
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.changements.outputs.interface != 'false')) }}
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel # macos-26-intel se fige ou ralentit parfois (#1566, #1568)
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 20

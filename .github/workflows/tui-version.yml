@@ -16,7 +16,7 @@ jobs:
   # croisé depuis un Mac Intel de GitHub, une machine neuve, d'un autre
   # réservoir que les Mac arm64, qui manquent : compter une heure (0.4.12, 0.4.19), d'où la limite
   # de 110 min. Sans cache de Rust : rien n'en écrit pour elle, et la place manque au dépôt (10 Go
-  # en tout).
+  # en tout). La même image et le même Xcode que les versions (#1568, build.yml).
   tui:
     name: TUI (${{ matrix.nom }})
     strategy:
@@ -27,10 +27,12 @@ jobs:
             cible: x86_64-unknown-linux-gnu
           - nom: alpaga-tui-macos-arm64
             cible: aarch64-apple-darwin
-    runs-on: ${{ matrix.nom == 'alpaga-tui-linux-x64' && 'ubuntu-22.04' || 'macos-26-intel' }}
+    runs-on: ${{ matrix.nom == 'alpaga-tui-linux-x64' && 'ubuntu-22.04' || 'macos-15-intel' }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 110
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer # sans effet sous Linux
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
