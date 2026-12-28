@@ -28,7 +28,7 @@ const toucher = async (texte: string) => {
 const epingles = (canal: string) => (getState().pins[canal]?.items ?? []).map((m) => m.eventId);
 /** Ce que le moteur dit du droit d'épingler dans un canal. */
 const droit = (canal: string, canPin: boolean) =>
-  act(async () => setState({ pins: { ...getState().pins, [canal]: { items: [], canPin } } }));
+  act(async () => setState({ pins: { ...getState().pins, [canal]: { items: [], canPin, complete: true } } }));
 
 /** Le premier message texte du canal, sa timeline chargée. */
 async function premierTexte(canal: string) {
