@@ -1674,7 +1674,10 @@ async function bind() {
     syncStatus: onSyncStatus,
     syncResuming: onSyncResuming,
     menu: onMenu,
-    typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
+    // Reçu après la fermeture du canal, un nom y resterait jusqu’au retour (#1614).
+    typing: ({ roomId, names }) => {
+      if (openInEngine.has(roomId)) setState((s) => ({ typing: { ...s.typing, [roomId]: names } }));
+    },
   });
 }
 
@@ -2244,8 +2247,19 @@ let visited: string[] = [];
  */
 const openInEngine = new Set<string>();
 
+/**
+ * Canal fermé dans le moteur : plus personne ne dira qui cesse d’y écrire (#1614). Au retour, la
+ * ligne « … écrit » repart de rien.
+ */
+function forgetWriters(roomId: string) {
+  if (!state.typing[roomId]) return;
+  const { [roomId]: _gone, ...typing } = state.typing;
+  setState({ typing });
+}
+
 function closeInEngine(roomId: string): Promise<void> {
   openInEngine.delete(roomId);
+  forgetWriters(roomId);
   return backend.timelineClose(roomId, null);
 }
 
@@ -3532,6 +3546,7 @@ export async function backToLive(roomId: string) {
   const key = tlKey(roomId, null);
   if (!state.timelines[key]?.focus) return;
   setTimeline(key, { focus: null, loading: true });
+  forgetWriters(roomId);
   try {
     await backend.timelineClose(roomId, null);
     if (state.channelId !== roomId) return;
