@@ -55,7 +55,10 @@ fn check_call_page() {
     let index = page.join("index.html");
     println!("cargo::rerun-if-changed={}", index.display());
     if !index.is_file() {
-        println!("cargo::error={} absent : l'app n'aurait pas sa page d'appel. Lancer `npm run build` d'abord.", index.display());
+        println!(
+            "cargo::error={} absent : l'app n'aurait pas sa page d'appel. Lancer `npm run build` d'abord.",
+            index.display()
+        );
     }
 }
 
