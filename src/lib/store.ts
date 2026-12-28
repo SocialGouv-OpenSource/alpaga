@@ -2303,6 +2303,8 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
     openInEngine.delete(roomId);
     setTimeline(key, { loading: false, error: errorText(e) });
   }
+  // Quitté avant de s’ouvrir (#1549) : personne n’a vu ses messages, ils restent non lus.
+  if (state.channelId !== roomId) return;
   void loadRights(roomId);
   // Ouvert d’office alors que personne ne le voit (#1483) : il sera lu au retour sur la fenêtre
   // (`markCurrentRead`).

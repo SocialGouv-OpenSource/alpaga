@@ -4,12 +4,15 @@
 //! mobile Tchap.
 
 use std::{
-    collections::{HashMap, HashSet, hash_map::DefaultHasher},
+    collections::{
+        HashMap, HashSet,
+        hash_map::{DefaultHasher, Entry},
+    },
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -153,6 +156,8 @@ pub(crate) mod opengraph;
 mod other_server;
 #[cfg(test)]
 mod other_server_tests;
+#[cfg(test)]
+mod ouverture_tests;
 #[cfg(test)]
 mod panne_tests;
 mod photos;
@@ -303,6 +308,10 @@ struct Focused {
 /// Messages chargés autour du message visé (#614), de chaque côté.
 const FOCUS_CONTEXT: u16 = 20;
 
+/// Ouverture en cours d'un canal ou d'un fil (#1549) : le SDK attend parfois le serveur
+/// pour construire sa timeline. Passe à vrai si on le ferme entre-temps.
+type Opening = watch::Sender<bool>;
+
 struct Active {
     client: Client,
     sync: Arc<SyncService>,
@@ -312,6 +321,8 @@ struct Active {
     notification_settings: NotificationSettings,
     tasks: Vec<tauri::async_runtime::JoinHandle<()>>,
     timelines: HashMap<String, TimelineHandle>,
+    /// Canaux et fils en train de s'ouvrir (#1549).
+    openings: HashMap<String, Weak<Opening>>,
     /// Fichiers des canaux (#671) : un Timeline à part, fils compris, que le
     /// panneau « Fichiers » fait remonter. Gardé pour la séance.
     files: HashMap<String, Arc<Timeline>>,
@@ -321,6 +332,18 @@ struct Active {
     /// Synthèse (#1021) : l'exécution en cours et la tâche du rythme.
     #[cfg(all(desktop, not(sans_tauri)))]
     digest: digest::Slot,
+}
+
+impl Active {
+    /// Arrête les canaux et les fils ouverts, et ceux en train de s'ouvrir.
+    fn stop_timelines(&self) {
+        for handle in self.timelines.values() {
+            handle.abort();
+        }
+        for opening in self.openings.values().filter_map(Weak::upgrade) {
+            opening.send_replace(true);
+        }
+    }
 }
 
 /// Connexion qui attend le retour du navigateur.
@@ -1017,6 +1040,7 @@ impl MatrixService {
             notification_settings,
             tasks,
             timelines: HashMap::new(),
+            openings: HashMap::new(),
             files: HashMap::new(),
             store_dir,
             passphrase,
@@ -1628,9 +1652,7 @@ impl MatrixService {
             for task in &active.tasks {
                 task.abort();
             }
-            for handle in active.timelines.values() {
-                handle.abort();
-            }
+            active.stop_timelines();
             // Synthèse : les listes des modèles en cours tiennent la clé ; elles
             // s'arrêtent avant l'effacement de la base qui la range.
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -1944,9 +1966,7 @@ impl MatrixService {
             for task in &active.tasks {
                 task.abort();
             }
-            for handle in active.timelines.values() {
-                handle.abort();
-            }
+            active.stop_timelines();
             #[cfg(all(desktop, not(sans_tauri)))]
             let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -3045,45 +3065,88 @@ impl MatrixService {
         format!("{room_id}#pins")
     }
 
-    pub async fn timeline_open(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
-        let key = Self::key(&room_id, thread_root.as_deref());
-        let mut guard = self.active.lock().await;
-        let active = guard.as_mut().context("non connecté")?;
-        if let Some(handle) = active.timelines.get(&key) {
-            let items = handle.timeline.items().await;
-            self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
-            if thread_root.is_none()
-                && let Some(pins) = active.timelines.get(&Self::pins_key(&room_id))
-            {
-                let pins = pins.timeline.clone();
-                let this = self.clone();
-                tauri::async_runtime::spawn(async move {
-                    let items = pins.items().await;
-                    this.emit_pins(&pins, &items).await;
-                });
-            }
-            return Ok(());
-        }
-        let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
-        let focus = match &thread_root {
+    /// La timeline d'un canal, sans les réponses des fils, ou celle d'un fil.
+    fn live_focus(thread_root: Option<&str>) -> Result<TimelineFocus> {
+        Ok(match thread_root {
             Some(root) => TimelineFocus::Thread { thread_id: EventId::parse(root)? },
             None => TimelineFocus::Live { hide_threaded_events: true },
-        };
+        })
+    }
+
+    async fn build_timeline(room: &Room, focus: TimelineFocus) -> Result<Arc<Timeline>> {
         // Les accusés posés sur un changement de membre passent au message
         // précédent : l'interface ne les affiche que sur les messages.
-        let timeline = Arc::new(
-            room.timeline_builder()
-                .with_focus(focus)
-                .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
-                .build()
-                .await
-                .context("ouverture du canal")?,
-        );
-        let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), thread_root.clone()));
-        // Qui écrit : `m.typing` vaut pour tout le salon, fils compris ; on le suit avec le canal.
-        let typing = thread_root.is_none().then(|| tauri::async_runtime::spawn(self.clone().typing_task(room.clone())));
-        active.timelines.insert(key, TimelineHandle { timeline: timeline.clone(), task, typing });
-        tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
+        let timeline = room
+            .timeline_builder()
+            .with_focus(focus)
+            .track_read_marker_and_receipts(TimelineReadReceiptTracking::MessageLikeEvents)
+            .build()
+            .await
+            .context("ouverture du canal")?;
+        Ok(Arc::new(timeline))
+    }
+
+    /// Ouvre un canal ou un fil. Sa timeline se construit sans le verrou de la session
+    /// (#1549) : quand le serveur tarde, seul ce canal attend. Une seconde ouverture
+    /// attend la première ; une fermeture arrête les deux.
+    pub async fn timeline_open(self: Arc<Self>, room_id: String, thread_root: Option<String>) -> Result<()> {
+        let key = Self::key(&room_id, thread_root.as_deref());
+        let focus = Self::live_focus(thread_root.as_deref())?;
+        let opening = Arc::new(Opening::new(false));
+        let room = loop {
+            let mut guard = self.active.lock().await;
+            let active = guard.as_mut().context("non connecté")?;
+            if let Some(handle) = active.timelines.get(&key) {
+                let items = handle.timeline.items().await;
+                self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
+                if thread_root.is_none()
+                    && let Some(pins) = active.timelines.get(&Self::pins_key(&room_id))
+                {
+                    let pins = pins.timeline.clone();
+                    let this = self.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let items = pins.items().await;
+                        this.emit_pins(&pins, &items).await;
+                    });
+                }
+                return Ok(());
+            }
+            // Seul un abonnement est gardé : la première ouverture se finit quand elle lâche
+            // son signal, qu'une référence d'ici retiendrait.
+            let first = active.openings.get(&key).and_then(Weak::upgrade).map(|first| first.subscribe());
+            if let Some(mut first) = first {
+                drop(guard);
+                if first.wait_for(|closed| *closed).await.is_ok() {
+                    return Ok(());
+                }
+                // Ouvert, ou refusé : on reprend du début.
+                continue;
+            }
+            let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
+            active.openings.insert(key.clone(), Arc::downgrade(&opening));
+            break room;
+        };
+        let mut closed = opening.subscribe();
+        let timeline = tokio::select! {
+            built = Self::build_timeline(&room, focus) => built?,
+            _ = closed.wait_for(|closed| *closed) => return Ok(()),
+        };
+        let mut guard = self.active.lock().await;
+        let active = guard.as_mut().context("non connecté")?;
+        // Fermé juste à la fin, ou session remplacée : cette ouverture n'est plus attendue.
+        if !active.openings.get(&key).is_some_and(|current| current.as_ptr() == Arc::as_ptr(&opening)) {
+            return Ok(());
+        }
+        active.openings.remove(&key);
+        // Ouvert entre-temps sur un message (`timeline_focus`) : cette timeline-là reste.
+        if let Entry::Vacant(place) = active.timelines.entry(key) {
+            let task = tauri::async_runtime::spawn(self.clone().timeline_task(timeline.clone(), thread_root.clone()));
+            // Qui écrit : `m.typing` vaut pour tout le salon, fils compris ; on le suit avec le canal.
+            let typing =
+                thread_root.is_none().then(|| tauri::async_runtime::spawn(self.clone().typing_task(room.clone())));
+            place.insert(TimelineHandle { timeline: timeline.clone(), task, typing });
+            tauri::async_runtime::spawn(self.clone().load_names(timeline, thread_root.clone()));
+        }
         if thread_root.is_none() {
             // Abonnement au salon ouvert, comme dans Element X : la
             // synchronisation y envoie plus de messages récents et l'état
@@ -3130,6 +3193,9 @@ impl MatrixService {
         // n'avance pas jusqu'à lui, ce qui la ferait reculer.
         let focused = self.focused.lock().unwrap().remove(&key).is_some();
         if let Some(active) = self.active.lock().await.as_mut() {
+            if let Some(opening) = active.openings.remove(&key).and_then(|opening| opening.upgrade()) {
+                opening.send_replace(true);
+            }
             let pins = thread_root.is_none().then(|| active.timelines.remove(&Self::pins_key(&room_id))).flatten();
             let main = active.timelines.remove(&key);
             // En quittant le canal, la dernière position lue (m.fully_read,
@@ -3307,7 +3373,13 @@ impl MatrixService {
             return Ok(timeline);
         }
         self.clone().timeline_open(room_id.to_owned(), thread.map(str::to_owned)).await?;
-        existing(&*self.active.lock().await).context("timeline indisponible")
+        if let Some(timeline) = existing(&*self.active.lock().await) {
+            return Ok(timeline);
+        }
+        // Fermé pendant son ouverture (#1549) : l'action demandée, un envoi par exemple, se
+        // fait quand même. Sur une timeline à part : le canal, quitté, ne se rouvre pas.
+        let room = self.client().await?.get_room(&RoomId::parse(room_id)?).context("salon introuvable")?;
+        Self::build_timeline(&room, Self::live_focus(thread)?).await
     }
 
     async fn timeline_task(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>) {
@@ -3921,23 +3993,27 @@ impl MatrixService {
     /// panneau le demande. Sans `more`, la liste déjà trouvée, avec les fichiers
     /// arrivés depuis.
     pub async fn room_files(self: Arc<Self>, room_id: String, more: bool) -> Result<RoomFiles> {
-        let timeline = {
-            let mut guard = self.active.lock().await;
-            let active = guard.as_mut().context("non connecté")?;
+        let known = {
+            let guard = self.active.lock().await;
+            let active = guard.as_ref().context("non connecté")?;
             match active.files.get(&room_id) {
-                Some(timeline) => timeline.clone(),
+                Some(timeline) => Ok(timeline.clone()),
                 None => {
                     let room = active.client.get_room(&RoomId::parse(&room_id)?).context("salon introuvable")?;
-                    let timeline = Arc::new(
-                        room.timeline_builder()
-                            .with_focus(TimelineFocus::Live { hide_threaded_events: false })
-                            .build()
-                            .await
-                            .context("fichiers du canal")?,
-                    );
-                    active.files.insert(room_id.clone(), timeline.clone());
-                    timeline
+                    Err((room, active.store_dir.clone()))
                 }
+            }
+        };
+        let timeline = match known {
+            Ok(timeline) => timeline,
+            Err((room, store_dir)) => {
+                // Sans le verrou, comme `timeline_open` (#1549) : le serveur peut tarder.
+                let focus = TimelineFocus::Live { hide_threaded_events: false };
+                let built = room.timeline_builder().with_focus(focus).build().await.context("fichiers du canal")?;
+                let mut guard = self.active.lock().await;
+                // Pas dans une session ouverte entre-temps : elle a sa propre base.
+                let active = guard.as_mut().filter(|active| active.store_dir == store_dir).context("non connecté")?;
+                active.files.entry(room_id.clone()).or_insert_with(|| Arc::new(built)).clone()
             }
         };
         let mut at_start = more && timeline.paginate_backwards(FILES_PAGE).await.context("historique du canal")?;
