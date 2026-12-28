@@ -306,3 +306,35 @@ test("plein écran d'une vidéo : nos commandes y restent, et on en sort (#1484)
   await expect(bouton).toBeFocused();
   await expect.poll(async () => (await lecteur.locator("video").boundingBox())!.width).toBeCloseTo(avant.width, 0);
 });
+
+test("vitesse : le bouton passe à 1,5× puis 2×, et le son suivant garde ce choix (#1572)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const lecteur = await ecouter(page, 80);
+  const son = lecteur.locator("audio");
+  /** Secondes de son lues par seconde écoulée. */
+  const vitesse = () =>
+    son.evaluate(async (el: HTMLAudioElement) => {
+      const [temps, position] = [performance.now(), el.currentTime];
+      await new Promise((fini) => setTimeout(fini, 2000));
+      return ((el.currentTime - position) * 1000) / (performance.now() - temps);
+    });
+  const bouton = lecteur.getByRole("button", { name: /^Vitesse de lecture/ });
+  await expect(bouton).toHaveAccessibleName(/^Vitesse de lecture\s: 1×$/);
+  await bouton.focus();
+  await page.keyboard.press("Enter");
+  await expect(bouton).toHaveAccessibleName(/1,5×$/);
+  await expect(page.getByText(/^Vitesse de lecture\s: 1,5×$/)).toBeAttached();
+  await page.keyboard.press("Enter");
+  await expect(bouton).toHaveText("2×");
+  await expect(bouton).toBeFocused();
+  await expect(son).toHaveJSProperty("preservesPitch", true);
+  await expect.poll(vitesse, { timeout: 15_000 }).toBeGreaterThan(1.7);
+  await lecteur.getByRole("button", { name: "Pause" }).click();
+
+  const suivant = await lire(page, { nom: "suite.wav", type: "audio/wav", base64: silence(60) }, "Écouter", "Son");
+  await expect(suivant.locator("audio")).toHaveJSProperty("playbackRate", 2);
+  const autre = suivant.getByRole("button", { name: /^Vitesse de lecture/ });
+  await expect(autre).toHaveText("2×");
+  await autre.click();
+  await expect(autre).toHaveText("1×");
+});
