@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   channelById,
@@ -2606,7 +2606,10 @@ function DoNotDisturbDialog() {
                 className="btn btn-secondary"
                 autoFocus={i === 0}
                 onClick={() => {
-                  void startDoNotDisturb(choice.until());
+                  // Au téléphone (#959), l'heure de fin se dit : le bureau la montre dans le menu du compte.
+                  void startDoNotDisturb(choice.until()).then((quiet) => {
+                    if (quiet && IS_MOBILE) notify(`Ne pas déranger ${doNotDisturbEnd(quiet.until)}.`);
+                  });
                   closeModal();
                 }}
               >
@@ -4225,6 +4228,13 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
   );
 }
 
+/** Épinglés d’un canal pas encore tous lus au bout de ce temps : la fenêtre fait comme s’il n’avait pas de salle (#1382). */
+const PINS_WAIT_MS = 5000;
+/** Canaux dont les épinglés ont déjà tardé une fois pendant cette session : on ne les attend plus (#1382). */
+const gaveUpChannels = new Set<string>();
+/** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
+const RECHERCHE = "Recherche d’une salle Visio déjà associée…";
+
 /**
  * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
  * clic depuis l’en-tête. Le lien est envoyé dans le canal et épinglé : Tchap
@@ -4232,7 +4242,7 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
  */
 export function VisioDialog() {
   const { roomId, where, direct } = useModalChannel();
-  const { visio, canPin, loaded } = useChannelLinks(roomId);
+  const { visio, canPin, loaded, complete } = useChannelLinks(roomId);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -4241,6 +4251,64 @@ export function VisioDialog() {
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
   const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
+  // À l’ouverture, le focus va au bouton « Lancer » quand on sait qu’aucune salle n’est associée,
+  // et au champ sinon : salle connue, ou épinglés pas encore tous lus — un bouton qui se montrerait
+  // alors pourrait disparaître, et le focus avec lui (#1382).
+  const [launchAtOpen] = useState(() => complete && !room);
+  // Épinglés pas encore tous lus (#1382), et aucune salle connue : une salle est peut-être déjà
+  // associée, on ne propose pas d’en lancer une autre tant qu’on ne sait pas. Une salle qui
+  // arrive y met fin, sa lecture finie ou pas. Si rien n’arrive, lancer redevient possible au
+  // bout d’un temps, une fois par canal et par session.
+  const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
+  const waitedEnough = gaveUpOn === roomId || (!!roomId && gaveUpChannels.has(roomId));
+  useEffect(() => {
+    if (complete || room || !roomId || gaveUpChannels.has(roomId)) return;
+    const timer = window.setTimeout(() => {
+      gaveUpChannels.add(roomId);
+      setGaveUpOn(roomId);
+    }, PINS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [complete, room, roomId]);
+  // Une fois la lecture dite finie pour ce canal, la fenêtre n’attend plus : un message qui
+  // s’épingle ensuite la dit un instant inachevée, et « Lancer » qui a le focus ne doit pas
+  // disparaître pour rien (#1382).
+  const completeSeen = useRef(false);
+  if (complete) completeSeen.current = true;
+  const waiting = !!roomId && !complete && !room && !waitedEnough && !completeSeen.current;
+  // Ce qu’il y a à dire du résultat, une fois qu’on le connaît ou qu’on a cessé de l’attendre.
+  const result = room
+    ? `Salle ${room} déjà associée à ${direct ? "cette conversation" : "ce canal"}.`
+    : complete
+      ? "Vous pouvez lancer une réunion Visio."
+      : waitedEnough
+        ? `Les messages épinglés de ${direct ? "cette conversation" : "ce canal"} tardent à arriver. Vous pouvez lancer une réunion Visio.`
+        : null;
+  // Annonces (RGAA 7.5), par la région de l’app : la recherche si elle dure, puis son résultat,
+  // seulement quand la fenêtre a attendu. Le paragraphe visible n’est pas une région `status` :
+  // montée avec son texte, elle n’est pas toujours lue, ou l’est deux fois (#1474).
+  const waited = useRef(false);
+  useEffect(() => {
+    if (!waiting) return;
+    waited.current = true;
+    const dit = window.setTimeout(() => announce(RECHERCHE), 500);
+    return () => window.clearTimeout(dit);
+  }, [waiting]);
+  // Un résultat se dit une fois : la salle qui arrive met fin à l’attente et se dit, lue ou pas ;
+  // la lecture finie ensuite n’a rien de nouveau. Après une attente abandonnée, seule une salle
+  // qui arrive encore en est une.
+  const said = useRef<string | null>(null);
+  useEffect(() => {
+    if (waiting || !waited.current || result === null || said.current === result) return;
+    if (said.current !== null && !room) return;
+    said.current = result;
+    announce(result);
+  }, [result, waiting, room]);
+  // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
+  // de « Fermer », premier bouton de la fenêtre.
+  const join = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (room && focusIsLost()) join.current?.focus();
+  }, [room]);
 
   const finish = (failure: string | null) => {
     setBusy(false);
@@ -4285,7 +4353,12 @@ export function VisioDialog() {
                 <div className="link-card-title ellipsis">Salle {room}</div>
                 <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
               </div>
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => openExternal(visio.href)}>
+              <button
+                ref={join}
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => openExternal(visio.href)}
+              >
                 Rejoindre
               </button>
               {canPin && (
@@ -4295,7 +4368,8 @@ export function VisioDialog() {
               )}
             </div>
           )}
-          {!room && (
+          {waiting && <p style={{ margin: 0 }}>{RECHERCHE}</p>}
+          {!room && !waiting && (
             <div className="link-card">
               <div className="link-card-text">
                 <div className="link-card-title">Lancer une réunion Visio maintenant</div>
@@ -4306,7 +4380,7 @@ export function VisioDialog() {
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                autoFocus
+                autoFocus={launchAtOpen}
                 disabled={busy}
                 onClick={() => void launch()}
               >
@@ -4333,7 +4407,7 @@ export function VisioDialog() {
               id="visio-link"
               className="field"
               value={input}
-              autoFocus={!!room}
+              autoFocus={!launchAtOpen}
               autoComplete="off"
               spellCheck={false}
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"

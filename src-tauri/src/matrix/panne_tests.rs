@@ -649,6 +649,36 @@ async fn deconnexion_pendant_une_panne() {
     assert_eq!(bench.stores(), Vec::<String>::new(), "base gardée");
 }
 
+/// La base ne s'efface pas à la déconnexion (#1612), comme sous Windows quand un de ses
+/// fichiers est encore ouvert ; ici, un dossier protégé. L'écran de connexion arrive quand
+/// même, et la base part au lancement suivant, même si le trousseau ne se lit pas alors.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn base_qui_ne_s_efface_pas_a_la_deconnexion() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let serveur = Serveur::new(false).await;
+    let mut bench = session_verifiee(&serveur).await;
+    relancer(&mut bench).await;
+    deconnexion_acceptee(&serveur).await;
+    let base = bench.stores_dir().join(&bench.stores()[0]);
+    let protege = base.join("protege");
+    fs::create_dir(&protege).unwrap();
+    fs::write(protege.join("fichier"), b"").unwrap();
+    fs::set_permissions(&protege, fs::Permissions::from_mode(0o500)).unwrap();
+
+    let etat = deconnecter(&bench).await;
+    assert_eq!(etat["kind"], "loggedOut");
+    let restee = base.exists();
+    fs::set_permissions(&protege, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(restee, "base effacée malgré le dossier protégé : l'essai ne prouve rien");
+
+    bench.add_store("autre-base");
+    bench.lock_keyring();
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    assert_eq!(bench.stores(), ["autre-base"], "seule la base qui devait s'effacer part");
+}
+
 /// Une recherche par e-mail attend le jeton du serveur d'identité pendant la panne : la
 /// déconnexion n'attend pas ce jeton (#1608).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

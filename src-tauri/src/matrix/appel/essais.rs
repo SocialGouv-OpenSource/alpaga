@@ -11,7 +11,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, MockServer, ResponseTemplate,
-            matchers::{body_json, body_partial_json, method, path, path_regex},
+            matchers::{body_json, body_partial_json, method, path, path_regex, query_param},
         },
     },
     widget::WidgetDriverHandle,
@@ -443,6 +443,97 @@ pub(crate) async fn page_before_rights() -> (FauxServeur, FakePage) {
     page.ask("content_loaded", json!({})).await;
     page._bench = Some(bench);
     (server, page)
+}
+
+/// Ce qu'il faut pour brancher la file de l'onglet sur le vrai pilote : une page qui a
+/// ses droits d'envoyer sa présence et de programmer son départ. La session vit tant
+/// que la garde, le dernier élément, est là.
+pub(crate) async fn line_to_the_driver() -> (FauxServeur, WidgetDriverHandle, [String; 2], Room, impl Sized) {
+    let me = own_id();
+    let own = format!("_{me}_{DEVICE}_m.call");
+    let wanted = [
+        &format!("org.matrix.msc2762.send.state_event:{CALL_MEMBER}#{own}"),
+        "org.matrix.msc4157.send.delayed_event",
+        "org.matrix.msc4157.update_delayed_event",
+    ];
+    let (server, page) = page_in_call(&wanted.iter().map(|w| &**w).collect::<Vec<_>>()).await;
+    let bench = page._bench.unwrap();
+    let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
+    (server, page.handle, [page.widget_id, own], room, bench)
+}
+
+/// Ce que le serveur répond désormais à qui lit les présences d'appel, au bout de
+/// `after` : un autre participant, notre présence, ou rien.
+pub(crate) async fn call_says(server: &MatrixMockServer, others: bool, ours: bool, after: Duration) {
+    let me = own_id().to_string();
+    let mut events = Vec::new();
+    if others {
+        events.push(presence(OTHER, "AUTRE", "https://jetons.exemple.fr"));
+    }
+    if ours {
+        events.push(presence(&me, DEVICE, "https://jetons.exemple.fr"));
+    }
+    let rooms = json!({ ROOM: { "required_state": events } });
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .and(body_partial_json(json!({ "conn_id": CALL_READ })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pos": "1", "rooms": rooms })).set_delay(after))
+        // Devant la réponse vide que le banc donne à la synchronisation de l'app.
+        .with_priority(1)
+        // Une lecture : la suivante peut répondre autre chose.
+        .up_to_n_times(1)
+        .mount(server.server())
+        .await;
+}
+
+/// La prochaine écriture d'état n'a sa réponse qu'au bout de `after`.
+pub(crate) async fn slow_write(server: &MatrixMockServer, after: Duration) {
+    Mock::given(method("PUT"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/state/.+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "event_id": SENT })).set_delay(after))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(server.server())
+        .await;
+}
+
+/// Le serveur accepte le prochain départ programmé sous ce numéro, et tout ce qui
+/// le change ensuite.
+pub(crate) async fn delayed_departures(server: &MatrixMockServer, delay_id: &str) {
+    Mock::given(method("PUT"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/state/.+$"))
+        .and(query_param("org.matrix.msc4140.delay", "8000"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "delay_id": delay_id })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex("^/_matrix/client/unstable/org.matrix.msc4140/delayed_events/.+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server.server())
+        .await;
+}
+
+/// Les adresses des demandes qui changent un départ programmé.
+pub(crate) async fn delayed_updates(server: &MatrixMockServer) -> Vec<String> {
+    let requests = server.server().received_requests().await.unwrap();
+    let paths = requests.iter().map(|request| request.url.path());
+    paths.filter(|path| path.contains("delayed_events")).map(str::to_owned).collect()
+}
+
+/// Une session dont le serveur refuse le retrait de la présence : la clé à retirer,
+/// et le service qui l'essaie. La session vit tant que la garde est là.
+pub(crate) async fn leaving_refused() -> (FauxServeur, String, std::sync::Arc<MatrixService>, impl Sized) {
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    Mock::given(method("PUT"))
+        .and(path_regex("^/_matrix/client/v3/rooms/.+/state/.+$"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "non" })))
+        .mount(server.server())
+        .await;
+    let [key, _] = own_device_keys(&UserId::parse(own_id()).unwrap(), device_id!("MYD3V1C31D"));
+    (server, key, bench.service.clone(), bench)
 }
 
 /// Les écritures reçues par le serveur dont l'adresse contient ce morceau.

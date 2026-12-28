@@ -40,3 +40,31 @@ test("programmer un rappel depuis la feuille d'un message, le voir dans Compte, 
   await expect(panneau.getByRole("listitem")).toHaveCount(0);
   await expect(panneau).toContainText("Appuyez longuement sur un message");
 });
+
+test("« Rappels » : toucher un rappel referme la vue et montre son message (#1538)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page
+    .getByRole("region", { name: "Canaux" })
+    .getByRole("button", { name: /^général(,|$)/ })
+    .tap();
+  const canal = page.getByRole("region", { name: "#général" });
+  const message = canal.locator(".msg[data-id]").filter({ hasText: "tu nous fais le point" }).first();
+  await message.getByRole("button", { name: "Plus d’actions" }).focus();
+  await page.keyboard.press("Enter");
+  const feuille = page.getByRole("dialog", { name: "Actions du message" });
+  await feuille.getByRole("button", { name: "Me le rappeler…" }).tap();
+  const fenetre = page.getByRole("dialog", { name: "Me le rappeler" });
+  await fenetre.getByRole("button", { name: "Dans 1 heure" }).tap();
+  await expect(fenetre).toBeHidden();
+
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await page.getByRole("navigation", { name: "Sections" }).getByRole("button", { name: /^Compte/ }).tap();
+  await page.getByRole("region", { name: "Compte" }).getByRole("button", { name: "Rappels (1)" }).tap();
+  const panneau = page.getByRole("complementary", { name: "Rappels" });
+
+  // Toucher le rappel : la vue s'efface, et le canal paraît, le message en vue.
+  await panneau.getByRole("button", { name: /tu nous fais le point/ }).tap();
+  await expect(panneau).toBeHidden();
+  await expect(canal).toBeVisible();
+  await expect(message).toBeInViewport();
+});

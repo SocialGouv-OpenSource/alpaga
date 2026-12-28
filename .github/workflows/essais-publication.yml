@@ -37,6 +37,8 @@ on:
       - devbox.json
       - devbox.lock
       - outils/verifier-adr*
+      - outils/verifier.sh
+      - outils/verifier.essai.sh
   workflow_dispatch:
 
 permissions: {}
@@ -96,6 +98,9 @@ jobs:
       # Dans des dossiers d'ADR fabriqués : la logique du contrôle des numéros (#1321).
       - name: Numéros d'ADR uniques, cas fabriqués
         run: outils/verifier-adr.essai.sh
+
+      - name: Suites lancées par npm run verifier, cas fabriqués
+        run: outils/verifier.essai.sh
 
       # Avec un faux gh et un petit dépôt fabriqué : aucun cache n'est lu ni effacé.
       - name: Ménage des caches et dépendances changées, cas fabriqués

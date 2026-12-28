@@ -34,7 +34,8 @@ fn l_onglet_d_appel_est_eteint() {
     assert!(registre::all().iter().all(|(integration, _)| integration.key != CALL_TAB.key));
     let lib = include_str!("../lib.rs");
     assert!(commandes::commands(lib).iter().all(|name| !name.contains("appel")));
-    assert!(!lib.contains("appel::"));
+    // La déconnexion raccroche, et rien d'autre ne passe par là : rien n'ouvre un appel.
+    assert_eq!(lib.matches("appel::").count(), lib.matches("appel::hang_up(").count());
 }
 
 // ------------------------------------------------------ ce que la page reçoit
@@ -221,13 +222,23 @@ fn arrive(progress: &mut Progress, presence: &Presence, others: bool, ours: bool
     progress.writes(presence, &call(others, ours))
 }
 
+/// L'erreur que le pilote rend quand le serveur répond `status`.
+fn http(status: u16) -> Value {
+    json!({ "error": { "message": "non", "matrix_api_error": { "http_status": status, "response": {} } } })
+}
+
 /// La réponse du pilote à cette présence : la demande recopiée, et le résultat.
 fn answer(progress: &mut Progress, presence: &Presence, accepted: bool) -> Next {
+    let response = if accepted { json!({ "event_id": "$presence" }) } else { http(403) };
+    heard(progress, presence, response)
+}
+
+fn heard(progress: &mut Progress, presence: &Presence, response: Value) -> Next {
     let content = if presence.enters { json!({ "application": "m.call" }) } else { json!({}) };
     let data = json!({ "type": CALL_MEMBER, "state_key": presence.key, "content": content });
     let mut message = request("send_event", data);
     message["requestId"] = json!(presence.request);
-    message["response"] = if accepted { json!({ "event_id": "$presence" }) } else { refusal("non") };
+    message["response"] = response;
     progress.answered(&message)
 }
 
@@ -327,6 +338,10 @@ fn une_entree_programmee_ne_part_pas() {
 /// Un envoi en tableau cacherait une entrée : le pilote le lirait comme un objet.
 #[test]
 fn une_presence_en_tableau_ne_part_pas() {
+    // Le pilote lirait aussi un départ programmé écrit autrement.
+    for data in [json!(["depart-1", "send"]), json!({ "delay_id": 3, "action": "send" })] {
+        assert_eq!(written(&request("org.matrix.msc4157.update_delayed_event", data)), Written::Unreadable);
+    }
     let data = json!([CALL_MEMBER, "cle", { "application": "m.call" }, null]);
     let written = written(&request("send_event", data));
     assert!(matches!(Progress::default().gate(written, &call(true, false)), Gate::Refuse(_)));
@@ -346,7 +361,10 @@ fn ce_qui_est_une_presence_d_appel() {
     // Une présence programmée lancerait aussi un appel.
     let later = json!({ "type": CALL_MEMBER, "state_key": "cle", "content": { "a": 1 }, "delay": 8000 });
     assert_eq!(write(later), own(true));
-    assert!(write(json!({ "type": "m.rtc.member", "content": { "a": 1 } })).unwrap().key.is_none());
+    // Toutes les formes : le pilote les refuse sans le droit, la file les juge aussi.
+    for form in ["m.rtc.member", "m.call.member", "org.matrix.msc4143.rtc.member"] {
+        assert!(write(json!({ "type": form, "content": { "a": 1 } })).unwrap().key.is_none(), "{form}");
+    }
     assert_eq!(write(json!({ "type": "m.reaction", "content": { "a": 1 } })), None);
     assert_eq!(presence(&request("send_to_device", json!({ "type": CALL_MEMBER, "content": { "a": 1 } }))), None);
 }
@@ -382,6 +400,39 @@ fn un_depart_refuse_reste_a_faire() {
     progress.hear(Fact::HungUp);
     assert_eq!(answer(&mut progress, &seat("r2", false), false), Next::Nothing);
     assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"]);
+}
+
+/// Une coupure, un délai ou une panne ne disent pas que le serveur a refusé : la
+/// réponse perdue a pu être un oui. La présence reste à retirer en fin d'appel.
+#[test]
+fn une_reponse_perdue_ne_fait_pas_oublier_la_presence() {
+    let unsure = [refusal("error sending request"), http(500), http(502), http(408)];
+    for response in unsure {
+        let mut progress = Progress::default();
+        arrive(&mut progress, &seat("r1", true), true, false);
+        heard(&mut progress, &seat("r1", true), response.clone());
+        assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"], "{response}");
+    }
+    // Le serveur, ou le pilote avant lui, a refusé : rien n'est entré.
+    for response in [http(403), http(429), refusal("Not allowed to send event")] {
+        let mut progress = Progress::default();
+        arrive(&mut progress, &seat("r1", true), true, false);
+        heard(&mut progress, &seat("r1", true), response.clone());
+        assert!(progress.seats.is_empty(), "{response}");
+    }
+}
+
+/// De même pour un départ : sans refus certain, la page a pu partir, et ne redit pas
+/// sa présence dans un appel vide.
+#[test]
+fn un_depart_a_la_reponse_perdue_lache_la_place() {
+    for (response, held) in [(http(500), false), (refusal("error sending request"), false), (http(403), true)] {
+        let mut progress = entered();
+        arrive(&mut progress, &seat("r2", false), false, true);
+        heard(&mut progress, &seat("r2", false), response.clone());
+        assert_eq!(arrive(&mut progress, &seat("r3", true), false, true), held, "{response}");
+        assert_eq!(progress.seats.iter().collect::<Vec<_>>(), ["cle"], "{response}");
+    }
 }
 
 /// Dans la salle d'attente, raccrocher ferme tout de suite.
@@ -450,6 +501,377 @@ async fn une_entree_attend_le_serveur_et_rien_d_autre() {
     assert_eq!(reads().await, 1);
 }
 
+// ------------------------------------------------------ la file vers le pilote
+
+use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use std::{
+    ops::Deref,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+/// La file de l'onglet, sans fenêtre : le vrai pilote du SDK et le faux serveur.
+#[derive(Clone)]
+struct Window {
+    room: Room,
+    handle: Arc<WidgetDriverHandle>,
+    progress: Arc<std::sync::Mutex<Progress>>,
+    closed: Arc<AtomicUsize>,
+    posted: Arc<std::sync::Mutex<Vec<Value>>>,
+    patience: Patience,
+}
+
+impl Desk for Window {
+    fn patience(&self) -> Patience {
+        self.patience
+    }
+
+    fn room(&self) -> Option<Room> {
+        Some(self.room.clone())
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Progress, &WidgetDriverHandle) -> Next) {
+        change(&mut self.progress.lock().unwrap(), &self.handle);
+    }
+
+    fn post(&self, message: &str) {
+        self.posted.lock().unwrap().push(serde_json::from_str(message).unwrap());
+    }
+
+    fn close(&self) {
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct Line<S, G> {
+    server: S,
+    window: Window,
+    inbox: mpsc::UnboundedSender<Queued>,
+    widget_id: String,
+    key: String,
+    asked: u32,
+    _session: G,
+}
+
+/// Branche la file sur le pilote, et le pilote sur la page, comme à l'ouverture.
+async fn line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
+    line_with(PATIENCE).await
+}
+
+async fn line_with(patience: Patience) -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
+    let (server, handle, [widget_id, key], room, session) = banc::line_to_the_driver().await;
+    let window = Window {
+        room,
+        handle: Arc::new(handle),
+        progress: Arc::default(),
+        closed: Arc::default(),
+        posted: Arc::default(),
+        patience,
+    };
+    let pump = window.clone();
+    tokio::spawn(async move {
+        while let Some(raw) = pump.handle.recv().await {
+            let message: Value = serde_json::from_str(&raw).unwrap();
+            if message.get("response").is_some() {
+                pump.progress.lock().unwrap().answered(&message);
+            }
+            pump.posted.lock().unwrap().push(message);
+        }
+    });
+    let (inbox, queued) = mpsc::unbounded_channel();
+    tokio::spawn(to_driver(window.clone(), queued));
+    Line { server, window, inbox, widget_id, key, asked: 0, _session: session }
+}
+
+impl<S: Deref<Target = MatrixMockServer>, G> Line<S, G> {
+    /// La page demande quelque chose ; rend le numéro de sa demande.
+    fn ask(&mut self, action: &str, data: Value) -> String {
+        self.asked += 1;
+        let id = format!("file-{}", self.asked);
+        let mut message = request(action, data);
+        message["widgetId"] = json!(self.widget_id);
+        message["requestId"] = json!(id);
+        let written = written(&message);
+        self.inbox.send(Queued::Driver(message, written)).unwrap();
+        id
+    }
+
+    fn enter(&mut self) -> String {
+        let data = json!({ "type": CALL_MEMBER, "state_key": self.key, "content": { "application": "m.call" } });
+        self.ask("send_event", data)
+    }
+
+    fn leave(&mut self) -> String {
+        let data = json!({ "type": CALL_MEMBER, "state_key": self.key, "content": {} });
+        self.ask("send_event", data)
+    }
+
+    /// La réponse que la page a reçue à cette demande, du pilote ou de l'app.
+    async fn answer(&self, id: &str) -> Value {
+        for _ in 0..500 {
+            let posted = self.window.posted.lock().unwrap().clone();
+            if let Some(message) = posted.iter().find(|m| m["requestId"] == id && m.get("response").is_some()) {
+                return message["response"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("pas de réponse à {id}");
+    }
+
+    async fn closes(&self) {
+        for _ in 0..500 {
+            if self.window.closed.load(Ordering::SeqCst) > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("l'onglet ne s'est pas fermé");
+    }
+
+    async fn presences_written(&self) -> usize {
+        banc::written(&self.server, CALL_MEMBER).await.len()
+    }
+}
+
+/// Une entrée attend ce que le serveur dit de l'appel : rien ne part avant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn l_entree_ne_part_qu_apres_la_lecture_des_presences() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::from_millis(600)).await;
+    let entry = line.enter();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(line.presences_written().await, 0);
+    assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
+    assert_eq!(line.presences_written().await, 1);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+/// Entré, l'appel étant en cours : la page tient sa place.
+async fn joined_line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    let entry = line.enter();
+    assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
+    line
+}
+
+/// Une entrée suit un départ encore sans réponse : le serveur montre toujours notre
+/// présence, mais elle ne la redit pas. Personne d'autre : rien ne part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_qui_suit_un_depart_sans_reponse_ne_relance_pas_l_appel() {
+    let mut line = joined_line().await;
+    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    let departure = line.leave();
+    line.enter();
+    line.closes().await;
+    line.answer(&departure).await;
+    assert_eq!(line.presences_written().await, 2, "l'entrée et le départ, rien de plus");
+}
+
+/// Le serveur n'est lu qu'une fois les demandes précédentes répondues : avant, ce
+/// qu'il dit peut encore changer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_n_est_pas_jugee_avant_les_reponses_attendues() {
+    let mut line = joined_line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    line.leave();
+    let entry = line.enter();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(banc::call_reads(&line.server).await.len(), 1, "celle de la première entrée seulement");
+    assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
+    assert_eq!(banc::call_reads(&line.server).await.len(), 2);
+}
+
+/// Rien ne suit une entrée avant sa réponse.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rien_ne_suit_une_entree_avant_sa_reponse() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    line.enter();
+    let departure = line.leave();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(line.window.progress.lock().unwrap().leaving.is_empty(), "le départ attend son tour");
+    line.answer(&departure).await;
+}
+
+/// Sans réponse à une demande précédente, on ne sait pas ce que le serveur en a
+/// fait : l'entrée est refusée, et la page la refera.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_demande_sans_reponse_fait_refuser_l_entree_suivante() {
+    let mut line = line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_secs(5) }).await;
+    banc::slow_write(&line.server, Duration::from_millis(900)).await;
+    line.leave();
+    let entry = line.enter();
+    assert!(line.answer(&entry).await.get("error").is_some());
+    assert_eq!(banc::call_reads(&line.server).await.len(), 0);
+}
+
+/// La réponse à une entrée tarde : le serveur a pu l'appliquer après le départ des
+/// autres. Elle est relue, et l'appel se ferme s'il ne reste personne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_tardive_dans_un_appel_vide_ferme_l_onglet() {
+    // Réponse en retard, puis réponse qui ne vient pas à temps.
+    for answer in [Duration::from_secs(5), Duration::from_millis(300)] {
+        let mut line = line_with(Patience { answer, late: Duration::from_millis(100) }).await;
+        banc::call_says(&line.server, true, false, Duration::ZERO).await;
+        banc::call_says(&line.server, false, true, Duration::ZERO).await;
+        banc::slow_write(&line.server, Duration::from_millis(600)).await;
+        line.enter();
+        line.closes().await;
+    }
+}
+
+/// Tardive, mais quelqu'un d'autre est là : l'appel continue. Et la page restée
+/// seule, qui redit sa présence, n'est pas fermée pour une réponse lente.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_tardive_ne_ferme_pas_un_appel_qui_continue() {
+    let late = Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100) };
+    let mut line = line_with(late).await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::call_says(&line.server, true, true, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(300)).await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    // Restée seule : la redite est lente, et ne ferme rien.
+    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(300)).await;
+    let again = line.enter();
+    line.answer(&again).await;
+    let next = line.leave();
+    line.answer(&next).await;
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
+
+/// Le numéro d'un départ programmé finit dans l'adresse d'une demande, que le client
+/// HTTP du SDK écrit au journal quand elle échoue en route : seuls partent ceux que le
+/// serveur a rendus à la page pendant cet appel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_numero_de_depart_programme_choisi_par_la_page_ne_part_pas() {
+    let mut line = line().await;
+    let asked = line.ask(UPDATE_DELAYED, json!({ "delay_id": FROM_THE_PAGE, "action": "restart" }));
+    assert!(line.answer(&asked).await.get("error").is_some());
+    assert_eq!(banc::delayed_updates(&line.server).await, Vec::<String>::new());
+}
+
+/// Envoyer tout de suite un départ programmé, c'est partir : la place n'est plus tenue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn envoyer_tout_de_suite_un_depart_programme_est_un_depart() {
+    let mut line = joined_line().await;
+    banc::delayed_departures(&line.server, "depart-1").await;
+    let data = json!({ "type": CALL_MEMBER, "state_key": line.key, "content": {}, "delay": 8000 });
+    let programmed = line.ask("send_event", data);
+    assert_eq!(line.answer(&programmed).await["delay_id"], "depart-1");
+    for action in ["restart", "send"] {
+        let asked = line.ask(UPDATE_DELAYED, json!({ "delay_id": "depart-1", "action": action }));
+        let answer = line.answer(&asked).await;
+        assert!(answer.get("error").is_none(), "{action}\u{a0}: {answer}");
+    }
+    assert_eq!(banc::delayed_updates(&line.server).await.len(), 2);
+    // Le serveur ne montre pas encore le départ : la page ne redit pas pour autant sa présence.
+    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    line.enter();
+    line.closes().await;
+}
+
+/// Personne d'autre : la page lancerait un appel. Rien ne part, et l'onglet se ferme.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_dans_un_appel_vide_ferme_l_onglet_sans_rien_envoyer() {
+    let mut line = line().await;
+    banc::call_says(&line.server, false, false, Duration::ZERO).await;
+    line.enter();
+    line.closes().await;
+    assert_eq!(line.presences_written().await, 0);
+}
+
+// ------------------------------------------------------ la fin de l'appel
+
+/// Une demande encore en file arriverait après le retrait, et remettrait la présence :
+/// le pilote s'arrête d'abord.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_pilote_s_arrete_avant_le_retrait_des_presences() {
+    let (server, key, service, _session) = banc::leaving_refused().await;
+    banc::slow_write(&server, Duration::from_millis(600)).await;
+    let late = Arc::new(AtomicUsize::new(0));
+    let pending = tauri::async_runtime::spawn({
+        let late = late.clone();
+        async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            late.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    end(&service, "!salon:localhost", &[key].into(), vec![pending], Duration::from_secs(5)).await;
+    assert_eq!(late.load(Ordering::SeqCst), 0);
+    assert_eq!(banc::written(&server, CALL_MEMBER).await.len(), 1);
+}
+
+/// Un serveur qui ne répond pas ne retient pas la fin de l'appel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_retrait_des_presences_a_une_limite() {
+    let (server, key, service, _session) = banc::leaving_refused().await;
+    banc::slow_write(&server, Duration::from_secs(8)).await;
+    let since = std::time::Instant::now();
+    end(&service, "!salon:localhost", &[key].into(), Vec::new(), Duration::from_millis(300)).await;
+    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+}
+
+/// Se déconnecter pendant un appel : la page ne se ferme qu'à la fin de la
+/// déconnexion, quand il n'y a plus de session pour retirer la présence. On raccroche
+/// donc avant.
+#[test]
+fn la_deconnexion_raccroche_d_abord() {
+    let lib = include_str!("../lib.rs");
+    let logout = &lib[lib.find("async fn logout(").unwrap()..];
+    let logout = &logout[..logout.find("\n}").unwrap()];
+    let places = [logout.find("appel::hang_up("), logout.find(".logout()")];
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{places:?}");
+}
+
+// ------------------------------------------------------ les erreurs ne citent pas la demande
+
+const ASKED: &str = "http://127.0.0.1:9/_matrix/client/v3/rooms/!salon:localhost/state";
+
+/// Une erreur du client HTTP, qui porte l'adresse demandée : rien n'écoute là.
+async fn unreachable_server() -> anyhow::Error {
+    let failed = matrix_sdk::reqwest::get(ASKED).await.unwrap_err();
+    assert!(failed.to_string().contains("!salon"), "le cas jugé\u{a0}: {failed}");
+    matrix_sdk::Error::from(matrix_sdk::HttpError::from(failed)).into()
+}
+
+/// L'adresse d'une demande porte le salon et le compte : ni le journal ni l'écran
+/// n'en reçoivent rien.
+#[tokio::test]
+async fn une_erreur_ne_dit_ni_l_adresse_ni_le_salon() {
+    let bare = unreachable_server().await;
+    let told = unreachable_server().await.context("Les membres du salon n’ont pas pu être lus.");
+    for error in [&bare, &told] {
+        for said in [cause(error), shown(error)] {
+            assert!(!said.contains("salon:") && !said.contains("127.0.0.1"), "{said}");
+        }
+    }
+    // Nos phrases restent ; celle du SDK laisse la place à la nôtre.
+    assert_eq!(shown(&told), "Les membres du salon n’ont pas pu être lus.");
+    assert_eq!(shown(&bare), "L’appel n’a pas pu s’ouvrir.");
+    assert_eq!(shown(&anyhow::anyhow!(NO_CALL)), NO_CALL);
+    assert_eq!(cause(&anyhow::anyhow!("salon introuvable")), "salon introuvable");
+}
+
+/// Un refus du serveur : son statut et son code suffisent à comprendre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn d_un_refus_le_journal_garde_le_statut_et_le_code() {
+    let (server, key, service, _session) = banc::leaving_refused().await;
+    let error = service.call_leave("!salon:localhost", &key).await.unwrap_err();
+    assert_eq!(cause(&error), "HTTP 403, M_FORBIDDEN");
+    drop(server);
+}
+
 // ------------------------------------------------------ la page n'écrit pas dans le journal
 
 const FROM_THE_PAGE: &str = "texte-choisi-par-la-page";
@@ -487,15 +909,18 @@ async fn un_droit_refuse_ne_met_pas_son_nom_au_journal() {
     assert!(!text.contains(FROM_THE_PAGE), "{text}");
 }
 
-/// Une réponse que le pilote du SDK ne sait pas lire : il la citait dans le journal.
+/// Une réponse que le pilote du SDK ne sait pas lire : il la cite dans son journal, que
+/// le nôtre coupe. Le premier passage prouve que l'essai la verrait.
 #[tokio::test]
 async fn une_reponse_illisible_n_est_pas_citee_par_le_pilote() {
-    let (journal, _guard) = crate::journal_tests::Captured::of_the_app();
-    let (server, mut page) = banc::page_before_rights().await;
-    page.reply("capabilities", json!({ "capabilities": FROM_THE_PAGE })).await;
-    // Le pilote a fini de la lire quand il répond à la demande suivante.
-    page.ask("supported_api_versions", json!({})).await;
-    done((page, server)).await;
-    let text = journal.text();
-    assert!(!text.contains(FROM_THE_PAGE), "{text}");
+    for (filter, quoted) in [("matrix_sdk::widget=warn", true), (crate::JOURNAL_PAR_DEFAUT, false)] {
+        let (journal, _guard) = crate::journal_tests::Captured::keeping(filter);
+        let (server, mut page) = banc::page_before_rights().await;
+        page.reply("capabilities", json!({ "capabilities": FROM_THE_PAGE })).await;
+        // Le pilote a fini de la lire quand il répond à la demande suivante.
+        page.ask("supported_api_versions", json!({})).await;
+        done((page, server)).await;
+        let text = journal.text();
+        assert_eq!(text.contains(FROM_THE_PAGE), quoted, "{filter}\u{a0}: {text}");
+    }
 }

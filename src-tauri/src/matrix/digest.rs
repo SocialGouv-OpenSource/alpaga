@@ -1257,6 +1257,14 @@ fn checked_key(key: &str) -> Result<&str> {
             "Clé du service refusée\u{a0}: elle contient une espace ou un caractère invisible."
         ));
     }
+    // Une adresse rangée est tout en ASCII : un hôte non ASCII y passe en punycode
+    // (« xn--… »), où une clé non ASCII tapée comme sous-domaine ne se reconnaît plus.
+    // Les clés des services de modèles sont en ASCII.
+    if !key.is_ascii() {
+        return Err(anyhow::anyhow!(
+            "Clé du service refusée\u{a0}: elle contient une lettre accentuée ou un caractère hors ASCII."
+        ));
+    }
     Ok(key)
 }
 

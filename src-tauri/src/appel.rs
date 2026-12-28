@@ -35,12 +35,12 @@ use std::{
     time::Duration,
 };
 
-use matrix_sdk::{Room, widget::WidgetDriverHandle};
+use matrix_sdk::{HttpError, Room, ruma, widget::WidgetDriverHandle};
 use page as ecran;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
     coque::{
@@ -204,10 +204,16 @@ struct Progress {
     /// n'en sort que quand le serveur a accepté son retrait.
     seats: BTreeSet<String>,
     /// Les clés dont le serveur a accepté une entrée : la page peut y redire sa
-    /// présence, tant que le serveur la montre.
+    /// présence, tant que le serveur la montre et qu'aucun départ n'en est parti.
     held: BTreeSet<String>,
-    /// Les retraits partis, par numéro de demande : la clé qu'ils libèrent.
+    /// Les départs partis et pas encore acceptés, par numéro de demande : la clé
+    /// qu'ils libèrent.
     leaving: BTreeMap<String, String>,
+    /// Les départs programmés que le serveur a rendus à la page pendant cet appel, par
+    /// leur numéro : la clé qu'ils libéreraient.
+    delayed: BTreeMap<String, Option<String>>,
+    /// Où la file des demandes apprend les réponses du pilote : le numéro de la demande.
+    heard: Option<mpsc::UnboundedSender<String>>,
 }
 
 /// Ce que devient une demande de la page au pilote.
@@ -247,6 +253,16 @@ impl Progress {
             Written::Other => Gate::Send,
             Written::Presence(presence) if self.writes(&presence, now) => Gate::Send,
             Written::Presence(_) => Gate::Launches,
+            Written::Delayed { request, id, now } => match self.delayed.get(&id) {
+                // Le numéro finit dans l'adresse de la demande : jamais un texte de la page.
+                None => Gate::Refuse("Alpaga ne connaît pas ce départ programmé."),
+                Some(key) => {
+                    if let Some(key) = key.clone().filter(|_| now) {
+                        self.leaving.insert(request, key);
+                    }
+                    Gate::Send
+                }
+            },
             // Elle partirait plus tard, l'appel peut-être fini.
             Written::DelayedEntry => Gate::Refuse("Alpaga n’envoie pas d’entrée programmée."),
             Written::Unreadable => Gate::Refuse("Alpaga ne sait pas lire cet envoi."),
@@ -269,30 +285,59 @@ impl Progress {
             return true;
         }
         // Déjà entré, la page redit sa présence de temps en temps, même restée seule.
-        let again = key.as_ref().is_some_and(|key| self.held.contains(key) && now.ours.contains(key));
-        if !again && !now.others {
+        if !self.again(key.as_deref(), now) && !now.others {
             return false;
         }
+        // On y entre de nouveau : un départ d'avant, resté sans réponse, ne la lâche plus.
+        self.leaving.retain(|_, gone| Some(gone.as_str()) != key.as_deref());
         self.seats.extend(key);
         true
     }
 
+    /// Cette entrée redit-elle une présence qu'on tient encore ? Un départ parti la
+    /// lâche, avant même sa réponse : ce que le serveur montre peut dater d'avant lui.
+    fn again(&self, key: Option<&str>, now: &CallNow) -> bool {
+        key.is_some_and(|key| {
+            self.held.contains(key) && now.ours.contains(key) && !self.leaving.values().any(|gone| gone == key)
+        })
+    }
+
     /// Le pilote a répondu à une demande de la page : sa réponse recopie la demande.
     fn answered(&mut self, answer: &Value) -> Next {
+        let next = self.settle(answer);
+        // Une fois l'appel à jour : la file juge la demande suivante sur ce qu'il dit.
+        if let (Some(heard), Some(id)) = (&self.heard, answer["requestId"].as_str()) {
+            let _ = heard.send(id.to_owned());
+        }
+        next
+    }
+
+    fn settle(&mut self, answer: &Value) -> Next {
         let accepted = answer["response"].get("error").is_none();
+        let refused = refused_for_sure(&answer["response"]);
+        // Le serveur ne donne ce numéro qu'à un envoi programmé, donc à un départ.
+        if answer["action"] == SEND_EVENT
+            && let Some(id) = answer["response"]["delay_id"].as_str()
+        {
+            self.delayed.insert(id.to_owned(), answer["data"]["state_key"].as_str().map(str::to_owned));
+        }
         if let Some(Presence { key: Some(key), enters: true, .. }) = presence(answer) {
             if accepted {
                 // Un refus arrivé entre-temps a pu l'oublier.
                 self.seats.insert(key.clone());
                 self.held.insert(key);
-            } else if !self.held.contains(&key) {
+            } else if refused && !self.held.contains(&key) {
                 // Elle n'est pas entrée : rien à retirer en fin d'appel.
                 self.seats.remove(&key);
             }
         }
-        let Some(key) = self.leaving.remove(answer["requestId"].as_str().unwrap_or_default()) else {
-            return Next::Nothing;
-        };
+        let id = answer["requestId"].as_str().unwrap_or_default();
+        let Some(key) = self.leaving.get(id).cloned() else { return Next::Nothing };
+        // Refusé à coup sûr, le départ n'a pas eu lieu : la place est toujours tenue.
+        // Sans le savoir, elle reste lâchée, et la présence à retirer.
+        if accepted || refused {
+            self.leaving.remove(id);
+        }
         if accepted {
             self.seats.remove(&key);
             self.held.remove(&key);
@@ -383,6 +428,13 @@ enum Written {
     Presence(Presence),
     /// Une entrée que le serveur n'enverrait que plus tard.
     DelayedEntry,
+    /// Un départ programmé que la page relance, annule, ou fait partir tout de suite
+    /// (`now`).
+    Delayed {
+        request: String,
+        id: String,
+        now: bool,
+    },
     /// Un envoi qui n'est pas de la forme prévue. Le pilote en lit d'autres, comme un
     /// tableau à la place d'un objet : elles éviteraient nos règles.
     Unreadable,
@@ -406,6 +458,17 @@ fn route(widget_id: &str, message: &Value) -> Route {
 }
 
 fn written(message: &Value) -> Written {
+    if message["action"] == UPDATE_DELAYED {
+        // Un texte, et rien d'autre : le pilote lit aussi un tableau à la place.
+        return match (message["data"]["delay_id"].as_str(), message["data"]["action"].as_str()) {
+            (Some(id), Some(action)) => Written::Delayed {
+                request: message["requestId"].as_str().unwrap_or_default().to_owned(),
+                id: id.to_owned(),
+                now: action == "send",
+            },
+            _ => Written::Unreadable,
+        };
+    }
     if message["action"] != SEND_EVENT {
         return Written::Other;
     }
@@ -420,11 +483,12 @@ fn written(message: &Value) -> Written {
 }
 
 const SEND_EVENT: &str = "send_event";
+const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 
 /// La présence que ce message écrit, s'il en écrit une. Un départ programmé
 /// (`delay`) n'est pas encore un départ.
 fn presence(message: &Value) -> Option<Presence> {
-    const FORMS: &[&str] = &[CALL_MEMBER, "org.matrix.msc4143.rtc.member", "m.rtc.member"];
+    const FORMS: &[&str] = &[CALL_MEMBER, "m.call.member", "org.matrix.msc4143.rtc.member", "m.rtc.member"];
     let data = &message["data"];
     let written = message["action"] == SEND_EVENT && data["type"].as_str().is_some_and(|form| FORMS.contains(&form));
     let enters = data["content"].as_object().is_some_and(|content| !content.is_empty());
@@ -442,15 +506,52 @@ fn note_failure(message: &Value) {
     let Some(error) = message["response"].get("error") else { return };
     let action = message["action"].as_str().and_then(|action| DRIVER_ACTIONS.iter().find(|known| **known == action));
     let server = &error["matrix_api_error"];
-    let code = server["response"]["errcode"]
-        .as_str()
-        .filter(|code| code.len() <= 64 && code.chars().all(|c| c.is_ascii_uppercase() || c == '_'));
+    let code = server["response"]["errcode"].as_str().filter(|code| is_code(code));
     tracing::warn!(
         "appel : {} refusé (HTTP {}, {})",
         action.copied().unwrap_or("action inconnue"),
         server["http_status"].as_u64().map_or_else(|| "?".to_owned(), |status| status.to_string()),
         code.unwrap_or("sans code"),
     );
+}
+
+// ------------------------------------------------------ ce qui se dit d'une erreur
+
+// Une erreur du SDK cite l'adresse de sa demande, qui porte le salon et le compte :
+// ni le journal ni l'écran ne la recopient.
+
+/// Cette erreur est-elle du SDK ? Alors, la réponse du serveur, s'il en a donné une.
+fn from_sdk<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<Option<&'a ruma::api::error::Error>> {
+    if let Some(error) = error.downcast_ref::<matrix_sdk::Error>() {
+        return Some(error.as_client_api_error());
+    }
+    error.downcast_ref::<HttpError>().map(HttpError::as_client_api_error)
+}
+
+/// Ce que le journal dit d'une erreur : du SDK, le statut et le code du serveur ;
+/// sinon nos phrases, qui ne citent rien.
+fn cause(error: &anyhow::Error) -> String {
+    match error.chain().find_map(from_sdk) {
+        None => error.to_string(),
+        Some(None) => "échange avec le serveur raté".to_owned(),
+        Some(Some(answer)) => {
+            let code = answer.error_kind().map(|kind| kind.errcode().to_string()).filter(|code| is_code(code));
+            format!("HTTP {}, {}", answer.status_code.as_u16(), code.as_deref().unwrap_or("sans code"))
+        }
+    }
+}
+
+/// La phrase montrée à la personne : la nôtre, sans la cause.
+fn shown(error: &anyhow::Error) -> String {
+    match error.chain().next().and_then(from_sdk) {
+        None => error.to_string(),
+        Some(_) => "L’appel n’a pas pu s’ouvrir.".to_owned(),
+    }
+}
+
+/// Un code d'erreur Matrix, et non un texte libre.
+fn is_code(code: &str) -> bool {
+    code.len() <= 64 && code.chars().all(|c| c.is_ascii_uppercase() || c == '_')
 }
 
 // ------------------------------------------------------ l'onglet ouvert
@@ -492,7 +593,10 @@ pub async fn join(
     room_id: String,
     anyway: bool,
 ) -> Result<Joining, String> {
-    let fail = |error: anyhow::Error| format!("{error:#}");
+    let fail = |error: anyhow::Error| {
+        tracing::warn!("appel : non ouvert : {}", cause(&error));
+        shown(&error)
+    };
     if !HERE {
         return Err("Les appels de groupe ne se rejoignent que dans Alpaga pour Mac.".into());
     }
@@ -520,7 +624,7 @@ pub async fn join(
         }
     }
     let video = service.call_server(&room_id, &service_url).await.map_err(|error| {
-        tracing::warn!("appel : serveur d'appel non lu : {error:#}");
+        tracing::warn!("appel : serveur d'appel non lu : {}", cause(&error));
         "Le serveur d’appel n’a pas pu être lu\u{a0}: l’appel ne s’ouvre pas. Réessayez dans un instant.".to_owned()
     })?;
     let hosts = hosts(&service_host, &video)?;
@@ -589,7 +693,8 @@ pub async fn join(
         }
     });
     // De la page au pilote : une demande à la fois, une entrée attendant le serveur.
-    let from_page = tauri::async_runtime::spawn(to_driver(app.clone(), widget_id.clone(), inbox));
+    let tab = Tab { app: app.clone(), widget_id: widget_id.clone() };
+    let from_page = tauri::async_runtime::spawn(to_driver(tab, inbox));
     let mut guard = CALL.lock().unwrap();
     match guard.as_mut().filter(|call| call.widget_id == widget_id) {
         Some(call) => call.tasks = vec![to_page, driver, from_page],
@@ -692,42 +797,190 @@ async fn call_state(room: &Room, written: &Written) -> Result<CallNow, &'static 
     }
 }
 
-/// Passe les demandes de la page au pilote, dans leur ordre.
-async fn to_driver(app: AppHandle, widget_id: String, mut inbox: mpsc::UnboundedReceiver<Queued>) {
+/// Les patiences de la file.
+#[derive(Clone, Copy, Debug)]
+struct Patience {
+    /// Au plus, pour la réponse du pilote à une demande : il n'en rend aucune quand le
+    /// serveur a mis plus de dix secondes.
+    answer: Duration,
+    /// Passé ce temps, la réponse à une entrée est dite tardive.
+    late: Duration,
+}
+
+/// Au plus, pour retirer les présences à la fin d'un appel.
+const LEAVE_DELAY: Duration = Duration::from_secs(5);
+
+const PATIENCE: Patience = Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5) };
+
+/// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
+trait Desk: Send + Sync {
+    /// Le salon de l'appel, tant qu'il est ouvert.
+    fn room(&self) -> Option<Room>;
+    /// Change l'appel ouvert ; `handle` passe un message au pilote.
+    fn update(&self, change: impl FnOnce(&mut Progress, &WidgetDriverHandle) -> Next);
+    /// Envoie un message à la page.
+    fn post(&self, message: &str);
+    /// Ferme l'onglet : l'appel est fini.
+    fn close(&self);
+    fn patience(&self) -> Patience {
+        PATIENCE
+    }
+}
+
+/// L'onglet d'appel de ce widget.
+struct Tab {
+    app: AppHandle,
+    widget_id: String,
+}
+
+impl Desk for Tab {
+    fn room(&self) -> Option<Room> {
+        CALL.lock().unwrap().as_ref().filter(|call| call.widget_id == self.widget_id).map(|call| call.room.clone())
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Progress, &WidgetDriverHandle) -> Next) {
+        update(&self.app, &self.widget_id, |call| change(&mut call.progress, &call.handle));
+    }
+
+    fn post(&self, message: &str) {
+        post(&self.app, message);
+    }
+
+    fn close(&self) {
+        coque::request_close(&self.app, CALL_TAB.key, coque::Close::Page, "appel fini avant d'y entrer");
+    }
+}
+
+/// Les demandes parties au pilote et encore sans réponse.
+struct Unanswered {
+    heard: mpsc::UnboundedReceiver<String>,
+    asked: Vec<String>,
+}
+
+impl Unanswered {
+    /// La prochaine réponse avant cette échéance, retirée de l'attente. Aucune : on
+    /// n'attend plus rien de ce qui reste.
+    async fn next(&mut self, deadline: Instant) -> Option<String> {
+        let Ok(Some(id)) = tokio::time::timeout_at(deadline, self.heard.recv()).await else { return None };
+        if let Some(found) = self.asked.iter().position(|asked| *asked == id) {
+            self.asked.remove(found);
+        }
+        Some(id)
+    }
+
+    /// Vrai quand plus rien n'attend ; faux si une réponse n'est pas venue à temps.
+    async fn settle(&mut self, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        while !self.asked.is_empty() {
+            if self.next(deadline).await.is_none() {
+                self.asked.clear();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Attend la réponse à cette demande. Faux : elle n'est pas venue à temps.
+    async fn answer(&mut self, wanted: &str, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        while let Some(id) = self.next(deadline).await {
+            if id == wanted {
+                return true;
+            }
+        }
+        self.asked.retain(|asked| asked != wanted);
+        false
+    }
+}
+
+/// Le serveur dit-il qu'il n'y a plus personne d'autre dans l'appel ? Sans réponse, on
+/// ne le sait pas : faux.
+async fn alone(room: &Room) -> bool {
+    matches!(tokio::time::timeout(CHECK_DELAY, call_now(room)).await, Ok(Ok(now)) if !now.others)
+}
+
+/// Passe les demandes de la page au pilote, dans leur ordre. Le pilote les exécute une
+/// à une ; la file, elle, ne juge une entrée qu'une fois les précédentes répondues, et
+/// ne passe rien d'autre avant la réponse à une entrée.
+async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) {
+    let (heard, answers) = mpsc::unbounded_channel();
+    desk.update(|progress, _| {
+        progress.heard = Some(heard);
+        Next::Nothing
+    });
+    let mut unanswered = Unanswered { heard: answers, asked: Vec::new() };
+    let patience = desk.patience();
     while let Some(item) = inbox.recv().await {
         let Queued::Driver(mut message, written) = item else {
-            update(&app, &widget_id, |call| call.progress.hear(Fact::HungUp));
+            desk.update(|progress, _| progress.hear(Fact::HungUp));
             continue;
         };
-        let room =
-            CALL.lock().unwrap().as_ref().filter(|call| call.widget_id == widget_id).map(|call| call.room.clone());
-        let Some(room) = room else { break };
-        let state = call_state(&room, &written).await;
+        let Some(room) = desk.room() else { break };
+        // La clé d'une entrée : ce que le serveur dit d'elle doit être à jour.
+        let entry = match &written {
+            Written::Presence(Presence { key, enters: true, .. }) => Some(key.clone()),
+            _ => None,
+        };
+        let state = if entry.is_none() || unanswered.settle(patience.answer).await {
+            call_state(&room, &written).await
+        } else {
+            Err("Alpaga attend encore la réponse à une demande précédente.")
+        };
+        // Une demande au pilote a une réponse ; une réponse à une des siennes, non.
+        let asked = message["requestId"].as_str().filter(|_| message["api"] == "fromWidget").map(str::to_owned);
         let mut gate = Gate::Send;
-        update(&app, &widget_id, |call| {
+        // Une entrée neuve, et non la présence redite.
+        let mut newcomer = false;
+        desk.update(|progress, handle| {
             gate = match &state {
-                Ok(now) => call.progress.gate(written, now),
+                Ok(now) => {
+                    newcomer = entry.as_ref().is_some_and(|key| !progress.again(key.as_deref(), now));
+                    progress.gate(written, now)
+                }
                 Err(why) => Gate::Refuse(why),
             };
             if gate == Gate::Send {
                 // Ce qu'on a lu, réécrit : le pilote ne peut pas y lire autre chose.
-                call.handle.send(message.to_string());
+                handle.send(message.to_string());
+                unanswered.asked.extend(asked.clone());
             }
             Next::Nothing
         });
         match gate {
-            Gate::Send => {}
+            Gate::Send => {
+                let Some(id) = asked.filter(|_| entry.is_some()) else { continue };
+                let since = Instant::now();
+                let answered = unanswered.answer(&id, patience.answer).await;
+                // Le SDK redemande de lui-même : une entrée lente a pu arriver après le
+                // départ des autres, et lancer un appel.
+                if newcomer && (!answered || since.elapsed() >= patience.late) && alone(&room).await {
+                    tracing::warn!("appel : entrée sans réponse à temps, et plus personne : l'appel se ferme");
+                    desk.close();
+                }
+            }
             // Sans réponse, la page resterait en attente.
             Gate::Refuse(why) => {
                 message["response"] = refusal(why);
                 note_failure(&message);
-                post(&app, &message.to_string());
+                desk.post(&message.to_string());
             }
             Gate::Launches => {
                 tracing::warn!("appel : l'appel est fini, la page n'en lance pas un autre");
-                coque::request_close(&app, CALL_TAB.key, coque::Close::Page, "appel fini avant d'y entrer");
+                desk.close();
             }
         }
+    }
+}
+
+/// Le serveur, ou le pilote avant lui, a-t-il refusé à coup sûr ? La demande n'a alors
+/// rien changé. Une coupure, un délai ou une panne du serveur ne le disent pas : la
+/// réponse perdue a pu être un oui.
+fn refused_for_sure(response: &Value) -> bool {
+    let error = &response["error"];
+    match error["matrix_api_error"]["http_status"].as_u64() {
+        Some(status) => (400..500).contains(&status) && status != 408,
+        // Le pilote, qui n'a alors rien envoyé.
+        None => error["message"].as_str().is_some_and(|why| why.starts_with("Not allowed")),
     }
 }
 
@@ -740,22 +993,46 @@ fn refusal(why: &str) -> Value {
 /// le moteur retire du salon les présences du compte qui y seraient encore.
 fn finish(app: &AppHandle, widget_id: &str) {
     let Some(call) = take(widget_id) else { return };
-    tracing::info!("appel : fin (présences à retirer par le moteur : {})", call.progress.seats.len());
-    coque::close(app, CALL_TAB.key);
-    let service = app.state::<Arc<MatrixService>>().inner().clone();
-    tauri::async_runtime::spawn(async move {
-        leave(&service, &call).await;
-        // Le pilote s'arrête après le départ : ses derniers envois sont partis.
-        for task in call.tasks {
-            task.abort();
-        }
-    });
+    tauri::async_runtime::spawn(close(app.clone(), call));
 }
 
-async fn leave(service: &MatrixService, call: &Call) {
-    for key in &call.progress.seats {
-        if let Err(error) = service.call_leave(call.room.room_id().as_str(), key).await {
-            tracing::warn!("appel : présence non retirée : {error:#}");
+/// Raccroche à la place de la page, et n'en revient qu'une fois la présence retirée :
+/// avant une déconnexion, qui ne laisserait plus de session pour le faire.
+pub async fn hang_up(app: &AppHandle) {
+    let Some(call) = open_widget().and_then(|widget_id| take(&widget_id)) else { return };
+    close(app.clone(), call).await;
+}
+
+/// Ferme l'onglet de cet appel, déjà retiré, puis le termine.
+async fn close(app: AppHandle, call: Call) {
+    tracing::info!("appel : fin (présences à retirer par le moteur : {})", call.progress.seats.len());
+    coque::close(&app, CALL_TAB.key);
+    let service = app.state::<Arc<MatrixService>>().inner().clone();
+    end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, LEAVE_DELAY).await;
+}
+
+type Tasks = Vec<tauri::async_runtime::JoinHandle<()>>;
+
+/// Arrête ce qui relie la page au salon, puis retire les présences, au plus `limit`.
+/// Dans cet ordre : une demande restée en file arriverait sinon après le retrait, et
+/// remettrait la présence.
+async fn end(service: &MatrixService, room_id: &str, seats: &BTreeSet<String>, tasks: Tasks, limit: Duration) {
+    for task in &tasks {
+        task.abort();
+    }
+    for task in tasks {
+        // Arrêtée pour de bon : son erreur ne dit que cela.
+        let _ = task.await;
+    }
+    if tokio::time::timeout(limit, leave(service, room_id, seats)).await.is_err() {
+        tracing::warn!("appel : présences pas retirées en {limit:?}");
+    }
+}
+
+async fn leave(service: &MatrixService, room_id: &str, seats: &BTreeSet<String>) {
+    for key in seats {
+        if let Err(error) = service.call_leave(room_id, key).await {
+            tracing::warn!("appel : présence non retirée : {}", cause(&error));
         }
     }
 }
@@ -831,7 +1108,7 @@ impl Behaviour for CallTab {
         let Some(call) = CALL.lock().unwrap().take() else { return };
         let service = app.state::<Arc<MatrixService>>().inner().clone();
         tauri::async_runtime::block_on(async move {
-            let _ = tokio::time::timeout(CALL_TAB.closing, leave(&service, &call)).await;
+            end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, CALL_TAB.closing).await;
         });
     }
 
