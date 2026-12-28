@@ -1337,6 +1337,185 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(out.busy).toBeNull();
     expect(engine.disables).toHaveLength(1);
   });
+
+  // ------------------------------------------- un refus se lit où l'agent est ; la fenêtre suit ce qui est relu
+
+  it("« Activer » en vol, « Précédent », puis refus : il se lit à cette étape, reste en tournant les pages, et part avec la saisie suivante", async () => {
+    await startWizard();
+    await act(async () => store.editDigestDraft({ baseUrl: URL_A, model: "modele", step: 5 }));
+    await click(button("Activer"));
+    await click(button("Précédent"));
+    await act(async () => engine.configures[0].reject(new Error("le service a refusé.")));
+    await flush();
+    expect(says("étape 5 sur 6")).toBe(true);
+    expect(says("le service a refusé.")).toBe(true);
+    await click(button("Suivant"));
+    expect(says("étape 6 sur 6")).toBe(true);
+    expect(says("le service a refusé.")).toBe(true);
+    await goTo(1);
+    await type(field("Adresse du service"), URL_B);
+    expect(says("le service a refusé.")).toBe(false);
+  });
+
+  for (const [how, read] of [
+    ["au « prêt » suivant", () => engine.events?.session(READY)],
+    ["par l'événement du moteur", () => engine.events?.digest(ENABLED)],
+  ] as const) {
+    it(`illisible au lancement, relue activée ${how}, fenêtre ouverte : les réglages rangés, pas l'assistant`, async () => {
+      engine.unreadable = 1;
+      await start(ENABLED);
+      expect(says("Le moteur ne peut pas lire la Synthèse")).toBe(true);
+      await act(async () => read());
+      await flush();
+      expect(store.getState().digest.enabled).toBe(true);
+      expect(says("Activer la Synthèse, étape")).toBe(false);
+      expect(says("Le service, les canaux lus, la consigne et le rythme.")).toBe(true);
+      expect(store.getState().digestSetup?.draft.brief).toBe(CONFIG.brief);
+      expect(store.getState().toast).toBeNull();
+    });
+  }
+
+  for (const when of ["avant", "depuis"]) {
+    it(`réglages changés ${when} le clic d'effacement, Échap, refus sans rien effacer : le refus, puis ce qui s'est perdu`, async () => {
+      await start(ENABLED);
+      if (when === "avant") await act(async () => store.editDigestDraft({ model: "modele-1" }));
+      await click(button("Désactiver et effacer…"));
+      await click(button("Désactiver et effacer"));
+      if (when === "depuis") await act(async () => store.editDigestDraft({ model: "modele-2" }));
+      await escapeOnFocus();
+      expect(store.getState().modal).toBeNull();
+      expect(store.getState().toast).toBeNull();
+      await act(async () => engine.disables[0].reject(new Error("écriture\u00a0: base verrouillée.")));
+      expect(store.getState().toast).toMatch(/désactivation a échoué.*base verrouillée.*vos changements n’ont pas été enregistrés/);
+    });
+  }
+
+  it("réglages changés, Échap pendant l'effacement, refus à mi-chemin (désactivée) : le refus seul, les réglages sont effacés", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    await escapeOnFocus();
+    await act(async () => engine.events?.digest(OFFERED));
+    await act(async () => engine.disables[0].reject(new Error("écriture\u00a0: base verrouillée.")));
+    expect(store.getState().toast).toMatch(/désactivation a échoué.*base verrouillée/);
+    expect(store.getState().toast).not.toMatch(/vos changements/);
+  });
+
+  it("« Activer » accepté, l'assistant resté ouvert sur une saisie faite depuis : un état reçu du moteur ne l'emporte pas", async () => {
+    await startWizard();
+    await act(async () => store.editDigestDraft({ baseUrl: URL_A, model: "modele", step: 5 }));
+    await click(button("Activer"));
+    await act(async () => store.editDigestDraft({ model: "modele-2" }));
+    const [config] = engine.configures[0].args as [DigestConfig];
+    await act(async () => engine.configures[0].resolve({ ...ENABLED, config }));
+    await flush();
+    expect(store.getState().digest.enabled).toBe(true);
+    expect(store.getState().digestSetup).toMatchObject({ kind: "setup", saving: false });
+    await act(async () => engine.events?.digest({ ...ENABLED, config }));
+    expect(store.getState().digestSetup).toMatchObject({ kind: "setup", draft: { model: "modele-2" } });
+  });
+
+  it("une perte déjà dite avec un « Enregistrer » refusé n'est pas redite avec l'effacement refusé qui suit, parti de la vue illisible", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    await act(async () => store.editDigestDraft({ model: "modele-2" }));
+    await escapeOnFocus();
+    await act(async () => engine.configures[0].reject(new Error("le service a refusé.")));
+    expect(store.getState().toast).toMatch(/réglages non enregistrés.*depuis le clic n’a pas été pris en compte/);
+    await act(async () => store.setState({ digestUnreadable: "synthèses rangées illisibles." }));
+    await act(async () => store.openDigestSetup());
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    await act(async () => store.closeModal());
+    await act(async () => engine.disables[0].reject(new Error("écriture\u00a0: base verrouillée.")));
+    expect(store.getState().toast).toMatch(/désactivation a échoué.*base verrouillée/);
+    expect(store.getState().toast).not.toMatch(/depuis le clic/);
+  });
+
+  it("réglages changés, la question d'effacer ouverte, « Fermer » : la question de fermeture la remplace, et Échap reste", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Désactiver et effacer…"));
+    const cross = document.querySelector<HTMLElement>('button[aria-label="Fermer"]');
+    if (!cross) throw new Error("pas de croix");
+    await click(cross);
+    expect(buttonOrNull("Fermer sans enregistrer")).not.toBeNull();
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+    expect(document.activeElement).toBe(button("Continuer la saisie"));
+    await escapeOnFocus();
+    expect(store.getState().modal).toBe("digest");
+    expect(buttonOrNull("Fermer sans enregistrer")).toBeNull();
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+  });
+
+  // ------------------------------------------- Échap dans la vue illisible et sur la consigne ; un compte quitté
+
+  it("vue illisible, l'effacement parti : Échap traverse la question, et ferme la fenêtre comme dans l'app", async () => {
+    engine.unreadable = 1;
+    await start(ENABLED);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    let reached = 0;
+    const app = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      reached++;
+      store.closeModal();
+    };
+    window.addEventListener("keydown", app);
+    try {
+      await escapeOnFocus();
+    } finally {
+      window.removeEventListener("keydown", app);
+    }
+    expect(reached).toBe(1);
+    expect(store.getState().modal).toBeNull();
+    await act(async () => engine.disables[0].reject(new Error("écriture\u00a0: base verrouillée.")));
+    expect(store.getState().toast).toMatch(/désactivation a échoué.*base verrouillée/);
+  });
+
+  it("vue illisible, « Enregistrer » en vol, la question ouverte : Échap y renonce, et rend le focus à son bouton", async () => {
+    await start(ENABLED);
+    await act(async () => store.editDigestDraft({ model: "modele-1" }));
+    await click(button("Enregistrer"));
+    engine.unreadable = 1;
+    await act(async () => engine.events?.session(READY));
+    await flush();
+    expect(says("Les données de la Synthèse sont illisibles.")).toBe(true);
+    button("Désactiver et effacer…").focus();
+    await click(button("Désactiver et effacer…"));
+    await escapeOnFocus();
+    expect(buttonOrNull("Désactiver et effacer")).toBeNull();
+    expect(store.getState().modal).toBe("digest");
+    expect(document.activeElement).toBe(button("Désactiver et effacer…"));
+  });
+
+  it("l'assistant, « Reconstruire depuis mes réponses » demandé : Échap garde la consigne et la fenêtre", async () => {
+    await startWizard();
+    await act(async () => store.editDigestDraft({ brief: "à la main", briefEdited: true, step: 4 }));
+    await click(button("Reconstruire depuis mes réponses"));
+    expect(buttonOrNull("Garder la mienne")).not.toBeNull();
+    await escapeOnFocus();
+    expect(buttonOrNull("Garder la mienne")).toBeNull();
+    expect(store.getState().modal).toBe("digest");
+    expect(store.getState().digestSetup?.draft.brief).toBe("à la main");
+  });
+
+  it("l'effacement d'un compte quitté répond pendant celui du suivant : « Annuler » reste sans effet, et rien ne dit qu'un « Enregistrer » attend", async () => {
+    await start(ENABLED);
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    await act(async () => store.enterDemo());
+    await act(async () => store.openDigestSetup());
+    await click(button("Désactiver et effacer…"));
+    await click(button("Désactiver et effacer"));
+    expect(engine.disables).toHaveLength(2);
+    await act(async () => engine.disables[0].reject(new Error("tardif.")));
+    await flush();
+    expect(button("Annuler").getAttribute("aria-disabled")).toBe("true");
+    expect(says("attend la réponse du moteur")).toBe(false);
+  });
 });
 
 describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné (#1023)", () => {

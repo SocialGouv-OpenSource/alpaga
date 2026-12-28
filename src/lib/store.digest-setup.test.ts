@@ -2278,6 +2278,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     leftOver.resolve(offered());
     await settle();
     expect(getState().digestPending).toBe(true);
+    expect(getState().digestErasing).toBe(true);
     engine.disables.length = 0;
   });
 

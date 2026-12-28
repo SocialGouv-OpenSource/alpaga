@@ -98,9 +98,8 @@ function useFocusBack(open: boolean) {
  * La question de fermeture. `loss` dit ce qu’une fermeture ferait perdre : tant qu’il y en a
  * une, ce par quoi l’agent demande à quitter la fenêtre (Échap, clic sur le fond, « Fermer »,
  * « Annuler ») pose la question au lieu de fermer. Un raccourci global ou une action du menu la
- * posent aussi, par le magasin. Tout le reste remplace cette fenêtre comme une autre. `escape`
- * passe avant pour Échap, quand une autre question est déjà posée (elle rend vrai quand elle a
- * pris la touche).
+ * posent aussi, par le magasin. Tout le reste remplace cette fenêtre comme une autre. Une autre
+ * question déjà posée prend Échap avant celle-ci (`useQuestionEscape`).
  */
 function useGuardedClose(loss: string | null) {
   const [asking, setAsking] = useState(false);
@@ -1207,7 +1206,8 @@ function DigestWizard({ setup }: FieldsProps) {
           {step === 3 && <QuestionsFields setup={setup} />}
           {step === 4 && <BriefFields setup={setup} rebuild />}
           {step === 5 && <ScheduleFields setup={setup} />}
-          {last && <Problem text={setup.error === null ? null : said("Le moteur a refusé d’activer la Synthèse", setup.error)} />}
+          {/* À toutes les étapes : le refus arrive aussi à qui est revenu en arrière, et se lit pendant qu’on corrige. */}
+          <Problem text={setup.error === null ? null : said("Le moteur a refusé d’activer la Synthèse", setup.error)} />
           <Notice text={setup.notice} />
           {blocker !== null && (
             <p className="field-hint" id={`${id}-why`} style={{ margin: 0 }}>
@@ -1297,6 +1297,8 @@ function DigestSettings({ setup }: FieldsProps) {
   // Pendant « Enregistrer » ou l’effacement, ce qui est parti au clic est parti : pas de question.
   // Ce qui est saisi depuis se perd à la fermeture, et un message le dit alors.
   const close = useGuardedClose(changed && !setup.saving ? UNSAVED : null);
+  // Demander à quitter renonce à effacer : une question à la fois, celle que l’agent vient de provoquer.
+  if (erasing && !erased && close.asking) setErasing(false);
   useQuestionEscape(erasing, erased, setErasing);
   // La Synthèse activée a reçu l’accord : un moteur qui manque (une mise à jour en épingle un autre) part à l’ouverture.
   useEngineAutoInstall(true);
