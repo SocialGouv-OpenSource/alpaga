@@ -585,7 +585,8 @@ pub async fn join(
         }
     });
     // De la page au pilote : une demande à la fois, une entrée attendant le serveur.
-    let from_page = tauri::async_runtime::spawn(to_driver(app.clone(), widget_id.clone(), inbox));
+    let tab = Tab { app: app.clone(), widget_id: widget_id.clone() };
+    let from_page = tauri::async_runtime::spawn(to_driver(tab, inbox));
     let mut guard = CALL.lock().unwrap();
     match guard.as_mut().filter(|call| call.widget_id == widget_id) {
         Some(call) => call.tasks = vec![to_page, driver, from_page],
@@ -688,26 +689,60 @@ async fn call_state(room: &Room, written: &Written) -> Result<CallNow, &'static 
     }
 }
 
+/// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
+trait Desk: Send + Sync {
+    /// Le salon de l'appel, tant qu'il est ouvert.
+    fn room(&self) -> Option<Room>;
+    /// Change l'appel ouvert ; `handle` passe un message au pilote.
+    fn update(&self, change: impl FnOnce(&mut Progress, &WidgetDriverHandle) -> Next);
+    /// Envoie un message à la page.
+    fn post(&self, message: &str);
+    /// Ferme l'onglet : l'appel est fini.
+    fn close(&self);
+}
+
+/// L'onglet d'appel de ce widget.
+struct Tab {
+    app: AppHandle,
+    widget_id: String,
+}
+
+impl Desk for Tab {
+    fn room(&self) -> Option<Room> {
+        CALL.lock().unwrap().as_ref().filter(|call| call.widget_id == self.widget_id).map(|call| call.room.clone())
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Progress, &WidgetDriverHandle) -> Next) {
+        update(&self.app, &self.widget_id, |call| change(&mut call.progress, &call.handle));
+    }
+
+    fn post(&self, message: &str) {
+        post(&self.app, message);
+    }
+
+    fn close(&self) {
+        coque::request_close(&self.app, CALL_TAB.key, coque::Close::Page, "appel fini avant d'y entrer");
+    }
+}
+
 /// Passe les demandes de la page au pilote, dans leur ordre.
-async fn to_driver(app: AppHandle, widget_id: String, mut inbox: mpsc::UnboundedReceiver<Queued>) {
+async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) {
     while let Some(item) = inbox.recv().await {
         let Queued::Driver(mut message, written) = item else {
-            update(&app, &widget_id, |call| call.progress.hear(Fact::HungUp));
+            desk.update(|progress, _| progress.hear(Fact::HungUp));
             continue;
         };
-        let room =
-            CALL.lock().unwrap().as_ref().filter(|call| call.widget_id == widget_id).map(|call| call.room.clone());
-        let Some(room) = room else { break };
+        let Some(room) = desk.room() else { break };
         let state = call_state(&room, &written).await;
         let mut gate = Gate::Send;
-        update(&app, &widget_id, |call| {
+        desk.update(|progress, handle| {
             gate = match &state {
-                Ok(now) => call.progress.gate(written, now),
+                Ok(now) => progress.gate(written, now),
                 Err(why) => Gate::Refuse(why),
             };
             if gate == Gate::Send {
                 // Ce qu'on a lu, réécrit : le pilote ne peut pas y lire autre chose.
-                call.handle.send(message.to_string());
+                handle.send(message.to_string());
             }
             Next::Nothing
         });
@@ -717,11 +752,11 @@ async fn to_driver(app: AppHandle, widget_id: String, mut inbox: mpsc::Unbounded
             Gate::Refuse(why) => {
                 message["response"] = refusal(why);
                 note_failure(&message);
-                post(&app, &message.to_string());
+                desk.post(&message.to_string());
             }
             Gate::Launches => {
                 tracing::warn!("appel : l'appel est fini, la page n'en lance pas un autre");
-                coque::request_close(&app, CALL_TAB.key, coque::Close::Page, "appel fini avant d'y entrer");
+                desk.close();
             }
         }
     }

@@ -450,6 +450,154 @@ async fn une_entree_attend_le_serveur_et_rien_d_autre() {
     assert_eq!(reads().await, 1);
 }
 
+// ------------------------------------------------------ la file vers le pilote
+
+use matrix_sdk::test_utils::mocks::MatrixMockServer;
+use std::{
+    ops::Deref,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+/// La file de l'onglet, sans fenêtre : le vrai pilote du SDK et le faux serveur.
+#[derive(Clone)]
+struct Window {
+    room: Room,
+    handle: Arc<WidgetDriverHandle>,
+    progress: Arc<std::sync::Mutex<Progress>>,
+    closed: Arc<AtomicUsize>,
+    posted: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+impl Desk for Window {
+    fn room(&self) -> Option<Room> {
+        Some(self.room.clone())
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Progress, &WidgetDriverHandle) -> Next) {
+        change(&mut self.progress.lock().unwrap(), &self.handle);
+    }
+
+    fn post(&self, message: &str) {
+        self.posted.lock().unwrap().push(serde_json::from_str(message).unwrap());
+    }
+
+    fn close(&self) {
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct Line<S, G> {
+    server: S,
+    window: Window,
+    inbox: mpsc::UnboundedSender<Queued>,
+    widget_id: String,
+    key: String,
+    asked: u32,
+    _session: G,
+}
+
+/// Branche la file sur le pilote, et le pilote sur la page, comme à l'ouverture.
+async fn line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
+    let (server, handle, [widget_id, key], room, session) = banc::line_to_the_driver().await;
+    let window = Window {
+        room,
+        handle: Arc::new(handle),
+        progress: Arc::default(),
+        closed: Arc::default(),
+        posted: Arc::default(),
+    };
+    let pump = window.clone();
+    tokio::spawn(async move {
+        while let Some(raw) = pump.handle.recv().await {
+            let message: Value = serde_json::from_str(&raw).unwrap();
+            if message.get("response").is_some() {
+                pump.progress.lock().unwrap().answered(&message);
+            }
+            pump.posted.lock().unwrap().push(message);
+        }
+    });
+    let (inbox, queued) = mpsc::unbounded_channel();
+    tokio::spawn(to_driver(window.clone(), queued));
+    Line { server, window, inbox, widget_id, key, asked: 0, _session: session }
+}
+
+impl<S: Deref<Target = MatrixMockServer>, G> Line<S, G> {
+    /// La page demande quelque chose ; rend le numéro de sa demande.
+    fn ask(&mut self, action: &str, data: Value) -> String {
+        self.asked += 1;
+        let id = format!("file-{}", self.asked);
+        let mut message = request(action, data);
+        message["widgetId"] = json!(self.widget_id);
+        message["requestId"] = json!(id);
+        let written = written(&message);
+        self.inbox.send(Queued::Driver(message, written)).unwrap();
+        id
+    }
+
+    fn enter(&mut self) -> String {
+        let data = json!({ "type": CALL_MEMBER, "state_key": self.key, "content": { "application": "m.call" } });
+        self.ask("send_event", data)
+    }
+
+    fn leave(&mut self) -> String {
+        let data = json!({ "type": CALL_MEMBER, "state_key": self.key, "content": {} });
+        self.ask("send_event", data)
+    }
+
+    /// La réponse que la page a reçue à cette demande, du pilote ou de l'app.
+    async fn answer(&self, id: &str) -> Value {
+        for _ in 0..500 {
+            let posted = self.window.posted.lock().unwrap().clone();
+            if let Some(message) = posted.iter().find(|m| m["requestId"] == id && m.get("response").is_some()) {
+                return message["response"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("pas de réponse à {id}");
+    }
+
+    async fn closes(&self) {
+        for _ in 0..500 {
+            if self.window.closed.load(Ordering::SeqCst) > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("l'onglet ne s'est pas fermé");
+    }
+
+    async fn presences_written(&self) -> usize {
+        banc::written(&self.server, CALL_MEMBER).await.len()
+    }
+}
+
+/// Une entrée attend ce que le serveur dit de l'appel : rien ne part avant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn l_entree_ne_part_qu_apres_la_lecture_des_presences() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::from_millis(600)).await;
+    let entry = line.enter();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(line.presences_written().await, 0);
+    assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
+    assert_eq!(line.presences_written().await, 1);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+/// Personne d'autre : la page lancerait un appel. Rien ne part, et l'onglet se ferme.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_dans_un_appel_vide_ferme_l_onglet_sans_rien_envoyer() {
+    let mut line = line().await;
+    banc::call_says(&line.server, false, false, Duration::ZERO).await;
+    line.enter();
+    line.closes().await;
+    assert_eq!(line.presences_written().await, 0);
+}
+
 // ------------------------------------------------------ la page n'écrit pas dans le journal
 
 const FROM_THE_PAGE: &str = "texte-choisi-par-la-page";
