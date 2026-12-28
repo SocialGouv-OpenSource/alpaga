@@ -394,16 +394,24 @@ try {
   page.off("websocket", count);
   noWorker = false;
 
-  console.log("== Une entrée refusée");
+  console.log("== Une entrée dont le serveur ne donne pas les présences");
   await order("fantome");
   await pause(1_000);
-  await order("refus 1 simplified_msc3575");
+  await order("refus 2 simplified_msc3575");
+  const start = journal.length;
   await click("p0", "join");
-  check("le moteur refuse l'entrée, et la page le dit", await says("p0", "Alpaga n’a pas pu vérifier"), await status("p0"));
-  const before = journal.filter((line) => line.startsWith("REFUSÉ")).length;
-  await pause(5_000);
-  check("elle ne réessaie pas", journal.filter((line) => line.startsWith("REFUSÉ")).length === before && before === 1, journal.filter((line) => line.startsWith("REFUSÉ")));
-  check("rien n'est publié", (await frames.p0.evaluate(() => window.banc?.localParticipant.trackPublications.size ?? 0)) === 0);
+  check("la page redemande, et entre quand le serveur répond", await says("p0", "Vous êtes dans l’appel"), await status("p0"));
+  const since = journal.slice(start).filter((line) => /^(REFUSÉ|SERVEUR présence)/.test(line));
+  check(
+    "rien n'est envoyé tant que le moteur n'a pas pu lire",
+    since.length > 2 && since[0].startsWith("REFUSÉ") && since[1].startsWith("REFUSÉ") && since[2].startsWith("SERVEUR présence"),
+    since,
+  );
+  await click("p0", "leave");
+  check("p0 repart", await says("p0", "Vous avez quitté"), await status("p0"));
+  /** Les refus jusqu'ici : la suite n'en attend aucun autre. */
+  const refusals = journal.filter((line) => line.startsWith("REFUSÉ")).length;
+  await pause(3_000);
 
   console.log("== Trois participants, dont une clé qui arrive en retard");
   const enter = async (name) => {
@@ -595,7 +603,7 @@ try {
   check("p2 dit que l'appel est fini", await says("p2", "L’appel est fini", 60_000), await status("p2"));
   await pause(3_000);
   check("sans en lancer un autre", !journal.some((line) => line.startsWith("LANCERAIT")), journal.filter((line) => /^(LANCERAIT|FAIT|SERVEUR présence|SERVEUR départ d)/.test(line)).slice(-8));
-  check("et sans autre refus du moteur", journal.filter((line) => line.startsWith("REFUSÉ")).length === 1, journal.filter((line) => line.startsWith("REFUSÉ")));
+  check("et sans autre refus du moteur", journal.filter((line) => line.startsWith("REFUSÉ")).length === refusals, journal.filter((line) => line.startsWith("REFUSÉ")));
 
   const devices = journal.filter((line) => line.includes("message d'appareil"));
   check("le serveur ne voit que des clés chiffrées", devices.length > 0 && devices.every((line) => line.includes("m.room.encrypted")), devices.slice(0, 4));
