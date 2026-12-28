@@ -5,7 +5,7 @@ Alpaga est une autre façon d’utiliser Tchap. Vous y retrouvez vos salons et v
 - Alpaga n’est pas une application officielle : il n’est édité ni par la DINUM ni par l’équipe Tchap.
 - Vos messages restent sur les serveurs de Tchap. Tchap et Alpaga peuvent servir en même temps, sur le même compte.
 
-Ce guide décrit la version 0.3.0, pour Mac, Windows et Linux, et les versions de test pour iPhone et Android. Les images viennent du mode démo : les noms, les canaux et les messages sont fictifs.
+Ce guide décrit la dernière version d’Alpaga, pour Mac, Windows et Linux, et les versions de test pour iPhone et Android. Les images viennent du mode démo : les noms, les canaux et les messages sont fictifs.
 
 ## Installer Alpaga
 
