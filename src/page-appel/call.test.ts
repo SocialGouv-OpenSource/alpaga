@@ -144,7 +144,7 @@ function fake() {
       return Promise.resolve(room as unknown as Room);
     }),
     identity: "@moi:exemple.fr:ICI",
-    resendKeys: vi.fn(),
+    resendKeys: vi.fn(() => Promise.resolve()),
     tell: vi.fn(),
     changed: vi.fn(),
   } satisfies CallDeps;
@@ -244,6 +244,18 @@ it("le serveur vidéo perdu : on y retourne, clés redonnées, micro resté coup
   expect(deps.resendKeys).toHaveBeenCalled();
   expect(rooms[1].opened).toEqual(["video"]);
   expect(call.phase.name).toBe("inside");
+});
+
+it("rien n'est publié dans la salle retrouvée avant que les clés y soient", async () => {
+  const { rooms, deps, call } = await joined();
+  let placed = () => {};
+  deps.resendKeys.mockImplementation(() => new Promise<void>((resolve) => (placed = resolve)));
+  rooms[0].emit(RoomEvent.Disconnected);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(rooms[1].opened).toEqual([]);
+  placed();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(rooms[1].opened).toEqual(["audio", "video"]);
 });
 
 it("le serveur vidéo injoignable : des essais espacés, puis on le dit", async () => {

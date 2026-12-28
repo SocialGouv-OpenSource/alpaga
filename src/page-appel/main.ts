@@ -43,7 +43,10 @@ async function start(): Promise<void> {
       }
       return video;
     },
-    resendKeys: () => session.reemitEncryptionKeys(),
+    resendKeys: () => {
+      session.reemitEncryptionKeys();
+      return keys.settled();
+    },
     tell: (fact, data = {}) => void widget.transport.send(`${FACT}${fact}` as never, data).catch(() => undefined),
     changed: render,
   });

@@ -51,6 +51,11 @@ export class CallKeys extends BaseKeyProvider {
     return this.queue;
   }
 
+  /** Aboutit quand les clés déjà reçues sont rangées. */
+  settled(): Promise<void> {
+    return this.queue;
+  }
+
   knows(identity: string): boolean {
     return this.known.has(identity);
   }

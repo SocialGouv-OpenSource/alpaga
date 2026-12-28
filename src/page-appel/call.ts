@@ -30,8 +30,8 @@ export interface CallDeps {
   connect(broken: () => void): Promise<Room>;
   /** Notre identité sur le serveur vidéo : `compte:appareil`. */
   identity: string;
-  /** Redonne à une salle neuve les clés déjà reçues. */
-  resendKeys(): void;
+  /** Redonne à une salle neuve les clés déjà reçues ; aboutit quand elles y sont. */
+  resendKeys(): Promise<void>;
   /** Dit un fait à l'app, qui tient l'état de l'onglet. */
   tell(fact: "entre" | "quitte" | "micro", data?: Record<string, unknown>): void;
   changed(): void;
@@ -229,7 +229,9 @@ export class Call {
       // Réessayer n'y changerait rien.
       if (unencrypted) return this.end(UNENCRYPTED);
       if (!room) continue;
-      this.deps.resendKeys();
+      // Avant notre clé courante, la salle neuve ne sait pas avec laquelle chiffrer.
+      await this.deps.resendKeys();
+      if (turn !== this.turn) return;
       await this.publish();
       this.check();
       return;
