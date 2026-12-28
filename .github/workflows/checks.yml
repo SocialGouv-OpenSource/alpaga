@@ -143,7 +143,7 @@ jobs:
             # Le moteur embarque des pages et des scripts que Vitest et e2e/coque jouent (#1493), et
             # e2e/coque/dictee.spec.ts lit une option dans webview2.rs. Aucun autre fichier Rust.
             # src/lib/champs.test.ts lit tauri.conf.json.
-            echo "interface=$(touche '^(src|e2e)/|^src-tauri/src/.*\.(js|ts|json|css|html)$|^src-tauri/src/coque/vue/webview2\.rs$|^src-tauri/tauri\.conf\.json$|^index\.html$|^package(-lock)?\.json$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
+            echo "interface=$(touche '^(src|e2e)/|^src-tauri/src/.*\.(js|ts|json|css|html)$|^src-tauri/src/coque/vue/webview2\.rs$|^src-tauri/tauri\.conf\.json$|^index\.html$|^package(-lock)?\.json$|^\.(npmrc|node-version)$|^(vite|playwright)\.config\.|^tsconfig[^/]*\.json$|^outils/(navigateur-playwright|apt-installer)\.sh$')"
             # .cargo/config.toml greffe du Kotlin au client de la WebView que génère wry (#297).
             echo "android=$(touche '^src-tauri/gen/android/|^rust-toolchain\.toml$|^outils/(construire-apk|cle-gradle)\.sh$|^src-tauri/tauri\.android\.conf\.json$|^\.cargo/')"
             # L'aspect : les styles, les composants et les captures de référence. Une PR qui les
@@ -189,6 +189,11 @@ jobs:
             exit 1
           fi
           echo "package-lock.json est le seul fichier de verrouillage npm."
+
+      # .npmrc (#1532) : sans lui, un `npm ci` ajouté plus tard lancerait les scripts des paquets.
+      - name: Gardes de npm et version de Node
+        if: ${{ !cancelled() }}
+        run: outils/gardes-npm.sh
 
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
@@ -586,7 +591,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           # Sans cache npm (#728) : chaque PR et chaque entrée de file en enregistrait une copie de
           # 73 Mo, que personne ne relisait (une ref ne relit que celle de main) : 1,85 Go sur 10,
           # qui évinçaient le cache de Rust. `npm ci` prend ~20 s de plus.
@@ -649,7 +654,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           # Sans cache npm (#728), comme plus haut.
 
       - uses: ./.github/actions/rust
@@ -790,7 +795,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
           # Sans cache npm (#728), comme plus haut.
 
       - run: npm ci --ignore-scripts
@@ -843,7 +848,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version-file: .node-version
       - run: npm ci --ignore-scripts
       - run: node_modules/.bin/playwright install webkit
       - run: npm run build

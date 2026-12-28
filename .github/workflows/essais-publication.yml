@@ -30,6 +30,12 @@ on:
       - .github/actions/**
       - outils/version-rust*
       - rust-toolchain.toml
+      # La version de Node et les gardes de npm se contrôlent partout aussi.
+      - outils/gardes-npm*
+      - .npmrc
+      - .node-version
+      - devbox.json
+      - devbox.lock
       - outils/verifier-adr*
   workflow_dispatch:
 
@@ -67,6 +73,9 @@ jobs:
       # La version de Rust : exacte, et installée par .github/actions/rust seulement.
       - name: Version de Rust
         run: outils/version-rust.essai.sh
+
+      - name: Version de Node et gardes de npm
+        run: outils/gardes-npm.essai.sh
 
       # Lu dans les workflows : la file seule sur ce Mac, une version sur des machines neuves.
       - name: Choix de la machine du Mac et versions sans cache
