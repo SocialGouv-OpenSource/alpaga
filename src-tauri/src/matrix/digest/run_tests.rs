@@ -974,7 +974,7 @@ async fn une_autre_adresse_ne_recoit_pas_la_cle_rangee() {
     install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
     let before = bench.emitted("digest").len();
 
-    let models = bench.service.clone().digest_models(ELSEWHERE.to_owned()).await;
+    let models = bench.service.clone().digest_models(ELSEWHERE.to_owned(), String::new()).await;
     assert_eq!(refusal("liste des modèles d'une autre adresse", models), NO_CONFIRMED_KEY);
     let elsewhere =
         DigestConfig { service: DigestService { base_url: ELSEWHERE.to_owned(), ..config().service }, ..config() };
@@ -1126,6 +1126,10 @@ async fn la_liste_des_modeles_ne_redit_ni_la_cle_ni_le_texte_du_service() {
 
 // ------------------------------------------------------------ la liste des modèles
 
+fn names(models: &[DigestModel]) -> Vec<&str> {
+    models.iter().map(|model| model.id.as_str()).collect()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_liste_des_modeles_ne_garde_que_ceux_que_les_reglages_acceptent() {
     let service = MockServer::start().await;
@@ -1138,7 +1142,7 @@ async fn la_liste_des_modeles_ne_garde_que_ceux_que_les_reglages_acceptent() {
         .mount(&service)
         .await;
     let models = models_of(&Service::local(service.uri(), KEY.to_owned())).await.unwrap();
-    assert_eq!(models, ["modele-a", "fournisseur/modele-b=c"]);
+    assert_eq!(names(&models), ["modele-a", "fournisseur/modele-b=c"]);
 }
 
 /// Ce qu'envoie chaque connexion d'un faux service : son rang, et ce qu'elle a
@@ -1193,7 +1197,7 @@ async fn connecting(sent: &mut Sent, count: usize) {
 }
 
 /// La phrase d'une liste des modèles arrêtée, 5 s au plus après l'effacement.
-async fn stopped(list: tokio::task::JoinHandle<Result<Vec<String>>>) -> String {
+async fn stopped(list: tokio::task::JoinHandle<Result<DigestModels>>) -> String {
     let ended = tokio::time::timeout(Duration::from_secs(5), list)
         .await
         .expect("la liste attend encore le service après l'effacement")
@@ -1241,8 +1245,8 @@ async fn desactiver_arrete_une_liste_des_modeles_en_cours() {
     let (base, mut sent) = silent_service().await;
     secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
     let lists = [
-        tokio::spawn(bench.service.clone().digest_models(base.clone())),
-        tokio::spawn(bench.service.clone().digest_models(base.clone())),
+        tokio::spawn(bench.service.clone().digest_models(base.clone(), String::new())),
+        tokio::spawn(bench.service.clone().digest_models(base.clone(), String::new())),
     ];
     connecting(&mut sent, 2).await;
 
@@ -1265,7 +1269,7 @@ async fn stops_listing_before_iterion<T: Send + 'static>(
     let turn = hold_run(&bench, &handle).await;
     let (base, mut sent) = silent_service().await;
     secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
-    let list = tokio::spawn(bench.service.clone().digest_models(base));
+    let list = tokio::spawn(bench.service.clone().digest_models(base, String::new()));
     connecting(&mut sent, 1).await;
 
     let ending = ending(bench.service.clone());
@@ -1302,7 +1306,7 @@ async fn un_effacement_en_panne_arrete_quand_meme_la_liste() {
     configure(&bench, config()).await;
     let (base, mut sent) = silent_service().await;
     secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
-    let list = tokio::spawn(bench.service.clone().digest_models(base.clone()));
+    let list = tokio::spawn(bench.service.clone().digest_models(base.clone(), String::new()));
     connecting(&mut sent, 1).await;
 
     let failure = crate::matrix::saved::failure::on(&bench.service, b"alpaga.digest.key");
@@ -1329,7 +1333,7 @@ async fn une_liste_qui_lit_la_cle_apres_le_signal_ne_part_pas() {
     secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
     for turn in 0..3 {
         let held = bench.service.saved_store().await.unwrap();
-        let list = tokio::spawn(bench.service.clone().digest_models(base.clone()));
+        let list = tokio::spawn(bench.service.clone().digest_models(base.clone(), String::new()));
         // Abonnée, la liste attend la base. Abonnée après la lecture de la clé, elle ne
         // l'est pas encore : le signal part quand même, et l'essai le voit.
         let waited = Instant::now();
@@ -1361,12 +1365,229 @@ async fn la_liste_des_modeles_refuse_une_adresse_que_les_reglages_refusent() {
     let server = mock_server().await;
     let bench = session(&server).await;
     secret::keep(&bench.service.saved_store().await.unwrap(), SERVICE, KEY).await.unwrap();
-    let models = |base_url: &str| bench.service.clone().digest_models(base_url.to_owned());
+    let models = |base_url: &str| bench.service.clone().digest_models(base_url.to_owned(), String::new());
     let refused = refusal("adresse en http", models("http://modeles.exemple.invalid/v1").await);
     assert_eq!(refused, "Adresse du service refusée\u{a0}: elle doit commencer par https://.");
     // Une adresse que seule la règle des réglages refuse ainsi : rien d'autre ne dit « illisible ».
     let refused = refusal("adresse sans schéma", models("modeles.exemple.invalid/v1").await);
     assert_eq!(refused, "Adresse du service illisible\u{a0}: elle doit commencer par https://.");
+}
+
+// ------------------------------------------------------------ le modèle choisi à la confirmation (#1670)
+
+/// Un faux service qui annonce les modèles `ids`, et dit de chacun de `mute`
+/// qu'il n'appelle pas d'outil ; la confirmation d'une clé s'adresse à lui.
+async fn serving(bench: &Bench, ids: &[&str], mute: &[&str]) -> MockServer {
+    let service = MockServer::start().await;
+    let data: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+    let info: Vec<Value> = mute
+        .iter()
+        .map(|id| json!({ "model_name": id, "model_info": { "supports_function_calling": false } }))
+        .collect();
+    for (route, data) in [("/v1/models", data), ("/v1/model/info", info)] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
+            .mount(&service)
+            .await;
+    }
+    stand_in(bench, &service.uri());
+    service
+}
+
+/// La confirmation d'une clé demande ses modèles à `address`.
+fn stand_in(bench: &Bench, address: &str) {
+    *bench.service.digest_stand_in.lock().unwrap() = Some(address.to_owned());
+}
+
+/// Les demandes de la liste des modèles reçues avec la clé `key` : le faux
+/// serveur est repris d'une réserve, une demande d'un autre essai peut y arriver.
+async fn listings(service: &MockServer, key: &str) -> usize {
+    let bearer = format!("Bearer {key}");
+    let ours = |request: &&matrix_sdk::test_utils::wiremock::Request| {
+        request.url.path().starts_with("/v1/model")
+            && request.headers.get("authorization").is_some_and(|value| value.as_bytes() == bearer.as_bytes())
+    };
+    service.received_requests().await.unwrap().iter().filter(ours).count()
+}
+
+/// Les réglages que l'assistant envoie : aucun modèle n'y est choisi.
+fn without_model() -> DigestConfig {
+    DigestConfig { service: DigestService { model: String::new(), ..config().service }, ..config() }
+}
+
+fn model_of(state: &DigestState) -> &str {
+    &state.config.as_ref().expect("synthèse activée").service.model
+}
+
+/// La clé et le modèle arrivent ensemble : la page ne voit jamais une clé
+/// confirmée sans le modèle que le service propose.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_confirmee_range_le_deepseek_le_plus_recent() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let service =
+        serving(&bench, &["mistral-large", "deepseek-v3.2", "deepseek-v5", "deepseek-v4"], &["deepseek-v5"]).await;
+    let waiting = bench.service.clone().digest_configure(without_model()).await.expect("activée sans modèle");
+    assert_eq!((model_of(&waiting), waiting.has_key), ("", false));
+    assert_eq!(listings(&service, KEY).await, 0, "rien ne part avant la confirmation");
+    let before = bench.emitted("digest").len();
+
+    let state = confirm(&bench, KEY).await.unwrap();
+    assert!(state.has_key && state.pending_address.is_none(), "{state:?}");
+    assert_eq!(model_of(&state), "deepseek-v4", "le plus récent de ceux qui savent appeler un outil");
+    assert_eq!(read_state(&bench).await, state, "le modèle est rangé");
+    assert_eq!(listings(&service, KEY).await, 2, "les modèles, puis ce que le service en dit");
+    let announced: Vec<(Value, Value)> = bench.emitted("digest")[before..]
+        .iter()
+        .map(|state| (state["hasKey"].clone(), state["config"]["service"]["model"].clone()))
+        .collect();
+    assert_eq!(announced, [(json!(true), json!("deepseek-v4"))]);
+}
+
+/// Sans DeepSeek, ou sans réponse du service : la clé est confirmée, aucun
+/// modèle n'est pris au hasard, et aucune synthèse ne part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sans_modele_choisi_aucune_synthese_ne_part() {
+    for answers in [true, false] {
+        let server = mock_server().await;
+        let bench = session(&server).await;
+        history(&server, two_messages()).await;
+        let service = serving(&bench, &["mistral-large"], &[]).await;
+        if !answers {
+            service.reset().await;
+        }
+        let dir = Dir::new();
+        let launched = dir.0.join("recette-recue.json");
+        install(&bench, &dir, &keeping_recipe(&launched, recipe::NODE, &summary_output()));
+        bench.service.clone().digest_configure(without_model()).await.unwrap();
+        let state = confirm(&bench, KEY).await.expect("la clé se range quand même");
+        assert_eq!((model_of(&state), state.has_key), ("", true), "le service répond : {answers}");
+        assert!(listings(&service, KEY).await > 0, "le service n'a pas été interrogé");
+
+        let done = run(&bench).await.unwrap();
+        assert_eq!(done.last_run.and_then(|run| run.error).as_deref(), Some(NO_MODEL));
+        let preview = bench.service.clone().digest_preview(without_model()).await;
+        assert_eq!(refusal("aperçu sans modèle", preview), NO_MODEL);
+        assert!(!launched.exists(), "iterion lancé sans modèle");
+        assert_eq!(history_asked(&server).await, 0, "un canal est lu pour une synthèse sans modèle");
+    }
+}
+
+/// Une nouvelle clé pour des réglages qui ont déjà leur modèle : il ne change
+/// pas, et rien n'est demandé au service.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_nouvelle_cle_ne_change_pas_le_modele_choisi() {
+    const NEW_KEY: &str = "sk-FACTICE-nouvelle-cle-1670-4c1d";
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let service = serving(&bench, &["deepseek-v4"], &[]).await;
+    configure(&bench, config()).await;
+    bench.service.clone().digest_request_key().await.unwrap();
+    let state = confirm(&bench, NEW_KEY).await.unwrap();
+    assert_eq!(model_of(&state), "modele-essai");
+    assert_eq!((listings(&service, KEY).await, listings(&service, NEW_KEY).await), (0, 0));
+}
+
+/// Une décision que le moteur refuse, ou qui refuse l'adresse : la clé saisie
+/// ne part pas vers le service.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_decision_refusee_n_envoie_pas_la_cle() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let service = serving(&bench, &["deepseek-v4"], &[]).await;
+    let quoting = DigestConfig { brief: format!("Écarte {KEY}."), ..without_model() };
+    bench.service.clone().digest_configure(quoting).await.unwrap();
+    let token = bench.service.clone().digest_pending().await.unwrap().unwrap().token;
+    let decide = |token: &str, confirm: bool, key: Option<&str>| {
+        bench.service.clone().digest_decide(token.to_owned(), confirm, key.map(str::to_owned))
+    };
+    assert_eq!(refusal("clé citée par la consigne", decide(&token, true, Some(KEY)).await), secret::SETTINGS_HOLD_KEY);
+    bench.service.clone().digest_configure(without_model()).await.unwrap();
+    assert!(refusal("affichage périmé", decide("perime", true, Some(KEY)).await).contains("a changé entre-temps"));
+    assert!(refusal("clé avec un refus", decide(&token, false, Some(KEY)).await).contains("ne s'envoie qu'avec"));
+    decide(&token, false, None).await.expect("adresse refusée");
+    assert!(refusal("rien n'attend", decide(&token, true, Some(KEY)).await).contains("Aucune adresse"));
+    assert_eq!(listings(&service, KEY).await, 0, "la clé est partie malgré le refus");
+}
+
+/// « Désactiver et effacer » pendant que la confirmation demande ses modèles
+/// au service : la demande s'arrête, et la clé n'est pas rangée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn effacer_pendant_le_choix_du_modele_ne_range_pas_la_cle() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let (silent, mut sent) = silent_service().await;
+    stand_in(&bench, &silent);
+    bench.service.clone().digest_configure(without_model()).await.unwrap();
+    let token = bench.service.clone().digest_pending().await.unwrap().unwrap().token;
+    let decide = tokio::spawn(bench.service.clone().digest_decide(token, true, Some(KEY.to_owned())));
+    connecting(&mut sent, 2).await;
+
+    bench.service.clone().digest_disable().await.expect("désactivée");
+    let decided =
+        tokio::time::timeout(Duration::from_secs(5), decide).await.expect("la décision attend encore").unwrap();
+    assert!(refusal("confirmation après l'effacement", decided).contains("Aucune adresse"));
+    closed(&mut sent, 2).await;
+    assert!(secret::stored(&bench.service.saved_store().await.unwrap()).await.is_none(), "la clé est rangée");
+}
+
+/// Un modèle enregistré par l'agent pendant que la confirmation demande ceux
+/// du service : le sien reste.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_modele_enregistre_pendant_le_choix_reste() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    let service = MockServer::start().await;
+    let slow = ResponseTemplate::new(200)
+        .set_body_json(json!({ "data": [{ "id": "deepseek-v4" }] }))
+        .set_delay(Duration::from_secs(2));
+    Mock::given(method("GET")).and(path("/v1/models")).respond_with(slow).mount(&service).await;
+    stand_in(&bench, &service.uri());
+    bench.service.clone().digest_configure(without_model()).await.unwrap();
+    let token = bench.service.clone().digest_pending().await.unwrap().unwrap().token;
+    let decide = tokio::spawn(bench.service.clone().digest_decide(token, true, Some(KEY.to_owned())));
+    let waited = Instant::now();
+    while listings(&service, KEY).await == 0 {
+        assert!(waited.elapsed() < WAIT, "la confirmation n'a pas demandé les modèles");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    bench.service.clone().digest_configure(config()).await.expect("réglages enregistrés pendant la demande");
+    assert!(!decide.is_finished(), "la confirmation a fini avant l'enregistrement : l'essai ne prouve rien");
+    let state = ended(decide).await.unwrap();
+    assert_eq!((model_of(&state), state.has_key), ("modele-essai", true));
+}
+
+/// Une fois la clé confirmée, des réglages sans modèle sont refusés ; tant
+/// qu'une clé est à confirmer, ils passent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_modele_est_exige_une_fois_la_cle_confirmee() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let refused = refusal("sans modèle", bench.service.clone().digest_configure(without_model()).await);
+    assert_eq!(refused, "Modèle refusé\u{a0}: il est vide.");
+    assert_eq!(model_of(&read_state(&bench).await), "modele-essai", "un refus ne change rien");
+    bench.service.clone().digest_request_key().await.unwrap();
+    bench.service.clone().digest_configure(without_model()).await.expect("une clé attend");
+}
+
+/// De retour à l'adresse confirmée, dont la page n'a pas pu lister les
+/// modèles : les réglages passent sans modèle, et il reste à choisir.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revenir_a_l_adresse_confirmee_ne_demande_pas_de_modele() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    configure(&bench, config()).await;
+    let mut moved = without_model();
+    moved.service.base_url = "https://autre.exemple.fr".to_owned();
+    let waiting = bench.service.clone().digest_configure(moved).await.unwrap();
+    assert!(!waiting.has_key && waiting.pending_address.is_some(), "{waiting:?}");
+    let back = bench.service.clone().digest_configure(without_model()).await.expect("l'adresse confirmée");
+    assert_eq!((model_of(&back), back.has_key), ("", true));
+    // Rangée, l'adresse se vérifie : le modèle est de nouveau exigé.
+    let refused = refusal("sans modèle", bench.service.clone().digest_configure(without_model()).await);
+    assert_eq!(refused, "Modèle refusé\u{a0}: il est vide.");
 }
 
 // ------------------------------------------------------------ la place et l'annonce (P7)
@@ -2111,7 +2332,7 @@ async fn la_liste_des_modeles_est_coupee_a_mille_noms() {
     let (models, journal) = with_journal(models_of(&local)).await;
     let models = models.unwrap();
     assert_eq!(models.len(), 1_000);
-    assert_eq!((models[0].as_str(), models[999].as_str()), ("modele-0", "modele-999"));
+    assert_eq!((models[0].id.as_str(), models[999].id.as_str()), ("modele-0", "modele-999"));
     assert!(journal.contains("1500 noms de modèles rendus, 1000 gardés"), "{journal}");
     assert!(!journal.contains("modele-"), "le journal cite le service : {journal}");
 

@@ -486,6 +486,10 @@ pub struct MatrixService {
     /// (`digest/run.rs`).
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_erasures: tokio::sync::watch::Sender<u64>,
+    /// Essais : le faux service qui rend la liste des modèles à la
+    /// confirmation d'une clé, à la place de l'adresse confirmée.
+    #[cfg(all(test, desktop, not(sans_tauri)))]
+    digest_stand_in: StdMutex<Option<String>>,
     /// L'ordre des messages envoyés dans chaque canal (#1631).
     turns: turns::Turns,
     access_rules: StdMutex<HashMap<String, AccessRule>>,
@@ -603,6 +607,8 @@ impl MatrixService {
             digest_handle: StdMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_erasures: tokio::sync::watch::Sender::new(0),
+            #[cfg(all(test, desktop, not(sans_tauri)))]
+            digest_stand_in: StdMutex::new(None),
             turns: turns::Turns::default(),
             access_rules: StdMutex::new(HashMap::new()),
             digest_rooms: StdMutex::new(digest::RoomsSeen::default()),

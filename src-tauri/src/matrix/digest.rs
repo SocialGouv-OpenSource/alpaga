@@ -40,6 +40,9 @@ use super::{
 };
 use crate::texte;
 
+/// Les modèles à proposer, et celui à retenir quand l'agent n'a pas choisi.
+#[cfg(all(desktop, not(sans_tauri)))]
+mod choice;
 /// Les messages récents des canaux choisis, lus sur le serveur.
 #[cfg(all(desktop, not(sans_tauri)))]
 mod collect;
@@ -112,6 +115,9 @@ const TOKEN_BYTES: usize = 16;
 #[serde(rename_all = "camelCase")]
 pub struct DigestService {
     pub base_url: String,
+    /// Vide tant qu'aucun modèle n'est choisi : à l'activation, le moteur le
+    /// choisit quand la clé est confirmée ([`MatrixService::digest_decide`]).
+    /// Sans modèle, aucune synthèse ne part.
     pub model: String,
     pub effort: Option<String>,
 }
@@ -235,6 +241,26 @@ pub struct DigestRun {
     /// ce champ.
     #[serde(default)]
     pub truncated: bool,
+}
+
+/// Un modèle que le service propose.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestModel {
+    pub id: String,
+    /// Il sait appeler un outil, ce qu'iterion lui demande pour rendre la
+    /// synthèse ; rien si le service ne le dit pas.
+    pub tools: Option<bool>,
+}
+
+/// Les modèles que le service propose, et celui que le moteur conseille.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestModels {
+    pub models: Vec<DigestModel>,
+    /// Le DeepSeek le plus récent, s'il n'y a pas de modèle choisi ou s'il est
+    /// plus récent que celui-là.
+    pub suggested: Option<String>,
 }
 
 /// Pourquoi la synthèse ne lit pas un salon.
@@ -407,19 +433,21 @@ pub async fn digest_preview(
     done.map_err(crate::fail)
 }
 
-/// Les modèles que le service de `base_url` annonce. La page ne donne aucune
-/// clé : la clé rangée sert, si elle a été confirmée pour cette adresse.
+/// Les modèles que le service de `base_url` annonce, et celui à préférer à
+/// `model`, le modèle choisi dans la page (vide : aucun). La page ne donne
+/// aucune clé : la clé rangée sert, si elle a été confirmée pour cette adresse.
 #[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn digest_models(
     service: tauri::State<'_, Arc<MatrixService>>,
     base_url: String,
-) -> Result<Vec<String>, String> {
+    model: String,
+) -> Result<DigestModels, String> {
     #[cfg(desktop)]
-    let done = service.inner().clone().digest_models(base_url).await;
+    let done = service.inner().clone().digest_models(base_url, model).await;
     #[cfg(mobile)]
-    let done: Result<Vec<String>> = {
-        let _ = (&service, base_url);
+    let done: Result<DigestModels> = {
+        let _ = (&service, base_url, model);
         Err(off_desktop())
     };
     done.map_err(crate::fail)
@@ -453,7 +481,10 @@ impl MatrixService {
     /// Range les réglages : la synthèse est activée. La clé ne passe jamais
     /// par ici. Une adresse autre que l'adresse confirmée attend la fenêtre de
     /// confirmation, qui s'ouvre, et ne sert à rien d'ici là ; de retour à
-    /// l'adresse confirmée, sa clé sert de nouveau. Sur le bureau, une
+    /// l'adresse confirmée, sa clé sert de nouveau. Le modèle peut manquer
+    /// tant qu'une clé est à confirmer, la confirmation le choisit, et au
+    /// retour à l'adresse confirmée, que la page n'a pas pu interroger avant.
+    /// L'adresse rangée et sa clé là, il est exigé. Sur le bureau, une
     /// exécution en cours est arrêtée, et le rythme repart des nouveaux
     /// réglages.
     pub async fn digest_configure(self: Arc<Self>, config: DigestConfig) -> Result<DigestState> {
@@ -474,6 +505,11 @@ impl MatrixService {
         secret::check_texts(&store, &config).await?;
         let url = &config.service.base_url;
         let confirmed = kept.key_for.as_ref().is_some_and(|base_url| base_url == url);
+        let waiting = kept.pending.as_ref().is_some_and(|pending| &pending.base_url == url);
+        let settled = kept.config.as_ref().is_some_and(|config| &config.service.base_url == url);
+        if confirmed && !waiting && settled {
+            check_model(&config.service.model)?;
+        }
         let pending = match kept.pending {
             // Déjà en attente : l'enregistrement montré reste valable.
             Some(pending) if &pending.base_url == url => Some(pending),
@@ -725,6 +761,11 @@ impl MatrixService {
     /// fenêtre remplacent l'adresse confirmée et sa clé ; refusée, l'attente
     /// est oubliée, et la clé rangée reste. Un enregistrement changé
     /// entre-temps est refusé : la fenêtre doit montrer le nouveau.
+    ///
+    /// Des réglages sans modèle en reçoivent un ici : la clé confirmée part une
+    /// première fois vers l'adresse confirmée, pour demander ses modèles, et le
+    /// DeepSeek le plus récent se range avec la clé. Sans réponse, ou sans
+    /// DeepSeek, la clé se range quand même et le modèle reste à choisir.
     pub async fn digest_decide(
         self: Arc<Self>,
         token: String,
@@ -732,55 +773,35 @@ impl MatrixService {
         key: Option<String>,
     ) -> Result<DigestState> {
         let client = self.client().await?;
+        // La base se libère pendant que le service répond : la décision se juge de nouveau ensuite.
+        #[cfg(all(desktop, not(sans_tauri)))]
+        let model = self.digest_first_model(&token, confirm, key.as_deref()).await?;
+        #[cfg(not(all(desktop, not(sans_tauri))))]
+        let model: Option<String> = None;
         let store = self.saved_store().await?;
-        let kept = kept(&store).await?;
-        let Some(pending) = kept.pending else {
-            return Err(anyhow::anyhow!("Aucune adresse n'attend de confirmation."));
-        };
-        if pending.token != token {
-            return Err(anyhow::anyhow!(
-                "L'adresse en attente a changé entre-temps\u{a0}: relisez-la avant de décider."
-            ));
-        }
+        let mut kept = kept(&store).await?;
+        let (base_url, key) = decided(&kept, &token, confirm, key.as_deref())?;
         // Une fois la clé rangée, chaque étape est tentée, et la première erreur rendue à la fin.
         let mut failed: Option<anyhow::Error> = None;
-        match (confirm, key.as_deref()) {
-            (true, None) => return Err(anyhow::anyhow!(NO_KEY)),
-            // Sans réglages (effacés depuis que la fenêtre s'est ouverte), aucune clé ne se range.
-            (true, Some(_)) if kept.config.is_none() => {
-                return Err(anyhow::anyhow!("La synthèse n'est pas activée\u{a0}: aucune clé n'est à saisir."));
-            }
-            (true, Some(key)) => {
-                let key = checked_key(key)?;
-                // La clé se range liée à l'adresse en attente : elle ne la porte pas. Les réglages,
-                // eux, peuvent garder une autre adresse (une écriture en panne derrière l'attente).
-                #[cfg(all(desktop, not(sans_tauri)))]
-                if secret::address_holds_key(&pending.base_url, key) {
-                    return Err(anyhow::anyhow!(secret::ADDRESS_HOLDS_KEY));
+        if let Some(key) = key {
+            // Une synthèse écrite avant, qui citait cette clé, ne la rend plus à la page. Avant de
+            // ranger la clé : en échec, rien n'est rangé, l'attente reste, et la décision se refait.
+            #[cfg(all(desktop, not(sans_tauri)))]
+            run::forget_key_in_entries(
+                &store,
+                &crate::iterion::workflow::Service::new(base_url.clone(), key.to_owned()),
+            )
+            .await?;
+            secret::keep(&store, &base_url, key).await?;
+            // Un modèle rangé entre-temps, ou une autre adresse : le choix du moteur ne vaut plus.
+            if let Some(model) = model
+                && let Some(config) = kept.config.as_mut().filter(|config| lacks_model(config, &base_url))
+            {
+                config.service.model = model;
+                if let Err(e) = store.write_value(CONFIG_KEY, config).await {
+                    failed.get_or_insert(e);
                 }
-                // Le nom du modèle, la consigne et les réponses vont à la page : ils ne portent pas la
-                // clé, quelle que soit l'adresse que gardent les réglages (une écriture en panne
-                // derrière l'attente leur laisse l'ancienne).
-                #[cfg(all(desktop, not(sans_tauri)))]
-                if let Some(refusal) =
-                    kept.config.as_ref().and_then(|config| secret::key_refusal(&pending.base_url, key, config))
-                {
-                    return Err(anyhow::anyhow!(refusal));
-                }
-                // Une synthèse écrite avant, qui citait cette clé, ne la rend plus à la page. Avant de
-                // ranger la clé : en échec, rien n'est rangé, l'attente reste, et la décision se refait.
-                #[cfg(all(desktop, not(sans_tauri)))]
-                run::forget_key_in_entries(
-                    &store,
-                    &crate::iterion::workflow::Service::new(pending.base_url.clone(), key.to_owned()),
-                )
-                .await?;
-                secret::keep(&store, &pending.base_url, key).await?;
             }
-            (false, Some(_)) => {
-                return Err(anyhow::anyhow!("Une clé ne s'envoie qu'avec la confirmation de l'adresse."));
-            }
-            (false, None) => {}
         }
         if let Err(e) = store.remove_value(PENDING_KEY).await {
             failed.get_or_insert(e);
@@ -1103,6 +1124,52 @@ impl Pending {
     }
 }
 
+/// La décision `token` sur ce que la base garde : l'adresse qui attend, et la
+/// clé à ranger pour elle, sans les blancs autour, si l'agent confirme.
+/// Refusée, elle ne change rien. La clé jugée ici peut partir vers l'adresse.
+fn decided<'a>(kept: &Kept, token: &str, confirm: bool, key: Option<&'a str>) -> Result<(String, Option<&'a str>)> {
+    let Some(pending) = &kept.pending else {
+        return Err(anyhow::anyhow!("Aucune adresse n'attend de confirmation."));
+    };
+    if pending.token != token {
+        return Err(anyhow::anyhow!("L'adresse en attente a changé entre-temps\u{a0}: relisez-la avant de décider."));
+    }
+    let base_url = pending.base_url.clone();
+    let key = match (confirm, key) {
+        (true, None) => return Err(anyhow::anyhow!(NO_KEY)),
+        (false, Some(_)) => {
+            return Err(anyhow::anyhow!("Une clé ne s'envoie qu'avec la confirmation de l'adresse."));
+        }
+        (false, None) => return Ok((base_url, None)),
+        (true, Some(key)) => key,
+    };
+    // Sans réglages (effacés depuis que la fenêtre s'est ouverte), aucune clé ne se range.
+    let Some(config) = &kept.config else {
+        return Err(anyhow::anyhow!("La synthèse n'est pas activée\u{a0}: aucune clé n'est à saisir."));
+    };
+    let key = checked_key(key)?;
+    // La clé se range liée à l'adresse en attente : elle ne la porte pas. Les réglages, eux,
+    // peuvent garder une autre adresse (une écriture en panne derrière l'attente). Le nom du
+    // modèle, la consigne et les réponses vont à la page : ils ne portent pas la clé non plus,
+    // quelle que soit l'adresse que gardent les réglages.
+    #[cfg(all(desktop, not(sans_tauri)))]
+    if secret::address_holds_key(&base_url, key) {
+        return Err(anyhow::anyhow!(secret::ADDRESS_HOLDS_KEY));
+    }
+    #[cfg(all(desktop, not(sans_tauri)))]
+    if let Some(refusal) = secret::key_refusal(&base_url, key, config) {
+        return Err(anyhow::anyhow!(refusal));
+    }
+    #[cfg(not(all(desktop, not(sans_tauri))))]
+    let _ = config;
+    Ok((base_url, Some(key)))
+}
+
+/// Ces réglages, pour l'adresse `base_url`, n'ont pas encore de modèle.
+fn lacks_model(config: &DigestConfig, base_url: &str) -> bool {
+    config.service.model.is_empty() && config.service.base_url == base_url
+}
+
 /// La clé rangée pour l'adresse confirmée `key_for` ne vaut que pour elle :
 /// une autre adresse ne la reçoit jamais, ni l'adresse en attente. Sans
 /// réglages, elle attend ceux de son adresse.
@@ -1161,7 +1228,10 @@ fn checked(available: bool, mut config: DigestConfig) -> Result<DigestConfig> {
         return Err(off_desktop());
     }
     config.service.base_url = checked_url(&config.service.base_url)?;
-    check_model(&config.service.model)?;
+    // Vide, il est à choisir : l'appelant dit s'il l'accepte.
+    if !config.service.model.is_empty() {
+        check_model(&config.service.model)?;
+    }
     if let Some(effort) = &config.service.effort
         && !EFFORTS.contains(&effort.as_str())
     {

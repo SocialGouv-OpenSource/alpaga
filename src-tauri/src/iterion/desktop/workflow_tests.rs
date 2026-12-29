@@ -622,6 +622,36 @@ async fn la_liste_des_modeles_ecarte_un_nom_qui_porte_la_cle() {
     assert_eq!(models, ["a", "b"]);
 }
 
+/// La réponse de LiteLLM à `/v1/model/info` : des champs en plus, des champs
+/// vides ou absents, et deux déploiements sous un même nom.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ce_que_le_service_dit_de_ses_modeles_se_lit_par_deploiement() {
+    let server = MockServer::start().await;
+    let info = json!({ "data": [
+        {
+            "model_name": "a",
+            "litellm_params": { "model": "fournisseur/a" },
+            "model_info": { "id": "1", "mode": "chat", "supports_function_calling": true, "max_tokens": 8192 },
+        },
+        { "model_name": "a", "model_info": { "mode": null, "supports_function_calling": null } },
+        { "model_name": "b", "model_info": {} },
+        { "model_name": "c" },
+    ] });
+    Mock::given(method("GET"))
+        .and(path("/v1/model/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(info))
+        .mount(&server)
+        .await;
+    let client = models_client(MODELS_LIMIT).unwrap();
+    let said = described(&client, &Service::local(format!("{}/v1", server.uri()), KEY.to_owned())).await.unwrap();
+    let silent = |name: &str| Described { name: name.to_owned(), mode: None, tools: None };
+    let first = Described { name: "a".to_owned(), mode: Some("chat".to_owned()), tools: Some(true) };
+    assert_eq!(said, [first, silent("a"), silent("b"), silent("c")]);
+    // Un service d'une autre sorte n'a pas cette route : l'appelant s'en passe.
+    let elsewhere = Service::local(format!("{}/ailleurs", server.uri()), KEY.to_owned());
+    assert!(described(&client, &elsewhere).await.is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_refus_du_service_dit_son_code_et_rien_de_ce_qu_il_ecrit() {
     use tracing::instrument::WithSubscriber;

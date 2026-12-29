@@ -32,11 +32,11 @@ use serde_json::Value;
 
 use super::{
     super::{Active, Arc, MatrixService, reminders::now_ms, saved::SavedStore},
-    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestExclusion, DigestItem, DigestRun, DigestSchedule,
-    DigestScope, DigestState, ENTRIES_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule,
-    checked, checked_url,
+    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestExclusion, DigestItem, DigestModel, DigestModels,
+    DigestRun, DigestSchedule, DigestScope, DigestState, ENTRIES_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY,
+    check_model, check_schedule, checked, checked_url, choice,
     collect::{collect, rooms_in_scope},
-    kept,
+    decided, kept, lacks_model,
     model::{Batch, Cursors, Progress, RUN_DIR, Refused, Summary},
     output::{NO_TITLE, validated},
     recipe, schedule, secret,
@@ -82,6 +82,8 @@ const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
 /// Aucune clé confirmée pour l'adresse demandée : la clé ne se saisit que
 /// dans la fenêtre de confirmation, jamais dans la page.
 const NO_CONFIRMED_KEY: &str = "Aucune clé n'est confirmée pour cette adresse\u{a0}: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
+/// Le service n'a pas de DeepSeek, ou n'a pas répondu, quand la clé a été confirmée.
+const NO_MODEL: &str = "Aucun modèle n'est choisi\u{a0}: choisissez-en un dans les réglages de la Synthèse.";
 const BUSY: &str = "Une synthèse est déjà en cours.";
 const DISABLED: &str = "La synthèse n'est pas activée.";
 /// Une liste des modèles arrêtée par « Désactiver et effacer » ou la déconnexion.
@@ -241,6 +243,9 @@ impl MatrixService {
     pub async fn digest_preview(self: Arc<Self>, config: DigestConfig) -> Result<Option<DigestEntry>> {
         let client = self.client().await?;
         let mut config = checked(AVAILABLE, config)?;
+        if config.service.model.is_empty() {
+            return Err(anyhow!(NO_MODEL));
+        }
         match config.scope {
             DigestScope::Selected { ref rooms } => self.check_admitted(&client, rooms).await?,
             DigestScope::All { rooms, dismissed } => {
@@ -281,15 +286,64 @@ impl MatrixService {
     }
 
     /// Les modèles que le service de `base_url` annonce, parmi ceux que les
-    /// réglages acceptent. La clé rangée sert, si elle a été confirmée pour
-    /// cette adresse ; la page n'en donne jamais. Ce n'est pas une exécution :
+    /// réglages acceptent, et celui à préférer à `current`, le modèle choisi
+    /// (vide : aucun). La clé rangée sert, si elle a été confirmée pour cette
+    /// adresse ; la page n'en donne jamais. Ce n'est pas une exécution :
     /// aucune place n'est prise.
-    pub async fn digest_models(self: Arc<Self>, base_url: String) -> Result<Vec<String>> {
+    pub async fn digest_models(self: Arc<Self>, base_url: String, current: String) -> Result<DigestModels> {
         let base_url = checked_url(&base_url)?;
         // Abonné avant de lire la clé : un effacement qui passe ensuite arrête la liste.
         let erased = self.digest_erasures.subscribe();
         let service = self.digest_service(&base_url).await?;
-        until_erased(erased, models_of(&service)).await
+        let models = until_erased(erased, models_of(&service)).await?;
+        let suggested = choice::suggested(&models, &current);
+        Ok(DigestModels { models, suggested })
+    }
+
+    /// Le modèle à ranger avec la clé que la fenêtre de confirmation donne :
+    /// le DeepSeek le plus récent du service. Rien si la décision est un
+    /// refus, si les réglages ont déjà un modèle, si le service ne répond pas,
+    /// ou s'il n'a pas de DeepSeek : le journal dit lequel des deux derniers.
+    /// Une décision que la base refuse est une erreur, avant que la clé parte.
+    pub(super) async fn digest_first_model(
+        &self,
+        token: &str,
+        confirm: bool,
+        key: Option<&str>,
+    ) -> Result<Option<String>> {
+        // Abonné avant de juger la décision : un effacement qui passe ensuite arrête la demande.
+        let erased = self.digest_erasures.subscribe();
+        let service = {
+            let kept = kept(&self.saved_store().await?).await?;
+            let (base_url, key) = decided(&kept, token, confirm, key)?;
+            let Some(key) = key else { return Ok(None) };
+            if !kept.config.is_some_and(|config| lacks_model(&config, &base_url)) {
+                return Ok(None);
+            }
+            self.digest_candidate(base_url, key.to_owned())
+        };
+        let models = match until_erased(erased, models_of(&service)).await {
+            Ok(models) => models,
+            Err(e) => {
+                // Une phrase fixe : ni l'adresse, ni la clé, ni la réponse du service.
+                tracing::warn!("synthèse : modèle à choisir dans les réglages : {e}");
+                return Ok(None);
+            }
+        };
+        let model = choice::suggested(&models, "");
+        if model.is_none() {
+            tracing::info!("synthèse : modèle à choisir dans les réglages : aucun DeepSeek parmi {}", models.len());
+        }
+        Ok(model)
+    }
+
+    /// Le service d'une adresse et d'une clé que l'agent confirme.
+    fn digest_candidate(&self, base_url: String, key: String) -> Service {
+        #[cfg(test)]
+        if let Some(local) = self.digest_stand_in.lock().unwrap().clone() {
+            return Service::local(local, key);
+        }
+        Service::new(base_url, key)
     }
 
     /// Sortie de l'app : iterion, s'il tourne, est arrêté. Il tient la clé du
@@ -491,6 +545,9 @@ impl MatrixService {
             .await
             .map_err(Failure::unread)?
             .ok_or_else(|| Failure::new(NO_CONFIRMED_KEY))?;
+        if config.service.model.is_empty() {
+            return Err(Failure::new(NO_MODEL));
+        }
         let progress: Option<Progress> = store
             .read_value(LAST_RUN_KEY)
             .await
@@ -886,12 +943,22 @@ async fn until_erased<T>(
     }
 }
 
-/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent :
-/// les `MODELS` premiers, et le journal dit la coupe sans aucun nom.
-async fn models_of(service: &Service) -> Result<Vec<String>> {
+/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent, et
+/// ce qu'il en dit ([`choice::offered`]) : les `MODELS` premiers, et le journal
+/// dit la coupe sans aucun nom. Un service qui ne décrit pas ses modèles les
+/// laisse tous proposés.
+async fn models_of(service: &Service) -> Result<Vec<DigestModel>> {
     let client = workflow::models_client(workflow::MODELS_LIMIT)?;
-    let listed = workflow::models(&client, service).await?;
-    let mut models: Vec<String> = listed.into_iter().filter(|model| check_model(model).is_ok()).collect();
+    let described = async {
+        Ok(workflow::described(&client, service).await.unwrap_or_else(|_| {
+            tracing::info!("synthèse : le service ne décrit pas ses modèles, tous sont proposés");
+            Vec::new()
+        }))
+    };
+    // Une liste refusée n'attend pas la description.
+    let (listed, described) = tokio::try_join!(workflow::models(&client, service), described)?;
+    let ids = listed.into_iter().filter(|model| check_model(model).is_ok()).collect();
+    let mut models = choice::offered(ids, &described);
     if models.len() > MODELS {
         tracing::warn!("synthèse : liste des modèles coupée, {} noms de modèles rendus, {MODELS} gardés", models.len());
         models.truncate(MODELS);

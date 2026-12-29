@@ -41,6 +41,8 @@ pub(crate) const MODELS_LIMIT: Duration = Duration::from_secs(10);
 
 /// Octets lus, au plus, de la réponse du service à la demande de la liste des modèles.
 const MODELS_BYTES: usize = 1 << 20;
+/// La même borne pour ce que le service dit de ses modèles, bien plus long par modèle.
+const DESCRIBED_BYTES: usize = 8 << 20;
 
 /// Caractères d'une clé, au moins, pour qu'un texte qui la contient la porte
 /// ([`Service::names_key`]).
@@ -527,13 +529,12 @@ struct Model {
     id: String,
 }
 
-/// Les modèles que le service annonce : `GET <racine>/v1/models`, la clé en
-/// `Authorization: Bearer`, lue jusqu'à 1 Mio. Rend les `id` de `data`, dans
-/// l'ordre, tels que le service les écrit, sauf ceux qui portent la clé
-/// ([`Service::names_key`]). Une erreur est une phrase fixe,
-/// avec le code HTTP s'il y en a un : ni l'adresse, ni la clé, ni la réponse.
-pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Result<Vec<String>> {
-    let url = format!("{}/v1/models", service.root()?);
+/// Une réponse du service à propos de ses modèles : `GET <racine><route>`, la
+/// clé en `Authorization: Bearer`, lue jusqu'à `most` octets. Une erreur est
+/// une phrase fixe, avec le code HTTP s'il y en a un : ni l'adresse, ni la clé,
+/// ni la réponse.
+async fn asked(client: &reqwest::Client, service: &Service, route: &str, most: usize) -> Result<Vec<u8>> {
+    let url = format!("{}{route}", service.root()?);
     // La cause n'est jointe à aucune erreur : celle de `reqwest` cite l'adresse demandée.
     let silent = |e: reqwest::Error| {
         tracing::warn!(timeout = e.is_timeout(), connect = e.is_connect(), "liste des modèles : pas de réponse");
@@ -549,15 +550,73 @@ pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Resul
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(silent)? {
         // Un flux sans fin ne remplit pas la mémoire.
-        if body.len() + chunk.len() > MODELS_BYTES {
+        if body.len() + chunk.len() > most {
             bail!("La liste des modèles rendue par le service est trop longue.");
         }
         body.extend_from_slice(&chunk);
     }
-    // La cause n'est pas jointe : une erreur de lecture cite le texte lu.
-    let listed: Listed =
-        serde_json::from_slice(&body).map_err(|_| anyhow!("Le service a rendu une liste des modèles illisible."))?;
+    Ok(body)
+}
+
+/// Une réponse lue par [`asked`]. La cause n'est pas jointe : une erreur de
+/// lecture cite le texte lu.
+fn listed<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
+    serde_json::from_slice(body).map_err(|_| anyhow!("Le service a rendu une liste des modèles illisible."))
+}
+
+/// Les modèles que le service annonce (`GET <racine>/v1/models`) : les `id` de
+/// `data`, dans l'ordre, tels que le service les écrit, sauf ceux qui portent
+/// la clé ([`Service::names_key`]).
+pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Result<Vec<String>> {
+    let listed: Listed = listed(&asked(client, service, "/v1/models", MODELS_BYTES).await?)?;
     Ok(listed.data.into_iter().map(|model| model.id).filter(|id| !service.names_key(id)).collect())
+}
+
+/// Ce que le service dit d'un déploiement d'un modèle.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Described {
+    pub(crate) name: String,
+    /// Son genre : « chat », « embedding », …
+    pub(crate) mode: Option<String>,
+    /// Il sait appeler un outil.
+    pub(crate) tools: Option<bool>,
+}
+
+/// La réponse de LiteLLM à `GET /v1/model/info` : ses autres champs sont ignorés.
+#[derive(Deserialize)]
+struct Deployments {
+    data: Vec<Deployment>,
+}
+
+#[derive(Deserialize)]
+struct Deployment {
+    model_name: String,
+    #[serde(default)]
+    model_info: ModelInfo,
+}
+
+#[derive(Default, Deserialize)]
+struct ModelInfo {
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    supports_function_calling: Option<bool>,
+}
+
+/// Ce que le service dit de ses modèles (`GET <racine>/v1/model/info`, une
+/// route de LiteLLM) : un service d'une autre sorte la refuse, et l'appelant
+/// s'en passe.
+pub(crate) async fn described(client: &reqwest::Client, service: &Service) -> Result<Vec<Described>> {
+    let deployments: Deployments = listed(&asked(client, service, "/v1/model/info", DESCRIBED_BYTES).await?)?;
+    Ok(deployments
+        .data
+        .into_iter()
+        .map(|deployment| Described {
+            name: deployment.model_name,
+            mode: deployment.model_info.mode,
+            tools: deployment.model_info.supports_function_calling,
+        })
+        .collect())
 }
 
 /// Ce qu'iterion reçoit : ses arguments et tout son environnement, soit ce
