@@ -163,6 +163,33 @@ const video = {
 };
 if (real) await video.prepare();
 
+/**
+ * Dans chaque page : les expressions à retour en arrière que le code fabrique pendant l'appel.
+ * WebKit ne les lit que depuis macOS 13.3, et la construction en laisse passer cinq, écrites dans
+ * des bibliothèques pour du code que la page n'appellerait pas (`NEVER_CALLED`,
+ * `vite.config.appel.ts`). Une expression écrite telle quelle dans le code n'est pas vue ici : la
+ * construction la refuse.
+ */
+function watchLookbehind() {
+  const Native = RegExp;
+  const seen = (pattern) => {
+    const source = String(pattern?.source ?? pattern);
+    if (/\(\?<[=!]/.test(source)) window.__versLeBanc(source);
+  };
+  window.RegExp = new Proxy(Native, {
+    construct: (target, args, newTarget) => (seen(args[0]), Reflect.construct(target, args, newTarget)),
+    apply: (target, that, args) => (seen(args[0]), Reflect.apply(target, that, args)),
+  });
+  // Ces méthodes fabriquent elles-mêmes l'expression d'un texte qu'on leur donne.
+  for (const name of ["match", "matchAll", "search"]) {
+    const native = String.prototype[name];
+    String.prototype[name] = function (pattern) {
+      if (typeof pattern === "string") seen(pattern);
+      return native.call(this, pattern);
+    };
+  }
+}
+
 /** Dans chaque page : une image d'une teinte et un son continu à la place des périphériques. */
 function inventedDevices() {
   const tint = new URLSearchParams(window.name.split("|")[1] ?? "").get("teinte") ?? "#808080";
@@ -314,9 +341,11 @@ try {
     if (genre === "widget") links.get(frame.name().split("|")[0]).socket.write(`${contenu}\n`);
     else complaints.push(`${genre} ${contenu}`);
   });
+  const lookbehind = [];
+  await page.exposeBinding("__versLeBanc", (_, source) => void lookbehind.push(source.slice(0, 80)));
   // Dans chaque cadre : la page s'y croit seule dans sa fenêtre, comme dans son onglet.
   await page.addInitScript({
-    content: `if (window !== window.top) { window.parent = window; window.ipc = { postMessage: (t) => window.__versLeMoteur(t) };\n${pont}\n(${inventedDevices})();\n}`,
+    content: `if (window !== window.top) { window.parent = window; window.ipc = { postMessage: (t) => window.__versLeMoteur(t) };\n${pont}\n(${watchLookbehind})();\n(${inventedDevices})();\n}`,
   });
   // Quelle page demande un jeton, et jusqu'à quand le service le lui refuse.
   const owners = new Map(
@@ -381,6 +410,12 @@ try {
   };
 
   for (const name of NAMES) check(`${name} s'ouvre, reliée au moteur`, await says(name, "Prêt"), await status(name));
+
+  // Le témoin : sans lui, une surveillance sourde passerait pour une page sans reproche.
+  await frames.p0.evaluate(() => [new RegExp("(?<=temoin)a"), "b".match("(?<!temoin)b")]);
+  const watched = await until(async () => lookbehind.length === 2, 5_000);
+  check("les expressions que WebKit refuse avant macOS 13.3 sont vues quand la page en fabrique", watched, lookbehind);
+  lookbehind.length = 0;
 
   console.log("== Le fichier du fil de chiffrement manque");
   noWorker = true;
@@ -617,6 +652,7 @@ try {
   const network = /^console : (Failed to load resource|WebSocket connection to )/;
   const own = real ? complaints.filter((said) => !network.test(said)) : complaints;
   check("aucune erreur dans les pages, rien d'elles dans la console", own.length === 0, own.slice(0, 8));
+  check("aucune expression que WebKit refuse avant macOS 13.3 n'est fabriquée pendant ces appels", lookbehind.length === 0, lookbehind.slice(0, 5));
 } catch (error) {
   failures++;
   console.log("ARRÊT", String(error.message).slice(0, 600), "\n", journal.slice(-15).join("\n"));
