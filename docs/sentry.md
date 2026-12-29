@@ -13,13 +13,11 @@ Le serveur est celui de la Fabrique des ministères sociaux : <https://sentry.fa
 | `alpaga-bureau` | Mac, Windows, Linux |
 | `alpaga-telephone` | iPhone, Android |
 | `alpaga-terminal` | `alpaga-tui` |
+| `alpaga-essai` | les versions d'essai de toutes les apps, et les rapports fabriqués |
 
-Un projet par famille d'app, pas par système ni par équipe : les apps d'une famille ont le même code, et une même erreur y ferait sinon plusieurs entrées. Le système se choisit avec le filtre `os.name`.
+Les versions publiées ont un projet par famille d'app, pas par système ni par équipe : les apps d'une famille ont le même code, et une même erreur y ferait sinon plusieurs entrées. Le système se choisit avec le filtre `os.name`.
 
-Chaque rapport porte un environnement :
-
-- `essai` : les rapports fabriqués et les versions de travail ;
-- `production` : les versions publiées. Il apparaîtra au premier rapport.
+Un rapport ne dit pas s'il vient d'une version d'essai : c'est l'adresse d'envoi, choisie à la construction, qui le range dans `alpaga-essai`. Les filtres d'environnement de Sentry ne servent donc pas. Les rapports de type « Essai… » dans les trois autres projets datent de l'installation.
 
 ## Qui a accès
 
@@ -35,15 +33,15 @@ Tout le reste est une anomalie, même s'il paraît anodin : un message d'erreur 
 
 ## Réglages du serveur
 
-Le tri se fait dans le moteur, avant l'envoi. Le serveur n'est qu'un second filet. Les trois projets ont les mêmes réglages :
+Le tri se fait dans le moteur, avant l'envoi. Le serveur n'est qu'un second filet. Les quatre projets ont les mêmes réglages :
 
-- l'adresse IP n'est pas gardée ;
+- l'adresse IP n'est pas gardée. Vérifié le 30/12/2026 sur chacun, avec un rapport qui demandait au serveur de la noter ;
 - les adresses e-mail, les identifiants Matrix et le nom d'utilisateur contenu dans un chemin sont retirés des textes, des étiquettes et des chemins de fichiers ;
 - la personne (`user`) et le nom du poste (`server_name`) sont vidés.
 
 **Le champ `transaction` n'est pas nettoyé** par ce serveur, malgré la règle : le moteur ne doit jamais le remplir. Vérifié le 30/12/2026 avec un rapport fabriqué, aux identifiants fictifs.
 
-Un réglage modifié met quelques minutes à s'appliquer. Le vérifier avec un nouveau rapport dans `essai`.
+Un réglage modifié met quelques minutes à s'appliquer. L'essayer d'abord dans `alpaga-essai`, avec un rapport fabriqué, puis le reporter sur les autres projets.
 
 La durée de conservation ne se règle pas par projet : elle vaut pour tout le serveur. Les 30 jours voulus sont à demander à l'équipe qui le tient, avant l'allumage pour les agents.
 
@@ -53,14 +51,18 @@ Une alerte par projet, « Erreur nouvelle, revenue ou en hausse ». Elle écrit 
 
 - une erreur apparaît pour la première fois ;
 - une erreur marquée comme résolue revient ;
-- une même erreur dépasse 50 rapports en une heure. Ce seuil est à revoir après la première version qui envoie des rapports.
+- une même erreur dépasse 50 rapports en un jour. Ce seuil est à revoir après la première version qui envoie des rapports.
 
-Pour une même erreur, un message toutes les trois heures au plus.
+La durée est d'un jour, pas d'une heure : un rapport porte l'heure de l'erreur, mais ne part qu'au lancement suivant de l'app. Sur une heure, une hausse arrivée en retard ne déclenche rien. Au-delà d'un jour, après un week-end par exemple, c'est le passage quotidien qui la voit.
+
+Pour une même erreur, un message toutes les trois heures au plus. Les trois cas ont été éprouvés le 30/12/2026 dans `alpaga-essai`.
+
+**Deux plantages d'un même fichier arrivent dans la même erreur**, même à deux lignes différentes : le second ne déclenche pas d'alerte « nouvelle ». Pour les distinguer, lire la ligne de chaque rapport.
 
 ## Quoi faire d'une alerte
 
-1. **Lire le rapport** : le type, la place dans le code, les versions et les systèmes touchés, le nombre de rapports.
-2. **Regarder l'environnement.** Dans `essai`, c'est en général un essai : rien à faire s'il est attendu.
+1. **Lire les rapports**, pas seulement le dernier : le type, la place dans le code, les versions et les systèmes touchés, le nombre de rapports.
+2. **Regarder le projet.** Dans `alpaga-essai`, rien à faire si l'essai est attendu.
 3. **Chercher un ticket existant**, ouvert ou fermé, sur le même type d'erreur et la même place dans le code.
 4. **Sinon, créer le ticket**, un par défaut. Il est public : y écrire avec ses mots le type, la place dans le code, les versions, les systèmes et le nombre de rapports. Ne rien coller d'un rapport.
 5. **Prévenir tout de suite** l'équipe principale si l'app plante au lancement ou si beaucoup de postes sont touchés.
