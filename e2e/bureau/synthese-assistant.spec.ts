@@ -719,14 +719,14 @@ test.describe("réglages, la Synthèse activée", () => {
     await expect(fenetre(page).getByRole("radio", { name: "Toutes les 2 heures" })).toBeChecked();
   });
 
-  test("les raccourcis globaux, un changement non enregistré : la question d'abord, puis la cible", async ({ page, depart, browserName }) => {
+  test("les raccourcis globaux, un changement non enregistré : la question d'abord, puis la cible", async ({ page, depart }) => {
     await ouvrirLesReglages(page, depart);
     await fenetre(page).getByRole("radio", { name: /^À la demande/ }).check();
     const question = fenetre(page).getByText("Vos changements ne sont pas enregistrés");
     // Sur Mac, la page laisse ⌘, à la barre des menus native, qui passe par `onMenu("settings")` :
     // le navigateur n'a pas ce menu, la touche n'y a pas d'objet. Les essais du magasin
     // (store.digest-setup.test.ts) posent la question pour chaque action du menu.
-    const mac = browserName === "webkit" && process.platform === "darwin";
+    const mac = process.platform === "darwin";
     const touches = ["ControlOrMeta+k", "ControlOrMeta+f", "ControlOrMeta+/", ...(mac ? [] : ["ControlOrMeta+,"])];
     for (const touche of touches) {
       await fenetre(page).getByLabel("Adresse du service").focus();

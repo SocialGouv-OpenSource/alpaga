@@ -113,12 +113,16 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 
 **Éteint** : aucune commande n'y mène, et l'onglet n'est pas au registre de la coque. Prévu pour le Mac.
 
-1. `appel::join` vérifie le réglage, puis que la page d'appel est dans l'app. `matrix/appel.rs` vérifie qu'un appel est en cours, lit le service de jetons annoncé par le serveur, puis l'adresse du serveur vidéo.
+1. `appel::join` vérifie le réglage, puis que la page d'appel est dans l'app. `matrix/appel.rs` vérifie qu'un appel est en cours et que le salon est chiffré (un état pas encore reçu vaut refus), lit le service de jetons annoncé par le serveur, puis l'adresse du serveur vidéo.
 2. La coque ouvre l'onglet avec ces adresses pour seul réseau. Avant les scripts de la page, elle pose `appel/pont.js`.
 3. La page parle l'« API des widgets » de Matrix. Le pont passe ses messages au moteur, qui les donne au pilote du SDK (`WidgetDriver`, option `experimental-widgets`, sur le bureau seulement). `matrix/appel/droits.rs` dit ce qu'elle peut lire et envoyer. Avant le pilote, `appel.rs` arrête ce que ces droits ne savent pas dire : une présence qui lancerait un appel. Pour juger une entrée, il lit les présences sur le serveur, par une synchronisation glissante à part, limitée à elles ; les demandes de la page attendent leur tour, dans l'ordre.
 4. Le moteur suit les présences du compte dans l'appel. À la fin, il retire celles dont le serveur n'a pas confirmé le retrait.
 
-La page est la nôtre. Deux fichiers lui sont propres : `appel/page.rs` (ses fichiers, ce qu'elle dit à l'app) et `matrix/appel/page.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
+La page est la nôtre. Côté moteur, deux fichiers lui sont propres : `appel/page.rs` (ses fichiers, ce qu'elle dit à l'app) et `matrix/appel/page.rs` (son adresse, ses réglages). Le reste sert à tout écran d'appel qui parle l'API des widgets.
+
+Sa source est dans `src/page-appel/`, construite à part (`vite.config.appel.ts`, que `npm run build` lance) vers `dist-appel/`, que `src-tauri/tauri.macos.conf.json` joint aux ressources de l'app. `matrix-js-sdk` y tient la présence et échange les clés, `livekit-client` porte le son et l'image et les chiffre. `call.ts` mène l'appel et le retour après une coupure : on revient s'il reste quelqu'un, sinon l'appel est dit fini, sans en lancer un autre. « Reconnexion… » dure trois minutes au plus : au-delà, l'appel est dit perdu, avec « Rejoindre à nouveau ».
+
+Le banc `outils/banc-appel/banc.mjs` met trois de ces pages dans un appel chiffré, sans serveur Tchap : la page construite, sous la politique de contenu de l'onglet, le moteur de l'app et trois clients du SDK face à un faux serveur Matrix (`appel/banc.rs`). Il rejoue une entrée refusée, une clé en retard, des départs et des coupures, et vérifie que rien ne part en clair. Par défaut le serveur vidéo y est faux (`video.ts`, à la place de `media.ts`). Avec `--livekit`, la page garde son vrai `media.ts` et parle à un serveur LiveKit que le banc lance et arrête, à l'écoute de la machine seulement (`brew install livekit`, hors du dépôt). Il se lance à la main, pas en CI.
 
 ### Ajouter une commande
 

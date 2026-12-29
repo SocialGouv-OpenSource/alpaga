@@ -90,6 +90,7 @@ Dans `matrix/`, un module par domaine :
 ### L’interface (`src/`)
 
 - `App.tsx` choisit l’écran d’après l’état de la session ; `main.tsx` choisit bureau ou téléphone.
+- `page-appel/` : la page d’un appel de groupe, à part de l’interface (#1161) : elle ne l’importe pas, et l’interface ne l’importe pas. `call.ts` (le déroulé), `devices.ts` (micro et caméra), `presence.ts`, `matrix.ts`, `keys.ts` et `media.ts` (clés et chiffrement), `encryption.ts` (rien ne part avant que le chiffrement soit confirmé), `screen.ts` (ce qu’elle montre).
 - `lib/store.ts` : l’état et toutes les actions. Les composants le lisent avec `useStore()` et n’appellent jamais le moteur eux-mêmes.
 - `lib/types.ts` : le contrat `Backend`. `lib/tauri.ts` l’appelle par `invoke` ; `lib/demo.ts` le simule.
 - `lib/markdown.tsx` : mise en forme des messages, sans jamais injecter de HTML reçu.
@@ -187,6 +188,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Appel de groupe en cours (#1160) | `calls_tests.rs` | `a11y.test.ts` | `bureau/appel-en-cours.spec.ts` (démo ouverte avec `?appel-qui-passe`) |
 | Appel de groupe dans un onglet (#1161) | `appel/essais.rs`, `matrix/appel/essais.rs`, `matrix/appel/appareils/essais.rs`, essais de `matrix/appel/droits.rs` | `src/appel/scripts.test.ts` | |
+| Page d’appel (#1161) | | `src/page-appel/*.test.ts` (dont `construction.test.ts`, qui construit la page et l’interface) ; à la main, `node outils/banc-appel/banc.mjs [webkit] [--livekit]` : trois pages dans un appel chiffré, face au moteur (`appel/banc.rs`) et à un faux serveur vidéo, ou à un vrai `livekit-server` lancé par le banc | |
 | Réunion Visio du canal (#840, #961), et ses épinglés en retard (#1382) | `pins_tests.rs` (la lecture est-elle finie ; le premier envoi n’attend pas le serveur ; la question au serveur meurt avec le canal, et repart à la réouverture ; le droit d’épingler suit les droits du salon) ; `components/VisioDialog.test.tsx` (le focus à l’ouverture, avant les épinglés, et quand la salle arrive) ; `mobile/Sheets.visio.test.tsx` (au téléphone : rejoindre, lancer, attendre les épinglés, depuis la liste) | | `bureau/visio.spec.ts` (démo ouverte avec `?epingles-retardes` pour #1382), `telephone/options-canal.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |
 | Onglets à côté du chat | `src-tauri/src/coque/essais.rs`, et les essais de chaque fichier de `coque/` | `src/coque/*.test.ts(x)` | `coque/*.spec.ts`, avec leur propre configuration : `npx playwright test -c e2e/coque/playwright.config.ts --project=coque-chromium` |

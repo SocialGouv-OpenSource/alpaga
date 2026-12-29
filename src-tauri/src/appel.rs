@@ -11,6 +11,8 @@
 //!   entrée de la page ne part que si le serveur montre à cet instant quelqu'un
 //!   d'autre dans l'appel, ou notre présence qu'elle ne fait que redire
 //!   ([`Progress::writes`]).
+//! - **Un salon chiffré seulement.** En clair, ou de chiffrement encore inconnu,
+//!   rien ne s'ouvre et rien ne part (`matrix/appel.rs`).
 //! - **Fermer, c'est raccrocher.** Onglet fermé, fenêtre fermée, session finie, app
 //!   quittée ou pilote arrêté : la vue est détruite, donc le micro et la caméra
 //!   relâchés, en deux secondes au plus ; et le compte n'est plus dans l'appel.
@@ -21,6 +23,8 @@
 //! **Éteint** : l'onglet n'est pas au registre de la coque (`coque/registre.rs`),
 //! et aucune commande n'y mène. L'interface viendra avec sa propre PR.
 
+#[cfg(test)]
+mod banc;
 #[cfg(test)]
 mod essais;
 mod page;
@@ -1067,12 +1071,12 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
 }
 
 /// Le serveur, ou le pilote avant lui, a-t-il refusé à coup sûr ? La demande n'a alors
-/// rien changé. Une coupure, un délai ou une panne du serveur ne le disent pas : la
-/// réponse perdue a pu être un oui.
+/// rien changé. Une coupure, un délai, une panne du serveur ou une demande de patienter
+/// (429) ne le disent pas : la réponse perdue a pu être un oui.
 fn refused_for_sure(response: &Value) -> bool {
     let error = &response["error"];
     match error["matrix_api_error"]["http_status"].as_u64() {
-        Some(status) => (400..500).contains(&status) && status != 408,
+        Some(status) => (400..500).contains(&status) && ![408, 429].contains(&status),
         // Le pilote, qui n'a alors rien envoyé.
         None => error["message"].as_str().is_some_and(|why| why.starts_with("Not allowed")),
     }
@@ -1107,18 +1111,21 @@ async fn close(app: AppHandle, call: Call) {
 
 type Tasks = Vec<tauri::async_runtime::JoinHandle<()>>;
 
-/// Arrête ce qui relie la page au salon, puis retire les présences, au plus `limit`.
-/// Dans cet ordre : une demande restée en file arriverait sinon après le retrait, et
+/// Arrête ce qui relie la page au salon, puis retire les présences, le tout en `limit` au
+/// plus. Dans cet ordre : une demande restée en file arriverait sinon après le retrait, et
 /// remettrait la présence.
 async fn end(service: &MatrixService, room_id: &str, seats: &BTreeSet<String>, tasks: Tasks, limit: Duration) {
     for task in &tasks {
         task.abort();
     }
-    for task in tasks {
-        // Arrêtée pour de bon : son erreur ne dit que cela.
-        let _ = task.await;
-    }
-    if tokio::time::timeout(limit, leave(service, room_id, seats)).await.is_err() {
+    let stopped_then_left = async {
+        for task in tasks {
+            // Arrêtée pour de bon : son erreur ne dit que cela.
+            let _ = task.await;
+        }
+        leave(service, room_id, seats).await;
+    };
+    if tokio::time::timeout(limit, stopped_then_left).await.is_err() {
         tracing::warn!("appel : présences pas retirées en {limit:?}");
     }
 }

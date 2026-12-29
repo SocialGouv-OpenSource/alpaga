@@ -51,11 +51,13 @@ pub(crate) struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl Captured {
     /// Capte, sur ce fil et tant que la garde vit, ce que le journal de l'app garderait.
+    #[cfg(desktop)]
     pub(crate) fn of_the_app() -> (Self, tracing::dispatcher::DefaultGuard) {
         Self::keeping(crate::JOURNAL_PAR_DEFAUT)
     }
 
     /// Ce que ce filtre garderait.
+    #[cfg(desktop)]
     pub(crate) fn keeping(filter: &str) -> (Self, tracing::dispatcher::DefaultGuard) {
         let captured = Self::default();
         let writer = captured.clone();
@@ -68,6 +70,7 @@ impl Captured {
         (captured, guard)
     }
 
+    #[cfg(desktop)]
     pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
     }
