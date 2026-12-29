@@ -756,11 +756,16 @@ fn is_run_id(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }
 
-/// L'échec `error` dit que le service a refusé la demande elle-même (400).
-/// iterion écrit « API error <code>: » avant de citer le service : seule la
-/// première de ces mentions compte.
+/// L'échec `error` dit que le service a refusé la demande elle-même (400), et
+/// iterion n'en sait pas la raison : un texte trop long ou un budget épuisé ont
+/// leur code, et refaire la demande n'y change rien. iterion écrit
+/// « API error <code>: » avant de citer le service : seule la première de ces
+/// mentions compte.
 fn rejected(error: &str) -> bool {
-    error.split_once("API error ").is_some_and(|(_, said)| said.starts_with("400:"))
+    error
+        .strip_prefix("[EXECUTION_FAILED]")
+        .and_then(|error| error.split_once("API error "))
+        .is_some_and(|(_, said)| said.starts_with("400:"))
 }
 
 /// L'issue que dit la sortie d'iterion. Le code de retour ne compte pas ; un

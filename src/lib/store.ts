@@ -2055,7 +2055,8 @@ function onDigest(digest: DigestState) {
   // Le modèle arrive après la clé, et un état a pu passer entre les deux : ce qui le disait manquant n’est plus vrai.
   if (lacked && !modelMissing(digest)) {
     if (state.digestSetup?.notice?.startsWith(MODEL_TO_CHOOSE)) patchSetup({ notice: unsavedNotice() });
-    if (state.toast === MODEL_TO_CHOOSE) setState({ toast: null });
+    // Seul, ou à la suite de « Réglages de la Synthèse enregistrés. ».
+    if (state.toast?.endsWith(MODEL_TO_CHOOSE)) setState({ toast: null });
   }
 }
 
@@ -2488,9 +2489,9 @@ function digestActivated(digest: DigestState) {
     digestActivating = false;
     return;
   }
-  if (!digest.hasKey) return;
+  // Un état peut passer entre la clé et le modèle : « activée » se dit quand les deux sont là.
+  if (!digest.hasKey || lacksModel(digest)) return;
   digestActivating = false;
-  if (lacksModel(digest)) return;
   const setup = state.digestSetup;
   const shown = state.modal === "digest" && setup?.kind === "settings" && !setup.saving;
   const changed = shown && !!digest.config && draftChanged(setup.draft, digest.config, digest);
