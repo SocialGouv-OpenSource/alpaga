@@ -71,6 +71,10 @@ const TICK: Duration = Duration::from_secs(3600);
 const KEY_REFUSED: &str = "Le service refuse la clé.";
 const SATURATED: &str = "Le service est saturé\u{a0}: réessayez plus tard.";
 const REJECTED: &str = "Le service refuse la demande (code 400)\u{a0}: essayez un autre modèle, ou demandez à la personne qui gère ce service.";
+/// Un lot que le modèle ne peut pas lire en entier.
+const TOO_LONG: &str =
+    "Les messages à résumer sont trop longs pour ce modèle\u{a0}: choisissez un autre modèle, ou moins de canaux.";
+const NO_BUDGET: &str = "Le budget de la clé est épuisé\u{a0}: demandez à la personne qui gère ce service.";
 const TIMED_OUT: &str = "La synthèse n'a pas fini à temps\u{a0}: arrêtée.";
 const STOPPED: &str = "La synthèse a été arrêtée.";
 /// Une faute de l'appareil : dossier de travail, lancement, lecture de la base.
@@ -296,7 +300,7 @@ impl MatrixService {
         // Abonné avant de lire la clé : un effacement qui passe ensuite arrête la liste.
         let erased = self.digest_erasures.subscribe();
         let service = self.digest_service(&base_url).await?;
-        let models = until_erased(erased, models_of(&service)).await?;
+        let models = until_erased(erased, models_of(&service, &current)).await?;
         let suggested = choice::suggested(&models, &current);
         Ok(DigestModels { models, suggested })
     }
@@ -316,7 +320,7 @@ impl MatrixService {
         failed: Option<anyhow::Error>,
     ) -> Result<DigestState> {
         let service = self.digest_candidate(base_url.to_owned(), key.to_owned());
-        let model = match until_erased(erased, models_of(&service)).await {
+        let model = match until_erased(erased, models_of(&service, "")).await {
             Ok(models) => {
                 let model = choice::suggested(&models, "");
                 if model.is_none() {
@@ -860,9 +864,11 @@ fn finished(outcome: Outcome) -> Result<Value, Failure> {
         Outcome::KeyRefused => Failure::new(KEY_REFUSED),
         Outcome::Saturated => Failure::new(SATURATED),
         Outcome::Rejected => Failure::new(REJECTED),
-        Outcome::Failed { status, code } => {
-            Failure(format!("La synthèse a échoué (statut {}, code {}).", word(&status), word(&code)))
-        }
+        Outcome::Failed { status, code } => match code.as_ref().map(Label::as_str) {
+            Some("CONTEXT_LENGTH_EXCEEDED") => Failure::new(TOO_LONG),
+            Some("USAGE_LIMIT_BLOCKED") => Failure::new(NO_BUDGET),
+            _ => Failure(format!("La synthèse a échoué (statut {}, code {}).", word(&status), word(&code))),
+        },
         Outcome::Stopped => Failure::new(STOPPED),
         Outcome::TimedOut => Failure::new(TIMED_OUT),
     };
@@ -964,10 +970,11 @@ async fn until_erased<T>(
 }
 
 /// Les modèles que `service` annonce, parmi ceux que les réglages acceptent, et
-/// ce qu'il en dit ([`choice::offered`]) : `MODELS` au plus, ceux qu'Alpaga peut
-/// retenir d'abord, et le journal dit la coupe sans aucun nom. Un service qui ne décrit pas ses modèles les
-/// laisse tous proposés.
-async fn models_of(service: &Service) -> Result<Vec<DigestModel>> {
+/// ce qu'il en dit ([`choice::offered`]) : `MODELS` au plus, d'abord `current`,
+/// le modèle choisi, et ceux qu'Alpaga peut retenir ; le journal dit la coupe
+/// sans aucun nom. Un service qui ne décrit pas ses modèles les laisse tous
+/// proposés.
+async fn models_of(service: &Service, current: &str) -> Result<Vec<DigestModel>> {
     let client = workflow::models_client(workflow::MODELS_LIMIT)?;
     let described = async {
         Ok(workflow::described(&client, service).await.unwrap_or_else(|_| {
@@ -981,8 +988,9 @@ async fn models_of(service: &Service) -> Result<Vec<DigestModel>> {
     let mut models = choice::offered(ids, &described);
     if models.len() > MODELS {
         tracing::warn!("synthèse : liste des modèles coupée, {} noms de modèles rendus, {MODELS} gardés", models.len());
-        // Le tri garde l'ordre du service : la coupe n'emporte pas le modèle à retenir.
-        models.sort_by_key(|model| !choice::eligible(&model.id));
+        // Le tri garde l'ordre du service : la coupe n'emporte ni le modèle à retenir, ni celui qui
+        // est choisi, dont la page dirait que le service ne le propose pas.
+        models.sort_by_key(|model| model.id != current && !choice::eligible(&model.id));
         models.truncate(MODELS);
     }
     Ok(models)

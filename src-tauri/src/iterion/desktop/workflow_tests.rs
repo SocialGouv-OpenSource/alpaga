@@ -435,6 +435,9 @@ fn un_400_est_un_refus_de_la_demande() {
     let other = |code: &str| Report::Other { status: Label::parse("failed"), code: Label::parse(code) };
     assert_eq!(failed("[EXECUTION_FAILED] openai: API error 413: API error 400: trop long"), other("EXECUTION_FAILED"));
     assert_eq!(failed("[EXECUTION_FAILED] openai: API error 4001: inconnu"), other("EXECUTION_FAILED"));
+    // iterion sait pourquoi : sans raisonnement, le service refuserait de même.
+    assert_eq!(failed("[CONTEXT_LENGTH_EXCEEDED] openai: API error 400: trop long"), other("CONTEXT_LENGTH_EXCEEDED"));
+    assert_eq!(failed("[USAGE_LIMIT_BLOCKED] openai: API error 400: budget"), other("USAGE_LIMIT_BLOCKED"));
     assert_eq!(failed("[SCHEMA_VALIDATION] field \"nothing\": expected bool"), other("SCHEMA_VALIDATION"));
 }
 
