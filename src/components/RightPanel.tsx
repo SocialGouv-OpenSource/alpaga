@@ -1,7 +1,7 @@
 // Panneau de droite : fil de discussion, recherche et mentions, messages enregistrés, membres,
 // fichiers et messages épinglés d’un canal.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
 import { focusBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
@@ -624,11 +624,20 @@ function MemberRow({
   // Un droit retiré pendant que la ligne est ouverte (#1681) : sans « ⋯ » pour la refermer, elle
   // resterait vide.
   const manageable = m.canChangeRole || m.canRemove;
-  const manageableNow = useRef(manageable);
-  manageableNow.current = manageable;
   useEffect(() => {
     if (!manageable) setOpen(false);
   }, [manageable]);
+  // Où se lit un refus tardif (#1688) : dans la ligne tant qu’elle est ouverte et affichée ;
+  // refermée par « ⋯ » ou par un droit perdu, démontée (panneau fermé, personne écartée par le
+  // filtre), en bandeau. Le refus arrive après des rendus dont `run` ne sait rien : une référence,
+  // remise à faux dès que la ligne change ou s’en va.
+  const shownNow = useRef(false);
+  useLayoutEffect(() => {
+    shownNow.current = open && manageable;
+    return () => {
+      shownNow.current = false;
+    };
+  }, [open, manageable]);
   // Un premier clic ne vaut que pour les rôles d’alors : changés, il se redemande.
   useEffect(() => setConfirm(null), [myRole, m.role]);
 
@@ -637,8 +646,8 @@ function MemberRow({
     setError(null);
     const failure = await action();
     setBusy(false);
-    // Refusé après la perte du droit, qui a refermé la ligne : le refus se lit en bandeau.
-    if (failure && !manageableNow.current) notify(failure);
+    // Refermée ou démontée depuis : le refus se lit en bandeau. Ouverte : dans la ligne.
+    if (failure && !shownNow.current) notify(failure);
     else if (failure) setError(failure);
     else {
       setOpen(false);

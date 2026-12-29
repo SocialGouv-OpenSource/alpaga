@@ -2,7 +2,9 @@
 //
 // Un rôle donné ou retiré pendant la visite (#1681), à l’écran : le panneau « Membres » et la
 // liste des mentions ouverte se relisent. Un droit retiré emporte les actions d’une ligne
-// ouverte : elle se referme, et le focus reste dans le panneau. Données fictives uniquement.
+// ouverte : elle se referme, et le focus reste dans le panneau. Un refus du serveur qui arrive
+// après la fermeture de la ligne, du panneau ou un filtre se lit en bandeau (#1688). Données
+// fictives uniquement.
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,8 +28,9 @@ let events: BackendEvents | null = null;
 /** Le rôle de chacun, tel que le serveur le dit. */
 let roles: Record<string, MemberRole> = {};
 
-/** La réponse du serveur au prochain retrait d’un membre. */
+/** La réponse du serveur au prochain retrait d’un membre, ou au prochain changement de rôle. */
 let removal: Promise<void> = Promise.resolve();
+let roleChange: Promise<void> = Promise.resolve();
 
 const RANK = { member: 0, moderator: 1, admin: 2 };
 
@@ -82,6 +85,7 @@ vi.mock("../lib/demo", () => ({
         roomRights: async () => ({ canRedactOwn: true, canRedactOthers: false }),
         members: async () => members(),
         removeMember: () => removal,
+        setRole: () => roleChange,
         timelineOpen: async (roomId: string, threadRoot: string | null) =>
           events?.timeline({ roomId, threadRoot, items: [], atStart: true, focus: null } as never),
       } as Record<string, unknown>,
@@ -89,7 +93,7 @@ vi.mock("../lib/demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, openChannel, openMembers, setState } = await import("../lib/store");
+const { closeRhs, enterDemo, getState, openChannel, openMembers, setState } = await import("../lib/store");
 const { Main } = await import("./Main");
 const { RightPanel } = await import("./RightPanel");
 
@@ -125,6 +129,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   roles = { [ADMIN]: "admin", [ME]: "moderator", [BOB]: "member" };
   removal = Promise.resolve();
+  roleChange = Promise.resolve();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -215,7 +220,7 @@ describe("droits du canal ouvert, à l’écran (#1681)", () => {
     await click("Confirmer : retirer du canal");
     await roleChanges(ME, "member");
     await act(async () => refuse("retrait refusé"));
-    expect(getState().toast).toContain("retrait refusé");
+    expect(getState().toast ?? "").toContain("retrait refusé");
     // Ligne encore ouverte : le refus s’y lit, sans bandeau.
     setState({ toast: null });
     await roleChanges(ME, "moderator");
@@ -242,5 +247,82 @@ describe("droits du canal ouvert, à l’écran (#1681)", () => {
     await act(async () => button("Gérer bob")!.blur());
     await roleChanges(ME, "member");
     expect(document.activeElement).toBe(document.body);
+  });
+});
+
+describe("un refus tardif du serveur se lit toujours (#1688)", () => {
+  // Le bandeau d’un essai reste dans le magasin : un même refus y serait seulement répété.
+  beforeEach(() => setState({ toast: null }));
+
+  /** Le retrait de bob est demandé ; le serveur répondra par la fonction rendue. */
+  const removing = async () => {
+    let refuse: (reason: string) => void = () => {};
+    removal = new Promise((_, reject) => (refuse = reject));
+    await click("Gérer bob");
+    await click("Retirer du canal");
+    await click("Confirmer : retirer du canal");
+    return (reason: string) => act(async () => refuse(reason));
+  };
+  const rowError = () => container.querySelector(".member-actions [role=alert]")?.textContent ?? null;
+
+  it("ligne repliée par « ⋯ » avant la réponse : en bandeau, une seule fois", async () => {
+    const refuse = await removing();
+    await click("Gérer bob");
+    await refuse("retrait refusé");
+    expect(getState().toast ?? "").toContain("retrait refusé");
+    expect(rowError()).toBeNull();
+    // La ligne rouverte ne le répète pas.
+    await click("Gérer bob");
+    expect(rowError()).toBeNull();
+    expect(getState().toast ?? "").toContain("retrait refusé");
+  });
+
+  it("panneau fermé avant la réponse : en bandeau", async () => {
+    const refuse = await removing();
+    await act(async () => closeRhs());
+    await refuse("retrait refusé");
+    expect(getState().toast ?? "").toContain("retrait refusé");
+  });
+
+  it("panneau rouvert avant la réponse : en bandeau, et la ligne neuve reste propre", async () => {
+    const refuse = await removing();
+    await act(async () => closeRhs());
+    await act(async () => openMembers("channel"));
+    await wait(200);
+    expect(button("Gérer bob")).toBeDefined();
+    await refuse("retrait refusé");
+    expect(getState().toast ?? "").toContain("retrait refusé");
+    await click("Gérer bob");
+    expect(rowError()).toBeNull();
+  });
+
+  it("personne écartée par le filtre avant la réponse : en bandeau", async () => {
+    const refuse = await removing();
+    const input = container.querySelector<HTMLInputElement>(".rhs-search input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "chef");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(button("Gérer bob")).toBeUndefined();
+    await refuse("retrait refusé");
+    expect(getState().toast ?? "").toContain("retrait refusé");
+  });
+
+  it("ligne encore ouverte : dans la ligne, sans bandeau", async () => {
+    const refuse = await removing();
+    await refuse("retrait refusé");
+    expect(rowError()).toContain("retrait refusé");
+    expect(getState().toast).toBeNull();
+  });
+
+  it("changement de rôle refusé après la fermeture du panneau : en bandeau, même chemin", async () => {
+    await roleChanges(ME, "admin");
+    let refuse: (reason: string) => void = () => {};
+    roleChange = new Promise((_, reject) => (refuse = reject));
+    await click("Gérer bob");
+    await click("Nommer modérateur");
+    await act(async () => closeRhs());
+    await act(async () => refuse("rôle refusé"));
+    expect(getState().toast ?? "").toContain("rôle refusé");
   });
 });
