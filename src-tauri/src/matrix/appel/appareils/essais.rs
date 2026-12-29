@@ -286,8 +286,11 @@ async fn la_cle_ne_va_qu_aux_appareils_signes_par_leur_proprietaire() {
         "@nu:localhost": { "NU": { "a": 2 } },
         "@inconnu:localhost": { "X": { "a": 3 } },
     });
-    assert!(Devices::new(room.clone()).recipients(&mut messages).await);
+    let mut devices = Devices::new(room.clone());
+    assert!(devices.recipients(&mut messages).await);
     assert_eq!(messages, serde_json::json!({ "@signe:localhost": { "SIGNE": { "a": 1 } } }));
+    // À réessayer : l'appareil pas relu, et non celui qu'on a relu sans signature.
+    assert_eq!(devices.unread(), BTreeMap::from([("@inconnu:localhost".to_owned(), vec!["X".to_owned()])]));
 
     let mut nobody = serde_json::json!({ "@nu:localhost": { "NU": {} } });
     assert!(!Devices::new(room).recipients(&mut nobody).await);

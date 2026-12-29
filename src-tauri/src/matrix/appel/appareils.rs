@@ -13,7 +13,7 @@
 mod essais;
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     pin::Pin,
     time::Duration,
 };
@@ -104,11 +104,19 @@ pub(crate) struct Devices {
     /// Les relectures faites d'avance pour les clés en attente : pas refaites pour elles,
     /// même ratées.
     tried: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
+    /// Les destinataires du dernier envoi écartés faute d'avoir pu les relire (compte, puis
+    /// appareils) : à réessayer. Un appareil relu et sans signature n'en est pas.
+    unread: BTreeMap<String, Vec<String>>,
 }
 
 impl Devices {
     pub(crate) fn new(room: Room) -> Self {
-        Self { room, read: BTreeSet::new(), tried: BTreeSet::new() }
+        Self { room, read: BTreeSet::new(), tried: BTreeSet::new(), unread: BTreeMap::new() }
+    }
+
+    /// Les destinataires pas relus du dernier envoi, rendus une fois.
+    pub(crate) fn unread(&mut self) -> BTreeMap<String, Vec<String>> {
+        std::mem::take(&mut self.unread)
     }
 
     async fn member(&self, user: &UserId) -> bool {
@@ -177,6 +185,7 @@ impl Devices {
             }
         }
         self.read(&unknown).await;
+        self.unread.clear();
         let mut kept = Map::new();
         let (mut signed, mut unsigned, mut unread) = (0, 0, 0);
         for (user, device) in &asked {
@@ -186,6 +195,7 @@ impl Devices {
                     unsigned += 1;
                 } else {
                     unread += 1;
+                    self.unread.entry(user.to_string()).or_default().push(device.to_string());
                 }
                 continue;
             }
