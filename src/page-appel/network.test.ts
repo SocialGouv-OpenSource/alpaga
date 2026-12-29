@@ -1,4 +1,4 @@
-import { ConnectionError } from "matrix-js-sdk/lib/matrix";
+import { ConnectionError, MatrixError } from "matrix-js-sdk/lib/matrix";
 import { WidgetApiResponseError, type WidgetApi } from "matrix-widget-api";
 import { expect, it, vi } from "vitest";
 import engine from "../../src-tauri/src/appel.rs?raw";
@@ -59,6 +59,61 @@ it("notre clé est renvoyée tant que la coupure dure, pas après un refus", asy
   insistOnKeys(other, 1);
   await expect(other.encryptAndSendToDevice("type", [], {})).rejects.toThrow("interdit");
   expect(refused).toHaveBeenCalledTimes(1);
+});
+
+/** Ce que la bibliothèque lève quand le serveur Matrix répond par cette erreur. */
+const server = (status: number, errcode: string, more: object = {}) =>
+  new MatrixError({ errcode, error: "refus", ...more }, status);
+
+/** Notre clé envoyée une fois, `cause` au premier essai : combien d'essais après `ms`. */
+async function tries(cause: unknown, ms: number) {
+  const send = vi.fn().mockRejectedValueOnce(cause).mockResolvedValueOnce("envoyée");
+  const client = { encryptAndSendToDevice: send } as unknown as Parameters<typeof insistOnKeys>[0];
+  insistOnKeys(client, 1_000, 60_000);
+  const sent = client.encryptAndSendToDevice("type", [], {}).then(
+    () => "envoyée",
+    (error: unknown) => error,
+  );
+  await vi.advanceTimersByTimeAsync(ms);
+  return { count: send.mock.calls.length, sent };
+}
+
+it("un 429 est renvoyé après le délai que donne le serveur", async () => {
+  vi.useFakeTimers();
+  try {
+    const limited = () => server(429, "M_LIMIT_EXCEEDED", { retry_after_ms: 5_000 });
+    expect((await tries(limited(), 4_999)).count).toBe(1);
+    const late = await tries(limited(), 5_000);
+    expect(late.count).toBe(2);
+    await expect(late.sent).resolves.toBe("envoyée");
+    // Sans délai donné, l'attente ordinaire.
+    expect((await tries(server(429, "M_LIMIT_EXCEEDED"), 1_000)).count).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("une panne du serveur (5xx) est réessayée comme une coupure", async () => {
+  vi.useFakeTimers();
+  try {
+    const failed = await tries(server(502, "M_UNKNOWN"), 1_000);
+    expect(failed.count).toBe(2);
+    await expect(failed.sent).resolves.toBe("envoyée");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("un refus définitif (403) n'est pas réessayé : il est rendu à la bibliothèque", async () => {
+  vi.useFakeTimers();
+  try {
+    const refusal = server(403, "M_FORBIDDEN");
+    const refused = await tries(refusal, 60_000);
+    expect(refused.count).toBe(1);
+    await expect(refused.sent).resolves.toBe(refusal);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("la nouvelle clé n'attend pas la fin des essais : ils continuent derrière", async () => {

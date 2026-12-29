@@ -11,7 +11,7 @@
 // encore sans réponse) ne commencent pas ainsi : elles se réessaient comme une coupure, et
 // `call.ts` borne ce que cela dure.
 
-import { ConnectionError, type MatrixClient } from "matrix-js-sdk/lib/matrix";
+import { ConnectionError, MatrixError, safeGetRetryAfterMs, type MatrixClient } from "matrix-js-sdk/lib/matrix";
 import { WidgetApiResponseError, type WidgetApi } from "matrix-widget-api";
 
 /** Le début de tous les refus du moteur. */
@@ -48,6 +48,17 @@ const KEY_TRIES = 30;
 const KEY_WAIT_MS = 1_500;
 
 /**
+ * Ce qu'on attend avant de renvoyer après cet échec : après une coupure ou une panne du
+ * serveur (5xx), `pause` ; après un 429, le délai qu'il donne. Rien : l'échec est définitif.
+ */
+function retryAfter(cause: unknown, pause: number): number | undefined {
+  if (cause instanceof ConnectionError) return pause;
+  if (!(cause instanceof MatrixError)) return undefined;
+  if (cause.httpStatus === 429) return safeGetRetryAfterMs(cause, pause);
+  return (cause.httpStatus ?? 0) >= 500 ? pause : undefined;
+}
+
+/**
  * L'envoi de notre clé, réessayé. matrix-js-sdk note l'échec et continue : l'autre ne nous
  * verrait ni ne nous entendrait, sans que rien le dise.
  *
@@ -66,15 +77,18 @@ export function insistOnKeys(
       try {
         return await send(...request);
       } catch (cause) {
-        if (!(cause instanceof ConnectionError) || attempt === KEY_TRIES) throw cause;
-        await new Promise((resolve) => setTimeout(resolve, pause));
+        const wait = retryAfter(cause, pause);
+        if (wait === undefined || attempt === KEY_TRIES) throw cause;
+        await new Promise((resolve) => setTimeout(resolve, wait));
       }
     }
   };
   client.encryptAndSendToDevice = (...request) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const given = new Promise<void>((resolve) => (timer = setTimeout(resolve, patience)));
-    // Un refus arrivé à temps est rendu à la bibliothèque, qui garde alors l'ancienne clé.
+    // Un refus définitif arrivé à temps est rendu à la bibliothèque. matrix-js-sdk 45.4.0
+    // (`ToDeviceKeyTransport`) le note et continue : la nouvelle clé sert alors sans que les
+    // destinataires l'aient, et ne leur est pas renvoyée avant la suivante.
     return Promise.race([insist(request), given]).finally(() => clearTimeout(timer)) as ReturnType<typeof send>;
   };
 }
