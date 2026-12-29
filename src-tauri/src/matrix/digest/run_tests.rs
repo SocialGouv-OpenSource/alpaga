@@ -1187,11 +1187,16 @@ async fn silent_service() -> (String, Sent) {
     (format!("https://127.0.0.1:{port}/v1"), rx)
 }
 
-/// Attend que `count` listes des modèles aient joint le service et envoyé
-/// leur ClientHello.
-async fn connecting(sent: &mut Sent, count: usize) {
+/// Les connexions d'une liste des modèles : `/v1/models` et `/v1/model/info`,
+/// demandées ensemble.
+const PER_LIST: usize = 2;
+
+/// Attend que `lists` listes des modèles aient joint le service, et que chacune
+/// de leurs connexions ait envoyé son ClientHello : une seule liste ne passe
+/// pas pour deux.
+async fn connecting(sent: &mut Sent, lists: usize) {
     let mut seen = Vec::new();
-    while seen.len() < count {
+    while seen.len() < lists * PER_LIST {
         let (rank, read) = tokio::time::timeout(Duration::from_secs(10), sent.recv())
             .await
             .expect("une liste des modèles n'a pas joint le service")
@@ -1212,13 +1217,13 @@ async fn stopped(list: tokio::task::JoinHandle<Result<DigestModels>>) -> String 
     refusal("liste en cours à l'effacement", ended)
 }
 
-/// Les `count` connexions se ferment. Le faux service ne répond jamais au
+/// Les connexions de `lists` listes se ferment. Le faux service ne répond jamais au
 /// ClientHello : la poignée de main TLS ne finit pas, et la demande, qui porte
 /// la clé, ne peut pas partir. C'est la fermeture qui prouve que la clé ne
 /// part pas ; le service ne lit que des débuts de poignée de main.
-async fn closed(sent: &mut Sent, count: usize) {
+async fn closed(sent: &mut Sent, lists: usize) {
     let mut closed = Vec::new();
-    while closed.len() < count {
+    while closed.len() < lists * PER_LIST {
         let (rank, read) = tokio::time::timeout(Duration::from_secs(5), sent.recv())
             .await
             .expect("une connexion au service reste ouverte")
@@ -1652,7 +1657,7 @@ async fn effacer_pendant_le_choix_du_modele_ne_laisse_ni_cle_ni_modele() {
         let (silent, mut sent) = silent_service().await;
         stand_in(&bench, &silent);
         let decide = deciding(&bench, KEY).await;
-        connecting(&mut sent, 2).await;
+        connecting(&mut sent, 1).await;
 
         let failures = broken
             .then(|| [CONFIG_KEY, PENDING_KEY].map(|key| super::super::super::saved::failure::on(&bench.service, key)));
@@ -1664,7 +1669,7 @@ async fn effacer_pendant_le_choix_du_modele_ne_laisse_ni_cle_ni_modele() {
             .expect("la décision attend encore")
             .unwrap()
             .expect("la décision était rangée avant l'effacement");
-        closed(&mut sent, 2).await;
+        closed(&mut sent, 1).await;
         assert!(!state.has_key, "en panne : {broken}");
         assert_eq!(state.config.map(|config| config.service.model).unwrap_or_default(), "", "en panne : {broken}");
         assert!(stored_key(&bench).await.is_none(), "la clé est revenue, en panne : {broken}");
