@@ -14,9 +14,11 @@ import {
   draftChanged,
   draftConfig,
   draftFromConfig,
+  draftModel,
   admittedRooms,
   keptRooms,
   keyBlocker,
+  matchingModels,
   megabytes,
   newDraft,
   NO_ENGINE,
@@ -29,6 +31,7 @@ import {
   sameStored,
   shownRooms,
   stepBlocker,
+  trialBlocker,
   trialInputs,
   unadmittedSummary,
   type DigestDraft,
@@ -109,7 +112,7 @@ describe("brouillon de la Synthèse (#1023)", () => {
   it("le brouillon des réglages reprend ce que le moteur garde", () => {
     expect(draftFromConfig(CONFIG)).toMatchObject({
       baseUrl: "https://modeles.exemple.fr/v1",
-      model: "modele",
+      model: null,
       scope: "selected",
       rooms: ["a", "b"],
       brief: "Ma consigne.",
@@ -237,46 +240,47 @@ describe("brouillon de la Synthèse (#1023)", () => {
 
   it("chaque étape dit ce qui la retient ; la clé n'en retient aucune", () => {
     expect(SETUP_STEPS).toHaveLength(6);
-    expect(stepBlocker(0, draft({ consent: false }), ready)).toBe("Cochez la case pour continuer.");
-    expect(stepBlocker(0, draft(), ready)).toBeNull();
+    expect(stepBlocker(0, draft({ consent: false }), ready, OFF)).toBe("Cochez la case pour continuer.");
+    expect(stepBlocker(0, draft(), ready, OFF)).toBeNull();
 
-    expect(stepBlocker(1, draft({ baseUrl: " " }), ready)).toBe("Saisissez l’adresse du service.");
-    expect(stepBlocker(1, draft({ model: "" }), ready)).toBe("Choisissez ou saisissez un modèle.");
+    expect(stepBlocker(1, draft({ baseUrl: " " }), ready, OFF)).toBe("Saisissez l’adresse du service.");
+    // Le modèle ne retient rien : le moteur le choisit à la confirmation de la clé (#1670).
+    expect(stepBlocker(1, draft({ model: null }), ready, OFF)).toBeNull();
     // Sans clé nulle part : elle se saisit après « Activer », dans la fenêtre de confirmation.
-    expect(stepBlocker(1, draft(), ready)).toBeNull();
+    expect(stepBlocker(1, draft(), ready, OFF)).toBeNull();
     // Le téléchargement n'est pas attendu pour quitter l'étape du service.
-    expect(stepBlocker(1, draft(), NO_ENGINE)).toBeNull();
+    expect(stepBlocker(1, draft(), NO_ENGINE, OFF)).toBeNull();
     const unsupported: DigestEngine = { ...NO_ENGINE, state: { supported: false, version: "", size: 0, installed: false } };
-    expect(stepBlocker(1, draft(), unsupported)).toMatch(/^Ce système n’a pas de moteur de synthèse \(iterion\)/);
+    expect(stepBlocker(1, draft(), unsupported, OFF)).toMatch(/^Ce système n’a pas de moteur de synthèse \(iterion\)/);
 
-    expect(stepBlocker(2, draft({ rooms: [] }), ready)).toBe("Cochez au moins un canal.");
-    expect(stepBlocker(2, draft({ rooms: [], scope: "all", allRooms: ["a"] }), ready)).toBeNull();
+    expect(stepBlocker(2, draft({ rooms: [] }), ready, OFF)).toBe("Cochez au moins un canal.");
+    expect(stepBlocker(2, draft({ rooms: [], scope: "all", allRooms: ["a"] }), ready, OFF)).toBeNull();
     // « Tous » sans canal montré : une liste vide, le moteur la lirait comme « les canaux admis à l'instant ».
-    expect(stepBlocker(2, draft({ scope: "all", allRooms: [] }), ready)).toBe("Aucun canal ne peut être lu pour l’instant.");
+    expect(stepBlocker(2, draft({ scope: "all", allRooms: [] }), ready, OFF)).toBe("Aucun canal ne peut être lu pour l’instant.");
     // Déjà « Tous » : le moteur garde ses listes, rien n'est renvoyé de la fenêtre.
     const keptAll: DigestConfig = { ...CONFIG, scope: { kind: "all", rooms: [], dismissed: [] } };
     expect(scopeBlocker(draft({ scope: "all", allRooms: [] }), keptAll)).toBeNull();
     expect(scopeBlocker(draft({ scope: "all", allRooms: [] }), CONFIG)).toBe("Aucun canal ne peut être lu pour l’instant.");
-    expect(stepBlocker(3, draft(), ready)).toBeNull();
-    expect(stepBlocker(4, draft({ brief: "  " }), ready)).toMatch(/^Écrivez la consigne/);
-    expect(stepBlocker(4, draft({ brief: "x".repeat(BRIEF_MAX) }), ready)).toBeNull();
-    expect(stepBlocker(4, draft({ brief: "x".repeat(BRIEF_MAX + 1) }), ready)).toBe("La consigne dépasse 8000 caractères.");
+    expect(stepBlocker(3, draft(), ready, OFF)).toBeNull();
+    expect(stepBlocker(4, draft({ brief: "  " }), ready, OFF)).toMatch(/^Écrivez la consigne/);
+    expect(stepBlocker(4, draft({ brief: "x".repeat(BRIEF_MAX) }), ready, OFF)).toBeNull();
+    expect(stepBlocker(4, draft({ brief: "x".repeat(BRIEF_MAX + 1) }), ready, OFF)).toBe("La consigne dépasse 8000 caractères.");
     expect(briefBlocker(draft({ brief: "x".repeat(BRIEF_MAX + 1) }))).toBe("La consigne dépasse 8000 caractères.");
 
     // « Activer » n'attend aucune clé.
-    expect(stepBlocker(5, draft(), ready)).toBeNull();
+    expect(stepBlocker(5, draft(), ready, OFF)).toBeNull();
     // Un canal quitté depuis l'étape des canaux a vidé le choix : « Activer » le dit, et où le refaire.
-    expect(stepBlocker(5, draft({ scope: "all", allRooms: [] }), ready)).toBe(
+    expect(stepBlocker(5, draft({ scope: "all", allRooms: [] }), ready, OFF)).toBe(
       "Aucun canal ne peut être lu pour l’instant. Revenez à l’étape 3, «\u00a0Les canaux\u00a0».",
     );
-    expect(stepBlocker(5, draft({ rooms: [] }), ready)).toBe("Cochez au moins un canal. Revenez à l’étape 3, «\u00a0Les canaux\u00a0».");
-    expect(stepBlocker(5, draft(), NO_ENGINE)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
+    expect(stepBlocker(5, draft({ rooms: [] }), ready, OFF)).toBe("Cochez au moins un canal. Revenez à l’étape 3, «\u00a0Les canaux\u00a0».");
+    expect(stepBlocker(5, draft(), NO_ENGINE, OFF)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
     const absent: DigestEngine = { ...NO_ENGINE, state: { supported: true, version: "1.0.0", size: 1, installed: false } };
-    expect(stepBlocker(5, draft(), absent)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
+    expect(stepBlocker(5, draft(), absent, OFF)).toMatch(/^Le moteur de synthèse \(iterion\) n’est pas encore téléchargé/);
   });
 
   it("ce que le moteur refuserait du service est dit dès sa saisie, pas à « Activer »", () => {
-    const service = (over: Partial<DigestDraft>) => serviceBlocker(draft(over));
+    const service = (over: Partial<DigestDraft>) => serviceBlocker(draft(over), OFF);
     // Témoin : la saisie ordinaire passe.
     expect(service({})).toBeNull();
     // checked_url
@@ -309,6 +313,44 @@ describe("brouillon de la Synthèse (#1023)", () => {
     expect(service({ baseUrl: "http://x.fr", model: "" })).toMatch(/https/);
   });
 
+  it("le modèle du brouillon : le saisi ; pas touché, celui rangé pour cette adresse, sinon celui que le moteur choisira (#1670)", () => {
+    const open = draftFromConfig(CONFIG);
+    expect(draftModel(open, CONFIG)).toBe("modele");
+    expect(draftModel({ ...open, baseUrl: " https://modeles.exemple.fr/v1/ " }, CONFIG)).toBe("modele");
+    // Une autre adresse n'a pas le modèle de la première ; revenu à elle, il revient aussi.
+    expect(draftModel({ ...open, baseUrl: "https://autre.exemple.fr/v1" }, CONFIG)).toBe("");
+    expect(draftModel(newDraft([], OFF), null)).toBe("");
+    // Saisi, il vaut partout ; vidé, rien ne le remplace.
+    expect(draftModel({ ...open, model: " m2 ", baseUrl: "https://autre.exemple.fr/v1" }, CONFIG)).toBe("m2");
+    expect(draftModel({ ...open, model: "" }, CONFIG)).toBe("");
+    // Le moteur a choisi pendant que la fenêtre était ouverte : ce n'est pas un changement de l'agent.
+    const chosen: DigestConfig = { ...CONFIG, service: { ...CONFIG.service, model: "deepseek-v4" } };
+    const unset: DigestConfig = { ...CONFIG, service: { ...CONFIG.service, model: "" } };
+    expect(draftChanged(draftFromConfig(unset), chosen, enabled({ config: chosen }))).toBe(false);
+    expect(draftConfig(draftFromConfig(unset), chosen).service.model).toBe("deepseek-v4");
+  });
+
+  it("un modèle est exigé une fois la clé confirmée pour l'adresse ; avant, le moteur le choisira (#1670)", () => {
+    const unset: DigestConfig = { ...CONFIG, service: { ...CONFIG.service, model: "" } };
+    const open = draftFromConfig(unset);
+    const missing = "Choisissez ou saisissez un modèle.";
+    expect(serviceBlocker(open, enabled({ config: unset }))).toBe(missing);
+    expect(serviceBlocker({ ...open, model: "m" }, enabled({ config: unset }))).toBeNull();
+    // Vidé par l'agent : le modèle rangé ne passe pas à sa place.
+    expect(serviceBlocker({ ...draftFromConfig(CONFIG), model: " " }, enabled())).toBe(missing);
+    for (const [what, digest, baseUrl] of [
+      ["clé en attente", enabled({ config: unset, hasKey: false, pendingAddress: unset.service.baseUrl }), open.baseUrl],
+      ["aucune clé", enabled({ config: unset, hasKey: false }), open.baseUrl],
+      ["autre adresse", enabled(), "https://autre.exemple.fr"],
+    ] as const) {
+      expect(serviceBlocker({ ...open, baseUrl }, digest), what).toBeNull();
+    }
+    // « Essayer » attend la clé, puis le modèle.
+    expect(trialBlocker(open, enabled({ config: unset, hasKey: false }))).toMatch(/^Aucune clé n’est confirmée/);
+    expect(trialBlocker(open, enabled({ config: unset }))).toBe(missing);
+    expect(trialBlocker(draftFromConfig(CONFIG), enabled())).toBeNull();
+  });
+
   it("la consigne et l'heure, comme le moteur les relit", () => {
     // La borne se compte en caractères : un emoji vaut un, pas deux.
     expect(chars("😀é")).toBe(2);
@@ -323,7 +365,7 @@ describe("brouillon de la Synthèse (#1023)", () => {
     for (const at of ["00:00", "07:30", "23:59"]) expect(scheduleBlocker(draft({ schedule: { kind: "daily", at } })), at).toBeNull();
     expect(scheduleBlocker(draft({ schedule: { kind: "manual" } }))).toBeNull();
     // L'heure retient « Activer », dans l'assistant.
-    expect(stepBlocker(5, draft({ schedule: { kind: "daily", at: "" } }), ready)).toBe("Choisissez l’heure de la synthèse.");
+    expect(stepBlocker(5, draft({ schedule: { kind: "daily", at: "" } }), ready, OFF)).toBe("Choisissez l’heure de la synthèse.");
   });
 
   it("les canaux que la synthèse peut lire : ceux que le moteur dit lisibles, et rien d'autre", () => {
@@ -373,6 +415,7 @@ describe("brouillon de la Synthèse (#1023)", () => {
     for (const over of [
       { baseUrl: "https://autre.exemple.fr" },
       { model: "autre" },
+      { model: null },
       { rooms: ["a", "b"] },
       { scope: "all" as const },
       { brief: "Autre consigne." },
@@ -412,14 +455,45 @@ describe("brouillon de la Synthèse (#1023)", () => {
   });
 
   it("les modèles reçus : des noms, sans doublon, bornés ; autre chose qu'une liste est une erreur", () => {
-    expect(checkedModels(["a", "b", "a", "", "  ", 3, null, "\u200b"])).toEqual(["a", "b"]);
-    expect(() => checkedModels({ data: [] })).toThrow("réponse du moteur illisible.");
-    expect(() => checkedModels(null)).toThrow("réponse du moteur illisible.");
-    const many = checkedModels(Array.from({ length: 500 }, (_, i) => `modele-${i}`));
-    expect(many).toHaveLength(200);
+    const offer = (ids: unknown[], suggested: unknown = null) => ({ models: ids.map((id) => ({ id, tools: null })), suggested });
+    const names = (ids: unknown[]) => checkedModels(offer(ids)).models.map((model) => model.id);
+    expect(names(["a", "b", "a", "", "  ", 3, null, "\u200b"])).toEqual(["a", "b"]);
+    // Une réponse abîmée : ce qui n'est pas un modèle est laissé.
+    expect(checkedModels({ models: [null, "a", 3, { tools: true }, { id: "b", tools: "oui" }] })).toEqual({
+      models: [{ id: "b", tools: null }],
+      suggested: null,
+    });
+    for (const reply of [{ data: [] }, null, undefined, ["a"], "a"]) {
+      expect(() => checkedModels(reply)).toThrow("réponse du moteur illisible.");
+    }
+    expect(names(Array.from({ length: 1500 }, (_, i) => `modele-${i}`))).toHaveLength(1000);
+    // Ce que le service en dit, et le modèle conseillé, relus eux aussi.
+    expect(checkedModels({ models: [{ id: "a", tools: true }, { id: "b", tools: false }], suggested: "a" })).toEqual({
+      models: [
+        { id: "a", tools: true },
+        { id: "b", tools: false },
+      ],
+      suggested: "a",
+    });
+    for (const suggested of ["", " a", "m\u202eodele", 3, undefined]) {
+      expect(checkedModels(offer(["a"], suggested)).suggested, JSON.stringify(suggested)).toBeNull();
+    }
     // Un nom que le moteur refuserait est écarté, pas coupé : coupé, il ne nommerait plus un modèle du service.
-    expect(checkedModels(["x".repeat(5_000), "a".repeat(201), "Llama 3 70B", " b ", "m\u202eodele"])).toEqual([]);
-    expect(checkedModels(["a".repeat(200), "😀".repeat(200)])).toEqual(["a".repeat(200), "😀".repeat(200)]);
+    expect(names(["x".repeat(5_000), "a".repeat(201), "Llama 3 70B", " b ", "m\u202eodele"])).toEqual([]);
+    expect(names(["a".repeat(200), "😀".repeat(200)])).toEqual(["a".repeat(200), "😀".repeat(200)]);
+  });
+
+  it("chercher un modèle : chaque mot de la saisie, sans casse ni accent, dans l'ordre du service (#1670)", () => {
+    const models = ["mistral-large", "DeepSeek-V4-Pro", "deepseek-v4-flash", "modèle-été"].map((id) => ({ id, tools: null }));
+    const found = (query: string) => matchingModels(models, query).map((model) => model.id);
+    expect(found("")).toHaveLength(4);
+    expect(found("  ")).toHaveLength(4);
+    expect(found("deepseek")).toEqual(["DeepSeek-V4-Pro", "deepseek-v4-flash"]);
+    expect(found("pro  DEEPSEEK")).toEqual(["DeepSeek-V4-Pro"]);
+    expect(found("modele ete")).toEqual(["modèle-été"]);
+    expect(found("gpt")).toEqual([]);
+    // Une saisie n'est pas un motif.
+    expect(found(".*")).toEqual([]);
   });
 
   it("l'avancée du téléchargement, de 0 à 100, inconnue sans taille", () => {

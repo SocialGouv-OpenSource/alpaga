@@ -3,7 +3,7 @@
 // se saisit dans la fenêtre de confirmation, que le moteur ouvre, et ne passe jamais par la page.
 
 import { BRIEF_MAX, buildBrief, NO_ANSWERS } from "./digest-brief";
-import { hasInvisible, hasVisibleText, plural } from "./format";
+import { fold, hasInvisible, hasVisibleText, plural } from "./format";
 import type {
   Channel,
   DigestAnswers,
@@ -11,6 +11,8 @@ import type {
   DigestConfigSent,
   DigestEntry,
   DigestExclusion,
+  DigestModel,
+  DigestModels,
   DigestSchedule,
   DigestState,
   Engine,
@@ -34,7 +36,11 @@ export interface DigestDraft {
   /** L’agent a lu ce qui sort de l’appareil, et l’accepte. */
   consent: boolean;
   baseUrl: string;
-  model: string;
+  /**
+   * `null` : pas touché ici (#1670). C’est alors celui des réglages rangés pour cette adresse,
+   * ou celui que le moteur choisira à la confirmation de la clé (`draftModel`).
+   */
+  model: string | null;
   /**
    * `selected` : les canaux cochés (`rooms`) ; `all` : tous ceux que la synthèse peut lire. Au
    * passage, le moteur range ceux que la fenêtre a montrés (`allRooms`) ; un canal rejoint ensuite
@@ -70,8 +76,8 @@ export interface DigestSetup {
   /** L’ouverture de la fenêtre qui porte cette saisie : une réponse tardive n’agit pas sur une autre. */
   opening: number;
   draft: DigestDraft;
-  /** Les modèles que le service propose, `null` tant qu’il n’a pas été vérifié à cette adresse. */
-  models: string[] | null;
+  /** Ce que le service propose, `null` tant qu’il n’a pas été vérifié à cette adresse. */
+  models: DigestModels | null;
   checking: boolean;
   modelsError: string | null;
   trial: DigestTrial;
@@ -144,7 +150,7 @@ export function newDraft(channels: Channel[], digest: DigestState): DigestDraft 
     step: 0,
     consent: false,
     baseUrl: "",
-    model: "",
+    model: null,
     scope: "selected",
     rooms: offeredChannels(channels, digest)
       .filter(preselected)
@@ -163,7 +169,7 @@ export function draftFromConfig(config: DigestConfig): DigestDraft {
     step: 0,
     consent: true,
     baseUrl: config.service.baseUrl,
-    model: config.service.model,
+    model: null,
     scope: config.scope.kind,
     rooms: config.scope.kind === "selected" ? config.scope.rooms : [],
     allRooms: config.scope.kind === "all" ? config.scope.rooms : [],
@@ -175,13 +181,22 @@ export function draftFromConfig(config: DigestConfig): DigestDraft {
 }
 
 /**
+ * Le modèle du brouillon : celui saisi ; sinon celui des réglages rangés (`kept`), s’ils sont à la
+ * même adresse ; sinon rien, et le moteur le choisit à la confirmation de la clé.
+ */
+export function draftModel(draft: DigestDraft, kept: DigestConfig | null): string {
+  if (draft.model !== null) return draft.model.trim();
+  return kept && serviceUrl(kept.service.baseUrl) === serviceUrl(draft.baseUrl) ? kept.service.model : "";
+}
+
+/**
  * Les réglages à confier au moteur, d’après ceux qu’il garde (`kept`). `effort` n’a pas de champ :
  * celui qui est rangé est gardé. « Tous » déjà rangé repart tel que le moteur l’a rendu ; au
  * passage à « Tous », les canaux que la fenêtre a montrés.
  */
 export function draftConfig(draft: DigestDraft, kept: DigestConfig | null): DigestConfigSent {
   return {
-    service: { baseUrl: draft.baseUrl.trim(), model: draft.model.trim(), effort: kept?.service.effort ?? null },
+    service: { baseUrl: draft.baseUrl.trim(), model: draftModel(draft, kept), effort: kept?.service.effort ?? null },
     scope:
       draft.scope === "all"
         ? kept?.scope.kind === "all"
@@ -260,8 +275,11 @@ export const chars = (text: string): number => [...text].length;
 const URL_MAX = 256;
 const MODEL_MAX = 200;
 
-/** Ce dont une synthèse d’essai dépend : tout ce que la demande emporte, que le moteur relit et peut refuser. */
-export const trialInputs = (draft: DigestDraft): string => JSON.stringify(draftConfig(draft, null));
+/**
+ * Ce dont une synthèse d’essai dépend : tout ce que la demande emporte, que le moteur relit et
+ * peut refuser. Le modèle tel que saisi : vidé n’est pas « pas touché ».
+ */
+export const trialInputs = (draft: DigestDraft): string => JSON.stringify([draftConfig(draft, null), draft.model]);
 
 /** Ce que le moteur refuserait de l’adresse ; `null` : rien. */
 function urlBlocker(baseUrl: string): string | null {
@@ -282,16 +300,28 @@ function urlBlocker(baseUrl: string): string | null {
   return null;
 }
 
-function modelBlocker(model: string): string | null {
-  const name = model.trim();
+/** Ce que le moteur refuserait d’un nom de modèle, sans blanc autour ; `null` : rien. */
+function modelBlocker(name: string): string | null {
   if (!name) return "Choisissez ou saisissez un modèle.";
   if (chars(name) > MODEL_MAX) return `Le nom du modèle dépasse ${MODEL_MAX} caractères.`;
   if (hasInvisible(name)) return "Le nom du modèle contient une espace ou un caractère invisible.";
   return null;
 }
 
-/** Ce qui manque au service : l’adresse, puis le modèle. La clé n’en est pas : elle se saisit dans la fenêtre de confirmation. */
-export const serviceBlocker = (draft: DigestDraft): string | null => urlBlocker(draft.baseUrl) ?? modelBlocker(draft.model);
+/**
+ * Ce qui manque au service : l’adresse, puis le modèle. La clé n’en est pas : elle se saisit dans
+ * la fenêtre de confirmation, et le moteur choisit alors le modèle qui manque.
+ */
+export function serviceBlocker(draft: DigestDraft, digest: DigestState): string | null {
+  const address = urlBlocker(draft.baseUrl);
+  if (address !== null) return address;
+  const model = draftModel(draft, digest.config);
+  return model === "" && keyBlocker(digest, draft.baseUrl) !== null ? null : modelBlocker(model);
+}
+
+/** Ce qui empêche une synthèse d’essai : la clé, puis le modèle ; `null` : rien. */
+export const trialBlocker = (draft: DigestDraft, digest: DigestState): string | null =>
+  keyBlocker(digest, draft.baseUrl) ?? modelBlocker(draftModel(draft, digest.config));
 
 /**
  * Ce que le moteur refuserait des canaux ; `null` : rien. « Tous » au passage sans canal montré
@@ -319,9 +349,9 @@ const NOT_INSTALLED =
   "Le moteur de synthèse (iterion) n’est pas encore téléchargé\u00a0: attendez la fin de son téléchargement, ou relancez-le à l’étape 2.";
 
 /** Ce qui empêche de quitter cette étape de l’assistant, ou d’activer à la dernière ; `null` : rien. */
-export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngine): string | null {
+export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngine, digest: DigestState): string | null {
   if (step === 0) return draft.consent ? null : "Cochez la case pour continuer.";
-  if (step === 1) return engine.state && !engine.state.supported ? NO_SUPPORT : serviceBlocker(draft);
+  if (step === 1) return engine.state && !engine.state.supported ? NO_SUPPORT : serviceBlocker(draft, digest);
   if (step === 2) return scopeBlocker(draft);
   if (step === 4) return briefBlocker(draft);
   if (step === 5) {
@@ -361,19 +391,38 @@ export function unadmittedSummary(digest: DigestState): string | null {
   return parts.length === 0 ? null : `Non proposés, la synthèse ne les lit pas\u00a0: ${parts.join(", ")}.`;
 }
 
-/** Nombre de modèles montrés : la liste vient du service. */
-const MODELS_MAX = 200;
+/** Nombre de modèles montrés, comme le moteur les borne : la liste vient du service. */
+const MODELS_MAX = 1000;
 
 /**
  * La liste des modèles reçue du moteur, relue : sans doublon, bornée. Un nom que le moteur
  * refuserait (plus de 200 caractères, une espace, un caractère invisible) est écarté, pas
  * coupé : coupé, il ne nommerait plus un modèle du service.
  */
-export function checkedModels(reply: unknown): string[] {
-  if (!Array.isArray(reply)) throw new Error("réponse du moteur illisible.");
-  const names = reply.filter((name): name is string => typeof name === "string").filter((name) => modelBlocker(name) === null && name === name.trim());
-  return [...new Set(names)].slice(0, MODELS_MAX);
+export function checkedModels(reply: unknown): DigestModels {
+  const { models, suggested } = (reply ?? {}) as { models?: unknown; suggested?: unknown };
+  if (!Array.isArray(models)) throw new Error("réponse du moteur illisible.");
+  const usable = (name: unknown): name is string => typeof name === "string" && modelBlocker(name) === null;
+  const byId = new Map<string, DigestModel>();
+  for (const model of models as Partial<Record<keyof DigestModel, unknown>>[]) {
+    const id = model?.id;
+    if (!usable(id) || byId.has(id)) continue;
+    byId.set(id, { id, tools: typeof model.tools === "boolean" ? model.tools : null });
+  }
+  return { models: [...byId.values()].slice(0, MODELS_MAX), suggested: usable(suggested) ? suggested : null };
 }
+
+/**
+ * Les modèles dont le nom porte chaque mot de `query`, dans l’ordre du service. Sans mot, tous :
+ * « deepseek pro » trouve « deepseek-v4-pro ».
+ */
+export function matchingModels(models: DigestModel[], query: string): DigestModel[] {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  return models.filter(({ id }) => words.every((word) => fold(id).includes(word)));
+}
+
+/** Ce que la fenêtre dit du modèle que le moteur conseille, à côté du bouton qui le choisit. */
+export const suggestionText = (model: string): string => `Le modèle DeepSeek le plus récent de ce service\u00a0: ${model}.`;
 
 /** Part téléchargée, de 0 à 100 ; `null` sans taille annoncée. */
 export const downloadPercent = (downloaded: number, total: number): number | null =>

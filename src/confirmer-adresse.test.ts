@@ -126,6 +126,24 @@ describe("fenêtre de confirmation de l'adresse (#1033)", () => {
     });
   });
 
+  it("pendant que le moteur interroge le service, dit d'attendre et ne prend pas une seconde décision (#1670)", async () => {
+    await open({ baseUrl: PIEGE, confirmed: null, token: TOKEN });
+    await armed();
+    let answer = () => {};
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "plugin:digest-confirm|decide" ? new Promise((resolve) => (answer = () => resolve(null))) : Promise.resolve(null),
+    );
+    keyField().value = "cle-saisie";
+    buttonNamed("Confirmer collecte.exemple.net").click();
+    expect(document.getElementById("confirm-status")?.textContent).toBe("Enregistrement en cours\u00a0: il peut prendre quelques secondes.");
+    buttonNamed("Confirmer collecte.exemple.net").click();
+    buttonNamed("Refuser cette adresse").click();
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === "plugin:digest-confirm|decide")).toHaveLength(1);
+    expect(close).not.toHaveBeenCalled();
+    answer();
+    await vi.waitFor(() => expect(close).toHaveBeenCalled());
+  });
+
   it("refuse sans envoyer la clé, puis se ferme", async () => {
     await open({ baseUrl: PIEGE, confirmed: null, token: TOKEN });
     await armed();

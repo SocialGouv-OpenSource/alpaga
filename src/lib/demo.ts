@@ -9,6 +9,7 @@ import type {
   Channel,
   DigestConfig,
   DigestConfigSent,
+  DigestModel,
   DigestEntry,
   DigestExclusion,
   DigestItem,
@@ -310,8 +311,9 @@ const DIGEST: "full" | "empty" | "failing" | "hostile" | null = (() => {
 /**
  * `?synthese-assistant` dans l'adresse (essais, maquettes) : la Synthèse est proposée mais pas
  * activée (#1023), et son moteur n'est pas téléchargé. « Synthèse… », dans le menu du compte,
- * ouvre l'assistant ; le service propose trois modèles, « Essayer » écrit une synthèse d'essai
- * sur de vrais messages de la démo, « Activer » fait apparaître la ligne « Synthèse ».
+ * ouvre l'assistant ; la clé confirmée, le DeepSeek le plus récent du service est retenu (#1670) ;
+ * « Essayer » écrit une synthèse d'essai sur de vrais messages de la démo, « Activer » fait
+ * apparaître la ligne « Synthèse ».
  * `?synthese-sans-moteur` : la même, sur un système qui n'a pas de moteur de synthèse.
  * Les refus s'ajoutent à `?synthese-assistant` ou à `?synthese` :
  * `?refus-synthese-service` (le service refuse la clé, à « Vérifier » comme à « Essayer »),
@@ -320,6 +322,7 @@ const DIGEST: "full" | "empty" | "failing" | "hostile" | null = (() => {
  * `?refus-synthese-cle` (la première fenêtre de confirmation est refusée, les suivantes confirmées) et
  * `?refus-synthese-canal` (le premier « Ajouter » d'un canal rejoint depuis est refusé, comme un
  * canal dont la règle d'accès n'est pas encore connue).
+ * `?synthese-sans-deepseek` : le service n'a pas de DeepSeek, et le modèle reste à choisir.
  * `?synthese-a-confirmer`, avec `?synthese` : « Tous » est rangé, et des canaux rejoints depuis
  * attendent d'être ajoutés ou écartés.
  * La fenêtre de confirmation de l'adresse, où le vrai moteur fait saisir la clé, est simulée :
@@ -342,6 +345,7 @@ const DIGEST_FLAGS = (() => {
     keyRefused: params.has("refus-synthese-cle"),
     roomRefused: params.has("refus-synthese-canal"),
     toConfirm: params.has("synthese-a-confirmer"),
+    noDeepseek: params.has("synthese-sans-deepseek"),
   };
 })();
 /** Le temps que la fenêtre de confirmation simulée met à décider, en ms. */
@@ -350,7 +354,25 @@ const DEMO_KEY_WINDOW = 600;
 const DEMO_NO_CONFIRMED_KEY =
   "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
 const DEMO_STOPPED = "La synthèse a été arrêtée.";
-const DEMO_MODELS = ["modele-de-demonstration", "modele-rapide", "modele-approfondi"];
+const DEMO_NO_MODEL = "Aucun modèle n'est choisi\u00a0: choisissez-en un dans les réglages de la Synthèse.";
+/** Les modèles du service de la démo ; il ne dit rien de la plupart, comme beaucoup de services. */
+const DEMO_MODELS: DigestModel[] = [
+  { id: "modele-de-demonstration", tools: null },
+  { id: "modele-rapide", tools: null },
+  { id: "modele-approfondi", tools: true },
+  { id: "modele-ancien", tools: false },
+];
+/** Ses DeepSeek, du plus ancien au plus récent, qu'il liste après les autres. */
+const DEMO_DEEPSEEK: DigestModel[] = [
+  { id: "deepseek-v3.2", tools: true },
+  { id: "deepseek-v4-pro", tools: true },
+];
+/** Le modèle que le moteur conseille à la place de `current` (vide : aucun choisi), comme `suggested`. */
+function demoSuggested(current: string): string | null {
+  const latest = DEMO_DEEPSEEK[DEMO_DEEPSEEK.length - 1].id;
+  const older = DEMO_DEEPSEEK.some((model) => model.id === current) && current !== latest;
+  return !DIGEST_FLAGS.noDeepseek && (current === "" || older) ? latest : null;
+}
 /** Taille annoncée du moteur de synthèse de la démo, en octets. */
 const DEMO_ENGINE_SIZE = 96_000_000;
 /** L'échec noté à l'ouverture, puis celui d'« Actualiser » : deux textes, pour voir le second remplacer le premier. */
@@ -1188,7 +1210,6 @@ function demoChecked(
   if ("refusal" in checkedUrl) return checkedUrl;
   const { model, effort } = config.service;
   const refusal = ((): string | null => {
-    if (!model) return "le modèle n’est pas renseigné.";
     if (demoLonger(model, 200)) return "le modèle dépasse 200 caractères.";
     if (hasInvisible(model)) return "le modèle contient une espace ou un caractère invisible.";
     if (effort !== null && !["low", "medium", "high", "xhigh", "max"].includes(effort)) return "l’effort demandé est inconnu.";
@@ -1335,7 +1356,16 @@ export function createDemoBackend(): Backend {
         // Une clé confirmée arrête ce qui tourne, comme de nouveaux réglages.
         digestHalted();
       }
-      digestChanged({ ...digest, pendingAddress: null });
+      // La clé et le modèle arrivent ensemble (#1670) ; un modèle déjà choisi reste, et un service
+      // qui refuse la clé n'en propose aucun.
+      const { config } = digest;
+      const choose = digestKeyFor === url && config?.service.baseUrl === url && !config.service.model && !DIGEST_FLAGS.serviceRefused;
+      const model = choose ? demoSuggested("") : null;
+      digestChanged({
+        ...digest,
+        pendingAddress: null,
+        config: config && model !== null ? { ...config, service: { ...config.service, model } } : config,
+      });
     }, DEMO_KEY_WINDOW);
   };
   /** `?synthese-illisible` : lectures que le moteur rate encore (le lancement, puis un « Réessayer »), sauf effacement. */
@@ -1990,6 +2020,10 @@ export function createDemoBackend(): Backend {
         tell({ ...digest, running: false, lastRun: { ts: Date.now(), error: DEMO_NO_CONFIRMED_KEY, found: false } });
         return digest;
       }
+      if (!digest.config?.service.model) {
+        tell({ ...digest, running: false, lastRun: { ts: Date.now(), error: DEMO_NO_MODEL, found: false } });
+        return digest;
+      }
       // Toujours après la dernière synthèse, même si la démo tourne avant l'heure de ses messages.
       const ts = Math.max(Date.now(), ...digest.entries.map((e) => e.ts + 60_000));
       // Un échec de l'exécution n'est pas une erreur de la commande : il est noté, et l'état est rendu.
@@ -2016,6 +2050,9 @@ export function createDemoBackend(): Backend {
       const checked = demoChecked(config, channels, digest.config);
       if ("refusal" in checked) throw new Error(checked.refusal);
       const url = checked.config.service.baseUrl;
+      // L'adresse rangée et sa clé là, un modèle est exigé ; tant qu'une clé est à confirmer, non.
+      const settled = digestKeyFor === url && digest.pendingAddress !== url && digest.config?.service.baseUrl === url;
+      if (settled && !checked.config.service.model) throw new Error("Modèle refusé\u00a0: il est vide.");
       // De nouveaux réglages arrêtent ce qui tourne : un aperçu en cours est refusé.
       digestHalted();
       // Une adresse autre que la confirmée attend la fenêtre ; déjà en attente (une nouvelle clé
@@ -2084,19 +2121,20 @@ export function createDemoBackend(): Backend {
         seen: 0,
       });
     },
-    digestModels: async (baseUrl) => {
+    digestModels: async (baseUrl, model) => {
       await pause(300);
       const checkedUrl = demoCheckedUrl(baseUrl);
       if ("refusal" in checkedUrl) throw new Error(checkedUrl.refusal);
       // Seule la clé confirmée pour cette adresse sert : la page n'en donne jamais.
       if (digestKeyFor !== checkedUrl.url) throw new Error(DEMO_NO_CONFIRMED_KEY);
       if (DIGEST_FLAGS.serviceRefused) throw new Error("le service a refusé la clé (401).");
-      return [...DEMO_MODELS];
+      return { models: [...DEMO_MODELS, ...(DIGEST_FLAGS.noDeepseek ? [] : DEMO_DEEPSEEK)], suggested: demoSuggested(model) };
     },
     digestPreview: async (config) => {
       if (!engine.installed) throw new Error("le moteur de synthèse n’est pas téléchargé.");
       const checked = demoChecked(config, channels, digest.config);
       if ("refusal" in checked) throw new Error(checked.refusal);
+      if (!checked.config.service.model) throw new Error(DEMO_NO_MODEL);
       if (digestKeyFor !== checked.config.service.baseUrl) throw new Error(DEMO_NO_CONFIRMED_KEY);
       const stopped = new Promise<never>((_, reject) => {
         stopPreview = () => reject(new Error(DEMO_STOPPED));

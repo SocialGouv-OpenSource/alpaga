@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DIGEST_STOPPED, digestStatus, NO_CONFIRMED_KEY, NO_DIGEST } from "./digest";
 import { buildBrief, NO_ANSWERS } from "./digest-brief";
-import { draftChanged, draftFromConfig, NO_ENGINE } from "./digest-setup";
+import { draftChanged, draftFromConfig, draftModel, NO_ENGINE } from "./digest-setup";
 import type { Backend, BackendEvents, DigestConfig, DigestEntry, DigestState, Engine } from "./types";
 
 interface Pending<Args> {
@@ -87,6 +87,7 @@ vi.mock("./demo", () => {
 
 const {
   checkDigestService,
+  chooseDigestModel,
   closeDigestSetup,
   closeModal,
   DIGEST_KEY_WINDOW,
@@ -176,6 +177,11 @@ const setup = () => {
   return current;
 };
 
+/** Le modèle que la fenêtre montre : le saisi, sinon celui rangé pour cette adresse. */
+const model = () => draftModel(setup().draft, getState().digest.config);
+/** La réponse du moteur à « Vérifier » : ces modèles, dont le service ne dit rien. */
+const offer = (...ids: unknown[]) => ({ models: ids.map((id) => ({ id, tools: null })), suggested: null as string | null });
+
 async function open(initial: DigestState = offered(), iterion: Engine = INSTALLED) {
   engine.initial = initial;
   engine.iterion = iterion;
@@ -250,7 +256,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     openDigestSetup();
     expect(getState().modal).toBe("digest");
     expect(setup()).toMatchObject({ kind: "setup", models: null, checking: false, saving: false, error: null, trial: { kind: "idle" } });
-    expect(setup().draft).toMatchObject({ step: 0, consent: false, baseUrl: "", model: "", brief: buildBrief(NO_ANSWERS) });
+    expect(setup().draft).toMatchObject({ step: 0, consent: false, baseUrl: "", model: null, brief: buildBrief(NO_ANSWERS) });
     await settle();
     expect(getState().digestEngine).toEqual({ state: ABSENT, download: null, error: null });
   });
@@ -259,7 +265,8 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await open(enabled());
     openDigestSetup();
     expect(setup().kind).toBe("settings");
-    expect(setup().draft).toMatchObject({ baseUrl: URL_A, model: "modele", rooms: ["a"], brief: "Ma consigne.", schedule: { kind: "every", hours: 2 } });
+    expect(setup().draft).toMatchObject({ baseUrl: URL_A, model: null, rooms: ["a"], brief: "Ma consigne.", schedule: { kind: "every", hours: 2 } });
+    expect(model()).toBe("modele");
   });
 
   // ------------------------------------------------------------------ saisie
@@ -302,7 +309,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     editDigestDraft({ model: "autre" });
     closeModal();
     openDigestSetup();
-    expect(setup().draft.model).toBe("modele");
+    expect(model()).toBe("modele");
   });
 
   // ------------------------------------------------------------------ la clé, hors de la page
@@ -314,7 +321,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     void tryDigest();
     void saveDigest();
     void requestDigestKey();
-    expect(engine.models.map((call) => call.args)).toEqual([[URL_A]]);
+    expect(engine.models.map((call) => call.args)).toEqual([[URL_A, "modele"]]);
     expect(engine.previews.map((call) => call.args.length)).toEqual([1]);
     expect(engine.configures.map((call) => call.args.length)).toEqual([1]);
     expect(engine.requestKeys.map((call) => call.args)).toEqual([[]]);
@@ -387,6 +394,147 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toBe("Synthèse activée.");
     expect(getState()).toMatchObject({ modal: "digest", view: "channel" });
     expect(setup().draft.model).toBe("autre");
+  });
+
+  // ------------------------------------------------------------------ le modèle (#1670)
+
+  const TO_CHOOSE = "Alpaga n’a pas pu choisir de modèle\u00a0: choisissez-en un dans les réglages de la Synthèse. Rien ne s’écrit avant.";
+  /** Les réglages rangés, avec ce modèle ; vide : aucun n'est encore choisi. */
+  const using = (name: string): DigestConfig => ({ ...CONFIG, service: { ...CONFIG.service, model: name } });
+  /** L'assistant rempli sans parler de modèle, « Activer » accepté : la clé attend sa fenêtre. */
+  async function activate() {
+    await open();
+    openDigestSetup();
+    await settle();
+    editDigestDraft({ consent: true, baseUrl: URL_A, rooms: ["a"], step: 5 });
+    const done = saveDigest();
+    expect((engine.configures[0].args[0] as DigestConfig).service.model).toBe("");
+    engine.configures[0].resolve(waiting({ config: using("") }));
+    await done;
+  }
+
+  it("l'assistant ne demande pas de modèle ; celui que le moteur choisit avec la clé est montré, et ne compte pas comme une saisie", async () => {
+    await activate();
+    expect(setup().kind).toBe("settings");
+    expect(model()).toBe("");
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    // Rien n'a été saisi : la fenêtre se ferme, comme avec un modèle saisi dans l'assistant.
+    expect(getState().spoken).toBe("Synthèse activée.");
+    expect(getState()).toMatchObject({ modal: null, view: "digest", digestSetup: null, toast: null });
+    expect(engine.models).toHaveLength(0);
+  });
+
+  it("la clé confirmée, une autre saisie en cours : le modèle choisi par le moteur part avec elle, il n'est pas effacé", async () => {
+    await activate();
+    editDigestDraft({ brief: "Autre consigne." });
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    expect(getState().modal).toBe("digest");
+    expect(model()).toBe("deepseek-v4");
+    void saveDigest();
+    expect(engine.configures[1].args[0]).toMatchObject({ brief: "Autre consigne.", service: { model: "deepseek-v4" } });
+  });
+
+  it("la clé confirmée sans modèle : les réglages restent, disent de le choisir et demandent la liste ; « Synthèse activée. » n'est pas dit", async () => {
+    await activate();
+    engine.events?.digest(enabled({ config: using("") }));
+    expect(getState()).toMatchObject({ modal: "digest", view: "channel", toast: null });
+    expect(getState().spoken).not.toBe("Synthèse activée.");
+    expect(setup()).toMatchObject({ kind: "settings", notice: TO_CHOOSE, checking: true });
+    expect(engine.models.map((call) => call.args)).toEqual([[URL_A, ""]]);
+    // Dit une fois : l'état suivant ne redemande rien, et n'efface pas ce que l'agent tape.
+    editDigestDraft({ model: "mist" });
+    engine.events?.digest(enabled({ config: using(""), seen: 3 }));
+    expect(engine.models).toHaveLength(1);
+    expect(setup()).toMatchObject({ notice: null, draft: { model: "mist" } });
+  });
+
+  it("la clé confirmée sans modèle, réglages fermés : un message le dit, rien n'est demandé au service", async () => {
+    await activate();
+    closeModal();
+    digestWindowGone();
+    engine.events?.digest(enabled({ config: using("") }));
+    expect(getState().toast).toBe(TO_CHOOSE);
+    expect(getState().modal).toBeNull();
+    expect(engine.models).toHaveLength(0);
+  });
+
+  it("au lancement, un modèle qui manque depuis avant : la vue le dit, aucun message ne le répète", async () => {
+    await open(enabled({ config: using("") }));
+    expect(digestStatus(getState().digest, null)).toMatchObject({ error: true, needsModel: true });
+    expect(getState().toast).toBeNull();
+  });
+
+  it("« Choisir un modèle… » : les réglages, et la liste du service demandée aussitôt", async () => {
+    await open(enabled({ config: using("") }));
+    chooseDigestModel();
+    expect(getState().modal).toBe("digest");
+    expect(setup()).toMatchObject({ kind: "settings", checking: true });
+    expect(engine.models.map((call) => call.args)).toEqual([[URL_A, ""]]);
+  });
+
+  it("de retour à l'adresse déjà confirmée, son modèle reste à choisir : la fenêtre reste, le dit et demande la liste", async () => {
+    // L'adresse rangée est la seconde, encore à confirmer ; le moteur garde la clé de la première.
+    const second: DigestConfig = { ...CONFIG, service: { ...CONFIG.service, baseUrl: URL_B } };
+    await open(enabled({ config: second, hasKey: false, pendingAddress: URL_B }));
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_A });
+    const done = saveDigest();
+    expect(engine.configures[0].args[0]).toMatchObject({ service: { baseUrl: URL_A, model: "" } });
+    engine.configures[0].resolve(enabled({ config: using("") }));
+    await done;
+    expect(getState()).toMatchObject({ modal: "digest", toast: null });
+    expect(setup()).toMatchObject({ kind: "settings", saving: false, notice: TO_CHOOSE, checking: true, draft: { baseUrl: URL_A } });
+    expect(engine.models.map((call) => call.args)).toEqual([[URL_A, ""]]);
+  });
+
+  it("de retour à l'adresse déjà confirmée, la fenêtre fermée avant la réponse : le message dit l'issue, puis le modèle à choisir", async () => {
+    const second: DigestConfig = { ...CONFIG, service: { ...CONFIG.service, baseUrl: URL_B } };
+    await open(enabled({ config: second, hasKey: false, pendingAddress: URL_B }));
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_A });
+    const done = saveDigest();
+    closeModal();
+    digestWindowGone();
+    engine.configures[0].resolve(enabled({ config: using("") }));
+    await done;
+    expect(getState().toast).toBe(`Réglages de la Synthèse enregistrés. ${TO_CHOOSE}`);
+    expect(getState().modal).toBeNull();
+  });
+
+  it("« Vérifier » dit au moteur le modèle montré ; celui qu'il conseille est annoncé, jamais pris d'office", async () => {
+    await open(enabled({ config: using("deepseek-v3.2") }));
+    openDigestSetup();
+    const first = checkDigestService();
+    expect(engine.models[0].args).toEqual([URL_A, "deepseek-v3.2"]);
+    engine.models[0].resolve({ ...offer("deepseek-v3.2", "deepseek-v4"), suggested: "deepseek-v4" });
+    await first;
+    expect(setup().models?.suggested).toBe("deepseek-v4");
+    expect(getState().spoken).toBe("Service vérifié\u00a0: 2 modèles proposés. Le modèle DeepSeek le plus récent de ce service\u00a0: deepseek-v4.");
+    expect(model()).toBe("deepseek-v3.2");
+    // Un nom tapé, pas encore enregistré, est celui qui compte.
+    editDigestDraft({ model: " autre " });
+    void checkDigestService();
+    expect(engine.models[1].args).toEqual([URL_A, "autre"]);
+  });
+
+  it("« Essayer » attend un modèle : rien ne part sans lui", async () => {
+    await open(enabled({ config: using("") }));
+    openDigestSetup();
+    await tryDigest();
+    expect(engine.previews).toHaveLength(0);
+    editDigestDraft({ model: "m1" });
+    void tryDigest();
+    expect(engine.previews[0].args[0]).toMatchObject({ service: { model: "m1" } });
+  });
+
+  it("le modèle vidé, puis la fenêtre remplacée : c'est un changement, et sa perte est dite", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "" });
+    setState({ toast: null });
+    openModal("switcher");
+    digestWindowGone();
+    expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.");
   });
 
   it("la clé confirmée après la fermeture des réglages : « Synthèse activée. » est dit, rien ne s'ouvre", async () => {
@@ -741,7 +889,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     const first = checkDigestService();
     closeModal();
     openDigestSetup();
-    engine.models[0].resolve(["ancien"]);
+    engine.models[0].resolve(offer("ancien"));
     await first;
     expect(setup()).toMatchObject({ models: null, checking: false, modelsError: null });
 
@@ -749,7 +897,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().checking).toBe(true);
     editDigestDraft({ baseUrl: `${URL_A}/` });
     expect(setup().checking).toBe(false);
-    engine.models[1].resolve(["de-l-ancienne-saisie"]);
+    engine.models[1].resolve(offer("de-l-ancienne-saisie"));
     await second;
     expect(setup().models).toBeNull();
 
@@ -766,7 +914,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     const checking = checkDigestService();
     const trying = tryDigest();
     closeModal();
-    engine.models[0].resolve(["tardif-1", "tardif-2", "tardif-3"]);
+    engine.models[0].resolve(offer("tardif-1", "tardif-2", "tardif-3"));
     engine.previews[0].resolve(entry("tardive"));
     await checking;
     await trying;
@@ -802,7 +950,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await settle();
     openDigestSetup();
     engine.configures[0].resolve(enabled());
-    engine.models[0].resolve(["modele-du-compte-quitte"]);
+    engine.models[0].resolve(offer("modele-du-compte-quitte"));
     await saving;
     await checking;
     expect(getState().digest.enabled).toBe(false);
@@ -818,13 +966,13 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     openDigestSetup();
     const first = checkDigestService();
     expect(setup().checking).toBe(true);
-    engine.models[0].resolve(["m1", "m1", "m2", 3]);
+    engine.models[0].resolve(offer("m1", "m1", "m2", 3));
     await first;
-    expect(setup()).toMatchObject({ checking: false, models: ["m1", "m2"], modelsError: null });
+    expect(setup()).toMatchObject({ checking: false, models: offer("m1", "m2"), modelsError: null });
     expect(getState().spoken).toBe("Service vérifié\u00a0: 2 modèles proposés.");
 
     const second = checkDigestService();
-    engine.models[1].resolve([]);
+    engine.models[1].resolve(offer());
     await second;
     expect(setup()).toMatchObject({ models: null, modelsError: "le service ne propose aucun modèle utilisable." });
 
@@ -1039,12 +1187,12 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     openDigestSetup();
     const trying = tryDigest();
     const checking = checkDigestService();
-    engine.models[0].resolve(["modele"]);
+    engine.models[0].resolve(offer("modele"));
     await checking;
     engine.previews[0].resolve(entry("essai"));
     await trying;
     expect(setup().trial).toEqual({ kind: "entry", entry: entry("essai") });
-    expect(setup().models).toEqual(["modele"]);
+    expect(setup().models).toEqual(offer("modele"));
   });
 
   it("« Vérifier » cliqué deux fois : une seule demande", async () => {
@@ -1367,7 +1515,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     }
     // Ce que le message dit : rouverts, les réglages repartent du moteur.
     openDigestSetup();
-    expect(setup().draft.model).toBe("modele");
+    expect(model()).toBe("modele");
   });
 
   it("fermée par l'agent, qui a tranché la question : rien ne lui est redit, et la fermeture suivante n'en hérite pas", async () => {
@@ -1551,7 +1699,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
     await done;
     expect(getState().toast).toBe(`Réglages de la Synthèse enregistrés. ${REBUILT}`);
-    expect(setup()).toMatchObject({ draft: { model: "modele-1" } });
+    expect(model()).toBe("modele-1");
   });
 
   it("rouverte pendant « Enregistrer » sans rien y taper : acceptée, seule l'issue est dite", async () => {
@@ -2044,7 +2192,8 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.configures[0].resolve(enabled({ config: first }));
     await settle();
     expect(getState().digestPending).toBe(false);
-    expect(setup()).toMatchObject({ saving: false, draft: expect.objectContaining({ model: "modele-a" }) });
+    expect(setup().saving).toBe(false);
+    expect(model()).toBe("modele-a");
     // La réponse venue, la fenêtre envoie de nouveau : ce qui est rangé.
     void saveDigest();
     expect((engine.configures[1].args[0] as DigestConfig).service.model).toBe("modele-a");

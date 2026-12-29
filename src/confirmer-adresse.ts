@@ -217,6 +217,8 @@ async function load() {
 
 async function decide(token: string, confirm: boolean, key: string | null) {
   for (const node of body.querySelectorAll("button")) node.disabled = true;
+  // Sans modèle choisi, le moteur demande d'abord au service les siens (#1670) : jusqu'à dix secondes.
+  if (confirm) status.textContent = "Enregistrement en cours\u00a0: il peut prendre quelques secondes.";
   try {
     await invoke("plugin:digest-confirm|decide", { token, confirm, key });
     await close();

@@ -13,6 +13,7 @@ import {
   chars,
   DEFAULT_DAILY,
   draftChanged,
+  draftModel,
   keyBlocker,
   megabytes,
   offeredChannels,
@@ -22,6 +23,8 @@ import {
   SETUP_STEPS,
   shownRooms,
   stepBlocker,
+  suggestionText,
+  trialBlocker,
   unadmittedSummary,
   type DigestSetup,
   type DigestTrial,
@@ -50,6 +53,7 @@ import {
 import type { Channel, DigestAnswers, DigestSchedule } from "../lib/types";
 import { DialogHead, Overlay } from "./Dialogs";
 import { DigestCard } from "./Main";
+import { ModelField } from "./ModelField";
 import { ChannelIcon, channelName } from "./ui";
 
 /** Nom de la fenêtre : celui de l’entrée « Synthèse… » du menu du compte, qui l’ouvre. */
@@ -293,13 +297,84 @@ function KeyStatus({ setup }: FieldsProps) {
   );
 }
 
+/** Ce qui est dit du modèle tant qu’aucun n’est choisi et que la clé reste à confirmer (#1670). */
+const MODEL_AT_KEY = "Choisi à la confirmation de la clé";
+
+/**
+ * Le modèle conseillé par le moteur : proposé, jamais pris d’office. Choisi, le bouton reste à sa
+ * place, inerte : rien ne remonte sous le pointeur.
+ */
+function Suggestion({ model, chosen }: { model: string; chosen: boolean }) {
+  const id = useId();
+  return (
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
+      <p className="field-hint" id={id} style={{ margin: 0, minWidth: 0, overflowWrap: "anywhere" }}>
+        {suggestionText(model)}
+      </p>
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        aria-describedby={id}
+        aria-disabled={chosen || undefined}
+        onClick={() => {
+          if (!chosen) editDigestDraft({ model });
+        }}
+      >
+        <SameWidth text={chosen ? "Choisi" : "Le choisir"} widest="Le choisir" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Le modèle, dans les réglages : son nom, à chercher parmi ceux du service une fois « Vérifier »
+ * passé, ou à saisir. Vide tant que la clé reste à confirmer, le moteur le choisira.
+ */
+function ModelChoice({ setup }: FieldsProps) {
+  const digest = useStore((s) => s.digest);
+  const id = useId();
+  const { draft, models } = setup;
+  const kept = draftModel(draft, digest.config);
+  const later = kept === "" && keyBlocker(digest, draft.baseUrl) !== null;
+  const unfit = !!models?.models.some((model) => model.id === kept && model.tools === false);
+  return (
+    <div>
+      <label className="label" htmlFor={id}>
+        Modèle
+      </label>
+      <ModelField
+        id={id}
+        value={draft.model ?? kept}
+        placeholder={later ? MODEL_AT_KEY : undefined}
+        models={models?.models ?? null}
+        describedBy={`${id}-hint${unfit ? ` ${id}-unfit` : ""}`}
+        onChange={(model) => editDigestDraft({ model })}
+      />
+      <p className="field-hint" id={`${id}-hint`}>
+        {models
+          ? `${plural(models.models.length, "modèle proposé", "modèles proposés")} par le service. Tapez pour chercher, ou saisissez un autre nom.`
+          : later
+            ? `${MODEL_AT_KEY}\u00a0: le modèle DeepSeek le plus récent du service. Vous pouvez aussi en saisir un.`
+            : "«\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose."}
+      </p>
+      <div role="status">
+        {unfit && (
+          <p className="row-error" id={`${id}-unfit`} style={{ margin: "6px 0 0", fontSize: 13 }}>
+            {"D’après le service, ce modèle ne convient pas à la Synthèse\u00a0: elle risque d’échouer."}
+          </p>
+        )}
+      </div>
+      {models?.suggested && <Suggestion model={models.suggested} chosen={kept === models.suggested} />}
+    </div>
+  );
+}
+
 /** Le service : son adresse, où en est sa clé, « Vérifier » une fois la clé confirmée, et le modèle. */
 function ServiceFields({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const id = useId();
-  const { draft, models } = setup;
-  const listed = models && draft.model && !models.includes(draft.model) ? [draft.model, ...models] : models;
-  // L’assistant n’a pas encore de clé : la liste des modèles viendra dans les réglages.
+  const { draft } = setup;
+  // L’assistant n’a pas encore de clé : le modèle se choisit quand elle est confirmée, et se change dans les réglages.
   const checkable = digest.enabled;
   const unchecked = keyBlocker(digest, draft.baseUrl);
   return (
@@ -348,47 +423,18 @@ function ServiceFields({ setup }: FieldsProps) {
           {setup.modelsError !== null && <p className="field-hint">Vous pouvez saisir le nom du modèle à la main.</p>}
         </div>
       )}
-      <div>
-        <label className="label" htmlFor={`${id}-model`}>
-          Modèle
-        </label>
-        {listed ? (
-          <select
-            id={`${id}-model`}
-            className="field"
-            value={draft.model}
-            aria-describedby={`${id}-model-hint`}
-            onChange={(e) => editDigestDraft({ model: e.target.value })}
-          >
-            {draft.model === "" && <option value="">Choisir un modèle</option>}
-            {listed.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <input
-            id={`${id}-model`}
-            className="field"
-            type="text"
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            maxLength={200}
-            value={draft.model}
-            aria-describedby={`${id}-model-hint`}
-            onChange={(e) => editDigestDraft({ model: e.target.value })}
-          />
-        )}
-        <p className="field-hint" id={`${id}-model-hint`}>
-          {models
-            ? `${plural(models.length, "modèle proposé", "modèles proposés")} par le service.`
-            : checkable
-              ? "«\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose."
-              : "Le nom du modèle, tel que le service le connaît. Une fois la clé confirmée, «\u00a0Vérifier\u00a0», dans les réglages, liste les modèles du service."}
-        </p>
-      </div>
+      {checkable ? (
+        <ModelChoice setup={setup} />
+      ) : (
+        <div>
+          <p className="label" style={{ margin: 0 }}>
+            Modèle
+          </p>
+          <p className="field-hint" style={{ marginTop: 2 }}>
+            {`${MODEL_AT_KEY}\u00a0: le modèle DeepSeek le plus récent du service. Il se change ensuite dans les réglages.`}
+          </p>
+        </div>
+      )}
     </>
   );
 }
@@ -963,10 +1009,10 @@ function BriefFields({ setup, rebuild }: FieldsProps & { rebuild: boolean }) {
   const length = chars(draft.brief);
   const over = length > BRIEF_MAX;
   const running = trial.kind === "running";
-  // Le moteur n’emploie que la clé confirmée pour l’adresse des réglages : sans elle, pas d’essai.
+  // Le moteur n’emploie que la clé confirmée pour l’adresse des réglages, et un modèle choisi : sans eux, pas d’essai.
   const why = !installed
     ? "«\u00a0Essayer\u00a0» attend le moteur de synthèse (iterion), qui n’est pas encore téléchargé."
-    : keyBlocker(digest, draft.baseUrl);
+    : trialBlocker(draft, digest);
   useQuestionEscape(replacing, false, setReplacing);
   return (
     <>
@@ -1171,7 +1217,7 @@ function DigestWizard({ setup }: FieldsProps) {
   const id = useId();
   const step = Math.min(Math.max(draft.step, 0), SETUP_STEPS.length - 1);
   const last = step === SETUP_STEPS.length - 1;
-  const blocker = stepBlocker(step, draft, engine);
+  const blocker = stepBlocker(step, draft, engine, digest);
   // L’accord est donné en quittant l’étape 1, case cochée : le moteur de synthèse part alors.
   useEngineAutoInstall(draft.consent && step >= 1);
   // Avant l’activation, les réponses sont gardées dans la session : fermer ne perd rien. « Activer »
@@ -1311,7 +1357,7 @@ function DigestSettings({ setup }: FieldsProps) {
   const engineShown = useRef(false);
   if ((engine.state && !engine.state.installed) || engine.error !== null) engineShown.current = true;
   const blocker =
-    stepBlocker(1, draft, engine) ?? scopeBlocker(draft, digest.config) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
+    stepBlocker(1, draft, engine, digest) ?? scopeBlocker(draft, digest.config) ?? briefBlocker(draft) ?? scheduleBlocker(draft);
   const question = erasing || close.asking;
   // La fenêtre ne raccourcit pas tant qu’elle est ouverte. Défilée vers le bas, un texte qui part
   // sous les canaux à confirmer (la ligne du geste, un refus, l’essai effacé) ferait reculer son

@@ -85,6 +85,7 @@
   /* Option active d’une liste (mentions, commandes, emojis, « Aller à… ») : le focus
      reste dans le champ, l’option n’a jamais le contour du focus. */
   .mention-option[aria-selected="true"],
+  .model-option[aria-selected="true"],
   .switch-item[aria-selected="true"],
   .emoji-cell[aria-selected="true"] {
     outline: 2px solid Highlight;

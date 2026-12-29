@@ -71,10 +71,9 @@ async function consentir(page: Page, { horloge = false } = {}) {
   await expect(etape(page, "Le service")).toBeFocused();
 }
 
-/** Remplit l'étape « Le service » : l'adresse, et le modèle saisi à la main. La clé n'y est pas. */
-async function saisirLeService(page: Page, modele = "modele-de-demonstration") {
+/** Remplit l'étape « Le service » : l'adresse. Ni la clé ni le modèle ne s'y saisissent. */
+async function saisirLeService(page: Page) {
   await fenetre(page).getByLabel("Adresse du service").fill(ADRESSE);
-  await fenetre(page).getByRole("textbox", { name: "Modèle" }).fill(modele);
 }
 
 /** Avance l'horloge arrêtée de la page, par petits pas. */
@@ -139,7 +138,7 @@ test("l'assistant, de la première étape à la ligne « Synthèse », la clé c
   expect(await sansNom(fenetre(page))).toEqual([]);
   await consentir(page);
 
-  // 2. Le service : l'adresse et le modèle. La clé ne se saisit pas ici, et la page le dit.
+  // 2. Le service : son adresse. Ni la clé ni le modèle ne se saisissent ici, et la page le dit.
   await expect(fenetre(page)).toContainText("étape 2 sur 6");
   await expect(suivant(page)).toBeDisabled();
   await expect(champsSecrets(page)).toHaveCount(0);
@@ -147,10 +146,8 @@ test("l'assistant, de la première étape à la ligne « Synthèse », la clé c
   // Sans clé, le service ne peut pas être interrogé : pas de « Vérifier » dans l'assistant.
   await expect(fenetre(page).getByRole("button", { name: "Vérifier" })).toHaveCount(0);
   await fenetre(page).getByLabel("Adresse du service").fill(ADRESSE);
-  await expect(suivant(page)).toHaveAccessibleDescription("Choisissez ou saisissez un modèle.");
-  const modele = fenetre(page).getByRole("textbox", { name: "Modèle" });
-  await expect(modele).toHaveAccessibleDescription(/Une fois la clé confirmée, «\sVérifier\s», dans les réglages, liste les modèles du service\./);
-  await modele.fill("modele-rapide");
+  await expect(fenetre(page).getByText(/^Choisi à la confirmation de la clé\s: le modèle DeepSeek le plus récent du service\./)).toBeVisible();
+  await expect(fenetre(page).getByRole("textbox")).toHaveCount(1);
   await expect(suivant(page)).toBeEnabled();
   expect(await sansNom(fenetre(page))).toEqual([]);
 
@@ -272,7 +269,8 @@ test("l'assistant, de la première étape à la ligne « Synthèse », la clé c
   await expect(fenetre(page).getByLabel("Adresse du service")).toHaveValue(ADRESSE);
   await expect(cleDit(page, CONFIRMEE)).toBeVisible();
   await expect(fenetre(page).getByRole("button", { name: "Changer la clé…" })).toBeVisible();
-  await expect(fenetre(page).getByRole("textbox", { name: "Modèle" })).toHaveValue("modele-rapide");
+  // Le modèle, choisi à la confirmation de la clé : le DeepSeek le plus récent du service.
+  await expect(fenetre(page).getByRole("textbox", { name: "Modèle" })).toHaveValue("deepseek-v4-pro");
   await expect(fenetre(page).getByLabel("Consigne")).toHaveValue(assemblee);
   await expect(fenetre(page).getByLabel("Heure de la synthèse")).toHaveValue("07:30");
 });
@@ -305,6 +303,31 @@ test("la fenêtre de confirmation refusée : la clé manque, « Saisir la clé�
   await expect(annonce(page, "Synthèse activée.")).toBeAttached();
 });
 
+test("un service sans DeepSeek : rien n'est choisi au hasard, et la Synthèse attend un modèle", async ({ page, depart }) => {
+  await ouvrir(page, depart, "synthese-assistant", "synthese-sans-deepseek");
+  await jusquAuRythme(page);
+  await fenetre(page).getByRole("button", { name: "Activer" }).click();
+  // La clé confirmée, les réglages s'ouvrent : la liste est là, et c'est à la personne de choisir.
+  await expect(titreReglages(page)).toBeVisible();
+  const modele = fenetre(page).getByRole("combobox", { name: "Modèle" });
+  await expect(modele).toHaveValue("");
+  await expect(annonce(page, "Synthèse activée.")).toHaveCount(0);
+  await expect(fenetre(page).getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+  await expect(fenetre(page).getByRole("button", { name: "Essayer" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(fenetre(page)).toBeHidden();
+
+  // La vue le dit aussi, et son bouton y ramène.
+  await ligne(page).click();
+  await page.getByRole("main", { name: "Synthèse" }).getByRole("button", { name: "Choisir un modèle…" }).click();
+  await expect(titreReglages(page)).toBeVisible();
+  await modele.click();
+  await fenetre(page).getByRole("option", { name: "modele-rapide" }).click();
+  await fenetre(page).getByRole("button", { name: "Enregistrer" }).click();
+  await expect(fenetre(page)).toBeHidden();
+  await expect(page.getByRole("main", { name: "Synthèse" }).getByRole("button", { name: "Choisir un modèle…" })).toHaveCount(0);
+});
+
 test("« Essayer » dit pourquoi il attend, tant que le moteur de synthèse n'est pas téléchargé", async ({ page, depart }) => {
   await ouvrir(page, depart, "synthese-assistant");
   // L'horloge arrêtée : le téléchargement, parti seul, ne finit pas pendant l'essai.
@@ -328,7 +351,6 @@ test("une adresse sans https : « Suivant » le dit dès la saisie", async ({ pa
   await ouvrir(page, depart, "synthese-assistant");
   await consentir(page);
   await fenetre(page).getByLabel("Adresse du service").fill("http://modeles.exemple.fr");
-  await fenetre(page).getByRole("textbox", { name: "Modèle" }).fill("modele");
   await expect(suivant(page)).toBeDisabled();
   await expect(suivant(page)).toHaveAccessibleDescription("L’adresse du service doit commencer par https://.");
   await fenetre(page).getByLabel("Adresse du service").fill(ADRESSE);
@@ -407,7 +429,7 @@ test("le moteur refuse d'activer : son message s'affiche et l'assistant reste ou
 test("fermer l'assistant ne perd rien : pas de question, et la réouverture retrouve la saisie", async ({ page, depart }) => {
   await ouvrir(page, depart, "synthese-assistant");
   await consentir(page);
-  await saisirLeService(page, "modele-garde");
+  await saisirLeService(page);
   await avancer(page);
   await expect(etape(page, "Les canaux")).toBeFocused();
   await fenetre(page).getByRole("checkbox", { name: "#général" }).uncheck();
@@ -424,7 +446,6 @@ test("fermer l'assistant ne perd rien : pas de question, et la réouverture retr
   await fenetre(page).getByRole("button", { name: "Précédent" }).click();
   await expect(etape(page, "Le service")).toBeFocused();
   await expect(fenetre(page).getByLabel("Adresse du service")).toHaveValue(ADRESSE);
-  await expect(fenetre(page).getByRole("textbox", { name: "Modèle" })).toHaveValue("modele-garde");
   // Un clic sur le fond ferme de même.
   await page.locator(".overlay").click({ position: { x: 5, y: 5 } });
   await expect(fenetre(page)).toBeHidden();
@@ -476,14 +497,80 @@ test.describe("réglages, la Synthèse activée", () => {
     await expect(fenetre(page).getByRole("checkbox", { name: "#support-utilisateurs" })).toBeChecked();
   });
 
-  test("« Vérifier » liste les modèles avec la clé confirmée", async ({ page, depart }) => {
+  /** Les modèles de la liste ouverte, tels qu'ils se lisent. */
+  const modeles = (page: Page) => fenetre(page).getByRole("listbox", { name: "Modèles du service" }).getByRole("option");
+
+  test("« Vérifier » donne les modèles du service, où chercher au clavier", async ({ page, depart }) => {
     await ouvrirLesReglages(page, depart);
     await fenetre(page).getByRole("button", { name: "Vérifier" }).click();
     const modele = fenetre(page).getByRole("combobox", { name: "Modèle" });
-    await expect(modele.getByRole("option")).toHaveText(["modele-de-demonstration", "modele-rapide", "modele-approfondi"]);
-    await expect(fenetre(page)).toContainText("3 modèles proposés par le service.");
-    await modele.selectOption("modele-rapide");
-    await expect(fenetre(page).getByRole("button", { name: "Enregistrer" })).toBeEnabled();
+    await expect(modele).toHaveAccessibleDescription(/^6 modèles proposés par le service\./);
+    // Le modèle déjà choisi n'est jamais remplacé, et la liste attend un geste.
+    await expect(modele).toHaveValue("modele-de-demonstration");
+    await expect(modeles(page)).toHaveCount(0);
+
+    // Taper réduit la liste ; les flèches désignent, Entrée choisit, le focus ne quitte pas le champ.
+    await modele.focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("DEEP v4");
+    await expect(modeles(page)).toHaveText(["deepseek-v4-pro"]);
+    await expect(fenetre(page).getByRole("status").filter({ hasText: /^1 modèle trouvé$/ })).toBeAttached();
+    await page.keyboard.press("ArrowDown");
+    await expect(modeles(page).first()).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+    await expect(modele).toHaveValue("deepseek-v4-pro");
+    await expect(modele).toBeFocused();
+    await expect(modeles(page)).toHaveCount(0);
+
+    // Échap ferme la liste, et elle seule : les réglages restent, sans question.
+    await page.keyboard.press("ArrowDown");
+    await expect(modeles(page)).toHaveCount(6);
+    expect(await sansNom(fenetre(page))).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(modeles(page)).toHaveCount(0);
+    await expect(titreReglages(page)).toBeVisible();
+    await expect(fenetre(page).getByText(/changements non enregistrés/)).toHaveCount(0);
+
+    await fenetre(page).getByRole("button", { name: "Enregistrer" }).click();
+    await expect(fenetre(page)).toBeHidden();
+    await reglages(page).click();
+    await expect(fenetre(page).getByRole("textbox", { name: "Modèle" })).toHaveValue("deepseek-v4-pro");
+  });
+
+  test("la liste des modèles, à la souris : par-dessus la suite, sans rien déplacer ; un modèle inadapté est signalé", async ({ page, depart }) => {
+    await ouvrirLesReglages(page, depart);
+    await fenetre(page).getByRole("button", { name: "Vérifier" }).click();
+    const modele = fenetre(page).getByRole("combobox", { name: "Modèle" });
+    await expect(modele).toBeVisible();
+    const suite = fenetre(page).getByRole("group", { name: "Canaux", exact: true }).or(fenetre(page).getByText("Tapez pour chercher"));
+    const avant = await suite.first().boundingBox();
+    await fenetre(page).getByRole("button", { name: "Modèles du service" }).click();
+    await expect(modele).toBeFocused();
+    await expect(modeles(page)).toHaveCount(6);
+    expect(await suite.first().boundingBox()).toEqual(avant);
+    const ancien = modeles(page).filter({ hasText: "modele-ancien" });
+    await expect(ancien).toContainText("ne convient pas, d’après le service");
+    // Chaque nom se lit en entier dans la fenêtre, le dernier compris.
+    await modeles(page).last().scrollIntoViewIfNeeded();
+    await expect(modeles(page).last()).toBeInViewport({ ratio: 1 });
+    await ancien.click();
+    await expect(modele).toHaveValue("modele-ancien");
+    await expect(modeles(page)).toHaveCount(0);
+    await expect(modele).toHaveAccessibleDescription(/D’après le service, ce modèle ne convient pas à la Synthèse/);
+  });
+
+  test("un nom hors de la liste reste saisissable, et s'enregistre tel quel", async ({ page, depart }) => {
+    await ouvrirLesReglages(page, depart);
+    await fenetre(page).getByRole("button", { name: "Vérifier" }).click();
+    const modele = fenetre(page).getByRole("combobox", { name: "Modèle" });
+    await modele.fill("modele-hors-liste");
+    await expect(fenetre(page).getByText("Aucun modèle du service ne porte ce nom.")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(modele).toHaveValue("modele-hors-liste");
+    await fenetre(page).getByRole("button", { name: "Enregistrer" }).click();
+    await expect(fenetre(page)).toBeHidden();
+    await reglages(page).click();
+    await expect(fenetre(page).getByRole("textbox", { name: "Modèle" })).toHaveValue("modele-hors-liste");
   });
 
   test("le service refuse la vérification : l'erreur est dite, le modèle se saisit à la main", async ({ page, depart }) => {

@@ -13,8 +13,11 @@ import {
   exclusionText,
   groupItems,
   latestDigest,
+  lacksModel,
   NO_CONFIRMED_KEY,
   NO_KEY_STATUS,
+  NO_MODEL,
+  NO_MODEL_STATUS,
   NO_DIGEST,
   period,
   unreadDigests,
@@ -204,6 +207,23 @@ describe("ligne d’état", () => {
     expect(digestStatus(state(), "Le service refuse la clé.", now)).toEqual({
       text: "La dernière synthèse a échoué\u00a0: Le service refuse la clé.",
       error: true,
+    });
+  });
+
+  it("clé confirmée sans modèle : dit avant tout échec que rien ne s'écrira, et propose de le choisir (#1670)", () => {
+    const unset = { service: { baseUrl: "https://modeles.exemple.fr", model: "", effort: null } } as DigestState["config"];
+    const noModel = { text: NO_MODEL_STATUS, error: true, needsModel: true };
+    expect(NO_MODEL_STATUS).toBe("Aucun modèle n’est choisi\u00a0: la Synthèse ne peut rien écrire.");
+    expect(digestStatus(state({ config: unset }), null, now)).toEqual(noModel);
+    expect(digestStatus(state({ config: unset, lastRun: { ts: at(22, 14), error: NO_MODEL, found: false } }), null, now)).toEqual(noModel);
+    // La clé d'abord : elle peut encore apporter le modèle.
+    expect(digestStatus(state({ config: unset, hasKey: false }), null, now)).toMatchObject({ needsKey: true });
+    expect(lacksModel(state({ config: unset, enabled: false }))).toBe(false);
+    // Choisi depuis, l'échec ne dit plus rien de vrai. La phrase est celle du moteur, à la lettre (`run.rs`).
+    expect(NO_MODEL).toBe("Aucun modèle n'est choisi\u00a0: choisissez-en un dans les réglages de la Synthèse.");
+    expect(digestStatus(state(), NO_MODEL, now)).toEqual({
+      text: "Un modèle est choisi\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.",
+      error: false,
     });
   });
 

@@ -87,12 +87,20 @@ export const DIGEST_STOPPED = "La synthèse a été arrêtée.";
 /** Sans clé confirmée pour l’adresse : ni aperçu, ni liste des modèles, ni exécution. */
 export const NO_CONFIRMED_KEY =
   "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
+/** Clé confirmée, mais aucun modèle choisi (#1670) : aucune exécution ne part. */
+export const NO_MODEL = "Aucun modèle n'est choisi\u00a0: choisissez-en un dans les réglages de la Synthèse.";
 
 /** La Synthèse activée sans clé confirmée pour l’adresse de ses réglages : rien ne s’écrit. */
 export const NO_KEY_STATUS = "Aucune clé n’est confirmée pour cette adresse\u00a0: la Synthèse ne peut rien écrire.";
 /** La fenêtre de confirmation attend l’agent. */
 export const KEY_WAITING_STATUS =
   "La Synthèse attend sa clé\u00a0: confirmez l’adresse et saisissez la clé dans la fenêtre de confirmation. Rien ne s’écrit avant.";
+/** Clé confirmée sans modèle : le service n’avait pas de DeepSeek, ou n’a pas répondu. */
+export const NO_MODEL_STATUS = "Aucun modèle n’est choisi\u00a0: la Synthèse ne peut rien écrire.";
+
+/** La Synthèse activée, sa clé confirmée, et aucun modèle choisi : il ne manque que lui. */
+export const lacksModel = (digest: DigestState): boolean =>
+  digest.enabled && digest.hasKey && digest.config?.service.model === "";
 
 /** Ce que l’écran dit d’un canal que la synthèse ne lit pas. */
 export function exclusionText(reason: DigestExclusion): string {
@@ -203,11 +211,13 @@ export interface DigestStatus {
   error: boolean;
   /** Aucune clé n’est confirmée pour l’adresse : la vue propose de la saisir. */
   needsKey?: boolean;
+  /** Aucun modèle n’est choisi : la vue propose de le choisir. */
+  needsModel?: boolean;
 }
 
 /**
- * Ligne d’état sous le titre : l’exécution en cours ; sinon, activée sans clé confirmée, que rien
- * ne s’écrira, avant tout échec ; sinon l’échec de la dernière (`failure`, celui d’« Actualiser »,
+ * Ligne d’état sous le titre : l’exécution en cours ; sinon, activée sans clé confirmée ou sans
+ * modèle, que rien ne s’écrira, avant tout échec ; sinon l’échec de la dernière (`failure`, celui d’« Actualiser »,
  * passe avant celui que le moteur a noté) ; sinon la dernière vérification.
  */
 export function digestStatus(digest: DigestState, failure: string | null, now = Date.now()): DigestStatus {
@@ -215,10 +225,14 @@ export function digestStatus(digest: DigestState, failure: string | null, now = 
   if (digest.enabled && !digest.hasKey) {
     return { text: digest.pendingAddress !== null ? KEY_WAITING_STATUS : NO_KEY_STATUS, error: true, needsKey: true };
   }
+  if (lacksModel(digest)) return { text: NO_MODEL_STATUS, error: true, needsModel: true };
   const error = failure ?? digest.lastRun?.error ?? null;
   // L’échec faute de clé, la clé confirmée depuis : il ne dit plus rien de vrai.
   if (error === NO_CONFIRMED_KEY && digest.hasKey) {
     return { text: "Une clé est confirmée\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.", error: false };
+  }
+  if (error === NO_MODEL) {
+    return { text: "Un modèle est choisi\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.", error: false };
   }
   if (error === DIGEST_STOPPED) {
     return { text: "La dernière synthèse a été arrêtée\u00a0: ses réglages, sa clé ou ses canaux ont changé.", error: false };
