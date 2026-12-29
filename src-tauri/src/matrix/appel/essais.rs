@@ -146,6 +146,30 @@ async fn sans_appel_en_cours_rien_ne_part() {
     assert_eq!(token_requests(&service).await.len(), 0);
 }
 
+/// Le service de jetons est celui que le serveur du compte annonce ; un serveur qui
+/// n'en annonce aucun n'est pas une panne, et « Rejoindre » le dit autrement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_service_d_appel_est_celui_que_le_serveur_annonce() {
+    for (announced, expected) in [
+        (
+            json!([{ "type": "livekit", "livekit_service_url": "https://jetons.exemple.fr" }]),
+            Some("https://jetons.exemple.fr"),
+        ),
+        (json!([]), None),
+    ] {
+        let server = mock_server().await;
+        server
+            .mock_get_rtc_transports()
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "rtc_transports": announced })))
+            .mount()
+            .await;
+        let bench = open_session(&server).await;
+        let call = vec![presence(OTHER, "LEURAPPAREIL", "https://jetons.exemple.fr")];
+        sync(&bench, &server, room(call)).await;
+        assert_eq!(bench.service.call_token_service(ROOM).await.unwrap().as_deref(), expected);
+    }
+}
+
 /// Rien ne se prépare pour ce salon : ni service d'appel, ni serveur vidéo, ni page.
 async fn refused(bench: &Bench, service: &MockServer, why: &str) {
     assert_eq!(bench.service.call_token_service(ROOM).await.unwrap_err().to_string(), why);

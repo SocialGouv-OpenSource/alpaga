@@ -12,5 +12,12 @@ use super::{Behaviour, declaration::Integration};
 pub type Registered = (&'static Integration, Arc<dyn Behaviour>);
 
 pub fn all() -> Vec<Registered> {
-    vec![(&crate::parc::PARC, crate::parc::behaviour())]
+    #[cfg_attr(not(desktop), allow(unused_mut))]
+    let mut known: Vec<Registered> = vec![(&crate::parc::PARC, crate::parc::behaviour())];
+    // L'appel de groupe d'un canal : sur Mac seulement (`appel::HERE`).
+    #[cfg(desktop)]
+    if crate::appel::HERE {
+        known.push((&crate::appel::CALL_TAB, crate::appel::behaviour()));
+    }
+    known
 }

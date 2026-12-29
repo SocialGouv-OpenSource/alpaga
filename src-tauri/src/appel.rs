@@ -20,8 +20,9 @@
 //! Ce qui est propre à cette page est dans `appel/page.rs` et `matrix/appel/page.rs`.
 //! Le reste sert à tout écran qui parle l'« API des widgets » de Matrix.
 //!
-//! **Éteint** : l'onglet n'est pas au registre de la coque (`coque/registre.rs`),
-//! et aucune commande n'y mène. L'interface viendra avec sa propre PR.
+//! **Éteint par défaut** (ADR 0002) : sur Mac, l'onglet est au registre de la coque
+//! (`coque/registre.rs`), réservé. Sans sa clé dans le fichier du poste, ni case
+//! dans les réglages, ni onglet, et [`join`] refuse.
 
 #[cfg(test)]
 mod banc;
@@ -39,7 +40,7 @@ use matrix_sdk::{HttpError, Room, ruma, widget::WidgetDriverHandle};
 use page as ecran;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
@@ -79,6 +80,7 @@ pub const CALL_TAB: Integration = {
     // réponses de la page ne recopient pas la demande (`pont.js`) : elle porterait tout l'état du salon.
     tab.longest_message = 256 * 1024;
     // Sans profil : la page ne garde rien d'un appel à l'autre.
+    tab.reserved = true;
     tab.title = "Appel";
     tab.icon = Icon::Video;
     tab.setting = Setting {
@@ -721,6 +723,53 @@ pub enum Joining {
     AutreService { participants: usize },
     /// Rien n'est ouvert : un appel l'est déjà, dans un autre salon.
     DejaOuvert,
+    /// Rien n'est ouvert : le serveur du compte n'annonce aucun service d'appel
+    /// que Alpaga connaisse.
+    SansService,
+}
+
+/// Ce que le chat sait de l'appel ouvert : son salon, et si l'on y est entré.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Current {
+    pub room_id: String,
+    pub joined: bool,
+}
+
+/// L'événement qui le dit au chat : [`Current`], ou rien quand il n'y a plus d'appel.
+const EVENT: &str = "appel";
+
+fn current() -> Option<Current> {
+    CALL.lock()
+        .unwrap()
+        .as_ref()
+        .map(|call| Current { room_id: call.room.room_id().to_string(), joined: call.progress.stage == Stage::Joined })
+}
+
+fn publish(app: &AppHandle) {
+    let _ = app.emit(EVENT, current());
+}
+
+#[tauri::command]
+pub async fn call_join(
+    app: AppHandle,
+    service: tauri::State<'_, Arc<MatrixService>>,
+    room_id: String,
+    anyway: bool,
+) -> Result<Joining, String> {
+    join(app, service.inner().clone(), room_id, anyway).await
+}
+
+/// Quitte l'appel ouvert : avant d'en rejoindre un autre.
+#[tauri::command]
+pub async fn call_hang_up(app: AppHandle) {
+    hang_up(&app).await;
+}
+
+/// L'appel ouvert, pour une page du chat qui arrive après son événement.
+#[tauri::command]
+pub fn call_current() -> Option<Current> {
+    current()
 }
 
 /// Rejoint l'appel de ce salon, dans un onglet de la fenêtre. C'est le seul geste
@@ -757,7 +806,10 @@ pub async fn join(
 
     // Le réseau de la page se lit avant de l'ouvrir. Sans lui, pas d'onglet : il
     // n'y a pas de page ouverte à tout le réseau en repli.
-    let service_url = service.call_token_service(&room_id).await.map_err(fail)?;
+    let Some(service_url) = service.call_token_service(&room_id).await.map_err(fail)? else {
+        tracing::warn!("appel : non ouvert : le serveur n'annonce aucun service d'appel");
+        return Ok(Joining::SansService);
+    };
     let service_host = token_service(&service_url)?;
     if !anyway {
         let participants = service.call_elsewhere(&room_id, &service_url).await.map_err(fail)?;
@@ -871,6 +923,7 @@ fn tell(app: &AppHandle) {
     if let Some(status) = status {
         coque::status(app, CALL_TAB.key, status);
     }
+    publish(app);
 }
 
 /// Envoie un message de l'API des widgets à la page. Faux si elle n'est plus là.
@@ -1330,6 +1383,7 @@ fn refusal(why: &str) -> Value {
 /// le moteur retire du salon les présences du compte qui y seraient encore.
 fn finish(app: &AppHandle, widget_id: &str) {
     let Some(call) = take(widget_id) else { return };
+    publish(app);
     tauri::async_runtime::spawn(close(app.clone(), call));
 }
 
@@ -1337,6 +1391,7 @@ fn finish(app: &AppHandle, widget_id: &str) {
 /// avant une déconnexion, qui ne laisserait plus de session pour le faire.
 pub async fn hang_up(app: &AppHandle) {
     let Some(call) = open_widget().and_then(|widget_id| take(&widget_id)) else { return };
+    publish(app);
     close(app.clone(), call).await;
 }
 
