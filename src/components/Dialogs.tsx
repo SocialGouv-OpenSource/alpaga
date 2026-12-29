@@ -126,6 +126,7 @@ import type {
   Team,
 } from "../lib/types";
 import { CasesOnglets } from "../coque/CasesOnglets";
+import { CallQuestionDialog } from "./CallBanner";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import { DigestSetupDialog } from "./DigestSetup";
@@ -2572,6 +2573,7 @@ export function Modals() {
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
+  if (modal === "call-question") return <CallQuestionDialog />;
   if (modal === "team-invite") return <TeamInviteDialog />;
   if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;

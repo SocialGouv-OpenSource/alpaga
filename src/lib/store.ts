@@ -210,6 +210,8 @@ export type Modal =
   | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
+  /** Avant de rejoindre l’appel du canal `modalRoom` (#1161) : la question de `lib/appel.ts`. */
+  | "call-question"
   /** Répondre à l’invitation à l’équipe `modalRoom` (#1080). */
   | "team-invite"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
