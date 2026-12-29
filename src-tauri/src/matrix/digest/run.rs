@@ -901,7 +901,7 @@ async fn models_of(service: &Service) -> Result<Vec<String>> {
 
 /// Le rythme demande une exécution à `now` (ms), à l'heure locale du poste.
 fn due_locally(schedule: &DigestSchedule, after: u64, now: u64) -> Result<bool> {
-    Ok(schedule::due(schedule, after, now, schedule::local_offset_minutes(now)?))
+    schedule::due(schedule, after, now, &schedule::local_offset_minutes)
 }
 
 /// Sur le banc d'essai et de faux iterion : une exécution entière, ses

@@ -37,8 +37,12 @@ on:
       - devbox.json
       - devbox.lock
       - outils/verifier-adr*
+      - outils/titre-pr*
       - outils/verifier.sh
       - outils/verifier.essai.sh
+      - Taskfile.yml
+      - package.json # les scripts npm que le Taskfile appelle
+      - outils/taskfile.essai.sh
   workflow_dispatch:
 
 permissions: {}
@@ -61,6 +65,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Le mode par défaut (« cone ») y joint les fichiers de la racine, dont Taskfile.yml.
           sparse-checkout: |
             outils
             .github
@@ -99,8 +104,16 @@ jobs:
       - name: Numéros d'ADR uniques, cas fabriqués
         run: outils/verifier-adr.essai.sh
 
+      # Le contrôle du titre des PR (titre.yml) : ici le script de la PR, là-bas celui de main.
+      - name: Titre des PR, cas fabriqués
+        run: outils/titre-pr.essai.sh
+
       - name: Suites lancées par npm run verifier, cas fabriqués
         run: outils/verifier.essai.sh
+
+      # La CI n'appelle jamais go-task : elle vérifie que l'index ne mène qu'à des scripts du dépôt.
+      - name: Index des commandes (Taskfile.yml)
+        run: outils/taskfile.essai.sh
 
       # Avec un faux gh et un petit dépôt fabriqué : aucun cache n'est lu ni effacé.
       - name: Ménage des caches et dépendances changées, cas fabriqués
