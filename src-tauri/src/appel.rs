@@ -391,8 +391,6 @@ impl Progress {
         self.returning = Some(Return { request, key, since: Instant::now(), accepted, seen, noted });
     }
 
-    /// Un message du pilote pour la page : la réponse à une de ses demandes, ou des
-    /// événements du salon.
     /// La réponse du pilote à un envoi de clés : les destinataires qu'on n'a pas pu relire
     /// s'ajoutent à ses manqués, et la page leur renvoie la clé. Une réponse en erreur les
     /// fait déjà tous renvoyer. Vrai quand la réponse a changé.
@@ -415,6 +413,8 @@ impl Progress {
         true
     }
 
+    /// Un message du pilote pour la page : la réponse à une de ses demandes, ou des
+    /// événements du salon.
     fn driver_says(&mut self, message: &Value) -> Next {
         if message.get("response").is_some() {
             return self.answered(message);

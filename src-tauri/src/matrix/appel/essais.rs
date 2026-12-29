@@ -497,7 +497,7 @@ pub(super) async fn signed_session(server: &MatrixMockServer) -> Bench {
     bench.set_stored(StoredSession {
         homeserver: server.uri(),
         session,
-        passphrase: "phrase-d-essai".into(),
+        passphrase: crate::storage::random_hex(32).unwrap(),
         store_id: "base".into(),
         other_server: false,
     });
