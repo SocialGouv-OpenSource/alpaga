@@ -83,7 +83,7 @@ use matrix_sdk::{
                     ReplyWithinThread, RoomMessageEventContent,
                 },
                 pinned_events::RoomPinnedEventsEventContent,
-                power_levels::{RoomPowerLevels, UserPowerLevel},
+                power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
             },
             space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
             tag::{TagInfo, TagName},
@@ -1097,6 +1097,18 @@ impl MatrixService {
             async move {
                 if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.tag") {
                     refresh.notify_one();
+                }
+            }
+        });
+        // Les droits d'un salon changent (première lecture tardive, promotion, retrait) : les
+        // épinglés du canal ouvert repartent, eux qui disent le droit d'épingler (#1662). Sans
+        // cela, il restait celui de l'ouverture, jusqu'au prochain changement d'épinglés.
+        let service = Arc::downgrade(&self);
+        client.add_event_handler(move |_: Raw<SyncRoomPowerLevelsEvent>, room: Room| {
+            let service = service.clone();
+            async move {
+                if let Some(service) = service.upgrade() {
+                    service.rights_changed(room.room_id()).await;
                 }
             }
         });
@@ -3523,7 +3535,8 @@ impl MatrixService {
     /// Suit les épinglés du canal et les envoie à l'interface. Cette tâche est seule à le faire
     /// (#1382) : la question posée au serveur vit dans sa boucle et s'arrête avec elle — canal
     /// refermé, déconnexion. À la réponse, elle renvoie la liste qu'elle tient : elle ne peut
-    /// prendre de l'avance sur le flux, ni rester en arrière. `refresh` : le canal rouvert, renvoyer.
+    /// prendre de l'avance sur le flux, ni rester en arrière. `refresh` : le canal rouvert, ou les
+    /// droits du salon ont changé, renvoyer.
     async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>, refresh: Arc<Notify>) {
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
@@ -3553,6 +3566,20 @@ impl MatrixService {
                     }
                 }
             }
+        }
+    }
+
+    /// Les droits du salon ont changé : la tâche des épinglés du canal ouvert renvoie (#1662).
+    async fn rights_changed(self: Arc<Self>, room_id: &RoomId) {
+        let refresh = {
+            let guard = self.active.lock().await;
+            guard
+                .as_ref()
+                .and_then(|active| active.timelines.get(&Self::pins_key(room_id.as_str())))
+                .and_then(|handle| handle.refresh.clone())
+        };
+        if let Some(refresh) = refresh {
+            refresh.notify_one();
         }
     }
 
