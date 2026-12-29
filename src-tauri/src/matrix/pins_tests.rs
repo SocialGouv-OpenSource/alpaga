@@ -341,20 +341,16 @@ fn power_sync(batch: &str, level: u8) -> Value {
 }
 
 /// Un droit d'épingler que la synchronisation apporte après l'ouverture du canal : l'envoi qui
-/// suit le dit (#1662). Le premier envoi ne peut pas : `session_with_room` ouvre le canal avant
-/// cette synchronisation, et la tâche des épinglés y lit le droit avant sa validation. Avant, le
-/// droit restait celui de l'ouverture jusqu'au prochain changement d'épinglés : une promotion ou
-/// un retrait passait inaperçu.
+/// suit le dit (#1662). `session_with_room` ouvre déjà le canal : l'essai attend que tous les
+/// envois de l'ouverture soient partis, celui de la réponse du serveur compris (`complete`).
+/// L'envoi suivant ne peut alors venir que du droit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_droit_apporte_apres_l_ouverture_est_dit_par_l_envoi_suivant() {
     let server = mock_server().await;
-    let bench = session_with_room(&server).await;
     nothing_pinned_after(&server, Duration::ZERO).await;
-    let first = pins_when(&bench, &server, "ouverture", |_| true).await;
-    assert_eq!(first.last().unwrap()["canPin"], json!(false), "{first:#?}");
-    // La réponse du serveur est rangée avant la seconde synchronisation : l'envoi qui suit ne
-    // vient que du droit, et sans le correctif l'essai est rouge à l'étape « droit arrivé ».
-    answer_stored(&bench, &server, "ouverture").await;
+    let bench = session_with_room(&server).await;
+    let first = pins_when(&bench, &server, "ouverture", |last| last["complete"] == json!(true)).await;
+    assert!(first.iter().all(|sent| sent["canPin"] == json!(false)), "{first:#?}");
 
     // Le droit arrive.
     sync(&bench, &server, power_sync("s2", 100)).await;

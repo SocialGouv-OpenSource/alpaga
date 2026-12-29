@@ -314,8 +314,8 @@ struct TimelineHandle {
     task: tauri::async_runtime::JoinHandle<()>,
     /// Canal ouvert : qui y écrit (#605), suivi avec lui.
     typing: Option<tauri::async_runtime::JoinHandle<()>>,
-    /// Épinglés d'un canal (#1382) : le canal rouvert, leur tâche renvoie sa liste ; elle est
-    /// seule à l'envoyer.
+    /// Épinglés d'un canal (#1382) : le canal rouvert, ou ses droits changés (#1662), leur tâche
+    /// renvoie sa liste ; elle est seule à l'envoyer.
     refresh: Option<Arc<Notify>>,
 }
 
@@ -1020,7 +1020,7 @@ impl MatrixService {
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
         let session_tasks = SessionTasks::new();
         *self.session_tasks.lock().unwrap() = session_tasks.clone();
-        // Pour le gestionnaire des droits, plus bas : les deux précédents emportent `session_tasks`.
+        // Pour le gestionnaire des droits, plus bas : celui des données du compte emporte `session_tasks`.
         let tasks_for_rights = session_tasks.clone();
         // Jeton refusé : abonnement avant la première requête de la session. Le
         // SDK ne garde pas les refus d'avant l'abonnement (#149).
@@ -4697,7 +4697,8 @@ where
     }
 }
 
-/// Ce que la tâche des épinglés attend (#1382) : le flux du SDK, le canal rouvert, la réponse du serveur.
+/// Ce que la tâche des épinglés attend (#1382) : le flux du SDK, le canal rouvert ou ses droits
+/// changés (#1662), la réponse du serveur.
 enum PinsEvent {
     Diffs(Vec<VectorDiff<Arc<TimelineItem>>>),
     Refresh,
