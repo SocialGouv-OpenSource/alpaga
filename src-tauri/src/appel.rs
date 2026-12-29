@@ -61,9 +61,24 @@ use crate::{
     },
 };
 
-/// Rejoindre un appel n'existe que sur Mac : c'est le seul système où un appel a
-/// été essayé.
-pub const HERE: bool = cfg!(target_os = "macos");
+/// La première version de macOS où un appel a été vu en vrai. En dessous, comme hors du Mac, rien
+/// n'est proposé, et le bandeau mène à Tchap web. À abaisser quand une version plus ancienne aura
+/// été essayée.
+const MACOS_MIN: isize = 27;
+
+/// Un appel se rejoint-il sur ce système ? `macos` : sa version majeure, ou rien hors du Mac.
+fn opens_on(macos: Option<isize>) -> bool {
+    macos.is_some_and(|major| major >= MACOS_MIN)
+}
+
+/// Un appel se rejoint-il sur ce poste ?
+pub fn here() -> bool {
+    #[cfg(target_os = "macos")]
+    let macos = Some(objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion);
+    #[cfg(not(target_os = "macos"))]
+    let macos = None;
+    opens_on(macos)
+}
 
 /// Ce que l'onglet d'appel reçoit de la coque, et ce qu'il lui doit. On part de
 /// la déclaration vide, qui n'a droit à rien : chaque ligne ouvre une chose.
@@ -810,8 +825,10 @@ pub async fn join(
         tracing::warn!("appel : non ouvert : {}", cause(&error));
         shown(&error)
     };
-    if !HERE {
-        return Err("Les appels de groupe ne se rejoignent que dans Alpaga pour Mac.".into());
+    if !here() {
+        return Err(format!(
+            "Les appels de groupe ne se rejoignent que dans Alpaga pour Mac, à partir de macOS {MACOS_MIN}."
+        ));
     }
     reglage::current(&app).require(CALL_TAB.key)?;
     if let Some(call) = CALL.lock().unwrap().as_ref() {

@@ -36,12 +36,21 @@ fn seat(request: &str, enters: bool) -> Presence {
 
 // ------------------------------------------------------ rien n'est allumé
 
-/// Éteint par défaut (ADR 0002) : l'onglet est réservé, au registre sur Mac seulement, et
-/// sans le réglage du poste il n'y a ni case ni appel.
+/// En dessous du plancher ([`MACOS_MIN`]), comme hors du Mac, l'onglet n'est pas au registre :
+/// ni case ni « Rejoindre », et le moteur refuse.
+#[test]
+fn en_dessous_du_plancher_de_macos_rien_n_est_propose() {
+    assert!(!opens_on(None));
+    assert!(!opens_on(Some(MACOS_MIN - 1)));
+    assert!(opens_on(Some(MACOS_MIN)) && opens_on(Some(MACOS_MIN + 1)));
+}
+
+/// Éteint par défaut (ADR 0002) : l'onglet est réservé, au registre là où un appel se rejoint
+/// seulement, et sans le réglage du poste il n'y a ni case ni appel.
 #[test]
 fn l_onglet_d_appel_est_eteint_par_defaut() {
     let registered = registre::all().into_iter().filter(|(one, _)| one.key == CALL_TAB.key).count();
-    assert_eq!(registered, usize::from(HERE));
+    assert_eq!(registered, usize::from(here()));
     assert!(CALL_TAB.reserved && Settings::default().require(CALL_TAB.key).is_err());
     assert!(Settings::default().boxes([&CALL_TAB].into_iter()).is_empty());
 }
@@ -146,7 +155,7 @@ fn seul_rejoindre_lit_le_serveur_d_appel() {
     assert_eq!(source.matches(".call_server(").count(), 1);
     let join = source.split("pub async fn join(").nth(1).unwrap().split("\n}\n").next().unwrap();
     let steps = [
-        "HERE",
+        "here()",
         "reglage::current(&app).require(",
         "index.html",
         ".call_token_service(",

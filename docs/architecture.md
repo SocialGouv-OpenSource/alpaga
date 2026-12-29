@@ -111,7 +111,7 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 
 ### Rejoindre un appel de groupe (#1161)
 
-Sur Mac seulement, et **éteint par défaut** : l'onglet est au registre de la coque, réservé (ADR 0002).
+Sur Mac à partir de macOS 27 (`MACOS_MIN`, `appel.rs`) seulement, et **éteint par défaut** : l'onglet est au registre de la coque, réservé (ADR 0002).
 
 Dans le chat, le bandeau du canal (`components/CallBanner.tsx`) propose « Rejoindre l'appel » quand le réglage est allumé et le salon chiffré ; sinon il mène à Tchap web. `lib/appel.ts` appelle trois commandes (`call_join`, `call_hang_up`, `call_current`) et suit l'événement `appel`, qui dit dans quel salon est l'appel ouvert et si l'on y est entré.
 

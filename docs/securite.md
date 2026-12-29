@@ -91,7 +91,7 @@ Une nouvelle adresse du service de synthèse ne sert qu'une fois confirmée dans
 
 ### Appel de groupe dans un onglet (#1161)
 
-**Éteint par défaut** (ADR 0002). Sur Mac seulement, l'onglet est au registre de la coque, réservé : sans la clé `appel` dans `integrations.json`, ni case dans les réglages, ni bouton « Rejoindre l'appel », et le moteur refuse d'ouvrir. Essais : `l_onglet_d_appel_est_eteint_par_defaut`, `seul_rejoindre_lit_le_serveur_d_appel`.
+**Éteint par défaut** (ADR 0002). Sur Mac à partir de macOS 27 seulement, la première version où un appel a été vu (`MACOS_MIN`), l'onglet est au registre de la coque, réservé : sans la clé `appel` dans `integrations.json`, ni case dans les réglages, ni bouton « Rejoindre l'appel », et le moteur refuse d'ouvrir. Essais : `l_onglet_d_appel_est_eteint_par_defaut`, `seul_rejoindre_lit_le_serveur_d_appel`, `en_dessous_du_plancher_de_macos_rien_n_est_propose`.
 
 La page d'un appel est la nôtre, mais elle embarque des bibliothèques tierces : elle est traitée comme une page étrangère. Elle vit dans un onglet de la coque (`src-tauri/src/coque/`), avec sa propre origine. Le chat, lui, garde ses règles : ni réseau, ni caméra.
 
