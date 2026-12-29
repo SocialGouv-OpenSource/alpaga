@@ -21,7 +21,7 @@ fn chosen(ids: &[&str], current: &str) -> Option<String> {
 
 #[test]
 fn le_deepseek_le_plus_recent_est_retenu() {
-    let cases: [(&str, &[&str], Option<&str>); 17] = [
+    let cases: [(&str, &[&str], Option<&str>); 31] = [
         ("versions", &["deepseek-v3.1", "deepseek-v4", "deepseek-v3.2"], Some("deepseek-v4")),
         ("pas l'ordre alphabétique", &["deepseek-v9", "deepseek-v10"], Some("deepseek-v10")),
         ("mineure", &["deepseek-v3", "deepseek-v3.2", "deepseek-v3.1"], Some("deepseek-v3.2")),
@@ -29,7 +29,7 @@ fn le_deepseek_le_plus_recent_est_retenu() {
         ("éditeur devant", &["deepseek-ai/DeepSeek-V3.2", "deepseek/deepseek-r1"], Some("deepseek-ai/DeepSeek-V3.2")),
         ("point pour séparateur", &["us.deepseek.r1-v1:0", "deepseek.v3-v1:0"], Some("deepseek.v3-v1:0")),
         ("« p » pour un point", &["fournisseur/deepseek-v3p1", "deepseek-v3"], Some("fournisseur/deepseek-v3p1")),
-        ("tiret pour un point", &["deepseek-v3-1-250821", "deepseek-v3"], Some("deepseek-v3-1-250821")),
+        ("tiret pour un point", &["deepseek-v3-1", "deepseek-v3-0324"], Some("deepseek-v3-1")),
         ("une date n'est pas une version", &["deepseek-v3-0324", "deepseek-v3.1"], Some("deepseek-v3.1")),
         ("allégé", &["deepseek-v4-flash", "deepseek-v4-pro"], Some("deepseek-v4-pro")),
         ("allégé mais plus récent", &["deepseek-v5-flash", "deepseek-v4-pro"], Some("deepseek-v5-flash")),
@@ -43,6 +43,46 @@ fn le_deepseek_le_plus_recent_est_retenu() {
             None,
         ),
         ("aucun DeepSeek", &["mistral-large", "gpt-oss-120b"], None),
+        (
+            "la dernière édition",
+            &["deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1214"],
+            Some("deepseek-v4.1-flash-1214"),
+        ),
+        (
+            "la dernière édition, quel que soit l'éditeur",
+            &["deepseek/deepseek-v4.1-flash-1017", "deepseek-ai/DeepSeek-V4.1-Flash-1214"],
+            Some("deepseek-ai/DeepSeek-V4.1-Flash-1214"),
+        ),
+        ("une version passe devant une édition", &["deepseek-v3-1214", "deepseek-v3.1"], Some("deepseek-v3.1")),
+        (
+            "ni une taille ni une année ne sont une édition",
+            &["deepseek-v4-1048", "deepseek-v4-2024", "deepseek-v4"],
+            Some("deepseek-v4"),
+        ),
+        ("une date n'est pas une version, sans version", &["deepseek-20250324", "deepseek-v4"], Some("deepseek-v4")),
+        ("le nom d'usage sans version", &["DeepSeek-Flash", "MiniMax-M3"], Some("DeepSeek-Flash")),
+        ("le nom d'usage derrière une version", &["deepseek-flash", "deepseek-v4-pro"], Some("deepseek-v4-pro")),
+        ("le nom d'usage, puis « latest »", &["deepseek-pro-latest"], Some("deepseek-pro-latest")),
+        (
+            "la version après « chat »",
+            &["deepseek/deepseek-chat-v3.1", "deepseek/deepseek-r1"],
+            Some("deepseek/deepseek-chat-v3.1"),
+        ),
+        (
+            "sans garde-fous, ou gratuit",
+            &[
+                "deepseek-v4-uncensored",
+                "deepseek-v4-abliterated",
+                "deepseek/deepseek-v4:free",
+                "deepseek-v4-heretic",
+                "deepseek-v4-unrestricted",
+            ],
+            None,
+        ),
+        ("formé sur ses réponses, au participe", &["deepseek-r1-distilled-7b", "deepseek-chat"], Some("deepseek-chat")),
+        ("d'une autre famille : qwen", &["deepseek-r1-0528-qwen3-8b", "deepseek-chat"], Some("deepseek-chat")),
+        ("d'une autre famille : llama", &["deepseek-r1-llama-8b", "deepseek-chat"], Some("deepseek-chat")),
+        ("sans préfixe d'abord", &["e2ee-deepseek-v4", "deepseek-v4"], Some("deepseek-v4")),
     ];
     for (what, ids, wanted) in cases {
         assert_eq!(chosen(ids, "").as_deref(), wanted, "{what}");
@@ -64,10 +104,31 @@ fn un_modele_deja_choisi_n_est_remplace_que_par_un_deepseek_plus_recent() {
         ("la même version, allégée", "deepseek-v4-flash", None),
         ("plus récent, retiré du service", "deepseek-v5", None),
         ("d'une autre famille", "mistral-large", None),
+        ("un nom sans version, qui suit celle du service", "deepseek-latest", None),
+        ("la version après « chat »", "deepseek/deepseek-chat-v4", None),
     ];
     for (what, current, wanted) in cases {
         assert_eq!(chosen(&served, current).as_deref(), wanted, "{what}");
     }
+}
+
+/// À version égale, seule une édition plus récente de la même variante se propose.
+#[test]
+fn une_edition_plus_recente_se_propose_dans_la_meme_variante() {
+    let served = ["deepseek-v4-flash", "deepseek-v4-flash-1017", "deepseek-v4-flash-1214", "deepseek-v4-pro-1224"];
+    let cases = [
+        ("sans date", "deepseek-v4-flash", Some("deepseek-v4-flash-1214")),
+        ("plus ancienne", "deepseek-v4-flash-1017", Some("deepseek-v4-flash-1214")),
+        ("la dernière", "deepseek-v4-flash-1214", None),
+        ("la dernière, chez un autre éditeur", "deepseek-ai/DeepSeek-V4-Flash-1214", None),
+        ("l'autre variante", "deepseek-v4-pro-1224", None),
+        ("une version plus ancienne", "deepseek-v3.2", Some("deepseek-v4-pro-1224")),
+    ];
+    for (what, current, wanted) in cases {
+        assert_eq!(chosen(&served, current).as_deref(), wanted, "{what}");
+    }
+    // Un petit modèle formé sur ses réponses ne prend pas la place d'un DeepSeek choisi.
+    assert_eq!(chosen(&["deepseek-r2-distill-llama-70b"], "deepseek-r1"), None);
 }
 
 #[test]

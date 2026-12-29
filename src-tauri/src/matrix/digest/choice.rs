@@ -17,11 +17,28 @@ use crate::iterion::workflow::Described;
 /// Les genres de modèles qui écrivent un texte, tels que LiteLLM les nomme.
 /// Un genre absent ne dit rien : le modèle reste proposé.
 const WRITERS: [&str; 3] = ["chat", "completion", "responses"];
-/// Un DeepSeek qui porte un de ces mots n'écrit pas de synthèse : modèle brut,
-/// lecture d'images, vecteurs, ou variante sans appel d'outil.
-const UNFIT: [&str; 6] = ["base", "ocr", "embedding", "embed", "vl", "speciale"];
+/// Un DeepSeek qui porte un de ces mots n'est jamais retenu d'office : modèle
+/// brut, lecture d'images, vecteurs, variante sans appel d'outil, variante dont
+/// un tiers a retiré les garde-fous, ou offre gratuite, dont le fournisseur
+/// peut garder ce qu'il reçoit.
+const UNFIT: [&str; 11] = [
+    "base",
+    "ocr",
+    "embedding",
+    "embed",
+    "vl",
+    "speciale",
+    "uncensored",
+    "abliterated",
+    "unrestricted",
+    "heretic",
+    "free",
+];
 /// Un DeepSeek allégé : à version égale, l'autre passe devant.
 const LIGHT: [&str; 4] = ["flash", "lite", "mini", "tiny"];
+/// Ce qui commence un mot d'un petit modèle d'une autre famille formé sur les
+/// réponses de DeepSeek.
+const FOREIGN: [&str; 3] = ["distil", "qwen", "llama"];
 
 /// Les modèles à proposer, dans l'ordre du service et sans doublon : ceux de
 /// `ids`, sauf ceux que `described` dit d'un genre qui n'écrit pas de texte.
@@ -51,38 +68,51 @@ pub(super) fn offered(ids: Vec<String>, described: &[Described]) -> Vec<DigestMo
 }
 
 /// Le modèle à retenir : le DeepSeek le plus récent de `models`. Avec un
-/// modèle déjà choisi (`current`), seulement si c'est un DeepSeek d'une
-/// version plus ancienne : le choix d'une autre famille est celui de l'agent.
-/// Un modèle que le service dit incapable d'appeler un outil n'est pas retenu :
+/// modèle déjà choisi (`current`), seulement s'il est plus récent que lui
+/// ([`Rank::renews`]) : le choix d'une autre famille est celui de l'agent. Un
+/// modèle que le service dit incapable d'appeler un outil n'est pas retenu :
 /// iterion demande la synthèse par un appel d'outil.
 pub(super) fn suggested(models: &[DigestModel], current: &str) -> Option<String> {
-    let (best, id) = models
+    let chosen = Rank::of(current);
+    if chosen.is_none() && !current.is_empty() {
+        return None;
+    }
+    models
         .iter()
         .filter(|model| model.tools != Some(false))
         .filter_map(|model| Some((Rank::of(&model.id)?, &model.id)))
-        .max()?;
-    let wanted = current.is_empty() || Rank::of(current).is_some_and(|rank| rank.version < best.version);
-    wanted.then(|| id.clone())
+        .filter(|(rank, _)| chosen.as_ref().is_none_or(|chosen| rank.renews(chosen)))
+        .max()
+        .map(|(_, id)| id.clone())
+}
+
+/// `id` peut être retenu d'office.
+pub(super) fn eligible(id: &str) -> bool {
+    Rank::of(id).is_some()
 }
 
 /// La place d'un DeepSeek parmi les autres, du premier critère au dernier. Le
-/// nom départage deux rangs égaux ([`suggested`]) : l'ordre du service ne
-/// compte jamais.
+/// nom entier départage deux rangs égaux ([`suggested`]) : l'ordre du service
+/// ne compte jamais.
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Rank {
-    /// Pas un petit modèle d'une autre famille formé sur ses réponses.
+    /// Pas un petit modèle d'une autre famille ([`FOREIGN`]).
     own: bool,
     /// Vide pour un nom sans version (« deepseek-chat »).
     version: Vec<u32>,
     full: bool,
+    /// La date de l'édition, si le nom en porte une ([`edition`]).
+    edition: Option<u32>,
     /// Le nom le plus court : celui qu'aucune variante ne précise.
     words: Reverse<usize>,
+    /// Puis celui que son préfixe allonge le moins.
+    length: Reverse<usize>,
 }
 
 impl Rank {
-    /// Rien si `id` n'est pas un DeepSeek, si sa version ne suit pas aussitôt
-    /// ce nom (« deepseek-coder-v2 » est d'une autre lignée), ou s'il n'écrit
-    /// pas de synthèse ([`UNFIT`]).
+    /// Rien si `id` n'est pas un DeepSeek, si ce qui suit ce nom n'est ni une
+    /// version ni un nom d'usage (« deepseek-coder-v2 » est d'une autre
+    /// lignée), ou s'il ne se retient pas d'office ([`UNFIT`]).
     fn of(id: &str) -> Option<Self> {
         let id = id.to_lowercase();
         // Le dernier : « deepseek-ai/deepseek-v3.2 » nomme d'abord son éditeur.
@@ -97,29 +127,61 @@ impl Rank {
             return None;
         }
         let version = match words.split_first() {
-            // Le nom que le service donne à sa version courante.
-            None | Some((&("chat" | "latest"), _)) => Vec::new(),
-            Some((first, more)) => {
-                let mut version = numbers(first)?;
-                // « v3-1 » pour 3.1 ; un nombre plus long est une date ou une taille.
-                if let [_] = version[..]
-                    && let Some(minor) = more.first().filter(|word| word.len() <= 2)
-                    && let Ok(minor) = minor.parse()
-                {
-                    version.push(minor);
-                }
-                version
-            }
+            None => Vec::new(),
+            // Un nom d'usage, seul ou devant la version (« deepseek-chat-v3.1 »).
+            Some((&("chat" | "latest" | "pro" | "flash"), more)) => version(more).unwrap_or_default(),
+            Some(_) => version(&words)?,
         };
-        Some(Self { own: !has(&["distill"]), version, full: !has(&LIGHT), words: Reverse(words.len()) })
+        Some(Self {
+            own: !words.iter().any(|word| FOREIGN.iter().any(|foreign| word.starts_with(foreign))),
+            version,
+            full: !has(&LIGHT),
+            edition: words.iter().rev().find_map(|word| edition(word)),
+            words: Reverse(words.len()),
+            length: Reverse(id.len()),
+        })
     }
+
+    /// Plus récent que le modèle déjà choisi : une version plus haute, ou une
+    /// édition plus récente de la même variante. Un nom sans version suit celle
+    /// que le service lui donne : rien ne se dit plus récent que lui.
+    fn renews(&self, chosen: &Self) -> bool {
+        let edited = self.version == chosen.version && self.full == chosen.full && self.edition > chosen.edition;
+        !chosen.version.is_empty() && self.own >= chosen.own && (self.version > chosen.version || edited)
+    }
+}
+
+/// La version que `words` commence par dire, s'il en dit une.
+fn version(words: &[&str]) -> Option<Vec<u32>> {
+    let (first, more) = words.split_first()?;
+    let mut version = numbers(first)?;
+    // « v3-1 » pour 3.1 ; un nombre plus long est une date ou une taille.
+    if let [_] = version[..]
+        && let Some(minor) = more.first().and_then(|word| number(word))
+    {
+        version.push(minor);
+    }
+    Some(version)
 }
 
 /// Les nombres d'une version : « v3.2 », « r1 », « 4 », et « v3p1 » chez les
 /// services qui n'écrivent pas de point. Rien pour un autre mot.
 fn numbers(word: &str) -> Option<Vec<u32>> {
     let digits = word.strip_prefix(['v', 'r']).unwrap_or(word);
-    digits.split(['.', 'p']).map(|part| part.parse().ok()).collect()
+    digits.split(['.', 'p']).map(number).collect()
+}
+
+/// Un nombre d'une version : deux chiffres au plus, au-delà c'est une date.
+fn number(digits: &str) -> Option<u32> {
+    (digits.len() <= 2).then(|| digits.parse().ok()).flatten()
+}
+
+/// La date qu'un mot du nom écrit : MMJJ, AAMMJJ ou AAAAMMJJ. Sans année, deux
+/// éditions se comparent comme si elles étaient de la même.
+fn edition(word: &str) -> Option<u32> {
+    let date: u32 = matches!(word.len(), 4 | 6 | 8).then(|| word.parse().ok()).flatten()?;
+    let (month, day) = (date / 100 % 100, date % 100);
+    ((1..=12).contains(&month) && (1..=31).contains(&day)).then_some(date)
 }
 
 #[cfg(test)]

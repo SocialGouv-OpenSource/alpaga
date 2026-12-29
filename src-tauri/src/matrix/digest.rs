@@ -481,10 +481,10 @@ impl MatrixService {
     /// Range les réglages : la synthèse est activée. La clé ne passe jamais
     /// par ici. Une adresse autre que l'adresse confirmée attend la fenêtre de
     /// confirmation, qui s'ouvre, et ne sert à rien d'ici là ; de retour à
-    /// l'adresse confirmée, sa clé sert de nouveau. Le modèle peut manquer
-    /// tant qu'une clé est à confirmer, la confirmation le choisit, et au
-    /// retour à l'adresse confirmée, que la page n'a pas pu interroger avant.
-    /// L'adresse rangée et sa clé là, il est exigé. Sur le bureau, une
+    /// l'adresse confirmée, sa clé sert de nouveau. Le modèle peut manquer :
+    /// la confirmation d'une clé le choisit, et aucune synthèse ne part sans
+    /// lui. Un modèle déjà rangé ne s'efface pas tant que la clé de son
+    /// adresse est là, même si une autre clé attend. Sur le bureau, une
     /// exécution en cours est arrêtée, et le rythme repart des nouveaux
     /// réglages.
     pub async fn digest_configure(self: Arc<Self>, config: DigestConfig) -> Result<DigestState> {
@@ -505,9 +505,8 @@ impl MatrixService {
         secret::check_texts(&store, &config).await?;
         let url = &config.service.base_url;
         let confirmed = kept.key_for.as_ref().is_some_and(|base_url| base_url == url);
-        let waiting = kept.pending.as_ref().is_some_and(|pending| &pending.base_url == url);
-        let settled = kept.config.as_ref().is_some_and(|config| &config.service.base_url == url);
-        if confirmed && !waiting && settled {
+        let chosen = kept.config.as_ref().is_some_and(|old| &old.service.base_url == url && !lacks_model(old, url));
+        if confirmed && chosen {
             check_model(&config.service.model)?;
         }
         let pending = match kept.pending {
@@ -762,27 +761,24 @@ impl MatrixService {
     /// est oubliée, et la clé rangée reste. Un enregistrement changé
     /// entre-temps est refusé : la fenêtre doit montrer le nouveau.
     ///
-    /// Des réglages sans modèle en reçoivent un ici : la clé confirmée part une
-    /// première fois vers l'adresse confirmée, pour demander ses modèles, et le
-    /// DeepSeek le plus récent se range avec la clé. Sans réponse, ou sans
-    /// DeepSeek, la clé se range quand même et le modèle reste à choisir.
+    /// Des réglages sans modèle en reçoivent un ensuite : la décision rangée,
+    /// la clé part une première fois vers l'adresse confirmée, pour demander
+    /// ses modèles, et le DeepSeek le plus récent se range. Sans réponse, ou
+    /// sans DeepSeek, le modèle reste à choisir. L'état s'annonce une fois,
+    /// après ce choix.
     pub async fn digest_decide(
         self: Arc<Self>,
         token: String,
         confirm: bool,
         key: Option<String>,
     ) -> Result<DigestState> {
-        let client = self.client().await?;
-        // La base se libère pendant que le service répond : la décision se juge de nouveau ensuite.
+        // Abonné avant de ranger la clé : un effacement qui passe ensuite arrête la demande des modèles.
         #[cfg(all(desktop, not(sans_tauri)))]
-        let model = self.digest_first_model(&token, confirm, key.as_deref()).await?;
-        #[cfg(not(all(desktop, not(sans_tauri))))]
-        let model: Option<String> = None;
+        let erased = self.digest_erasures.subscribe();
+        let client = self.client().await?;
         let store = self.saved_store().await?;
-        let mut kept = kept(&store).await?;
+        let kept = kept(&store).await?;
         let (base_url, key) = decided(&kept, &token, confirm, key.as_deref())?;
-        // Une fois la clé rangée, chaque étape est tentée, et la première erreur rendue à la fin.
-        let mut failed: Option<anyhow::Error> = None;
         if let Some(key) = key {
             // Une synthèse écrite avant, qui citait cette clé, ne la rend plus à la page. Avant de
             // ranger la clé : en échec, rien n'est rangé, l'attente reste, et la décision se refait.
@@ -793,24 +789,23 @@ impl MatrixService {
             )
             .await?;
             secret::keep(&store, &base_url, key).await?;
-            // Un modèle rangé entre-temps, ou une autre adresse : le choix du moteur ne vaut plus.
-            if let Some(model) = model
-                && let Some(config) = kept.config.as_mut().filter(|config| lacks_model(config, &base_url))
-            {
-                config.service.model = model;
-                if let Err(e) = store.write_value(CONFIG_KEY, config).await {
-                    failed.get_or_insert(e);
-                }
-            }
         }
-        if let Err(e) = store.remove_value(PENDING_KEY).await {
-            failed.get_or_insert(e);
-        }
+        // Une fois la clé rangée, chaque étape est tentée, et la première erreur rendue à la fin.
+        let failed = store.remove_value(PENDING_KEY).await.err();
         // La clé rangée, même si la suite échoue : une exécution en cours ne garde pas l'ancienne
         // clé, le rythme repart, et l'interface reçoit l'état réel avant l'erreur.
         #[cfg(all(desktop, not(sans_tauri)))]
         if confirm {
             self.digest_rescheduled().await;
+        }
+        #[cfg(all(desktop, not(sans_tauri)))]
+        if let Some(key) = key
+            && kept.config.is_some_and(|config| lacks_model(&config, &base_url))
+        {
+            // Ni la base ni la session ne restent tenues pendant que le service répond : une autre
+            // commande passe, et une déconnexion efface une base fermée.
+            drop((store, client));
+            return self.digest_first_model(erased, &base_url, key, failed).await;
         }
         after_writes(self.changed(&client, &store).await, failed)
     }
