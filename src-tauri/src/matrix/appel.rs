@@ -11,9 +11,13 @@
 //!
 //! Ici, ce qui vaut pour tout écran d'appel de Tchap : le service de jetons, le
 //! serveur vidéo, la présence du compte dans l'appel. Ce que la page peut lire et
-//! envoyer est dans `droits.rs`. Ce qui est propre à la page d'Alpaga est dans
-//! `page.rs`, et là seulement.
+//! envoyer est dans `droits.rs`. L'appareil de chaque clé d'appel se juge dans
+//! `appareils.rs`. Ce qui est propre à la page d'Alpaga est dans `page.rs`, et là
+//! seulement.
+//!
+//! **D'un appareil signé** par son compte seulement ([`UNVERIFIED`]).
 
+pub mod appareils;
 pub mod droits;
 #[cfg(test)]
 pub(crate) mod essais;
@@ -47,6 +51,9 @@ pub const CALL_MEMBER: &str = "org.matrix.msc3401.call.member";
 
 /// Ce qui se dit quand il n'y a rien à rejoindre.
 pub const NO_CALL: &str = "Aucun appel en cours dans cette conversation.";
+
+/// Un appel se rejoint d'un appareil que son compte a signé.
+pub const UNVERIFIED: &str = "Cet appareil n’est pas vérifié\u{a0}: l’appel ne s’ouvre pas. Utilisez «\u{a0}Vérifier cette session\u{a0}», puis réessayez.";
 
 /// Tout ce qu'il faut pour ouvrir l'écran d'appel d'un salon.
 pub struct PreparedCall {
@@ -198,6 +205,14 @@ impl MatrixService {
         let room = self.call_room(room_id).await?;
         anyhow::ensure!(room.has_active_room_call(), NO_CALL);
         Ok(room)
+    }
+
+    /// Refuse si cet appareil n'est pas signé par son compte. Lu dans la base locale,
+    /// sans réseau.
+    pub async fn call_own_device(&self) -> Result<()> {
+        let device = self.client().await?.encryption().get_own_device().await?;
+        anyhow::ensure!(device.is_some_and(|device| device.is_cross_signed_by_owner()), UNVERIFIED);
+        Ok(())
     }
 
     /// Retire du salon la présence d'appel écrite sous cette clé d'état, comme
