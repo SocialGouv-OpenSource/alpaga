@@ -2,7 +2,7 @@
 
 Ce qu’Alpaga traite, où, et qui peut le voir. Page interne, pour l’équipe et pour un avis éventuel du délégué à la protection des données.
 
-Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées, les messages enregistrés de #101 et #26, la dernière position lue de #366 et le journal du bureau dans un fichier de #345 (2026-12-14). La synthèse (#1018, #1021) y est décrite d’après le code du 2026-12-23. Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
+Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications push sur iPhone de #54, pas encore fusionnées, les messages enregistrés de #101 et #26, la dernière position lue de #366 et le journal du bureau dans un fichier de #345 (2026-12-14). La synthèse (#1018, #1021, #1023, #1670) y est décrite d’après le code du 2026-12-29. Elle est à revoir à chaque changement de ce qui sort de l’appareil. Le détail de la connexion, de la session et de la base locale est dans [`connexion-et-donnees.md`](connexion-et-donnees.md).
 
 ## En bref
 
@@ -10,7 +10,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 - Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les avatars en cache, quelques réglages, les notifications affichées et, sur ordinateur, le journal jusqu’à la déconnexion.
 - Pour le push sur iPhone, une passerelle d’Alpaga hébergée chez Cloudflare, puis Apple, voient des identifiants techniques et l’heure de chaque notification. Ils ne voient jamais le texte, l’auteur ni le nom du salon.
 - Il n’y a aucune statistique d’usage ni aucun rapport d’erreur.
-- Un seul service tiers peut recevoir des messages : le service de modèles que l’agent choisit lui-même pour la synthèse, sur ordinateur (#1021). Rien ne lui part sans une synthèse, un aperçu ou une demande de la liste des modèles. Le détail est dans « Synthèse : vers un service de modèles ».
+- Un seul service tiers peut recevoir des messages : le service de modèles que l’agent choisit lui-même pour la synthèse, sur ordinateur (#1021). Rien ne lui part sans une synthèse, un aperçu ou une demande de la liste des modèles, faite aussi quand l’agent confirme la clé (#1670). Le détail est dans « Synthèse : vers un service de modèles ».
 
 ## Qui voit quoi
 
@@ -116,7 +116,7 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 
 La synthèse fait sortir des messages de Tchap. Le moteur lit les messages récents des canaux des réglages, puis lance iterion, un programme à part, qui les envoie au service de modèles dont l’agent a confirmé l’adresse et saisi la clé, dans la fenêtre de confirmation (#1033). Le service rend une synthèse. Le moteur la revalide et la range dans la base chiffrée du compte.
 
-L’interface ne propose pas encore la synthèse : aucun écran n’appelle ces commandes du moteur.
+La synthèse est désactivée par défaut. L’assistant (#1023) ne l’active qu’après avoir dit ce qui sort de l’appareil, et avec l’accord de l’agent.
 
 - **À qui.** À l’adresse que l’agent a saisie. Elle doit être en `https`. Alpaga ne propose aucun service : le code ne contient aucune adresse par défaut.
 - **Quand.**
@@ -142,7 +142,7 @@ L’interface ne propose pas encore la synthèse : aucun écran n’appelle ces 
   - Le texte, lui, part tel qu’il est écrit : un identifiant, une adresse ou un nom cités dans un message partent avec lui.
 - **Ce qui part en plus.** La consigne de l’agent, les titres des dix dernières synthèses écrites depuis le dernier changement de service ou de canaux (aucun pour un aperçu), et le nom du modèle. Un salon quitté sans nouveaux réglages ne retire pas les titres déjà écrits : ils repartent vers le même service. Les réponses de l’assistant restent sur l’appareil : seule la consigne part.
 - **La clé du service** part dans l’en-tête `Authorization` de chaque demande, vers l’adresse pour laquelle elle a été saisie. Le moteur ne l’écrit dans aucun fichier : iterion la reçoit par son environnement. Collée par quelqu’un dans un message du lot, dans le nom d’un auteur ou d’un canal, dans la consigne ou dans le titre d’une synthèse déjà écrite, elle est remplacée par « [clé retirée] » avant d’être donnée à iterion, et avant qu’un texte trop long soit coupé, coupée ou non par des blancs ou des caractères invisibles, quand elle fait au moins 16 caractères. Sur le vrai iterion, elle n’est ni dans le corps de la demande, ni dans un fichier du dossier de travail, même collée dans un message (essais `vrai_iterion_*`, lancés à la main ; sur le banc : `une_cle_collee_dans_un_message_ne_part_pas_au_modele`).
-- **La liste des modèles.** Quand la commande `digest_models` la demande, le moteur envoie lui-même `GET <adresse>/v1/models`, avec la clé dans l’en-tête. Aucun message ne part. Il ne suit aucune redirection, attend 10 secondes au plus et lit 1 Mio au plus. « Désactiver et effacer » et la déconnexion arrêtent une liste en cours : une demande qui se connecte encore ne part pas.
+- **La liste des modèles.** Le moteur la demande lui-même, par `GET <adresse>/v1/models` et `GET <adresse>/v1/model/info`, avec la clé dans l’en-tête. Aucun message ne part, ni aucun nom de canal ou de personne. Il la demande dans deux cas : quand l’agent clique « Vérifier », ou ouvre les réglages pour choisir le modèle qui manque (commande `digest_models`) ; et, d’elle-même, quand l’agent confirme l’adresse et la clé dans la fenêtre de confirmation alors qu’aucun modèle n’est choisi, pour retenir le DeepSeek le plus récent (#1670). C’est alors la première demande faite à ce service, et elle ne part que si la décision est valable. Une fenêtre refusée ou fermée n’envoie rien. Le moteur ne suit aucune redirection, attend 10 secondes au plus, et lit 1 Mio au plus de la liste, 8 Mio au plus de la description des modèles. « Désactiver et effacer » et la déconnexion arrêtent une liste en cours : une demande qui se connecte encore ne part pas.
 - **Ce que le service voit en plus**, comme tout serveur joint : l’adresse d’où part la demande, et l’heure.
 - **Ce que le service rend.** Un titre et des points. Le moteur ne garde que les points qui citent des messages du lot, avec dix messages cités au plus par point. Il retire les adresses web et les liens de messagerie (`mailto:`) que le lot ne contient pas, et les caractères invisibles, puis range la synthèse, chiffrée. Un point dont le titre, le résumé ou une source porte la clé du service, quand elle fait au moins 16 caractères, est écarté, et un titre de synthèse qui la porte devient « Synthèse » : la clé n’est ni rangée, ni montrée, ni journalisée.
 - **Ce qu’iterion joint.** Le service, et rien d’autre : mesuré sous Linux sur la version épinglée, avec le réglage que le moteur pose pour qu’iterion n’aille pas lire une liste de modèles sur un site public (`ITERION_MODEL_SPECS=off`).
@@ -151,7 +151,7 @@ L’interface ne propose pas encore la synthèse : aucun écran n’appelle ces 
 
 ### Le moteur d’IA, téléchargé depuis GitHub (#1019)
 
-iterion n’est pas livré avec l’app. Le moteur le télécharge depuis les versions publiées d’iterion sur GitHub, à la demande (commande `iterion_install`, que l’interface n’appelle pas encore). Une synthèse ne télécharge rien : sans iterion installé, elle échoue.
+iterion n’est pas livré avec l’app. Le moteur le télécharge depuis les versions publiées d’iterion sur GitHub, par la commande `iterion_install` : dans l’assistant, une fois l’accord de l’étape 1 donné ; et à l’ouverture des réglages, si la synthèse est activée et que le programme manque. Une synthèse ne télécharge rien : sans iterion installé, elle échoue.
 
 GitHub voit alors l’adresse IP du poste, l’heure, un en-tête qui nomme Alpaga et sa version (`Alpaga/<version> (moteur de synthese; +https://github.com/SocialGouv-OpenSource/alpaga)`), et le fichier demandé, dont le nom dit le système et le processeur (par exemple `iterion-linux-amd64`). Rien du compte Tchap. Le téléchargement ne suit que des adresses de GitHub, en `https`.
 
