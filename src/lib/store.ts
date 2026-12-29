@@ -7,14 +7,16 @@ import { attachmentName, forgetVerdicts } from "./attachments";
 import { copyText } from "./clipboard";
 import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
-import { checkedDigest, latestDigest, NO_DIGEST } from "./digest";
+import { checkedDigest, lacksModel, latestDigest, NO_DIGEST } from "./digest";
 import { buildBrief } from "./digest-brief";
 import {
   checkedModels,
+  chosenLater,
   downloadPercent,
   draftChanged,
   draftConfig,
   draftFromConfig,
+  draftModel,
   keyBlocker,
   keptRooms,
   newDraft,
@@ -22,6 +24,8 @@ import {
   sameStored,
   scopeBlocker,
   shownRooms,
+  suggestionText,
+  trialBlocker,
   trialInputs,
   type DigestDraft,
   type DigestEngine,
@@ -2023,6 +2027,8 @@ function onDigestEvent(update: DigestState) {
 /** L’état de la Synthèse reçu du moteur, par son événement ou par une réponse. */
 function onDigest(digest: DigestState) {
   const known = state.digest.enabled;
+  const lacked = modelMissing(state.digest);
+  const decided = state.digest.pendingAddress !== null && digest.pendingAddress === null;
   setState((s) => ({
     // Le repère de lecture ne recule pas : un état pris par le moteur avant de l’écrire peut arriver après.
     digest: digest.seen >= s.digest.seen ? digest : { ...digest, seen: s.digest.seen },
@@ -2033,6 +2039,11 @@ function onDigest(digest: DigestState) {
     view: s.view === "digest" && !digest.enabled ? "channel" : s.view,
   }));
   markDigestSeen();
+  if (decided) {
+    // Une clé a pu être confirmée : ce qu’une autre a rendu, ou rendra, ne dit plus rien du service.
+    digestCheck++;
+    patchSetup(NO_CHECK);
+  }
   digestActivated(digest);
   // La Synthèse se découvre activée sous un assistant ouvert (un état illisible au lancement, puis lu) : il devient
   // les réglages. Mené au bout, il remplacerait ce qui est rangé. Déjà connue activée, l’assistant resté ouvert
@@ -2040,6 +2051,12 @@ function onDigest(digest: DigestState) {
   const setup = state.digestSetup;
   const learned = !known && digest.enabled && !!digest.config;
   if (learned && state.modal === "digest" && setup?.kind === "setup" && !setup.saving) openDigestSetup();
+  if (known && !lacked && modelMissing(digest)) digestWithoutModel();
+  // Le modèle arrive après la clé, et un état a pu passer entre les deux : ce qui le disait manquant n’est plus vrai.
+  if (lacked && !modelMissing(digest)) {
+    if (state.digestSetup?.notice?.startsWith(MODEL_TO_CHOOSE)) patchSetup({ notice: unsavedNotice() });
+    if (state.toast === MODEL_TO_CHOOSE) setState({ toast: null });
+  }
 }
 
 /**
@@ -2269,7 +2286,7 @@ function digestLoss(setup: DigestSetup, rebuilt: boolean): string | null {
     // Une activation partie d’une autre ouverture est en vol : acceptée, elle jettera ces réponses.
     return digestSaving?.wizard && editedSince(setup, digestSaving) ? sinceClick : null;
   }
-  const typed = JSON.stringify(draftConfig(setup.draft, null)) !== digestOpenedWith;
+  const typed = trialInputs(setup.draft) !== digestOpenedWith;
   if (!config || !typed || !draftChanged(setup.draft, config, state.digest)) return null;
   return rebuilt
     ? `${subject}\u00a0: ce que vous y aviez saisi depuis n’a pas été gardé.`
@@ -2319,7 +2336,7 @@ export function openDigestSetup() {
   digestCheck++;
   digestTry++;
   digestClosedByAgent = false;
-  digestOpenedWith = JSON.stringify(draftConfig(opened, null));
+  digestOpenedWith = trialInputs(opened);
   setState({
     digestSetup: {
       kind: config ? "settings" : "setup",
@@ -2343,7 +2360,8 @@ export function openDigestSetup() {
 /**
  * Une saisie de l’assistant ou des réglages. La consigne suit les réponses tant qu’elle n’a pas
  * été modifiée à la main. Un résultat ne vaut que pour la saisie qui l’a produit : l’adresse
- * changée efface les modèles proposés, et toute saisie dont l’essai dépend efface l’essai.
+ * changée efface les modèles proposés et celui qui y a été pris, et toute saisie dont l’essai
+ * dépend efface l’essai. Un modèle vidé alors que le moteur le choisira redevient « pas touché ».
  * Changer d’étape n’est pas une saisie : le refus et l’avis montrés valent encore.
  */
 export function editDigestDraft(patch: Partial<DigestDraft>) {
@@ -2357,6 +2375,8 @@ export function editDigestDraft(patch: Partial<DigestDraft>) {
   if (patch.answers && !draft.briefEdited) draft.brief = buildBrief(draft.answers);
   const typed = Object.keys(patch).some((key) => key !== "step");
   const moved = draft.baseUrl !== setup.draft.baseUrl;
+  if (moved && setup.models?.models.some(({ id }) => id === draft.model?.trim())) draft.model = null;
+  if (draft.model?.trim() === "" && chosenLater({ ...draft, model: null }, state.digest)) draft.model = null;
   const tried = moved || trialInputs(draft) !== trialInputs(setup.draft);
   if (moved) digestCheck++;
   if (tried) digestTry++;
@@ -2388,25 +2408,37 @@ export function rebuildDigestBrief() {
   if (setup) editDigestDraft({ brief: buildBrief(setup.draft.answers), briefEdited: false });
 }
 
+/** « Choisir un modèle… », depuis la vue « Synthèse » : les réglages, avec la liste du service demandée aussitôt. */
+export function chooseDigestModel() {
+  openDigestSetup();
+  void checkDigestService();
+}
+
 /**
  * « Vérifier » : quels modèles le service propose-t-il à cette adresse ? Le moteur emploie la
- * clé confirmée pour elle ; sans clé confirmée, ou pour une autre adresse, rien ne part.
+ * clé confirmée pour elle ; sans clé confirmée, ou pour une autre adresse, rien ne part. Il
+ * conseille aussi un DeepSeek plus récent que le modèle choisi : la fenêtre le propose, elle ne
+ * le prend pas.
  */
 export async function checkDigestService() {
   const setup = state.digestSetup;
   if (!setup || setup.checking) return;
   const baseUrl = setup.draft.baseUrl.trim();
   if (keyBlocker(state.digest, baseUrl) !== null) return;
+  const model = draftModel(setup.draft, state.digest.config);
   const target = backend;
   const live = digestTicket();
   const check = ++digestCheck;
   patchSetup({ ...NO_CHECK, checking: true });
   try {
-    const models = checkedModels(await target.digestModels(baseUrl));
+    const offer = checkedModels(await target.digestModels(baseUrl, model));
     if (!live() || check !== digestCheck) return;
-    if (models.length === 0) throw new Error("le service ne propose aucun modèle utilisable.");
-    patchSetup({ checking: false, models });
-    announce(`Service vérifié\u00a0: ${models.length > 1 ? `${models.length} modèles proposés` : "un modèle proposé"}.`);
+    const count = offer.models.length;
+    if (count === 0) throw new Error("le service ne propose aucun modèle utilisable.");
+    patchSetup({ checking: false, models: offer });
+    announce(
+      `Service vérifié\u00a0: ${count > 1 ? `${count} modèles proposés` : "un modèle proposé"}.${offer.suggested ? ` ${suggestionText(offer.suggested)}` : ""}`,
+    );
   } catch (e) {
     if (!live() || check !== digestCheck) return;
     patchSetup({ ...NO_CHECK, modelsError: errorText(e) });
@@ -2421,7 +2453,7 @@ export async function tryDigest() {
   const setup = state.digestSetup;
   if (!setup || setup.trial.kind === "running") return;
   const config = draftConfig(setup.draft, state.digest.config);
-  if (keyBlocker(state.digest, config.service.baseUrl) !== null) return;
+  if (trialBlocker(setup.draft, state.digest) !== null) return;
   // « Tous » sans canal montré : la liste vide, le moteur la lirait comme « les canaux admis à l’instant ».
   const blocked = scopeBlocker(setup.draft, state.digest.config);
   if (blocked !== null) return patchSetup({ trial: { kind: "error", text: blocked } });
@@ -2446,7 +2478,9 @@ export async function tryDigest() {
 /**
  * La clé vient d’être confirmée pour une Synthèse que l’assistant a enregistrée : elle est
  * activée, et c’est dit maintenant. Les réglages encore à l’écran, sans rien de saisi depuis,
- * laissent la place à la vue « Synthèse ».
+ * laissent la place à la vue « Synthèse » ; avec une saisie, le message dit qu’elle reste à
+ * enregistrer. Sans modèle, elle n’écrit rien : c’est ce qui manque
+ * qui est dit (`digestWithoutModel`).
  */
 function digestActivated(digest: DigestState) {
   if (!digestActivating) return;
@@ -2456,16 +2490,41 @@ function digestActivated(digest: DigestState) {
   }
   if (!digest.hasKey) return;
   digestActivating = false;
+  if (lacksModel(digest)) return;
   const setup = state.digestSetup;
   const shown = state.modal === "digest" && setup?.kind === "settings" && !setup.saving;
-  if (shown && digest.config && !draftChanged(setup.draft, digest.config, digest)) {
+  const changed = shown && !!digest.config && draftChanged(setup.draft, digest.config, digest);
+  if (shown && digest.config && !changed) {
     setState({ digestSetup: null });
     closeModal();
     announce("Synthèse activée.");
     showDigest();
     return;
   }
-  notify("Synthèse activée.");
+  // Un modèle saisi et pas enregistré n’est pas celui qui sert : l’écran ne le laisse pas croire.
+  notify(changed ? "Synthèse activée. Ce que vous avez changé dans les réglages n’est pas encore enregistré." : "Synthèse activée.");
+}
+
+/** Ce que l’agent lit quand la clé est là, et qu’il ne manque que le modèle (#1670). */
+const MODEL_TO_CHOOSE =
+  "Aucun modèle n’est choisi\u00a0: choisissez-en un dans les réglages de la Synthèse. Rien ne s’écrit avant.";
+
+/** Il ne manque que le modèle, et rien ne le choisira : aucune clé n’attend sa fenêtre de confirmation. */
+const modelMissing = (digest: DigestState) => lacksModel(digest) && digest.pendingAddress === null;
+
+/**
+ * La clé est confirmée et aucun modèle n’est choisi : le service n’avait pas de DeepSeek, n’a pas
+ * répondu, ou ses réglages sont revenus sans modèle à l’adresse déjà confirmée. Les
+ * réglages à l’écran le disent et demandent la liste ; ailleurs, un message le dit. Pendant un
+ * enregistrement, `saveDigest` s’en charge.
+ */
+function digestWithoutModel() {
+  const setup = state.digestSetup;
+  if (setup?.saving) return;
+  if (state.modal !== "digest" || setup?.kind !== "settings") return notify(MODEL_TO_CHOOSE);
+  const unsaved = unsavedNotice();
+  patchSetup({ notice: unsaved ? `${MODEL_TO_CHOOSE} ${unsaved}` : MODEL_TO_CHOOSE });
+  void checkDigestService();
 }
 
 /**
@@ -2508,15 +2567,17 @@ export async function saveDigest() {
     if (events === digestEvents) onDigest(digest);
     const keyWindow = digest.pendingAddress !== null ? ` ${DIGEST_KEY_WINDOW}` : "";
     const done = wizard ? (waiting ? `Synthèse enregistrée.${keyWindow}` : "Synthèse activée.") : `Réglages de la Synthèse enregistrés.${keyWindow}`;
+    // De retour à l’adresse déjà confirmée : sa clé sert de nouveau, son modèle reste à choisir.
+    const modelless = modelMissing(state.digest);
     if (!live()) {
       digestLeftBehind();
       // L’issue, suivie de ce que la fenêtre a dit perdre (retenu par digestWindowGone) : un seul message.
-      notify(withDigestLoss(done));
+      notify(withDigestLoss(modelless ? `${done} ${MODEL_TO_CHOOSE}` : done));
       return;
     }
     const now = state.digestSetup;
     if (now && JSON.stringify(draftConfig(now.draft, kept)) !== saving.sent) {
-      digestOpenedWith = JSON.stringify(draftConfig(setup.draft, null));
+      digestOpenedWith = trialInputs(setup.draft);
       patchSetup({ saving: false, notice: SAVED_BEFORE_EDIT });
       return;
     }
@@ -2525,6 +2586,14 @@ export async function saveDigest() {
       setState({ digestSetup: null });
       openDigestSetup();
       announce(done);
+      return;
+    }
+    if (modelless) {
+      // Les réglages restent : la liste des modèles, que cette adresse peut maintenant rendre, s’y demande.
+      setState({ digestSetup: null });
+      openDigestSetup();
+      announce(done);
+      digestWithoutModel();
       return;
     }
     setState({ digestSetup: null });
@@ -2548,7 +2617,7 @@ export async function saveDigest() {
       // Comme une réussite : une saisie faite pendant la demande reste, et la fenêtre dit de l’enregistrer.
       const now = state.digestSetup;
       if (now && JSON.stringify(draftConfig(now.draft, kept)) !== saving.sent) {
-        digestOpenedWith = JSON.stringify(draftConfig(setup.draft, null));
+        digestOpenedWith = trialInputs(setup.draft);
         patchSetup({ saving: false, notice: `${said} ${SAVED_BEFORE_EDIT}` });
         announce(said);
         return;
@@ -2585,6 +2654,9 @@ function savedDespite(events: number, sent: DigestConfigSent): boolean {
 const SAVED_BEFORE_EDIT =
   "Les réglages ont été enregistrés tels qu’ils étaient au clic. Ce que vous avez changé depuis ne l’est pas\u00a0: enregistrez de nouveau.";
 
+/** Ce qui reste à enregistrer, si l’avis montré le dit : il survit à l’avis qui le précède. */
+const unsavedNotice = () => (state.digestSetup?.notice?.endsWith(SAVED_BEFORE_EDIT) ? SAVED_BEFORE_EDIT : null);
+
 /**
  * « Saisir la clé… » ou « Changer la clé… » : le moteur ouvre la fenêtre de confirmation, où se
  * saisit la clé de l’adresse des réglages. La clé ne passe jamais par la page. Depuis les
@@ -2605,8 +2677,7 @@ export async function requestDigestKey() {
     if (events === digestEvents) onDigest(digest);
     // Fenêtre fermée ou non : la demande est finie, une autre peut partir, de la vue comme des réglages.
     // Elle s’est ouverte : l’avis qu’elle ne s’ouvrait pas tombe, ce qui reste à enregistrer reste dit.
-    const unsaved = state.digestSetup?.notice?.endsWith(SAVED_BEFORE_EDIT) ? SAVED_BEFORE_EDIT : null;
-    patchSetup({ requesting: false, notice: unsaved });
+    patchSetup({ requesting: false, notice: unsavedNotice() });
     announce(DIGEST_KEY_WINDOW);
   } catch (e) {
     if (!sameAccount()) return;

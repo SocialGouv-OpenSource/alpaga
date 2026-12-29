@@ -39,8 +39,12 @@ pub(crate) const HARD_LIMIT: Duration = Duration::from_secs(180);
 /// Délai de la demande de la liste des modèles, connexion comprise.
 pub(crate) const MODELS_LIMIT: Duration = Duration::from_secs(10);
 
-/// Octets lus, au plus, de la réponse du service à la demande de la liste des modèles.
-const MODELS_BYTES: usize = 1 << 20;
+/// Octets lus, au plus, de chaque réponse du service sur ses modèles : des
+/// services publics rendent une liste de plus de 4 Mio.
+const MODELS_BYTES: usize = 8 << 20;
+
+/// L'effort qui coupe le raisonnement du modèle (`--effort-for`).
+const NO_REASONING: &str = "none";
 
 /// Caractères d'une clé, au moins, pour qu'un texte qui la contient la porte
 /// ([`Service::names_key`]).
@@ -226,6 +230,8 @@ pub(crate) enum Outcome {
     KeyRefused,
     /// Le service est saturé (`paused_waiting_human`, `RATE_LIMITED`).
     Saturated,
+    /// Le service refuse la demande elle-même (code 400).
+    Rejected,
     /// Tout autre état : le statut et le code qu'iterion donne, s'il en donne.
     /// Sortie vide, illisible ou sans sortie du nœud : sans code.
     Failed { status: Option<Label>, code: Option<Label> },
@@ -241,6 +247,7 @@ impl fmt::Debug for Outcome {
             Self::Finished(_) => f.write_str("Finished"),
             Self::KeyRefused => f.write_str("KeyRefused"),
             Self::Saturated => f.write_str("Saturated"),
+            Self::Rejected => f.write_str("Rejected"),
             Self::Failed { status, code } => {
                 f.debug_struct("Failed").field("status", status).field("code", code).finish()
             }
@@ -260,6 +267,7 @@ enum Report {
     },
     KeyRefused,
     Saturated,
+    Rejected,
     /// Tout autre état. Sortie vide (processus tué) ou document sans `status`
     /// (refus avant exécution) : `status` absent.
     Other {
@@ -527,13 +535,12 @@ struct Model {
     id: String,
 }
 
-/// Les modèles que le service annonce : `GET <racine>/v1/models`, la clé en
-/// `Authorization: Bearer`, lue jusqu'à 1 Mio. Rend les `id` de `data`, dans
-/// l'ordre, tels que le service les écrit, sauf ceux qui portent la clé
-/// ([`Service::names_key`]). Une erreur est une phrase fixe,
-/// avec le code HTTP s'il y en a un : ni l'adresse, ni la clé, ni la réponse.
-pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Result<Vec<String>> {
-    let url = format!("{}/v1/models", service.root()?);
+/// Une réponse du service à propos de ses modèles : `GET <racine><route>`, la
+/// clé en `Authorization: Bearer`, lue jusqu'à `MODELS_BYTES` octets. Une erreur est
+/// une phrase fixe, avec le code HTTP s'il y en a un : ni l'adresse, ni la clé,
+/// ni la réponse.
+async fn asked(client: &reqwest::Client, service: &Service, route: &str) -> Result<Vec<u8>> {
+    let url = format!("{}{route}", service.root()?);
     // La cause n'est jointe à aucune erreur : celle de `reqwest` cite l'adresse demandée.
     let silent = |e: reqwest::Error| {
         tracing::warn!(timeout = e.is_timeout(), connect = e.is_connect(), "liste des modèles : pas de réponse");
@@ -554,10 +561,55 @@ pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Resul
         }
         body.extend_from_slice(&chunk);
     }
-    // La cause n'est pas jointe : une erreur de lecture cite le texte lu.
-    let listed: Listed =
-        serde_json::from_slice(&body).map_err(|_| anyhow!("Le service a rendu une liste des modèles illisible."))?;
+    Ok(body)
+}
+
+/// Une réponse lue par [`asked`]. La cause n'est pas jointe : une erreur de
+/// lecture cite le texte lu.
+fn listed<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T> {
+    serde_json::from_slice(body).map_err(|_| anyhow!("Le service a rendu une liste des modèles illisible."))
+}
+
+/// Les modèles que le service annonce (`GET <racine>/v1/models`) : les `id` de
+/// `data`, dans l'ordre, tels que le service les écrit, sauf ceux qui portent
+/// la clé ([`Service::names_key`]).
+pub(crate) async fn models(client: &reqwest::Client, service: &Service) -> Result<Vec<String>> {
+    let listed: Listed = listed(&asked(client, service, "/v1/models").await?)?;
     Ok(listed.data.into_iter().map(|model| model.id).filter(|id| !service.names_key(id)).collect())
+}
+
+/// Ce que le service dit d'un déploiement d'un modèle.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Described {
+    pub(crate) name: String,
+    /// Son genre : « chat », « embedding », …
+    pub(crate) mode: Option<String>,
+    /// Il sait appeler un outil.
+    pub(crate) tools: Option<bool>,
+}
+
+/// La réponse de LiteLLM à `GET /v1/model/info`. Chaque déploiement se lit à
+/// part : l'administrateur du service en écrit une partie à la main.
+#[derive(Deserialize)]
+struct Deployments {
+    data: Vec<Value>,
+}
+
+/// Ce que le service dit de ses modèles (`GET <racine>/v1/model/info`, une
+/// route de LiteLLM) : un service d'une autre sorte la refuse, et l'appelant
+/// s'en passe. Un champ d'une forme inattendue ne dit rien, et un déploiement
+/// sans nom est ignoré.
+pub(crate) async fn described(client: &reqwest::Client, service: &Service) -> Result<Vec<Described>> {
+    let deployments: Deployments = listed(&asked(client, service, "/v1/model/info").await?)?;
+    let read = |deployment: &Value| {
+        let info = &deployment["model_info"];
+        Some(Described {
+            name: deployment["model_name"].as_str()?.to_owned(),
+            mode: info["mode"].as_str().map(str::to_owned),
+            tools: info["supports_function_calling"].as_bool(),
+        })
+    };
+    Ok(deployments.data.iter().filter_map(read).collect())
 }
 
 /// Ce qu'iterion reçoit : ses arguments et tout son environnement, soit ce
@@ -704,6 +756,13 @@ fn is_run_id(text: &str) -> bool {
     !text.is_empty() && text.len() <= 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
 }
 
+/// L'échec `error` dit que le service a refusé la demande elle-même (400).
+/// iterion écrit « API error <code>: » avant de citer le service : seule la
+/// première de ces mentions compte.
+fn rejected(error: &str) -> bool {
+    error.split_once("API error ").is_some_and(|(_, said)| said.starts_with("400:"))
+}
+
 /// L'issue que dit la sortie d'iterion. Le code de retour ne compte pas ; un
 /// `run_id` qui n'est pas fait de chiffres hexadécimaux et de tirets est
 /// refusé.
@@ -725,10 +784,13 @@ fn report(stdout: &[u8]) -> Report {
         }
         // Un échec du nœud commence par son code entre crochets ; le reste du
         // texte est celui du service.
-        _ => text(&document, "error").and_then(|error| {
-            let (code, _) = error.strip_prefix('[')?.split_once(']')?;
-            Label::parse(code)
-        }),
+        _ => {
+            let error = text(&document, "error").unwrap_or_default();
+            if rejected(&error) {
+                return Report::Rejected;
+            }
+            error.strip_prefix('[').and_then(|error| error.split_once(']')).and_then(|(code, _)| Label::parse(code))
+        }
     };
     Report::Other { status: Label::parse(&status), code }
 }
@@ -756,6 +818,7 @@ fn outcome(exit: &Exit, dir: &Workdir, node: &str) -> Outcome {
         },
         Report::KeyRefused => Outcome::KeyRefused,
         Report::Saturated => Outcome::Saturated,
+        Report::Rejected => Outcome::Rejected,
         Report::Other { status, code } => Outcome::Failed { status, code },
     }
 }
@@ -783,12 +846,27 @@ fn blocking(launch: &Launch, handle: &Handle, limit: Duration) -> Result<Outcome
     Ok(outcome)
 }
 
-/// Un lancement entier ([`blocking`]), dans un fil bloquant que l'abandon de
-/// la tâche n'arrête pas. Une erreur ne cite jamais iterion.
+/// Un lancement entier, dans un fil bloquant que l'abandon de la tâche
+/// n'arrête pas. Une erreur ne cite jamais iterion.
 pub(crate) async fn launch(launch: Launch, handle: Handle, limit: Duration) -> Result<Outcome> {
-    tauri::async_runtime::spawn_blocking(move || blocking(&launch, &handle, limit))
+    tauri::async_runtime::spawn_blocking(move || with_fallback(launch, &handle, limit))
         .await
         .context("lancement d'iterion")?
+}
+
+/// Un lancement ([`blocking`]), refait une fois sans raisonnement si le service
+/// refuse la demande et qu'aucun effort n'est choisi. iterion impose l'outil
+/// qui porte la réponse, et un modèle qui raisonne d'office peut le refuser :
+/// DeepSeek rend alors un 400. Les deux lancements tiennent dans `limit`.
+fn with_fallback(mut launch: Launch, handle: &Handle, limit: Duration) -> Result<Outcome> {
+    let started = Instant::now();
+    let outcome = blocking(&launch, handle, limit)?;
+    if outcome != Outcome::Rejected || launch.effort.is_some() {
+        return Ok(outcome);
+    }
+    tracing::info!("iterion relancé sans raisonnement : le service refuse la demande");
+    launch.effort = Some(NO_REASONING.to_owned());
+    blocking(&launch, handle, limit.saturating_sub(started.elapsed()))
 }
 
 /// Sur de faux iterion (scripts `sh`) : commande, dossier de travail, arrêt,

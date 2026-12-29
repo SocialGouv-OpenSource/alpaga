@@ -91,15 +91,19 @@ describe("démo ?synthese-assistant (#1023)", () => {
     expect(state).toMatchObject({ enabled: true, hasKey: false, pendingAddress: "https://modeles.exemple.fr", config: config() });
     expect(events).toEqual([state]);
     // Ni modèles, ni aperçu, avant la décision : la phrase du moteur.
-    await expect(reply(backend.digestModels("https://modeles.exemple.fr"))).rejects.toThrow(NO_CONFIRMED_KEY);
+    await expect(reply(backend.digestModels("https://modeles.exemple.fr", ""))).rejects.toThrow(NO_CONFIRMED_KEY);
     // La fenêtre simulée décide seule : la clé confirmée sert l'adresse, et c'est annoncé.
     await vi.advanceTimersByTimeAsync(1_000);
     expect(events[events.length - 1]).toMatchObject({ enabled: true, hasKey: true, pendingAddress: null });
     expect(await backend.digestState()).toEqual(events[events.length - 1]);
-    expect(await reply(backend.digestModels("https://modeles.exemple.fr"))).toEqual([
+    const { models } = await reply(backend.digestModels("https://modeles.exemple.fr", ""));
+    expect(models.map((model) => model.id)).toEqual([
       "modele-de-demonstration",
       "modele-rapide",
       "modele-approfondi",
+      "modele-ancien",
+      "deepseek-v3.2",
+      "deepseek-v4-pro",
     ]);
 
     // La même adresse : rien n'attend. Un chemin de plus : l'adresse attend de nouveau, sans clé.
@@ -108,7 +112,7 @@ describe("démo ?synthese-assistant (#1023)", () => {
     const waiting = backend.digestConfigure(moved);
     await vi.advanceTimersByTimeAsync(300);
     expect(await waiting).toMatchObject({ hasKey: false, pendingAddress: "https://modeles.exemple.fr/v2" });
-    await expect(reply(backend.digestModels("https://modeles.exemple.fr/v2"))).rejects.toThrow(NO_CONFIRMED_KEY);
+    await expect(reply(backend.digestModels("https://modeles.exemple.fr/v2", ""))).rejects.toThrow(NO_CONFIRMED_KEY);
 
     // Désactiver efface tout : la clé confirmée ne sert plus, même revenue à l'adresse d'avant.
     const off = await reply(backend.digestDisable());
@@ -116,6 +120,36 @@ describe("démo ?synthese-assistant (#1023)", () => {
     const again = backend.digestConfigure(config());
     await vi.advanceTimersByTimeAsync(300);
     expect(await again).toMatchObject({ hasKey: false, pendingAddress: "https://modeles.exemple.fr" });
+  });
+
+  it("sans modèle choisi, la clé confirmée apporte le DeepSeek le plus récent ; un modèle déjà choisi reste (#1670)", async () => {
+    const unset = { service: { ...config().service, model: "" } };
+    const backend = createDemoBackend();
+    const events = await listen(backend);
+    expect((await confirmed(backend, unset)).config?.service.model).toBe("deepseek-v4-pro");
+    // La clé et le modèle arrivent dans le même état : jamais l'une sans l'autre.
+    expect(events.filter((state) => state.hasKey).map((state) => state.config?.service.model)).toEqual(["deepseek-v4-pro"]);
+    // La clé de l'adresse là, un modèle rangé ne s'efface pas, même quand une autre clé attend ; elle ne le remplace pas.
+    await expect(reply(backend.digestConfigure(config(unset)))).rejects.toThrow("Modèle refusé\u00a0: il est vide.");
+    await reply(backend.digestConfigure(config()));
+    const asked = backend.digestRequestKey();
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await asked).pendingAddress).toBe("https://modeles.exemple.fr");
+    const refused = expect(backend.digestConfigure(config(unset))).rejects.toThrow("Modèle refusé\u00a0: il est vide.");
+    await vi.advanceTimersByTimeAsync(300);
+    await refused;
+    expect((await backend.digestState()).pendingAddress).toBe("https://modeles.exemple.fr");
+    expect((await backend.digestState()).config?.service.model).toBe("modele-rapide");
+    // Le conseil : rien pour une autre famille ni pour le plus récent, le plus récent pour un ancien ou sans choix.
+    const url = "https://modeles.exemple.fr";
+    for (const [current, suggested] of [
+      ["modele-rapide", null],
+      ["deepseek-v4-pro", null],
+      ["deepseek-v3.2", "deepseek-v4-pro"],
+      ["", "deepseek-v4-pro"],
+    ]) {
+      expect((await reply(backend.digestModels(url, current ?? ""))).suggested, String(current)).toBe(suggested);
+    }
   });
 
   it("« Saisir la clé » : refusé sans réglages ; ensuite l'adresse rangée attend, puis la clé est confirmée", async () => {
@@ -133,11 +167,11 @@ describe("démo ?synthese-assistant (#1023)", () => {
   it("sans clé confirmée pour l'adresse, ni « Vérifier » ni « Essayer » : la phrase exacte du moteur", async () => {
     const backend = createDemoBackend();
     await reply(backend.iterionInstall());
-    await expect(reply(backend.digestModels("https://modeles.exemple.fr"))).rejects.toThrow(NO_CONFIRMED_KEY);
+    await expect(reply(backend.digestModels("https://modeles.exemple.fr", ""))).rejects.toThrow(NO_CONFIRMED_KEY);
     await expect(reply(backend.digestPreview(config()))).rejects.toThrow(NO_CONFIRMED_KEY);
     await confirmed(backend);
     // La clé d'une adresse ne sert pas une autre.
-    await expect(reply(backend.digestModels("https://autre.exemple.fr"))).rejects.toThrow(NO_CONFIRMED_KEY);
+    await expect(reply(backend.digestModels("https://autre.exemple.fr", ""))).rejects.toThrow(NO_CONFIRMED_KEY);
     const moved = config({ service: { baseUrl: "https://autre.exemple.fr", model: "m", effort: null } });
     await expect(reply(backend.digestPreview(moved))).rejects.toThrow(NO_CONFIRMED_KEY);
   });
@@ -236,7 +270,8 @@ describe("démo ?synthese-assistant (#1023)", () => {
     ["checked_url", "de 257 caractères", at(`https://modeles.exemple.fr/${"a".repeat(230)}`), /256 caractères/],
     ["checked_url", "trop longue une fois encodée", at(`https://modeles.exemple.fr/${"é".repeat(40)}`), /256 caractères/],
     // check_model
-    ["check_model", "vide", service({ model: "" }), /modèle/],
+    // Vide, le moteur le choisit à la confirmation de la clé (#1670).
+    ["check_model", "vide", service({ model: "" }), "ok"],
     ["check_model", "de 200 caractères", service({ model: "m".repeat(200) }), "ok"],
     ["check_model", "de 201 caractères", service({ model: "m".repeat(201) }), /200 caractères/],
     ["check_model", "avec une espace", service({ model: "modele essai" }), /espace ou un caractère invisible/],
@@ -308,11 +343,11 @@ describe("démo ?synthese-assistant (#1023)", () => {
     for (const same of ["https://modeles.exemple.fr/v1", "https://modeles.exemple.fr/v1/", "HTTPS://Modeles.Exemple.FR/v1"]) {
       const kept = await reply(backend.digestConfigure(config(at(same))));
       expect(kept, same).toMatchObject({ hasKey: true, pendingAddress: null, config: { service: { baseUrl: "https://modeles.exemple.fr/v1" } } });
-      expect(await reply(backend.digestModels(same)), same).toHaveLength(3);
+      expect(await reply(backend.digestModels(same, "")), same).toHaveProperty("models.length", 6);
     }
     const other = await reply(backend.digestConfigure(config(at("https://modeles.exemple.fr/V1"))));
     expect(other).toMatchObject({ hasKey: false, pendingAddress: "https://modeles.exemple.fr/V1" });
-    await expect(reply(backend.digestModels("https://modeles.exemple.fr/v1/?"))).rejects.toThrow(/ni requête/);
+    await expect(reply(backend.digestModels("https://modeles.exemple.fr/v1/?", ""))).rejects.toThrow(/ni requête/);
   });
 
   it("un canal quitté sort des réglages, et des canaux lisibles", async () => {
