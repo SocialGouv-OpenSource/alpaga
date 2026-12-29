@@ -1114,8 +1114,8 @@ impl MatrixService {
         });
         // Les droits d'un salon changent (première lecture tardive, promotion, retrait) : les
         // épinglés du canal ouvert repartent, eux qui disent le droit d'épingler (#1662), et
-        // l'interface relit les droits du canal (#1681). Sans cela, il restait celui de
-        // l'ouverture, jusqu'au prochain changement d'épinglés.
+        // l'interface relit les droits du canal (#1681). Sans cela, ces droits resteraient ceux
+        // de l'ouverture.
         let service = Arc::downgrade(&self);
         let tasks = tasks_for_rights;
         client.add_event_handler(move |_: Raw<SyncRoomPowerLevelsEvent>, room: Room| {
@@ -3586,13 +3586,17 @@ impl MatrixService {
         }
     }
 
-    /// Le salon a une timeline ouverte : le canal, autour d'un message (#1555), ou l'un de ses
-    /// fils. Les clés sont l'identifiant du salon, suivi de « # » ou « | » pour ce qui s'y rattache.
+    /// Le salon a une timeline ouverte, ou en train de s'ouvrir (#1549) : le canal, autour d'un
+    /// message (#1555), ou l'un de ses fils. L'interface montre le canal avant que sa timeline ne
+    /// soit prête. Les clés sont l'identifiant du salon, suivi de « # » ou « | » pour ce qui s'y
+    /// rattache.
     fn room_is_open(active: &Active, room_id: &str) -> bool {
-        active
-            .timelines
-            .keys()
-            .any(|key| key.strip_prefix(room_id).is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '|'])))
+        let of_room = |key: &String| {
+            key.strip_prefix(room_id).is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '|']))
+        };
+        // Une ouverture refusée laisse sa clé, sans rien derrière.
+        active.timelines.keys().any(of_room)
+            || active.openings.iter().any(|(key, opening)| of_room(key) && opening.strong_count() > 0)
     }
 
     /// Les droits du salon ouvert ont changé : la tâche des épinglés renvoie (#1662), et

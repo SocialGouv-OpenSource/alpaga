@@ -4,11 +4,20 @@
 // réveille rien.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Backend, BackendEvents, Message, RoomRights } from "./types";
+import type { Backend, BackendEvents, Channel, Message, RoomRights } from "./types";
 
 const ROOM = "!canal:exemple.org";
 const OTHER = "!autre:exemple.org";
+const TEAM = "!equipe:exemple.org";
+/** Une équipe sans canal : la choisir cache le canal ouvert, que le moteur garde. */
+const EMPTY = "!equipe-vide:exemple.org";
 
+const channel = (id: string) =>
+  ({ id, teamIds: [TEAM], name: "canal", kind: "team", mentions: 0, unreadThreads: [], aliases: [] }) as unknown as Channel;
+const teams = [TEAM, EMPTY].map((id, order) => ({ id, name: id, avatar: null, order }));
+
+/** Les prochaines ouvertures que le moteur refuse. */
+let refusals = 0;
 /** Ce que le store a branché sur le faux moteur. */
 let events: BackendEvents | null = null;
 /** Droits que le faux moteur rend, et le nombre de lectures. */
@@ -47,9 +56,12 @@ vi.mock("./demo", () => ({
           return () => {};
         },
         sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
-        roomsSnapshot: async () => ({ teams: [], channels: [], sections: [], sectionOrder: [] }),
+        roomsSnapshot: async () => ({ teams, channels: [channel(ROOM), channel(OTHER)], sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
         savedMessages: async () => [],
+        timelineOpen: async () => {
+          if (refusals-- > 0) throw "ouverture refusée";
+        },
         roomRights: async (): Promise<RoomRights> => {
           reads++;
           return rights;
@@ -59,7 +71,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { canDelete, enterDemo, getState, loadRights, setState } = await import("./store");
+const { canDelete, enterDemo, getState, openChannel, selectTeam } = await import("./store");
 
 describe("droits du canal ouvert : un rôle changé ailleurs se lit sans rouvrir (#1681)", () => {
   beforeEach(async () => {
@@ -67,13 +79,14 @@ describe("droits du canal ouvert : un rôle changé ailleurs se lit sans rouvrir
     vi.stubGlobal("window", globalThis);
     vi.stubGlobal("document", { hasFocus: () => false });
     rights = { canRedactOwn: true, canRedactOthers: false };
-    reads = 0;
     const started = enterDemo();
     await vi.advanceTimersByTimeAsync(2_000);
     await started;
-    // Le canal est ouvert, et ses droits lus à son ouverture, comme fait `openChannel`.
-    setState({ view: "channel", channelId: ROOM });
-    await loadRights(ROOM);
+    await openChannel(OTHER);
+    reads = 0;
+    // L’ouverture lit les droits du canal.
+    await openChannel(ROOM);
+    await vi.advanceTimersByTimeAsync(0);
   });
 
   afterEach(() => {
@@ -101,13 +114,30 @@ describe("droits du canal ouvert : un rôle changé ailleurs se lit sans rouvrir
     expect(canDelete(getState(), ROOM, theirs("a"))).toBe(false);
   });
 
-  it("fait relire « Membres » et les mentions : `membersVersion` avance", () => {
+  it("`membersVersion` avance : « Membres » et les mentions sont à relire", () => {
     const before = getState().membersVersion;
     events?.rightsChanged(ROOM);
     expect(getState().membersVersion).toBe(before + 1);
   });
 
-  it("ne fait rien pour un salon qui n’est pas le canal ouvert", async () => {
+  it("vaut pour le canal qu’une équipe sans canal cache : le moteur le garde ouvert", async () => {
+    selectTeam(EMPTY);
+    expect(getState().channelId).toBeNull();
+    const before = getState().membersVersion;
+    events?.rightsChanged(ROOM);
+    expect(getState().membersVersion).toBe(before + 1);
+  });
+
+  it("vaut pour le canal affiché dont une première ouverture a été refusée", async () => {
+    await openChannel(OTHER);
+    refusals = 1;
+    await Promise.all([openChannel(ROOM), openChannel(ROOM)]);
+    const before = getState().membersVersion;
+    events?.rightsChanged(ROOM);
+    expect(getState().membersVersion).toBe(before + 1);
+  });
+
+  it("ne fait rien pour un canal quitté", async () => {
     const before = getState().membersVersion;
     events?.rightsChanged(OTHER);
     await vi.advanceTimersByTimeAsync(0);
