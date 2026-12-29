@@ -8,12 +8,22 @@ Cette page dit où arrivent les rapports d'erreur d'Alpaga, qui les lit, et quoi
 
 Le serveur est celui de la Fabrique des ministères sociaux : <https://sentry.fabrique.social.gouv.fr>.
 
-> À compléter : projets, environnements et accès (#1691).
+| Projet | Apps |
+| --- | --- |
+| `alpaga-bureau` | Mac, Windows, Linux |
+| `alpaga-telephone` | iPhone, Android |
+| `alpaga-terminal` | `alpaga-tui` |
 
-Chaque projet a deux environnements :
+Un projet par famille d'app, pas par système ni par équipe : les apps d'une famille ont le même code, et une même erreur y ferait sinon plusieurs entrées. Le système se choisit avec le filtre `os.name`.
+
+Chaque rapport porte un environnement :
 
 - `essai` : les rapports fabriqués et les versions de travail ;
-- `production` : les versions publiées.
+- `production` : les versions publiées. Il apparaîtra au premier rapport.
+
+## Qui a accès
+
+L'équipe `alpaga` de Sentry, et les propriétaires de l'organisation, qui voient tous les projets. Un responsable du projet ajoute quelqu'un à l'équipe ; une demande d'accès d'un compte inconnu se refuse.
 
 L'adresse d'envoi d'un projet (son DSN) ne s'écrit ni dans le dépôt, ni dans un ticket, ni dans une PR.
 
@@ -21,7 +31,31 @@ L'adresse d'envoi d'un projet (son DSN) ne s'écrit ni dans le dépôt, ni dans 
 
 Une liste fermée : le type de l'erreur, sa place dans notre code, la version d'Alpaga, le système et sa version, l'architecture, l'heure.
 
-Tout le reste est une anomalie, même s'il paraît anodin : un message d'erreur libre, un nom de fichier, un dossier, une adresse web, un identifiant. Voir « Une donnée personnelle est arrivée ».
+Tout le reste est une anomalie, même s'il paraît anodin : un message d'erreur libre, un nom de fichier ou un dossier du poste, une adresse web, un identifiant. Voir « Une donnée personnelle est arrivée ».
+
+## Réglages du serveur
+
+Le tri se fait dans le moteur, avant l'envoi. Le serveur n'est qu'un second filet. Les trois projets ont les mêmes réglages :
+
+- l'adresse IP n'est pas gardée ;
+- les adresses e-mail, les identifiants Matrix et le nom d'utilisateur contenu dans un chemin sont retirés des textes, des étiquettes et des chemins de fichiers ;
+- la personne (`user`) et le nom du poste (`server_name`) sont vidés.
+
+**Le champ `transaction` n'est pas nettoyé** par ce serveur, malgré la règle : le moteur ne doit jamais le remplir. Vérifié le 30/12/2026 avec un rapport fabriqué, aux identifiants fictifs.
+
+Un réglage modifié met quelques minutes à s'appliquer. Le vérifier avec un nouveau rapport dans `essai`.
+
+La durée de conservation ne se règle pas par projet : elle vaut pour tout le serveur. Les 30 jours voulus sont à demander à l'équipe qui le tient, avant l'allumage pour les agents.
+
+## Alertes
+
+Une alerte par projet, « Erreur nouvelle, revenue ou en hausse ». Elle écrit à l'équipe `alpaga` quand :
+
+- une erreur apparaît pour la première fois ;
+- une erreur marquée comme résolue revient ;
+- une même erreur dépasse 50 rapports en une heure. Ce seuil est à revoir après la première version qui envoie des rapports.
+
+Pour une même erreur, un message toutes les trois heures au plus.
 
 ## Quoi faire d'une alerte
 
