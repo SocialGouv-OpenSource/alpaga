@@ -20,7 +20,7 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::{messages_tests::ROOM, messages_tests::session_with_room, session_tests::Bench};
-use crate::matrix::session_tests::mock_server;
+use crate::matrix::session_tests::{mock_server, user_id};
 
 /// L'autre membre du salon.
 const OTHER: &str = "@autre:localhost";
@@ -327,4 +327,39 @@ async fn un_canal_rouvert_recoit_encore_ses_epingles() {
     }
     let sent = bench.emitted("pins");
     assert_eq!(sent.last().unwrap()["items"][0]["eventId"], json!(PINNED), "{sent:#?}");
+}
+
+/// L'état du salon qui dit le niveau de pouvoir de l'utilisateur (`level`).
+fn power_sync(batch: &str, level: u8) -> Value {
+    state_sync(
+        batch,
+        vec![json!({
+            "type": "m.room.power_levels", "state_key": "", "sender": OTHER, "event_id": "$droits",
+            "origin_server_ts": 6, "content": { "users": { user_id(): level } },
+        })],
+    )
+}
+
+/// Un droit d'épingler que la synchronisation apporte après l'ouverture du canal : l'envoi qui
+/// suit le dit (#1662). `session_with_room` ouvre déjà le canal : l'essai attend que tous les
+/// envois de l'ouverture soient partis, celui de la réponse du serveur compris (`complete`).
+/// L'envoi suivant ne peut alors venir que du droit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_droit_apporte_apres_l_ouverture_est_dit_par_l_envoi_suivant() {
+    let server = mock_server().await;
+    nothing_pinned_after(&server, Duration::ZERO).await;
+    let bench = session_with_room(&server).await;
+    let first = pins_when(&bench, &server, "ouverture", |last| last["complete"] == json!(true)).await;
+    assert!(first.iter().all(|sent| sent["canPin"] == json!(false)), "{first:#?}");
+
+    // Le droit arrive.
+    sync(&bench, &server, power_sync("s2", 100)).await;
+    let sent = pins_when(&bench, &server, "droit arrivé", |last| last["canPin"] == json!(true)).await;
+    assert_eq!(sent.last().unwrap()["items"], json!([]), "{sent:#?}");
+
+    // Le droit s'en va.
+    let before = sent.len();
+    sync(&bench, &server, power_sync("s3", 0)).await;
+    let sent = pins_when(&bench, &server, "droit retiré", |last| last["canPin"] == json!(false)).await;
+    assert!(sent.len() > before, "{sent:#?}");
 }
