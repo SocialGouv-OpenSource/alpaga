@@ -1,14 +1,17 @@
 //! Essais de `appareils.rs` : quelles clés d'appel arrivent à la page, à quels
 //! appareils partent les siennes, et de quel appareil on rejoint.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 use matrix_sdk::{
     Client,
     ruma::{events::ToDeviceEventType, room_id, serde::Raw, to_device::DeviceIdOrAllDevices},
     test_utils::{
         mocks::MatrixMockServer,
-        wiremock::{Mock, ResponseTemplate, matchers::path_regex},
+        wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{path, path_regex},
+        },
     },
 };
 
@@ -160,13 +163,15 @@ async fn sans_le_message_cote_moteur_la_cle_est_ecartee() {
     assert!(since.elapsed() < ARRIVAL + Duration::from_secs(1), "{:?}", since.elapsed());
 }
 
-/// Le salon de l'appel avec ces membres en plus.
+/// Le salon de l'appel avec ces membres en plus, pour les essais de la relecture d'une clé.
+/// Sans chiffrement annoncé, à la différence d'un vrai salon d'appel : sinon le SDK peut lire
+/// de lui-même les appareils des membres, et l'essai passerait sans notre relecture.
 fn room_with(users: &[&str]) -> Value {
     let joins = users.iter().map(|user| {
         let content = serde_json::json!({ "membership": "join" });
         state("m.room.member", user, user, &format!("$entre-{user}"), 5, content)
     });
-    let mut room = banc::room(joins.collect());
+    let mut room = banc::plain_room(joins.collect());
     // Le SDK ignore une réponse au même jeton que la précédente.
     room["next_batch"] = serde_json::json!("s2");
     room
@@ -350,6 +355,14 @@ async fn un_expediteur_hors_du_salon_n_est_pas_relu() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_identite_changee_ne_recoit_pas_la_cle() {
     let server = mock_server().await;
+    // La synchronisation de l'app ne répond pas ici : dans un salon chiffré, elle relit les
+    // membres en fond, et le faux serveur rend à chaque lecture les clés de signature de tous
+    // les comptes. Une lecture partie avant le changement d'identité rapporterait l'ancienne.
+    Mock::given(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(3600)))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
     let bench = banc::signed_session(&server).await;
     sync(&bench, &server, banc::room(vec![])).await;
     let other = peer(&server, "@signe:localhost", "SIGNE", true).await;
