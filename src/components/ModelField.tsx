@@ -66,7 +66,9 @@ export function ModelField({
   }, [open]);
 
   useLayoutEffect(() => {
-    if (open && index >= 0) box.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+    // Ouverte au bas d’une petite fenêtre, la liste tomberait hors de l’écran.
+    const shown = index >= 0 ? '[aria-selected="true"]' : ".model-pop";
+    if (open) box.current?.querySelector(shown)?.scrollIntoView?.({ block: "nearest" });
   }, [open, index]);
 
   const onKeyDown = (e: ReactKeyboardEvent) => {

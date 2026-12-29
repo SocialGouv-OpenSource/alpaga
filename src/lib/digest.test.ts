@@ -216,6 +216,8 @@ describe("ligne d’état", () => {
     expect(NO_MODEL_STATUS).toBe("Aucun modèle n’est choisi\u00a0: la Synthèse ne peut rien écrire.");
     expect(digestStatus(state({ config: unset }), null, now)).toEqual(noModel);
     expect(digestStatus(state({ config: unset, lastRun: { ts: at(22, 14), error: NO_MODEL, found: false } }), null, now)).toEqual(noModel);
+    // Une autre clé attend sa fenêtre : celle d'avant sert encore, et rien ne s'écrit sans modèle.
+    expect(digestStatus(state({ config: unset, pendingAddress: "https://modeles.exemple.fr" }), null, now)).toEqual(noModel);
     // La clé d'abord : elle peut encore apporter le modèle.
     expect(digestStatus(state({ config: unset, hasKey: false }), null, now)).toMatchObject({ needsKey: true });
     expect(lacksModel(state({ config: unset, enabled: false }))).toBe(false);

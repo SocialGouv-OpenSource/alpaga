@@ -311,6 +311,8 @@ test("un service sans DeepSeek : rien n'est choisi au hasard, et la Synthèse at
   await expect(titreReglages(page)).toBeVisible();
   const modele = fenetre(page).getByRole("combobox", { name: "Modèle" });
   await expect(modele).toHaveValue("");
+  await expect(modele).toHaveAccessibleDescription(/^Aucun modèle n’est choisi\. \d+ modèles proposés par le service\./);
+  await expect(fenetre(page).getByText(/^Aucun modèle n’est choisi\. /)).toBeInViewport();
   await expect(annonce(page, "Synthèse activée.")).toHaveCount(0);
   await expect(fenetre(page).getByRole("button", { name: "Enregistrer" })).toBeDisabled();
   await expect(fenetre(page).getByRole("button", { name: "Essayer" })).toBeDisabled();
@@ -499,6 +501,21 @@ test.describe("réglages, la Synthèse activée", () => {
 
   /** Les modèles de la liste ouverte, tels qu'ils se lisent. */
   const modeles = (page: Page) => fenetre(page).getByRole("listbox", { name: "Modèles du service" }).getByRole("option");
+
+  test("petite fenêtre, champ en bas : la liste qui s'ouvre vient à l'écran", async ({ page, depart }) => {
+    await page.setViewportSize({ width: 640, height: 360 });
+    await ouvrirLesReglages(page, depart);
+    await fenetre(page).getByRole("button", { name: "Vérifier" }).click();
+    const modele = fenetre(page).getByRole("combobox", { name: "Modèle" });
+    await expect(modele).toBeVisible();
+    await modele.focus();
+    await modele.evaluate((champ) => champ.scrollIntoView({ block: "end" }));
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("deep");
+    await expect(modeles(page).first()).toBeVisible();
+    await expect(fenetre(page).getByRole("listbox", { name: "Modèles du service" })).toBeInViewport({ ratio: 0.95 });
+    await expect(modele).toBeInViewport();
+  });
 
   test("« Vérifier » donne les modèles du service, où chercher au clavier", async ({ page, depart }) => {
     await ouvrirLesReglages(page, depart);

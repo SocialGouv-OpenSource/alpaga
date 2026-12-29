@@ -391,14 +391,14 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await done;
     editDigestDraft({ model: "autre" });
     engine.events?.digest(enabled());
-    expect(getState().toast).toBe("Synthèse activée.");
+    expect(getState().toast).toBe("Synthèse activée. Ce que vous avez changé dans les réglages n’est pas encore enregistré.");
     expect(getState()).toMatchObject({ modal: "digest", view: "channel" });
     expect(setup().draft.model).toBe("autre");
   });
 
   // ------------------------------------------------------------------ le modèle (#1670)
 
-  const TO_CHOOSE = "Alpaga n’a pas pu choisir de modèle\u00a0: choisissez-en un dans les réglages de la Synthèse. Rien ne s’écrit avant.";
+  const TO_CHOOSE = "Aucun modèle n’est choisi\u00a0: choisissez-en un dans les réglages de la Synthèse. Rien ne s’écrit avant.";
   /** Les réglages rangés, avec ce modèle ; vide : aucun n'est encore choisi. */
   const using = (name: string): DigestConfig => ({ ...CONFIG, service: { ...CONFIG.service, model: name } });
   /** L'assistant rempli sans parler de modèle, « Activer » accepté : la clé attend sa fenêtre. */
@@ -458,6 +458,116 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(engine.models).toHaveLength(0);
   });
 
+  it("un état reçu entre la clé et le modèle : le manque est dit, puis retiré quand le modèle arrive", async () => {
+    await activate();
+    engine.events?.digest(enabled({ config: using("") }));
+    expect(setup().notice).toBe(TO_CHOOSE);
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    expect(setup().notice).toBeNull();
+    expect(model()).toBe("deepseek-v4");
+    // Réglages fermés : le message part aussi.
+    engine.events?.digest(waiting({ config: using("") }));
+    closeModal();
+    digestWindowGone();
+    engine.events?.digest(enabled({ config: using("") }));
+    expect(getState().toast).toBe(TO_CHOOSE);
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    expect(getState().toast).toBeNull();
+  });
+
+  it("le modèle manquant ne cache pas ce qui reste à enregistrer", async () => {
+    const kept = { config: using(""), pendingAddress: URL_A, hasKey: false };
+    await open(enabled(kept));
+    openDigestSetup();
+    editDigestDraft({ brief: "Autre consigne." });
+    const done = saveDigest();
+    editDigestDraft({ brief: "Encore une autre." });
+    engine.configures[0].resolve(enabled(kept));
+    await done;
+    const unsaved = setup().notice;
+    expect(unsaved).toMatch(/enregistrez de nouveau\.$/);
+    engine.events?.digest(enabled({ config: using("") }));
+    expect(setup().notice).toBe(`${TO_CHOOSE} ${unsaved}`);
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    expect(setup().notice).toBe(unsaved);
+  });
+
+  it("une autre clé confirmée, toujours sans modèle : ce que la clé d'avant a rendu s'efface, le manque est redit, la liste redemandée", async () => {
+    await activate();
+    engine.events?.digest(enabled({ config: using("") }));
+    engine.models[0].reject(new Error("le service a refusé la clé (401)."));
+    await settle();
+    expect(setup().modelsError).toBe("le service a refusé la clé (401).");
+    // « Changer la clé… » : la fenêtre s'ouvre, puis l'autre clé est confirmée.
+    engine.events?.digest(enabled({ config: using(""), pendingAddress: URL_A }));
+    editDigestDraft({ brief: "Autre consigne." });
+    expect(setup().notice).toBeNull();
+    engine.events?.digest(enabled({ config: using("") }));
+    expect(setup()).toMatchObject({ modelsError: null, notice: TO_CHOOSE, checking: true });
+    expect(engine.models).toHaveLength(2);
+  });
+
+  it("une autre clé confirmée : la réponse tardive obtenue avec la clé d'avant est laissée", async () => {
+    await activate();
+    engine.events?.digest(enabled({ config: using("") }));
+    engine.events?.digest(enabled({ config: using(""), pendingAddress: URL_A }));
+    editDigestDraft({ brief: "Autre consigne." });
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    engine.models[0].reject(new Error("le service a refusé la clé (401)."));
+    await settle();
+    expect(setup()).toMatchObject({ modelsError: null, checking: false });
+    expect(model()).toBe("deepseek-v4");
+    expect(engine.models).toHaveLength(1);
+  });
+
+  it("enregistré sans modèle, une clé attendant sa fenêtre : rien n'est dit du modèle avant la décision", async () => {
+    await open(enabled({ config: using(""), pendingAddress: URL_A }));
+    openDigestSetup();
+    editDigestDraft({ brief: "Autre consigne." });
+    const done = saveDigest();
+    expect(engine.configures[0].args[0]).toMatchObject({ service: { model: "" } });
+    engine.configures[0].resolve(enabled({ config: using(""), pendingAddress: URL_A }));
+    await done;
+    expect(getState().toast).toBe(`Réglages de la Synthèse enregistrés. ${DIGEST_KEY_WINDOW}`);
+    expect(engine.models).toHaveLength(0);
+    engine.events?.digest(enabled({ config: using("") }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getState().toast).toBe(TO_CHOOSE);
+  });
+
+  it("un modèle tapé puis effacé avant la clé : le moteur le choisira, et son choix est montré", async () => {
+    await activate();
+    editDigestDraft({ model: "m" });
+    editDigestDraft({ model: "" });
+    expect(setup().draft.model).toBeNull();
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    // Rien n'est saisi : la fenêtre se ferme, comme si le champ n'avait pas été touché.
+    expect(getState()).toMatchObject({ modal: null, view: "digest" });
+  });
+
+  it("un modèle rangé, puis effacé : le champ reste vide, clé confirmée ou en attente", async () => {
+    for (const pendingAddress of [null, URL_A]) {
+      await open(enabled({ pendingAddress }));
+      openDigestSetup();
+      editDigestDraft({ model: "" });
+      expect(setup().draft.model).toBe("");
+    }
+  });
+
+  it("un modèle pris dans la liste d'une adresse ne part pas vers une autre ; un nom tapé hors de la liste reste", async () => {
+    for (const [name, kept] of [["deepseek-v4", null], ["mon-modele", "mon-modele"]] as const) {
+      await open(enabled({ config: using("deepseek-v3.2") }));
+      openDigestSetup();
+      const check = checkDigestService();
+      engine.models[engine.models.length - 1].resolve(offer("deepseek-v3.2", "deepseek-v4"));
+      await check;
+      editDigestDraft({ model: name });
+      editDigestDraft({ baseUrl: URL_B });
+      expect(setup().draft.model).toBe(kept);
+      expect(model()).toBe(kept ?? "");
+    }
+  });
+
   it("au lancement, un modèle qui manque depuis avant : la vue le dit, aucun message ne le répète", async () => {
     await open(enabled({ config: using("") }));
     expect(digestStatus(getState().digest, null)).toMatchObject({ error: true, needsModel: true });
@@ -485,6 +595,19 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState()).toMatchObject({ modal: "digest", toast: null });
     expect(setup()).toMatchObject({ kind: "settings", saving: false, notice: TO_CHOOSE, checking: true, draft: { baseUrl: URL_A } });
     expect(engine.models.map((call) => call.args)).toEqual([[URL_A, ""]]);
+  });
+
+  it("de retour à l'adresse déjà confirmée, un modèle choisi entre la demande et sa réponse : l'état le plus récent compte", async () => {
+    const second: DigestConfig = { ...CONFIG, service: { ...CONFIG.service, baseUrl: URL_B } };
+    await open(enabled({ config: second, hasKey: false, pendingAddress: URL_B }));
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_A });
+    const done = saveDigest();
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    engine.configures[0].resolve(enabled({ config: using("") }));
+    await done;
+    expect(getState().modal).toBeNull();
+    expect(getState().toast).toBe("Réglages de la Synthèse enregistrés.");
   });
 
   it("de retour à l'adresse déjà confirmée, la fenêtre fermée avant la réponse : le message dit l'issue, puis le modèle à choisir", async () => {

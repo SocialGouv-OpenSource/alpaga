@@ -336,10 +336,15 @@ describe("brouillon de la Synthèse (#1023)", () => {
     const missing = "Choisissez ou saisissez un modèle.";
     expect(serviceBlocker(open, enabled({ config: unset }))).toBe(missing);
     expect(serviceBlocker({ ...open, model: "m" }, enabled({ config: unset }))).toBeNull();
-    // Vidé par l'agent : le modèle rangé ne passe pas à sa place.
-    expect(serviceBlocker({ ...draftFromConfig(CONFIG), model: " " }, enabled())).toBe(missing);
+    // Vidé par l'agent : le modèle rangé ne passe pas à sa place. Sa clé là, il ne se vide pas, même si une autre attend.
+    const emptied = { ...draftFromConfig(CONFIG), model: " " };
+    const pendingAddress = unset.service.baseUrl;
+    expect(serviceBlocker(emptied, enabled())).toBe(missing);
+    expect(serviceBlocker(emptied, enabled({ pendingAddress }))).toBe(missing);
+    expect(serviceBlocker(emptied, enabled({ hasKey: false, pendingAddress }))).toBeNull();
     for (const [what, digest, baseUrl] of [
-      ["clé en attente", enabled({ config: unset, hasKey: false, pendingAddress: unset.service.baseUrl }), open.baseUrl],
+      ["clé en attente", enabled({ config: unset, hasKey: false, pendingAddress }), open.baseUrl],
+      ["autre clé en attente", enabled({ config: unset, pendingAddress }), open.baseUrl],
       ["aucune clé", enabled({ config: unset, hasKey: false }), open.baseUrl],
       ["autre adresse", enabled(), "https://autre.exemple.fr"],
     ] as const) {

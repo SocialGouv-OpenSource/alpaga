@@ -644,6 +644,10 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(button("Enregistrer").disabled).toBe(true);
     expect(button("Essayer").disabled).toBe(true);
     expect(says("Choisissez ou saisissez un modèle.")).toBe(true);
+    // Dit aussi sous le champ : l'avis, en bas des réglages, est hors de l'écran.
+    expect(says("Aucun modèle n’est choisi. «\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose.")).toBe(true);
+    await check();
+    expect(says("Aucun modèle n’est choisi. 4 modèles proposés par le service.")).toBe(true);
     await type(field("Modèle"), "modele-saisi");
     expect(button("Enregistrer").disabled).toBe(false);
     expect(button("Essayer").disabled).toBe(false);
@@ -667,6 +671,81 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(says("D’après le service, ce modèle ne convient pas à la Synthèse")).toBe(true);
     // Signalé, pas interdit.
     expect(button("Enregistrer").disabled).toBe(false);
+  });
+
+  it("un bout de nom laissé dans le champ n'est pas un modèle du service : l'écran le dit", async () => {
+    await start(using("deepseek-v3.2"));
+    await check();
+    expect(says("4 modèles proposés par le service. Tapez pour chercher, ou saisissez un autre nom.")).toBe(true);
+    await type(field("Modèle"), "deep");
+    expect(options()).toHaveLength(2);
+    expect(says("4 modèles proposés par le service. «\u00a0deep\u00a0» n’en fait pas partie\u00a0: il sera demandé tel quel.")).toBe(true);
+    await type(field("Modèle"), "");
+    expect(says("n’en fait pas partie")).toBe(false);
+  });
+
+  it("l'assistant resté ouvert, la clé confirmée sans modèle : « Activer » attend le modèle, et dit où le choisir", async () => {
+    await startWizard();
+    await type(field("Adresse du service"), URL_A);
+    await goTo(5);
+    await click(button("Activer"));
+    // Une saisie pendant la demande garde l'assistant ouvert.
+    await act(async () => store.editDigestDraft({ schedule: { kind: "every", hours: 2 } }));
+    const waiting: DigestState = { ...using(""), hasKey: false, pendingAddress: URL_A };
+    await act(async () => engine.configures[0].resolve(waiting));
+    await flush();
+    expect(button("Activer").disabled).toBe(false);
+    await act(async () => engine.events?.digest(using("")));
+    expect(store.getState().toast).toMatch(/^Aucun modèle n’est choisi/);
+    expect(sent().models).toEqual([]);
+    expect(button("Activer").disabled).toBe(true);
+    expect(says("Choisissez ou saisissez un modèle. Revenez à l’étape 2, «\u00a0Le service\u00a0».")).toBe(true);
+    await goTo(1);
+    await type(field("Modèle"), "mistral-large");
+    await goTo(5);
+    expect(button("Activer").disabled).toBe(false);
+  });
+
+  it("la liste au clavier : l'option désignée est amenée à l'écran ; une frappe la libère, et Entrée garde alors le nom tapé", async () => {
+    const seen: (string | null | undefined)[] = [];
+    // jsdom ne déroule rien : l'essai note ce que le champ demande d'amener à l'écran.
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.firstChild?.textContent);
+    };
+    const press = (key: string) =>
+      act(async () => void field("Modèle").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    const designated = () => document.querySelector('[role="option"][aria-selected="true"]')?.firstChild?.textContent ?? null;
+    try {
+      await start(using(""));
+      await check();
+      await press("ArrowDown");
+      await press("ArrowDown");
+      expect(designated()).toBe("deepseek-v3.2");
+      expect(seen).toEqual(["mistral-large", "deepseek-v3.2"]);
+      seen.length = 0;
+      await type(field("Modèle"), "deep");
+      expect(options()).toEqual(["deepseek-v3.2", "deepseek-v4-pro"]);
+      expect(designated()).toBeNull();
+      // Rien n'est désigné : la liste elle-même est amenée à l'écran.
+      expect(seen).toHaveLength(1);
+      await press("Enter");
+      expect(field("Modèle").value).toBe("deep");
+      expect(options()).toEqual([]);
+      // Rouverte sans rien taper, elle montre tout de nouveau.
+      await click(field("Modèle"));
+      expect(options()).toHaveLength(4);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("un clic dans la liste laisse le focus au champ", async () => {
+    await start(ENABLED);
+    await check();
+    await click(field("Modèle"));
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    document.querySelector('[role="option"]')!.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
   });
 
   it("un DeepSeek plus récent est proposé, pas pris ; choisi, il reste à enregistrer, et son bouton reste en place", async () => {

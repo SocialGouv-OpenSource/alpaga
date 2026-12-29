@@ -129,11 +129,16 @@ describe("démo ?synthese-assistant (#1023)", () => {
     expect((await confirmed(backend, unset)).config?.service.model).toBe("deepseek-v4-pro");
     // La clé et le modèle arrivent dans le même état : jamais l'une sans l'autre.
     expect(events.filter((state) => state.hasKey).map((state) => state.config?.service.model)).toEqual(["deepseek-v4-pro"]);
-    // L'adresse rangée et sa clé là, le modèle est exigé.
+    // La clé de l'adresse là, un modèle rangé ne s'efface pas, même quand une autre clé attend ; elle ne le remplace pas.
     await expect(reply(backend.digestConfigure(config(unset)))).rejects.toThrow("Modèle refusé\u00a0: il est vide.");
-    // Une nouvelle clé ne le remplace pas.
     await reply(backend.digestConfigure(config()));
-    await reply(backend.digestRequestKey());
+    const asked = backend.digestRequestKey();
+    await vi.advanceTimersByTimeAsync(100);
+    expect((await asked).pendingAddress).toBe("https://modeles.exemple.fr");
+    const refused = expect(backend.digestConfigure(config(unset))).rejects.toThrow("Modèle refusé\u00a0: il est vide.");
+    await vi.advanceTimersByTimeAsync(300);
+    await refused;
+    expect((await backend.digestState()).pendingAddress).toBe("https://modeles.exemple.fr");
     expect((await backend.digestState()).config?.service.model).toBe("modele-rapide");
     // Le conseil : rien pour une autre famille ni pour le plus récent, le plus récent pour un ancien ou sans choix.
     const url = "https://modeles.exemple.fr";

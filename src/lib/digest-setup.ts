@@ -315,9 +315,17 @@ function modelBlocker(name: string): string | null {
 export function serviceBlocker(draft: DigestDraft, digest: DigestState): string | null {
   const address = urlBlocker(draft.baseUrl);
   if (address !== null) return address;
-  const model = draftModel(draft, digest.config);
-  return model === "" && keyBlocker(digest, draft.baseUrl) !== null ? null : modelBlocker(model);
+  return chosenLater(draft, digest) ? null : modelBlocker(draftModel(draft, digest.config));
 }
+
+/**
+ * Aucun modèle, et la clé reste à confirmer : le moteur en choisira un à sa confirmation. Un modèle
+ * rangé dont la clé est là ne se vide pas, même si une autre clé attend : il sert encore.
+ */
+export const chosenLater = (draft: DigestDraft, digest: DigestState): boolean =>
+  draftModel(draft, digest.config) === "" &&
+  keyBlocker(digest, draft.baseUrl) !== null &&
+  !(digest.hasKey && sameAddress(digest, draft.baseUrl) && !!digest.config?.service.model);
 
 /** Ce qui empêche une synthèse d’essai : la clé, puis le modèle ; `null` : rien. */
 export const trialBlocker = (draft: DigestDraft, digest: DigestState): string | null =>
@@ -358,6 +366,9 @@ export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngi
     // Un canal quitté depuis l’étape des canaux peut avoir vidé le choix : « Activer » le dit, et où le refaire.
     const scope = scopeBlocker(draft);
     if (scope !== null) return `${scope} Revenez à l’étape 3, «\u00a0Les canaux\u00a0».`;
+    // La clé confirmée sans modèle, l’assistant resté ouvert : le modèle manque, et le moteur ne le choisira plus.
+    const service = serviceBlocker(draft, digest);
+    if (service !== null) return `${service} Revenez à l’étape 2, «\u00a0Le service\u00a0».`;
     return scheduleBlocker(draft) ?? (engine.state?.installed ? null : NOT_INSTALLED);
   }
   return null;

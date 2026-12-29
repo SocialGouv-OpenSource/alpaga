@@ -11,6 +11,7 @@ import {
   briefBlocker,
   channelGroups,
   chars,
+  chosenLater,
   DEFAULT_DAILY,
   draftChanged,
   draftModel,
@@ -335,8 +336,9 @@ function ModelChoice({ setup }: FieldsProps) {
   const id = useId();
   const { draft, models } = setup;
   const kept = draftModel(draft, digest.config);
-  const later = kept === "" && keyBlocker(digest, draft.baseUrl) !== null;
-  const unfit = !!models?.models.some((model) => model.id === kept && model.tools === false);
+  const later = chosenLater(draft, digest);
+  const listed = models?.models.find((model) => model.id === kept);
+  const unfit = listed?.tools === false;
   return (
     <div>
       <label className="label" htmlFor={id}>
@@ -350,12 +352,17 @@ function ModelChoice({ setup }: FieldsProps) {
         describedBy={`${id}-hint${unfit ? ` ${id}-unfit` : ""}`}
         onChange={(model) => editDigestDraft({ model })}
       />
-      <p className="field-hint" id={`${id}-hint`}>
-        {models
-          ? `${plural(models.models.length, "modèle proposé", "modèles proposés")} par le service. Tapez pour chercher, ou saisissez un autre nom.`
-          : later
+      <p className="field-hint" id={`${id}-hint`} style={{ overflowWrap: "anywhere" }}>
+        {kept === "" && !later && "Aucun modèle n’est choisi. "}
+        {!models
+          ? later
             ? `${MODEL_AT_KEY}\u00a0: le modèle DeepSeek le plus récent du service. Vous pouvez aussi en saisir un.`
-            : "«\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose."}
+            : "«\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose."
+          : `${plural(models.models.length, "modèle proposé", "modèles proposés")} par le service. ${
+              listed || kept === ""
+                ? "Tapez pour chercher, ou saisissez un autre nom."
+                : `«\u00a0${kept}\u00a0» n’en fait pas partie\u00a0: il sera demandé tel quel.`
+            }`}
       </p>
       <div role="status">
         {unfit && (

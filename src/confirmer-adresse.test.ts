@@ -135,7 +135,11 @@ describe("fenêtre de confirmation de l'adresse (#1033)", () => {
     );
     keyField().value = "cle-saisie";
     buttonNamed("Confirmer collecte.exemple.net").click();
-    expect(document.getElementById("confirm-status")?.textContent).toBe("Enregistrement en cours\u00a0: il peut prendre quelques secondes.");
+    expect(document.getElementById("confirm-status")?.textContent).toBe(
+      "Enregistrement en cours\u00a0: il peut prendre quelques secondes. Fermer la fenêtre ne l’arrête pas.",
+    );
+    // « Échap ferme la fenêtre sans décider » n'est plus vrai.
+    expect(document.body.textContent).not.toContain("sans décider");
     buttonNamed("Confirmer collecte.exemple.net").click();
     buttonNamed("Refuser cette adresse").click();
     expect(invoke.mock.calls.filter(([cmd]) => cmd === "plugin:digest-confirm|decide")).toHaveLength(1);
@@ -184,6 +188,7 @@ describe("fenêtre de confirmation de l'adresse (#1033)", () => {
 
   it("Entrée dans le champ et Échap ne décident rien ; Échap ferme", async () => {
     await open({ baseUrl: PIEGE, confirmed: null, token: TOKEN });
+    expect(document.body.textContent).toContain("Échap ferme la fenêtre sans décider");
     await armed();
     keyField().value = "cle-saisie";
     keyField().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));

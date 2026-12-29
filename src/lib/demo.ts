@@ -2050,9 +2050,9 @@ export function createDemoBackend(): Backend {
       const checked = demoChecked(config, channels, digest.config);
       if ("refusal" in checked) throw new Error(checked.refusal);
       const url = checked.config.service.baseUrl;
-      // L'adresse rangée et sa clé là, un modèle est exigé ; tant qu'une clé est à confirmer, non.
-      const settled = digestKeyFor === url && digest.pendingAddress !== url && digest.config?.service.baseUrl === url;
-      if (settled && !checked.config.service.model) throw new Error("Modèle refusé\u00a0: il est vide.");
+      // Un modèle rangé ne s'efface pas tant que la clé de son adresse est là, comme dans le moteur.
+      const chosen = digest.config?.service.baseUrl === url && !!digest.config.service.model;
+      if (digestKeyFor === url && chosen && !checked.config.service.model) throw new Error("Modèle refusé\u00a0: il est vide.");
       // De nouveaux réglages arrêtent ce qui tourne : un aperçu en cours est refusé.
       digestHalted();
       // Une adresse autre que la confirmée attend la fenêtre ; déjà en attente (une nouvelle clé
