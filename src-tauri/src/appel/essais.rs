@@ -660,7 +660,8 @@ async fn line_with(patience: Patience) -> Line<impl Deref<Target = MatrixMockSer
     let pump = window.clone();
     tokio::spawn(async move {
         while let Some(raw) = pump.handle.recv().await {
-            let message: Value = serde_json::from_str(&raw).unwrap();
+            let mut message: Value = serde_json::from_str(&raw).unwrap();
+            pump.progress.lock().unwrap().add_unread(&mut message);
             pump.progress.lock().unwrap().driver_says(&message);
             pump.posted.lock().unwrap().push(message);
         }
@@ -1241,14 +1242,41 @@ async fn une_cle_ecartee_ne_va_pas_a_la_page_et_le_pilote_a_sa_reponse() {
     assert_eq!(answers, [expected]);
 }
 
-/// Personne à qui écrire : la page a sa réponse, et rien ne part.
+/// Personne à qui écrire : la page a sa réponse, et rien ne part. Un appareil qu'on n'a pas
+/// pu relire y figure parmi les manqués, pour qu'elle réessaie.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sans_destinataire_signe_la_page_a_sa_reponse_et_rien_ne_part() {
     let mut line = line().await;
     let data = json!({ "type": KEYS_KIND, "messages": { "@autre:localhost": { "AUTRE": {} } } });
     let id = line.ask("send_to_device", data);
-    assert_eq!(line.answer(&id).await, json!({}));
+    assert_eq!(line.answer(&id).await, json!({ "failures": { "@autre:localhost": ["AUTRE"] } }));
     assert_eq!(banc::written(&line.server, "/sendToDevice/").await.len(), 0);
+}
+
+#[test]
+fn les_destinataires_pas_relus_s_ajoutent_aux_manques_du_pilote() {
+    let unread = || BTreeMap::from([("@autre:exemple.fr".to_owned(), vec!["AUTRE".to_owned()])]);
+    let mut progress = Progress::default();
+    progress.unread.insert("envoi".into(), unread());
+    let mut other = json!({ "requestId": "ailleurs", "response": {} });
+    assert!(!progress.add_unread(&mut other));
+
+    let mut answered = json!({ "requestId": "envoi", "response": { "failures": { "@autre:exemple.fr": ["SEUL"] } } });
+    assert!(progress.add_unread(&mut answered));
+    assert_eq!(answered["response"]["failures"], json!({ "@autre:exemple.fr": ["SEUL", "AUTRE"] }));
+    // Une fois seulement.
+    assert!(!progress.add_unread(&mut answered));
+
+    progress.unread.insert("envoi".into(), unread());
+    let mut clean = json!({ "requestId": "envoi", "response": {} });
+    assert!(progress.add_unread(&mut clean));
+    assert_eq!(clean["response"]["failures"], json!({ "@autre:exemple.fr": ["AUTRE"] }));
+
+    // En erreur, la page renvoie déjà à tous.
+    progress.unread.insert("envoi".into(), unread());
+    let mut failed = json!({ "requestId": "envoi", "response": { "error": { "message": "non" } } });
+    assert!(!progress.add_unread(&mut failed));
+    assert!(progress.unread.is_empty());
 }
 
 /// Le pilote lit aussi un tableau à la place d'un objet : seule la forme prévue passe.

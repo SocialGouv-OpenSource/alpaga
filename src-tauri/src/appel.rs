@@ -222,6 +222,9 @@ struct Progress {
     heard: Option<mpsc::UnboundedSender<String>>,
     /// Notre dernière entrée neuve, dont on attend le retour à la page.
     returning: Option<Return>,
+    /// Les destinataires pas relus d'un envoi de clés parti aux autres, par numéro de
+    /// demande : à ajouter à la réponse du pilote.
+    unread: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// Par où notre présence revient du serveur à la page.
@@ -375,6 +378,28 @@ impl Progress {
 
     /// Un message du pilote pour la page : la réponse à une de ses demandes, ou des
     /// événements du salon.
+    /// La réponse du pilote à un envoi de clés : les destinataires qu'on n'a pas pu relire
+    /// s'ajoutent à ses manqués, et la page leur renvoie la clé. Une réponse en erreur les
+    /// fait déjà tous renvoyer. Vrai quand la réponse a changé.
+    fn add_unread(&mut self, message: &mut Value) -> bool {
+        if message.get("response").is_none() {
+            return false;
+        }
+        let Some(unread) = message["requestId"].as_str().and_then(|id| self.unread.remove(id)) else { return false };
+        let response = &mut message["response"];
+        if response.get("error").is_some() {
+            return false;
+        }
+        for (user, devices) in unread {
+            let missed = &mut response["failures"][user.as_str()];
+            match missed.as_array_mut() {
+                Some(list) => list.extend(devices.into_iter().map(Value::from)),
+                None => *missed = json!(devices),
+            }
+        }
+        true
+    }
+
     fn driver_says(&mut self, message: &Value) -> Next {
         if message.get("response").is_some() {
             return self.answered(message);
@@ -978,9 +1003,17 @@ async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -
         }
     };
     let judged = async move {
-        while let Some((raw, data)) = waiting.recv().await {
-            if keys.admit(&data).await.is_ok() && !deliver.lock().unwrap()(&raw) {
-                break;
+        while let Some(first) = waiting.recv().await {
+            // Les clés arrivées pendant qu'on jugeait les précédentes.
+            let mut batch = vec![first];
+            while let Ok(next) = waiting.try_recv() {
+                batch.push(next);
+            }
+            keys.read_ahead(batch.iter().map(|(_, data)| data)).await;
+            for (raw, data) in batch {
+                if keys.admit(&data).await.is_ok() && !deliver.lock().unwrap()(&raw) {
+                    return;
+                }
             }
         }
     };
@@ -997,11 +1030,14 @@ fn key_for_page(raw: &str) -> Option<Value> {
 
 /// Un message du pilote, pour la page. Faux si elle n'est plus là.
 fn from_driver(app: &AppHandle, widget_id: &str, raw: &str) -> bool {
-    if let Ok(message) = serde_json::from_str::<Value>(raw) {
-        note_failure(&message);
-        update(app, widget_id, |call| call.progress.driver_says(&message));
-    }
-    post(app, raw)
+    let Ok(mut message) = serde_json::from_str::<Value>(raw) else { return post(app, raw) };
+    note_failure(&message);
+    let mut completed = false;
+    update(app, widget_id, |call| {
+        completed = call.progress.add_unread(&mut message);
+        call.progress.driver_says(&message)
+    });
+    if completed { post(app, &message.to_string()) } else { post(app, raw) }
 }
 
 /// Un message de la page : pour l'app, ou pour le pilote.
@@ -1277,11 +1313,21 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
         let Some(room) = desk.room() else { break };
         if written == Written::Keys {
             let devices = devices.get_or_insert_with(|| Devices::new(room.clone()));
-            if !devices.recipients(&mut message["data"]["messages"]).await {
+            let some = devices.recipients(&mut message["data"]["messages"]).await;
+            let unread = devices.unread();
+            if !some {
                 // Personne à qui écrire : la page a sa réponse, et rien ne part.
-                message["response"] = json!({});
+                message["response"] = if unread.is_empty() { json!({}) } else { json!({ "failures": unread }) };
                 desk.post(&message.to_string());
                 continue;
+            }
+            if !unread.is_empty()
+                && let Some(id) = message["requestId"].as_str()
+            {
+                desk.update(|progress, _| {
+                    progress.unread.insert(id.to_owned(), unread);
+                    Next::Nothing
+                });
             }
         }
         // La clé d'une entrée : ce que le serveur dit d'elle doit être à jour.

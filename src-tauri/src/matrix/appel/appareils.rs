@@ -13,7 +13,7 @@
 mod essais;
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     pin::Pin,
     time::Duration,
 };
@@ -73,6 +73,8 @@ impl Discarded {
 /// Ce que l'état de vérification d'un message dit de l'appareil qui l'envoie.
 enum Standing {
     Signed,
+    /// Vérifié : par son propriétaire et nous, ou sur cet appareil seulement.
+    Verified,
     Changed,
     Unsigned,
     /// Ses clés n'étaient pas encore lues ici.
@@ -81,9 +83,8 @@ enum Standing {
 
 fn standing(state: &VerificationState) -> Standing {
     match state {
-        VerificationState::Verified | VerificationState::Unverified(VerificationLevel::UnverifiedIdentity) => {
-            Standing::Signed
-        }
+        VerificationState::Verified => Standing::Verified,
+        VerificationState::Unverified(VerificationLevel::UnverifiedIdentity) => Standing::Signed,
         VerificationState::Unverified(VerificationLevel::VerificationViolation) => Standing::Changed,
         VerificationState::Unverified(
             VerificationLevel::UnsignedDevice | VerificationLevel::None(DeviceLinkProblem::MissingDevice),
@@ -100,18 +101,34 @@ pub(crate) struct Devices {
     /// Les appareils que le serveur a déjà montrés à une relecture, pendant cet appel : ils
     /// ne sont plus relus.
     read: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
+    /// Les relectures faites d'avance pour les clés en attente : pas refaites pour elles,
+    /// même ratées.
+    tried: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
+    /// Les destinataires du dernier envoi écartés faute d'avoir pu les relire (compte, puis
+    /// appareils) : à réessayer. Un appareil relu et sans signature n'en est pas.
+    unread: BTreeMap<String, Vec<String>>,
 }
 
 impl Devices {
     pub(crate) fn new(room: Room) -> Self {
-        Self { room, read: BTreeSet::new() }
+        Self { room, read: BTreeSet::new(), tried: BTreeSet::new(), unread: BTreeMap::new() }
+    }
+
+    /// Les destinataires pas relus du dernier envoi, rendus une fois.
+    pub(crate) fn unread(&mut self) -> BTreeMap<String, Vec<String>> {
+        std::mem::take(&mut self.unread)
+    }
+
+    async fn member(&self, user: &UserId) -> bool {
+        let member = self.room.get_member_no_sync(user).await.ok().flatten();
+        member.is_some_and(|member| *member.membership() == MembershipState::Join)
     }
 
     /// La clé curve25519 de cet appareil, s'il est connu et signé par son propriétaire.
     async fn signed(&self, user: &UserId, device: &DeviceId) -> Option<String> {
         let encryption = self.room.client().encryption();
         let found = encryption.get_device(user, device).await.ok()??;
-        if !(found.is_verified() || found.is_cross_signed_by_owner()) {
+        if !found.is_cross_signed_by_owner() {
             return None;
         }
         let identity = encryption.get_user_identity(user).await.ok()?;
@@ -125,8 +142,8 @@ impl Devices {
     /// la fois. Une relecture ratée (délai, réseau) ne compte pas : une prochaine clé la
     /// retente.
     async fn read(&mut self, unknown: &[(OwnedUserId, OwnedDeviceId)]) {
-        let users: BTreeSet<&OwnedUserId> =
-            unknown.iter().filter(|pair| !self.read.contains(*pair)).map(|(user, _)| user).collect();
+        let done = |pair| self.read.contains(pair) || self.tried.contains(pair);
+        let users: BTreeSet<&OwnedUserId> = unknown.iter().filter(|pair| !done(pair)).map(|(user, _)| user).collect();
         let encryption = self.room.client().encryption();
         let queries = users.iter().map(|user| tokio::time::timeout(READ, encryption.request_user_identity(user)));
         let answers = join_all(queries).await;
@@ -168,10 +185,18 @@ impl Devices {
             }
         }
         self.read(&unknown).await;
+        self.unread.clear();
         let mut kept = Map::new();
-        let mut signed = 0;
+        let (mut signed, mut unsigned, mut unread) = (0, 0, 0);
         for (user, device) in &asked {
             if self.signed(user, device).await.is_none() {
+                // Relu et toujours sans signature, ou pas relu du tout.
+                if self.read.contains(&(user.clone(), device.clone())) {
+                    unsigned += 1;
+                } else {
+                    unread += 1;
+                    self.unread.entry(user.to_string()).or_default().push(device.to_string());
+                }
                 continue;
             }
             let content = messages[user.as_str()][device.as_str()].clone();
@@ -187,11 +212,14 @@ impl Devices {
             .flatten()
             .map(|(_, devices)| devices.as_object().map_or(1, Map::len))
             .sum();
-        if total > signed {
-            tracing::warn!(
-                "appel : {} destinataire(s) sans la clé : appareil non signé par son propriétaire",
-                total - signed
-            );
+        if unsigned > 0 {
+            tracing::warn!("appel : {unsigned} destinataire(s) sans la clé : appareil non signé par son propriétaire");
+        }
+        if unread > 0 {
+            tracing::warn!("appel : {unread} destinataire(s) sans la clé : appareil pas relu");
+        }
+        if total > asked.len() {
+            tracing::warn!("appel : {} destinataire(s) mal désigné(s), « * » compris : retirés", total - asked.len());
         }
         *messages = Value::Object(kept);
         signed > 0
@@ -220,6 +248,27 @@ impl Inbox {
         Self { devices: Devices::new(room), heard, kept: VecDeque::new(), discarded: 0 }
     }
 
+    /// Les appareils de plusieurs clés en attente, relus tous à la fois avant de les juger :
+    /// la file attend une relecture, et non une par clé. Comme à la réception, seuls les
+    /// comptes des membres du salon sont relus.
+    pub(crate) async fn read_ahead<'a>(&mut self, keys: impl ExactSizeIterator<Item = &'a Value>) {
+        self.devices.tried.clear();
+        if keys.len() < 2 {
+            return;
+        }
+        let mut unknown = Vec::new();
+        for data in keys {
+            let Some(sender) = data["sender"].as_str().and_then(|sender| UserId::parse(sender).ok()) else { continue };
+            let Some(device) = data["content"]["member"]["claimed_device_id"].as_str() else { continue };
+            let device: OwnedDeviceId = device.into();
+            if self.devices.signed(&sender, &device).await.is_none() && self.devices.member(&sender).await {
+                unknown.push((sender, device));
+            }
+        }
+        self.devices.read(&unknown).await;
+        self.devices.tried.extend(unknown);
+    }
+
     /// Cette clé, telle que le pilote la donne à la page (`type`, `sender`,
     /// `content`), y va-t-elle ?
     pub(crate) async fn admit(&mut self, data: &Value) -> Result<(), Discarded> {
@@ -237,6 +286,11 @@ impl Inbox {
         let device = self.announced(&data["content"], &encryption)?;
         match standing(&encryption.verification_state) {
             Standing::Signed => Ok(()),
+            // Vérifié sur cet appareil seulement ne suffit pas : la signature se relit.
+            Standing::Verified => match self.devices.signed(&encryption.sender, device).await {
+                Some(_) => Ok(()),
+                None => Err(Discarded::Unsigned),
+            },
             Standing::Changed => Err(Discarded::Changed),
             Standing::Unsigned => Err(Discarded::Unsigned),
             Standing::Unread => self.read_again(&encryption, device).await,
@@ -269,8 +323,7 @@ impl Inbox {
             return Err(Discarded::Unsigned);
         };
         let sender = &encryption.sender;
-        let member = self.devices.room.get_member_no_sync(sender).await.ok().flatten();
-        if !member.is_some_and(|member| *member.membership() == MembershipState::Join) {
+        if !self.devices.member(sender).await {
             return Err(Discarded::Stranger);
         }
         let mut found = self.devices.signed(sender, device).await;

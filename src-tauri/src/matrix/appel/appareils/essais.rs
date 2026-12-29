@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use matrix_sdk::{
     Client,
+    encryption::LocalTrust,
     ruma::{events::ToDeviceEventType, room_id, serde::Raw, to_device::DeviceIdOrAllDevices},
     test_utils::{
         mocks::MatrixMockServer,
@@ -74,15 +75,13 @@ async fn judge(room: &Room, sender: &str, content: Value, encryption: Option<Enc
     Inbox::hearing(room.clone(), Box::pin(heard)).admit(&given(sender, &content)).await
 }
 
-/// Témoin des essais qui suivent : une clé en règle passe, que son propriétaire soit
-/// vérifié ou non.
+/// Témoin des essais qui suivent : une clé en règle passe. Celle d'un compte vérifié est
+/// jouée avec ses vrais appareils (`une_identite_changee_ne_recoit_pas_la_cle`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_cle_d_un_appareil_signe_passe() {
     let (_server, _bench, room) = call_room().await;
-    for state in [VerificationState::Verified, SIGNED] {
-        let encryption = from(OTHER, "AUTRE", state);
-        assert_eq!(judge(&room, OTHER, content("AUTRE", ROOM), Some(encryption)).await, Ok(()));
-    }
+    let encryption = from(OTHER, "AUTRE", SIGNED);
+    assert_eq!(judge(&room, OTHER, content("AUTRE", ROOM), Some(encryption)).await, Ok(()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -239,6 +238,40 @@ async fn la_cle_d_un_nouvel_arrivant_ne_passe_que_d_un_appareil_signe() {
     }
 }
 
+/// Une vérification faite sur cet appareil seul ne vaut pas la signature du propriétaire : un
+/// appareil signé par son propriétaire, la même règle partout, à l'envoi comme à la réception.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_appareil_verifie_ici_sans_signature_est_refuse_dans_les_deux_sens() {
+    let server = mock_server().await;
+    let bench = banc::signed_session(&server).await;
+    let alpaga = bench.service.client().await.unwrap();
+    let mut page = banc::page_on(&server, bench).await;
+    sync(page.bench(), &server, room_with(&["@nu:localhost"])).await;
+    let room = alpaga.get_room(room_id!("!salon:localhost")).unwrap();
+    let mut inbox = Inbox::new(room.clone());
+    let wanted = [format!("org.matrix.msc3819.receive.to_device:{KIND}")];
+    page.reply("capabilities", serde_json::json!({ "capabilities": wanted })).await;
+    page.reply("notify_capabilities", serde_json::json!({})).await;
+
+    let bare = peer(&server, "@nu:localhost", "NU", false).await;
+    let user = bare.user_id().unwrap();
+    alpaga.encryption().request_user_identity(user).await.expect("lecture de ses appareils");
+    let device = alpaga.encryption().get_device(user, "NU".into()).await.unwrap().expect("appareil lu");
+    device.set_local_trust(LocalTrust::Verified).await.expect("vérification locale");
+    let mut messages = serde_json::json!({ "@nu:localhost": { "NU": {} } });
+    let sent = Devices::new(room).recipients(&mut messages).await;
+
+    send_key(&server, &alpaga, &bare, &content("NU", ROOM)).await;
+    let message = loop {
+        let message = page.next().await;
+        if message["api"] == "toWidget" && message["action"] == "send_to_device" {
+            break message;
+        }
+    };
+    let received = inbox.admit(&message["data"]).await;
+    assert_eq!((sent, received), (false, Err(Discarded::Unsigned)));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_cle_ne_va_qu_aux_appareils_signes_par_leur_proprietaire() {
     let server = mock_server().await;
@@ -253,8 +286,11 @@ async fn la_cle_ne_va_qu_aux_appareils_signes_par_leur_proprietaire() {
         "@nu:localhost": { "NU": { "a": 2 } },
         "@inconnu:localhost": { "X": { "a": 3 } },
     });
-    assert!(Devices::new(room.clone()).recipients(&mut messages).await);
+    let mut devices = Devices::new(room.clone());
+    assert!(devices.recipients(&mut messages).await);
     assert_eq!(messages, serde_json::json!({ "@signe:localhost": { "SIGNE": { "a": 1 } } }));
+    // À réessayer : l'appareil pas relu, et non celui qu'on a relu sans signature.
+    assert_eq!(devices.unread(), BTreeMap::from([("@inconnu:localhost".to_owned(), vec!["X".to_owned()])]));
 
     let mut nobody = serde_json::json!({ "@nu:localhost": { "NU": {} } });
     assert!(!Devices::new(room).recipients(&mut nobody).await);
@@ -306,6 +342,35 @@ async fn une_relecture_ratee_se_retente_a_la_cle_suivante() {
         assert!(since.elapsed() < Duration::from_secs(4), "{case}\u{a0}: {:?}", since.elapsed());
         assert_eq!(inbox.admit(&data).await, Ok(()), "{case}");
     }
+}
+
+/// Plusieurs clés en attente de comptes pas encore lus : une seule attente, pas une par clé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_relectures_des_cles_en_attente_ne_s_ajoutent_pas() {
+    let server = mock_server().await;
+    let bench = banc::signed_session(&server).await;
+    let users = ["@un:localhost", "@deux:localhost", "@trois:localhost"];
+    sync(&bench, &server, room_with(&users)).await;
+    let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
+    Mock::given(path_regex("/keys/query$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})).set_delay(READ * 3))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let content = content("NEUF", ROOM);
+    let data = users.map(|user| given(user, &content));
+    let heard = users.map(|user| {
+        let unread = VerificationState::Unverified(VerificationLevel::UnsignedDevice);
+        heard(user, &content, Some(from(user, "NEUF", unread)))
+    });
+    let mut inbox = Inbox::hearing(room, Box::pin(futures_util::stream::iter(heard)));
+
+    let since = std::time::Instant::now();
+    inbox.read_ahead(data.iter()).await;
+    for key in &data {
+        assert_eq!(inbox.admit(key).await, Err(Discarded::Unsigned));
+    }
+    assert!(since.elapsed() < READ * 2, "{:?}", since.elapsed());
 }
 
 /// La relecture ne suffit pas : la clé du message doit être celle de l'appareil relu.
@@ -376,6 +441,8 @@ async fn une_identite_changee_ne_recoit_pas_la_cle() {
 
     let mut before = asked.clone();
     assert!(Devices::new(room.clone()).recipients(&mut before).await);
+    let checked = from("@signe:localhost", "SIGNE", VerificationState::Verified);
+    assert_eq!(judge(&room, "@signe:localhost", content("SIGNE", ROOM), Some(checked)).await, Ok(()));
 
     other.encryption().reset_cross_signing().await.expect("nouvelle identité");
     assert!(read().await.has_verification_violation());
