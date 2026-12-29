@@ -1,9 +1,9 @@
 // Panneau de droite : fil de discussion, recherche et mentions, messages enregistrés, membres,
 // fichiers et messages épinglés d’un canal.
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
-import { focusBeforeRemoval, usePanelFocus } from "../lib/focus";
+import { focusBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
 import { formatSize } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
@@ -16,6 +16,7 @@ import {
   goToMessage,
   loadFiles,
   loadMembers,
+  notify,
   openChannel,
   openModal,
   removeMember,
@@ -620,13 +621,34 @@ function MemberRow({
     (r) => r !== m.role && (r !== "admin" || myRole === "admin"),
   );
   const removeLabel = m.invited ? "Annuler l’invitation" : team ? "Retirer de l’équipe" : "Retirer du canal";
+  // Un droit retiré pendant que la ligne est ouverte (#1681) : sans « ⋯ » pour la refermer, elle
+  // resterait vide.
+  const manageable = m.canChangeRole || m.canRemove;
+  useEffect(() => {
+    if (!manageable) setOpen(false);
+  }, [manageable]);
+  // Où se lit un refus tardif (#1688) : dans la ligne tant qu’elle est ouverte et affichée ;
+  // refermée par « ⋯ » ou par un droit perdu, démontée (panneau fermé, personne écartée par le
+  // filtre), en bandeau. Le refus arrive après des rendus dont `run` ne sait rien : une référence,
+  // remise à faux dès que la ligne change ou s’en va.
+  const shownNow = useRef(false);
+  useLayoutEffect(() => {
+    shownNow.current = open && manageable;
+    return () => {
+      shownNow.current = false;
+    };
+  }, [open, manageable]);
+  // Un premier clic ne vaut que pour les rôles d’alors : changés, il se redemande.
+  useEffect(() => setConfirm(null), [myRole, m.role]);
 
   const run = async (action: () => Promise<string | null>) => {
     setBusy(true);
     setError(null);
     const failure = await action();
     setBusy(false);
-    if (failure) setError(failure);
+    // Refermée ou démontée depuis : le refus se lit en bandeau. Ouverte : dans la ligne.
+    if (failure && !shownNow.current) notify(failure);
+    else if (failure) setError(failure);
     else {
       setOpen(false);
       setConfirm(null);
@@ -655,7 +677,7 @@ function MemberRow({
           </span>
         )}
         {m.role !== "member" && <span className="role-tag">{ROLE_LABEL[m.role]}</span>}
-        {(m.canChangeRole || m.canRemove) && (
+        {manageable && (
           <button
             type="button"
             className="member-more"
@@ -725,13 +747,23 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
   const [data, setData] = useState<{ roomId: string; members: Members } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  // Un droit retiré emporte ses boutons (#1681) : le focus, s’il était sur l’un d’eux, va au titre
+  // du panneau. Ailleurs dans la page, il ne bouge pas.
+  const hadFocus = useRef(false);
+  useEffect(() => {
+    if (hadFocus.current && focusIsLost()) document.querySelector<HTMLElement>(".rhs-title")?.focus();
+  }, [data]);
 
   useEffect(() => {
     if (!roomId) return;
     let alive = true;
     setError(null);
     loadMembers(roomId).then(
-      (members) => alive && setData({ roomId, members }),
+      (members) => {
+        if (!alive) return;
+        hadFocus.current = !!document.activeElement?.closest(".rhs");
+        setData({ roomId, members });
+      },
       (e) => alive && setError(errorText(e)),
     );
     return () => {

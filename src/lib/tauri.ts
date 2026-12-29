@@ -227,6 +227,7 @@ export function createTauriBackend(): Backend {
         listen<RoomsUpdate>("rooms", (e) => handlers.rooms(e.payload)),
         listen<TimelineUpdate>("timeline", (e) => handlers.timeline(e.payload)),
         listen<PinsUpdate>("pins", (e) => handlers.pins(e.payload)),
+        listen<string>("room-rights", (e) => handlers.rightsChanged(e.payload)),
         listen<RoomMeta>("room-meta", (e) => handlers.roomMeta(e.payload)),
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
         listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
