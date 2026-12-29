@@ -45,8 +45,8 @@ use matrix_sdk::{
         reply::{EnforceThread, Reply},
     },
     ruma::{
-        EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
-        RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
+        EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedServerName, OwnedUserId,
+        RoomId, RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
         api::client::{
             account::request_openid_token,
             context::get_context,
@@ -1020,6 +1020,8 @@ impl MatrixService {
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
         let session_tasks = SessionTasks::new();
         *self.session_tasks.lock().unwrap() = session_tasks.clone();
+        // Pour le gestionnaire des droits, plus bas : les deux précédents emportent `session_tasks`.
+        let tasks_for_rights = session_tasks.clone();
         // Jeton refusé : abonnement avant la première requête de la session. Le
         // SDK ne garde pas les refus d'avant l'abonnement (#149).
         let session_changes = client.subscribe_to_session_changes();
@@ -1104,11 +1106,15 @@ impl MatrixService {
         // épinglés du canal ouvert repartent, eux qui disent le droit d'épingler (#1662). Sans
         // cela, il restait celui de l'ouverture, jusqu'au prochain changement d'épinglés.
         let service = Arc::downgrade(&self);
+        let tasks = tasks_for_rights;
         client.add_event_handler(move |_: Raw<SyncRoomPowerLevelsEvent>, room: Room| {
             let service = service.clone();
+            let tasks = tasks.clone();
+            let room_id = room.room_id().to_owned();
             async move {
+                // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                 if let Some(service) = service.upgrade() {
-                    service.rights_changed(room.room_id()).await;
+                    tasks.spawn(service.rights_changed(room_id));
                 }
             }
         });
@@ -3570,7 +3576,7 @@ impl MatrixService {
     }
 
     /// Les droits du salon ont changé : la tâche des épinglés du canal ouvert renvoie (#1662).
-    async fn rights_changed(self: Arc<Self>, room_id: &RoomId) {
+    async fn rights_changed(self: Arc<Self>, room_id: OwnedRoomId) {
         let refresh = {
             let guard = self.active.lock().await;
             guard

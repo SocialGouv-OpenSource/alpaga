@@ -352,6 +352,9 @@ async fn un_droit_apporte_apres_l_ouverture_est_dit_par_l_envoi_suivant() {
     nothing_pinned_after(&server, Duration::ZERO).await;
     let first = pins_when(&bench, &server, "ouverture", |_| true).await;
     assert_eq!(first.last().unwrap()["canPin"], json!(false), "{first:#?}");
+    // La réponse du serveur est rangée avant la seconde synchronisation : l'envoi qui suit ne
+    // vient que du droit, et sans le correctif l'essai est rouge à l'étape « droit arrivé ».
+    answer_stored(&bench, &server, "ouverture").await;
 
     // Le droit arrive.
     sync(&bench, &server, power_sync("s2", 100)).await;
