@@ -42,6 +42,12 @@ pub(super) async fn keep(store: &SavedStore<'_>, base_url: &str, key: &str) -> R
     store.write_value(SECRET_KEY, &StoredKey { base_url: base_url.to_owned(), key: key.to_owned() }).await
 }
 
+/// La clé rangée est `key`, saisie pour `base_url`.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) async fn holds(store: &SavedStore<'_>, base_url: &str, key: &str) -> Result<bool> {
+    Ok(read(store).await?.is_some_and(|stored| stored.base_url == base_url && stored.key == key))
+}
+
 /// Efface la clé rangée, sans la relire : illisible, elle s'efface aussi.
 pub(super) async fn forget(store: &SavedStore<'_>) -> Result<()> {
     store.remove_value(SECRET_KEY).await

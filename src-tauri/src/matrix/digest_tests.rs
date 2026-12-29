@@ -625,7 +625,6 @@ async fn chaque_refus_dit_quoi_corriger() {
             |c| c.service.base_url = format!("https://ia.exemple.fr/{}", "é".repeat(50)),
             "elle dépasse 256 caractères",
         ),
-        ("modèle vide", |c| c.service.model = String::new(), "Modèle refusé_: il est vide"),
         ("modèle de 201 caractères", |c| c.service.model = "a".repeat(201), "il dépasse 200 caractères"),
         ("modèle avec une espace", |c| c.service.model = "modele essai".into(), "Modèle refusé_: il contient"),
         (

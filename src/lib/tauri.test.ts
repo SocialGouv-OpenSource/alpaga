@@ -65,7 +65,7 @@ describe("pont vers le moteur : Synthèse (#1022)", () => {
     expect(await backend.digestDisable()).toEqual({ command: "digest_disable" });
     expect(await backend.digestRoomInclude("!a:exemple.org")).toEqual({ command: "digest_room_include" });
     expect(await backend.digestRoomDismiss("!b:exemple.org")).toEqual({ command: "digest_room_dismiss" });
-    expect(await backend.digestModels("https://modeles.exemple.fr")).toEqual({ command: "digest_models" });
+    expect(await backend.digestModels("https://modeles.exemple.fr", "modele")).toEqual({ command: "digest_models" });
     expect(await backend.digestPreview(config)).toEqual({ command: "digest_preview" });
     // Les noms des arguments sont ceux des commandes du moteur : la clé n'en est aucun.
     expect(bridge.calls).toEqual([
@@ -74,7 +74,7 @@ describe("pont vers le moteur : Synthèse (#1022)", () => {
       ["digest_disable", undefined],
       ["digest_room_include", { roomId: "!a:exemple.org" }],
       ["digest_room_dismiss", { roomId: "!b:exemple.org" }],
-      ["digest_models", { baseUrl: "https://modeles.exemple.fr" }],
+      ["digest_models", { baseUrl: "https://modeles.exemple.fr", model: "modele" }],
       ["digest_preview", { config }],
     ]);
   });

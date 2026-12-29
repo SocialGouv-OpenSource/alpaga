@@ -88,6 +88,20 @@ const STDOUT_404: &str = r#"{
 }
 "#;
 
+/// Le refus d'une demande (400), tel que DeepSeek le dit d'un outil imposé à un
+/// modèle qui raisonne. Relevé sur la version épinglée.
+const STDOUT_400: &str = r#"{
+  "error": "[EXECUTION_FAILED] node \"digest\" execution failed: model: node \"digest\": backend \"claw\" failed: claw backend: structured generation: openai: API error 400: Thinking mode does not support this tool_choice (node: digest)",
+  "run_id": "01a2c129-f5fc-7b4b-9fe1-cb9a2d8b0b31",
+  "status": "failed",
+  "store": "/travail/store",
+  "workflow": "alpaga_digest_run (alpaga_digest)"
+}
+{
+  "error": "[EXECUTION_FAILED] node \"digest\" execution failed: model: node \"digest\": backend \"claw\" failed: claw backend: structured generation: openai: API error 400: Thinking mode does not support this tool_choice (node: digest)"
+}
+"#;
+
 /// Une annulation : deux documents, le premier sans champ `error`.
 const STDOUT_CANCELLED: &str = r#"{
   "run_id": "01a29d6c-022a-7241-9a6a-daaba7587d23",
@@ -412,6 +426,18 @@ fn un_401_et_un_429_ne_sont_pas_des_succes() {
     assert_eq!(report(STDOUT_429.as_bytes()), Report::Saturated);
 }
 
+/// Seul le code qu'iterion écrit compte : un service peut en citer un autre
+/// dans son refus.
+#[test]
+fn un_400_est_un_refus_de_la_demande() {
+    assert_eq!(report(STDOUT_400.as_bytes()), Report::Rejected);
+    let failed = |said: &str| report(json!({ "status": "failed", "error": said }).to_string().as_bytes());
+    let other = |code: &str| Report::Other { status: Label::parse("failed"), code: Label::parse(code) };
+    assert_eq!(failed("[EXECUTION_FAILED] openai: API error 413: API error 400: trop long"), other("EXECUTION_FAILED"));
+    assert_eq!(failed("[EXECUTION_FAILED] openai: API error 4001: inconnu"), other("EXECUTION_FAILED"));
+    assert_eq!(failed("[SCHEMA_VALIDATION] field \"nothing\": expected bool"), other("SCHEMA_VALIDATION"));
+}
+
 #[test]
 fn chaque_etat_d_iterion_a_son_issue() {
     let said = |document: Value| report(document.to_string().as_bytes());
@@ -622,6 +648,43 @@ async fn la_liste_des_modeles_ecarte_un_nom_qui_porte_la_cle() {
     assert_eq!(models, ["a", "b"]);
 }
 
+/// La réponse de LiteLLM à `/v1/model/info` : des champs en plus, des champs
+/// vides ou absents, et deux déploiements sous un même nom.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ce_que_le_service_dit_de_ses_modeles_se_lit_par_deploiement() {
+    let server = MockServer::start().await;
+    let info = json!({ "data": [
+        {
+            "model_name": "a",
+            "litellm_params": { "model": "fournisseur/a" },
+            "model_info": { "id": "1", "mode": "chat", "supports_function_calling": true, "max_tokens": 8192 },
+        },
+        { "model_name": "a", "model_info": { "mode": null, "supports_function_calling": null } },
+        { "model_name": "b", "model_info": {} },
+        { "model_name": "c" },
+        // Écrits à la main par l'administrateur du service : ce qui ne se lit pas ne dit rien.
+        { "model_name": "d", "model_info": { "mode": ["chat"], "supports_function_calling": "true" } },
+        { "model_name": "e", "model_info": null },
+        { "model_info": { "mode": "chat" } },
+        "f",
+        { "model_name": "g", "model_info": { "mode": "embedding", "supports_function_calling": false } },
+    ] });
+    Mock::given(method("GET"))
+        .and(path("/v1/model/info"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(info))
+        .mount(&server)
+        .await;
+    let client = models_client(MODELS_LIMIT).unwrap();
+    let said = described(&client, &Service::local(format!("{}/v1", server.uri()), KEY.to_owned())).await.unwrap();
+    let silent = |name: &str| Described { name: name.to_owned(), mode: None, tools: None };
+    let first = Described { name: "a".to_owned(), mode: Some("chat".to_owned()), tools: Some(true) };
+    let last = Described { name: "g".to_owned(), mode: Some("embedding".to_owned()), tools: Some(false) };
+    assert_eq!(said, [first, silent("a"), silent("b"), silent("c"), silent("d"), silent("e"), last]);
+    // Un service d'une autre sorte n'a pas cette route : l'appelant s'en passe.
+    let elsewhere = Service::local(format!("{}/ailleurs", server.uri()), KEY.to_owned());
+    assert!(described(&client, &elsewhere).await.is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_refus_du_service_dit_son_code_et_rien_de_ce_qu_il_ecrit() {
     use tracing::instrument::WithSubscriber;
@@ -726,18 +789,27 @@ async fn un_service_qui_se_tait_est_abandonne_au_delai() {
     assert!(format!("{refused:#}").contains("n'a pas répondu"), "{refused:#}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn une_liste_de_plus_d_un_mebioctet_est_refusee() {
+/// La liste d'un seul modèle, au nom long de `name` octets.
+async fn listing_a_name_of(name: usize) -> Result<Vec<String>> {
     let server = MockServer::start().await;
-    // Une liste lisible, que seule sa longueur fait refuser.
-    let long = json!({ "data": [{ "id": "a".repeat(MODELS_BYTES) }] });
+    let long = json!({ "data": [{ "id": "a".repeat(name) }] });
     Mock::given(method("GET"))
         .and(path("/v1/models"))
         .respond_with(ResponseTemplate::new(200).set_body_json(long))
         .mount(&server)
         .await;
-    let listed = models(&models_client(MODELS_LIMIT).unwrap(), &Service::local(server.uri(), KEY.to_owned())).await;
-    let Err(refused) = listed else { panic!("une liste de plus d'un mébioctet a été acceptée") };
+    models(&models_client(MODELS_LIMIT).unwrap(), &Service::local(server.uri(), KEY.to_owned())).await
+}
+
+/// Des services publics rendent une liste de plus de 4 Mio : elle se lit. Au-delà
+/// de `MODELS_BYTES`, la longueur seule fait refuser une liste lisible.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_liste_de_plus_de_quatre_mebioctets_se_lit_et_une_plus_longue_que_la_borne_est_refusee() {
+    let read = 5 << 20;
+    assert_eq!(listing_a_name_of(read).await.expect("une liste de 5 Mio").iter().map(String::len).sum::<usize>(), read);
+    let Err(refused) = listing_a_name_of(MODELS_BYTES).await else {
+        panic!("une liste au-delà de la borne acceptée")
+    };
     assert!(format!("{refused:#}").contains("trop longue"), "{refused:#}");
 }
 
@@ -1066,6 +1138,67 @@ mod unix {
             Outcome::Failed { status: Label::parse("failed"), code: Label::parse("MODEL_UNAVAILABLE") }
         );
         assert_eq!(entries(&parent), Vec::<String>::new(), "rien ne reste du lancement");
+    }
+
+    /// Un faux iterion qui note l'effort reçu (« - » sans effort) dans `seen`, une
+    /// ligne par lancement, puis fait `reasoning`, ou `silent` à l'effort `none`.
+    fn by_effort(seen: &Path, reasoning: &str, silent: &str) -> String {
+        let seen = quoted(seen);
+        format!(
+            r#"effort=-
+for arg in "$@"; do
+  [ "$last" = --effort-for ] && effort=$arg
+  last=$arg
+done
+echo "$effort" >> {seen}
+if [ "$effort" != none ]; then
+{reasoning}
+exit 1
+fi
+{silent}"#
+        )
+    }
+
+    /// Le refus d'un service qui n'admet pas un outil imposé à un modèle qui raisonne.
+    fn refusing() -> String {
+        format!("cat <<'FIN'\n{STDOUT_400}FIN")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn une_demande_refusee_est_refaite_une_fois_sans_raisonnement() {
+        let output = json!({ "nothing": true, "title": "", "points": [] });
+        let answering = finishing("digest", &output);
+        let failed = Outcome::Failed { status: Label::parse("failed"), code: Label::parse("MODEL_UNAVAILABLE") };
+        // Ce qui est essayé, l'effort choisi, ce que font les deux lancements, l'issue, les efforts reçus.
+        let cases = [
+            ("refusée, puis acceptée", None, refusing(), answering.clone(), Outcome::Finished(output), "-\nnone\n"),
+            ("refusée deux fois", None, refusing(), refusing(), Outcome::Rejected, "-\nnone\n"),
+            ("un effort est choisi", Some("medium"), refusing(), answering.clone(), Outcome::Rejected, "medium\n"),
+            ("un autre échec", None, failing(), answering, failed, "-\n"),
+        ];
+        for (what, effort, reasoning, silent, wanted, efforts) in cases {
+            let dir = Dir::new();
+            let seen = dir.0.join("efforts");
+            let mut asked = launching_script(&dir, &by_effort(&seen, &reasoning, &silent));
+            asked.effort = effort.map(str::to_owned);
+            let parent = asked.parent.clone();
+            assert_eq!(launch(asked, Handle::new(), LIMIT).await.unwrap(), wanted, "{what}");
+            assert_eq!(fs::read_to_string(&seen).unwrap(), efforts, "{what}");
+            assert_eq!(entries(&parent), Vec::<String>::new(), "{what} : rien ne reste des lancements");
+        }
+    }
+
+    /// Le second lancement n'a que le temps que le premier a laissé.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn les_deux_lancements_tiennent_dans_le_meme_delai() {
+        let dir = Dir::new();
+        let seen = dir.0.join("efforts");
+        let script = by_effort(&seen, &format!("sleep 2\n{}", refusing()), "sleep 120 &\nwait\n");
+        let started = Instant::now();
+        let outcome = launch(launching_script(&dir, &script), Handle::new(), Duration::from_secs(5)).await.unwrap();
+        assert_eq!(outcome, Outcome::TimedOut);
+        assert_eq!(fs::read_to_string(&seen).unwrap(), "-\nnone\n", "le second lancement est parti");
+        assert!(started.elapsed() < Duration::from_millis(6_800), "{:?} pour un délai de 5 s", started.elapsed());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

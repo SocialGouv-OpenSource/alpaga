@@ -338,11 +338,11 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(buttonOrNull("Changer la clé…")).not.toBeNull();
   });
 
-  it("réglages, clé confirmée : « Vérifier » et « Essayer » partent sans clé, un seul argument chacun", async () => {
+  it("réglages, clé confirmée : « Vérifier » (l'adresse et le modèle) et « Essayer » partent sans clé", async () => {
     await start(ENABLED);
     await click(button("Vérifier"));
     await click(button("Essayer"));
-    expect(sent().models).toEqual([[URL_A]]);
+    expect(sent().models).toEqual([[URL_A, "modele"]]);
     expect(sent().previews).toHaveLength(1);
     expect(sent().previews[0]).toHaveLength(1);
   });
@@ -595,6 +595,186 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(store.getState().toast).toBeNull();
   });
 
+  // ------------------------------------------------------------------ le modèle (#1670)
+
+  const offer = (suggested: string | null = null) => ({
+    models: [
+      { id: "mistral-large", tools: null },
+      { id: "deepseek-v3.2", tools: true },
+      { id: "deepseek-v4-pro", tools: true },
+      { id: "modele-ancien", tools: false },
+    ],
+    suggested,
+  });
+  const using = (model: string): DigestState => ({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model } } });
+  const options = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.firstChild?.textContent);
+  /** « Vérifier », et la réponse du service. */
+  async function check(suggested: string | null = null) {
+    await click(button("Vérifier"));
+    await act(async () => engine.models[engine.models.length - 1].resolve(offer(suggested)));
+    await flush();
+  }
+
+  it("l'assistant ne demande pas de modèle : il dit quand et comment il sera choisi, et l'étape se quitte sans lui", async () => {
+    await startWizard();
+    expect(() => field("Modèle")).toThrow();
+    expect(says("Choisi à la confirmation de la clé\u00a0: le modèle DeepSeek le plus récent du service. Il se change ensuite dans les réglages.")).toBe(true);
+    expect(button("Suivant").disabled).toBe(true);
+    await type(field("Adresse du service"), URL_A);
+    expect(button("Suivant").disabled).toBe(false);
+  });
+
+  it("réglages, une autre adresse : le modèle de la première n'est pas envoyé ; revenue, il revient", async () => {
+    await start(ENABLED);
+    expect(field("Modèle").value).toBe("modele");
+    await type(field("Adresse du service"), URL_B);
+    expect(field("Modèle").value).toBe("");
+    expect(field("Modèle").placeholder).toBe("Choisi à la confirmation de la clé");
+    expect(says("Vous pouvez aussi en saisir un.")).toBe(true);
+    await type(field("Adresse du service"), URL_A);
+    expect(field("Modèle").value).toBe("modele");
+    expect(field("Modèle").placeholder).toBe("");
+    await type(field("Adresse du service"), URL_B);
+    await click(button("Enregistrer"));
+    expect(sent().configures[0]).toMatchObject([{ service: { baseUrl: URL_B, model: "" } }]);
+  });
+
+  it("réglages, clé confirmée sans modèle : « Enregistrer » et « Essayer » l'attendent, et le disent", async () => {
+    await start(using(""));
+    expect(button("Enregistrer").disabled).toBe(true);
+    expect(button("Essayer").disabled).toBe(true);
+    expect(says("Choisissez ou saisissez un modèle.")).toBe(true);
+    // Dit aussi sous le champ : l'avis, en bas des réglages, est hors de l'écran.
+    expect(says("Aucun modèle n’est choisi. «\u00a0Vérifier\u00a0» demande au service les modèles qu’il propose.")).toBe(true);
+    await check();
+    expect(says("Aucun modèle n’est choisi. 4 modèles proposés par le service.")).toBe(true);
+    await type(field("Modèle"), "modele-saisi");
+    expect(button("Enregistrer").disabled).toBe(false);
+    expect(button("Essayer").disabled).toBe(false);
+  });
+
+  it("« Vérifier » : la liste se cherche et se choisit dans le champ ; ce que le service dit inadapté est signalé", async () => {
+    await start(ENABLED);
+    expect(field("Modèle").getAttribute("role")).toBeNull();
+    await check();
+    expect(field("Modèle").getAttribute("role")).toBe("combobox");
+    expect(says("4 modèles proposés par le service.")).toBe(true);
+    expect(options()).toEqual([]);
+    await click(field("Modèle"));
+    expect(options()).toEqual(["mistral-large", "deepseek-v3.2", "deepseek-v4-pro", "modele-ancien"]);
+    await type(field("Modèle"), "ancien");
+    expect(options()).toEqual(["modele-ancien"]);
+    expect(says("ne convient pas, d’après le service")).toBe(true);
+    await click(document.querySelector<HTMLElement>('[role="option"]')!);
+    expect(field("Modèle").value).toBe("modele-ancien");
+    expect(options()).toEqual([]);
+    expect(says("D’après le service, ce modèle ne convient pas à la Synthèse")).toBe(true);
+    // Signalé, pas interdit.
+    expect(button("Enregistrer").disabled).toBe(false);
+  });
+
+  it("un bout de nom laissé dans le champ n'est pas un modèle du service : l'écran le dit", async () => {
+    await start(using("deepseek-v3.2"));
+    await check();
+    expect(says("4 modèles proposés par le service. Tapez pour chercher, ou saisissez un autre nom.")).toBe(true);
+    await type(field("Modèle"), "deep");
+    expect(options()).toHaveLength(2);
+    expect(says("4 modèles proposés par le service. «\u00a0deep\u00a0» n’en fait pas partie\u00a0: il sera demandé tel quel.")).toBe(true);
+    await type(field("Modèle"), "");
+    expect(says("n’en fait pas partie")).toBe(false);
+  });
+
+  it("l'assistant resté ouvert, la clé confirmée sans modèle : « Activer » attend le modèle, et dit où le choisir", async () => {
+    await startWizard();
+    await type(field("Adresse du service"), URL_A);
+    await goTo(5);
+    await click(button("Activer"));
+    // Une saisie pendant la demande garde l'assistant ouvert.
+    await act(async () => store.editDigestDraft({ schedule: { kind: "every", hours: 2 } }));
+    const waiting: DigestState = { ...using(""), hasKey: false, pendingAddress: URL_A };
+    await act(async () => engine.configures[0].resolve(waiting));
+    await flush();
+    expect(button("Activer").disabled).toBe(false);
+    await act(async () => engine.events?.digest(using("")));
+    expect(store.getState().toast).toMatch(/^Aucun modèle n’est choisi/);
+    expect(sent().models).toEqual([]);
+    expect(button("Activer").disabled).toBe(true);
+    expect(says("Choisissez ou saisissez un modèle. Revenez à l’étape 2, «\u00a0Le service\u00a0».")).toBe(true);
+    await goTo(1);
+    await type(field("Modèle"), "mistral-large");
+    await goTo(5);
+    expect(button("Activer").disabled).toBe(false);
+  });
+
+  it("la liste au clavier : l'option désignée est amenée à l'écran ; une frappe la libère, et Entrée garde alors le nom tapé", async () => {
+    const seen: (string | null | undefined)[] = [];
+    // jsdom ne déroule rien : l'essai note ce que le champ demande d'amener à l'écran.
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.firstChild?.textContent);
+    };
+    const press = (key: string) =>
+      act(async () => void field("Modèle").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+    const designated = () => document.querySelector('[role="option"][aria-selected="true"]')?.firstChild?.textContent ?? null;
+    try {
+      await start(using(""));
+      await check();
+      await press("ArrowDown");
+      await press("ArrowDown");
+      expect(designated()).toBe("deepseek-v3.2");
+      expect(seen).toEqual(["mistral-large", "deepseek-v3.2"]);
+      seen.length = 0;
+      await type(field("Modèle"), "deep");
+      expect(options()).toEqual(["deepseek-v3.2", "deepseek-v4-pro"]);
+      expect(designated()).toBeNull();
+      // Rien n'est désigné : la liste elle-même est amenée à l'écran.
+      expect(seen).toHaveLength(1);
+      await press("Enter");
+      expect(field("Modèle").value).toBe("deep");
+      expect(options()).toEqual([]);
+      // Rouverte sans rien taper, elle montre tout de nouveau.
+      await click(field("Modèle"));
+      expect(options()).toHaveLength(4);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    }
+  });
+
+  it("un clic dans la liste laisse le focus au champ", async () => {
+    await start(ENABLED);
+    await check();
+    await click(field("Modèle"));
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    document.querySelector('[role="option"]')!.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+  });
+
+  it("un DeepSeek plus récent est proposé, pas pris ; choisi, il reste à enregistrer, et son bouton reste en place", async () => {
+    await start(using("deepseek-v3.2"));
+    await check("deepseek-v4-pro");
+    expect(field("Modèle").value).toBe("deepseek-v3.2");
+    expect(says("Le modèle DeepSeek le plus récent de ce service\u00a0: deepseek-v4-pro.")).toBe(true);
+    const take = button("Le choisir");
+    await click(take);
+    expect(field("Modèle").value).toBe("deepseek-v4-pro");
+    expect(take.isConnected && take.textContent).toBe("Choisi");
+    expect(take.getAttribute("aria-disabled")).toBe("true");
+    expect(sent().configures).toEqual([]);
+    await click(button("Enregistrer"));
+    expect(sent().configures[0]).toMatchObject([{ service: { model: "deepseek-v4-pro" } }]);
+  });
+
+  it("Échap referme la liste des modèles, puis seulement la fenêtre", async () => {
+    await start(ENABLED);
+    await check();
+    await click(field("Modèle"));
+    expect(options()).toHaveLength(4);
+    await escape();
+    expect(options()).toEqual([]);
+    expect(store.getState().modal).toBe("digest");
+    await escape();
+    expect(store.getState().modal).toBeNull();
+  });
+
   it("réglages, modèle changé, « Enregistrer », Échap, rouverts sans rien y taper ; acceptée : seule l'issue est dite", async () => {
     await start(ENABLED);
     await act(async () => store.editDigestDraft({ model: "modele-1" }));
@@ -604,10 +784,10 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     expect(store.getState().modal).toBeNull();
     expect(store.getState().toast).toBeNull();
     await act(async () => store.openDigestSetup());
-    expect(store.getState().digestSetup?.draft.model).toBe("modele");
+    expect(field("Modèle").value).toBe("modele");
     await act(async () => engine.configures[0].resolve({ ...ENABLED, config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
     await flush();
-    expect(store.getState().digestSetup?.draft.model).toBe("modele-1");
+    expect(field("Modèle").value).toBe("modele-1");
     expect(store.getState().toast).toBe("Réglages de la Synthèse enregistrés.");
   });
 
@@ -688,7 +868,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     await vi.waitFor(() => expect(store.getState().toast).toMatch(/^Réglages de la Synthèse enregistrés\./));
     // Rebâtie sur ce qui est rangé : la saisie d'avant la réponse est dite perdue, et se refait.
     expect(store.getState().toast).toMatch(/n’a pas été gardé\.$/);
-    expect(store.getState().digestSetup?.draft.model).toBe("modele-1");
+    expect(field("Modèle").value).toBe("modele-1");
     await act(async () => store.editDigestDraft({ model: "modele-2" }));
     await click(button("Enregistrer"));
     expect(engine.configures).toHaveLength(2);

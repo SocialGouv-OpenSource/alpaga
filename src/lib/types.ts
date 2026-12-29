@@ -690,8 +690,22 @@ export interface Reminder {
 /** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
 export interface DigestService {
   baseUrl: string;
+  /** Vide tant qu’aucun n’est choisi : le moteur le choisit à la confirmation de la clé (#1670). */
   model: string;
   effort: string | null;
+}
+
+/** Un modèle que le service propose (#1670). */
+export interface DigestModel {
+  id: string;
+  /** Il sait appeler un outil, ce que la synthèse lui demande ; `null` : le service ne le dit pas. */
+  tools: boolean | null;
+}
+
+/** Les modèles que le service propose, et le DeepSeek à préférer à celui choisi ; `null` : aucun. */
+export interface DigestModels {
+  models: DigestModel[];
+  suggested: string | null;
 }
 
 /**
@@ -999,8 +1013,11 @@ export interface Backend {
   digestRoomInclude(roomId: string): Promise<DigestState>;
   /** « Tous » : un canal rejoint depuis est écarté, ou un canal lu est retiré ; rend l’état. */
   digestRoomDismiss(roomId: string): Promise<DigestState>;
-  /** Les modèles que propose le service à cette adresse, avec la clé confirmée pour elle. */
-  digestModels(baseUrl: string): Promise<string[]>;
+  /**
+   * Les modèles que propose le service à cette adresse, avec la clé confirmée pour elle, et celui
+   * que le moteur conseille à la place de `model` (vide : aucun choisi).
+   */
+  digestModels(baseUrl: string, model: string): Promise<DigestModels>;
   /** Une synthèse d’essai des dernières 24 heures, non enregistrée, avec la clé confirmée ; `null` : rien à signaler. */
   digestPreview(config: DigestConfigSent): Promise<DigestEntry | null>;
   /** Le moteur de synthèse : pris en charge ici, déjà téléchargé ? */

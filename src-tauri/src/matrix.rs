@@ -45,8 +45,8 @@ use matrix_sdk::{
         reply::{EnforceThread, Reply},
     },
     ruma::{
-        EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedServerName, OwnedUserId, RoomId,
-        RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
+        EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedServerName, OwnedUserId,
+        RoomId, RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
         api::client::{
             account::request_openid_token,
             context::get_context,
@@ -83,7 +83,7 @@ use matrix_sdk::{
                     ReplyWithinThread, RoomMessageEventContent,
                 },
                 pinned_events::RoomPinnedEventsEventContent,
-                power_levels::{RoomPowerLevels, UserPowerLevel},
+                power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
             },
             space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
             tag::{TagInfo, TagName},
@@ -318,8 +318,8 @@ struct TimelineHandle {
     task: tauri::async_runtime::JoinHandle<()>,
     /// Canal ouvert : qui y écrit (#605), suivi avec lui.
     typing: Option<tauri::async_runtime::JoinHandle<()>>,
-    /// Épinglés d'un canal (#1382) : le canal rouvert, leur tâche renvoie sa liste ; elle est
-    /// seule à l'envoyer.
+    /// Épinglés d'un canal (#1382) : le canal rouvert, ou ses droits changés (#1662), leur tâche
+    /// renvoie sa liste ; elle est seule à l'envoyer.
     refresh: Option<Arc<Notify>>,
 }
 
@@ -490,6 +490,10 @@ pub struct MatrixService {
     /// (`digest/run.rs`).
     #[cfg(all(desktop, not(sans_tauri)))]
     digest_erasures: tokio::sync::watch::Sender<u64>,
+    /// Essais : le faux service qui rend la liste des modèles à la
+    /// confirmation d'une clé, à la place de l'adresse confirmée.
+    #[cfg(all(test, desktop, not(sans_tauri)))]
+    digest_stand_in: StdMutex<Option<String>>,
     /// L'ordre des messages envoyés dans chaque canal (#1631).
     turns: turns::Turns,
     access_rules: StdMutex<HashMap<String, AccessRule>>,
@@ -607,6 +611,8 @@ impl MatrixService {
             digest_handle: StdMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_erasures: tokio::sync::watch::Sender::new(0),
+            #[cfg(all(test, desktop, not(sans_tauri)))]
+            digest_stand_in: StdMutex::new(None),
             turns: turns::Turns::default(),
             access_rules: StdMutex::new(HashMap::new()),
             digest_rooms: StdMutex::new(digest::RoomsSeen::default()),
@@ -1024,6 +1030,8 @@ impl MatrixService {
     async fn start(self: Arc<Self>, client: Client, store_dir: PathBuf, passphrase: String) -> Result<()> {
         let session_tasks = SessionTasks::new();
         *self.session_tasks.lock().unwrap() = session_tasks.clone();
+        // Pour le gestionnaire des droits, plus bas : celui des données du compte emporte `session_tasks`.
+        let tasks_for_rights = session_tasks.clone();
         // Jeton refusé : abonnement avant la première requête de la session. Le
         // SDK ne garde pas les refus d'avant l'abonnement (#149).
         let session_changes = client.subscribe_to_session_changes();
@@ -1101,6 +1109,22 @@ impl MatrixService {
             async move {
                 if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.tag") {
                     refresh.notify_one();
+                }
+            }
+        });
+        // Les droits d'un salon changent (première lecture tardive, promotion, retrait) : les
+        // épinglés du canal ouvert repartent, eux qui disent le droit d'épingler (#1662). Sans
+        // cela, il restait celui de l'ouverture, jusqu'au prochain changement d'épinglés.
+        let service = Arc::downgrade(&self);
+        let tasks = tasks_for_rights;
+        client.add_event_handler(move |_: Raw<SyncRoomPowerLevelsEvent>, room: Room| {
+            let service = service.clone();
+            let tasks = tasks.clone();
+            let room_id = room.room_id().to_owned();
+            async move {
+                // Hors du traitement de la synchronisation, qui attend les gestionnaires.
+                if let Some(service) = service.upgrade() {
+                    tasks.spawn(service.rights_changed(room_id));
                 }
             }
         });
@@ -3527,7 +3551,8 @@ impl MatrixService {
     /// Suit les épinglés du canal et les envoie à l'interface. Cette tâche est seule à le faire
     /// (#1382) : la question posée au serveur vit dans sa boucle et s'arrête avec elle — canal
     /// refermé, déconnexion. À la réponse, elle renvoie la liste qu'elle tient : elle ne peut
-    /// prendre de l'avance sur le flux, ni rester en arrière. `refresh` : le canal rouvert, renvoyer.
+    /// prendre de l'avance sur le flux, ni rester en arrière. `refresh` : le canal rouvert, ou les
+    /// droits du salon ont changé, renvoyer.
     async fn pins_task(self: Arc<Self>, timeline: Arc<Timeline>, refresh: Arc<Notify>) {
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
@@ -3557,6 +3582,20 @@ impl MatrixService {
                     }
                 }
             }
+        }
+    }
+
+    /// Les droits du salon ont changé : la tâche des épinglés du canal ouvert renvoie (#1662).
+    async fn rights_changed(self: Arc<Self>, room_id: OwnedRoomId) {
+        let refresh = {
+            let guard = self.active.lock().await;
+            guard
+                .as_ref()
+                .and_then(|active| active.timelines.get(&Self::pins_key(room_id.as_str())))
+                .and_then(|handle| handle.refresh.clone())
+        };
+        if let Some(refresh) = refresh {
+            refresh.notify_one();
         }
     }
 
@@ -4668,7 +4707,8 @@ where
     }
 }
 
-/// Ce que la tâche des épinglés attend (#1382) : le flux du SDK, le canal rouvert, la réponse du serveur.
+/// Ce que la tâche des épinglés attend (#1382) : le flux du SDK, le canal rouvert ou ses droits
+/// changés (#1662), la réponse du serveur.
 enum PinsEvent {
     Diffs(Vec<VectorDiff<Arc<TimelineItem>>>),
     Refresh,

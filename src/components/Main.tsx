@@ -14,6 +14,7 @@ import {
   announce,
   channelById,
   channelTitle,
+  chooseDigestModel,
   copyChannelLink,
   declineInvite,
   directKey,
@@ -637,6 +638,12 @@ function DigestView() {
             {status.needsKey && (
               <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={() => void requestDigestKey()}>
                 {digest.pendingAddress !== null ? "Rouvrir la fenêtre de confirmation" : "Saisir la clé…"}
+              </button>
+            )}
+            {/* Le modèle se choisit dans les réglages, qui demandent aussitôt la liste au service. */}
+            {status.needsModel && (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={chooseDigestModel}>
+                Choisir un modèle…
               </button>
             )}
           </div>
