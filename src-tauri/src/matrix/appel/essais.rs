@@ -5,6 +5,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use matrix_sdk::{
+    EncryptionState,
     ruma::{authentication::TokenType, device_id, room_id, server_name},
     test_utils::{
         mocks::MatrixMockServer,
@@ -18,9 +19,11 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 
 use super::*;
+/// Le faux serveur partagé, pour le banc de la page (`appel/banc.rs`) aussi.
+pub(crate) use crate::matrix::session_tests::mock_server;
 use crate::matrix::{
     rooms_tests::{joined, open_session, state as event, sync},
-    session_tests::{Bench, FauxServeur, mock_server, user_id as own_id},
+    session_tests::{Bench, FauxServeur, user_id as own_id},
 };
 
 const PAGE: &str = "alpaga-appel://localhost/index.html";
@@ -56,8 +59,16 @@ fn presence(user: &str, device: &str, service: &str) -> Value {
     )
 }
 
-/// Un salon rejoint, avec ces présences d'appel.
+/// Un salon chiffré rejoint, avec ces présences d'appel.
 fn room(presences: Vec<Value>) -> Value {
+    let algorithm = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+    let encryption = event("m.room.encryption", "", OTHER, "$chiffrement", 5, algorithm);
+    plain_room([vec![encryption], presences].concat())
+}
+
+/// Le même sans `m.room.encryption` : après une synchronisation classique, le SDK
+/// ne sait pas s'il est chiffré.
+fn plain_room(presences: Vec<Value>) -> Value {
     let me = own_id();
     let mut events = vec![
         event("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
@@ -129,6 +140,37 @@ async fn sans_appel_en_cours_rien_ne_part() {
     let refused = bench.service.call_token_service(ROOM).await.unwrap_err();
     assert_eq!(refused.to_string(), NO_CALL);
     assert_eq!(bench.service.call_page(ROOM, PAGE).await.err().unwrap().to_string(), NO_CALL);
+    assert_eq!(token_requests(&service).await.len(), 0);
+}
+
+/// Rien ne se prépare pour ce salon : ni service d'appel, ni serveur vidéo, ni page.
+async fn refused(bench: &Bench, service: &MockServer, why: &str) {
+    assert_eq!(bench.service.call_token_service(ROOM).await.unwrap_err().to_string(), why);
+    assert_eq!(bench.service.call_server(ROOM, &service.uri()).await.unwrap_err().to_string(), why);
+    assert_eq!(bench.service.call_page(ROOM, PAGE).await.err().unwrap().to_string(), why);
+}
+
+/// Un appel est en cours dans un salon qui n'est pas chiffré, ou dont on ne sait
+/// pas s'il l'est : rien ne part, et rien ne s'ouvre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sans_chiffrement_rien_ne_part_ni_ne_s_ouvre() {
+    let server = mock_server().await;
+    openid(&server, 0).await;
+    let bench = open_session(&server).await;
+    let service = token_service(good_answer()).await;
+    sync(&bench, &server, plain_room(vec![presence(OTHER, "AUTRE", &service.uri())])).await;
+    let room = bench.service.call_room(ROOM).await.unwrap();
+
+    // Rien reçu sur le chiffrement : ce n'est pas « chiffré ».
+    assert!(matches!(room.encryption_state(), EncryptionState::Unknown));
+    refused(&bench, &service, ENCRYPTION_UNKNOWN).await;
+
+    // Le serveur répond qu'il n'y en a pas.
+    server.mock_room_state_encryption().plain().mount().await;
+    room.latest_encryption_state().await.unwrap();
+    assert!(matches!(room.encryption_state(), EncryptionState::NotEncrypted));
+    refused(&bench, &service, NOT_ENCRYPTED).await;
+
     assert_eq!(token_requests(&service).await.len(), 0);
 }
 
@@ -381,7 +423,6 @@ pub(crate) async fn page_in_call(wanted: &[&str]) -> (FauxServeur, FakePage) {
 /// La même, avant qu'elle ait dit quels droits elle demande.
 pub(crate) async fn page_before_rights() -> (FauxServeur, FakePage) {
     let server = mock_server().await;
-    server.mock_room_state_encryption().plain().mount().await;
     let bench = open_session(&server).await;
     sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
     server.mock_get_members().ok(Vec::new()).mount().await;
@@ -524,7 +565,7 @@ async fn la_page_n_ecrit_que_la_presence_du_compte() {
     // Le salon n'est pas chiffré : sans nos droits, un message partirait vraiment.
     server.mock_room_state_encryption().plain().mount().await;
     let bench = open_session(&server).await;
-    sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    sync(&bench, &server, plain_room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
     server.mock_get_members().ok(Vec::new()).mount().await;
     Mock::given(method("PUT"))
         .and(path_regex("^/_matrix/client/v3/rooms/.+/(send|state|redact)/.+$"))
@@ -532,7 +573,8 @@ async fn la_page_n_ecrit_que_la_presence_du_compte() {
         .mount(server.server())
         .await;
 
-    let prepared = bench.service.call_page(ROOM, PAGE).await.unwrap();
+    // Sans passer par `call_page`, qui refuse un salon en clair : on juge ici les seuls droits.
+    let prepared = page::prepare(bench.service.call_room(ROOM).await.unwrap(), PAGE).unwrap();
     let url = prepared.url.to_string();
     // Ses réglages sont après le `#` : aucune demande ne les porte.
     assert!(url.starts_with(&format!("{PAGE}#?widgetId=")), "{url}");
