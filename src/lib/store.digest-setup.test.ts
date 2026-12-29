@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DIGEST_STOPPED, digestStatus, NO_CONFIRMED_KEY, NO_DIGEST } from "./digest";
 import { buildBrief, NO_ANSWERS } from "./digest-brief";
-import { NO_ENGINE } from "./digest-setup";
+import { draftChanged, draftFromConfig, NO_ENGINE } from "./digest-setup";
 import type { Backend, BackendEvents, DigestConfig, DigestEntry, DigestState, Engine } from "./types";
 
 interface Pending<Args> {
@@ -590,13 +590,17 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
 
   // ------------------------------------------------ un enregistrement des réglages en vol
 
-  it("un « Enregistrer » des réglages en vol, « Désactiver et effacer » accepté avant lui, puis l'assistant remplacé : rien n'est dit perdu", async () => {
+  it("un « Enregistrer » des réglages en vol : « Désactiver et effacer » attend sa réponse ; effacée ensuite, l'assistant remplacé : rien n'est dit perdu", async () => {
     await open(enabled());
     openDigestSetup();
     editDigestDraft({ model: "modele-1" });
     void saveDigest();
     closeModal();
     openDigestSetup();
+    void disableDigest();
+    expect(engine.disables).toHaveLength(0);
+    engine.configures[0].resolve(enabled({ config: { ...CONFIG, service: { ...CONFIG.service, model: "modele-1" } } }));
+    await settle();
     const disabled = disableDigest();
     engine.disables[0].resolve(offered());
     await disabled;
@@ -1849,6 +1853,124 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(getState().toast).toBe("Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.");
   });
 
+  // -------------------------------------- rangés, mais la fenêtre de confirmation ne s'est pas ouverte
+
+  const NOT_OPENED = "fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.";
+  const SAVED_NOT_OPENED =
+    "Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte (fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.)\u00a0: «\u00a0Rouvrir la fenêtre de confirmation\u00a0» la rouvre.";
+  /** Ce que le moteur range de ce qui lui a été envoyé, et annonce, avant d'ouvrir la fenêtre. */
+  const stored = (sent: DigestConfig, over: Partial<DigestState> = {}) => waiting({ config: sent, pendingAddress: sent.service.baseUrl, ...over });
+
+  it("« Activer » rangé, la fenêtre de confirmation non ouverte : pas un refus ; les réglages prennent la place et disent comment la rouvrir", async () => {
+    await open();
+    await fill();
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().kind).toBe("settings");
+    expect(setup().error).toBeNull();
+    expect(setup().notice).toBe(SAVED_NOT_OPENED);
+    expect(getState().spoken).toBe(SAVED_NOT_OPENED);
+    // La clé confirmée ensuite : « Synthèse activée. » est dit, et la vue s'ouvre.
+    engine.events?.digest(stored(sent, { hasKey: true, pendingAddress: null }));
+    expect(getState().spoken).toBe("Synthèse activée.");
+    expect(getState()).toMatchObject({ modal: null, view: "digest", digestSetup: null });
+  });
+
+  it("« Enregistrer » vers une autre adresse, rangé mais la fenêtre non ouverte, la fenêtre fermée : un message le dit, pas un refus", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(getState().toast).toBe(SAVED_NOT_OPENED);
+    expect(getState().digestSetup).toBeNull();
+  });
+
+  it("la même erreur sans réglages rangés depuis le clic, ou avec d'autres : c'est un refus", async () => {
+    await open();
+    await fill();
+    void saveDigest();
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().error).toBe(NOT_OPENED);
+    expect(setup().notice).toBeNull();
+    // Un état reçu depuis le clic, mais pas ce qui a été envoyé (une autre consigne) : un refus aussi.
+    void saveDigest();
+    const sent = engine.configures[1].args[0] as DigestConfig;
+    engine.events?.digest(stored({ ...sent, brief: "Une autre consigne." }));
+    engine.configures[1].reject(NOT_OPENED);
+    await settle();
+    expect(setup().error).toBe(NOT_OPENED);
+  });
+
+  it("une écriture en panne annonce l'état d'avant, qui ne diffère que par un canal ou une réponse : c'est un refus, le canal retiré ne revient pas", async () => {
+    // Rangés par une page : la bannière part toujours à false. Seul le changement de l'agent diffère.
+    const before: DigestConfig = { ...CONFIG, banner: false, scope: { kind: "selected", rooms: ["a", "b"] } };
+    for (const change of [() => editDigestDraft({ rooms: ["a"] }), () => editDigestDraft({ answers: { ...NO_ANSWERS, role: "Juriste" } })]) {
+      await open(waiting({ config: before }));
+      openDigestSetup();
+      change();
+      void saveDigest();
+      // Le moteur annonce l'état qu'il garde (l'ancien), puis rend l'erreur de l'écriture.
+      engine.events?.digest(waiting({ config: before }));
+      engine.configures[0].reject("écriture des réglages\u00a0: base verrouillée.");
+      await settle();
+      expect(setup().notice).toBeNull();
+      expect(setup().error).toBe("écriture des réglages\u00a0: base verrouillée.");
+      expect(setup().draft).not.toEqual(draftFromConfig(before));
+      engine.events?.session({ kind: "loggedOut", error: null });
+      engine.configures.length = 0;
+    }
+  });
+
+  it("rangés malgré la fenêtre, une saisie faite pendant la demande reste, et la fenêtre dit de l'enregistrer", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    editDigestDraft({ model: "modele-tape-pendant" });
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().draft.model).toBe("modele-tape-pendant");
+    expect(setup().notice).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte .* enregistrez de nouveau\.$/);
+  });
+
+  it("rangés malgré la fenêtre, la fenêtre fermée après une saisie : le message dit aussi ce qui s'est perdu", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const sent = engine.configures[0].args[0] as DigestConfig;
+    editDigestDraft({ model: "modele-tape-pendant" });
+    openModal("about");
+    digestWindowGone();
+    engine.events?.digest(stored(sent));
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(getState().toast).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte .* Les réglages de la Synthèse se sont fermés/);
+  });
+
+  it("réglages déjà en attente de leur fenêtre, renvoyés tels quels et refusés sans état nouveau : c'est un refus", async () => {
+    await open(waiting());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-2" });
+    editDigestDraft({ model: "modele" });
+    void saveDigest();
+    engine.configures[0].reject(NOT_OPENED);
+    await settle();
+    expect(setup().error).toBe(NOT_OPENED);
+    expect(setup().notice).toBeNull();
+  });
+
   it("l'assistant rouvert pendant « Activer », une réponse changée, remplacé, puis l'activation refusée : le refus seul ; rouvert, la réponse est là", async () => {
     await open();
     await fill();
@@ -1900,4 +2022,444 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
       engine.configures.length = 0;
     }
   });
+  // ------------------------------------------- une seule demande en vol : « Activer », « Enregistrer », « Désactiver »
+
+  it("rouverte pendant « Enregistrer » : ni « Enregistrer » ni « Désactiver et effacer » ne partent ; sa réponse rebâtit la fenêtre sur ce qui est rangé", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ model: "modele-a" });
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    expect(getState().digestPending).toBe(true);
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    void disableDigest();
+    expect(engine.configures).toHaveLength(1);
+    expect(engine.disables).toHaveLength(0);
+    expect(setup().saving).toBe(false);
+    engine.events?.digest(enabled({ config: first }));
+    engine.configures[0].resolve(enabled({ config: first }));
+    await settle();
+    expect(getState().digestPending).toBe(false);
+    expect(setup()).toMatchObject({ saving: false, draft: expect.objectContaining({ model: "modele-a" }) });
+    // La réponse venue, la fenêtre envoie de nouveau : ce qui est rangé.
+    void saveDigest();
+    expect((engine.configures[1].args[0] as DigestConfig).service.model).toBe("modele-a");
+  });
+
+  it("rouverte pendant « Enregistrer » vers une autre adresse, rangée malgré la fenêtre de confirmation : la fenêtre rouverte repart de l'adresse rangée, l'issue est dite", async () => {
+    await open(enabled());
+    openDigestSetup();
+    editDigestDraft({ baseUrl: URL_B });
+    void saveDigest();
+    const first = engine.configures[0].args[0] as DigestConfig;
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.events?.digest(waiting({ config: first, pendingAddress: first.service.baseUrl }));
+    engine.configures[0].reject("fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.");
+    await settle();
+    expect(getState().digestPending).toBe(false);
+    expect(setup().draft.baseUrl).toBe(URL_B);
+    expect(getState().toast).toMatch(/^Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte/);
+  });
+
+  it("rouverts pendant « Désactiver et effacer » : « Enregistrer » ne part pas ; effacée, la fenêtre redevient l'assistant, et la demande suivante part", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-b" });
+    void saveDigest();
+    expect(engine.configures).toHaveLength(0);
+    engine.events?.digest(offered());
+    engine.disables[0].resolve(offered());
+    await settle();
+    expect(getState().digestPending).toBe(false);
+    expect(setup().kind).toBe("setup");
+  });
+
+  it("l'attente se lève à chaque issue : refus, refus en direct, rangée malgré la fenêtre, et la demande d'un compte quitté ne lève pas celle du suivant", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest();
+    engine.configures[0].reject("le service a refusé.");
+    await settle();
+    expect(getState().digestPending).toBe(false);
+    void disableDigest();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().digestPending).toBe(false);
+    expect(setup().error).toBe("écriture\u00a0: base verrouillée.");
+    // Une demande en vol, puis la déconnexion et un autre compte : sa demande part, et la réponse tardive de l'ancien ne lève pas son attente.
+    void saveDigest();
+    const leftOver = engine.configures[1];
+    engine.events?.session({ kind: "loggedOut", error: null });
+    expect(getState().digestPending).toBe(false);
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest();
+    expect(getState().digestPending).toBe(true);
+    leftOver.resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    engine.configures.length = 0;
+  });
+  // ------------------------------------------- garantie : tous les entrelacements courts d'actions et de réponses
+
+  it("garantie : depuis l'assistant, les réglages ou la vue illisible, toutes les suites de cinq pas (saisir, enregistrer, désactiver, rouvrir, fermer, accepter, refuser, refus annoncé) : une demande à la fois, l'attente suit la file, et à chaque pas la fenêtre inactive dit ce qui est rangé", { timeout: 300_000 }, async () => {
+    type Step = "saisir" | "enregistrer" | "désactiver" | "rouvrir" | "fermer" | "accepter" | "refuser" | "refuser-annoncé";
+    const ALL: Step[] = ["saisir", "enregistrer", "désactiver", "rouvrir", "fermer", "accepter", "refuser", "refuser-annoncé"];
+    const LENGTH = 5;
+    const STARTS = ["réglages", "assistant", "illisible"];
+    const fails = new Map<string, { n: number; example: string }>();
+    let explored = 0;
+    const note = (what: string, where: string) => {
+      const f = fails.get(what);
+      if (f) f.n++;
+      else fails.set(what, { n: 1, example: where });
+    };
+    const NOT_OPENED = "fenêtre de confirmation de l'adresse non ouverte: la fenêtre n'a pas pu être créée.";
+    async function play(start: string, steps: Step[]) {
+      const queue: { kind: "configure" | "disable"; at: number; from: number }[] = [];
+      let typed = 0;
+      const edited = new Set<number>();
+      const where = `${start}: ${steps.join(" → ")}`;
+      const check = (moment: string) => {
+        const st = getState();
+        const s = st.digestSetup;
+        if (st.modal !== "digest" || !s || st.digestPending || st.digestUnreadable !== null) return;
+        const on = st.digest.enabled && !!st.digest.config;
+        const tag = `kind=${s.kind}|enabled=${on}|err=${s.error !== null}|notice=${s.notice !== null}|edited=${edited.has(s.opening)}|saving=${s.saving}`;
+        // Seule exception voulue : l'assistant resté ouvert, une fois activé, sur ce qui y a été saisi (la fenêtre
+        // rouvrira sur les réglages, sans cette saisie).
+        const keptWizard = s.kind === "setup" && on && edited.has(s.opening);
+        if (s.kind !== (on ? "settings" : "setup") && !keptWizard) note(`${moment} genre ≠ état : ${tag}`, where);
+        if (on && s.kind === "settings" && !edited.has(s.opening) && s.error === null && s.notice === null && draftChanged(s.draft, st.digest.config!, st.digest)) {
+          note(`${moment} brouillon ≠ rangé : ${tag}`, where);
+        }
+        if (s.saving) note(`${moment} « en cours » sans attente : ${tag}`, where);
+        if (st.digestErasing && !st.digestPending) note(`${moment} effacement déclaré sans attente`, where);
+      };
+      const respond = async (mode: "ok" | "ko" | "annoncé") => {
+        const head = queue.shift();
+        if (!head) return;
+        if (head.kind === "configure") {
+          const sent = engine.configures[head.at].args[0] as DigestConfig;
+          if (mode === "ok") {
+            engine.events?.digest(enabled({ config: sent }));
+            engine.configures[head.at].resolve(enabled({ config: sent }));
+          } else if (mode === "ko") engine.configures[head.at].reject("le service a refusé.");
+          else {
+            engine.events?.digest(waiting({ config: sent, pendingAddress: sent.service.baseUrl }));
+            engine.configures[head.at].reject(NOT_OPENED);
+          }
+        } else if (mode === "ok") {
+          engine.events?.digest(offered());
+          engine.disables[head.at].resolve(offered());
+        } else {
+          // Refus annoncé : l'effacement partiel a désactivé la Synthèse, puis l'erreur.
+          if (mode === "annoncé") engine.events?.digest(offered());
+          engine.disables[head.at].reject("écriture\u00a0: base verrouillée.");
+        }
+        await settle();
+        // Un effacement refusé est dit : par un message, ou dans une fenêtre à l'écran qui affiche son refus
+        // (les réglages, la vue illisible ; l'assistant le dirait comme le refus d'une activation).
+        if (head.kind === "disable" && mode !== "ok") {
+          // Un message identique au précédent est vidé, puis réécrit 100 ms plus tard (pour qu'un lecteur d'écran le relise).
+          await vi.advanceTimersByTimeAsync(150);
+          const st = getState();
+          const shown = st.modal === "digest" ? st.digestSetup : null;
+          const inWindow = !!shown?.error && (shown.kind === "settings" || st.digestUnreadable !== null);
+          if (!/désactivation a échoué/.test(st.toast ?? "") && !inWindow) note("refus d'effacement tu", where);
+        }
+      };
+      for (const step of steps) {
+        const s = getState().digestSetup;
+        const open = getState().modal === "digest" && !!s;
+        const counts = [engine.configures.length, engine.disables.length];
+        if (step === "saisir" && open) {
+          editDigestDraft({ model: `modele-${++typed}` });
+          edited.add(s.opening);
+        } else if (step === "enregistrer" && open) void saveDigest();
+        // « Désactiver et effacer » ne s'offre que dans les réglages et la vue illisible.
+        else if (step === "désactiver" && open && (s.kind === "settings" || getState().digestUnreadable !== null)) void disableDigest();
+        else if (step === "rouvrir") {
+          closeModal();
+          digestWindowGone();
+          openDigestSetup();
+        } else if (step === "fermer") {
+          if (open) {
+            closeModal();
+            digestWindowGone();
+          }
+        } else if (step === "accepter") await respond("ok");
+        else if (step === "refuser") await respond("ko");
+        else if (step === "refuser-annoncé") await respond("annoncé");
+        if (s && engine.configures.length > counts[0]) queue.push({ kind: "configure", at: counts[0], from: s.opening });
+        if (s && engine.disables.length > counts[1]) queue.push({ kind: "disable", at: counts[1], from: s.opening });
+        if (queue.length > 1) note("I0 deux demandes en vol", where);
+        if (getState().digestPending !== queue.length > 0) note(`attente ≠ file : pending=${getState().digestPending} file=${queue.length}`, where);
+        check("pas");
+      }
+      while (queue.length) await respond("ok");
+      await settle();
+      const end = getState();
+      if (end.digestPending) note("fin : attente restée", where);
+      if (end.digestSetup?.saving && end.modal === "digest") note("fin : fenêtre « en cours »", where);
+      check("fin");
+      explored++;
+    }
+    async function walk(start: string, prefix: Step[]) {
+      if (prefix.length === LENGTH) {
+        if (start === "réglages") {
+          await open(enabled());
+          openDigestSetup();
+        } else if (start === "illisible") {
+          engine.unreadable = "synthèses rangées illisibles.";
+          await open(enabled());
+          engine.unreadable = null;
+          openDigestSetup();
+        } else {
+          await open();
+          await fill();
+        }
+        await play(start, prefix);
+        engine.events?.session({ kind: "loggedOut", error: null });
+        engine.configures.length = 0;
+        engine.disables.length = 0;
+        setState({ toast: null, spoken: null });
+        return;
+      }
+      for (const step of ALL) await walk(start, [...prefix, step]);
+    }
+    for (const start of STARTS) await walk(start, []);
+    const report = [...fails].map(([what, f]) => `${f.n}× ${what}\n      ex. ${f.example}`).join("\n");
+    expect(explored).toBe(STARTS.length * ALL.length ** LENGTH);
+    expect(report).toBe("");
+  });
+  // ------------------------------------------- l'attente et les effacements à mi-chemin
+
+  it("la démo relancée pendant « Enregistrer » : l'attente tombe ; la réponse tardive ne lève pas celle de la demande suivante", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest();
+    const leftOver = engine.configures[0];
+    expect(getState().digestPending).toBe(true);
+    await open(enabled());
+    expect(getState().digestPending).toBe(false);
+    openDigestSetup();
+    void saveDigest();
+    expect(engine.configures).toHaveLength(2);
+    leftOver.resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    engine.configures[1].resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(false);
+  });
+
+  it("« Désactiver » d'un compte quitté, puis « Désactiver » du suivant : la réponse tardive ne lève pas son attente", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    const leftOver = engine.disables[0];
+    engine.events?.session({ kind: "loggedOut", error: null });
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    expect(engine.disables).toHaveLength(2);
+    expect(getState().digestPending).toBe(true);
+    leftOver.resolve(offered());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    expect(getState().digestErasing).toBe(true);
+    engine.disables.length = 0;
+  });
+
+  it("« Enregistrer » d'un compte quitté, puis « Désactiver » du suivant : la réponse tardive ne lève pas son attente", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void saveDigest();
+    const leftOver = engine.configures[0];
+    engine.events?.session({ kind: "loggedOut", error: null });
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    expect(getState().digestPending).toBe(true);
+    leftOver.resolve(enabled());
+    await settle();
+    expect(getState().digestPending).toBe(true);
+    engine.configures.length = 0;
+    engine.disables.length = 0;
+  });
+
+  it("rouverts pendant « Désactiver et effacer », l'effacement refusé à mi-chemin (désactivée) : la fenêtre ne reste pas les réglages", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    expect(setup().kind).toBe("settings");
+    // Le moteur efface valeur par valeur, annonce l'état réel, puis rend la première erreur.
+    engine.events?.digest(offered());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    // Rebâtie en assistant : « Enregistrer » ne peut plus renvoyer les réglages d'avant, qui la réactiveraient.
+    expect(setup()).toMatchObject({ kind: "setup", saving: false });
+    expect(getState().digestPending).toBe(false);
+    expect(getState().toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué \(écriture\u00a0: base verrouillée\.\)/);
+  });
+
+  it("« Désactiver et effacer » refusé à mi-chemin dans sa fenêtre (désactivée) : l'assistant prend la place des réglages, et le refus est dit", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    engine.events?.digest(offered());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(setup()).toMatchObject({ kind: "setup", saving: false });
+    expect(getState().toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué/);
+    // Refusé sans rien effacer : la fenêtre reste les réglages, et dit le refus.
+    engine.events?.session({ kind: "loggedOut", error: null });
+    engine.disables.length = 0;
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(setup()).toMatchObject({ kind: "settings", saving: false, error: "écriture\u00a0: base verrouillée." });
+  });
+  // ------------------------------------------- effacement à mi-chemin : l'issue, puis la perte
+
+  it("réglages rouverts pendant l'effacement, modèle changé, refus à mi-chemin : l'assistant prend la place, et le refus est dit", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    editDigestDraft({ model: "modele-x" });
+    engine.events?.digest(offered());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(setup().kind).toBe("setup");
+    expect(getState().toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué \(écriture\u00a0: base verrouillée\.\)/);
+  });
+
+  it("illisible jamais lue (setup), rouverte et saisie ; refus annoncé ACTIVÉE : le refus, puis la perte", async () => {
+    engine.unreadable = "synthèses rangées illisibles.";
+    await open(enabled());
+    openDigestSetup();
+    expect(getState().digestUnreadable).not.toBeNull();
+    expect(setup().kind).toBe("setup");
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.unreadable = null;
+    editDigestDraft({ model: "modele-x" });
+    engine.events?.digest(enabled());
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    const toast = getState().toast ?? "";
+    expect(setup().kind).toBe("settings");
+    expect(toast).toMatch(/^Synthèse\u00a0: la désactivation a échoué .*n’a pas été gardé\.$/);
+  });
+  // ------------------------------------------- un effacement refusé : la vue relue, un refus identique
+
+  /** La session revient (« prêt ») : la Synthèse se relit. */
+  const READY = { kind: "ready", userId: ME, displayName: "Moi", avatar: null, verified: true } as const;
+
+  it("illisible, puis relue activée, effacement en vol ; saisie ; refusé sans rien effacer : la saisie reste, le refus est dans la fenêtre", async () => {
+    await open(enabled());
+    openDigestSetup();
+    engine.unreadable = "synthèses rangées illisibles.";
+    engine.events?.session(READY);
+    await settle();
+    expect(getState().digestUnreadable).not.toBeNull();
+    expect(setup().kind).toBe("settings");
+    void disableDigest();
+    engine.unreadable = null;
+    engine.events?.session(READY);
+    await settle();
+    expect(getState().digestUnreadable).toBeNull();
+    const opening = setup().opening;
+    editDigestDraft({ model: "modele-x" });
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(setup().opening).toBe(opening);
+    expect(setup().draft.model).toBe("modele-x");
+    expect(setup().error).toBe("écriture\u00a0: base verrouillée.");
+    expect(getState().toast ?? "").not.toMatch(/désactivation a échoué/);
+  });
+
+  it("illisible jamais lue, effacement en vol ; la session la relit désactivée, sans événement : le refus est dit", async () => {
+    engine.unreadable = "synthèses rangées illisibles.";
+    await open(enabled());
+    openDigestSetup();
+    expect(setup().kind).toBe("setup");
+    void disableDigest();
+    engine.unreadable = null;
+    engine.initial = offered();
+    engine.events?.session(READY);
+    await settle();
+    expect(getState().digestUnreadable).toBeNull();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getState().toast ?? "").toMatch(/désactivation a échoué/);
+  });
+
+  it("illisible jamais lue, premier refus dit hors fenêtre ; second effacement annoncé activé, avec une saisie : le refus est dit, pas recouvert par la perte", async () => {
+    engine.unreadable = "synthèses rangées illisibles.";
+    await open(enabled());
+    openDigestSetup();
+    expect(setup().kind).toBe("setup");
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().toast).toMatch(/désactivation a échoué/);
+    void disableDigest();
+    engine.unreadable = null;
+    engine.events?.digest(enabled());
+    editDigestDraft({ model: "modele-x" });
+    engine.disables[1].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getState().toast ?? "").toMatch(/désactivation a échoué/);
+    expect(getState().toast).toContain("ce que vous y aviez saisi depuis n’a pas été gardé");
+  });
+
+  it("deux refus identiques dits par message : le second est redit, vidé puis réécrit", async () => {
+    await open(enabled());
+    openDigestSetup();
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.disables[0].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().toast).toMatch(/désactivation a échoué/);
+    void disableDigest();
+    closeModal();
+    digestWindowGone();
+    openDigestSetup();
+    engine.disables[1].reject("écriture\u00a0: base verrouillée.");
+    await settle();
+    expect(getState().toast).toBeNull();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(getState().toast ?? "").toMatch(/désactivation a échoué/);
+  });
+
 });

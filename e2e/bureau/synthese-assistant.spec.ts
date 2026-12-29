@@ -1257,6 +1257,39 @@ test.describe("canaux rejoints depuis, à confirmer (#1023)", () => {
     expect((await hauts(page))[0]).toBe(premiere);
   });
 
+  test("« Ajouté » garde la largeur d'« Ajouter » : le nom de la rangée ne perd pas de ligne", async ({ page }) => {
+    await ouvrir(page);
+    const cible = ajouter(page).nth(0);
+    const nom = ((await cible.getAttribute("aria-label")) ?? "").replace(/^Ajouter /, "");
+    const avant = (await cible.boundingBox())?.width;
+    await cible.click();
+    const fait = fenetre(page).getByRole("button", { name: `${nom} ajouté aux canaux lus` });
+    await expect(fait).toHaveText("Ajouté");
+    expect((await fait.boundingBox())?.width).toBe(avant);
+  });
+
+  test("la fenêtre des réglages, élargie, ne garde pas la hauteur qu'elle avait étroite", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await ouvrir(page);
+    const corps = fenetre(page).locator(".dialog-body");
+    const large = await corps.evaluate((el) => el.getBoundingClientRect().height);
+    // La fenêtre ouverte, rétrécie : plus haute, elle relève sa hauteur tenue.
+    await page.setViewportSize({ width: 320, height: 800 });
+    await expect.poll(() => corps.evaluate((el) => parseFloat(el.style.minHeight || "0"))).toBeGreaterThan(large);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    // La place gardée en plus de ce que le contenu demande à cette largeur.
+    const vide = () =>
+      corps.evaluate((el) => {
+        const tenue = el.getBoundingClientRect().height;
+        const gardee = el.style.minHeight;
+        el.style.minHeight = "";
+        const naturelle = el.getBoundingClientRect().height;
+        el.style.minHeight = gardee;
+        return Math.round(tenue - naturelle);
+      });
+    await expect.poll(vide).toBe(0);
+  });
+
   test("un double-clic sur « Ajouter » ne range que sa rangée", async ({ page }) => {
     await ouvrir(page);
     const cible = ajouter(page).nth(0);

@@ -98,14 +98,13 @@ function useFocusBack(open: boolean) {
  * La question de fermeture. `loss` dit ce qu’une fermeture ferait perdre : tant qu’il y en a
  * une, ce par quoi l’agent demande à quitter la fenêtre (Échap, clic sur le fond, « Fermer »,
  * « Annuler ») pose la question au lieu de fermer. Un raccourci global ou une action du menu la
- * posent aussi, par le magasin. Tout le reste remplace cette fenêtre comme une autre. `escape`
- * passe avant pour Échap, quand une autre question est déjà posée (elle rend vrai quand elle a
- * pris la touche).
+ * posent aussi, par le magasin. Tout le reste remplace cette fenêtre comme une autre. Une autre
+ * question déjà posée prend Échap avant celle-ci (`useQuestionEscape`).
  */
-function useGuardedClose(loss: string | null, escape?: () => boolean) {
+function useGuardedClose(loss: string | null) {
   const [asking, setAsking] = useState(false);
-  const live = useRef({ loss, asking, escape });
-  live.current = { loss, asking, escape };
+  const live = useRef({ loss, asking });
+  live.current = { loss, asking };
   useFocusBack(asking);
   const request = useRef(() => {
     if (live.current.loss === null) closeModal();
@@ -121,7 +120,6 @@ function useGuardedClose(loss: string | null, escape?: () => boolean) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      if (live.current.escape?.()) return;
       if (live.current.asking) setAsking(false);
       else request();
     };
@@ -139,6 +137,22 @@ function useGuardedClose(loss: string | null, escape?: () => boolean) {
   return { asking, loss, request, stay: () => setAsking(false) };
 }
 
+/** Échap agit comme « Annuler » avant les raccourcis de la fenêtre, tant que la question peut être annulée. */
+function useQuestionEscape(open: boolean, locked: boolean, setOpen: (open: boolean) => void) {
+  useFocusBack(open);
+  useEffect(() => {
+    if (!open || locked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, locked, setOpen]);
+}
+
 /** Une question posée dans la fenêtre, avant un geste qui perd ou efface quelque chose. */
 function Question({
   text,
@@ -146,6 +160,8 @@ function Question({
   cancel,
   danger,
   busy,
+  locked = busy,
+  note,
   onConfirm,
   onCancel,
 }: {
@@ -154,15 +170,24 @@ function Question({
   cancel: string;
   danger?: boolean;
   busy?: boolean;
+  /** « Annuler » sans effet : l'effacement est parti de cette fenêtre. Par défaut, `busy`. */
+  locked?: boolean;
+  note?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const noteId = useId();
   return (
     // Un nom fixe : celui du texte répéterait les mots d’un champ voisin (« consigne »).
     <div role="group" aria-label="Confirmation" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div className="note warn" role="alert">
         <span style={{ minWidth: 0 }}>{text}</span>
       </div>
+      {note && (
+        <p className="field-hint" id={`${noteId}-wait`} style={{ margin: 0 }}>
+          {note}
+        </p>
+      )}
       <div className="dialog-foot" style={{ padding: "0 0 20px", flexWrap: "wrap" }}>
         <span className="grow" />
         {/* Pendant que le moteur travaille, renoncer ne déferait rien : le bouton reste, sans effet. */}
@@ -170,9 +195,9 @@ function Question({
           type="button"
           className="btn btn-secondary"
           autoFocus
-          aria-disabled={busy || undefined}
+          aria-disabled={locked || undefined}
           onClick={() => {
-            if (!busy) onCancel();
+            if (!locked) onCancel();
           }}
         >
           {cancel}
@@ -182,6 +207,7 @@ function Question({
           className={`btn ${danger ? "btn-danger" : "btn-secondary"}`}
           aria-disabled={busy || undefined}
           aria-busy={busy || undefined}
+          aria-describedby={note ? `${noteId}-wait` : undefined}
           onClick={onConfirm}
         >
           {confirm}
@@ -560,6 +586,19 @@ function PendingRooms({ rooms }: { rooms: string[] }) {
 }
 
 /**
+ * Un libellé qui garde la largeur du plus long : « Ajouté » plus étroit que « Ajouter » élargirait
+ * le nom de la rangée, qui pourrait perdre une ligne et faire remonter les rangées d’en dessous.
+ */
+function SameWidth({ text, widest }: { text: string; widest: string }) {
+  // La cale (`::after`, voir `.same-width`) n’est pas du texte : le bouton ne dit que `text`.
+  return (
+    <span className="same-width" data-widest={widest}>
+      <span>{text}</span>
+    </span>
+  );
+}
+
+/**
  * Une rangée à confirmer. Rangée, elle reste à sa place, ses deux boutons aussi, inertes
  * (`aria-disabled`) : le choisi dit « Ajouté » ou « Écarté ». Rien ne remonte ni ne disparaît sous
  * le pointeur ou le focus : un double-clic, ou la frappe suivante, ne range pas la rangée d’après.
@@ -595,7 +634,7 @@ function PendingRow({
         aria-disabled={inert || undefined}
         onClick={act(true)}
       >
-        {done ? "Ajouté" : "Ajouter"}
+        <SameWidth text={done ? "Ajouté" : "Ajouter"} widest="Ajouter" />
       </button>
       <button
         type="button"
@@ -604,7 +643,7 @@ function PendingRow({
         aria-disabled={inert || undefined}
         onClick={act(false)}
       >
-        {done === false ? "Écarté" : "Écarter"}
+        <SameWidth text={done === false ? "Écarté" : "Écarter"} widest="Écarter" />
       </button>
     </div>
   );
@@ -928,19 +967,7 @@ function BriefFields({ setup, rebuild }: FieldsProps & { rebuild: boolean }) {
   const why = !installed
     ? "«\u00a0Essayer\u00a0» attend le moteur de synthèse (iterion), qui n’est pas encore téléchargé."
     : keyBlocker(digest, draft.baseUrl);
-  useFocusBack(replacing);
-  // Échap referme cette question, pas la fenêtre. Sur `window` : avant la garde de la fenêtre.
-  useEffect(() => {
-    if (!replacing) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setReplacing(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [replacing]);
+  useQuestionEscape(replacing, false, setReplacing);
   return (
     <>
       <div>
@@ -1128,10 +1155,18 @@ function Notice({ text }: { text: string | null }) {
   );
 }
 
+/** Ce que dit une fenêtre rouverte pendant qu’une demande partie d’une autre ouverture attend le moteur. */
+const WAITING = "Une demande partie d’une autre ouverture de cette fenêtre attend la réponse du moteur\u00a0: rien d’autre ne part avant elle.";
+
+const SAVING_HERE = "«\u00a0Enregistrer\u00a0» attend la réponse du moteur\u00a0: rien d’autre ne part avant elle.";
+
 /** L’assistant d’activation : une étape à la fois, « Précédent » et « Suivant », « Activer » à la fin. */
 function DigestWizard({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const engine = useStore((s) => s.digestEngine);
+  // Une demande partie d’une autre ouverture attend le moteur : « Activer » n’en lance pas une seconde.
+  const busy = useStore((s) => setup.saving || s.digestPending);
+  const waiting = useStore((s) => s.digestPending && !setup.saving);
   const { draft } = setup;
   const id = useId();
   const step = Math.min(Math.max(draft.step, 0), SETUP_STEPS.length - 1);
@@ -1173,11 +1208,17 @@ function DigestWizard({ setup }: FieldsProps) {
           {step === 3 && <QuestionsFields setup={setup} />}
           {step === 4 && <BriefFields setup={setup} rebuild />}
           {step === 5 && <ScheduleFields setup={setup} />}
-          {last && <Problem text={setup.error === null ? null : said("Le moteur a refusé d’activer la Synthèse", setup.error)} />}
+          {/* À toutes les étapes : le refus arrive aussi à qui est revenu en arrière, et se lit pendant qu’on corrige. */}
+          <Problem text={setup.error === null ? null : said("Le moteur a refusé d’activer la Synthèse", setup.error)} />
           <Notice text={setup.notice} />
           {blocker !== null && (
             <p className="field-hint" id={`${id}-why`} style={{ margin: 0 }}>
               {blocker}
+            </p>
+          )}
+          {last && waiting && (
+            <p className="field-hint" id={`${id}-wait`} style={{ margin: 0 }}>
+              {WAITING}
             </p>
           )}
           <div className="welcome-tour-dots" aria-hidden="true">
@@ -1211,9 +1252,9 @@ function DigestWizard({ setup }: FieldsProps) {
               type="button"
               className="btn btn-primary"
               disabled={blocker !== null}
-              aria-describedby={blocker === null ? undefined : `${id}-why`}
-              aria-disabled={setup.saving || undefined}
-              aria-busy={setup.saving || undefined}
+              aria-describedby={[blocker === null ? "" : `${id}-why`, waiting ? `${id}-wait` : ""].join(" ").trim() || undefined}
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
               onClick={() => void saveDigest()}
             >
               Activer
@@ -1246,24 +1287,21 @@ const ERASED =
 function DigestSettings({ setup }: FieldsProps) {
   const digest = useStore((s) => s.digest);
   const engine = useStore((s) => s.digestEngine);
+  // Une demande partie d’une autre ouverture attend le moteur : « Enregistrer » et « Désactiver » attendent aussi.
+  const busy = useStore((s) => setup.saving || s.digestPending);
+  const waiting = useStore((s) => s.digestPending && !setup.saving);
   const { draft } = setup;
   const [erasing, setErasing] = useState(false);
+  // L’effacement en vol est celui de cette fenêtre (sa demande : `saving`).
+  const erased = useStore((s) => setup.saving && s.digestErasing);
   const id = useId();
   const changed = !!digest.config && draftChanged(draft, digest.config, digest);
-  const escape = useRef<() => boolean>(() => false);
-  // Échap renonce à effacer, sans fermer les réglages ; l’effacement parti, il n’y a plus à renoncer.
-  escape.current = () => {
-    if (!erasing || setup.saving) return false;
-    setErasing(false);
-    return true;
-  };
   // Pendant « Enregistrer » ou l’effacement, ce qui est parti au clic est parti : pas de question.
   // Ce qui est saisi depuis se perd à la fermeture, et un message le dit alors.
-  const close = useGuardedClose(
-    changed && !setup.saving ? UNSAVED : null,
-    () => escape.current(),
-  );
-  useFocusBack(erasing);
+  const close = useGuardedClose(changed && !setup.saving ? UNSAVED : null);
+  // Demander à quitter renonce à effacer : une question à la fois, celle que l’agent vient de provoquer.
+  if (erasing && !erased && close.asking) setErasing(false);
+  useQuestionEscape(erasing, erased, setErasing);
   // La Synthèse activée a reçu l’accord : un moteur qui manque (une mise à jour en épingle un autre) part à l’ouverture.
   useEngineAutoInstall(true);
   // Le bloc du moteur, montré tant qu’il manque, reste une fois le moteur là : sa ligne d’état reçoit le focus.
@@ -1280,7 +1318,16 @@ function DigestSettings({ setup }: FieldsProps) {
     const el = body.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let held = 0;
+    let width = 0;
     const grown = new ResizeObserver(() => {
+      // Une autre largeur (la fenêtre du système redimensionnée) : la hauteur repart de ce qu’elle
+      // est à cette largeur, au lieu de garder la place vide de la plus étroite.
+      const now = el.getBoundingClientRect().width;
+      if (now !== width) {
+        width = now;
+        held = 0;
+        el.style.minHeight = "";
+      }
       const h = el.getBoundingClientRect().height;
       if (h <= held) return;
       held = h;
@@ -1314,13 +1361,20 @@ function DigestSettings({ setup }: FieldsProps) {
               {blocker}
             </p>
           )}
+          {waiting && !question && (
+            <p className="field-hint" id={`${id}-wait`} style={{ margin: 0 }}>
+              {WAITING}
+            </p>
+          )}
           {erasing && (
             <Question
               text={ERASED}
               cancel="Annuler"
               confirm="Désactiver et effacer"
               danger
-              busy={setup.saving}
+              busy={busy}
+              locked={erased}
+              note={waiting ? WAITING : setup.saving && !erased ? SAVING_HERE : null}
               onCancel={() => setErasing(false)}
               onConfirm={() => void disableDigest()}
             />
@@ -1339,7 +1393,11 @@ function DigestSettings({ setup }: FieldsProps) {
             className="dialog-foot"
             style={{ padding: "4px 0 20px", flexWrap: "wrap", display: question ? "none" : undefined }}
           >
-            <button type="button" className="btn btn-secondary" onClick={() => setErasing(true)}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setErasing(true)}
+            >
               Désactiver et effacer…
             </button>
             <span className="grow" />
@@ -1350,9 +1408,9 @@ function DigestSettings({ setup }: FieldsProps) {
               type="button"
               className="btn btn-primary"
               disabled={blocker !== null}
-              aria-describedby={blocker === null ? undefined : `${id}-why`}
-              aria-disabled={setup.saving || undefined}
-              aria-busy={setup.saving || undefined}
+              aria-describedby={[blocker === null ? "" : `${id}-why`, waiting ? `${id}-wait` : ""].join(" ").trim() || undefined}
+              aria-disabled={busy || undefined}
+              aria-busy={busy || undefined}
               onClick={() => void saveDigest()}
             >
               Enregistrer
@@ -1369,8 +1427,12 @@ function DigestSettings({ setup }: FieldsProps) {
  * que le moteur garde possible pour sortir de là.
  */
 function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
+  // Une demande partie d’une autre ouverture attend le moteur : « Désactiver et effacer » attend aussi.
+  const busy = useStore((s) => setup.saving || s.digestPending);
+  const waiting = useStore((s) => s.digestPending && !setup.saving);
+  const erased = useStore((s) => setup.saving && s.digestErasing);
   const [erasing, setErasing] = useState(false);
-  useFocusBack(erasing);
+  useQuestionEscape(erasing, erased, setErasing);
   return (
     <Overlay label={WINDOW_LABEL} top={48}>
       <div className="dialog">
@@ -1384,7 +1446,9 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
               cancel="Annuler"
               confirm="Désactiver et effacer"
               danger
-              busy={setup.saving}
+              busy={busy}
+              locked={erased}
+              note={waiting ? WAITING : setup.saving && !erased ? SAVING_HERE : null}
               onCancel={() => setErasing(false)}
               onConfirm={() => void disableDigest()}
             />
