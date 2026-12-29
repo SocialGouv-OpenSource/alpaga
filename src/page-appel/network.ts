@@ -30,16 +30,38 @@ export function refusalOf(error: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Des appareils n'ont pas eu notre clé : le pilote le dit dans une réponse réussie, sous
+ * `failures`, que matrix-js-sdk ne lit pas.
+ */
+class Missed extends Error {
+  constructor(readonly devices: Record<string, string[]>) {
+    super("des appareils sont restés sans notre clé");
+  }
+}
+
+/** La réponse à un envoi aux appareils, rendue en erreur s'il en a manqué. */
+function complete(action: unknown, answer: unknown): unknown {
+  const missed = (answer as { response?: { failures?: Record<string, string[]> } } | undefined)?.response?.failures;
+  if (action === "send_to_device" && missed && Object.values(missed).some((devices) => devices.length)) {
+    throw new Missed(missed);
+  }
+  return answer;
+}
+
 /** À faire avant la première demande : toutes passent par là, présence, départ programmé et clés. */
 export function nameOutages(widget: WidgetApi): void {
   const { transport } = widget;
   const ask = transport.sendComplete.bind(transport);
   transport.sendComplete = ((action, data) =>
-    ask(action, data).catch((cause: unknown) => {
-      const answered = !(cause instanceof WidgetApiResponseError) || cause.data.matrix_api_error;
-      if (answered || refusalOf(cause)) throw cause;
-      throw new ConnectionError("le serveur Matrix n'a pas répondu", cause as Error);
-    })) as typeof transport.sendComplete;
+    ask(action, data).then(
+      (answer) => complete(action, answer),
+      (cause: unknown) => {
+        const answered = !(cause instanceof WidgetApiResponseError) || cause.data.matrix_api_error;
+        if (answered || refusalOf(cause)) throw cause;
+        throw new ConnectionError("le serveur Matrix n'a pas répondu", cause as Error);
+      },
+    )) as typeof transport.sendComplete;
 }
 
 /** Trente essais : au-delà, le serveur nous a retirés de l'appel, et d'autres clés partiront. */
@@ -60,7 +82,8 @@ function retryAfter(cause: unknown, pause: number): number | undefined {
 
 /**
  * L'envoi de notre clé, réessayé. matrix-js-sdk note l'échec et continue : l'autre ne nous
- * verrait ni ne nous entendrait, sans que rien le dise.
+ * verrait ni ne nous entendrait, sans que rien le dise. Des appareils manqués parmi d'autres
+ * sont réessayés seuls.
  *
  * La bibliothèque ne chiffre avec une nouvelle clé qu'une fois son envoi rendu. Au-delà de
  * `patience`, il est rendu quand même et les essais continuent derrière : sinon une personne
@@ -72,12 +95,14 @@ export function insistOnKeys(
   patience = KEY_WAIT_MS,
 ): void {
   const send = client.encryptAndSendToDevice.bind(client);
-  const insist = async (request: Parameters<typeof send>) => {
+  const insist = async ([type, devices, payload]: Parameters<typeof send>) => {
+    let left = devices;
     for (let attempt = 1; ; attempt++) {
       try {
-        return await send(...request);
+        return await send(type, left, payload);
       } catch (cause) {
-        const wait = retryAfter(cause, pause);
+        if (cause instanceof Missed) left = left.filter((to) => cause.devices[to.userId]?.includes(to.deviceId));
+        const wait = cause instanceof Missed ? pause : retryAfter(cause, pause);
         if (wait === undefined || attempt === KEY_TRIES) throw cause;
         await new Promise((resolve) => setTimeout(resolve, wait));
       }
