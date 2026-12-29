@@ -65,7 +65,7 @@ pub const NOT_ENCRYPTED: &str =
 pub const ENCRYPTION_UNKNOWN: &str = "Alpaga ne sait pas encore si cette conversation est chiffrée\u{a0}: l’appel ne s’ouvre pas. Réessayez dans un instant.";
 
 /// Un appel se rejoint d'un appareil que son compte a signé.
-pub const UNVERIFIED: &str = "Cet appareil n’est pas vérifié\u{a0}: l’appel ne s’ouvre pas. Utilisez «\u{a0}Vérifier cette session\u{a0}», puis réessayez.";
+pub const UNVERIFIED: &str = "Cet appareil n’est pas vérifié\u{a0}: l’appel ne s’ouvre pas. Utilisez «\u{a0}Vérifier cette session\u{a0}», avec un autre de vos appareils ou votre clé de récupération, puis réessayez. Sans l’un ni l’autre, activez d’abord la sauvegarde des messages dans Tchap web\u{a0}: il vous donne une clé de récupération.";
 
 /// Tout ce qu'il faut pour ouvrir l'écran d'appel d'un salon.
 pub struct PreparedCall {

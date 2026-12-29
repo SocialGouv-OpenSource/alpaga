@@ -925,9 +925,17 @@ async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -
         }
     };
     let judged = async move {
-        while let Some((raw, data)) = waiting.recv().await {
-            if keys.admit(&data).await.is_ok() && !deliver.lock().unwrap()(&raw) {
-                break;
+        while let Some(first) = waiting.recv().await {
+            // Les clés arrivées pendant qu'on jugeait les précédentes.
+            let mut batch = vec![first];
+            while let Ok(next) = waiting.try_recv() {
+                batch.push(next);
+            }
+            keys.read_ahead(batch.iter().map(|(_, data)| data)).await;
+            for (raw, data) in batch {
+                if keys.admit(&data).await.is_ok() && !deliver.lock().unwrap()(&raw) {
+                    return;
+                }
             }
         }
     };
