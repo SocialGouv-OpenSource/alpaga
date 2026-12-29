@@ -1747,6 +1747,13 @@ async function bind() {
       setState((s) => ({
         pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin, complete: update.complete } },
       })),
+    // Un rôle donné ou retiré pendant la visite (#1681) : les droits du canal ouvert sont relus,
+    // et « Membres » comme les mentions avec lui.
+    rightsChanged: (roomId) => {
+      if (state.channelId !== roomId) return;
+      void loadRights(roomId);
+      setState((s) => ({ membersVersion: s.membersVersion + 1 }));
+    },
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
     // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
     verification: (update) => state.verification && setState({ verification: update }),
@@ -4199,7 +4206,8 @@ const mentionableLoading = new Set<string>();
 
 /**
  * Membres d’un canal pour la liste des mentions : à la première « @ », puis après un changement
- * de membres (`membersVersion`), et au plus toutes les 5 minutes.
+ * de membres (`membersVersion`), et au plus toutes les 5 minutes. Un changement survenu pendant
+ * une lecture attend la suivante : celle-ci range l’ancienne version.
  */
 export async function loadMentionable(roomId: string) {
   const known = state.mentionable[roomId];

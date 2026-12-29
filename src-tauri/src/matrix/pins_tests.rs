@@ -26,6 +26,8 @@ use crate::matrix::session_tests::{mock_server, user_id};
 const OTHER: &str = "@autre:localhost";
 /// Un message du salon que l'appareil n'a pas : le serveur seul le connaît.
 const PINNED: &str = "$epingle";
+/// Un salon resté fermé pendant que l'autre est ouvert.
+const CLOSED: &str = "!salon-ferme:localhost";
 const STATE_PATH: &str = r"^/_matrix/client/v3/rooms/[^/]+/state/m\.room\.pinned_events/$";
 
 fn text(body: &str) -> Value {
@@ -329,15 +331,20 @@ async fn un_canal_rouvert_recoit_encore_ses_epingles() {
     assert_eq!(sent.last().unwrap()["items"][0]["eventId"], json!(PINNED), "{sent:#?}");
 }
 
-/// L'état du salon qui dit le niveau de pouvoir de l'utilisateur (`level`).
-fn power_sync(batch: &str, level: u8) -> Value {
-    state_sync(
-        batch,
-        vec![json!({
+/// L'état d'un salon qui dit le niveau de pouvoir de l'utilisateur (`level`).
+fn power_sync_in(room: &str, batch: &str, level: u8) -> Value {
+    json!({
+        "next_batch": batch,
+        "rooms": { "join": { room: { "state": { "events": [json!({
             "type": "m.room.power_levels", "state_key": "", "sender": OTHER, "event_id": "$droits",
             "origin_server_ts": 6, "content": { "users": { user_id(): level } },
-        })],
-    )
+        })] }, "timeline": { "events": [] } } } },
+    })
+}
+
+/// L'état du salon qui dit le niveau de pouvoir de l'utilisateur (`level`).
+fn power_sync(batch: &str, level: u8) -> Value {
+    power_sync_in(ROOM, batch, level)
 }
 
 /// Un droit d'épingler que la synchronisation apporte après l'ouverture du canal : l'envoi qui
@@ -362,4 +369,35 @@ async fn un_droit_apporte_apres_l_ouverture_est_dit_par_l_envoi_suivant() {
     sync(&bench, &server, power_sync("s3", 0)).await;
     let sent = pins_when(&bench, &server, "droit retiré", |last| last["canPin"] == json!(false)).await;
     assert!(sent.len() > before, "{sent:#?}");
+}
+
+/// Les droits du canal ouvert changent : l'interface en est prévenue, du salon, et les relit
+/// (#1681). Un salon fermé ne la réveille pas : à la première synchronisation, chaque salon
+/// passe par là.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_droit_change_dans_le_canal_ouvert_previent_l_interface() {
+    let server = mock_server().await;
+    nothing_pinned_after(&server, Duration::ZERO).await;
+    let bench = session_with_room(&server).await;
+    pins_when(&bench, &server, "ouverture", |last| last["complete"] == json!(true)).await;
+
+    // Un salon fermé change de droits : rien ne doit en partir, et la synchronisation qui suit
+    // laisse à sa tâche le temps de se tromper.
+    sync(&bench, &server, power_sync_in(CLOSED, "s2", 100)).await;
+
+    // Le droit arrive dans le canal ouvert.
+    sync(&bench, &server, power_sync("s3", 100)).await;
+    let told = bench
+        .until_emitted(|| {
+            bench
+                .emitted("room-rights")
+                .last()
+                .filter(|last| *last == &json!(ROOM))
+                .cloned()
+                .ok_or_else(|| "le canal ouvert n'a pas prévenu l'interface".to_string())
+        })
+        .await;
+    assert_eq!(told, json!(ROOM));
+    let told = bench.emitted("room-rights");
+    assert!(told.iter().all(|told| told == &json!(ROOM)), "{told:#?}");
 }

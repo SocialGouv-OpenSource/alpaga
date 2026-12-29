@@ -1,6 +1,7 @@
-// Le pont vers le moteur, pour la Synthèse (#1022) : les noms des commandes, de leur argument et
-// de l'événement sont ceux du contrat. Le moteur s'écrit à part : un nom qui dérive ne lèverait
-// aucune erreur de compilation, la ligne « Synthèse » ne s'afficherait simplement jamais.
+// Le pont vers le moteur, pour la Synthèse (#1022) et pour les droits d'un salon ouvert (#1681) :
+// les noms des commandes, de leur argument et de l'événement sont ceux du contrat. Le moteur
+// s'écrit à part : un nom qui dérive ne lèverait aucune erreur de compilation, la ligne
+// « Synthèse » ne s'afficherait simplement jamais.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BackendEvents, DigestConfig, DigestState, EngineProgress } from "./types";
@@ -97,5 +98,23 @@ describe("pont vers le moteur : Synthèse (#1022)", () => {
     expect(received).toEqual([{ downloaded: 5, total: 10 }]);
     stop();
     expect(bridge.listeners.has("iterion-progress")).toBe(false);
+  });
+});
+
+describe("pont vers le moteur : droits d'un salon ouvert (#1681)", () => {
+  beforeEach(() => {
+    bridge.listeners.clear();
+  });
+
+  it("écoute l'événement « room-rights » et en passe le salon", async () => {
+    const received: string[] = [];
+    const handlers = new Proxy({} as BackendEvents, {
+      get: (_, name) => (name === "rightsChanged" ? (roomId: string) => received.push(roomId) : () => {}),
+    });
+    const stop = await createTauriBackend().on(handlers);
+    bridge.listeners.get("room-rights")?.({ payload: "!canal:exemple.org" });
+    expect(received).toEqual(["!canal:exemple.org"]);
+    stop();
+    expect(bridge.listeners.has("room-rights")).toBe(false);
   });
 });
