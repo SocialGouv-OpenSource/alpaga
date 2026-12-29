@@ -6,6 +6,11 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+// Rejoindre un appel de groupe (#1161). Éteint : absent du registre de la coque et des
+// commandes. À retirer avec l'interface.
+#[cfg(desktop)]
+#[allow(dead_code)]
+mod appel;
 mod autofill;
 mod autostart;
 mod autre_serveur;
@@ -200,7 +205,12 @@ async fn link_preview(url: String) -> Result<Option<matrix::opengraph::PagePrevi
 }
 
 #[tauri::command]
-async fn logout(service: Service<'_>) -> Result<(), String> {
+async fn logout(app: tauri::AppHandle, service: Service<'_>) -> Result<(), String> {
+    // Tant qu'il y a une session : la page d'appel ne se ferme qu'après la déconnexion.
+    #[cfg(desktop)]
+    appel::hang_up(&app).await;
+    #[cfg(not(desktop))]
+    let _ = app;
     service.inner().clone().logout().await.map_err(fail)
 }
 
@@ -1011,6 +1021,12 @@ fn engine_threads() {
     }
 }
 
+/// Ce que le journal garde, sans `RUST_LOG`. La réindexation des messages de l'appareil (#1068) :
+/// ses durées, sans identifiant. Rien du pilote de widget : ses erreurs citent ce que la page
+/// d'appel lui a écrit (#1161).
+const JOURNAL_PAR_DEFAUT: &str =
+    "alpaga_lib=info,matrix_sdk=warn,matrix_sdk::widget=off,matrix_sdk::event_cache::search_backfill=info";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
@@ -1025,12 +1041,8 @@ pub fn run() {
     // Essai de démarrage (#816, #817) : sa durée part d'ici.
     essai_demarrage::marker();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(
-            // La réindexation des messages de l'appareil (#1068) : ses durées, sans identifiant.
-            "alpaga_lib=info,matrix_sdk=warn,matrix_sdk::event_cache::search_backfill=info",
-        )
-    });
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(JOURNAL_PAR_DEFAUT));
     // iPhone : la sortie standard va dans le journal du système.
     #[cfg(target_os = "ios")]
     tracing_subscriber::fmt().with_env_filter(filter).init();

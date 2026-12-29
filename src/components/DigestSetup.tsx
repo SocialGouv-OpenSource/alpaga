@@ -1294,6 +1294,7 @@ function DigestSettings({ setup }: FieldsProps) {
   const [erasing, setErasing] = useState(false);
   // L’effacement en vol est celui de cette fenêtre (sa demande : `saving`).
   const erased = useStore((s) => setup.saving && s.digestErasing);
+  const refusal = setup.error ?? setup.eraseError;
   const id = useId();
   const changed = !!digest.config && draftChanged(draft, digest.config, digest);
   // Pendant « Enregistrer » ou l’effacement, ce qui est parti au clic est parti : pas de question.
@@ -1302,6 +1303,8 @@ function DigestSettings({ setup }: FieldsProps) {
   // Demander à quitter renonce à effacer : une question à la fois, celle que l’agent vient de provoquer.
   if (erasing && !erased && close.asking) setErasing(false);
   useQuestionEscape(erasing, erased, setErasing);
+  // D’une question à l’autre, le focus revient à ce qui a ouvert la première.
+  useFocusBack(erasing || close.asking);
   // La Synthèse activée a reçu l’accord : un moteur qui manque (une mise à jour en épingle un autre) part à l’ouverture.
   useEngineAutoInstall(true);
   // Le bloc du moteur, montré tant qu’il manque, reste une fois le moteur là : sa ligne d’état reçoit le focus.
@@ -1354,7 +1357,7 @@ function DigestSettings({ setup }: FieldsProps) {
           <BriefFields setup={setup} rebuild={false} />
           <h3 style={SECTION_TITLE}>Rythme</h3>
           <ScheduleFields setup={setup} />
-          <Problem text={setup.error === null ? null : said("Le moteur a refusé", setup.error)} />
+          <Problem text={refusal === null ? null : said("Le moteur a refusé", refusal)} />
           <Notice text={setup.notice} />
           {blocker !== null && !question && (
             <p className="field-hint" id={`${id}-why`} style={{ margin: 0 }}>
@@ -1431,6 +1434,7 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
   const busy = useStore((s) => setup.saving || s.digestPending);
   const waiting = useStore((s) => s.digestPending && !setup.saving);
   const erased = useStore((s) => setup.saving && s.digestErasing);
+  const refusal = setup.error ?? setup.eraseError;
   const [erasing, setErasing] = useState(false);
   useQuestionEscape(erasing, erased, setErasing);
   return (
@@ -1439,7 +1443,7 @@ function DigestUnreadable({ setup, text }: FieldsProps & { text: string }) {
         <DialogHead title="Réglages de la Synthèse" sub="Les données de la Synthèse sont illisibles." />
         <div className="dialog-body">
           <Problem text={said("Le moteur ne peut pas lire la Synthèse", text)} />
-          <Problem text={setup.error === null ? null : said("Le moteur a refusé", setup.error)} />
+          <Problem text={refusal === null ? null : said("Le moteur a refusé", refusal)} />
           {erasing && (
             <Question
               text={ERASED}

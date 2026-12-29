@@ -77,8 +77,10 @@ export interface DigestSetup {
   trial: DigestTrial;
   /** « Activer », « Enregistrer » ou « Désactiver et effacer » attend le moteur. */
   saving: boolean;
-  /** Le refus du moteur, tel qu’il l’a dit. */
+  /** Le refus du moteur à « Activer » ou à « Enregistrer », tel qu’il l’a dit. */
   error: string | null;
+  /** Le refus du moteur à « Désactiver et effacer », tel qu’il l’a dit : l’assistant ne le montre pas. */
+  eraseError: string | null;
   /** Ce que la fenêtre a à dire d’un enregistrement qui n’a pas tout pris. */
   notice: string | null;
   /** « Saisir la clé… » attend le moteur, qui ouvre la fenêtre de confirmation. */

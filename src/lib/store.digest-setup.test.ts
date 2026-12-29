@@ -873,7 +873,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(setup().saving).toBe(true);
     engine.disables[0].reject("base verrouillée.");
     await refused;
-    expect(setup()).toMatchObject({ saving: false, error: "base verrouillée." });
+    expect(setup()).toMatchObject({ saving: false, eraseError: "base verrouillée." });
     expect(getState().digest.enabled).toBe(true);
 
     const done = disableDigest();
@@ -2095,7 +2095,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     engine.disables[0].reject("écriture\u00a0: base verrouillée.");
     await settle();
     expect(getState().digestPending).toBe(false);
-    expect(setup().error).toBe("écriture\u00a0: base verrouillée.");
+    expect(setup().eraseError).toBe("écriture\u00a0: base verrouillée.");
     // Une demande en vol, puis la déconnexion et un autre compte : sa demande part, et la réponse tardive de l'ancien ne lève pas son attente.
     void saveDigest();
     const leftOver = engine.configures[1];
@@ -2169,13 +2169,13 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
         }
         await settle();
         // Un effacement refusé est dit : par un message, ou dans une fenêtre à l'écran qui affiche son refus
-        // (les réglages, la vue illisible ; l'assistant le dirait comme le refus d'une activation).
+        // (les réglages, la vue illisible ; l'assistant ne l'affiche pas).
         if (head.kind === "disable" && mode !== "ok") {
           // Un message identique au précédent est vidé, puis réécrit 100 ms plus tard (pour qu'un lecteur d'écran le relise).
           await vi.advanceTimersByTimeAsync(150);
           const st = getState();
           const shown = st.modal === "digest" ? st.digestSetup : null;
-          const inWindow = !!shown?.error && (shown.kind === "settings" || st.digestUnreadable !== null);
+          const inWindow = !!shown?.eraseError && (shown.kind === "settings" || st.digestUnreadable !== null);
           if (!/désactivation a échoué/.test(st.toast ?? "") && !inWindow) note("refus d'effacement tu", where);
         }
       };
@@ -2334,7 +2334,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     void disableDigest();
     engine.disables[0].reject("écriture\u00a0: base verrouillée.");
     await settle();
-    expect(setup()).toMatchObject({ kind: "settings", saving: false, error: "écriture\u00a0: base verrouillée." });
+    expect(setup()).toMatchObject({ kind: "settings", saving: false, eraseError: "écriture\u00a0: base verrouillée." });
   });
   // ------------------------------------------- effacement à mi-chemin : l'issue, puis la perte
 
@@ -2397,7 +2397,7 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     await vi.advanceTimersByTimeAsync(150);
     expect(setup().opening).toBe(opening);
     expect(setup().draft.model).toBe("modele-x");
-    expect(setup().error).toBe("écriture\u00a0: base verrouillée.");
+    expect(setup().eraseError).toBe("écriture\u00a0: base verrouillée.");
     expect(getState().toast ?? "").not.toMatch(/désactivation a échoué/);
   });
 
