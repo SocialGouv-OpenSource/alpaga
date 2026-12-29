@@ -144,6 +144,10 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # 2026-12-24 (#1291).
 gtk = "0.19"
 gdkx11 = "0.19"
+# iterion confiné par Landlock (#1316, ADR 0003) : crate du projet Landlock. Ses
+# dépendances (libc, enumflags2, thiserror) servent aussi à d'autres. Tout passe
+# par iterion/desktop/confine.rs. Accord de l'équipe principale du 2026-12-29 (#1316).
+landlock = "0.4.8"
 
 # Mac : bannières par UNUserNotificationCenter (notifications.rs). Le greffon de
 # notification de Tauri passe par NSUserNotificationCenter, que macOS n'affiche plus.

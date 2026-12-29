@@ -126,6 +126,11 @@ mod desktop {
     /// Lancer un workflow dans un dossier de travail, et lire son issue (#1021).
     pub(crate) mod workflow;
 
+    /// Lancer iterion dans le bac de processus du système (ADR 0003). Seul Linux
+    /// en a un pour l'instant ; Windows (#1310) et Mac (#1315) le lancent sans.
+    #[cfg_attr(not(target_os = "linux"), path = "unconfined.rs")]
+    mod confine;
+
     /// Les versions publiées d'iterion.
     const RELEASES: &str = "https://github.com/iterion-cloud/iterion/releases/download";
     /// En-tête du téléchargement : il dit qui lit, sans rien du compte.
@@ -515,7 +520,8 @@ mod desktop {
         let dir = binary.parent().context("dossier d'iterion")?;
         let mut command = command(binary, dir)?;
         command.arg("--version");
-        tauri::async_runtime::spawn_blocking(move || run(command, CHECK_TIMEOUT))
+        let bounds = confine::Bounds::version(binary);
+        tauri::async_runtime::spawn_blocking(move || run(command, &bounds, CHECK_TIMEOUT))
             .await
             .context("lancement d'iterion")?
     }
@@ -586,15 +592,27 @@ mod desktop {
         .collect()
     }
 
-    /// Lance la commande et attend sa fin, `limit` au plus, puis la fermeture
+    /// Lance la commande dans les bornes `bounds` et attend sa fin
+    /// ([`finish`]). Bloquant.
+    fn run(mut command: Command, bounds: &confine::Bounds, limit: Duration) -> Result<Output> {
+        watched(&mut command);
+        finish(confine::spawn(command, bounds)?, limit)
+    }
+
+    /// De quoi suivre et arrêter ce que `command` lancera : ses sorties dans
+    /// des tuyaux et, sur Mac et Linux, son propre groupe de processus, pour
+    /// l'arrêter avec ses descendants.
+    fn watched(command: &mut Command) {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+    }
+
+    /// Attend la fin de `child` ([`watched`]), `limit` au plus, puis la fermeture
     /// de ses sorties, `LINGER` au plus : au-delà, iterion est arrêté, avec
     /// ceux de ses descendants restés dans son groupe de processus (sous
     /// Windows, iterion seul). Bloquant.
-    fn run(mut command: Command, limit: Duration) -> Result<Output> {
-        // Mac et Linux : son propre groupe de processus, pour l'arrêter avec ses descendants.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("lancement d'iterion")?;
+    fn finish(mut child: std::process::Child, limit: Duration) -> Result<Output> {
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         let started = Instant::now();
@@ -715,6 +733,12 @@ mod desktop {
         };
 
         use super::*;
+
+        /// [`super::run`] hors du bac : ces essais portent sur l'attente et l'arrêt.
+        fn run(mut command: Command, limit: Duration) -> Result<Output> {
+            watched(&mut command);
+            finish(command.spawn().context("lancement d'iterion")?, limit)
+        }
 
         /// SHA-384 de « abc », le vecteur d'essai de FIPS 180.
         const ABC: &str =
@@ -1484,6 +1508,23 @@ mod desktop {
                 if cfg!(target_os = "macos") { "ne répond pas comme la version" } else { "lancement d'iterion" };
             assert!(format!("{refused:#}").contains(expected), "{refused:#}");
             assert_eq!(files(&dir.0), [".env", "iterion-essai"]);
+        }
+
+        /// `--version` se demande aussi dans le bac : un faux iterion répond, sans
+        /// pouvoir écrire hors de son dossier.
+        #[cfg(target_os = "linux")]
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn la_version_se_demande_dans_le_bac() {
+            let (inside, outside) = (Dir::new("bac-dedans"), Dir::new("bac-dehors"));
+            let trace = outside.0.join("trace");
+            let script = format!("echo x > '{}'\necho répond\n", trace.display());
+            let engine = workflow::tests::fake_engine(&inside.0, &script);
+            assert!(Command::new(&engine).output().unwrap().status.success());
+            fs::remove_file(&trace).expect("témoin : hors du bac, la trace s'écrit");
+
+            let output = version(&engine).await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "répond\n");
+            assert!(!trace.exists(), "iterion a écrit hors de son dossier");
         }
 
         /// Le vrai chemin : GitHub, le binaire épinglé de ce poste, puis son

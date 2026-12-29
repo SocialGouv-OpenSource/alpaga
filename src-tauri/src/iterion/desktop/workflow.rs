@@ -18,7 +18,6 @@ use std::{
     io::Write,
     ops::Range,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -30,7 +29,10 @@ use serde_json::Value;
 use tauri::AppHandle;
 use url::Url;
 
-use super::Asset;
+use super::{
+    Asset,
+    confine::{self, Bounds},
+};
 
 /// Délai dur d'un lancement : au-delà, iterion est arrêté avec son groupe de
 /// processus. Plus long que le délai qu'iterion se donne (`--timeout 150s`).
@@ -239,6 +241,8 @@ pub(crate) enum Outcome {
     Stopped,
     /// Arrêté au délai dur.
     TimedOut,
+    /// Rien n'est lancé : ce système ne sait pas confiner iterion.
+    Unconfined,
 }
 
 impl fmt::Debug for Outcome {
@@ -253,6 +257,7 @@ impl fmt::Debug for Outcome {
             }
             Self::Stopped => f.write_str("Stopped"),
             Self::TimedOut => f.write_str("TimedOut"),
+            Self::Unconfined => f.write_str("Unconfined"),
         }
     }
 }
@@ -686,15 +691,14 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
     let recipe = serde_json::to_vec(&launch.recipe).context("écriture de la recette d'iterion")?;
     write_private(&dir.recipe(), &recipe).context("écriture de la recette d'iterion")?;
     let mut command = super::command(&launch.binary, &dir.cwd())?;
-    command.args(&invocation.args).env_clear().envs(invocation.envs).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // Mac et Linux : son propre groupe de processus, pour l'arrêter avec ses descendants.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let bounds = Bounds::workflow(&launch.binary, dir.root(), launch.service.root()?, &invocation.envs)?;
+    command.args(&invocation.args).env_clear().envs(invocation.envs);
+    super::watched(&mut command);
     // Relue juste avant de lancer : un arrêt demandé entre-temps ne lance rien.
     if handle.stopped() {
         return Ok(Exit::silent(End::Stopped));
     }
-    let mut child = command.spawn().context("lancement d'iterion")?;
+    let mut child = confine::spawn(command, &bounds)?;
     let stdout = super::drain(child.stdout.take());
     let stderr = super::drain(child.stderr.take());
     let started = Instant::now();
@@ -837,6 +841,9 @@ fn blocking(launch: &Launch, handle: &Handle, limit: Duration) -> Result<Outcome
     // Prise en premier, rendue en dernier : l'attente de la poignée ne finit
     // qu'une fois le dossier effacé.
     let Some(_turn) = handle.take()? else { return Ok(Outcome::Stopped) };
+    if !confine::supported() {
+        return Ok(Outcome::Unconfined);
+    }
     let dir = Workdir::create(&launch.parent)?;
     let run = execute(launch, &dir, handle, limit).map(|exit| outcome(&exit, &dir, launch.node));
     // Effacé quelle que soit l'issue : iterion y a écrit en clair ce qu'il a reçu.

@@ -77,6 +77,8 @@ const TOO_LONG: &str =
 const NO_BUDGET: &str = "Le budget de la clé est épuisé\u{a0}: demandez à la personne qui gère ce service.";
 const TIMED_OUT: &str = "La synthèse n'a pas fini à temps\u{a0}: arrêtée.";
 const STOPPED: &str = "La synthèse a été arrêtée.";
+/// Seul Linux a ce refus : ailleurs, iterion se lance toujours.
+const UNCONFINED: &str = "Ce système ne permet pas de confiner le moteur de synthèse (iterion)\u{a0}: il faut Linux 6.7 ou plus récent, avec Landlock actif. La synthèse n'est pas lancée.";
 /// Une faute de l'appareil : dossier de travail, lancement, lecture de la base.
 const NOT_LAUNCHED: &str = "La synthèse n'a pas pu être lancée sur cet appareil.";
 const UNUSABLE: &str = "Le service a rendu une réponse inutilisable.";
@@ -871,6 +873,7 @@ fn finished(outcome: Outcome) -> Result<Value, Failure> {
         },
         Outcome::Stopped => Failure::new(STOPPED),
         Outcome::TimedOut => Failure::new(TIMED_OUT),
+        Outcome::Unconfined => Failure::new(UNCONFINED),
     };
     Err(failure)
 }
