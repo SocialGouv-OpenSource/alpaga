@@ -2,7 +2,7 @@ import { ConnectionError } from "matrix-js-sdk/lib/matrix";
 import { WidgetApiResponseError, type WidgetApi } from "matrix-widget-api";
 import { expect, it, vi } from "vitest";
 import engine from "../../src-tauri/src/appel.rs?raw";
-import { insistOnKeys, nameOutages, refusalOf } from "./network";
+import { insistOnKeys, nameOutages, refusalOf, OVER } from "./network";
 
 /** Ce que la bibliothèque des widgets lève quand le moteur répond par une erreur. */
 const answer = (message: string, matrix?: object) =>
@@ -35,6 +35,10 @@ it("tous les refus du moteur commencent comme la page les reconnaît", () => {
   const said = [...engine.matchAll(/(?:Gate::Refuse|Err)\("([^"]+)"\)/g)].map(([, message]) => message);
   expect(said.length, "refus introuvables dans appel.rs").toBeGreaterThanOrEqual(3);
   expect(said.filter((message) => !message.startsWith("Alpaga "))).toEqual([]);
+});
+
+it("la page reconnaît le refus d'un appel terminé à la phrase du moteur", () => {
+  expect(engine).toContain(`const OVER: &str = "${OVER}";`);
 });
 
 it("les attentes du moteur, présences illisibles ou demande sans réponse, se réessaient", async () => {

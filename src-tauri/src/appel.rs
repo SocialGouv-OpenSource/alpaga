@@ -55,7 +55,7 @@ use crate::{
         appel::{
             CALL_MEMBER, CallNow, NO_CALL,
             appareils::{Devices, Inbox},
-            call_now,
+            call_now, own_member_key,
         },
     },
 };
@@ -226,7 +226,7 @@ enum Gate {
     Send,
     /// Elle ne part pas, et la page reçoit cette erreur.
     Refuse(&'static str),
-    /// Elle lancerait un appel : elle ne part pas, et l'onglet se ferme.
+    /// Elle lancerait un appel : elle ne part pas, et la page apprend qu'il est terminé.
     Launches,
 }
 
@@ -255,6 +255,9 @@ impl Progress {
     fn gate(&mut self, written: Written, now: &CallNow) -> Gate {
         match written {
             Written::Other | Written::Keys => Gate::Send,
+            // On n'arrive à l'onglet que si le serveur a montré un appel, et un événement
+            // d'état ne disparaît pas, il se vide : sans aucun, la lecture est ratée.
+            Written::Presence(presence) if presence.enters && now.seen.events == 0 => Gate::Refuse(UNREAD),
             Written::Presence(presence) if self.writes(&presence, now) => Gate::Send,
             Written::Presence(_) => Gate::Launches,
             Written::Delayed { request, id, now } => match self.delayed.get(&id) {
@@ -288,14 +291,19 @@ impl Progress {
             }
             return true;
         }
-        // Déjà entré, la page redit sa présence de temps en temps, même restée seule.
-        if !self.again(key.as_deref(), now) && !now.others {
+        if self.launches(presence, now) {
             return false;
         }
         // On y entre de nouveau : un départ d'avant, resté sans réponse, ne la lâche plus.
         self.leaving.retain(|_, gone| Some(gone.as_str()) != key.as_deref());
         self.seats.extend(key);
         true
+    }
+
+    /// Cette entrée lancerait-elle un appel, d'après ce que dit `now` ? Déjà entrée, la
+    /// page redit sa présence de temps en temps, même restée seule : ce n'en est pas un.
+    fn launches(&self, presence: &Presence, now: &CallNow) -> bool {
+        presence.enters && !now.others && !self.again(presence.key.as_deref(), now)
     }
 
     /// Cette entrée redit-elle une présence qu'on tient encore ? Un départ parti la
@@ -325,7 +333,8 @@ impl Progress {
         {
             self.delayed.insert(id.to_owned(), answer["data"]["state_key"].as_str().map(str::to_owned));
         }
-        if let Some(Presence { key: Some(key), enters: true, .. }) = presence(answer) {
+        let written = presence(answer);
+        if let Some(Presence { key: Some(key), enters: true, .. }) = written {
             if accepted {
                 // Un refus arrivé entre-temps a pu l'oublier.
                 self.seats.insert(key.clone());
@@ -873,6 +882,29 @@ async fn call_state(room: &Room, written: &Written, patience: Duration) -> Resul
     }
 }
 
+/// Ce que le serveur dit de l'appel pour juger cette demande. Quand il n'y reste personne
+/// (`launches`), il est relu avant de conclure ; sans seconde réponse, on ne sait pas.
+async fn settled_state(
+    room: &Room,
+    written: &Written,
+    patience: Patience,
+    launches: impl FnOnce(&CallNow) -> bool,
+) -> Result<CallNow, &'static str> {
+    let now = call_state(room, written, patience.read).await?;
+    if !matches!(written, Written::Presence(Presence { enters: true, .. })) || !launches(&now) {
+        return Ok(now);
+    }
+    tokio::time::sleep(patience.again).await;
+    call_state(room, written, patience.read).await
+}
+
+/// Avant de conclure qu'il n'y a plus personne, le serveur est relu après cette attente : une
+/// présence retirée par son départ programmé se remet. matrix-js-sdk 45.4.0, quand il voit la
+/// sienne manquer, rentre aussitôt, en deux demandes (départ programmé, puis présence), et
+/// réessaie une demande perdue au bout de 3 s. Avec les deux lectures, la page reste sous les
+/// dix secondes qu'elle laisse à une réponse.
+const AGAIN: Duration = Duration::from_secs(4);
+
 /// Les patiences de la file.
 #[derive(Clone, Copy, Debug)]
 struct Patience {
@@ -883,13 +915,15 @@ struct Patience {
     late: Duration,
     /// Au plus, pour lire les présences avant une entrée.
     read: Duration,
+    /// Attendu avant la seconde lecture d'un appel où il ne reste personne.
+    again: Duration,
 }
 
 /// Au plus, pour retirer les présences à la fin d'un appel.
 const LEAVE_DELAY: Duration = Duration::from_secs(5);
 
 const PATIENCE: Patience =
-    Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5), read: CHECK_DELAY };
+    Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5), read: CHECK_DELAY, again: AGAIN };
 
 /// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
 trait Desk: Send + Sync {
@@ -972,11 +1006,39 @@ impl Unanswered {
     }
 }
 
-/// Le serveur dit-il qu'il n'y a plus personne d'autre dans l'appel ? Sans réponse, on
-/// ne le sait pas : faux.
-async fn alone(room: &Room) -> bool {
-    matches!(tokio::time::timeout(CHECK_DELAY, call_now(room)).await, Ok(Ok(now)) if !now.others)
+/// Retire cette présence, entrée dans un appel que plus personne ne tient. Faux : elle y
+/// est peut-être encore.
+async fn withdraw(desk: &impl Desk, room: &Room, key: Option<&str>) -> bool {
+    let Some(key) = key.filter(|key| own_member_key(key, room.own_user_id())) else { return false };
+    let empty = room.send_state_event_raw(CALL_MEMBER, key, json!({}));
+    if !matches!(tokio::time::timeout(LEAVE_DELAY, empty).await, Ok(Ok(_))) {
+        return false;
+    }
+    desk.update(|progress, _| {
+        progress.seats.remove(key);
+        progress.held.remove(key);
+        Next::Nothing
+    });
+    true
 }
+
+/// Le serveur dit-il qu'il n'y a plus personne d'autre dans l'appel ? Sans réponse, ou
+/// sans aucun événement alors que le nôtre vient de partir, on ne le sait pas : faux.
+async fn alone(room: &Room, again: Duration) -> bool {
+    let nobody = async || {
+        let read = tokio::time::timeout(CHECK_DELAY, call_now(room)).await;
+        matches!(read, Ok(Ok(now)) if !now.others && now.seen.events > 0)
+    };
+    if !nobody().await {
+        return false;
+    }
+    tokio::time::sleep(again).await;
+    nobody().await
+}
+
+/// L'appel est terminé : la page le reconnaît à cette phrase, et le dit avec les siennes
+/// (`page-appel/network.ts`).
+const OVER: &str = "Alpaga n’entre pas dans un appel terminé.";
 
 // Deux attentes, et non des refus : la page tient pour définitif ce qui commence par
 // « Alpaga », et réessaie le reste comme après une coupure.
@@ -1020,7 +1082,16 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
             _ => None,
         };
         let state = if entry.is_none() || unanswered.settle(patience.answer).await {
-            call_state(&room, &written, patience.read).await
+            let launches = |now: &CallNow| {
+                let mut launches = false;
+                desk.update(|progress, _| {
+                    let Written::Presence(presence) = &written else { return Next::Nothing };
+                    launches = progress.launches(presence, now);
+                    Next::Nothing
+                });
+                launches
+            };
+            settled_state(&room, &written, patience, launches).await
         } else {
             Err(WAITING)
         };
@@ -1051,9 +1122,15 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
                 let answered = unanswered.answer(&id, patience.answer).await;
                 // Le SDK redemande de lui-même : une entrée lente a pu arriver après le
                 // départ des autres, et lancer un appel.
-                if newcomer && (!answered || since.elapsed() >= patience.late) && alone(&room).await {
-                    tracing::warn!("appel : entrée sans réponse à temps, et plus personne : l'appel se ferme");
-                    desk.close();
+                if newcomer && (!answered || since.elapsed() >= patience.late) && alone(&room, patience.again).await {
+                    tracing::warn!("appel : entrée tardive, et plus personne : la présence ne reste pas");
+                    // Répondue, la présence se retire : la page voit l'appel vide, et le dit.
+                    // Sans réponse, le pilote peut encore l'envoyer : seul son arrêt, avec
+                    // l'onglet, l'en empêche.
+                    let key = entry.flatten().filter(|_| answered);
+                    if !withdraw(&desk, &room, key.as_deref()).await {
+                        desk.close();
+                    }
                 }
             }
             // Sans réponse, la page resterait en attente.
@@ -1062,9 +1139,11 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
                 note_failure(&message);
                 desk.post(&message.to_string());
             }
+            // L'onglet reste : la page dit que l'appel est terminé, et coupe micro et caméra.
             Gate::Launches => {
                 tracing::warn!("appel : l'appel est fini, la page n'en lance pas un autre");
-                desk.close();
+                message["response"] = refusal(OVER);
+                desk.post(&message.to_string());
             }
         }
     }

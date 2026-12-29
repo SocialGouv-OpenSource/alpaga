@@ -17,6 +17,9 @@ import { WidgetApiResponseError, type WidgetApi } from "matrix-widget-api";
 /** Le début de tous les refus du moteur. */
 const ENGINE = "Alpaga ";
 
+/** Le refus qui dit que l'appel est terminé (`appel.rs`, `OVER`). */
+export const OVER = "Alpaga n’entre pas dans un appel terminé.";
+
 /** Ce que le moteur a répondu en refusant, si cette erreur est un refus de sa part. */
 export function refusalOf(error: unknown): string | undefined {
   for (let current = error; current instanceof Error; current = (current as { cause?: unknown }).cause) {
