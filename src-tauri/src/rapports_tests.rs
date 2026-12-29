@@ -115,6 +115,11 @@ fn un_rapport_n_a_que_les_champs_permis() {
     assert_eq!(keys(&report), allowed.map(str::to_owned).into());
     assert_eq!(keys(&report["place"]), ["file", "line", "column"].map(str::to_owned).into());
     assert_eq!(report["kind"], "roomList");
+    // L'heure seule : ni minutes, ni secondes.
+    let at = report["at"].as_u64().unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    assert_eq!(at % 3600, 0);
+    assert!((now - 2 * 3600..=now).contains(&at), "{at}");
 }
 
 #[test]

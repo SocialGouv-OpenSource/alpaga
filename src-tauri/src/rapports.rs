@@ -49,6 +49,8 @@ const DIR: &str = "rapports";
 const CHOICE: &str = "rapports-choix.txt";
 /// Rapports en attente, au plus. Au-delà, les suivants sont perdus.
 const LIMIT: usize = 20;
+/// Une heure, en secondes.
+const HOUR: u64 = 3600;
 /// Attente du verrou, au plus : une panique ne doit pas figer l'app au lieu de la fermer.
 const PATIENCE: Duration = Duration::from_millis(100);
 
@@ -66,7 +68,8 @@ pub struct Report {
     system: System,
     system_version: Option<Numbers>,
     arch: Arch,
-    /// En secondes depuis 1970.
+    /// L'heure, sans les minutes ni les secondes : elles ne servent pas au diagnostic, et
+    /// rapprocheraient un rapport d'un moment précis. En secondes depuis 1970.
     at: u64,
 }
 
@@ -313,7 +316,7 @@ impl Reports {
             system: System::HERE,
             system_version: self.system_version,
             arch: Arch::HERE,
-            at: now.as_secs(),
+            at: now.as_secs() / HOUR * HOUR,
         };
         let written = self.write(&format!("{}.json", now.as_nanos()), &report).is_ok();
         if written {
