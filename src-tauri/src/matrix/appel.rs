@@ -42,7 +42,8 @@ use matrix_sdk::{
         api::client::{
             account::request_openid_token::v3::Response as OpenIdToken, sync::sync_events::msc4186 as sliding,
         },
-        events::{StateEventType, call::member::CallMemberEventContent},
+        events::{AnySyncStateEvent, StateEventType, call::member::CallMemberEventContent},
+        serde::Raw,
     },
     widget::{WidgetDriver, WidgetDriverHandle},
 };
@@ -359,6 +360,35 @@ pub struct Seen {
 
 /// Nom de cette lecture pour le serveur, à part de la synchronisation de l'app.
 pub(crate) const CALL_READ: &str = "alpaga-appel";
+/// Nom de la relecture qui suit une entrée (voir [`call_presence`]), à part de la première.
+pub(crate) const CALL_BACK: &str = "alpaga-appel-retour";
+
+/// L'état d'appel du salon, lu sur le serveur sous le nom de connexion `connection`.
+async fn call_events(room: &Room, connection: &str) -> Result<Vec<Raw<AnySyncStateEvent>>> {
+    let mut subscription = sliding::request::RoomSubscription::default();
+    subscription.required_state = vec![(StateEventType::from(CALL_MEMBER), "*".to_owned())];
+    let mut request = sliding::Request::new();
+    request.conn_id = Some(connection.to_owned());
+    request.room_subscriptions.insert(room.room_id().to_owned(), subscription);
+    let answer = room.client().send(request).await?.rooms.remove(room.room_id());
+    // Sans un mot du salon, on ne sait rien : ce n'est pas un appel vide.
+    Ok(answer.context("le serveur ne dit rien de ce salon")?.required_state)
+}
+
+/// La présence sous la clé `key`, telle que le serveur la tient, si c'est l'événement
+/// `accepted`, celui qu'il a dit avoir accepté ; avec son salon, comme le pilote les porte
+/// à la page. Rien d'autre ne se remet à elle.
+pub async fn call_presence(room: &Room, key: &str, accepted: &str) -> Result<Option<serde_json::Value>> {
+    let events = call_events(room, CALL_BACK).await?;
+    let found = events
+        .iter()
+        .filter_map(|event| event.deserialize_as_unchecked::<serde_json::Value>().ok())
+        .find(|event| event["type"] == CALL_MEMBER && event["state_key"] == key && event["event_id"] == accepted);
+    Ok(found.map(|mut event| {
+        event["room_id"] = room.room_id().as_str().into();
+        event
+    }))
+}
 
 /// Lit les présences d'appel du salon sur le serveur, et non dans la base locale : au
 /// retour d'une coupure, elle montre encore des participants partis depuis.
@@ -368,17 +398,11 @@ pub(crate) const CALL_READ: &str = "alpaga-appel";
 /// donc ni les messages d'un appareil à l'autre ni rien de ce que la synchronisation
 /// de l'app attend, et sa réponse ne va pas dans la base locale.
 pub async fn call_now(room: &Room) -> Result<CallNow> {
-    let client = room.client();
-    let keys = own_device_keys(room.own_user_id(), client.device_id().context("non connecté")?);
-    let mut subscription = sliding::request::RoomSubscription::default();
-    subscription.required_state = vec![(StateEventType::from(CALL_MEMBER), "*".to_owned())];
-    let mut request = sliding::Request::new();
-    request.conn_id = Some(CALL_READ.to_owned());
-    request.room_subscriptions.insert(room.room_id().to_owned(), subscription);
-    let answer = client.send(request).await?.rooms.remove(room.room_id());
+    let device = room.client().device_id().context("non connecté")?.to_owned();
+    let keys = own_device_keys(room.own_user_id(), &device);
+    let events = call_events(room, CALL_READ).await?;
     let mut now = CallNow::default();
-    // Sans un mot du salon, on ne sait rien : ce n'est pas un appel vide.
-    for event in answer.context("le serveur ne dit rien de ce salon")?.required_state {
+    for event in events {
         if event.get_field::<String>("type")?.as_deref() != Some(CALL_MEMBER) {
             continue;
         }

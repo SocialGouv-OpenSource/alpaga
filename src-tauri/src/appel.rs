@@ -55,7 +55,7 @@ use crate::{
         appel::{
             CALL_MEMBER, CallNow, NO_CALL,
             appareils::{Devices, Inbox},
-            call_now, own_member_key,
+            call_now, call_presence, own_member_key,
         },
     },
 };
@@ -218,6 +218,57 @@ struct Progress {
     delayed: BTreeMap<String, Option<String>>,
     /// Où la file des demandes apprend les réponses du pilote : le numéro de la demande.
     heard: Option<mpsc::UnboundedSender<String>>,
+    /// Notre dernière entrée neuve, dont on attend le retour à la page.
+    returning: Option<Return>,
+}
+
+/// Par où notre présence revient du serveur à la page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// Avec les messages du salon : la bibliothèque de la page n'en change pas l'état.
+    Timeline,
+    /// Avec l'état du salon : le seul chemin par lequel la page se voit entrée.
+    State,
+}
+
+/// Le retour d'une entrée neuve à la page. Le journal en dit les durées depuis son envoi,
+/// sans rien qui désigne le salon ni le compte.
+#[derive(Debug)]
+struct Return {
+    request: String,
+    key: String,
+    since: Instant,
+    /// L'événement que le serveur dit avoir accepté.
+    accepted: Option<String>,
+    /// Les présences sous notre clé que le pilote a portées à la page : le chemin,
+    /// l'événement, le temps mis.
+    seen: Vec<(Way, String, Duration)>,
+    /// Les chemins dont la durée est déjà au journal.
+    noted: Vec<Way>,
+}
+
+impl Return {
+    /// Écrit au journal les chemins par lesquels l'événement accepté est revenu.
+    fn note(&mut self) {
+        for (way, event, after) in &self.seen {
+            if self.accepted.as_ref() != Some(event) || self.noted.contains(way) {
+                continue;
+            }
+            self.noted.push(*way);
+            let by = match way {
+                Way::Timeline => "la chronologie",
+                Way::State => "l'état",
+            };
+            tracing::info!("appel : entrée : notre présence vue par {by} en {} ms", after.as_millis());
+        }
+    }
+
+    /// L'événement accepté, tant que la page ne l'a pas reçu dans l'état du salon.
+    fn missing(&self) -> Option<&str> {
+        let accepted = self.accepted.as_deref()?;
+        let known = self.seen.iter().any(|(way, event, _)| *way == Way::State && event == accepted);
+        (!known).then_some(accepted)
+    }
 }
 
 /// Ce que devient une demande de la page au pilote.
@@ -314,9 +365,69 @@ impl Progress {
         })
     }
 
+    /// Une entrée neuve part : on suit son retour.
+    fn awaits(&mut self, request: String, key: String) {
+        let (accepted, seen, noted) = (None, Vec::new(), Vec::new());
+        self.returning = Some(Return { request, key, since: Instant::now(), accepted, seen, noted });
+    }
+
+    /// Un message du pilote pour la page : la réponse à une de ses demandes, ou des
+    /// événements du salon.
+    fn driver_says(&mut self, message: &Value) -> Next {
+        if message.get("response").is_some() {
+            return self.answered(message);
+        }
+        self.shows(message);
+        Next::Nothing
+    }
+
+    /// Le pilote porte des événements à la page : notre présence y est-elle ?
+    fn shows(&mut self, message: &Value) {
+        let Some(returning) = &mut self.returning else { return };
+        let (way, events) = match message["action"].as_str() {
+            Some(SEND_EVENT) => (Way::Timeline, std::slice::from_ref(&message["data"])),
+            Some(UPDATE_STATE) => (Way::State, message["data"]["state"].as_array().map_or(&[][..], Vec::as_slice)),
+            _ => return,
+        };
+        for event in events {
+            if event["type"] == CALL_MEMBER
+                && event["state_key"] == returning.key.as_str()
+                && let Some(id) = event["event_id"].as_str()
+            {
+                returning.seen.push((way, id.to_owned(), returning.since.elapsed()));
+            }
+        }
+        returning.note();
+    }
+
+    /// La réponse à l'entrée suivie : l'événement que le serveur a accepté, ou rien à
+    /// attendre.
+    fn returns(&mut self, answer: &Value) {
+        let Some(returning) = &mut self.returning else { return };
+        if answer["requestId"].as_str() != Some(&returning.request) {
+            return;
+        }
+        let Some(event) = answer["response"]["event_id"].as_str() else {
+            self.returning = None;
+            return;
+        };
+        let after = returning.since.elapsed().as_millis();
+        tracing::info!("appel : entrée : réponse du serveur en {after} ms");
+        returning.accepted = Some(event.to_owned());
+        returning.note();
+    }
+
+    /// La clé et l'événement d'une entrée acceptée que la page n'a pas encore reçue dans
+    /// l'état du salon.
+    fn missing(&self) -> Option<(String, String)> {
+        let returning = self.returning.as_ref()?;
+        Some((returning.key.clone(), returning.missing()?.to_owned()))
+    }
+
     /// Le pilote a répondu à une demande de la page : sa réponse recopie la demande.
     fn answered(&mut self, answer: &Value) -> Next {
         let next = self.settle(answer);
+        self.returns(answer);
         // Une fois l'appel à jour : la file juge la demande suivante sur ce qu'il dit.
         if let (Some(heard), Some(id)) = (&self.heard, answer["requestId"].as_str()) {
             let _ = heard.send(id.to_owned());
@@ -461,6 +572,8 @@ fn route(widget_id: &str, message: &Value) -> Route {
     }
     match (message["api"].as_str(), message.get("response").is_some()) {
         (Some("toWidget"), true) if message["requestId"] == HANGUP_REQUEST => Route::HungUp,
+        // La réponse à un message du moteur : le pilote n'a rien demandé.
+        (Some("toWidget"), true) if message["requestId"] == BACK_REQUEST => Route::Dropped,
         (Some("toWidget"), true) => Route::Driver(Written::Other),
         (Some("fromWidget"), false) => {
             match ecran::app_action(message["action"].as_str().unwrap_or_default(), &message["data"]) {
@@ -505,6 +618,9 @@ fn written(message: &Value) -> Written {
 }
 
 const SEND_EVENT: &str = "send_event";
+const UPDATE_STATE: &str = "update_state";
+/// La demande par laquelle le moteur remet à la page sa présence, à la place du pilote.
+const BACK_REQUEST: &str = "alpaga-presence";
 const SEND_TO_DEVICE: &str = "send_to_device";
 const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 
@@ -828,11 +944,9 @@ fn key_for_page(raw: &str) -> Option<Value> {
 
 /// Un message du pilote, pour la page. Faux si elle n'est plus là.
 fn from_driver(app: &AppHandle, widget_id: &str, raw: &str) -> bool {
-    if let Ok(message) = serde_json::from_str::<Value>(raw)
-        && message.get("response").is_some()
-    {
+    if let Ok(message) = serde_json::from_str::<Value>(raw) {
         note_failure(&message);
-        update(app, widget_id, |call| call.progress.answered(&message));
+        update(app, widget_id, |call| call.progress.driver_says(&message));
     }
     post(app, raw)
 }
@@ -917,13 +1031,20 @@ struct Patience {
     read: Duration,
     /// Attendu avant la seconde lecture d'un appel où il ne reste personne.
     again: Duration,
+    /// Au plus, pour relire notre présence après une entrée : la file attend.
+    back: Duration,
 }
 
 /// Au plus, pour retirer les présences à la fin d'un appel.
 const LEAVE_DELAY: Duration = Duration::from_secs(5);
 
-const PATIENCE: Patience =
-    Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5), read: CHECK_DELAY, again: AGAIN };
+const PATIENCE: Patience = Patience {
+    answer: Duration::from_secs(12),
+    late: Duration::from_secs(5),
+    read: CHECK_DELAY,
+    again: AGAIN,
+    back: Duration::from_secs(3),
+};
 
 /// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
 trait Desk: Send + Sync {
@@ -1004,6 +1125,40 @@ impl Unanswered {
         self.asked.retain(|asked| asked != wanted);
         false
     }
+}
+
+/// La synchronisation de l'app peut mettre plusieurs secondes à rendre à la page sa
+/// présence, et la page ne se croit entrée qu'en la voyant. Une entrée acceptée est donc
+/// relue, et la présence remise telle que le serveur la tient : l'événement accepté, et
+/// aucun autre.
+async fn hand_back(desk: &impl Desk, room: &Room, widget_id: &Value, patience: Duration) {
+    let awaited = || {
+        let mut missing = None;
+        desk.update(|progress, _| {
+            missing = progress.missing();
+            Next::Nothing
+        });
+        missing
+    };
+    let Some((key, accepted)) = awaited() else { return };
+    let read = tokio::time::timeout(patience, call_presence(room, &key, &accepted)).await;
+    let Ok(Ok(Some(event))) = read else {
+        tracing::warn!("appel : entrée : notre présence pas relue");
+        return;
+    };
+    // Arrivée pendant la lecture : la page l'a.
+    if awaited().is_none() {
+        return;
+    }
+    let message = json!({
+        "api": "toWidget",
+        "widgetId": widget_id,
+        "requestId": BACK_REQUEST,
+        "action": UPDATE_STATE,
+        "data": { "state": [event] },
+    });
+    desk.post(&message.to_string());
+    tracing::info!("appel : entrée : notre présence remise à la page");
 }
 
 /// Retire cette présence, entrée dans un appel que plus personne ne tient. Faux : elle y
@@ -1109,6 +1264,9 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
                 Err(why) => Gate::Refuse(why),
             };
             if gate == Gate::Send {
+                if newcomer && let Some(Some(key)) = &entry {
+                    progress.awaits(asked.clone().unwrap_or_default(), key.clone());
+                }
                 // Ce qu'on a lu, réécrit : le pilote ne peut pas y lire autre chose.
                 handle.send(message.to_string());
                 unanswered.asked.extend(asked.clone());
@@ -1131,6 +1289,8 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
                     if !withdraw(&desk, &room, key.as_deref()).await {
                         desk.close();
                     }
+                } else if newcomer && answered {
+                    hand_back(&desk, &room, &message["widgetId"], patience.back).await;
                 }
             }
             // Sans réponse, la page resterait en attente.
