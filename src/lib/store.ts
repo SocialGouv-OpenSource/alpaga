@@ -8,6 +8,25 @@ import { copyText } from "./clipboard";
 import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
 import { checkedDigest, latestDigest, NO_DIGEST } from "./digest";
+import { buildBrief } from "./digest-brief";
+import {
+  checkedModels,
+  downloadPercent,
+  draftChanged,
+  draftConfig,
+  draftFromConfig,
+  keyBlocker,
+  keptRooms,
+  newDraft,
+  NO_ENGINE,
+  sameStored,
+  scopeBlocker,
+  shownRooms,
+  trialInputs,
+  type DigestDraft,
+  type DigestEngine,
+  type DigestSetup,
+} from "./digest-setup";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
@@ -53,8 +72,11 @@ import type {
   Backend,
   BrowseItem,
   Channel,
+  DigestConfig,
+  DigestConfigSent,
   DigestState,
   DoNotDisturb,
+  EngineProgress,
   MacNeeds,
   Member,
   MemberRole,
@@ -202,6 +224,8 @@ export type Modal =
   | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
   | "do-not-disturb"
+  /** Synthèse (#1023) : l’assistant d’activation, ou les réglages une fois activée (`digestSetup`). */
+  | "digest"
   /** Image en grand : l’image du message `viewing`. */
   | "viewer";
 
@@ -410,6 +434,22 @@ export interface State {
   digest: DigestState;
   /** Échec du dernier « Actualiser » de la Synthèse, gardé à l’écran jusqu’à l’exécution suivante. */
   digestError: string | null;
+  /** `digest_state` a échoué (valeur illisible) : seul « Désactiver et effacer » reste possible. */
+  digestUnreadable: string | null;
+  /**
+   * Un « Activer », « Enregistrer » ou « Désactiver et effacer » attend le moteur : aucune autre de ces
+   * demandes ne part, même d’une fenêtre rouverte entre-temps, dont les boutons le montrent occupés.
+   */
+  digestPending: boolean;
+  /** La demande en vol (`digestPending`) est un « Désactiver et effacer ». */
+  digestErasing: boolean;
+  /**
+   * Assistant et réglages de la Synthèse (#1023) : la saisie, gardée le temps de la session pour
+   * l’assistant, et les réponses du moteur. Jamais la clé du service. `null` : rien de saisi.
+   */
+  digestSetup: DigestSetup | null;
+  /** Le moteur de synthèse (#1023) : son état, son téléchargement. */
+  digestEngine: DigestEngine;
   /** Mentions récentes (#629) : le journal de l’appareil, avec ce qui n’est pas chargé. */
   mentionLog: SavedMessage[];
   showRecovery: boolean;
@@ -754,6 +794,11 @@ let state: State = {
   remindTarget: null,
   digest: NO_DIGEST,
   digestError: null,
+  digestUnreadable: null,
+  digestPending: false,
+  digestErasing: false,
+  digestSetup: null,
+  digestEngine: NO_ENGINE,
   showRecovery: false,
   verification: null,
   membersVersion: 0,
@@ -1367,6 +1412,11 @@ function emptyAccount(): Partial<State> {
     remindTarget: null,
     digest: NO_DIGEST,
     digestError: null,
+    digestUnreadable: null,
+    digestPending: false,
+    digestErasing: false,
+    digestSetup: null,
+    digestEngine: NO_ENGINE,
     showRecovery: false,
     verification: null,
     seenThreads: {},
@@ -1394,6 +1444,9 @@ function forgetAccount() {
   onSyncResuming(null);
   digestSession++;
   digestSeenAsked = 0;
+  digestQuestion = null;
+  digestSaving = null;
+  digestActivating = false;
   pendingOpen = null;
   placeUsed = false;
   window.clearTimeout(placeTimer);
@@ -1702,6 +1755,7 @@ async function bind() {
     reminderDue: onReminderDue,
     notificationSound: onNotificationSound,
     digest: onDigestEvent,
+    iterionProgress: onEngineProgress,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
@@ -1762,6 +1816,8 @@ export function onMenu(action: string) {
   const s = state;
   if (s.session.kind !== "ready") return;
   if ((action === "switcher" || action === "find" || action === "shortcuts") && Date.now() - shortcutAt < 500) return;
+  // La fenêtre de la Synthèse a une saisie à perdre (#1023) : elle pose sa question, rien ne s’ouvre.
+  if (digestAsksBeforeLeaving()) return;
   if (action === "about") openModal("about");
   else if (action === "welcome") openModal("welcome");
   else if (action === "shortcuts") {
@@ -1966,15 +2022,24 @@ function onDigestEvent(update: DigestState) {
 
 /** L’état de la Synthèse reçu du moteur, par son événement ou par une réponse. */
 function onDigest(digest: DigestState) {
+  const known = state.digest.enabled;
   setState((s) => ({
     // Le repère de lecture ne recule pas : un état pris par le moteur avant de l’écrire peut arriver après.
     digest: digest.seen >= s.digest.seen ? digest : { ...digest, seen: s.digest.seen },
+    digestUnreadable: null,
     // Une exécution plus récente que l’échec affiché le remplace.
     digestError: digest.running || digest.lastRun?.ts !== s.digest.lastRun?.ts ? null : s.digestError,
     // Synthèse désactivée pendant qu’on la lit : la vue n’a plus lieu d’être.
     view: s.view === "digest" && !digest.enabled ? "channel" : s.view,
   }));
   markDigestSeen();
+  digestActivated(digest);
+  // La Synthèse se découvre activée sous un assistant ouvert (un état illisible au lancement, puis lu) : il devient
+  // les réglages. Mené au bout, il remplacerait ce qui est rangé. Déjà connue activée, l’assistant resté ouvert
+  // garde ce qui y a été saisi depuis. Une demande partie de cette fenêtre rendra la suite.
+  const setup = state.digestSetup;
+  const learned = !known && digest.enabled && !!digest.config;
+  if (learned && state.modal === "digest" && setup?.kind === "setup" && !setup.saving) openDigestSetup();
 }
 
 /**
@@ -1982,7 +2047,7 @@ function onDigest(digest: DigestState) {
  * pour la Synthèse. La session peut passer par « à récupérer » et revenir : deux demandes
  * peuvent être en vol, et leurs réponses arriver dans le désordre.
  */
-function loadDigest() {
+function loadDigest(then?: () => void) {
   if (IS_MOBILE) return;
   const target = backend;
   const session = digestSession;
@@ -1994,13 +2059,27 @@ function loadDigest() {
     .then(
       (digest) => {
         if (target !== backend || session !== digestSession) return;
-        // La réponse d’une demande partie après, ou un événement reçu pendant la demande, est plus récent.
-        if (load < digestLoadApplied || events !== digestEvents) return;
-        digestLoadApplied = load;
-        onDigest(digest);
+        if (latest(load, events)) onDigest(digest);
+        then?.();
       },
-      (e) => console.warn("synthèse indisponible\u00a0:", errorText(e)),
+      (e) => {
+        console.warn("synthèse indisponible\u00a0:", errorText(e));
+        if (target === backend && session === digestSession && latest(load, events)) {
+          setState({ digestUnreadable: errorText(e) });
+        }
+      },
     );
+}
+
+/**
+ * La réponse, ou l’échec, de la demande `load` d’état de la Synthèse est-elle la plus récente ?
+ * La réponse d’une demande partie après, ou un événement reçu pendant la demande, l’est davantage.
+ * Oui : elle prend la place.
+ */
+function latest(load: number, events: number): boolean {
+  if (load < digestLoadApplied || events !== digestEvents) return false;
+  digestLoadApplied = load;
+  return true;
 }
 
 /** La vue « Synthèse », à la place du canal. L’ouvrir redemande même un repère refusé. */
@@ -2070,9 +2149,632 @@ export async function runDigest() {
   }
 }
 
+// ------------------------------------------------- synthèse : assistant et réglages (#1023)
+
+/** Change à chaque ouverture de la fenêtre : une réponse tardive n’agit pas sur une autre ouverture. */
+let digestWindow = 0;
+/**
+ * Change à chaque « Vérifier », et dès que l’adresse change : les modèles proposés ne valent que
+ * pour la saisie qui les a demandés.
+ */
+let digestCheck = 0;
+/**
+ * Change à chaque « Essayer », et dès que change une saisie dont l’essai dépend (adresse, modèle,
+ * canaux, consigne). À part de `digestCheck` : « Vérifier » n’annule pas un essai en cours.
+ */
+let digestTry = 0;
+
+/**
+ * La question de fermeture de la fenêtre de la Synthèse, posée par elle tant qu’elle est à
+ * l’écran : elle rend vrai quand elle a quelque chose à perdre, et pose alors sa question.
+ */
+let digestQuestion: (() => boolean) | null = null;
+
+export function setDigestQuestion(ask: (() => boolean) | null) {
+  digestQuestion = ask;
+}
+
+/**
+ * Avant d’ouvrir autre chose à la demande de l’agent (un raccourci global, une action du menu) :
+ * la fenêtre de la Synthèse, si elle a une saisie à perdre, pose sa question, et le geste
+ * s’arrête là. L’agent tranche, puis le refait. Rien d’autre ne consulte cette question : tout
+ * ce qui remplace une fenêtre remplace aussi celle-ci.
+ */
+export const digestAsksBeforeLeaving = (): boolean => state.modal === "digest" && !!digestQuestion && digestQuestion();
+
+/** « Fermer » d’une question de la fenêtre : l’agent a choisi de perdre ce qu’elle nommait. */
+export function closeDigestSetup() {
+  digestClosedByAgent = true;
+  closeModal();
+}
+
+/** L’agent vient de fermer la fenêtre en sachant ce qu’il perdait : il n’y a rien à lui redire. */
+let digestClosedByAgent = false;
+
+/**
+ * « Activer » ou « Enregistrer » en attente : ce qui est parti au clic (`sent`, d’après les
+ * réglages rangés `kept`), pour savoir ce qui a été saisi depuis ; `wizard` : une activation.
+ */
+let digestSaving: { sent: string; kept: DigestConfig | null; opening: number; wizard: boolean } | null = null;
+/** Le jeton de la dernière demande partie (`digestPending`) : seule elle lève l’attente, pas une demande d’un compte quitté. */
+let digestRequest = 0;
+
+/**
+ * Une demande répond, sa fenêtre changée entre-temps. Rouverte, la fenêtre repart de ce qui est rangé : aucune
+ * autre demande n’a pu partir d’elle (`digestPending`). Fermée, sa saisie n’a plus à revenir.
+ */
+function digestLeftBehind() {
+  if (state.modal === "digest") openDigestSetup();
+  else setState({ digestSetup: null });
+}
+/** Le brouillon de la fenêtre à l’écran, tel qu’à son ouverture ou à son dernier enregistrement accepté. */
+let digestOpenedWith = "";
+/**
+ * Ce que la fenêtre a perdu depuis la dernière demande partie. « Enregistrer » : dit à la fermeture, l’issue le
+ * redit au lieu de l’effacer. « Désactiver et effacer » : perdu pour de bon seulement si le moteur refuse, qui le dit.
+ */
+let digestLostWhileSaving: string | null = null;
+/** L’issue d’une demande, dite fenêtre fermée, suivie de ce que la fenêtre a perdu. */
+const withDigestLoss = (outcome: string) => (digestLostWhileSaving ? `${outcome} ${digestLostWhileSaving}` : outcome);
+/**
+ * L’assistant a enregistré les réglages, et la clé attend la fenêtre de confirmation : « Synthèse
+ * activée. » ne se dit qu’une fois la clé confirmée (`hasKey`), à l’état qui l’apporte.
+ */
+let digestActivating = false;
+
+/** Ce que l’écran dit tant que la fenêtre de confirmation attend l’agent. */
+export const DIGEST_KEY_WINDOW = "Confirmez l’adresse et saisissez la clé dans la fenêtre qui s’est ouverte.";
+
+/**
+ * La fenêtre de la Synthèse quitte l’écran, ou est rebâtie sur place (`rebuilt`) par une
+ * réponse du moteur. Si ce n’est pas l’agent qui l’a fermée en le sachant, elle dit ce qui se
+ * perd, par la même règle que sa question de fermeture : des changements non enregistrés, une
+ * fois la Synthèse activée. Pendant un enregistrement, ce qui est parti au clic est parti, et
+ * son issue sera dite : seul ce qui a été saisi depuis se perd.
+ */
+export function digestWindowGone(rebuilt = false) {
+  const told = digestClosedByAgent;
+  digestClosedByAgent = false;
+  const setup = state.digestSetup;
+  if (!setup) return;
+  const lost = told ? null : digestLoss(setup, rebuilt);
+  if (lost) digestLostWhileSaving = lost;
+  else if (!told && setup.saving && state.digestErasing) digestLostWhileSaving = digestLoss({ ...setup, saving: false }, rebuilt);
+  // Ce qui a fermé la fenêtre a pu dire autre chose juste avant (un fichier refusé, l’issue d’un
+  // enregistrement) : les deux se lisent, sans redire une phrase déjà affichée.
+  const shown = state.toast ?? toastAgain;
+  if (lost) notify(!shown || shown.endsWith(lost) ? (shown ?? lost) : `${shown} ${lost}`);
+}
+
+/** Ce qui a été saisi depuis le clic d’un enregistrement en vol. */
+const editedSince = (setup: DigestSetup, saving: NonNullable<typeof digestSaving>): boolean =>
+  JSON.stringify(draftConfig(setup.draft, saving.kept)) !== saving.sent;
+
+function digestLoss(setup: DigestSetup, rebuilt: boolean): string | null {
+  const wizard = setup.kind === "setup";
+  const subject = rebuilt
+    ? "La fenêtre de la Synthèse a été remise à jour"
+    : wizard
+      ? "L’assistant de la Synthèse s’est fermé"
+      : "Les réglages de la Synthèse se sont fermés";
+  const sinceClick = `${subject}\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte.`;
+  if (setup.saving) {
+    // L’effacement en cours emporte tout : rien de ce qui a été saisi n’est à regretter, sauf s’il est refusé.
+    if (!digestSaving || digestSaving.opening !== setup.opening) return null;
+    return editedSince(setup, digestSaving) ? sinceClick : null;
+  }
+  const config = state.digest.enabled ? state.digest.config : null;
+  // L’assistant pas encore activé garde ses réponses dans la session : rien ne se perd.
+  if (wizard && !config) {
+    // Une activation partie d’une autre ouverture est en vol : acceptée, elle jettera ces réponses.
+    return digestSaving?.wizard && editedSince(setup, digestSaving) ? sinceClick : null;
+  }
+  const typed = JSON.stringify(draftConfig(setup.draft, null)) !== digestOpenedWith;
+  if (!config || !typed || !draftChanged(setup.draft, config, state.digest)) return null;
+  return rebuilt
+    ? `${subject}\u00a0: ce que vous y aviez saisi depuis n’a pas été gardé.`
+    : `${subject}\u00a0: vos changements n’ont pas été enregistrés.`;
+}
+
+/**
+ * La fenêtre de la Synthèse est-elle encore celle d’où part une demande ? À relire après
+ * chaque attente : même moteur, même compte, même ouverture, et toujours à l’écran.
+ */
+function digestTicket(): () => boolean {
+  const target = backend;
+  const session = digestSession;
+  const opened = digestWindow;
+  return () =>
+    target === backend && session === digestSession && opened === digestWindow && state.modal === "digest" && !!state.digestSetup;
+}
+
+const patchSetup = (patch: Partial<DigestSetup>) =>
+  setState((s) => (s.digestSetup ? { digestSetup: { ...s.digestSetup, ...patch } } : {}));
+
+const NO_TRIAL: DigestSetup["trial"] = { kind: "idle" };
+/** Ce qu’une vérification a rendu, effacé avec la saisie qui l’a demandée. */
+const NO_CHECK = { models: null, modelsError: null, checking: false } as const;
+
+/**
+ * « Synthèse… » : l’assistant tant que la fonction n’est pas activée, ses réglages ensuite.
+ * L’assistant retrouve ce qui a été saisi depuis l’ouverture de la session ; les réglages
+ * repartent de ce que le moteur garde. Un canal que la synthèse ne lit plus (quitté, ou exclu
+ * par le moteur) sort des canaux cochés : le moteur le refuserait.
+ */
+export function openDigestSetup() {
+  const s = state;
+  if (!s.digest.available && s.digestUnreadable === null) return;
+  // Déjà à l’écran : elle est rebâtie sur place, et dit d’abord ce que cela fait perdre.
+  if (s.modal === "digest" && s.digestSetup) digestWindowGone(true);
+  const config = s.digest.enabled ? s.digest.config : null;
+  const kept = !config && s.digestSetup?.kind === "setup" ? s.digestSetup : null;
+  const draft = config ? draftFromConfig(config) : (kept?.draft ?? newDraft(s.channels, s.digest));
+  // Un canal quitté ou devenu illisible sort des cochés, et de « Tous » montré à l’étape des canaux.
+  const opened = {
+    ...draft,
+    rooms: keptRooms(draft.rooms, s.digest, !!config),
+    allRooms: keptRooms(draft.allRooms, s.digest, !!config),
+  };
+  digestWindow++;
+  digestCheck++;
+  digestTry++;
+  digestClosedByAgent = false;
+  digestOpenedWith = JSON.stringify(draftConfig(opened, null));
+  setState({
+    digestSetup: {
+      kind: config ? "settings" : "setup",
+      opening: digestWindow,
+      draft: opened,
+      ...NO_CHECK,
+      trial: NO_TRIAL,
+      saving: false,
+      error: null,
+      eraseError: null,
+      notice: null,
+      requesting: false,
+      requestError: null,
+    },
+    modal: "digest",
+    modalRoom: null,
+  });
+  loadEngine();
+}
+
+/**
+ * Une saisie de l’assistant ou des réglages. La consigne suit les réponses tant qu’elle n’a pas
+ * été modifiée à la main. Un résultat ne vaut que pour la saisie qui l’a produit : l’adresse
+ * changée efface les modèles proposés, et toute saisie dont l’essai dépend efface l’essai.
+ * Changer d’étape n’est pas une saisie : le refus et l’avis montrés valent encore.
+ */
+export function editDigestDraft(patch: Partial<DigestDraft>) {
+  const setup = state.digestSetup;
+  if (!setup) return;
+  const draft = { ...setup.draft, ...patch };
+  // « Tous » choisi : les canaux que la fenêtre montre à cet instant ; elle les tient à jour ensuite.
+  if (draft.scope === "all" && setup.draft.scope !== "all" && !patch.allRooms) {
+    draft.allRooms = shownRooms(state.channels, state.digest);
+  }
+  if (patch.answers && !draft.briefEdited) draft.brief = buildBrief(draft.answers);
+  const typed = Object.keys(patch).some((key) => key !== "step");
+  const moved = draft.baseUrl !== setup.draft.baseUrl;
+  const tried = moved || trialInputs(draft) !== trialInputs(setup.draft);
+  if (moved) digestCheck++;
+  if (tried) digestTry++;
+  patchSetup({
+    draft,
+    ...(typed ? { error: null, eraseError: null, notice: null } : {}),
+    ...(moved ? NO_CHECK : {}),
+    ...(tried ? { trial: NO_TRIAL } : {}),
+  });
+}
+
+/**
+ * « Tous » au passage : la fenêtre tient à jour les canaux qu’elle montre (`allRooms`). Ce n’est pas
+ * une saisie de l’agent : l’erreur et l’avis montrés restent ; l’essai, lui, ne vaut plus.
+ */
+export function showDigestRooms(allRooms: string[]) {
+  const setup = state.digestSetup;
+  if (!setup || setup.draft.scope !== "all") return;
+  if (allRooms.length === setup.draft.allRooms.length && allRooms.every((id, i) => id === setup.draft.allRooms[i])) return;
+  const draft = { ...setup.draft, allRooms };
+  const tried = trialInputs(draft) !== trialInputs(setup.draft);
+  if (tried) digestTry++;
+  patchSetup({ draft, ...(tried ? { trial: NO_TRIAL } : {}) });
+}
+
+/** « Reconstruire depuis mes réponses » : la consigne redevient celle des réponses, et les suit de nouveau. */
+export function rebuildDigestBrief() {
+  const setup = state.digestSetup;
+  if (setup) editDigestDraft({ brief: buildBrief(setup.draft.answers), briefEdited: false });
+}
+
+/**
+ * « Vérifier » : quels modèles le service propose-t-il à cette adresse ? Le moteur emploie la
+ * clé confirmée pour elle ; sans clé confirmée, ou pour une autre adresse, rien ne part.
+ */
+export async function checkDigestService() {
+  const setup = state.digestSetup;
+  if (!setup || setup.checking) return;
+  const baseUrl = setup.draft.baseUrl.trim();
+  if (keyBlocker(state.digest, baseUrl) !== null) return;
+  const target = backend;
+  const live = digestTicket();
+  const check = ++digestCheck;
+  patchSetup({ ...NO_CHECK, checking: true });
+  try {
+    const models = checkedModels(await target.digestModels(baseUrl));
+    if (!live() || check !== digestCheck) return;
+    if (models.length === 0) throw new Error("le service ne propose aucun modèle utilisable.");
+    patchSetup({ checking: false, models });
+    announce(`Service vérifié\u00a0: ${models.length > 1 ? `${models.length} modèles proposés` : "un modèle proposé"}.`);
+  } catch (e) {
+    if (!live() || check !== digestCheck) return;
+    patchSetup({ ...NO_CHECK, modelsError: errorText(e) });
+  }
+}
+
+/**
+ * « Essayer » : une synthèse des dernières 24 heures avec les réglages saisis, montrée sans être
+ * gardée. Le moteur emploie la clé confirmée ; sans elle, rien ne part.
+ */
+export async function tryDigest() {
+  const setup = state.digestSetup;
+  if (!setup || setup.trial.kind === "running") return;
+  const config = draftConfig(setup.draft, state.digest.config);
+  if (keyBlocker(state.digest, config.service.baseUrl) !== null) return;
+  // « Tous » sans canal montré : la liste vide, le moteur la lirait comme « les canaux admis à l’instant ».
+  const blocked = scopeBlocker(setup.draft, state.digest.config);
+  if (blocked !== null) return patchSetup({ trial: { kind: "error", text: blocked } });
+  const target = backend;
+  const live = digestTicket();
+  const attempt = ++digestTry;
+  // La saisie a changé depuis le clic, ou un essai plus récent est parti : cette réponse ne dit plus rien.
+  const current = () => live() && attempt === digestTry;
+  patchSetup({ trial: { kind: "running" } });
+  try {
+    const entry = await target.digestPreview(config);
+    if (!current()) return;
+    if (entry === null) return patchSetup({ trial: { kind: "empty" } });
+    // La synthèse d’essai passe le même contrôle que celles du moteur avant d’être dessinée.
+    const [checked] = checkedDigest({ ...NO_DIGEST, entries: [entry] }).entries;
+    patchSetup({ trial: { kind: "entry", entry: checked } });
+  } catch (e) {
+    if (current()) patchSetup({ trial: { kind: "error", text: errorText(e) } });
+  }
+}
+
+/**
+ * La clé vient d’être confirmée pour une Synthèse que l’assistant a enregistrée : elle est
+ * activée, et c’est dit maintenant. Les réglages encore à l’écran, sans rien de saisi depuis,
+ * laissent la place à la vue « Synthèse ».
+ */
+function digestActivated(digest: DigestState) {
+  if (!digestActivating) return;
+  if (!digest.enabled) {
+    digestActivating = false;
+    return;
+  }
+  if (!digest.hasKey) return;
+  digestActivating = false;
+  const setup = state.digestSetup;
+  const shown = state.modal === "digest" && setup?.kind === "settings" && !setup.saving;
+  if (shown && digest.config && !draftChanged(setup.draft, digest.config, digest)) {
+    setState({ digestSetup: null });
+    closeModal();
+    announce("Synthèse activée.");
+    showDigest();
+    return;
+  }
+  notify("Synthèse activée.");
+}
+
+/**
+ * « Activer » ou « Enregistrer » : le moteur valide les réglages et les range. Son refus reste
+ * dans la fenêtre. Accepté, la fenêtre se ferme, et l’assistant laisse la place à la vue
+ * « Synthèse ». Une adresse qui n’est pas la confirmée attend la fenêtre de confirmation, que
+ * le moteur ouvre : l’assistant laisse alors la place aux réglages, qui le disent, et « Synthèse
+ * activée. » attend la clé. Ce qui arrive fenêtre fermée est toujours dit ; une saisie faite
+ * pendant l’attente garde la fenêtre ouverte, avec ce qui n’est pas enregistré.
+ */
+export async function saveDigest() {
+  const setup = state.digestSetup;
+  // Une autre demande attend le moteur (`digestPending`) : celle-ci ne part pas, sa réponse rebâtira la fenêtre.
+  if (!setup || setup.saving || state.digestPending) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = digestTicket();
+  const sameAccount = () => target === backend && session === digestSession;
+  const kept = state.digest.config;
+  // Même borne que l’essai : une liste « Tous » vide ne part pas.
+  const blocked = scopeBlocker(setup.draft, kept);
+  if (blocked !== null) return patchSetup({ error: blocked });
+  const sent = draftConfig(setup.draft, kept);
+  const wizard = setup.kind === "setup";
+  const saving = { sent: JSON.stringify(sent), kept, opening: setup.opening, wizard };
+  digestSaving = saving;
+  const request = ++digestRequest;
+  digestLostWhileSaving = null;
+  setState({ digestPending: true, digestErasing: false });
+  patchSetup({ saving: true, error: null, eraseError: null, notice: null });
+  try {
+    const digest = checkedDigest(await target.digestConfigure(sent));
+    // Les réglages sont rangés, fenêtre fermée ou non : l’état du moteur entre en mémoire pour ce compte.
+    if (!sameAccount()) return;
+    // L’activation attend la clé : « Synthèse activée. » se dira à l’état qui l’apporte.
+    const waiting = digest.enabled && !digest.hasKey;
+    if (wizard && waiting) digestActivating = true;
+    // Un événement reçu pendant la demande est plus récent que sa réponse.
+    if (events === digestEvents) onDigest(digest);
+    const keyWindow = digest.pendingAddress !== null ? ` ${DIGEST_KEY_WINDOW}` : "";
+    const done = wizard ? (waiting ? `Synthèse enregistrée.${keyWindow}` : "Synthèse activée.") : `Réglages de la Synthèse enregistrés.${keyWindow}`;
+    if (!live()) {
+      digestLeftBehind();
+      // L’issue, suivie de ce que la fenêtre a dit perdre (retenu par digestWindowGone) : un seul message.
+      notify(withDigestLoss(done));
+      return;
+    }
+    const now = state.digestSetup;
+    if (now && JSON.stringify(draftConfig(now.draft, kept)) !== saving.sent) {
+      digestOpenedWith = JSON.stringify(draftConfig(setup.draft, null));
+      patchSetup({ saving: false, notice: SAVED_BEFORE_EDIT });
+      return;
+    }
+    if (wizard && waiting) {
+      // Les réglages prennent la place de l’assistant : ils disent où en est la clé, et la redemandent.
+      setState({ digestSetup: null });
+      openDigestSetup();
+      announce(done);
+      return;
+    }
+    setState({ digestSetup: null });
+    closeModal();
+    if (wizard && state.digest.enabled) {
+      announce(done);
+      showDigest();
+    } else notify(done);
+  } catch (e) {
+    // Le moteur range et annonce, puis ouvre la fenêtre de confirmation : rangés malgré l’échec de
+    // celle-ci, les réglages ne sont pas refusés. La fenêtre devient les réglages, et dit comment la rouvrir.
+    if (sameAccount() && savedDespite(events, sent)) {
+      if (wizard) digestActivating = true;
+      const said = `Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte (${errorText(e)})\u00a0: «\u00a0Rouvrir la fenêtre de confirmation\u00a0» la rouvre.`;
+      if (!live()) {
+        digestLeftBehind();
+        // Comme une réussite fenêtre fermée : ce que la fenêtre a dit perdre en se fermant suit.
+        notify(withDigestLoss(said));
+        return;
+      }
+      // Comme une réussite : une saisie faite pendant la demande reste, et la fenêtre dit de l’enregistrer.
+      const now = state.digestSetup;
+      if (now && JSON.stringify(draftConfig(now.draft, kept)) !== saving.sent) {
+        digestOpenedWith = JSON.stringify(draftConfig(setup.draft, null));
+        patchSetup({ saving: false, notice: `${said} ${SAVED_BEFORE_EDIT}` });
+        announce(said);
+        return;
+      }
+      setState({ digestSetup: null });
+      openDigestSetup();
+      patchSetup({ notice: said });
+      announce(said);
+      return;
+    }
+    if (live()) patchSetup({ saving: false, error: errorText(e) });
+    else if (sameAccount()) {
+      const refused = `Synthèse\u00a0: réglages non enregistrés (${errorText(e)})`;
+      // L’assistant garde ses réponses dans la session : refusé, rien de ce qui y a été changé ne s’est perdu.
+      notify(wizard ? refused : withDigestLoss(refused));
+    }
+  } finally {
+    if (digestSaving === saving) digestSaving = null;
+    if (digestRequest === request) setState({ digestPending: false });
+  }
+}
+
+/**
+ * Les réglages envoyés sont-ils rangés malgré l’échec de la commande ? Un état reçu depuis le clic
+ * (`events`) les montre activés, l’adresse en attente de sa fenêtre, et TOUS les réglages envoyés,
+ * canaux et réponses compris : une écriture en panne annonce l’état d’avant, qui peut ne différer
+ * que par un canal. Jugé sur l’état que le moteur a annoncé, jamais sur le texte de l’erreur.
+ */
+function savedDespite(events: number, sent: DigestConfigSent): boolean {
+  const d = state.digest;
+  return events !== digestEvents && d.enabled && d.pendingAddress !== null && !!d.config && sameStored(sent, d.config);
+}
+
+const SAVED_BEFORE_EDIT =
+  "Les réglages ont été enregistrés tels qu’ils étaient au clic. Ce que vous avez changé depuis ne l’est pas\u00a0: enregistrez de nouveau.";
+
+/**
+ * « Saisir la clé… » ou « Changer la clé… » : le moteur ouvre la fenêtre de confirmation, où se
+ * saisit la clé de l’adresse des réglages. La clé ne passe jamais par la page. Depuis les
+ * réglages, un refus reste dans la fenêtre ; ailleurs (la vue « Synthèse »), il est dit.
+ */
+export async function requestDigestKey() {
+  const setup = state.digestSetup;
+  if (setup?.requesting) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = setup ? digestTicket() : () => false;
+  const sameAccount = () => target === backend && session === digestSession;
+  patchSetup({ requesting: true, requestError: null });
+  try {
+    const digest = checkedDigest(await target.digestRequestKey());
+    if (!sameAccount()) return;
+    if (events === digestEvents) onDigest(digest);
+    // Fenêtre fermée ou non : la demande est finie, une autre peut partir, de la vue comme des réglages.
+    // Elle s’est ouverte : l’avis qu’elle ne s’ouvrait pas tombe, ce qui reste à enregistrer reste dit.
+    const unsaved = state.digestSetup?.notice?.endsWith(SAVED_BEFORE_EDIT) ? SAVED_BEFORE_EDIT : null;
+    patchSetup({ requesting: false, notice: unsaved });
+    announce(DIGEST_KEY_WINDOW);
+  } catch (e) {
+    if (!sameAccount()) return;
+    patchSetup({ requesting: false, ...(live() ? { requestError: errorText(e) } : {}) });
+    if (!live()) notify(`Synthèse\u00a0: la fenêtre de confirmation ne s’est pas ouverte (${errorText(e)})`);
+  }
+}
+
+/**
+ * « Tous » : un canal rejoint depuis est ajouté (`include`) ou écarté. Le moteur range le
+ * changement tout de suite, hors de « Enregistrer », et arrête une synthèse en cours. Son refus
+ * est dit dans la fenêtre, s’il est encore temps, sinon par un message.
+ */
+/**
+ * Ajouter ou écarter un canal rejoint depuis. `accepted` : rangé, fenêtre ouverte ; `refused` : le
+ * refus du moteur, à dire par la fenêtre, près des rangées ; `gone` : la fenêtre ou le compte ont
+ * changé, ce qu’il y avait à dire l’a été par un message.
+ */
+export type RoomChoice = { kind: "accepted" } | { kind: "refused"; text: string } | { kind: "gone" };
+
+export async function digestRoomChoice(roomId: string, include: boolean): Promise<RoomChoice> {
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = digestTicket();
+  const sameAccount = () => target === backend && session === digestSession;
+  try {
+    const reply = include ? target.digestRoomInclude(roomId) : target.digestRoomDismiss(roomId);
+    const digest = checkedDigest(await reply);
+    if (!sameAccount()) return { kind: "gone" };
+    // Les canaux lus ont changé : l’essai montré, ou en cours, ne vaut plus, dans la fenêtre
+    // ouverte au clic comme dans celle rouverte depuis (sa réponse sera laissée).
+    digestTry++;
+    patchSetup({ trial: NO_TRIAL });
+    if (events === digestEvents) onDigest(digest);
+    return live() ? { kind: "accepted" } : { kind: "gone" };
+  } catch (e) {
+    if (live()) return { kind: "refused", text: errorText(e) };
+    if (sameAccount()) notify(`Synthèse\u00a0: canal non ${include ? "ajouté" : "écarté"} (${errorText(e)})`);
+    return { kind: "gone" };
+  }
+}
+
+/** « Désactiver et effacer » : le moteur efface réglages, clé et synthèses. Son issue est dite, fenêtre fermée ou non. */
+export async function disableDigest() {
+  const setup = state.digestSetup;
+  if (!setup || setup.saving || state.digestPending) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = digestTicket();
+  const sameAccount = () => target === backend && session === digestSession;
+  const request = ++digestRequest;
+  digestLostWhileSaving = null;
+  setState({ digestPending: true, digestErasing: true });
+  patchSetup({ saving: true, error: null, eraseError: null, notice: null });
+  try {
+    const digest = checkedDigest(await target.digestDisable());
+    if (!sameAccount()) return;
+    if (events === digestEvents) onDigest(digest);
+    const done = "Synthèse désactivée\u00a0: réglages, clé et synthèses effacés.";
+    if (live()) {
+      setState({ digestSetup: null });
+      closeModal();
+      notify(done);
+      return;
+    }
+    // L’issue d’abord : ce que la fenêtre rebâtie dit perdre s’y ajoute, au lieu d’être effacé.
+    notify(done);
+    // Rouverte entre-temps, la fenêtre repart de ce qui reste : l’assistant, vide.
+    digestLeftBehind();
+  } catch (e) {
+    const failed = `Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`;
+    // Un effacement en panne a pu désactiver la Synthèse : des réglages restés à l’écran la réactiveraient à
+    // « Enregistrer ». Et l’assistant n’affiche pas ce refus. La fenêtre à l’écran qui ne suit plus l’état, ou
+    // la sienne devenue un assistant (une vue illisible rendue lisible par l’annonce), repart de ce qui
+    // reste — rien d’autre n’en est parti (`digestPending`) —, et le refus est dit par un message.
+    const shown = sameAccount() && state.modal === "digest" ? state.digestSetup : null;
+    const settings = state.digest.enabled && !!state.digest.config;
+    const stale = !!shown && state.digestUnreadable === null && (shown.kind === "setup" ? settings || live() : !settings);
+    if (live() && !stale) patchSetup({ saving: false, eraseError: errorText(e) });
+    else if (sameAccount()) {
+      if (live()) patchSetup({ saving: false });
+      // Refusé sans rien effacer, les réglages restent : ce qui y avait été changé s’est perdu avec la fenêtre.
+      notify(settings ? withDigestLoss(failed) : failed);
+      if (stale) openDigestSetup();
+    }
+  } finally {
+    if (digestRequest === request) setState({ digestPending: false, digestErasing: false });
+  }
+}
+
+/** « Réessayer », quand le moteur n’a pas pu lire la Synthèse : lue, la fenêtre repart de son état. */
+export function retryDigest() {
+  loadDigest(() => {
+    if (state.modal === "digest") openDigestSetup();
+  });
+}
+
+/** L’état du moteur de synthèse, demandé à l’ouverture de la fenêtre. Un téléchargement en cours le dira lui-même. */
+function loadEngine() {
+  if (state.digestEngine.download) return;
+  const target = backend;
+  const session = digestSession;
+  // Un téléchargement lancé pendant la demande rendra son propre état, et sa propre erreur.
+  const current = () => target === backend && session === digestSession && !state.digestEngine.download;
+  Promise.resolve()
+    .then(() => target.iterionState())
+    .then(
+      (engine) => {
+        if (current()) setState({ digestEngine: { state: engine, download: null, error: null } });
+      },
+      (e) => {
+        // L’état d’avant ne vaut plus : sans lui, la fenêtre dit « introuvable », pas un téléchargement raté.
+        if (current()) setState({ digestEngine: { state: null, download: null, error: errorText(e) } });
+      },
+    );
+}
+
+/**
+ * Le téléchargement du moteur de synthèse (iterion), lancé par la fenêtre une fois l’accord donné,
+ * ou par « Réessayer ». Il ne tient pas à la fenêtre : il continue si elle se ferme. Un seul à la fois.
+ */
+export async function installEngine() {
+  if (state.digestEngine.download) return;
+  const target = backend;
+  const session = digestSession;
+  setState((s) => ({ digestEngine: { ...s.digestEngine, download: { percent: null }, error: null } }));
+  try {
+    const engine = await target.iterionInstall();
+    if (target !== backend || session !== digestSession) return;
+    setState({ digestEngine: { state: engine, download: null, error: null } });
+    if (engine.installed) announce("Moteur de synthèse (iterion) téléchargé.");
+  } catch (e) {
+    if (target !== backend || session !== digestSession) return;
+    setState((s) => ({ digestEngine: { ...s.digestEngine, download: null, error: errorText(e) } }));
+    // Le bloc du moteur le dit (role="alert") s’il est à l’écran : l’étape « Le service », ou les
+    // réglages. Ailleurs, rien ne le dirait avant « Activer » : un message, qui dit ce qui suit.
+    // Fenêtre fermée, sa réouverture relit l’état du moteur et relance le téléchargement.
+    const setup = state.digestSetup;
+    const open = state.modal === "digest" && !!setup;
+    if (!open || (setup.kind === "setup" && setup.draft.step !== 1)) {
+      // La réouverture ne relance que ce qui a l’accord : la Synthèse activée, ou l’assistant passé
+      // à l’étape du service accord donné. Sinon (première étape, Synthèse effacée), c’est en y passant.
+      const agreed = state.digest.enabled || (setup?.kind === "setup" && setup.draft.consent && setup.draft.step >= 1);
+      const next = open
+        ? "«\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0»"
+        : agreed
+          ? "il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0»"
+          : "il reprendra à l’étape «\u00a0Le service\u00a0» de l’assistant";
+      notify(`Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, ${next} (${errorText(e)})`);
+    }
+  }
+}
+
+/** L’avancée annoncée par le moteur. Hors d’un téléchargement lancé d’ici, elle est laissée. */
+function onEngineProgress({ downloaded, total }: EngineProgress) {
+  if (!state.digestEngine.download) return;
+  const percent = downloadPercent(downloaded, total);
+  if (percent === state.digestEngine.download.percent) return;
+  setState((s) => ({ digestEngine: { ...s.digestEngine, download: { percent } } }));
+}
+
 // ------------------------------------------------------------------ actions
 
 let toastTimer: number | undefined;
+/** Un message identique au précédent, vidé pour être réécrit un peu après : ce qui s’y ajoute d’ici là le reprend. */
+let toastAgain: string | null = null;
 /**
  * Message bref, dans la région `status`. Le même texte une seconde fois, avant que le
  * premier ne s’efface, ne changerait pas la région, et les lecteurs d’écran ne le reliraient
@@ -2080,8 +2782,10 @@ let toastTimer: number | undefined;
  */
 export function notify(message: string) {
   window.clearTimeout(toastTimer);
+  toastAgain = null;
   if (state.toast === message) {
     setState({ toast: null });
+    toastAgain = message;
     toastTimer = window.setTimeout(() => notify(message), 100);
     return;
   }
@@ -4887,13 +5591,26 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
  * salle : il ne part que là, dans un message qui dit ce qu’il ouvre. Rend l’erreur, ou null.
  */
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
+  const pose = await postVisioLink(roomId, threadRoot);
+  return "error" in pose ? pose.error : null;
+}
+
+/**
+ * « Lancer une réunion Visio » au téléphone (#961) : la salle et le lien de `startVisio`, rendus
+ * pour être ouverts dans le navigateur. Rend l’erreur sinon.
+ */
+export async function launchVisio(roomId: string): Promise<{ url: string } | { error: string }> {
+  return postVisioLink(roomId, null);
+}
+
+async function postVisioLink(roomId: string, threadRoot: string | null): Promise<{ url: string } | { error: string }> {
   const url = newVisioUrl();
   try {
     const text = `Réunion Visio : rejoignez la salle ${url}`;
     await followed(roomId, threadRoot, backend.sendMessage(roomId, threadRoot, text));
-    return null;
+    return { url };
   } catch (e) {
-    return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
+    return { error: `Lien de la réunion Visio non envoyé : ${errorText(e)}` };
   }
 }
 

@@ -4,7 +4,8 @@
     "nodejs@24.24.0",
     "rustup@1.29.4",
     "gitleaks@8.30.1",
-    "cargo-audit@0.23.0"
+    "cargo-audit@0.23.0",
+    "go-task@3.53.1"
   ],
   "shell": {
     "init_hook": [

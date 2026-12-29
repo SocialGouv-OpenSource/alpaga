@@ -7,7 +7,7 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 cd "$d"
 git init -q
-mkdir -p outils bin node_modules/{vitest,@playwright/test,.bin}
+mkdir -p outils bin tui node_modules/{vitest,@playwright/test,.bin}
 cp "$ici/verifier.sh" outils/
 
 # Un seul relevé, que Playwright et tsc passent par npx ou par node_modules/.bin (#1383).
@@ -22,7 +22,7 @@ echo "$appel" >> appels
 if [ "$appel" = "$PANNE" ]; then exit 23; fi
 FAUX
 chmod +x bin/commande
-for commande in bin/{npm,npx,cargo} node_modules/.bin/{tsc,playwright} outils/{verifier-adr,copies-ruma}.sh; do
+for commande in bin/{npm,npx,cargo} node_modules/.bin/{tsc,playwright} outils/{verifier-adr,copies-ruma,un.essai,deux.essai}.sh; do
   cp bin/commande "$commande"
 done
 
@@ -81,6 +81,19 @@ npm test
 $navigateurs
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib"
+
+tui="verifier-adr.sh
+copies-ruma.sh
+cargo fmt --manifest-path tui/Cargo.toml --all --check"
+essai "TUI seule" 0 "" "$tui
+cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
+cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui" tui
+essai "échec du format de la TUI avant clippy" 1 "cargo fmt --manifest-path tui/Cargo.toml --all --check" "$tui" tui
+essai "outils seuls" 0 "" "verifier-adr.sh
+deux.essai.sh
+un.essai.sh" outils
+essai "échec d'un essai d'outil" 23 "deux.essai.sh" "verifier-adr.sh
+deux.essai.sh" outils
 
 essai "échec de la construction" 23 "npm run build" "$build" interface
 essai "échec de Vitest avant les navigateurs" 23 "npm test" "$interface" interface navigateurs

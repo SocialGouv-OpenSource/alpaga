@@ -3,7 +3,7 @@
 // messages d’autres comptes : du texte brut, jamais mis en forme ni changé en lien.
 
 import { formatTime, hasVisibleText, plural } from "./format";
-import type { DigestEntry, DigestItem, DigestRun, DigestSource, DigestState } from "./types";
+import type { DigestEntry, DigestExclusion, DigestItem, DigestRun, DigestSource, DigestState } from "./types";
 
 /** Avant la réponse du moteur, et après la déconnexion : rien d’activé, rien en mémoire. */
 export const NO_DIGEST: DigestState = {
@@ -11,7 +11,11 @@ export const NO_DIGEST: DigestState = {
   available: false,
   enabled: false,
   hasKey: false,
+  pendingAddress: null,
   config: null,
+  joinedRooms: [],
+  pendingRooms: [],
+  excludedRooms: [],
   entries: [],
   running: false,
   lastRun: null,
@@ -23,6 +27,22 @@ const isText = (value: unknown): value is string => typeof value === "string";
 /** Les textes d’une source que l’écran coupe, mesure ou réduit en initiales : un seul qui manque lèverait une exception. */
 const readableSource = (source: Partial<DigestSource> | null | undefined): boolean =>
   !!source && isText(source.roomName) && isText(source.sender) && isText(source.senderName) && isText(source.excerpt);
+
+const EXCLUSIONS: readonly DigestExclusion[] = ["notJoined", "space", "direct", "external", "unknownRule"];
+const isExclusion = (value: unknown): value is DigestExclusion => EXCLUSIONS.includes(value as DigestExclusion);
+
+/**
+ * Les listes de canaux que l’écran parcourt : chaque identifiant en texte, chaque raison connue.
+ * Une raison inconnue est une erreur, pas un canal lu : l’écran le montrerait comme admis.
+ */
+const readableRooms = (digest: Partial<DigestState>): boolean =>
+  Array.isArray(digest.joinedRooms) &&
+  digest.joinedRooms.every((room) => !!room && isText(room.roomId) && (room.exclusion === null || isExclusion(room.exclusion))) &&
+  Array.isArray(digest.pendingRooms) &&
+  digest.pendingRooms.every(isText) &&
+  Array.isArray(digest.excludedRooms) &&
+  digest.excludedRooms.every((room) => !!room && isText(room.roomId) && isExclusion(room.reason)) &&
+  (digest.pendingAddress === null || isText(digest.pendingAddress));
 
 /** La dernière exécution : aucune, ou notée avec son erreur en texte (`null` quand elle a réussi). */
 const readableRun = (run: unknown): boolean =>
@@ -46,10 +66,48 @@ export function checkedDigest(reply: unknown): DigestState {
         Array.isArray(entry.items) &&
         entry.items.every((item) => !!item && Array.isArray(item.sources) && item.sources.every(readableSource)),
     );
-  if (!lists || !isText(digest.userId) || typeof digest.seen !== "number" || !readableRun(digest.lastRun)) {
+  if (
+    !lists ||
+    !readableRooms(digest) ||
+    !isText(digest.userId) ||
+    typeof digest.seen !== "number" ||
+    !readableRun(digest.lastRun)
+  ) {
     throw new Error("réponse du moteur illisible.");
   }
   return digest as DigestState;
+}
+
+/**
+ * Les phrases du moteur que la page reconnaît, à la lettre (`run.rs`). Une exécution arrêtée par
+ * de nouveaux réglages, une nouvelle clé ou un canal ajouté ou écarté n’est pas un échec : elle
+ * repart au prochain rythme, ou à « Actualiser ».
+ */
+export const DIGEST_STOPPED = "La synthèse a été arrêtée.";
+/** Sans clé confirmée pour l’adresse : ni aperçu, ni liste des modèles, ni exécution. */
+export const NO_CONFIRMED_KEY =
+  "Aucune clé n'est confirmée pour cette adresse\u00a0: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
+
+/** La Synthèse activée sans clé confirmée pour l’adresse de ses réglages : rien ne s’écrit. */
+export const NO_KEY_STATUS = "Aucune clé n’est confirmée pour cette adresse\u00a0: la Synthèse ne peut rien écrire.";
+/** La fenêtre de confirmation attend l’agent. */
+export const KEY_WAITING_STATUS =
+  "La Synthèse attend sa clé\u00a0: confirmez l’adresse et saisissez la clé dans la fenêtre de confirmation. Rien ne s’écrit avant.";
+
+/** Ce que l’écran dit d’un canal que la synthèse ne lit pas. */
+export function exclusionText(reason: DigestExclusion): string {
+  switch (reason) {
+    case "notJoined":
+      return "vous ne l’avez pas rejoint";
+    case "space":
+      return "c’est un espace, pas un canal";
+    case "direct":
+      return "message direct, jamais lu";
+    case "external":
+      return "ouvert aux externes, jamais lu";
+    case "unknownRule":
+      return "règle d’accès pas encore connue";
+  }
 }
 
 /** `Intl.Segmenter`, que les types du projet (ES2020) ne décrivent pas. */
@@ -143,15 +201,28 @@ export interface DigestStatus {
   text: string;
   /** Une erreur : annoncée tout de suite (`alert`), et non à la suite du reste (`status`). */
   error: boolean;
+  /** Aucune clé n’est confirmée pour l’adresse : la vue propose de la saisir. */
+  needsKey?: boolean;
 }
 
 /**
- * Ligne d’état sous le titre : l’exécution en cours, sinon l’échec de la dernière (`failure`,
- * celui d’« Actualiser », passe avant celui que le moteur a noté), sinon la dernière vérification.
+ * Ligne d’état sous le titre : l’exécution en cours ; sinon, activée sans clé confirmée, que rien
+ * ne s’écrira, avant tout échec ; sinon l’échec de la dernière (`failure`, celui d’« Actualiser »,
+ * passe avant celui que le moteur a noté) ; sinon la dernière vérification.
  */
 export function digestStatus(digest: DigestState, failure: string | null, now = Date.now()): DigestStatus {
   if (digest.running) return { text: "Synthèse en cours…", error: false };
+  if (digest.enabled && !digest.hasKey) {
+    return { text: digest.pendingAddress !== null ? KEY_WAITING_STATUS : NO_KEY_STATUS, error: true, needsKey: true };
+  }
   const error = failure ?? digest.lastRun?.error ?? null;
+  // L’échec faute de clé, la clé confirmée depuis : il ne dit plus rien de vrai.
+  if (error === NO_CONFIRMED_KEY && digest.hasKey) {
+    return { text: "Une clé est confirmée\u00a0: «\u00a0Actualiser\u00a0» relance la synthèse.", error: false };
+  }
+  if (error === DIGEST_STOPPED) {
+    return { text: "La dernière synthèse a été arrêtée\u00a0: ses réglages, sa clé ou ses canaux ont changé.", error: false };
+  }
   if (error !== null) return { text: `La dernière synthèse a échoué\u00a0: ${clip(error, ERROR_MAX)}`, error: true };
   const last = digest.lastRun;
   if (!last) return { text: "Aucune vérification pour l’instant.", error: false };

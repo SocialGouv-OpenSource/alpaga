@@ -9,6 +9,7 @@ const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" })
 const rangee = (page: Page, nom: string) => ecranCanaux(page).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
 const options = (page: Page) => page.getByRole("dialog", { name: "Options du canal" });
 const fichiers = (page: Page) => page.getByRole("complementary", { name: "Fichiers" });
+const epingles = (page: Page) => page.getByRole("complementary", { name: "Messages épinglés" });
 
 async function ouvrirCanal(page: Page, nom: string) {
   await rangee(page, nom).tap();
@@ -24,6 +25,19 @@ async function optionsDepuisLaListe(page: Page, nom: string) {
   await page.mouse.up();
   return options(page);
 }
+
+/** Retient dans la page ce que l'app ouvre dans le navigateur : en mode démo, `window.open`. */
+async function noterLesOuvertures(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __ouverts: string[]; open: (url?: string | URL) => Window | null };
+    w.__ouverts = [];
+    w.open = (url?: string | URL) => {
+      w.__ouverts.push(String(url));
+      return null;
+    };
+  });
+}
+const ouvertures = (page: Page) => page.evaluate(() => (window as unknown as { __ouverts: string[] }).__ouverts);
 
 test("toucher le nom du canal, « Fichiers du canal » : ses fichiers, les plus récents d'abord, filtrés par genre ; le retour du système rend le canal (#985)", async ({
   page,
@@ -74,6 +88,37 @@ test("depuis la liste, appui long sur un canal : « Fichiers du canal » l'ouvre
   await fichiers(page).getByRole("button", { name: "Fermer le panneau" }).tap();
   await expect(fichiers(page)).toBeHidden();
   await expect(page.getByRole("region", { name: "#support-utilisateurs", exact: true })).toBeVisible();
+});
+
+test("« Messages épinglés » : depuis le canal, leur liste, la plus récente d'abord ; depuis la liste, le canal s'ouvre dessous (#957)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "migration-tchap");
+  await canal.getByRole("button", { name: /^#migration-tchap/ }).tap();
+  await options(page).getByRole("button", { name: "Messages épinglés" }).tap();
+  await expect(options(page)).toBeHidden();
+
+  // Le panneau recouvre le canal, comme les fichiers ; le plus récent en haut.
+  const lignes = epingles(page).getByRole("listitem");
+  await expect(epingles(page).getByRole("heading", { level: 1, name: "Messages épinglés" })).toBeVisible();
+  await expect(lignes).toHaveCount(2);
+  await expect(lignes.first()).toContainText("Le plan détaillé est dans Docs");
+  await expect(lignes.last()).toContainText("Réunion Visio du canal");
+  await expect(canal).toHaveAttribute("inert", "");
+  await page.goBack();
+  await expect(epingles(page)).toBeHidden();
+  await expect(canal).not.toHaveAttribute("inert", /.*/);
+
+  // Depuis la liste : le canal s'ouvre sous le panneau ; « Fermer le panneau » y mène.
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await (await optionsDepuisLaListe(page, "migration-tchap")).getByRole("button", { name: "Messages épinglés" }).tap();
+  await expect(epingles(page).getByRole("listitem")).toHaveCount(2);
+  await epingles(page).getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(epingles(page)).toBeHidden();
+  await expect(page.getByRole("region", { name: "#migration-tchap", exact: true })).toBeVisible();
 });
 
 test("un canal sans fichier le dit, au lieu d'une liste vide (#985)", async ({ page, depart }) => {
@@ -191,4 +236,29 @@ test("seul administrateur : la fenêtre conseille de donner ce rôle avant de pa
   await expect(conversation).toBeHidden();
   await expect(rangee(page, "Karim Benali")).toHaveCount(0);
   await expect(rangee(page, "Nadia Haddad")).toBeVisible();
+});
+
+test("réunion Visio du canal : depuis la liste, « Lancer » pose son lien dans un canal pas même ouvert, et l'ouvre ; avec une salle, « Rejoindre » l'ouvre (#961)", async ({
+  page,
+  depart,
+}) => {
+  await noterLesOuvertures(page);
+  await ouvrirDemo(page, depart);
+  // Sans salle associée, depuis la liste (la démo a déjà lu les épinglés de « général ») : le lien
+  // d'une nouvelle salle part dans le canal, et le navigateur l'ouvre.
+  await (await optionsDepuisLaListe(page, "général")).getByRole("button", { name: "Lancer une réunion Visio" }).tap();
+  await expect(options(page)).toBeHidden();
+  await expect.poll(() => ouvertures(page)).toHaveLength(1);
+  const salle = (await ouvertures(page))[0];
+  const general = await ouvrirCanal(page, "général");
+  await expect(general.locator(".msg[data-id]").filter({ hasText: salle })).toHaveCount(1);
+
+  // Une salle associée : on la rejoint, et rien ne part dans le canal.
+  await general.getByRole("button", { name: "Retour aux canaux" }).tap();
+  const migration = await ouvrirCanal(page, "migration-tchap");
+  await migration.getByRole("button", { name: /^#migration-tchap/ }).tap();
+  await options(page).getByRole("button", { name: "Rejoindre la réunion Visio" }).tap();
+  await expect(options(page)).toBeHidden();
+  await expect.poll(() => ouvertures(page)).toEqual([salle, "https://visio.numerique.gouv.fr/mig-tcha-pdx"]);
+  await expect(migration.locator(".msg[data-id]").filter({ hasText: "rejoignez la salle" })).toHaveCount(0);
 });
