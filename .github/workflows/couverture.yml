@@ -18,6 +18,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/couverture.yml
+      - outils/couverture.sh
 
 # Aucun droit par défaut : le job demande les siens.
 permissions: {}
@@ -57,18 +58,9 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
-      - name: Essais du moteur, mesurés
-        working-directory: src-tauri
-        run: cargo llvm-cov --no-report --locked
-
-      - name: Rapports
-        working-directory: src-tauri
-        run: |
-          ignorer='_tests\.rs$'
-          cargo llvm-cov report --ignore-filename-regex "$ignorer" --html
-          cargo llvm-cov report --ignore-filename-regex "$ignorer" --json --summary-only \
-            --output-path target/llvm-cov/resume.json
-          cargo llvm-cov report --ignore-filename-regex "$ignorer" > target/llvm-cov/fichiers.txt
+      # Le même script qu'en local (« task couverture »).
+      - name: Essais du moteur, mesurés, et rapports
+        run: outils/couverture.sh
 
       - name: Chiffre dans le résumé du lancement
         working-directory: src-tauri
