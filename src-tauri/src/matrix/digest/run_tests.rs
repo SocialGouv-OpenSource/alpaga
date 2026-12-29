@@ -1744,17 +1744,20 @@ async fn la_deconnexion_pendant_le_choix_du_modele_efface_une_base_fermee() {
     service.asked(KEY).await;
     let dir = bench.service.active.lock().await.as_ref().unwrap().store_dir.clone();
 
-    // La déconnexion s'arrête sur ce verrou, juste après l'effacement de la base.
+    // La déconnexion s'arrête sur ce verrou, juste après l'effacement de la base. Aucune
+    // tâche de fond ne le prend sans conversation ouverte : arrêtée dessus, elle garderait la base.
+    // Hors des fils de tokio : figée sur l'un d'eux, elle y retiendrait le ménage du SDK, qui la garde aussi.
     let holder = bench.service.clone();
     let (release, released) = std::sync::mpsc::channel::<()>();
     let (holding, held) = std::sync::mpsc::channel::<()>();
     let holder = std::thread::spawn(move || {
-        let _kept = holder.rooms.lock().unwrap();
+        let _kept = holder.replies_lost.lock().unwrap();
         holding.send(()).unwrap();
         let _ = released.recv();
     });
     held.recv().unwrap();
-    let logout = tokio::spawn(bench.service.clone().logout());
+    let (handle, leaving) = (tokio::runtime::Handle::current(), bench.service.clone());
+    let logout = tokio::task::spawn_blocking(move || handle.block_on(leaving.logout()));
     until("base effacée", || !dir.exists()).await;
     // Le ménage de la session finit de lui-même ; une base tenue par la décision, elle, reste ouverte.
     let waited = Instant::now();
