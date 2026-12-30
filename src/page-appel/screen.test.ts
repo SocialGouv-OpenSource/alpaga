@@ -38,19 +38,24 @@ function call() {
     phase: { name: "inside" },
     sending: { microphone: true, camera: true },
     problem: "",
-    room: { localParticipant: local, canPlaybackAudio: true, getParticipantByIdentity: (id: string) => (id === OTHER ? other : undefined) },
+    room: { localParticipant: local, canPlaybackAudio: true, startAudio: () => Promise.resolve(), getParticipantByIdentity: (id: string) => (id === OTHER ? other : undefined) },
   };
+  const key: { known: boolean; why?: "non_verifie" | "ecartee" } = { known: true };
   let members = [{ userId: "@autre:exemple.fr", deviceId: "LA", backendIdentities: [OTHER], getTransport: () => undefined }];
   const screen = new Screen(document, state as unknown as Call, {
     participants: () => members as never,
     nameOf: () => "Claude Démo",
     settings: { widgetId: "w", room: "!salon:exemple.fr", user: "@moi:exemple.fr", device: "ICI" },
     service: "https://appel.exemple.fr",
-    knows: () => true,
+    knows: () => key.known,
+    discarded: () => key.why,
+    room: () => "projet-demo",
   });
   const shown = () => document.querySelectorAll("#participants video, #participants audio").length;
   const playing = () => tracks.flatMap((made) => made.attached).length;
-  return { screen, state, tracks, publications, shown, playing, gone: () => (members = []) };
+  const arrive = () =>
+    (members = [...members, { userId: "@autre:exemple.fr", deviceId: "LB", backendIdentities: ["@autre:exemple.fr:LB"], getTransport: () => undefined }]);
+  return { screen, state, tracks, publications, shown, playing, key, arrive, gone: () => (members = []) };
 }
 
 beforeEach(() => {
@@ -62,7 +67,9 @@ it("une piste en clair n'est ni montrée ni jouée, et la page le dit", () => {
   publications[0].isEncrypted = false;
   screen.render();
   expect([shown(), playing()]).toEqual([0, 0]);
-  expect(document.getElementById("participants")!.textContent).toContain("Son et image non chiffrés\u00a0: masqués.");
+  expect(document.getElementById("participants")!.textContent).toContain(
+    "Son et image masqués\u00a0: l’appareil LA du compte @autre:exemple.fr les envoie sans chiffrement.",
+  );
 });
 
 it("un élément retiré est détaché de sa piste : aucun clic ne peut le relancer", () => {
@@ -104,4 +111,58 @@ it("« Rejoindre à nouveau » ne s'affiche que s'il reste quelqu'un dans l'appe
   state.phase = { name: "left" };
   screen.render();
   expect(status()).toBe("L’appel est terminé. Vous pouvez fermer l’onglet.");
+});
+
+it("une clé écartée se dit sur la vignette, et une clé arrivée ensuite la rend normale", () => {
+  const { screen, key, shown, playing } = call();
+  const said = () => document.querySelector("#participants .message")!.textContent;
+  key.known = false;
+  screen.render();
+  expect(said()).toBe("En attente de sa clé de chiffrement…");
+  key.why = "non_verifie";
+  screen.render();
+  expect(said()).toBe("Son et image masqués\u00a0: l’appareil LA du compte @autre:exemple.fr n’est pas vérifié.");
+  expect([shown(), playing()]).toEqual([0, 0]);
+  key.why = "ecartee";
+  screen.render();
+  expect(said()).toBe("Son et image masqués\u00a0: sa clé de chiffrement a été écartée.");
+  key.known = true;
+  screen.render();
+  expect([said(), shown()]).toEqual(["", 2]);
+});
+
+it("le nom d'une vignette est un texte masqué, et la vignette le dit avec son état", () => {
+  const { screen, publications } = call();
+  publications[0].isMuted = true;
+  screen.render();
+  const tile = document.querySelector("#participants li")!;
+  expect(tile.getAttribute("aria-label")).toBeNull();
+  expect(tile.querySelector(".cache")!.textContent).toBe("Claude Démo, micro coupé");
+  expect(tile.querySelector(".nom")!.getAttribute("aria-hidden")).toBe("true");
+});
+
+it("les arrivées et les départs sont annoncés, pas ceux qu'on trouve en entrant", () => {
+  const { screen, arrive, gone } = call();
+  const announced = () => document.getElementById("announce")!.textContent;
+  screen.render();
+  expect(announced()).toBe("");
+  arrive();
+  screen.render();
+  expect(announced()).toBe("Claude Démo a rejoint l’appel.");
+  gone();
+  screen.render();
+  expect(announced()).toBe("Claude Démo a quitté l’appel. Claude Démo a quitté l’appel.");
+});
+
+it("avant d'entrer : le micro coché, la caméra décochée, et la phrase suit les cases", () => {
+  const { screen, state } = call();
+  state.phase = { name: "ready" };
+  screen.render();
+  const box = (id: string) => document.getElementById(id) as HTMLInputElement;
+  expect([box("with-microphone").checked, box("with-camera").checked]).toEqual([true, false]);
+  expect(document.getElementById("why")!.textContent).toBe("1 personne est dans l’appel.");
+  expect(document.getElementById("hint")!.textContent).toContain("La caméra reste éteinte");
+  box("with-microphone").click();
+  expect(document.getElementById("hint")!.textContent).toContain("Votre micro et votre caméra restent éteints");
+  expect(document.getElementById("heading")!.textContent).toBe("Appel de groupe · #projet-demo");
 });

@@ -62,6 +62,9 @@ export class Keyring extends BaseKeyProvider {
   }
 }
 
+/** Les motifs que le moteur dit d'une clé écartée : la liste est fermée. */
+export type Discard = "non_verifie" | "ecartee";
+
 /**
  * Les clés de l'appel, un trousseau neuf par entrée : LiveKit ne sait pas en retirer une, et
  * redonne toutes celles d'un trousseau à chaque salle. D'une salle à la suivante après une
@@ -71,6 +74,8 @@ export class CallKeys {
   ring = new Keyring();
   /** Notre présence en cours, telle que la page l'a écrite. */
   private own?: object;
+  /** Les appareils dont le moteur a écarté une clé, et pourquoi. */
+  private readonly discards = new Map<string, Discard>();
 
   constructor(private readonly identity: string) {}
 
@@ -93,6 +98,14 @@ export class CallKeys {
     return this.ring.knows(identity);
   }
 
+  discard(user: string, device: string, why: unknown): void {
+    this.discards.set(`${user} ${device}`, why === "non_verifie" ? why : "ecartee");
+  }
+
+  discarded(user: string, device: string): Discard | undefined {
+    return this.discards.get(`${user} ${device}`);
+  }
+
   settled(): Promise<void> {
     return this.ring.settled();
   }
@@ -101,5 +114,6 @@ export class CallKeys {
   renew(): void {
     this.ring = new Keyring();
     this.own = undefined;
+    this.discards.clear();
   }
 }
