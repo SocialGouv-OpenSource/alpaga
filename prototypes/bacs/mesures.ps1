@@ -129,10 +129,11 @@ if ($Voisin) {
   & "$racine\moteurs\bac.exe" sonde @deux 2>&1 | Out-String | Write-Output
   Bac lancer alpaga.essai.sonde --cap internetClient @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
   Bac lancer alpaga.essai.sonde --cap internetClient --cap privateNetworkClientServer @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
-  Set-Content (Join-Path (Split-Path $Journal) 'rendre-prive') 'x'
-  for ($i = 0; $i -lt 30 -and -not (Test-Path "$Outils\prive-fait"); $i++) { Start-Sleep 1 }
-  Titre 'Réseau privé : la même, réseau déclaré privé'
-  Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory | Format-Table | Out-String | Write-Output
+  # Ce que voit un poste dont l'administrateur a déclaré les plages du réseau interne.
+  Set-Content (Join-Path (Split-Path $Journal) 'declarer') 'x'
+  for ($i = 0; $i -lt 60 -and -not (Test-Path "$Outils\declare"); $i++) { Start-Sleep 1 }
+  Titre 'Réseau privé : la même, plages internes déclarées par la stratégie de groupe'
+  & "$racine\moteurs\bac.exe" sonde @deux 2>&1 | Out-String | Write-Output
   Bac lancer alpaga.essai.sonde --cap internetClient @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
   Bac lancer alpaga.essai.sonde --cap internetClient --cap privateNetworkClientServer @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
 }

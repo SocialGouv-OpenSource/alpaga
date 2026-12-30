@@ -105,12 +105,18 @@ jobs:
             '-Local', '48130', '-Reseau', "${adresse}:48131", '-Journal', 'C:\essai\journal\mesures.txt'
           if ($voisin) { $suite += '-Voisin', $voisin }
           $lance = Start-Process $pwsh -Credential $compte -LoadUserProfile -WorkingDirectory C:\essai -ArgumentList $suite -PassThru
-          # Le réseau devient « privé » quand les mesures le demandent.
+          # Les plages internes se déclarent quand les mesures le demandent, comme par la stratégie de groupe.
           $fin = (Get-Date).AddMinutes(15)
           while (-not $lance.HasExited -and (Get-Date) -lt $fin) {
-            if ((Test-Path C:\essai\journal\rendre-prive) -and -not (Test-Path C:\essai\prive-fait)) {
-              Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
-              New-Item C:\essai\prive-fait | Out-Null
+            if ((Test-Path C:\essai\journal\declarer) -and -not (Test-Path C:\essai\declare)) {
+              $cle = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\NetworkIsolation'
+              New-Item -Force $cle | Out-Null
+              Set-ItemProperty $cle DomainSubnets '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16' # gitleaks:allow (plages privées)
+              Set-ItemProperty $cle DSubnetsAuthoritive 1 -Type DWord
+              gpupdate /force | Out-Null
+              Restart-Service mpssvc -Force -ErrorAction Continue
+              Start-Sleep 5
+              New-Item C:\essai\declare | Out-Null
             }
             Start-Sleep 1
           }
