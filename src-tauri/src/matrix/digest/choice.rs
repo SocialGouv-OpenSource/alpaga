@@ -73,14 +73,22 @@ pub(super) fn offered(ids: Vec<String>, described: &[Described]) -> Vec<DigestMo
 /// modèle que le service dit incapable d'appeler un outil n'est pas retenu :
 /// iterion demande la synthèse par un appel d'outil.
 pub(super) fn suggested(models: &[DigestModel], current: &str) -> Option<String> {
-    let chosen = Rank::of(current);
+    let mut chosen = Rank::of(current);
     if chosen.is_none() && !current.is_empty() {
         return None;
     }
-    models
+    let mut ranked: Vec<(Rank, &String)> = models
         .iter()
         .filter(|model| model.tools != Some(false))
         .filter_map(|model| Some((Rank::of(&model.id)?, &model.id)))
+        .collect();
+    let years = ranked.iter().map(|(rank, _)| rank).chain(&chosen).filter_map(|rank| rank.edition);
+    let year = years.map(|(year, _)| year).max().unwrap_or_default();
+    for rank in ranked.iter_mut().map(|(rank, _)| rank).chain(&mut chosen) {
+        rank.edition = rank.edition.map(|(own, day)| (if own == 0 { year } else { own }, day));
+    }
+    ranked
+        .into_iter()
         .filter(|(rank, _)| chosen.as_ref().is_none_or(|chosen| rank.renews(chosen)))
         .max()
         .map(|(_, id)| id.clone())
@@ -101,8 +109,9 @@ struct Rank {
     /// Vide pour un nom sans version (« deepseek-chat »).
     version: Vec<u32>,
     full: bool,
-    /// La date de l'édition, si le nom en porte une ([`edition`]).
-    edition: Option<u32>,
+    /// La date de l'édition, si le nom en porte une ([`edition`]). Un nom sans
+    /// année est de la dernière que les autres écrivent ([`suggested`]).
+    edition: Option<(u32, u32)>,
     /// Le nom le plus court : celui qu'aucune variante ne précise.
     words: Reverse<usize>,
     /// Puis celui que son préfixe allonge le moins.
@@ -116,14 +125,11 @@ impl Rank {
     fn of(id: &str) -> Option<Self> {
         let id = id.to_lowercase();
         // Le dernier : « deepseek-ai/deepseek-v3.2 » nomme d'abord son éditeur.
-        let (_, rest) = id.rsplit_once("deepseek")?;
-        let words: Vec<&str> = rest
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
-            .map(|word| word.trim_matches('.'))
-            .filter(|word| !word.is_empty())
-            .collect();
+        let (before, rest) = id.rsplit_once("deepseek")?;
+        let words = words_of(rest);
         let has = |among: &[&str]| words.iter().any(|word| among.contains(word));
-        if has(&UNFIT) {
+        // Devant le nom aussi : « free/deepseek-v4 ».
+        if has(&UNFIT) || words_of(before).iter().any(|word| UNFIT.contains(word)) {
             return None;
         }
         let version = match words.split_first() {
@@ -151,6 +157,14 @@ impl Rank {
     }
 }
 
+/// Les mots d'un nom : des lettres, des chiffres, et les points qu'ils entourent.
+fn words_of(name: &str) -> Vec<&str> {
+    name.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.'))
+        .map(|word| word.trim_matches('.'))
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
 /// La version que `words` commence par dire, s'il en dit une.
 fn version(words: &[&str]) -> Option<Vec<u32>> {
     let (first, more) = words.split_first()?;
@@ -176,12 +190,13 @@ fn number(digits: &str) -> Option<u32> {
     (digits.len() <= 2).then(|| digits.parse().ok()).flatten()
 }
 
-/// La date qu'un mot du nom écrit : MMJJ, AAMMJJ ou AAAAMMJJ. Sans année, deux
-/// éditions se comparent comme si elles étaient de la même.
-fn edition(word: &str) -> Option<u32> {
+/// La date qu'un mot du nom écrit : MMJJ, AAMMJJ ou AAAAMMJJ. Son année, 0 si
+/// le mot n'en a pas, puis MMJJ.
+fn edition(word: &str) -> Option<(u32, u32)> {
     let date: u32 = matches!(word.len(), 4 | 6 | 8).then(|| word.parse().ok()).flatten()?;
     let (month, day) = (date / 100 % 100, date % 100);
-    ((1..=12).contains(&month) && (1..=31).contains(&day)).then_some(date)
+    let year = if word.len() == 6 { 2000 + date / 10_000 } else { date / 10_000 };
+    ((1..=12).contains(&month) && (1..=31).contains(&day)).then_some((year, date % 10_000))
 }
 
 #[cfg(test)]

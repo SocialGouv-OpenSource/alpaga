@@ -380,7 +380,8 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     // Une seule fois : l'état suivant n'annonce plus rien.
     setState({ spoken: null });
     engine.events?.digest(enabled({ seen: 3 }));
-    expect(getState().spoken).toBeNull();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getState()).toMatchObject({ spoken: null, toast: null });
   });
 
   it("la clé confirmée, les réglages ouverts avec une saisie changée : « Synthèse activée. » est dit, la fenêtre reste", async () => {
@@ -458,21 +459,56 @@ describe("assistant et réglages de la Synthèse (#1023)", () => {
     expect(engine.models).toHaveLength(0);
   });
 
-  it("un état reçu entre la clé et le modèle : le manque est dit, puis retiré quand le modèle arrive", async () => {
+  it("un état reçu entre la clé et le modèle : le manque est dit, puis « Synthèse activée. » quand le modèle arrive, une fois", async () => {
     await activate();
     engine.events?.digest(enabled({ config: using("") }));
     expect(setup().notice).toBe(TO_CHOOSE);
+    expect(getState().spoken).not.toBe("Synthèse activée.");
     engine.events?.digest(enabled({ config: using("deepseek-v4") }));
-    expect(setup().notice).toBeNull();
-    expect(model()).toBe("deepseek-v4");
-    // Réglages fermés : le message part aussi.
-    engine.events?.digest(waiting({ config: using("") }));
+    // Rien n'a été saisi : comme sans cet état, la vue prend la place des réglages.
+    expect(getState().spoken).toBe("Synthèse activée.");
+    expect(getState()).toMatchObject({ modal: null, view: "digest", digestSetup: null, toast: null });
+    setState({ spoken: null });
+    engine.events?.digest(enabled({ config: using("deepseek-v4"), seen: 3 }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getState()).toMatchObject({ spoken: null, toast: null });
+  });
+
+  it("un état reçu entre la clé et le modèle, réglages fermés : « Synthèse activée. » remplace le manque", async () => {
+    await activate();
     closeModal();
     digestWindowGone();
     engine.events?.digest(enabled({ config: using("") }));
     expect(getState().toast).toBe(TO_CHOOSE);
     engine.events?.digest(enabled({ config: using("deepseek-v4") }));
-    expect(getState().toast).toBeNull();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getState().toast).toBe("Synthèse activée.");
+  });
+
+  it("un état reçu entre la clé et le modèle, un autre modèle saisi depuis : l'activation est dite, et qu'il reste à enregistrer", async () => {
+    await activate();
+    engine.events?.digest(enabled({ config: using("") }));
+    editDigestDraft({ model: "mistral-large" });
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    expect(getState().toast).toBe("Synthèse activée. Ce que vous avez changé dans les réglages n’est pas encore enregistré.");
+    expect(getState()).toMatchObject({ modal: "digest", view: "channel" });
+    expect(model()).toBe("mistral-large");
+  });
+
+  it("le modèle manquant dit seul ou à la suite d'un enregistrement : le message part quand le modèle arrive", async () => {
+    await open(enabled({ config: using("") }));
+    closeModal();
+    for (const said of [TO_CHOOSE, `Réglages de la Synthèse enregistrés. ${TO_CHOOSE}`]) {
+      engine.events?.digest(enabled({ config: using("") }));
+      setState({ toast: said });
+      engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+      expect(getState().toast, said).toBeNull();
+    }
+    // Un autre message ne part pas.
+    engine.events?.digest(enabled({ config: using("") }));
+    setState({ toast: "Message envoyé." });
+    engine.events?.digest(enabled({ config: using("deepseek-v4") }));
+    expect(getState().toast).toBe("Message envoyé.");
   });
 
   it("le modèle manquant ne cache pas ce qui reste à enregistrer", async () => {

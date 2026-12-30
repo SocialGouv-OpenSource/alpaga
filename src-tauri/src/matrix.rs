@@ -1113,8 +1113,9 @@ impl MatrixService {
             }
         });
         // Les droits d'un salon changent (première lecture tardive, promotion, retrait) : les
-        // épinglés du canal ouvert repartent, eux qui disent le droit d'épingler (#1662). Sans
-        // cela, il restait celui de l'ouverture, jusqu'au prochain changement d'épinglés.
+        // épinglés du canal ouvert repartent, eux qui disent le droit d'épingler (#1662), et
+        // l'interface relit les droits du canal (#1681). Sans cela, ces droits resteraient ceux
+        // de l'ouverture.
         let service = Arc::downgrade(&self);
         let tasks = tasks_for_rights;
         client.add_event_handler(move |_: Raw<SyncRoomPowerLevelsEvent>, room: Room| {
@@ -3585,18 +3586,34 @@ impl MatrixService {
         }
     }
 
-    /// Les droits du salon ont changé : la tâche des épinglés du canal ouvert renvoie (#1662).
+    /// Le salon a une timeline ouverte, ou en train de s'ouvrir (#1549) : le canal, autour d'un
+    /// message (#1555), ou l'un de ses fils. L'interface montre le canal avant que sa timeline ne
+    /// soit prête. Les clés sont l'identifiant du salon, suivi de « # » ou « | » pour ce qui s'y
+    /// rattache.
+    fn room_is_open(active: &Active, room_id: &str) -> bool {
+        let of_room = |key: &String| {
+            key.strip_prefix(room_id).is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '|']))
+        };
+        // Une ouverture refusée laisse sa clé, sans rien derrière.
+        active.timelines.keys().any(of_room)
+            || active.openings.iter().any(|(key, opening)| of_room(key) && opening.strong_count() > 0)
+    }
+
+    /// Les droits du salon ouvert ont changé : la tâche des épinglés renvoie (#1662), et
+    /// l'interface relit les droits du canal et ses membres (#1681). Fermé, rien : à la première
+    /// synchronisation, chaque salon passe par ici.
     async fn rights_changed(self: Arc<Self>, room_id: OwnedRoomId) {
         let refresh = {
             let guard = self.active.lock().await;
-            guard
-                .as_ref()
-                .and_then(|active| active.timelines.get(&Self::pins_key(room_id.as_str())))
-                .and_then(|handle| handle.refresh.clone())
+            let Some(active) = guard.as_ref().filter(|active| Self::room_is_open(active, room_id.as_str())) else {
+                return;
+            };
+            active.timelines.get(&Self::pins_key(room_id.as_str())).and_then(|handle| handle.refresh.clone())
         };
         if let Some(refresh) = refresh {
             refresh.notify_one();
         }
+        let _ = self.app.emit("room-rights", room_id.as_str());
     }
 
     /// Le prochain événement des épinglés ; `None` : le flux s'est arrêté.
