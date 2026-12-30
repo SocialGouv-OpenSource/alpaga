@@ -277,7 +277,7 @@ async fn un_appareil_verifie_ici_sans_signature_est_refuse_dans_les_deux_sens() 
 async fn la_cle_ne_va_qu_aux_appareils_signes_par_leur_proprietaire() {
     let server = mock_server().await;
     let bench = banc::signed_session(&server).await;
-    sync(&bench, &server, banc::room(vec![])).await;
+    sync(&bench, &server, room_with(&["@signe:localhost", "@nu:localhost", "@inconnu:localhost"])).await;
     let _signed = peer(&server, "@signe:localhost", "SIGNE", true).await;
     let _bare = peer(&server, "@nu:localhost", "NU", false).await;
     let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
@@ -299,12 +299,99 @@ async fn la_cle_ne_va_qu_aux_appareils_signes_par_leur_proprietaire() {
     assert_eq!(nobody, serde_json::json!({}));
 }
 
+/// Ce que le serveur répond quand on lui demande l'adhésion d'un compte au salon.
+async fn membership(server: &MatrixMockServer, answer: ResponseTemplate) {
+    Mock::given(path_regex("/state/m\\.room\\.member/"))
+        .respond_with(answer)
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+}
+
+fn said(membership: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(serde_json::json!({ "membership": membership }))
+}
+
+/// Le serveur dit qu'il n'a rien de ce compte dans le salon.
+fn never() -> ResponseTemplate {
+    ResponseTemplate::new(404).set_body_json(serde_json::json!({ "errcode": "M_NOT_FOUND", "error": "rien" }))
+}
+
+/// Une clé ne part qu'à un membre du salon, même vers un appareil signé, et même après un envoi
+/// réussi. La page n'insiste pas pour les autres.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_ne_part_qu_a_un_membre_du_salon() {
+    let server = mock_server().await;
+    let bench = banc::signed_session(&server).await;
+    sync(&bench, &server, room_with(&["@parti:localhost"])).await;
+    let _gone = peer(&server, "@parti:localhost", "PARTI", true).await;
+    let _outside = peer(&server, "@dehors:localhost", "DEHORS", true).await;
+    let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
+    let mut devices = Devices::new(room);
+    let mut before = serde_json::json!({ "@parti:localhost": { "PARTI": {} } });
+    assert!(devices.recipients(&mut before).await);
+
+    let content = serde_json::json!({ "membership": "leave" });
+    let left = state("m.room.member", "@parti:localhost", "@parti:localhost", "$part", 6, content);
+    let mut after = banc::plain_room(vec![left]);
+    after["next_batch"] = serde_json::json!("s3");
+    sync(&bench, &server, after).await;
+    membership(&server, never()).await;
+
+    let mut messages =
+        serde_json::json!({ "@parti:localhost": { "PARTI": {} }, "@dehors:localhost": { "DEHORS": {} } });
+    assert!(!devices.recipients(&mut messages).await);
+    assert_eq!(messages, serde_json::json!({}));
+    assert_eq!(devices.unread(), BTreeMap::new());
+}
+
+/// Un membre que la base locale ne connaît pas encore, ou qu'elle croit parti : le serveur
+/// est interrogé, et la clé part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_membre_que_la_base_ne_connait_pas_encore_recoit_la_cle() {
+    let server = mock_server().await;
+    let bench = banc::signed_session(&server).await;
+    let content = serde_json::json!({ "membership": "leave" });
+    let back = state("m.room.member", "@revenu:localhost", "@revenu:localhost", "$part", 6, content);
+    sync(&bench, &server, banc::plain_room(vec![back])).await;
+    let _new = peer(&server, "@nouveau:localhost", "NEUF", true).await;
+    let _back = peer(&server, "@revenu:localhost", "REVENU", true).await;
+    let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
+    membership(&server, said("join")).await;
+
+    let asked = serde_json::json!({ "@nouveau:localhost": { "NEUF": {} }, "@revenu:localhost": { "REVENU": {} } });
+    let mut messages = asked.clone();
+    assert!(Devices::new(room).recipients(&mut messages).await);
+    assert_eq!(messages, asked);
+}
+
+/// Sans réponse du serveur sur l'adhésion, rien ne part, et la page réessaie.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_adhesion_illisible_se_reessaie() {
+    for answer in [ResponseTemplate::new(403), said("join").set_delay(READ * 3)] {
+        let server = mock_server().await;
+        let bench = banc::signed_session(&server).await;
+        sync(&bench, &server, banc::room(vec![])).await;
+        let _new = peer(&server, "@nouveau:localhost", "NEUF", true).await;
+        let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
+        membership(&server, answer).await;
+
+        let mut messages = serde_json::json!({ "@nouveau:localhost": { "NEUF": {} } });
+        let mut devices = Devices::new(room);
+        let since = std::time::Instant::now();
+        assert!(!devices.recipients(&mut messages).await);
+        assert!(since.elapsed() < READ * 2, "{:?}", since.elapsed());
+        assert_eq!(messages, serde_json::json!({}));
+        assert_eq!(devices.unread(), BTreeMap::from([("@nouveau:localhost".to_owned(), vec!["NEUF".to_owned()])]));
+    }
+}
+
 /// Un compte resté sans réponse n'est pas redemandé : la file n'attend qu'une fois.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_destinataire_sans_reponse_n_est_demande_qu_une_fois() {
     let server = mock_server().await;
     let bench = banc::signed_session(&server).await;
-    sync(&bench, &server, banc::room(vec![])).await;
+    sync(&bench, &server, room_with(&["@inconnu:localhost"])).await;
     let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
     Mock::given(path_regex("/keys/query$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})).set_delay(READ * 3))

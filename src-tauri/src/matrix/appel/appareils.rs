@@ -3,8 +3,8 @@
 //!
 //! Une clé ne vient que d'un membre du salon. Elle n'arrive à la page que reçue chiffrée,
 //! de l'appareil qu'elle annonce, qui n'est pas le nôtre et que son propriétaire a signé,
-//! pour le salon de l'appel. Et la page n'envoie les siennes qu'aux appareils signés par
-//! leur propriétaire.
+//! pour le salon de l'appel. Et la page n'envoie les siennes qu'à un membre du salon, sur
+//! ses appareils signés par leur propriétaire.
 //!
 //! Le pilote du SDK ne dit d'un message que son type, son contenu, son expéditeur et
 //! s'il était chiffré : le moteur écoute les mêmes messages de son côté, où le SDK
@@ -20,13 +20,16 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt, future::join_all};
-use matrix_sdk::ruma::api::client::keys::get_keys;
+use matrix_sdk::ruma::api::{
+    client::{keys::get_keys, state::get_state_event_for_key},
+    error::ErrorKind,
+};
 use matrix_sdk::{
     Room, ToDeviceMessage,
     deserialized_responses::{AlgorithmInfo, DeviceLinkProblem, EncryptionInfo, VerificationLevel, VerificationState},
     ruma::{
         DeviceId, OwnedDeviceId, OwnedUserId, UserId,
-        events::{ToDeviceEventType, room::member::MembershipState},
+        events::{StateEventType, ToDeviceEventType, room::member::MembershipState},
     },
 };
 use serde_json::{Map, Value};
@@ -85,6 +88,15 @@ impl Discarded {
     }
 }
 
+/// Ce qu'on sait, avant un envoi, de l'adhésion d'un compte au salon.
+#[derive(Clone, Copy)]
+enum Membership {
+    Member,
+    Outside,
+    /// Le serveur ne l'a pas dit : délai dépassé, panne ou refus.
+    Unread,
+}
+
 /// Ce que l'état de vérification d'un message dit de l'appareil qui l'envoie.
 enum Standing {
     Signed,
@@ -119,8 +131,9 @@ pub(crate) struct Devices {
     /// Les relectures faites d'avance pour les clés en attente : pas refaites pour elles,
     /// même ratées.
     tried: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
-    /// Les destinataires du dernier envoi écartés faute d'avoir pu les relire (compte, puis
-    /// appareils) : à réessayer. Un appareil relu et sans signature n'en est pas.
+    /// Les destinataires du dernier envoi écartés faute d'avoir pu lire leur adhésion ou leur
+    /// appareil (compte, puis appareils) : à réessayer. Un appareil relu et sans signature n'en
+    /// est pas, ni un compte hors du salon.
     unread: BTreeMap<String, Vec<String>>,
 }
 
@@ -137,6 +150,28 @@ impl Devices {
     async fn member(&self, user: &UserId) -> bool {
         let member = self.room.get_member_no_sync(user).await.ok().flatten();
         member.is_some_and(|member| *member.membership() == MembershipState::Join)
+    }
+
+    /// La base locale d'abord. Un compte qu'elle ne dit pas membre est demandé au serveur, au
+    /// plus [`READ`] : elle peut ne pas encore connaître son arrivée.
+    async fn membership(&self, user: &UserId) -> Membership {
+        if self.member(user).await {
+            return Membership::Member;
+        }
+        let request = get_state_event_for_key::v3::Request::new(
+            self.room.room_id().to_owned(),
+            StateEventType::RoomMember,
+            user.to_string(),
+        );
+        match tokio::time::timeout(READ, self.room.client().send(request).into_future()).await {
+            Ok(Ok(response)) => match response.into_content().deserialize_as_unchecked::<Value>() {
+                Ok(content) if content["membership"] == "join" => Membership::Member,
+                Ok(_) => Membership::Outside,
+                Err(_) => Membership::Unread,
+            },
+            Ok(Err(error)) if matches!(error.client_api_error_kind(), Some(ErrorKind::NotFound)) => Membership::Outside,
+            _ => Membership::Unread,
+        }
     }
 
     /// La clé curve25519 de cet appareil, s'il est connu et signé par son propriétaire.
@@ -206,8 +241,8 @@ impl Devices {
     }
 
     /// Ne laisse, dans les destinataires d'un envoi de la page (compte, puis
-    /// appareil), que les appareils signés par leur propriétaire. « * », tous les
-    /// appareils d'un compte, est refusé. Faux : il ne reste personne.
+    /// appareil), que les appareils signés par leur propriétaire, d'un membre du salon.
+    /// « * », tous les appareils d'un compte, est refusé. Faux : il ne reste personne.
     pub(crate) async fn recipients(&mut self, messages: &mut Value) -> bool {
         let asked: Vec<(OwnedUserId, OwnedDeviceId)> = messages
             .as_object()
@@ -218,8 +253,24 @@ impl Devices {
                 devices.keys().filter(|device| *device != "*").map(move |device| (user.clone(), device.as_str().into()))
             })
             .collect();
-        let mut unknown = Vec::new();
+        // L'adhésion d'abord, à chaque envoi : d'un autre compte, aucun appareil n'est lu.
+        let users: BTreeSet<OwnedUserId> = asked.iter().map(|(user, _)| user.clone()).collect();
+        let answers = join_all(users.iter().map(|user| self.membership(user))).await;
+        let memberships: BTreeMap<OwnedUserId, Membership> = users.into_iter().zip(answers).collect();
+        self.unread.clear();
+        let (mut members, mut outside, mut unheard) = (Vec::new(), 0, 0);
         for (user, device) in &asked {
+            match memberships[user] {
+                Membership::Member => members.push((user.clone(), device.clone())),
+                Membership::Outside => outside += 1,
+                Membership::Unread => {
+                    unheard += 1;
+                    self.unread.entry(user.to_string()).or_default().push(device.to_string());
+                }
+            }
+        }
+        let mut unknown = Vec::new();
+        for (user, device) in &members {
             if self.signed(user, device).await.is_none() {
                 unknown.push((user.clone(), device.clone()));
             }
@@ -228,10 +279,9 @@ impl Devices {
         let silent = self.read(&unknown).await;
         unknown.retain(|(user, _)| !silent.contains(user));
         let gone = self.gone(&unknown).await;
-        self.unread.clear();
         let mut kept = Map::new();
         let (mut signed, mut unsigned, mut removed, mut unread) = (0, 0, 0, 0);
-        for (user, device) in &asked {
+        for (user, device) in &members {
             if self.signed(user, device).await.is_none() {
                 // Relu et toujours sans signature, supprimé, ou pas relu du tout.
                 let pair = (user.clone(), device.clone());
@@ -258,6 +308,12 @@ impl Devices {
             .flatten()
             .map(|(_, devices)| devices.as_object().map_or(1, Map::len))
             .sum();
+        if outside > 0 {
+            tracing::warn!("appel : {outside} destinataire(s) sans la clé : compte pas membre du salon");
+        }
+        if unheard > 0 {
+            tracing::warn!("appel : {unheard} destinataire(s) sans la clé : adhésion au salon pas lue");
+        }
         if unsigned > 0 {
             tracing::warn!("appel : {unsigned} destinataire(s) sans la clé : appareil non signé par son propriétaire");
         }
