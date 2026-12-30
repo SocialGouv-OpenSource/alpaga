@@ -42,7 +42,7 @@ function session() {
   let listener = (..._: unknown[]) => {};
   return {
     on: (_event: string, heard: (...said: unknown[]) => void) => void (listener = heard),
-    give: (member: object, identity: string, index = 0) => listener(key(index), index, member, identity),
+    give: (member: object, identity: string, index = 0, bytes = key(index)) => listener(bytes, index, member, identity),
   };
 }
 
@@ -97,10 +97,11 @@ it("un écart s'oublie à la clé suivante de cet appareil, pas quand une ancien
   keys.follow(room as unknown as Parameters<CallKeys["follow"]>[0]);
   const member = { userId: "@autre:exemple.fr", deviceId: "LA" };
   const why = () => keys.discarded(member.userId, member.deviceId);
-  room.give(member, OTHER, 0);
+  const first = key(0);
+  room.give(member, OTHER, 0, first);
   keys.discard(member.userId, member.deviceId, "ecartee");
-  // La bibliothèque redit les clés reçues à une salle neuve.
-  room.give(member, OTHER, 0);
+  // La bibliothèque redit les clés reçues à une salle neuve : le même objet.
+  room.give(member, OTHER, 0, first);
   expect(why()).toBe("ecartee");
   room.give(member, OTHER, 1);
   expect(why()).toBeUndefined();

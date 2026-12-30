@@ -80,8 +80,11 @@ export class CallKeys {
   private own?: object;
   /** Les appareils dont le moteur a écarté une clé, et pourquoi. */
   private readonly discards = new Map<string, Discard>();
-  /** Les clés reçues depuis l'entrée. */
-  private readonly seen = new Set<string>();
+  /**
+   * Les clés déjà reçues : l'objet même, que la bibliothèque redonne quand elle redit une clé à
+   * une salle neuve (matrix-js-sdk 45.4.0). Rien de la clé n'est recopié.
+   */
+  private seen = new WeakSet<Uint8Array>();
 
   constructor(private readonly identity: string) {}
 
@@ -89,9 +92,8 @@ export class CallKeys {
   follow(session: MatrixRTCSession): void {
     session.on(MatrixRTCSessionEvent.EncryptionKeyChanged, (key, index, member, identity) => {
       // Une clé jamais vue de cet appareil clôt son écart ; une clé redite à une salle neuve, non.
-      const mark = `${identity} ${index} ${key.join()}`;
-      if (!this.seen.has(mark)) {
-        this.seen.add(mark);
+      if (!this.seen.has(key)) {
+        this.seen.add(key);
         this.discards.delete(`${member.userId} ${member.deviceId}`);
       }
       // Un envoi d'une présence quittée peut aboutir après coup : sa clé, que les autres
@@ -132,6 +134,6 @@ export class CallKeys {
     this.ring = new Keyring();
     this.own = undefined;
     this.discards.clear();
-    this.seen.clear();
+    this.seen = new WeakSet();
   }
 }
