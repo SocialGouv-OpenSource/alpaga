@@ -21,16 +21,23 @@ whoami /groups /fo list | Select-String 'S-1-5-32-544|S-1-16-' | Out-String | Wr
 $moi = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 Write-Output "administrateur : $($moi.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
 
-# Demandés au système : l'environnement peut venir du compte qui lance ce script.
-$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
-$env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
+# L'environnement vient du compte qui lance ce script : les chemins du compte d'essai se lisent dans le registre.
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$env:USERPROFILE = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+$env:LOCALAPPDATA = "$env:USERPROFILE\AppData\Local"
+$env:APPDATA = "$env:USERPROFILE\AppData\Roaming"
+$env:TEMP = $env:TMP = "$env:LOCALAPPDATA\Temp"
 Write-Output "données locales : $env:LOCALAPPDATA"
 # Comme Alpaga : le moteur et les dossiers de travail sont dans les données locales du compte.
 $racine = "$env:LOCALAPPDATA\essai-1310"
+$ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force "$racine\moteurs", "$racine\base" | Out-Null
 Copy-Item "$Outils\bac.exe", "$Outils\iterion.exe" "$racine\moteurs"
 Set-Content "$env:USERPROFILE\temoin.txt" 'à l''agent'
 Set-Content "$racine\base\session.txt" 'une donnée d''Alpaga'
+
+$ErrorActionPreference = 'Continue'
+if (-not (Test-Path "$racine\moteurs\iterion.exe")) { throw 'La préparation a échoué.' }
 
 function Travail($nom) {
   $dossier = "$racine\lancements\$nom"

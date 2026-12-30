@@ -28,7 +28,7 @@ travail() {
 bac_mac() {
   local programme=$1 d=$2 service=$3; shift 3
   (cd "$d/cwd" && env -i HOME="$d/home" TMPDIR="$d/tmp" ITERION_HOME="$d/home" "${plus[@]}" \
-    /usr/bin/sandbox-exec -f "$outils/iterion.sb" -D MOTEUR="$programme" -D TRAVAIL="$d" -D SERVICE="$service" "$programme" "$@" 2>&1)
+    /usr/bin/sandbox-exec -f "${profil:-$outils/iterion.sb}" -D MOTEUR="$programme" -D TRAVAIL="$d" -D SERVICE="$service" "$programme" "$@" 2>&1)
   echo "code : $?"
 }
 plus=(A=1)
@@ -57,15 +57,34 @@ synthese() { # synthese <nom> <service> <adresse>
   plus=(OPENAI_COMPATIBLE_API_KEY=sk-factice-0123456789abcdef "OPENAI_COMPATIBLE_BASE_URL=$3" ITERION_MODEL_SPECS=off
     ITERION_MCP_AUTOLOAD=false ITERION_LLM_ENDPOINT_ALLOW_PRIVATE=1)
   bac_mac "$base/moteurs/iterion" "$d" "$2" run "$d/digest.bot" --recipe "$d/recette.json" --store-dir "$d/store" \
-    --model digest=openai_compatible/essai --sandbox none --no-interactive --log-level error --timeout 60s --json
+    --model digest=openai_compatible/essai --sandbox none --no-interactive --log-level "${niveau:-error}" --timeout 20s --json
   plus=(A=1)
 }
 titre "Une synthèse, contre le faux service"
 synthese dedans "localhost:$port" "http://127.0.0.1:$port"
 titre "La même, port non permis : doit échouer"
 synthese refuse '*:443' "http://127.0.0.1:$port"
-titre "Un vrai serveur en https : le certificat et le nom se vérifient, le serveur refuse la demande"
+titre "Un vrai serveur en https : le certificat et le nom se vérifient, le serveur refuse la demande (405)"
 synthese public '*:443' https://example.com
+titre "La même, bavarde"
+niveau=debug; synthese public-bavard '*:443' https://example.com | grep -v '│' | cut -c1-300 | sed 's/^[0-9:]* //' | sort | uniq -c | sort -rn | sed -n 1,20p; niveau=
+# La règle qui manque, si la demande n'aboutit pas : chacune seule, puis toutes.
+regles=('(allow network-outbound (remote udp "*:53"))'
+  '(allow network-outbound (remote udp "*:53") (remote tcp "*:53"))'
+  '(allow network-bind (local ip "*:*"))'
+  '(allow system-socket)'
+  '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.logd"))'
+  '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd"))'
+  '(allow mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.ocspd"))'
+  '(allow file-read* (subpath "/Library/Keychains") (subpath "/private/var/db/mds"))'
+  '(allow mach-lookup)')
+i=0
+for regle in "${regles[@]}" "${regles[*]}"; do
+  i=$((i + 1)); profil="$HOME/variante-$i.sb"; { cat "$outils/iterion.sb"; echo "$regle"; } > "$profil"
+  titre "Variante $i : $regle"
+  synthese "variante-$i" '*:443' https://example.com | cut -c1-200 | grep -m2 'error\|status' ; profil=
+done
+
 titre "Le même, hors du bac : la même réponse"
 d=$(travail public-libre)
 (cd "$d/cwd" && env -i HOME="$d/home" TMPDIR="$d/tmp" ITERION_HOME="$d/home" OPENAI_COMPATIBLE_API_KEY=sk-factice-0123456789abcdef \
