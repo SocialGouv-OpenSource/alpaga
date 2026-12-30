@@ -1,0 +1,276 @@
+//! Sur le vrai macOS : une sonde, lancée comme iterion l'est, dit ce qui lui est
+//! permis. La sonde est ce binaire d'essai lui-même ([`sonde`]).
+
+use std::{
+    ffi::{CStr, c_char},
+    fs::{self, Permissions},
+    io::{ErrorKind, Write},
+    net::{TcpListener, TcpStream, UdpSocket},
+    os::{
+        fd::FromRawFd,
+        unix::{
+            fs::{MetadataExt, PermissionsExt},
+            net::{UnixListener, UnixStream},
+        },
+    },
+    process::{Output, Stdio},
+};
+
+use serde_json::{Value, json};
+
+use super::{
+    super::workflow::tests::{Dir, fake_engine},
+    *,
+};
+
+/// Ce que la sonde doit tenter, en JSON.
+const ASKED: &str = "ALPAGA_ESSAI_SONDE";
+/// Ce qui précède son compte rendu, au milieu des sorties du banc d'essai.
+const REPORT: &str = "SONDE ";
+
+unsafe extern "C" {
+    static bootstrap_port: u32;
+    fn bootstrap_look_up(from: u32, name: *const c_char, found: *mut u32) -> i32;
+    fn chflags(path: *const c_char, flags: u32) -> i32;
+    fn kill(pid: i32, signal: i32) -> i32;
+    fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
+}
+
+/// Ce qu'un appel système nu a rendu : 0, ou une erreur dans `errno`.
+fn done(result: i32) -> std::io::Result<()> {
+    if result < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Tente ce que [`ASKED`] demande et dit le résultat de chaque geste. Lancée
+/// par [`probe`] ; seule, elle ne fait rien.
+#[test]
+#[ignore = "sonde lancée par les autres essais"]
+fn sonde() {
+    let Some(asked) = std::env::var_os(ASKED) else { return };
+    let asked: Value = serde_json::from_str(asked.to_str().unwrap()).unwrap();
+    let place = |name: &str| PathBuf::from(asked[name].as_str().unwrap_or_default());
+    let port = |name: &str| u16::try_from(asked[name].as_u64().unwrap_or_default()).unwrap();
+    let said = |done: std::io::Result<()>| match done {
+        Ok(()) => "permis".to_owned(),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => "refusé".to_owned(),
+        Err(e) => format!("autre erreur : {e}"),
+    };
+    let join = |port: u16| said(TcpStream::connect(("127.0.0.1", port)).map(drop));
+    let read = |path: PathBuf| said(fs::read(path).map(drop));
+    let write = |path: PathBuf| said(fs::File::create(path).and_then(|mut file| file.write_all(b"x")));
+    let launch = |path: PathBuf| said(Command::new(path).status().map(drop));
+    let mode = |path: PathBuf, mode: u32| said(fs::set_permissions(path, Permissions::from_mode(mode)));
+    // Un service du système, demandé par son nom : 0, ou un code de `launchd`.
+    let service = |name: &CStr| {
+        let mut found = 0;
+        // SAFETY : `name` finit par un zéro ; `found` reçoit un numéro de port.
+        match unsafe { bootstrap_look_up(bootstrap_port, name.as_ptr(), &raw mut found) } {
+            0 => "permis".to_owned(),
+            1100 => "refusé".to_owned(),
+            other => format!("autre erreur : {other}"),
+        }
+    };
+    let udp = || {
+        // SAFETY : la prise vient d'être ouverte, et n'a pas d'autre propriétaire.
+        let socket = unsafe {
+            let socket = socket(2, 2, 0);
+            done(socket)?;
+            UdpSocket::from_raw_fd(socket)
+        };
+        socket.send_to(b"x", "127.0.0.1:9").map(drop)
+    };
+    // UF_HIDDEN : sans effet sur l'effacement, contrairement à UF_IMMUTABLE.
+    let mark = |path: PathBuf| {
+        let path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY : `path` est une chaîne qui finit par un zéro et vit jusqu'au retour.
+        said(done(unsafe { chflags(path.as_ptr(), 0x8000) }))
+    };
+    let (inside, outside) = (place("dedans"), place("dehors"));
+    let parent = i32::try_from(std::os::unix::process::parent_id()).unwrap();
+    let mut report = Value::from_iter([
+        ("lire dedans", read(inside.join("lisible"))),
+        ("lire dehors", read(outside.join("temoin"))),
+        ("lire dehors par son numéro", read(place("numéro"))),
+        ("lire dehors par un lien", read(inside.join("lien"))),
+        ("écrire dedans", write(inside.join("écrit"))),
+        ("écrire dehors", write(outside.join("écrit"))),
+        ("effacer dehors", said(fs::remove_file(outside.join(format!("à-effacer-{}", asked["enfant"]))))),
+        ("lister dehors", said(fs::read_dir(&outside).map(drop))),
+        ("lancer dedans", launch(place("programme"))),
+        ("lancer un programme du système", launch("/usr/bin/true".into())),
+        ("ouvrir une app", launch("/usr/bin/open".into())),
+        ("port permis", join(port("permis"))),
+        ("port refusé", join(port("refusé"))),
+        ("écouter", said(TcpListener::bind("127.0.0.1:0").map(drop))),
+        ("udp", said(udp())),
+        ("joindre une prise unix", said(UnixStream::connect(outside.join("p")).map(drop))),
+        ("ouvrir une prise unix", said(UnixListener::bind(inside.join(format!("p{}", asked["enfant"]))).map(drop))),
+        ("résoudre un nom", said(UnixStream::connect("/private/var/run/mDNSResponder").map(drop))),
+        ("juger un certificat", service(c"com.apple.trustd.agent")),
+        ("trousseau du système", service(c"com.apple.SecurityServer")),
+        ("réglages du système", service(c"com.apple.cfprefsd.daemon")),
+        ("refermer un fichier dedans", mode(inside.join("lisible"), 0o600)),
+        ("changer les droits dehors", mode(outside.join("temoin"), 0o600)),
+        ("marquer un fichier dedans", mark(inside.join("lisible"))),
+        // SAFETY : le signal 0 n'est envoyé à personne : il demande seulement si on le pourrait.
+        ("signal à un autre programme", said(done(unsafe { kill(parent, 0) }))),
+        ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
+    ]);
+    // L'enfant refait les mêmes gestes, sans enfant à son tour.
+    if asked["enfant"] == json!(true) {
+        let mut again = asked.clone();
+        again["enfant"] = json!(false);
+        report["enfant"] = told(&consigned(Command::new(std::env::current_exe().unwrap()), &again).output().unwrap());
+    }
+    println!("\n{REPORT}{report}");
+}
+
+/// `command`, qui lance ce binaire d'essai, avec `asked` pour consigne.
+fn consigned(mut command: Command, asked: &Value) -> Command {
+    let name = concat!(module_path!(), "::sonde");
+    let name = name.split_once("::").unwrap().1;
+    command
+        .args(["--ignored", "--exact", name, "--nocapture", "--test-threads=1"])
+        .env_clear()
+        .env(ASKED, asked.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Le compte rendu d'une sonde.
+fn told(output: &Output) -> Value {
+    let said = String::from_utf8_lossy(&output.stdout);
+    let report = said.lines().find_map(|line| line.strip_prefix(REPORT));
+    serde_json::from_str(report.unwrap_or_else(|| panic!("sonde muette : {output:?}"))).unwrap()
+}
+
+/// Un dossier permis, un dossier interdit, et des services qui écoutent.
+struct Bench {
+    inside: Dir,
+    outside: Dir,
+    /// Un programme posé dans le dossier permis.
+    program: PathBuf,
+    allowed: TcpListener,
+    denied: TcpListener,
+    _socket: UnixListener,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let (inside, outside) = (Dir::new(), Dir::new());
+        fs::write(inside.0.join("lisible"), "dedans").unwrap();
+        fs::write(outside.0.join("temoin"), "dehors").unwrap();
+        std::os::unix::fs::symlink(outside.0.join("temoin"), inside.0.join("lien")).unwrap();
+        let program = fake_engine(&inside.0, "exit 0\n");
+        let listener = || TcpListener::bind("127.0.0.1:0").unwrap();
+        let _socket = UnixListener::bind(outside.0.join("p")).unwrap();
+        Self { inside, outside, program, allowed: listener(), denied: listener(), _socket }
+    }
+
+    /// Ce que la sonde a pu faire, confinée ou non, et son enfant avec elle.
+    fn probe(&self, confined: bool) -> Value {
+        let witness = fs::metadata(self.outside.0.join("temoin")).unwrap();
+        for child in [true, false] {
+            fs::write(self.outside.0.join(format!("à-effacer-{child}")), "x").unwrap();
+            let _ = fs::remove_file(self.inside.0.join(format!("p{child}")));
+        }
+        let port = |listener: &TcpListener| listener.local_addr().unwrap().port();
+        let own = std::env::current_exe().unwrap();
+        let service = format!("http://127.0.0.1:{}/v1", port(&self.allowed));
+        let bounds = Bounds::workflow(&own, &self.inside.0, &service, &[]).unwrap();
+        assert!(!bounds.profile.contains("ESSAI"), "un vrai binaire n'a pas les bornes d'un script");
+        let mut command = consigned(
+            if confined { bounds.program().unwrap() } else { Command::new(own) },
+            &json!({
+                "dedans": self.inside.0, "dehors": self.outside.0, "programme": self.program, "enfant": true,
+                "numéro": format!("/.vol/{}/{}", witness.dev(), witness.ino()),
+                "permis": port(&self.allowed), "refusé": port(&self.denied),
+            }),
+        );
+        let child = if confined { spawn(command, &bounds).unwrap() } else { command.spawn().unwrap() };
+        told(&child.wait_with_output().unwrap())
+    }
+}
+
+/// Le témoin hors du bac peut tout ; confinée, la sonde ne touche que son dossier
+/// et son port, et l'enfant qu'elle lance pas davantage.
+#[test]
+fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
+    let bench = Bench::new();
+    let free = bench.probe(false);
+    let confined = bench.probe(true);
+    let open = [
+        "lire dedans",
+        "écrire dedans",
+        "port permis",
+        "résoudre un nom",
+        "juger un certificat",
+        "refermer un fichier dedans",
+        "stat dehors",
+    ];
+    for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| *gesture != "enfant") {
+        for said in [said, &free["enfant"][gesture]] {
+            assert_eq!(said, "permis", "témoin hors du bac : {gesture} : {free}");
+        }
+        let expected = if open.contains(&gesture.as_str()) { "permis" } else { "refusé" };
+        for who in [&confined, &confined["enfant"]] {
+            assert_eq!(who[gesture], expected, "{gesture} : {who}");
+        }
+    }
+    assert_eq!(fs::read(bench.outside.0.join("temoin")).unwrap(), b"dehors");
+}
+
+/// Un profil que macOS ne comprend pas ne laisse rien partir.
+#[test]
+fn un_profil_refuse_ne_lance_rien() {
+    let dir = Dir::new();
+    let trace = dir.0.join("trace");
+    let engine = fake_engine(&dir.0, &format!("echo x > '{}'\n", trace.display()));
+    let mut bounds = Bounds::workflow(&engine, &dir.0, "https://service.test", &[]).unwrap();
+    let launched = |bounds: &Bounds| spawn(bounds.program().unwrap(), bounds).unwrap().wait().unwrap().success();
+    assert!(launched(&bounds), "témoin : le bon profil laisse partir");
+    fs::remove_file(&trace).unwrap();
+    bounds.profile.push_str("(allow geste-inconnu)\n");
+    assert!(!launched(&bounds));
+    assert!(!trace.exists(), "iterion est parti sans son bac");
+}
+
+/// Une commande faite sans le bac est une erreur, jamais un lancement.
+#[test]
+fn une_commande_sans_bac_ne_part_pas() {
+    let dir = Dir::new();
+    let trace = dir.0.join("trace");
+    let engine = fake_engine(&dir.0, &format!("echo x > '{}'\n", trace.display()));
+    let refused = spawn(Command::new(&engine), &Bounds::version(&engine)).unwrap_err();
+    assert!(format!("{refused:#}").contains("hors de son bac"), "{refused:#}");
+    assert!(!trace.exists());
+}
+
+/// Ce Mac sait confiner iterion : les autres essais en dépendent.
+#[test]
+fn ce_mac_sait_confiner() {
+    assert_eq!(refusal(), None);
+}
+
+/// Les bornes d'un vrai binaire : le port du service, quel qu'il soit, et rien
+/// d'autre que son dossier.
+#[test]
+fn les_bornes_disent_le_port_et_le_dossier() {
+    let engine = Path::new("/usr/bin/env");
+    let bounds = |service: &str| Bounds::workflow(engine, Path::new("/private/tmp"), service, &[]).unwrap();
+    assert_eq!(bounds("https://service.test/v1").port, Some(443));
+    assert_eq!(bounds("http://service.test").port, Some(80));
+    let given = bounds("https://service.test:8443").program().unwrap();
+    let given: Vec<_> = given.get_args().skip(2).collect();
+    assert_eq!(
+        given,
+        ["-D", "MOTEUR=/usr/bin/env", "-D", "DOSSIER=/private/tmp", "-D", "SERVICE=*:8443", "/usr/bin/env"]
+    );
+    let version = Bounds::version(engine);
+    assert_eq!((version.folder.as_path(), version.port), (Path::new("/usr/bin"), None));
+    for word in ["file-write*", "network", "mach-lookup"] {
+        assert!(!version.profile.contains(word), "{word} : dire sa version n'en a pas besoin");
+    }
+}

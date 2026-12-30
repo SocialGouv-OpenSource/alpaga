@@ -1,0 +1,25 @@
+
+; La suite, pour un workflow. Paramètre : SERVICE (« *:443 »).
+
+; Son dossier d'exécution : tout s'y lit et s'y écrit, rien ne s'y lance, et rien ne
+; s'y verrouille contre l'effacement.
+(allow file-read* file-write* (subpath (param "DOSSIER")))
+(deny file-write-flags file-write-acl)
+
+; Le service de modèles, les certificats, la résolution des noms.
+(allow file-read*
+  (subpath "/private/etc/ssl")
+  (literal "/private/etc/hosts")
+  (literal "/private/etc/resolv.conf")
+  (literal "/private/var/run/resolv.conf"))
+(allow network-outbound
+  (remote tcp (param "SERVICE"))
+  (literal "/private/var/run/mDNSResponder"))
+; Le noyau dit par quelle adresse on sortirait : le système range ainsi les adresses
+; d'un serveur, celles qu'il peut joindre d'abord. iterion ne tente que la première.
+(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
+(allow network-outbound (control-name "com.apple.netsrc"))
+; L'avis du système sur un certificat.
+(allow mach-lookup
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent"))

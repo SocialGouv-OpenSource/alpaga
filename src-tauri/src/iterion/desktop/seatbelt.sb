@@ -1,0 +1,26 @@
+; Le bac d'iterion sous macOS (#1315). Tout est refusé, sauf ce qui est nommé ici et
+; dans la suite que `seatbelt.rs` choisit selon le lancement.
+; Paramètres : MOTEUR (iterion), DOSSIER (là où il travaille).
+(version 1)
+(deny default)
+
+; Le seul programme qui se lance est iterion, et il ne parle qu'aux siens.
+(allow process-exec (literal (param "MOTEUR")))
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+(allow sysctl-read)
+
+; Ce qu'un programme Go lit du système pour démarrer.
+(allow file-read-metadata)
+(allow file-read*
+  (literal "/")
+  (literal (param "MOTEUR"))
+  (subpath "/usr/lib")
+  (subpath "/System/Library")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/private/var/db/dyld")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom"))
+(allow file-write-data (literal "/dev/null"))

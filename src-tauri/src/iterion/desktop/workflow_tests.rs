@@ -282,7 +282,6 @@ fn seul_l_environnement_utile_passe_au_lancement() {
         names(&built),
         [
             "HOME",
-            "HTTPS_PROXY",
             "ITERION_HOME",
             "ITERION_MCP_AUTOLOAD",
             "ITERION_MODEL_SPECS",
@@ -294,7 +293,6 @@ fn seul_l_environnement_utile_passe_au_lancement() {
         ],
         "ce qui passe du poste, puis ce que le moteur pose, chacun une fois"
     );
-    assert_eq!(value(&built, "HTTPS_PROXY"), "http://mandataire.exemple.invalid:3128");
     for name in ["TEMP", "TMP", "TMPDIR"] {
         assert_eq!(value(&built, name), dir.tmp(), "{name} est dans le dossier de travail");
     }
@@ -310,10 +308,11 @@ fn seul_l_environnement_utile_passe_au_lancement() {
 #[test]
 fn le_droit_de_lire_l_adresse_dans_un_env_ne_passe_jamais() {
     let asked = launching(PathBuf::from("iterion"), PathBuf::from("travail"), service());
-    let built = built(&asked, &nowhere(), &[("ITERION_DOTENV_ENDPOINTS", "allow"), ("NO_PROXY", "localhost")]);
+    let built =
+        built(&asked, &nowhere(), &[("ITERION_DOTENV_ENDPOINTS", "allow"), ("SSL_CERT_FILE", "/etc/poste.pem")]);
     let names = names(&built);
     // Le témoin : ce qui passe du poste est bien lu.
-    assert!(names.contains(&"NO_PROXY".to_owned()), "{names:?}");
+    assert!(names.contains(&"SSL_CERT_FILE".to_owned()), "{names:?}");
     assert!(!names.contains(&"ITERION_DOTENV_ENDPOINTS".to_owned()), "{names:?}");
 }
 
@@ -1024,7 +1023,9 @@ pub(crate) fn unfenced_stderr(asked: &Launch, before: impl FnOnce(&Workdir)) -> 
         .env_clear()
         .envs(invocation.envs)
         .stdin(std::process::Stdio::null());
-    let output = super::super::run(command, Duration::from_secs(120)).unwrap();
+    // Hors du bac aussi : il refuserait à iterion le `.env` que ce témoin doit lire.
+    super::super::watched(&mut command);
+    let output = super::super::finish(command.spawn().unwrap(), Duration::from_secs(120)).unwrap();
     assert_eq!(entries(&dir.cwd()), Vec::<String>::new(), "lancé sans barrière");
     dir.remove().unwrap();
     output.stderr
@@ -1058,6 +1059,22 @@ mod unix {
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// Un workflow se lance dans le bac : iterion finit, mais ce qu'il tente
+    /// d'écrire hors de son dossier n'existe pas. Le même geste, hors du bac, réussit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn le_workflow_tourne_dans_le_bac() {
+        let (dir, outside) = (Dir::new(), Dir::new());
+        let trace = outside.0.join("trace");
+        let write = format!("echo x > {}\n", quoted(&trace));
+        assert!(std::process::Command::new(fake_engine(&dir.0, &write)).status().unwrap().success());
+        fs::remove_file(&trace).expect("témoin : hors du bac, la trace s'écrit");
+
+        let output = json!({ "nothing": true, "title": "", "points": [] });
+        let asked = launching_script(&dir, &format!("{write}{}", finishing("digest", &output)));
+        assert_eq!(launch(asked, Handle::new(), LIMIT).await.unwrap(), Outcome::Finished(output));
+        assert_eq!(entries(&outside.0), Vec::<String>::new(), "iterion a écrit hors de son dossier");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -871,6 +871,7 @@ fn finished(outcome: Outcome) -> Result<Value, Failure> {
         },
         Outcome::Stopped => Failure::new(STOPPED),
         Outcome::TimedOut => Failure::new(TIMED_OUT),
+        Outcome::Unconfined(refusal) => Failure(format!("{refusal} La synthèse n'est pas lancée.")),
     };
     Err(failure)
 }

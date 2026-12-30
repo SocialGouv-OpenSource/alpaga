@@ -140,6 +140,8 @@ outils/essai-mise-a-jour-*
 [Moteur d'IA téléchargé]
 src-tauri/src/iterion.rs
 src-tauri/src/iterion/pin.rs
+src-tauri/src/iterion/desktop/confine.rs
+src-tauri/src/iterion/desktop/confine/syscalls.rs
 src-tauri/src/iterion/desktop/workflow.rs
 src-tauri/src/logs.rs fn create_private_dir
 outils/epingler-iterion.sh

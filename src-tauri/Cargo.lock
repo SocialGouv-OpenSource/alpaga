@@ -90,6 +90,8 @@ dependencies = [
  "gtk",
  "jni 0.22.4",
  "keyring",
+ "landlock",
+ "libc",
  "matrix-sdk",
  "matrix-sdk-store-encryption",
  "matrix-sdk-ui",
@@ -100,6 +102,7 @@ dependencies = [
  "objc2-user-notifications",
  "paranoid-android",
  "rustls-platform-verifier",
+ "seccompiler",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3383,6 +3386,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "language-tags"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5978,6 +5992,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
