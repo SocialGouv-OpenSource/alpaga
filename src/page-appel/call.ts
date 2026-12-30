@@ -34,6 +34,8 @@ export interface CallDeps {
   identity: string;
   /** Redonne à une salle neuve les clés déjà reçues ; aboutit quand elles y sont. */
   resendKeys(): Promise<void>;
+  /** Arrête les renvois de notre clé : nous quittons l'appel. */
+  stopKeys(): void;
   /** Dit un fait à l'app, qui tient l'état de l'onglet. */
   tell(fact: "entre" | "quitte" | "micro", data?: Record<string, unknown>): void;
   changed(): void;
@@ -145,6 +147,7 @@ export class Call {
     this.room = undefined;
     this.media = false;
     this.set(phase);
+    this.deps.stopKeys();
     this.deps.keys.renew();
     const gone = this.leave(room).catch(() => undefined);
     this.leaving = Promise.all([this.leaving, gone]).then(() => undefined);
