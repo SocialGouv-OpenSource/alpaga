@@ -218,18 +218,26 @@ export class Screen {
       const name = this.nameOf(member.userId!);
       const initials = name.replace(/^@/, "").split(/\s+/).slice(0, 2).map((word) => [...word][0] ?? "").join("").toUpperCase();
       let tile: Tile = { name, initials };
-      const why = this.shown.knows(identity) ? undefined : this.shown.discarded(member.userId!, member.deviceId!);
+      const known = this.shown.knows(identity);
+      const why = this.shown.discarded(member.userId!, member.deviceId!);
       if (service !== undefined && service !== withoutTrailingSlashes(this.shown.service)) {
         tile.message = "Sur un autre serveur vidéo\u00a0: vous ne pouvez ni vous voir ni vous entendre.";
-      } else if (why) {
+      } else if (participant && unencrypted(participant)) {
+        // Avant les clés : aucune n'y changerait rien.
+        tile = { ...tile, ...this.media(participant, member.userId!, member.deviceId!) };
+      } else if (why && !known) {
         const cause =
           why === "non_verifie"
             ? `l’appareil ${member.deviceId} du compte ${member.userId} n’est pas vérifié`
             : "sa clé de chiffrement a été écartée";
         tile = { ...tile, message: `Son et image masqués\u00a0: ${cause}.`, masked: true };
       } else if (!participant) tile.message = "Connexion…";
-      else if (!this.shown.knows(identity)) tile.message = "En attente de sa clé de chiffrement…";
-      else tile = { ...tile, ...this.media(participant, member.userId!, member.deviceId!) };
+      else if (!known) tile.message = "En attente de sa clé de chiffrement…";
+      else {
+        tile = { ...tile, ...this.media(participant, member.userId!, member.deviceId!) };
+        // La clé connue l'emporte : rien n'est coupé, le message peut venir d'un autre appareil.
+        if (why) tile.message = "Une clé de chiffrement à son nom a été écartée\u00a0: son image et son son peuvent s’être arrêtés.";
+      }
       // Rien ne se joue d'un participant dont on dit ne rien voir ni entendre.
       this.tile(identity, tile, tile.masked ? undefined : participant, mine);
     }

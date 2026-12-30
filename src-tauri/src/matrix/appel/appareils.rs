@@ -78,7 +78,7 @@ impl Discarded {
     /// vignette de cet appel.
     pub(crate) fn told(self) -> Option<&'static str> {
         match self {
-            Self::Own | Self::Room => None,
+            Self::Own | Self::Room | Self::Stranger => None,
             Self::Unsigned => Some("non_verifie"),
             _ => Some("ecartee"),
         }

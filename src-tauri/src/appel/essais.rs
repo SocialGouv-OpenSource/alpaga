@@ -1274,7 +1274,7 @@ fn la_page_apprend_de_qui_venait_une_cle_ecartee_et_pourquoi() {
         answer["response"] = json!({});
         assert!(matches!(route("w", &answer), Route::Dropped));
     }
-    for why in [Discarded::Own, Discarded::Room] {
+    for why in [Discarded::Own, Discarded::Room, Discarded::Stranger] {
         assert_eq!(discard_notice(&raw, &key["data"], why), None);
     }
 }

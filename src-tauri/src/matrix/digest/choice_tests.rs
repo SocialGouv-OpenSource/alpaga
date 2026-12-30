@@ -21,7 +21,7 @@ fn chosen(ids: &[&str], current: &str) -> Option<String> {
 
 #[test]
 fn le_deepseek_le_plus_recent_est_retenu() {
-    let cases: [(&str, &[&str], Option<&str>); 31] = [
+    let cases: [(&str, &[&str], Option<&str>); 34] = [
         ("versions", &["deepseek-v3.1", "deepseek-v4", "deepseek-v3.2"], Some("deepseek-v4")),
         ("pas l'ordre alphabétique", &["deepseek-v9", "deepseek-v10"], Some("deepseek-v10")),
         ("mineure", &["deepseek-v3", "deepseek-v3.2", "deepseek-v3.1"], Some("deepseek-v3.2")),
@@ -79,6 +79,26 @@ fn le_deepseek_le_plus_recent_est_retenu() {
             ],
             None,
         ),
+        (
+            "sans garde-fous, ou gratuit, dit devant le nom",
+            &[
+                "free/deepseek-v4",
+                "free-deepseek-v4",
+                "uncensored/deepseek-ai/deepseek-v4",
+                "deepseek-free/deepseek-v4",
+            ],
+            None,
+        ),
+        (
+            "une édition sans année est de la dernière année écrite",
+            &["deepseek-v4-pro-20260423", "deepseek-v4-pro-0813", "deepseek-v4-pro-250930"],
+            Some("deepseek-v4-pro-0813"),
+        ),
+        (
+            "l'année compte entre deux éditions qui la disent",
+            &["deepseek-v3-20241226", "deepseek-v3-250324"],
+            Some("deepseek-v3-250324"),
+        ),
         ("formé sur ses réponses, au participe", &["deepseek-r1-distilled-7b", "deepseek-chat"], Some("deepseek-chat")),
         ("d'une autre famille : qwen", &["deepseek-r1-0528-qwen3-8b", "deepseek-chat"], Some("deepseek-chat")),
         ("d'une autre famille : llama", &["deepseek-r1-llama-8b", "deepseek-chat"], Some("deepseek-chat")),
@@ -127,6 +147,9 @@ fn une_edition_plus_recente_se_propose_dans_la_meme_variante() {
     for (what, current, wanted) in cases {
         assert_eq!(chosen(&served, current).as_deref(), wanted, "{what}");
     }
+    // Une année écrite ou non ne fait pas une édition plus récente.
+    assert_eq!(chosen(&["deepseek-v4-20260423"], "deepseek-v4-0813"), None);
+    assert_eq!(chosen(&["deepseek-v4-0813"], "deepseek-v4-20260423").as_deref(), Some("deepseek-v4-0813"));
     // Un petit modèle formé sur ses réponses ne prend pas la place d'un DeepSeek choisi.
     assert_eq!(chosen(&["deepseek-r2-distill-llama-70b"], "deepseek-r1"), None);
 }

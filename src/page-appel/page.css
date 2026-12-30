@@ -37,6 +37,7 @@ h1 { margin: 0; font-size: 16px; }
 .message { margin: 0; padding: 0 10px; text-align: center; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .message:empty { display: none; }
 .masque .message { color: var(--text); }
+.tuile.video .message { position: relative; max-width: calc(100% - 12px); padding: 4px 10px; border-radius: 6px; background: var(--raised); color: var(--text); }
 .nom { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); display: flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 6px; background: var(--raised); color: var(--text); font-size: 12.5px; white-space: nowrap; }
 .nom b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .nom svg { flex: none; width: 13px; height: 13px; }
