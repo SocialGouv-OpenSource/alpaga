@@ -161,20 +161,11 @@ mod desktop {
     /// Événement de l'interface : avancement du téléchargement.
     const PROGRESS: &str = "iterion-progress";
     /// Ce qu'iterion reçoit de l'environnement d'Alpaga : de quoi trouver le
-    /// système, ses certificats et le mandataire du poste. Rien d'autre ne
-    /// passe, pas même `PATH` : il lui sert à lancer `git` dans son dossier.
-    const PASSED: &[&str] = &[
-        "SYSTEMROOT",
-        "WINDIR",
-        "TEMP",
-        "TMP",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
-        "NO_PROXY",
-        "ALL_PROXY",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-    ];
+    /// système et ses certificats. Rien d'autre ne passe. Ni `PATH`, qui lui sert
+    /// à lancer `git` dans son dossier ; ni le mandataire du poste, qu'il ne suit
+    /// pas pour joindre un service de modèles, et dont l'adresse peut porter un
+    /// mot de passe.
+    const PASSED: &[&str] = &["SYSTEMROOT", "WINDIR", "TEMP", "TMP", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
     /// Un téléchargement à la fois : le second appel attend, puis trouve le moteur déjà là.
     static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1070,7 +1061,7 @@ mod desktop {
                 .into_iter()
                 .map(|(name, _)| name.to_string_lossy().into_owned())
                 .collect();
-            assert_eq!(names, ["SystemRoot", "https_proxy", "SSL_CERT_FILE"]);
+            assert_eq!(names, ["SystemRoot", "SSL_CERT_FILE"]);
         }
 
         #[test]

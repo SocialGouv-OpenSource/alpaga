@@ -148,10 +148,10 @@ gdkx11 = "0.19"
 # dépendances (libc, enumflags2, thiserror) servent aussi à d'autres. Tout passe
 # par iterion/desktop/confine.rs. Accord de l'équipe principale du 2026-12-29 (#1316).
 landlock = "0.4.8"
-# Ce que Landlock ne ferme pas avant Linux 7.1, les prises Unix : un filtre
-# d'appels système, par la crate du projet rust-vmm (#1316). Elle ne dépend que de
-# libc, nommée ici pour les numéros des appels. Tout passe par
-# iterion/desktop/confine/sockets.rs.
+# Ce que Landlock ne voit pas (prises Unix, cousins de TCP, droits des fichiers,
+# mémoire partagée) : un filtre d'appels système, par la crate du projet rust-vmm
+# (#1316). Elle ne dépend que de libc, nommée ici pour les numéros des appels. Tout
+# passe par iterion/desktop/confine/syscalls.rs.
 seccompiler = "0.5.0"
 libc = "0.2"
 

@@ -282,7 +282,6 @@ fn seul_l_environnement_utile_passe_au_lancement() {
         names(&built),
         [
             "HOME",
-            "HTTPS_PROXY",
             "ITERION_HOME",
             "ITERION_MCP_AUTOLOAD",
             "ITERION_MODEL_SPECS",
@@ -294,7 +293,6 @@ fn seul_l_environnement_utile_passe_au_lancement() {
         ],
         "ce qui passe du poste, puis ce que le moteur pose, chacun une fois"
     );
-    assert_eq!(value(&built, "HTTPS_PROXY"), "http://mandataire.exemple.invalid:3128");
     for name in ["TEMP", "TMP", "TMPDIR"] {
         assert_eq!(value(&built, name), dir.tmp(), "{name} est dans le dossier de travail");
     }
@@ -310,10 +308,11 @@ fn seul_l_environnement_utile_passe_au_lancement() {
 #[test]
 fn le_droit_de_lire_l_adresse_dans_un_env_ne_passe_jamais() {
     let asked = launching(PathBuf::from("iterion"), PathBuf::from("travail"), service());
-    let built = built(&asked, &nowhere(), &[("ITERION_DOTENV_ENDPOINTS", "allow"), ("NO_PROXY", "localhost")]);
+    let built =
+        built(&asked, &nowhere(), &[("ITERION_DOTENV_ENDPOINTS", "allow"), ("SSL_CERT_FILE", "/etc/poste.pem")]);
     let names = names(&built);
     // Le témoin : ce qui passe du poste est bien lu.
-    assert!(names.contains(&"NO_PROXY".to_owned()), "{names:?}");
+    assert!(names.contains(&"SSL_CERT_FILE".to_owned()), "{names:?}");
     assert!(!names.contains(&"ITERION_DOTENV_ENDPOINTS".to_owned()), "{names:?}");
 }
 

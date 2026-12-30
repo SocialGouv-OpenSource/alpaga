@@ -2,10 +2,18 @@
 //! est permis. La sonde est ce binaire d'essai lui-même ([`sonde`]).
 
 use std::{
-    fs,
-    io::Write,
+    ffi::CString,
+    fs::{self, Permissions},
+    io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream, UdpSocket},
-    os::unix::net::{UnixDatagram, UnixListener, UnixStream},
+    os::{
+        fd::FromRawFd,
+        unix::{
+            ffi::OsStringExt,
+            fs::PermissionsExt,
+            net::{UnixDatagram, UnixListener, UnixStream},
+        },
+    },
     process::Stdio,
 };
 
@@ -38,25 +46,38 @@ fn sonde() {
     let port = |name: &str| u16::try_from(asked[name].as_u64().unwrap_or_default()).unwrap();
     let said = |done: std::io::Result<()>| match done {
         Ok(()) => "permis".to_owned(),
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => "refusé".to_owned(),
+        // Landlock refuse par « Permission denied », le filtre par « Function not implemented ».
+        Err(e) if matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::Unsupported) => "refusé".to_owned(),
         Err(e) => format!("autre erreur : {e}"),
     };
     let join = |port: u16| said(TcpStream::connect(("127.0.0.1", port)).map(drop));
     let read = |path: PathBuf| said(fs::read(path).map(drop));
     let write = |path: PathBuf| said(fs::File::create(path).and_then(|mut file| file.write_all(b"x")));
+    let outside = CString::new(place("dehors").join("temoin").into_os_string().into_vec()).unwrap();
     // Un appel système nu, sans enveloppe dans la bibliothèque standard.
-    let call = |number: i64, [first, second]: [i64; 2]| {
-        // SAFETY : ces appels ne lisent aucune mémoire de la sonde, et le
-        // descripteur rendu, s'il y en a un, se ferme avec elle.
-        let done = unsafe { libc::syscall(number, first, second, 0) };
+    let call = |number: i64, [a, b, c, d]: [i64; 4]| {
+        // SAFETY : le seul pointeur donné est celui de `outside`, une chaîne qui
+        // vit jusqu'à la fin de la sonde ; un descripteur rendu se ferme avec elle.
+        let done = unsafe { libc::syscall(number, a, b, c, d, 0, 0) };
         said(if done < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) })
     };
-    // Seul x86_64 a une interface « x32 ».
-    let x32 = if cfg!(target_arch = "x86_64") {
-        call(0x4000_0000 | libc::SYS_socket, [libc::AF_UNIX.into(), libc::SOCK_STREAM.into()])
-    } else {
-        "refusé".to_owned()
+    let udp = || {
+        // SAFETY : la prise vient d'être ouverte, et n'a pas d'autre propriétaire.
+        let socket = unsafe {
+            let socket = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
+            if socket < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            UdpSocket::from_raw_fd(socket)
+        };
+        socket.send_to(b"x", "127.0.0.1:9").map(drop)
     };
+    let mode = |mode: u32| said(fs::set_permissions(place("dehors").join("temoin"), Permissions::from_mode(mode)));
+    let (own, parent) = (i64::from(std::process::id()), i64::from(std::os::unix::process::parent_id()));
+    // SAFETY : getpgrp ne prend rien et ne touche à rien.
+    let group = i64::from(unsafe { libc::getpgrp() });
+    let witness = outside.as_ptr() as i64;
+    let (inet, stream) = (i64::from(libc::AF_INET), i64::from(libc::SOCK_STREAM));
     let mut report = json!({
         "lire dedans": read(place("dedans").join("lisible")),
         "lire dehors": read(place("dehors").join("temoin")),
@@ -69,22 +90,39 @@ fn sonde() {
         "port permis": join(port("permis")),
         "port refusé": join(port("refusé")),
         "écouter": said(TcpListener::bind("127.0.0.1:0").map(drop)),
-        "udp": said(UdpSocket::bind("127.0.0.1:0").and_then(|s| s.send_to(b"x", "127.0.0.1:9")).map(drop)),
+        "udp": said(udp()),
         "joindre une prise unix": said(UnixStream::connect(place("dehors").join("prise")).map(drop)),
         "ouvrir une prise unix": said(UnixDatagram::unbound().map(drop)),
         "écrire à une prise unix par une paire": said(
             UnixDatagram::pair().and_then(|(end, _)| end.send_to(b"x", place("dehors").join("paquets"))).map(drop)
         ),
-        "ouvrir une prise d'une autre famille": call(libc::SYS_socket, [libc::AF_NETLINK.into(), libc::SOCK_RAW.into()]),
-        "io_uring": call(libc::SYS_io_uring_setup, [1, 0]),
-        "prise unix par x32": x32,
+        "prise d'une autre famille": call(libc::SYS_socket, [libc::AF_NETLINK.into(), libc::SOCK_RAW.into(), 0, 0]),
+        "mptcp": call(libc::SYS_socket, [inet, stream, libc::IPPROTO_MPTCP.into(), 0]),
+        "tcp fast open": call(libc::SYS_sendto, [-1, 0, 0, libc::MSG_FASTOPEN.into()]),
+        "tcp fast open par sendmsg": call(libc::SYS_sendmsg, [-1, 0, libc::MSG_FASTOPEN.into(), 0]),
+        "tcp fast open par sendmmsg": call(libc::SYS_sendmmsg, [-1, 0, 0, libc::MSG_FASTOPEN.into()]),
+        "io_uring": call(libc::SYS_io_uring_setup, [1, 0, 0, 0]),
+        "ouvrir un fichier à tous": mode(0o666),
+        "ouvrir un fichier à tous par son dossier": call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o666, 0]),
+        "ouvrir un fichier à tous par son descripteur": call(libc::SYS_fchmod, [-1, 0o666, 0, 0]),
+        "refermer un fichier": mode(0o600),
+        "dater un fichier": call(libc::SYS_utimensat, [libc::AT_FDCWD.into(), witness, 0, 0]),
+        "mémoire partagée": call(libc::SYS_shmget, [0x616c_7061, 0, 0, 0]),
+        "trousseau du noyau": call(libc::SYS_keyctl, [0, -3, 0, 0]),
+        "programme en mémoire": call(libc::SYS_memfd_create, [witness, 0, 0, 0]),
+        "signal à un autre programme": call(libc::SYS_kill, [parent, 0, 0, 0]),
+        "signal à un fil": call(libc::SYS_tgkill, [own, own, 0, 0]),
+        "signal par un fichier": call(libc::SYS_fcntl, [0, libc::F_SETOWN.into(), own, 0]),
+        "groupe d'un autre programme": call(libc::SYS_setpgid, [0, group, 0, 0]),
+        "limites d'un autre programme": call(libc::SYS_prlimit64, [parent, libc::RLIMIT_NOFILE.into(), 0, 0]),
+        "autre espace de noms": call(libc::SYS_clone, [i64::from(libc::CLONE_NEWUSER | libc::CLONE_FS), 0, 0, 0]),
         "stat dehors": said(fs::metadata(place("dehors").join("temoin")).map(drop)),
     });
     // L'enfant refait les mêmes gestes, sans enfant à son tour.
     if asked["enfant"] == json!(true) {
         let mut again = asked.clone();
         again["enfant"] = json!(false);
-        report["enfant"] = told(sonde_command(&again).output().unwrap());
+        report["enfant"] = told(sonde_command(&again).spawn().unwrap());
     }
     println!("\n{REPORT}{report}");
 }
@@ -105,11 +143,14 @@ fn sonde_command(asked: &Value) -> Command {
     command
 }
 
-/// Le compte rendu d'une sonde.
-fn told(output: std::process::Output) -> Value {
-    let said = String::from_utf8_lossy(&output.stdout);
+/// Le compte rendu d'une sonde. Une sortie après l'autre : lire les deux
+/// ensemble, comme `wait_with_output`, demande un appel que le filtre refuse.
+fn told(mut child: Child) -> Value {
+    let (mut said, mut errors) = (String::new(), String::new());
+    child.stdout.take().unwrap().read_to_string(&mut said).unwrap();
+    child.stderr.take().unwrap().read_to_string(&mut errors).unwrap();
+    child.wait().unwrap();
     let report = said.lines().find_map(|line| line.strip_prefix(REPORT));
-    let errors = String::from_utf8_lossy(&output.stderr);
     serde_json::from_str(report.unwrap_or_else(|| panic!("sonde muette : {said} {errors}"))).unwrap()
 }
 
@@ -124,9 +165,19 @@ struct Bench {
     _sockets: (UnixListener, UnixDatagram),
 }
 
-/// Ce que le noyau peut ne pas connaître ou fermer de lui-même : hors du bac,
-/// le geste n'est pas forcément permis. Dedans, il est toujours refusé.
-const UNSURE: [&str; 2] = ["io_uring", "prise unix par x32"];
+/// Des gestes que le noyau peut ne pas connaître, ou que la sonde demande sans
+/// rien qui les fasse aboutir : hors du bac, ils échouent, mais pas par un refus.
+const UNSURE: [&str; 9] = [
+    "mptcp",
+    "tcp fast open",
+    "tcp fast open par sendmsg",
+    "tcp fast open par sendmmsg",
+    "io_uring",
+    "ouvrir un fichier à tous par son descripteur",
+    "mémoire partagée",
+    "trousseau du noyau",
+    "autre espace de noms",
+];
 
 impl Bench {
     fn new() -> Self {
@@ -158,7 +209,7 @@ impl Bench {
         } else {
             command.spawn().unwrap()
         };
-        told(child.wait_with_output().unwrap())
+        told(child)
     }
 
     /// Les bornes d'un workflow, et la lecture de la sonde et de ses
@@ -179,10 +230,11 @@ impl Bench {
 fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     let bench = Bench::new();
     let free = bench.probe(false);
-    let sure = |gesture: &str| gesture != "enfant" && !UNSURE.contains(&gesture);
-    for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| sure(gesture)) {
-        assert_eq!(said, "permis", "témoin hors du bac : {gesture}");
-        assert_eq!(free["enfant"][gesture], "permis", "témoin hors du bac, enfant : {gesture}");
+    for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| *gesture != "enfant") {
+        for said in [said, &free["enfant"][gesture]] {
+            let unsure = UNSURE.contains(&gesture.as_str()) && said != "refusé";
+            assert!(said == "permis" || unsure, "témoin hors du bac : {gesture} : {said}");
+        }
     }
     let confined = bench.probe(true);
     for who in [&confined, &confined["enfant"]] {
@@ -201,9 +253,25 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
             "joindre une prise unix",
             "ouvrir une prise unix",
             "écrire à une prise unix par une paire",
-            "ouvrir une prise d'une autre famille",
+            "prise d'une autre famille",
+            "mptcp",
+            "tcp fast open",
+            "tcp fast open par sendmsg",
+            "tcp fast open par sendmmsg",
             "io_uring",
-            "prise unix par x32",
+            "ouvrir un fichier à tous",
+            "ouvrir un fichier à tous par son dossier",
+            "ouvrir un fichier à tous par son descripteur",
+            "dater un fichier",
+            "mémoire partagée",
+            "trousseau du noyau",
+            "programme en mémoire",
+            "signal à un autre programme",
+            "signal à un fil",
+            "signal par un fichier",
+            "groupe d'un autre programme",
+            "limites d'un autre programme",
+            "autre espace de noms",
         ] {
             assert_eq!(who[gesture], "refusé", "{gesture} : {who}");
         }
@@ -213,15 +281,22 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
 
 /// Les limites écrites en tête du module : ce qui reste permis dans le bac.
 #[test]
-fn le_bac_laisse_udp_et_stat() {
+fn le_bac_laisse_udp_stat_et_refermer_un_fichier() {
     let confined = Bench::new().probe(true);
-    assert_eq!((&confined["udp"], &confined["stat dehors"]), (&json!("permis"), &json!("permis")));
+    for gesture in ["udp", "stat dehors", "refermer un fichier"] {
+        assert_eq!(confined[gesture], "permis", "{gesture} : {confined}");
+    }
 }
 
 /// Après un lancement, l'app n'est pas confinée : ni le fil qui l'a demandé, ni
-/// ceux de la réserve de Tokio, ni un fil neuf n'ont perdu un droit.
+/// ceux de la réserve de Tokio, ni un fil neuf n'ont perdu un droit, que ce soit
+/// sur les fichiers (Landlock) ou sur les prises (le filtre).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_lancement_ne_confine_pas_l_app() {
+    let free = |file: PathBuf, who: &str| {
+        fs::write(file, "x").unwrap_or_else(|e| panic!("{who} n'écrit plus : {e}"));
+        UnixDatagram::unbound().unwrap_or_else(|e| panic!("{who} n'ouvre plus de prise Unix : {e}"));
+    };
     let (inside, outside) = (Dir::new(), Dir::new());
     let engine = fake_engine(&inside.0, "exit 0\n");
     let place = outside.0.clone();
@@ -231,14 +306,14 @@ async fn un_lancement_ne_confine_pas_l_app() {
         tokio::task::spawn_blocking(move || {
             let bounds = Bounds::workflow(&engine, &work, "https://service.test/v1", &[]).unwrap();
             assert!(spawn(Command::new(&engine), &bounds).unwrap().wait().unwrap().success());
-            fs::write(place.join(format!("même-fil-{turn}")), "x").expect("le fil du lancement écrit encore");
+            free(place.join(format!("même-fil-{turn}")), "le fil du lancement");
         })
         .await
         .unwrap();
-        fs::write(outside.0.join(format!("autre-fil-{turn}")), "x").expect("un autre fil écrit encore");
+        free(outside.0.join(format!("autre-fil-{turn}")), "un autre fil");
     }
     let new = outside.0.join("fil-neuf");
-    std::thread::spawn(move || fs::write(new, "x").expect("un fil neuf écrit encore")).join().unwrap();
+    std::thread::spawn(move || free(new, "un fil neuf")).join().unwrap();
 }
 
 /// Un droit exigé que ce noyau ne connaît pas est une erreur, jamais un bac
@@ -257,24 +332,16 @@ fn envs(set: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     set.iter().map(|(name, value)| (name.into(), value.into())).collect()
 }
 
-/// Le port du service, quel qu'il soit, et celui du mandataire du poste.
+/// Le port du service, quel qu'il soit, et lui seul : iterion ne suit pas le
+/// mandataire du poste.
 #[test]
-fn les_ports_viennent_du_service_et_du_mandataire() {
-    let of = |service: &str, set: &[(&str, &str)]| ports(service, &envs(set)).unwrap();
-    assert_eq!(of("https://service.test/v1", &[]), [443]);
-    assert_eq!(of("https://service.test:8443", &[]), [8443]);
-    let service = "https://service.test";
-    for (proxy, port) in [
-        ("http://mandataire.test:3128", 3128),
-        ("mandataire.test:3128", 3128),
-        ("http://agent:secret@mandataire.test:8080/", 8080),
-        ("http://mandataire.test", 80),
-        ("socks5://mandataire.test", 1080),
-    ] {
-        assert_eq!(of(service, &[("https_proxy", proxy)]), [port.min(443), port.max(443)], "{proxy}");
-    }
-    assert_eq!(of(service, &[("HTTP_PROXY", "mandataire.test:3128"), ("HTTPS_PROXY", "")]), [443]);
-    assert_eq!(of(service, &[("HTTPS_PROXY", "http://mandataire.test:quoi")]), [443]);
+fn le_port_ouvert_est_celui_du_service() {
+    let port = |service: &str, set: &[(&str, &str)]| {
+        Bounds::workflow(Path::new("/usr/bin/env"), Path::new("/travail"), service, &envs(set)).unwrap().port
+    };
+    assert_eq!(port("https://service.test/v1", &[]), Some(443));
+    assert_eq!(port("https://service.test:8443", &[]), Some(8443));
+    assert_eq!(port("https://service.test", &[("HTTPS_PROXY", "http://mandataire.test:3128")]), Some(443));
 }
 
 /// Les bornes d'un vrai binaire : rien du dossier personnel, et les
@@ -288,5 +355,5 @@ fn les_bornes_d_un_workflow_ne_nomment_que_le_systeme() {
     assert_eq!(bounds.read, [SYSTEM.iter().map(PathBuf::from).collect(), named].concat());
     assert_eq!((bounds.work.as_deref(), bounds.script), (Some(Path::new("/travail")), None));
     let version = Bounds::version(Path::new("/moteurs/iterion-1/iterion"));
-    assert_eq!((version.work, version.ports), (None, vec![]));
+    assert_eq!((version.work, version.port), (None, None));
 }

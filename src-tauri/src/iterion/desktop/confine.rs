@@ -1,5 +1,5 @@
 //! Lancer iterion confiné par le système (#1316, ADR 0003). Linux : Landlock,
-//! et un filtre d'appels système pour les prises (`confine/sockets.rs`).
+//! et un filtre d'appels système (`confine/syscalls.rs`).
 //!
 //! [`Bounds`] dit ce qu'iterion peut toucher ; le noyau lui refuse le reste, à
 //! lui et à tout ce qu'il lance. Un système qui ne sait pas poser ces bornes ne
@@ -14,7 +14,10 @@
 //! - l'adresse jointe : Landlock filtre les ports TCP, pas les hôtes ;
 //! - UDP : Landlock ne le filtre qu'à partir de Linux 7.2, et il n'est pas
 //!   demandé ici ;
-//! - le nom, la taille et les dates d'un fichier, que `stat` rend toujours.
+//! - ce que `stat` et `readlink` rendent toujours, contenu exclu : si un chemin
+//!   existe, sa taille, ses dates, la cible d'un lien ;
+//! - les droits d'un fichier de l'agent, qu'iterion peut refermer, pas ouvrir à
+//!   un autre compte.
 
 use std::{
     ffi::OsString,
@@ -29,7 +32,7 @@ use landlock::{
 };
 use url::Url;
 
-mod sockets;
+mod syscalls;
 
 /// Le refus d'un système qui ne sait pas confiner iterion.
 const UNSUPPORTED: &str = "Ce système ne permet pas de confiner le moteur de synthèse (iterion)\u{a0}: il faut Linux 6.7 ou plus récent, avec Landlock actif.";
@@ -67,8 +70,8 @@ pub(super) struct Bounds {
     read: Vec<PathBuf>,
     /// Le dossier d'exécution : tout s'y lit et s'y écrit, rien ne s'y lance.
     work: Option<PathBuf>,
-    /// Les ports TCP qui peuvent être joints.
-    ports: Vec<u16>,
+    /// Le seul port TCP qui peut être joint, celui du service.
+    port: Option<u16>,
     /// Ce qu'un faux iterion d'essai, un script `sh`, demande en plus.
     #[cfg(test)]
     script: Option<PathBuf>,
@@ -81,21 +84,23 @@ impl Bounds {
             engine: engine.to_owned(),
             read: engine.parent().map(Path::to_owned).into_iter().collect(),
             work: None,
-            ports: Vec::new(),
+            port: None,
             #[cfg(test)]
             script: script(engine),
         }
     }
 
     /// iterion exécute un workflow dans `work` et joint `service`, l'adresse de
-    /// son service de modèles, par le mandataire que `envs` lui donne s'il y en a un.
+    /// son service de modèles, sans mandataire : il n'en suit aucun. `envs` est
+    /// l'environnement qu'il reçoit.
     pub(super) fn workflow(engine: &Path, work: &Path, service: &str, envs: &[(OsString, OsString)]) -> Result<Self> {
         let named = CERTIFICATES.iter().flat_map(|name| variable(envs, name)).flat_map(std::env::split_paths);
+        let port = Url::parse(service).context("adresse du service")?.port_or_known_default();
         Ok(Self {
             engine: engine.to_owned(),
             read: SYSTEM.iter().map(PathBuf::from).chain(named).collect(),
             work: Some(work.to_owned()),
-            ports: ports(service, envs)?,
+            port: Some(port.context("adresse du service sans port")?),
             #[cfg(test)]
             script: script(engine),
         })
@@ -105,31 +110,6 @@ impl Bounds {
 /// Les valeurs que `envs` donne à `name`, quelle que soit la casse du nom.
 fn variable<'a>(envs: &'a [(OsString, OsString)], name: &str) -> impl Iterator<Item = &'a OsString> {
     envs.iter().filter(move |(given, _)| given.eq_ignore_ascii_case(name)).map(|(_, value)| value)
-}
-
-/// Les ports à ouvrir : celui de `service`, et celui du mandataire qu'iterion
-/// prend pour ce genre d'adresse. Un hôte exclu du mandataire (`NO_PROXY`) se
-/// joint sans lui : les deux ports sont toujours permis.
-fn ports(service: &str, envs: &[(OsString, OsString)]) -> Result<Vec<u16>> {
-    let url = Url::parse(service).context("adresse du service")?;
-    let mut ports = vec![url.port_or_known_default().context("adresse du service sans port")?];
-    let proxy = if url.scheme() == "https" { "HTTPS_PROXY" } else { "HTTP_PROXY" };
-    for value in variable(envs, proxy).filter(|value| !value.is_empty()) {
-        match value.to_str().and_then(proxy_port) {
-            Some(port) => ports.push(port),
-            // La valeur peut porter un mot de passe : le journal ne la dit pas.
-            None => tracing::warn!("iterion : {proxy} est illisible, son port reste fermé"),
-        }
-    }
-    ports.sort_unstable();
-    ports.dedup();
-    Ok(ports)
-}
-
-/// Le port d'un mandataire, écrit avec ou sans son protocole (`http` par défaut).
-fn proxy_port(value: &str) -> Option<u16> {
-    let url = if value.contains("://") { Url::parse(value) } else { Url::parse(&format!("http://{value}")) }.ok()?;
-    url.port_or_known_default().or_else(|| url.scheme().starts_with("socks5").then_some(1080))
 }
 
 /// Pourquoi ce système ne lance pas iterion : il ne sait pas le confiner.
@@ -182,8 +162,8 @@ fn rules(bounds: &Bounds) -> Result<RulesetCreated> {
     if let Some(work) = &bounds.work {
         rules = allow(rules, work, AccessFs::from_all(REQUIRED) & !BitFlags::from(AccessFs::Execute))?;
     }
-    for port in &bounds.ports {
-        rules = rules.add_rule(NetPort::new(*port, AccessNet::ConnectTcp)).context("port permis à iterion")?;
+    if let Some(port) = bounds.port {
+        rules = rules.add_rule(NetPort::new(port, AccessNet::ConnectTcp)).context("port permis à iterion")?;
     }
     #[cfg(test)]
     if let Some(home) = &bounds.script {
@@ -199,13 +179,13 @@ fn rules(bounds: &Bounds) -> Result<RulesetCreated> {
 /// Lance `command` dans les bornes de `bounds`, posées avant son premier pas.
 /// Une borne que le noyau ne pose pas est une erreur, et rien n'est lancé.
 pub(super) fn spawn(mut command: Command, bounds: &Bounds) -> Result<Child> {
-    let (rules, sockets) = (rules(bounds)?, sockets::Filter::new()?);
+    let (rules, syscalls) = (rules(bounds)?, syscalls::Filter::new()?);
     let launching = std::thread::Builder::new().name("iterion-confine".to_owned()).spawn(move || {
         let status = rules.restrict_self().context("confinement d'iterion")?;
         if status.ruleset == RulesetStatus::NotEnforced || !status.no_new_privs {
             bail!(UNSUPPORTED);
         }
-        sockets.apply()?;
+        syscalls.apply()?;
         command.spawn().context("lancement d'iterion")
     });
     launching
