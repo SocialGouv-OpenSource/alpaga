@@ -242,6 +242,11 @@ jobs:
       - uses: ./.github/actions/rust
       - name: Les essais
         run: cargo test --locked --manifest-path prototypes/mini/Cargo.toml --target-dir cible
+      - name: Les défauts
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[défauts]') }}
+        run: python prototypes/mini/defauts.py
+        env:
+          PYTHONUTF8: "1"
       - name: clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --locked --all-targets --manifest-path prototypes/mini/Cargo.toml --target-dir cible -- -D warnings

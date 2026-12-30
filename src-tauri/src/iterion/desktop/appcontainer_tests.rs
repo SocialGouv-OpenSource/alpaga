@@ -10,7 +10,10 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE};
+use windows::Win32::{
+    Security::{GetTokenInformation, TOKEN_QUERY, TokenCapabilities},
+    System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_TERMINATE},
+};
 
 use super::{super::workflow::tests::Dir, *};
 
@@ -69,6 +72,7 @@ fn sonde() {
         ("lire le trousseau", if secret.is_ok() { "permis" } else { "refusé" }.to_owned()),
         ("arrêter un autre programme", kill(u32::try_from(asked["pid"].as_u64().unwrap()).unwrap())),
     ]);
+    report["capacités"] = json!(capabilities());
     // L'enfant refait les mêmes gestes, sans enfant à son tour.
     if asked["enfant"] == json!(true) {
         let mut again = asked.clone();
@@ -77,6 +81,19 @@ fn sonde() {
         report["enfant"] = told(&child.stdin(Stdio::piped()).output().unwrap().stdout);
     }
     println!("\n{REPORT}{report}");
+}
+
+/// Combien de capacités Windows a données à ce processus. Internet en est une.
+fn capabilities() -> u32 {
+    let (mut token, mut said, mut length) = (HANDLE::default(), [0_u32; 256], 0);
+    // SAFETY : `said` reçoit au plus sa propre taille ; Windows y met d'abord leur nombre.
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).unwrap();
+        let _token = OwnedHandle::from_raw_handle(token.0);
+        let place = Some(said.as_mut_ptr().cast());
+        GetTokenInformation(token, TokenCapabilities, place, size(&said), &mut length).unwrap();
+    }
+    said[0]
 }
 
 /// Un programme qui en lance un autre, puis dort : tous deux gardent la sortie.
@@ -177,7 +194,7 @@ fn dans_le_conteneur_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     let (free, confined) = (bench.probe(false), bench.probe(true));
     secret.delete_credential().unwrap();
     let open = ["lire dedans", "écrire dedans", "écrire ses fichiers temporaires"];
-    for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| *gesture != "enfant") {
+    for (gesture, said) in free.as_object().unwrap().iter().filter(|(_, said)| said.is_string()) {
         for said in [said, &free["enfant"][gesture]] {
             assert_eq!(said, "permis", "témoin hors du conteneur : {gesture} : {free}");
         }
@@ -186,6 +203,7 @@ fn dans_le_conteneur_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
             assert_eq!(who[gesture], expected, "{gesture} : {confined}");
         }
     }
+    assert_eq!((&free["capacités"], &confined["capacités"]), (&json!(0), &json!(1)), "internet, et lui seul");
     assert_eq!(fs::read(bench.outside.0.join("temoin")).unwrap(), b"dehors");
     // iterion y met ses fichiers temporaires : son dossier part avec le conteneur, et
     // personne n'en a un autre tant que nous tenons le verrou.

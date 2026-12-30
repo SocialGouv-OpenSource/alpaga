@@ -1,0 +1,56 @@
+"""Remet des défauts dans les bacs, un par un : l'essai nommé doit rougir. Restaure toujours le fichier."""
+import pathlib, subprocess, sys
+D = pathlib.Path(__file__).parents[2] / "src-tauri/src/iterion/desktop"
+BAC = "dans_le_bac_rien_ne_se_touche"
+MAC = [
+    ("tout permis", "seatbelt.sb", "(deny default)", "(allow default)", BAC),
+    ("tout se lance", "seatbelt.sb", '(allow process-exec (literal (param "MOTEUR")))', "(allow process-exec)", BAC),
+    ("signaux à tous", "seatbelt.sb", "(allow signal (target same-sandbox))", "(allow signal)", BAC),
+    ("tout se lit", "seatbelt.sb", "(allow file-read-metadata)", "(allow file-read*)", BAC),
+    ("fichiers verrouillés", "seatbelt-workflow.sb", "(deny file-write-flags file-write-acl)\n", "", BAC),
+    ("tout se joint", "seatbelt-workflow.sb", '(remote tcp (param "SERVICE"))', "(remote ip)", BAC),
+    ("tous les ports", "seatbelt.rs", 'format!("*:{port}")', 'format!("*:*{}", if port == 0 { "0" } else { "" })', BAC),
+    ("tous les services", "seatbelt-workflow.sb", "(allow mach-lookup\n", "(allow mach-lookup)\n(allow mach-lookup\n", BAC),
+    ("lien non suivi", "seatbelt.rs", "path.canonicalize()", "std::path::absolute(path)", BAC),
+    ("sans bac", "seatbelt.rs", '    ensure!(command.get_program() == SANDBOX, "iterion ne se lance pas hors de son bac");\n',
+     '    ensure!(!command.get_program().is_empty(), "rien");\n', "une_commande_sans_bac"),
+    ("la version a les droits d'un workflow", "seatbelt.rs", "Self::new(engine, VERSION,", "let _ = VERSION;\n        Self::new(engine, WORKFLOW,", "les_bornes_disent"),
+]
+BAC_W = "dans_le_conteneur_rien_ne_se_touche"
+WINDOWS = [
+    ("sans conteneur", "appcontainer.rs", "        attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;\n",
+     "        let _ = (PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security);\n", BAC_W),
+    ("droits du dossier ouverts", "appcontainer.rs", "FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD",
+     "windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS | DELETE | FILE_DELETE_CHILD", BAC_W),
+    ("lancer dans le dossier", "appcontainer.rs", "FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD",
+     "FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE | FILE_DELETE_CHILD", BAC_W),
+    ("écrire à côté d'iterion", "appcontainer.rs", "FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0)", "FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0 | FILE_GENERIC_EXECUTE.0)", BAC_W),
+    ("le conteneur reste", "appcontainer.rs", "            std::thread::sleep(Duration::from_millis(10));\n        }\n        if let Err(e) = delete() {",
+     "            std::thread::sleep(Duration::from_millis(10));\n        }\n        if let Err(e) = Ok::<(), anyhow::Error>(()) {", BAC_W),
+    ("hors du travail", "appcontainer.rs", "        attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;\n",
+     "        let _ = (PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs);\n", "l_arret_emporte"),
+    ("la lettre reste", "appcontainer.rs", "        if let Err(e) = unsafe { DefineDosDeviceW(flags, &self.name, &self.target) } {",
+     "        if let Err(e) = unsafe { DefineDosDeviceW(flags, &self.name, &HSTRING::from(\"ailleurs\")) } {", "la_lettre_montre"),
+    ("la lettre d'un plantage reste", "appcontainer.rs", "work.parent().is_some_and(|runs| below(&target, runs))",
+     "work.parent().is_some_and(|runs| below(&target, runs) && false)", "la_lettre_montre"),
+    ("sans internet", "appcontainer.rs", "        CapabilityCount: u32::try_from(capabilities.len())?,\n", "        CapabilityCount: 0,\n", BAC_W),
+    ("guillemet nu", "appcontainer.rs", "line.extend(std::iter::repeat_n(back, slashes + 1));", "line.extend(std::iter::repeat_n(back, slashes));", "la_ligne_de_commande"),
+]
+def essais(nom):
+    return subprocess.run(["cargo", "test", "--locked", "--lib", "--manifest-path", "prototypes/mini/Cargo.toml", "--target-dir", "cible", "--", nom],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+vus, tous = 0, WINDOWS if sys.platform == "win32" else MAC
+for nom, fichier, avant, apres, essai in tous:
+    f = D / fichier; tel = f.read_bytes(); s = tel.decode()
+    assert s.count(avant) == 1, (nom, s.count(avant))
+    try:
+        f.write_bytes(s.replace(avant, apres).encode()); r = essais(essai)
+    finally:
+        f.write_bytes(tel)
+    sorti = r.stdout + r.stderr
+    dit = "ATTRAPÉ" if "test result: FAILED" in sorti else "ne compile pas" if "error" in sorti and "test result" not in sorti else "PAS ATTRAPÉ"
+    vus += dit == "ATTRAPÉ"
+    raison = next((l for l in sorti.splitlines() if "left == right" in l or l.startswith("error") or "bornes" in l), "")
+    print(f"{dit:15} {nom} : {raison[:150]}", flush=True)
+print(f"{vus} défauts attrapés sur {len(tous)}")
+sys.exit(vus != len(tous))
