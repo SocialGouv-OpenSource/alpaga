@@ -15,9 +15,7 @@
 //! - UDP : Landlock ne le filtre qu'à partir de Linux 7.2, et il n'est pas
 //!   demandé ici ;
 //! - ce que `stat` et `readlink` rendent toujours, contenu exclu : si un chemin
-//!   existe, sa taille, ses dates, la cible d'un lien ;
-//! - les droits d'un fichier de l'agent, qu'iterion peut mettre à 0600 ou 0700,
-//!   pas ouvrir à un autre compte.
+//!   existe, sa taille, ses dates, la cible d'un lien.
 
 use std::{
     ffi::OsString,

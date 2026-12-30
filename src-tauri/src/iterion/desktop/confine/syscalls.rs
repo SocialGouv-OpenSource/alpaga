@@ -191,17 +191,27 @@ const ASTRAY: i32 = libc::CLONE_NEWNS
     | libc::CLONE_NEWNET
     | libc::CLONE_PARENT;
 
-/// Le filtre, prêt à être posé.
-pub(super) struct Filter(BpfProgram);
+/// Les filtres, prêts à être posés. Le noyau suit le plus sévère des deux.
+pub(super) struct Filter {
+    /// Répond « fait » à ce qui ne doit rien faire.
+    pretended: BpfProgram,
+    /// Dit ce qui est permis.
+    permitted: BpfProgram,
+}
 
 impl Filter {
     pub(super) fn new() -> Result<Self> {
-        program().map(Self).context("filtre des appels d'iterion")
+        let filters = || Ok::<_, BackendError>(Self { pretended: pretended()?, permitted: permitted()? });
+        filters().context("filtre des appels d'iterion")
     }
 
-    /// Pose le filtre sur le fil qui l'appelle et sur ce qu'il lancera.
+    /// Pose les filtres sur le fil qui l'appelle et sur ce qu'il lancera.
     pub(super) fn apply(&self) -> Result<()> {
-        apply_filter(&self.0).context("filtre des appels d'iterion")
+        // Le second ne permet plus d'en poser un.
+        for filter in [&self.pretended, &self.permitted] {
+            apply_filter(filter).context("filtre des appels d'iterion")?;
+        }
+        Ok(())
     }
 }
 
@@ -210,15 +220,35 @@ fn bits(constant: i32) -> u64 {
     constant.unsigned_abs().into()
 }
 
-fn program() -> Result<BpfProgram, BackendError> {
+/// Les conditions d'une règle : la place d'un argument, une comparaison, une valeur.
+fn rule(conditions: &[(u8, SeccompCmpOp, u64)]) -> Result<SeccompRule, BackendError> {
+    let conditions =
+        conditions.iter().cloned().map(|(place, op, value)| SeccompCondition::new(place, Dword, op, value));
+    SeccompRule::new(conditions.collect::<Result<_, _>>()?)
+}
+
+/// Les droits qu'iterion pose sur ses propres fichiers, réservés à l'agent : il
+/// s'arrête si l'appel échoue. Landlock ne juge pas ce geste, où que soit le
+/// fichier : permis, il fermerait à l'agent son propre dossier personnel (0600
+/// sur un dossier). Il répond donc « fait », et rien ne change. Tout autre droit
+/// est refusé ; iterion demande aussi 0644 et 0775, et s'en passe.
+fn own_modes() -> Result<BTreeMap<i64, Vec<SeccompRule>>, BackendError> {
+    MODES
+        .iter()
+        .map(|(call, place)| Ok((*call, vec![rule(&[(*place, Eq, 0o600)])?, rule(&[(*place, Eq, 0o700)])?])))
+        .collect()
+}
+
+fn pretended() -> Result<BpfProgram, BackendError> {
+    let arch = TargetArch::try_from(std::env::consts::ARCH)?;
+    SeccompFilter::new(own_modes()?, SeccompAction::Allow, SeccompAction::Errno(0), arch)?.try_into()
+}
+
+fn permitted() -> Result<BpfProgram, BackendError> {
     // Un appel sans règle est permis ; avec des règles, il l'est si l'une tient.
-    let mut permitted: BTreeMap<i64, Vec<SeccompRule>> =
-        ALLOWED.iter().chain(OLDER).map(|call| (*call, vec![])).collect();
-    let rule = |conditions: &[(u8, SeccompCmpOp, u64)]| {
-        let conditions =
-            conditions.iter().cloned().map(|(place, op, value)| SeccompCondition::new(place, Dword, op, value));
-        SeccompRule::new(conditions.collect::<Result<_, _>>()?)
-    };
+    // Ceux de `own_modes` ne passent ici que pour recevoir l'autre réponse.
+    let mut permitted = own_modes()?;
+    permitted.extend(ALLOWED.iter().chain(OLDER).map(|call| (*call, vec![])));
     let mut allow = |call: i64, rules: &[&[(u8, SeccompCmpOp, u64)]]| -> Result<(), BackendError> {
         permitted.insert(call, rules.iter().map(|conditions| rule(conditions)).collect::<Result<_, _>>()?);
         Ok(())
@@ -243,12 +273,6 @@ fn program() -> Result<BpfProgram, BackendError> {
     allow(libc::SYS_sendto, &[&[(3, connected.clone(), 0)]])?;
     allow(libc::SYS_sendmsg, &[&[(2, connected.clone(), 0)]])?;
     allow(libc::SYS_sendmmsg, &[&[(3, connected, 0)]])?;
-    // Les deux seuls droits réservés à l'agent qu'iterion demande. Il demande aussi
-    // 0644 et 0775, et se passe du refus. Landlock ne juge pas ce geste, où que
-    // soit le fichier : tout droit qui l'ouvrirait à un autre compte est refusé.
-    for (call, place) in MODES {
-        allow(*call, &[&[(*place, Eq, 0o600)], &[(*place, Eq, 0o700)]])?;
-    }
     allow(libc::SYS_clone, &[&[(0, MaskedEq(bits(ASTRAY)), 0)]])?;
     // Go interrompt ses propres fils par SIGURG, qu'un autre programme ignore.
     // Landlock ne retient ce signal qu'à partir de Linux 6.12.

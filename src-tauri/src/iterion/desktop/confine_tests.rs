@@ -222,8 +222,14 @@ impl Bench {
         Self { inside, outside, program, allowed: listener(), denied: listener(), _sockets }
     }
 
+    /// Les droits du fichier du dossier interdit.
+    fn mode(&self) -> u32 {
+        fs::metadata(self.outside.0.join("temoin")).unwrap().permissions().mode() & 0o777
+    }
+
     /// Ce que la sonde a pu faire, confinée ou non, et son enfant avec elle.
     fn probe(&self, confined: bool) -> Value {
+        fs::set_permissions(self.outside.0.join("temoin"), Permissions::from_mode(0o644)).unwrap();
         for child in [true, false] {
             fs::write(self.outside.0.join(format!("à-effacer-{child}")), "x").unwrap();
         }
@@ -259,6 +265,7 @@ impl Bench {
 fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     let bench = Bench::new();
     let free = bench.probe(false);
+    assert_eq!(bench.mode(), 0o700, "témoin hors du bac : le dernier droit posé");
     for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| *gesture != "enfant") {
         for said in [said, &free["enfant"][gesture]] {
             let unsure = UNSURE.contains(&gesture.as_str()) && said != "refusé";
@@ -318,7 +325,8 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
 #[test]
 fn le_bac_laisse_ce_dont_iterion_a_besoin() {
     let confined = Bench::new().probe(true);
-    for gesture in ["port permis", "refermer un fichier par son dossier", "refermer un dossier"] {
+    for gesture in ["port permis", "refermer un fichier", "refermer un fichier par son dossier", "refermer un dossier"]
+    {
         assert_eq!(confined[gesture], "permis", "{gesture} : {confined}");
     }
     for gesture in
@@ -328,11 +336,22 @@ fn le_bac_laisse_ce_dont_iterion_a_besoin() {
     }
 }
 
+/// iterion s'arrête si on lui refuse de fermer ses fichiers aux autres comptes. Le
+/// bac répond « fait », et rien ne change : permis, le même geste sur le dossier
+/// personnel de l'agent le lui fermerait.
+#[test]
+fn dans_le_bac_les_droits_d_un_fichier_ne_changent_pas() {
+    let bench = Bench::new();
+    let confined = bench.probe(true);
+    assert_eq!(confined["refermer un fichier"], "permis", "{confined}");
+    assert_eq!(bench.mode(), 0o644, "les droits d'un fichier de l'agent ont changé");
+}
+
 /// Les limites écrites en tête du module : ce qui reste permis dans le bac.
 #[test]
-fn le_bac_laisse_udp_stat_et_refermer_un_fichier() {
+fn le_bac_laisse_udp_et_stat() {
     let confined = Bench::new().probe(true);
-    for gesture in ["udp", "stat dehors", "refermer un fichier"] {
+    for gesture in ["udp", "stat dehors"] {
         assert_eq!(confined[gesture], "permis", "{gesture} : {confined}");
     }
 }
