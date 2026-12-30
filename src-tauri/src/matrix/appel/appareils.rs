@@ -155,22 +155,18 @@ impl Devices {
 
     /// Relit sur le serveur les comptes de ces appareils, au plus [`READ`] chacun, tous à
     /// la fois. Une relecture ratée (délai, réseau) ne compte pas : une prochaine clé la
-    /// retente.
-    async fn read(&mut self, unknown: &[(OwnedUserId, OwnedDeviceId)]) {
+    /// retente. Rend les comptes restés sans réponse.
+    async fn read(&mut self, unknown: &[(OwnedUserId, OwnedDeviceId)]) -> BTreeSet<OwnedUserId> {
         let done = |pair| self.read.contains(pair) || self.tried.contains(pair);
         let users: BTreeSet<&OwnedUserId> = unknown.iter().filter(|pair| !done(pair)).map(|(user, _)| user).collect();
         let encryption = self.room.client().encryption();
         let queries = users.iter().map(|user| tokio::time::timeout(READ, encryption.request_user_identity(user)));
         let answers = join_all(queries).await;
-        let asked = users.len();
-        let answered: BTreeSet<&OwnedUserId> = users
-            .into_iter()
-            .zip(answers)
-            .filter(|(_, answer)| matches!(answer, Ok(Ok(_))))
-            .map(|(user, _)| user)
-            .collect();
-        if answered.len() < asked {
-            tracing::warn!("appel : appareils de {} compte(s) pas relus", asked - answered.len());
+        let (answered, silent): (Vec<_>, Vec<_>) =
+            users.into_iter().zip(answers).partition(|(_, answer)| matches!(answer, Ok(Ok(_))));
+        let answered: BTreeSet<&OwnedUserId> = answered.into_iter().map(|(user, _)| user).collect();
+        if !silent.is_empty() {
+            tracing::warn!("appel : appareils de {} compte(s) pas relus", silent.len());
         }
         // Une réponse sans l'appareil (serveur de son compte injoignable) ne compte pas non plus.
         for pair in unknown.iter().filter(|(user, _)| answered.contains(user)) {
@@ -178,6 +174,7 @@ impl Devices {
                 self.read.insert(pair.clone());
             }
         }
+        silent.into_iter().map(|(user, _)| user.clone()).collect()
     }
 
     /// Parmi ces appareils restés inconnus, ceux que leur serveur ne montre pas alors qu'il
@@ -227,7 +224,9 @@ impl Devices {
                 unknown.push((user.clone(), device.clone()));
             }
         }
-        self.read(&unknown).await;
+        // Un compte resté sans réponse n'est pas redemandé : la file attendrait deux fois.
+        let silent = self.read(&unknown).await;
+        unknown.retain(|(user, _)| !silent.contains(user));
         let gone = self.gone(&unknown).await;
         self.unread.clear();
         let mut kept = Map::new();
