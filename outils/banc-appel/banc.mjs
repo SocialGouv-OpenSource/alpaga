@@ -577,6 +577,87 @@ try {
     check("chiffrée de nouveau, elle revient", await until(async () => !(await tileOf("p0", "sans chiffrement"))), await tiles("p0"));
   }
 
+  console.log("== Un écran partagé");
+  const share = (name, on) => frames[name].evaluate((yes) => window.banc.share(yes), on);
+  /** Les vignettes d'écran : leur nom, la teinte au milieu de l'image, et leurs sons. */
+  const screens = (name) =>
+    frames[name].locator("#screens li").evaluateAll((list) =>
+      list.map((tile) => {
+        const video = tile.querySelector("video");
+        const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+        if (video?.videoWidth) pen.drawImage(video, video.videoWidth / 2, video.videoHeight / 2, 1, 1, 0, 0, 1, 1);
+        const [r, g, b] = pen.getImageData(0, 0, 1, 1).data;
+        return { name: tile.querySelector("b").textContent, yellow: r > 150 && g > 130 && b < 100, sounds: tile.querySelectorAll("audio").length };
+      }),
+    );
+  /** `count` écrans jaunes, chacun avec son son s'il y en a un à entendre. */
+  const shows = async (said, name, count) => {
+    const good = await until(async () => {
+      const list = await screens(name);
+      return list.length === count && list.every((one) => one.yellow && one.name.startsWith("Écran de ") && one.sounds === (real ? 1 : 0));
+    });
+    check(said, good, { screens: await screens(name), tiles: await tiles(name) });
+  };
+  const announced = (name) => frames[name].locator("#announce").innerText();
+  const counted = async (name) => [(await tiles(name)).length, await frames[name].locator("#head-count").innerText()];
+
+  const people = await counted("p0");
+  await share("p2", true);
+  await shows("p0 voit l'écran de p2 dans sa propre vignette", "p0", 1);
+  await shows("p1 aussi", "p1", 1);
+  check("et le lecteur d'écran l'apprend", await until(async () => (await announced("p0")).includes("partage son écran")), await announced("p0"));
+  await sees("p0", "p2");
+  check("l'écran ne compte pas comme une personne", String(await counted("p0")) === String(people), { people, now: await counted("p0") });
+  await share("p1", true);
+  await shows("deux partages : deux vignettes d'écran", "p0", 2);
+  await share("p1", false);
+  await shows("p1 arrête : il n'en reste qu'une", "p0", 1);
+  check("l'arrêt est annoncé", await until(async () => (await announced("p0")).includes("ne partage plus son écran")), await announced("p0"));
+
+  /** L'écran entier à l'écran, ses commandes en dessous. */
+  const whole = () =>
+    frames.p0.evaluate(() => {
+      const list = document.getElementById("screens");
+      const video = list.querySelector("video");
+      const seen = video.getBoundingClientRect();
+      const controls = document.getElementById("controls").getBoundingClientRect();
+      return {
+        fit: getComputedStyle(video).objectFit,
+        width: Math.round(seen.width),
+        across: list.clientWidth,
+        above: seen.bottom <= controls.top + 0.5,
+        controls: controls.bottom <= innerHeight + 0.5,
+      };
+    });
+  const tall = (height) => page.$eval('iframe[name^="p0|"]', (frame, size) => frame.setAttribute("height", size), height);
+  for (const [width, height] of [[420, 640], [1200, 600], [320, 640]]) {
+    await wide(width);
+    await tall(height);
+    await pause(700);
+    const seen = await whole();
+    check(
+      `à ${width} points de large, l'écran prend la largeur, entier, au-dessus des commandes`,
+      seen.fit === "contain" && seen.width >= seen.across - 30 && seen.above && seen.controls,
+      seen,
+    );
+  }
+  check("à 320 points de large avec un écran, rien ne dépasse", (await overflow()).length === 0, await overflow());
+  await wide(420);
+  await tall(640);
+
+  if (!real) {
+    const bare = await identity("p2");
+    await frames.p0.evaluate((who) => window.banc.announceBare(who, true), bare);
+    check("un écran reçu en clair n'a plus de vignette", await until(async () => (await screens("p0")).length === 0), await screens("p0"));
+    check("la vignette de la personne dit pourquoi", (await tileOf("p0", "sans chiffrement"))?.includes("@carlg"), await tiles("p0"));
+    await frames.p0.evaluate((who) => window.banc.announceBare(who, false), bare);
+    await shows("chiffré de nouveau, l'écran revient", "p0", 1);
+  }
+  await share("p2", false);
+  await shows("p2 arrête : plus d'écran", "p0", 0);
+  // Gardé pendant la suite : p2 le trouvera en revenant.
+  await share("p0", true);
+
   console.log("== Quelqu'un part et revient");
   const gone = await identity("p2");
   await click("p2", "leave");
@@ -588,6 +669,9 @@ try {
   await sees("p0", "p2");
   await sees("p2", "p1");
   check("sous la même identité", (await identity("p2")) === gone);
+  await shows("p2 trouve en entrant l'écran que p0 partageait déjà", "p2", 1);
+  await share("p0", false);
+  await shows("p0 arrête : plus d'écran", "p2", 0);
 
   const others = (name) => NAMES.filter((other) => other !== name);
   const state = async (name) => ({

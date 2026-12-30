@@ -1,16 +1,18 @@
 // La page avec son vrai `media.ts`, face à un vrai serveur LiveKit lancé par le banc : ici on ne
 // fait que regarder la salle qu'elle ouvre.
 
-import { Room, RoomEvent, type BaseKeyProvider, type RemoteTrack } from "livekit-client";
+import { Room, RoomEvent, Track, type BaseKeyProvider, type RemoteTrack } from "livekit-client";
 import { fetchSeat, joinRoom as realJoin } from "../../src/page-appel/media";
-import { isTint, measure, middle, source, spoil } from "./sonde";
+import { isTint, measure, middle, screenPicture, source, spoil } from "./sonde";
 import FramesWorker from "./trames?worker";
 
 export { fetchSeat };
 
-/** Les pistes reçues d'un participant, par leurs récepteurs. */
+/** Le son et la caméra reçus d'un participant, par leurs récepteurs : l'écran se regarde dans la page. */
 const receivers = (room: Room, identity: string) =>
-  [...(room.getParticipantByIdentity(identity)?.trackPublications.values() ?? [])].map((publication) => (publication.track as RemoteTrack | undefined)?.receiver);
+  [...(room.getParticipantByIdentity(identity)?.trackPublications.values() ?? [])]
+    .filter(({ source }) => source === Track.Source.Camera || source === Track.Source.Microphone)
+    .map((publication) => (publication.track as RemoteTrack | undefined)?.receiver);
 
 export async function joinRoom(keyProvider: BaseKeyProvider, seat: { url: string; jwt: string }, broken: () => void): Promise<Room> {
   const room = await realJoin(keyProvider, seat, broken).catch((error: Error) => {
@@ -20,7 +22,19 @@ export async function joinRoom(keyProvider: BaseKeyProvider, seat: { url: string
   });
   const errors: string[] = [];
   room.on(RoomEvent.EncryptionError, (error) => errors.push(error.message));
+  let shared: MediaStreamTrack[] = [];
+  /** Partage un écran et son son, ou arrête : la page ne le fait pas elle-même. */
+  const share = async (on: boolean) => {
+    if (!on) {
+      for (const track of shared) await room.localParticipant.unpublishTrack(track);
+      return;
+    }
+    shared = [screenPicture(), source("audio")];
+    await room.localParticipant.publishTrack(shared[0], { source: Track.Source.ScreenShare });
+    await room.localParticipant.publishTrack(shared[1], { source: Track.Source.ScreenShareAudio });
+  };
   (window as unknown as { banc: unknown }).banc = {
+    share,
     localParticipant: room.localParticipant,
     errors,
     state: () => room.state,

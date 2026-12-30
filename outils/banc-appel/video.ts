@@ -7,7 +7,7 @@
 
 import { RoomEvent, Track, type BaseKeyProvider } from "livekit-client";
 import { encryptedRoom, fetchSeat } from "../../src/page-appel/media";
-import { gathered, measure, source, spoil, wake, type Cryptor, type Kind } from "./sonde";
+import { gathered, measure, screenPicture, source, spoil, wake, type Cryptor, type Kind } from "./sonde";
 
 export { fetchSeat };
 
@@ -41,14 +41,18 @@ function shown(sid: string, source: Track.Source, track: MediaStreamTrack): Publ
 /** Jusqu'à cette heure, le serveur vidéo est injoignable pour ce cadre. */
 let unreachable = 0;
 
+/** Les envois d'un cadre à l'autre, dans l'ordre où la connexion les porte. */
+const SLOTS = ["audio", "video", "screen"] as const;
+type Slot = (typeof SLOTS)[number];
+
 /** La fenêtre du banc, où les salles se trouvent. */
 const hub = () => ((window.top as unknown as { salles?: Map<string, BenchRoom> }).salles ??= new Map());
 
 class BenchRoom {
   readonly canPlaybackAudio = true;
   private readonly listeners = new Map<string, ((...args: unknown[]) => void)[]>();
-  private readonly links = new Map<string, { pc: RTCPeerConnection; received: Partial<Record<Kind, RTCRtpReceiver>> }>();
-  private readonly tracks: Partial<Record<Kind, MediaStreamTrack>> = {};
+  private readonly links = new Map<string, { pc: RTCPeerConnection; received: Partial<Record<Slot, RTCRtpReceiver>> }>();
+  private readonly tracks: Partial<Record<Slot, MediaStreamTrack>> = {};
   /** Ce que ce cadre a vu échouer au déchiffrement. */
   readonly errors: string[] = [];
   /** Les participants dont ce cadre reçoit les pistes annoncées en clair. */
@@ -124,7 +128,8 @@ class BenchRoom {
     if (!other || !link) return undefined;
     const published = new Map<string, Publication>();
     for (const [sid, publication] of other.localParticipant.trackPublications) {
-      const receiver = link.received[publication.source === Track.Source.Camera ? "video" : "audio"];
+      const slot = publication.source === Track.Source.Camera ? "video" : publication.source === Track.Source.ScreenShare ? "screen" : "audio";
+      const receiver = link.received[slot];
       if (!receiver) continue;
       published.set(sid, {
         source: publication.source,
@@ -142,8 +147,21 @@ class BenchRoom {
     this.emit(RoomEvent.ParticipantEncryptionStatusChanged);
   }
 
+  /** Le son et la caméra reçus : l'écran se regarde dans la page. */
   received(identity: string) {
-    return measure(Object.values(this.links.get(identity)?.received ?? {}));
+    const received = this.links.get(identity)?.received;
+    return measure([received?.audio, received?.video]);
+  }
+
+  /** Partage un écran, ou arrête : la page ne le fait pas elle-même. */
+  async share(on: boolean): Promise<void> {
+    const sid = `${this.localParticipant.identity}-screen`;
+    const track = (this.tracks.screen ??= screenPicture());
+    if (on) {
+      const which = Track.Source.ScreenShare;
+      this.localParticipant.trackPublications.set(sid, { source: which, isMuted: false, isEncrypted: true, track: shown(sid, which, track) });
+    } else this.localParticipant.trackPublications.delete(sid);
+    for (const { pc } of this.links.values()) await pc.getTransceivers()[2].sender.replaceTrack(on ? track : null);
   }
 
   spoil(identity: string): Promise<void> {
@@ -178,9 +196,9 @@ class BenchRoom {
   private link(identity: string): RTCPeerConnection {
     this.forget(identity);
     const pc = new RTCPeerConnection({ encodedInsertableStreams: true } as RTCConfiguration);
-    const received: Partial<Record<Kind, RTCRtpReceiver>> = {};
-    pc.ontrack = ({ track, receiver }) => {
-      received[track.kind as Kind] = receiver;
+    const received: Partial<Record<Slot, RTCRtpReceiver>> = {};
+    pc.ontrack = ({ track, receiver, transceiver }) => {
+      received[SLOTS[pc.getTransceivers().indexOf(transceiver)]] = receiver;
       void this.cryptor.handleReceiver(receiver, track.id, identity, undefined, false, true);
     };
     this.links.set(identity, { pc, received });
@@ -190,7 +208,7 @@ class BenchRoom {
   /** Pose le chiffrement et la piste sur chaque envoi, le son puis l'image. */
   private async send(pc: RTCPeerConnection): Promise<void> {
     for (const [index, transceiver] of pc.getTransceivers().entries()) {
-      const kind: Kind = index === 0 ? "audio" : "video";
+      const kind = SLOTS[index];
       transceiver.direction = "sendrecv";
       this.cryptor.handleSender(transceiver.sender, `${this.localParticipant.identity}-${kind}-${Math.random()}`);
       const sid = `${this.localParticipant.identity}-${kind}`;
@@ -204,6 +222,7 @@ class BenchRoom {
     // L'autre cadre : ses méthodes s'appellent d'ici, les deux étant de la même origine.
     const pc = this.link(other.localParticipant.identity);
     pc.addTransceiver("audio");
+    pc.addTransceiver("video");
     pc.addTransceiver("video");
     await this.send(pc);
     await pc.setLocalDescription(await pc.createOffer());
