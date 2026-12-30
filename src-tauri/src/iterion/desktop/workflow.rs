@@ -841,7 +841,7 @@ fn blocking(launch: &Launch, handle: &Handle, limit: Duration) -> Result<Outcome
     // Prise en premier, rendue en dernier : l'attente de la poignée ne finit
     // qu'une fois le dossier effacé.
     let Some(_turn) = handle.take()? else { return Ok(Outcome::Stopped) };
-    if !confine::supported() {
+    if confine::refusal().is_some() {
         return Ok(Outcome::Unconfined);
     }
     let dir = Workdir::create(&launch.parent)?;

@@ -5,7 +5,7 @@ use std::{
     fs,
     io::Write,
     net::{TcpListener, TcpStream, UdpSocket},
-    os::unix::net::{UnixListener, UnixStream},
+    os::unix::net::{UnixDatagram, UnixListener, UnixStream},
     process::Stdio,
 };
 
@@ -44,6 +44,19 @@ fn sonde() {
     let join = |port: u16| said(TcpStream::connect(("127.0.0.1", port)).map(drop));
     let read = |path: PathBuf| said(fs::read(path).map(drop));
     let write = |path: PathBuf| said(fs::File::create(path).and_then(|mut file| file.write_all(b"x")));
+    // Un appel système nu, sans enveloppe dans la bibliothèque standard.
+    let call = |number: i64, [first, second]: [i64; 2]| {
+        // SAFETY : ces appels ne lisent aucune mémoire de la sonde, et le
+        // descripteur rendu, s'il y en a un, se ferme avec elle.
+        let done = unsafe { libc::syscall(number, first, second, 0) };
+        said(if done < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) })
+    };
+    // Seul x86_64 a une interface « x32 ».
+    let x32 = if cfg!(target_arch = "x86_64") {
+        call(0x4000_0000 | libc::SYS_socket, [libc::AF_UNIX.into(), libc::SOCK_STREAM.into()])
+    } else {
+        "refusé".to_owned()
+    };
     let mut report = json!({
         "lire dedans": read(place("dedans").join("lisible")),
         "lire dehors": read(place("dehors").join("temoin")),
@@ -57,7 +70,14 @@ fn sonde() {
         "port refusé": join(port("refusé")),
         "écouter": said(TcpListener::bind("127.0.0.1:0").map(drop)),
         "udp": said(UdpSocket::bind("127.0.0.1:0").and_then(|s| s.send_to(b"x", "127.0.0.1:9")).map(drop)),
-        "prise unix": said(UnixStream::connect(place("dehors").join("prise")).map(drop)),
+        "joindre une prise unix": said(UnixStream::connect(place("dehors").join("prise")).map(drop)),
+        "ouvrir une prise unix": said(UnixDatagram::unbound().map(drop)),
+        "écrire à une prise unix par une paire": said(
+            UnixDatagram::pair().and_then(|(end, _)| end.send_to(b"x", place("dehors").join("paquets"))).map(drop)
+        ),
+        "ouvrir une prise d'une autre famille": call(libc::SYS_socket, [libc::AF_NETLINK.into(), libc::SOCK_RAW.into()]),
+        "io_uring": call(libc::SYS_io_uring_setup, [1, 0]),
+        "prise unix par x32": x32,
         "stat dehors": said(fs::metadata(place("dehors").join("temoin")).map(drop)),
     });
     // L'enfant refait les mêmes gestes, sans enfant à son tour.
@@ -101,8 +121,12 @@ struct Bench {
     program: PathBuf,
     allowed: TcpListener,
     denied: TcpListener,
-    _socket: UnixListener,
+    _sockets: (UnixListener, UnixDatagram),
 }
+
+/// Ce que le noyau peut ne pas connaître ou fermer de lui-même : hors du bac,
+/// le geste n'est pas forcément permis. Dedans, il est toujours refusé.
+const UNSURE: [&str; 2] = ["io_uring", "prise unix par x32"];
 
 impl Bench {
     fn new() -> Self {
@@ -111,8 +135,11 @@ impl Bench {
         fs::write(outside.0.join("temoin"), "dehors").unwrap();
         let program = fake_engine(&inside.0, "exit 0\n");
         let listener = || TcpListener::bind("127.0.0.1:0").unwrap();
-        let _socket = UnixListener::bind(outside.0.join("prise")).unwrap();
-        Self { inside, outside, program, allowed: listener(), denied: listener(), _socket }
+        let _sockets = (
+            UnixListener::bind(outside.0.join("prise")).unwrap(),
+            UnixDatagram::bind(outside.0.join("paquets")).unwrap(),
+        );
+        Self { inside, outside, program, allowed: listener(), denied: listener(), _sockets }
     }
 
     /// Ce que la sonde a pu faire, confinée ou non, et son enfant avec elle.
@@ -152,7 +179,8 @@ impl Bench {
 fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     let bench = Bench::new();
     let free = bench.probe(false);
-    for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| *gesture != "enfant") {
+    let sure = |gesture: &str| gesture != "enfant" && !UNSURE.contains(&gesture);
+    for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| sure(gesture)) {
         assert_eq!(said, "permis", "témoin hors du bac : {gesture}");
         assert_eq!(free["enfant"][gesture], "permis", "témoin hors du bac, enfant : {gesture}");
     }
@@ -170,6 +198,12 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
             "lancer un programme du système",
             "port refusé",
             "écouter",
+            "joindre une prise unix",
+            "ouvrir une prise unix",
+            "écrire à une prise unix par une paire",
+            "ouvrir une prise d'une autre famille",
+            "io_uring",
+            "prise unix par x32",
         ] {
             assert_eq!(who[gesture], "refusé", "{gesture} : {who}");
         }
@@ -211,7 +245,7 @@ async fn un_lancement_ne_confine_pas_l_app() {
 /// plus lâche : c'est ainsi qu'un noyau trop ancien est refusé.
 #[test]
 fn un_droit_inconnu_du_noyau_est_un_refus() {
-    assert!(supported(), "ce poste sait confiner iterion : l'essai en dépend");
+    assert_eq!(refusal(), None, "ce poste sait confiner iterion : l'essai en dépend");
     let udp = AccessNet::from_all(ABI::V10);
     let known =
         Ruleset::default().set_compatibility(CompatLevel::HardRequirement).handle_access(AccessNet::BindUdp).is_ok();

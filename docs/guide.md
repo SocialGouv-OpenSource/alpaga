@@ -279,6 +279,8 @@ Sur ordinateur, la Synthèse résume pour vous les messages récents des canaux 
 - vers le service dont vous saisissez l’adresse : le texte des messages des canaux choisis, le nom affiché de leur auteur, le nom du canal et l’heure, avec votre consigne ;
 - vers GitHub : rien de vos messages. Quand Alpaga y télécharge le moteur de synthèse (iterion), GitHub voit l’adresse IP de votre poste, l’heure, qu’il s’agit d’Alpaga (sa version) et, par le fichier demandé, le système de l’ordinateur.
 
+**Sous Linux**, Alpaga enferme le moteur de synthèse : il ne lit pas vos fichiers et n’atteint pas votre trousseau. Il faut pour cela Linux 6.7 ou plus récent. Ubuntu 24.04 et Debian 13 conviennent ; Ubuntu 22.04 convient avec le noyau 6.8 de ses mises à jour, pas avec son noyau d’origine. Sur un système trop ancien, l’assistant le dit, et rien n’est téléchargé.
+
 Les synthèses, vos réglages et la clé du service restent sur l’appareil, chiffrés, et sont effacés à la déconnexion. Vérifiez que votre administration autorise ce service pour ces échanges.
 
 **L’activer.** Dans le menu de votre compte, « Synthèse… » ouvre un assistant en six étapes. « Précédent » et « Suivant » passent de l’une à l’autre ; « Suivant » dit ce qui manque quand il est inactif.

@@ -252,6 +252,9 @@ describe("brouillon de la Synthèse (#1023)", () => {
     expect(stepBlocker(1, draft(), NO_ENGINE, OFF)).toBeNull();
     const unsupported: DigestEngine = { ...NO_ENGINE, state: { supported: false, version: "", size: 0, installed: false } };
     expect(stepBlocker(1, draft(), unsupported, OFF)).toMatch(/^Ce système n’a pas de moteur de synthèse \(iterion\)/);
+    // Un système trop ancien pour le bac (#1316) : la raison du moteur, telle quelle.
+    const tooOld: DigestEngine = { ...unsupported, state: { ...unsupported.state!, refusal: "Il faut Linux 6.7." } };
+    expect(stepBlocker(1, draft(), tooOld, OFF)).toBe("Il faut Linux 6.7. La Synthèse ne peut pas être activée sur ce système.");
 
     expect(stepBlocker(2, draft({ rooms: [] }), ready, OFF)).toBe("Cochez au moins un canal.");
     expect(stepBlocker(2, draft({ rooms: [], scope: "all", allRooms: ["a"] }), ready, OFF)).toBeNull();

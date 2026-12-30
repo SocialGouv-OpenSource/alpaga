@@ -1,19 +1,19 @@
-//! Lancer iterion confiné par le système (#1316, ADR 0003). Linux : Landlock.
+//! Lancer iterion confiné par le système (#1316, ADR 0003). Linux : Landlock,
+//! et un filtre d'appels système pour les prises (`confine/sockets.rs`).
 //!
 //! [`Bounds`] dit ce qu'iterion peut toucher ; le noyau lui refuse le reste, à
 //! lui et à tout ce qu'il lance. Un système qui ne sait pas poser ces bornes ne
 //! lance pas iterion : il n'y a pas de repli sans confinement.
 //!
-//! Landlock confine le fil qui l'appelle et les processus que ce fil crée. Les
+//! Les deux confinent le fil qui les pose et les processus que ce fil crée. Les
 //! règles se posent donc dans un fil fait pour ce seul lancement, qui se
 //! termine aussitôt : un fil de la réserve de Tokio resterait confiné, et
 //! d'autres travaux de l'app y échoueraient.
 //!
-//! Ce que Landlock ne ferme pas :
-//! - une adresse : il filtre les ports TCP, pas les hôtes ;
-//! - UDP, avant Linux 7.2 : jamais filtré ici ;
-//! - une prise Unix posée dans un dossier (trousseau, bus de session), avant
-//!   Linux 7.1 ;
+//! Ce qui reste ouvert :
+//! - l'adresse jointe : Landlock filtre les ports TCP, pas les hôtes ;
+//! - UDP : Landlock ne le filtre qu'à partir de Linux 7.2, et il n'est pas
+//!   demandé ici ;
 //! - le nom, la taille et les dates d'un fichier, que `stat` rend toujours.
 
 use std::{
@@ -29,8 +29,10 @@ use landlock::{
 };
 use url::Url;
 
+mod sockets;
+
 /// Le refus d'un système qui ne sait pas confiner iterion.
-pub(super) const UNSUPPORTED: &str = "Ce système ne permet pas de confiner le moteur de synthèse (iterion)\u{a0}: il faut Linux 6.7 ou plus récent, avec Landlock actif.";
+const UNSUPPORTED: &str = "Ce système ne permet pas de confiner le moteur de synthèse (iterion)\u{a0}: il faut Linux 6.7 ou plus récent, avec Landlock actif.";
 
 /// La première version de Landlock qui filtre TCP (Linux 6.7). Ses droits sont
 /// exigés ; ceux des versions suivantes s'ajoutent quand le noyau les connaît.
@@ -130,9 +132,10 @@ fn proxy_port(value: &str) -> Option<u16> {
     url.port_or_known_default().or_else(|| url.scheme().starts_with("socks5").then_some(1080))
 }
 
-/// Ce système sait-il confiner iterion ?
-pub(super) fn supported() -> bool {
-    handled(AccessNet::BindTcp | AccessNet::ConnectTcp).is_ok()
+/// Pourquoi ce système ne lance pas iterion : il ne sait pas le confiner.
+/// Lu sur Landlock lui-même, jamais d'après la version du noyau.
+pub(super) fn refusal() -> Option<&'static str> {
+    handled(AccessNet::BindTcp | AccessNet::ConnectTcp).is_err().then_some(UNSUPPORTED)
 }
 
 /// Un jeu de règles qui refuse tout ce qu'il sait refuser. Les fichiers et
@@ -196,12 +199,13 @@ fn rules(bounds: &Bounds) -> Result<RulesetCreated> {
 /// Lance `command` dans les bornes de `bounds`, posées avant son premier pas.
 /// Une borne que le noyau ne pose pas est une erreur, et rien n'est lancé.
 pub(super) fn spawn(mut command: Command, bounds: &Bounds) -> Result<Child> {
-    let rules = rules(bounds)?;
+    let (rules, sockets) = (rules(bounds)?, sockets::Filter::new()?);
     let launching = std::thread::Builder::new().name("iterion-confine".to_owned()).spawn(move || {
         let status = rules.restrict_self().context("confinement d'iterion")?;
         if status.ruleset == RulesetStatus::NotEnforced || !status.no_new_privs {
             bail!(UNSUPPORTED);
         }
+        sockets.apply()?;
         command.spawn().context("lancement d'iterion")
     });
     launching

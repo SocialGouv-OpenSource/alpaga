@@ -28,9 +28,9 @@ impl Bounds {
     }
 }
 
-/// iterion se lance sur ce système.
-pub(super) fn supported() -> bool {
-    true
+/// Rien n'est exigé de ce système.
+pub(super) fn refusal() -> Option<&'static str> {
+    None
 }
 
 pub(super) fn spawn(mut command: Command, _bounds: &Bounds) -> Result<Child> {
