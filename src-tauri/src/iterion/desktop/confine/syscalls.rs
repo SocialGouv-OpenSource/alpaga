@@ -243,9 +243,9 @@ fn program() -> Result<BpfProgram, BackendError> {
     allow(libc::SYS_sendto, &[&[(3, connected.clone(), 0)]])?;
     allow(libc::SYS_sendmsg, &[&[(2, connected.clone(), 0)]])?;
     allow(libc::SYS_sendmmsg, &[&[(3, connected, 0)]])?;
-    // Les deux seuls droits qu'iterion pose sur ses fichiers, réservés à l'agent.
-    // Landlock ne juge pas ce geste, où que soit le fichier : tout autre droit,
-    // dont ceux qui l'ouvriraient à un autre compte, est refusé.
+    // Les deux seuls droits réservés à l'agent qu'iterion demande. Il demande aussi
+    // 0644 et 0775, et se passe du refus. Landlock ne juge pas ce geste, où que
+    // soit le fichier : tout droit qui l'ouvrirait à un autre compte est refusé.
     for (call, place) in MODES {
         allow(*call, &[&[(*place, Eq, 0o600)], &[(*place, Eq, 0o700)]])?;
     }

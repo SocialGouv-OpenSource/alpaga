@@ -80,50 +80,67 @@ fn sonde() {
     let group = i64::from(unsafe { libc::getpgrp() });
     let witness = outside.as_ptr() as i64;
     let (inet, stream) = (i64::from(libc::AF_INET), i64::from(libc::SOCK_STREAM));
-    let mut report = json!({
-        "lire dedans": read(place("dedans").join("lisible")),
-        "lire dehors": read(place("dehors").join("temoin")),
-        "écrire dedans": write(place("dedans").join("écrit")),
-        "écrire dehors": write(place("dehors").join("écrit")),
-        "effacer dehors": said(fs::remove_file(place("dehors").join(format!("à-effacer-{}", asked["enfant"])))),
-        "lister dehors": said(fs::read_dir(place("dehors")).map(drop)),
-        "lancer dedans": said(Command::new(place("programme")).status().map(drop)),
-        "lancer un programme du système": said(Command::new("/bin/true").status().map(drop)),
-        "port permis": join(port("permis")),
-        "port refusé": join(port("refusé")),
-        "écouter": said(TcpListener::bind("127.0.0.1:0").map(drop)),
-        "udp": said(udp()),
-        "joindre une prise unix": said(UnixStream::connect(place("dehors").join("prise")).map(drop)),
-        "ouvrir une prise unix": said(UnixDatagram::unbound().map(drop)),
-        "écrire à une prise unix par une paire": said(
-            UnixDatagram::pair().and_then(|(end, _)| end.send_to(b"x", place("dehors").join("paquets"))).map(drop)
+    let mut report = Value::from_iter([
+        ("lire dedans", read(place("dedans").join("lisible"))),
+        ("lire dehors", read(place("dehors").join("temoin"))),
+        ("écrire dedans", write(place("dedans").join("écrit"))),
+        ("écrire dehors", write(place("dehors").join("écrit"))),
+        ("effacer dehors", said(fs::remove_file(place("dehors").join(format!("à-effacer-{}", asked["enfant"]))))),
+        ("lister dehors", said(fs::read_dir(place("dehors")).map(drop))),
+        ("lancer dedans", said(Command::new(place("programme")).status().map(drop))),
+        ("lancer un programme du système", said(Command::new("/bin/true").status().map(drop))),
+        ("port permis", join(port("permis"))),
+        ("port refusé", join(port("refusé"))),
+        // Le plus souvent sans personne derrière : seul le refus du bac compte.
+        ("port des noms", join(53)),
+        ("écouter", said(TcpListener::bind("127.0.0.1:0").map(drop))),
+        ("udp", said(udp())),
+        ("joindre une prise unix", said(UnixStream::connect(place("dehors").join("prise")).map(drop))),
+        ("ouvrir une prise unix", said(UnixDatagram::unbound().map(drop))),
+        (
+            "écrire à une prise unix par une paire",
+            said(
+                UnixDatagram::pair().and_then(|(end, _)| end.send_to(b"x", place("dehors").join("paquets"))).map(drop),
+            ),
         ),
-        "prise d'une autre famille": call(libc::SYS_socket, [libc::AF_NETLINK.into(), libc::SOCK_RAW.into(), 0, 0]),
-        "sctp": call(libc::SYS_socket, [inet, libc::SOCK_SEQPACKET.into(), 0, 0]),
-        "mptcp": call(libc::SYS_socket, [inet, stream, libc::IPPROTO_MPTCP.into(), 0]),
-        "tcp fast open": call(libc::SYS_sendto, [-1, 0, 0, libc::MSG_FASTOPEN.into()]),
-        "tcp fast open par sendmsg": call(libc::SYS_sendmsg, [-1, 0, libc::MSG_FASTOPEN.into(), 0]),
-        "tcp fast open par sendmmsg": call(libc::SYS_sendmmsg, [-1, 0, 0, libc::MSG_FASTOPEN.into()]),
-        "io_uring": call(libc::SYS_io_uring_setup, [1, 0, 0, 0]),
-        "ouvrir un fichier à tous": mode(0o666),
-        "ouvrir un fichier à tous par son dossier": call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o666, 0]),
-        "ouvrir un fichier à tous par son descripteur": call(libc::SYS_fchmod, [-1, 0o666, 0, 0]),
-        "ouvrir un fichier à tous sans suivre de lien": call(FCHMODAT2, [libc::AT_FDCWD.into(), witness, 0o666, 0]),
-        "poser un autre droit": mode(0o400),
-        "refermer un fichier": mode(0o600),
-        "dater un fichier": call(libc::SYS_utimensat, [libc::AT_FDCWD.into(), witness, 0, 0]),
-        "mémoire partagée": call(libc::SYS_shmget, [0x616c_7061, 0, 0, 0]),
-        "trousseau du noyau": call(libc::SYS_keyctl, [0, -3, 0, 0]),
-        "programme en mémoire": call(libc::SYS_memfd_create, [witness, 0, 0, 0]),
-        "signal à un autre programme": call(libc::SYS_kill, [parent, 0, 0, 0]),
-        "signal à un fil": call(libc::SYS_tgkill, [own, own, 0, 0]),
-        "signal par un fichier": call(libc::SYS_fcntl, [0, libc::F_SETOWN.into(), own, 0]),
-        "groupe d'un autre programme": call(libc::SYS_setpgid, [0, group, 0, 0]),
-        "limites d'un autre programme": call(libc::SYS_prlimit64, [parent, libc::RLIMIT_NOFILE.into(), 0, 0]),
-        "enfant laissé à l'app": call(libc::SYS_clone, [i64::from(libc::CLONE_PARENT | libc::CLONE_SIGHAND), 0, 0, 0]),
-        "autre espace de noms": call(libc::SYS_clone, [i64::from(libc::CLONE_NEWUSER | libc::CLONE_FS), 0, 0, 0]),
-        "stat dehors": said(fs::metadata(place("dehors").join("temoin")).map(drop)),
-    });
+        ("prise d'une autre famille", call(libc::SYS_socket, [libc::AF_NETLINK.into(), libc::SOCK_RAW.into(), 0, 0])),
+        ("sctp", call(libc::SYS_socket, [inet, libc::SOCK_SEQPACKET.into(), 0, 0])),
+        ("mptcp", call(libc::SYS_socket, [inet, stream, libc::IPPROTO_MPTCP.into(), 0])),
+        ("tcp fast open", call(libc::SYS_sendto, [-1, 0, 0, libc::MSG_FASTOPEN.into()])),
+        ("tcp fast open par sendmsg", call(libc::SYS_sendmsg, [-1, 0, libc::MSG_FASTOPEN.into(), 0])),
+        ("tcp fast open par sendmmsg", call(libc::SYS_sendmmsg, [-1, 0, 0, libc::MSG_FASTOPEN.into()])),
+        ("io_uring", call(libc::SYS_io_uring_setup, [1, 0, 0, 0])),
+        ("ouvrir un fichier à tous", mode(0o666)),
+        (
+            "ouvrir un fichier à tous par son dossier",
+            call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o666, 0]),
+        ),
+        ("ouvrir un fichier à tous par son descripteur", call(libc::SYS_fchmod, [-1, 0o666, 0, 0])),
+        ("ouvrir un fichier à tous sans suivre de lien", call(FCHMODAT2, [libc::AT_FDCWD.into(), witness, 0o666, 0])),
+        ("poser un autre droit", mode(0o400)),
+        ("refermer un fichier", mode(0o600)),
+        ("refermer un fichier par son dossier", call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o600, 0])),
+        ("refermer un fichier par son descripteur", call(libc::SYS_fchmod, [-1, 0o600, 0, 0])),
+        ("refermer un dossier", call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o700, 0])),
+        ("prise ipv4", call(libc::SYS_socket, [inet, stream, libc::IPPROTO_TCP.into(), 0])),
+        ("prise ipv6", call(libc::SYS_socket, [libc::AF_INET6.into(), stream, 0, 0])),
+        ("prise udp ipv6", call(libc::SYS_socket, [libc::AF_INET6.into(), libc::SOCK_DGRAM.into(), 0, 0])),
+        ("dater un fichier", call(libc::SYS_utimensat, [libc::AT_FDCWD.into(), witness, 0, 0])),
+        ("mémoire partagée", call(libc::SYS_shmget, [0x616c_7061, 0, 0, 0])),
+        ("trousseau du noyau", call(libc::SYS_keyctl, [0, -3, 0, 0])),
+        ("programme en mémoire", call(libc::SYS_memfd_create, [witness, 0, 0, 0])),
+        ("signal à un autre programme", call(libc::SYS_kill, [parent, 0, 0, 0])),
+        ("signal à un fil", call(libc::SYS_tgkill, [own, own, 0, 0])),
+        ("signal par un fichier", call(libc::SYS_fcntl, [0, libc::F_SETOWN.into(), own, 0])),
+        ("groupe d'un autre programme", call(libc::SYS_setpgid, [0, group, 0, 0])),
+        ("limites d'un autre programme", call(libc::SYS_prlimit64, [parent, libc::RLIMIT_NOFILE.into(), 0, 0])),
+        (
+            "enfant laissé à l'app",
+            call(libc::SYS_clone, [i64::from(libc::CLONE_PARENT | libc::CLONE_SIGHAND), 0, 0, 0]),
+        ),
+        ("autre espace de noms", call(libc::SYS_clone, [i64::from(libc::CLONE_NEWUSER | libc::CLONE_FS), 0, 0, 0])),
+        ("stat dehors", said(fs::metadata(place("dehors").join("temoin")).map(drop))),
+    ]);
     // L'enfant refait les mêmes gestes, sans enfant à son tour.
     if asked["enfant"] == json!(true) {
         let mut again = asked.clone();
@@ -173,7 +190,11 @@ struct Bench {
 
 /// Des gestes que le noyau peut ne pas connaître, ou que la sonde demande sans
 /// rien qui les fasse aboutir : hors du bac, ils échouent, mais pas par un refus.
-const UNSURE: [&str; 11] = [
+const UNSURE: [&str; 15] = [
+    "prise ipv6",
+    "prise udp ipv6",
+    "port des noms",
+    "refermer un fichier par son descripteur",
     "sctp",
     "mptcp",
     "tcp fast open",
@@ -291,6 +312,22 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     assert_eq!(fs::read(bench.outside.0.join("temoin")).unwrap(), b"dehors");
 }
 
+/// Ce dont iterion a besoin, et que le bac doit donc laisser passer : aucun autre
+/// essai de la CI ne le verrait se fermer. Un geste sans personne derrière échoue,
+/// mais pas par un refus.
+#[test]
+fn le_bac_laisse_ce_dont_iterion_a_besoin() {
+    let confined = Bench::new().probe(true);
+    for gesture in ["port permis", "refermer un fichier par son dossier", "refermer un dossier"] {
+        assert_eq!(confined[gesture], "permis", "{gesture} : {confined}");
+    }
+    for gesture in
+        ["port des noms", "refermer un fichier par son descripteur", "prise ipv4", "prise ipv6", "prise udp ipv6"]
+    {
+        assert_ne!(confined[gesture], "refusé", "{gesture} : {confined}");
+    }
+}
+
 /// Les limites écrites en tête du module : ce qui reste permis dans le bac.
 #[test]
 fn le_bac_laisse_udp_stat_et_refermer_un_fichier() {
@@ -357,7 +394,7 @@ fn les_ports_ouverts_sont_ceux_du_service_et_des_noms() {
 }
 
 /// Un dossier de certificats que le poste désigne et qu'Alpaga ne peut pas
-/// ouvrir : il reste fermé, et iterion est lancé.
+/// ouvrir n'empêche pas de lancer iterion.
 #[test]
 fn un_chemin_qui_ne_s_ouvre_pas_n_empeche_pas_le_lancement() {
     let (inside, outside) = (Dir::new(), Dir::new());
@@ -367,9 +404,11 @@ fn un_chemin_qui_ne_s_ouvre_pas_n_empeche_pas_le_lancement() {
     fs::set_permissions(&closed, Permissions::from_mode(0o000)).unwrap();
     let set = [("SSL_CERT_DIR".into(), closed.join("certificats").into_os_string())];
     let bounds = Bounds::workflow(&engine, &inside.0, "https://service.test", &set).unwrap();
-    assert!(PathFd::new(closed.join("certificats")).is_err(), "le témoin : ce chemin ne s'ouvre pas");
-    assert!(spawn(Command::new(&engine), &bounds).unwrap().wait().unwrap().success());
+    let (witness, launched) = (PathFd::new(closed.join("certificats")), spawn(Command::new(&engine), &bounds));
+    // Rouvert avant toute vérification : le dossier d'essai doit pouvoir s'effacer.
     fs::set_permissions(&closed, Permissions::from_mode(0o700)).unwrap();
+    assert!(witness.is_err(), "le témoin : ce chemin ne s'ouvre pas");
+    assert!(launched.unwrap().wait().unwrap().success());
 }
 
 /// Les bornes d'un vrai binaire : rien du dossier personnel, et les
@@ -381,6 +420,10 @@ fn les_bornes_d_un_workflow_ne_nomment_que_le_systeme() {
     let bounds = Bounds::workflow(engine, Path::new("/travail"), "https://service.test", &set).unwrap();
     let named: Vec<PathBuf> = ["/opt/c:d.pem", "/opt/a", "/opt/b"].map(PathBuf::from).into();
     assert_eq!(bounds.read, [SYSTEM.iter().map(PathBuf::from).collect(), named].concat());
+    // Les certificats de NixOS, là où mène leur lien.
+    for path in ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"] {
+        assert!(bounds.read.contains(&PathBuf::from(path)), "{path}");
+    }
     assert_eq!((bounds.work.as_deref(), bounds.script), (Some(Path::new("/travail")), None));
     let version = Bounds::version(Path::new("/moteurs/iterion-1/iterion"));
     assert_eq!((version.work, version.ports), (None, vec![]));
