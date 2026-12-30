@@ -29,7 +29,16 @@ pub const HANGUP: &str = "fr.gouv.social.alpaga.raccroche";
 /// apprend, et ce qu'elle répond. Rien pour une autre action.
 pub fn app_action(action: &str, data: &Value) -> Option<(Option<Fact>, Value)> {
     let fact = match action.strip_prefix("fr.gouv.social.alpaga.")? {
-        "entre" => Some(Fact::Joined),
+        // La page joint la durée de chaque étape : des nombres, et rien d'autre, au journal.
+        "entre" => {
+            let ms = |step: &str| data[step].as_u64();
+            if let (Some(room), Some(presence), Some(key)) = (ms("salle_ms"), ms("presence_ms"), ms("cle_ms")) {
+                tracing::info!(
+                    "appel : entré (salle vidéo {room} ms, puis présence {presence} ms, notre clé {key} ms)"
+                );
+            }
+            Some(Fact::Joined)
+        }
         // L'onglet reste : la page peut avoir quelque chose à dire.
         "quitte" => Some(Fact::Left),
         "micro" => data["ouvert"].as_bool().map(Fact::Microphone),

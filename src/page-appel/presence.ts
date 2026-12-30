@@ -2,7 +2,7 @@
 // sauf quand le moteur a refusé, ou quand il ne reste personne.
 
 import { MatrixRTCSessionEvent, type MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc/index";
-import { refusalOf } from "./network";
+import { OVER, refusalOf } from "./network";
 import type { Settings } from "./settings";
 
 export interface PresenceEvents {
@@ -103,7 +103,8 @@ export class Presence {
     const why = refusalOf(error);
     if (why || this.others() === 0) {
       this.wanted = false;
-      if (why) this.events.refused(why);
+      // Un appel terminé n'est pas un refus à montrer.
+      if (why && why !== OVER) this.events.refused(why);
       else this.events.nobody();
       return;
     }

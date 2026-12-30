@@ -94,6 +94,7 @@ export class Call {
     this.problem = "";
     this.set({ name: "joining" });
     try {
+      const started = Date.now();
       // Rien d'un départ d'avant ne doit toucher cette entrée : ni son « quitte » à l'app, ni
       // son retrait au salon.
       await this.leaving;
@@ -101,15 +102,23 @@ export class Call {
       if (turn !== this.turn) return;
       const room = await this.open(turn);
       if (!room) return;
+      const entering = Date.now();
       this.deps.presence.enter();
+      // La durée de chaque étape, pour le journal : la salle vidéo, puis, depuis l'entrée
+      // écrite, notre présence et notre clé.
+      let presence: number | undefined;
+      let key: number | undefined;
       // Rien n'est publié avant notre clé, ni avant que le salon nous montre.
-      for (let waited = 0; !(this.deps.keys.knows(this.deps.identity) && this.deps.presence.inside()); waited += 200) {
+      for (let waited = 0; ; waited += 200) {
+        if (this.deps.presence.inside()) presence ??= Date.now() - entering;
+        if (this.deps.keys.knows(this.deps.identity)) key ??= Date.now() - entering;
+        if (this.deps.keys.knows(this.deps.identity) && this.deps.presence.inside()) break;
         if (waited >= ENTRY_MS) throw new Error("entrée sans réponse");
         await pause(200);
         if (turn !== this.turn) return;
       }
       this.set({ name: "inside" });
-      this.deps.tell("entre");
+      this.deps.tell("entre", { salle_ms: entering - started, presence_ms: presence, cle_ms: key });
       await this.publish();
     } catch (error) {
       const why: Phase = error instanceof EncryptionFailed ? UNENCRYPTED : { name: "lost", why: "L’appel n’a pas pu être rejoint." };

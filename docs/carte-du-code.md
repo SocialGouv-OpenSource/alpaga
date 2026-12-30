@@ -67,7 +67,7 @@ Dans `matrix/`, un module par domaine :
 | `left_rooms.rs` | Canaux quittés ailleurs : à chaque reprise de la synchronisation, les salons rejoints d’après la base sont comparés à ceux du serveur. Au lancement, les invitations que la base gardait lui sont redemandées |
 | `known_people.rs` | Personnes connues, pour les recherches de personnes : les membres des canaux, lus dans la base sans requête au serveur |
 | `replaced.rs` | Canaux remplacés par une nouvelle version : sortis de la liste quand la suite est rejointe et dans les mêmes équipes, et donnés à part (`replaced`) |
-| `appel.rs`, `appel/` | Rejoindre un appel de groupe (#1161), sur le bureau : service de jetons, serveur vidéo, présence du compte. `droits.rs` : ce que la page d’appel peut lire et envoyer. `page.rs` : son adresse et ses réglages |
+| `appel.rs`, `appel/` | Rejoindre un appel de groupe (#1161), sur le bureau : service de jetons, serveur vidéo, présence du compte. `droits.rs` : ce que la page d’appel peut lire et envoyer. `appareils.rs` : de quel appareil vient une clé, et à quels appareils elle part. `page.rs` : son adresse et ses réglages |
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
@@ -189,7 +189,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Recherche de personnes (inviter, nouveau message, « Aller à… ») | `known_people_tests.rs` | `people.test.ts`, `components/usePeople.test.tsx` | `bureau/membres.spec.ts`, `bureau/nouveau-message.spec.ts` |
 | Compte et messages directs | | | `bureau/mon-compte.spec.ts`, `bureau/deconnexion.spec.ts`, `bureau/raccourcis-clavier.spec.ts`, `bureau/nouveau-message.spec.ts`, `bureau/fiche-personne.spec.ts`, `bureau/a-propos.spec.ts`, `telephone/compte.spec.ts` |
 | Appel de groupe en cours (#1160) | `calls_tests.rs` | `a11y.test.ts` | `bureau/appel-en-cours.spec.ts` (démo ouverte avec `?appel-qui-passe`) |
-| Appel de groupe dans un onglet (#1161) | `appel/essais.rs`, `matrix/appel/essais.rs`, essais de `matrix/appel/droits.rs` | `src/appel/scripts.test.ts` | |
+| Appel de groupe dans un onglet (#1161) | `appel/essais.rs`, `matrix/appel/essais.rs`, `matrix/appel/appareils/essais.rs`, essais de `matrix/appel/droits.rs` | `src/appel/scripts.test.ts` | |
 | Page d’appel (#1161) | | `src/page-appel/*.test.ts` (dont `construction.test.ts`, qui construit la page et l’interface) ; à la main, `node outils/banc-appel/banc.mjs [webkit] [--livekit]` : trois pages dans un appel chiffré, face au moteur (`appel/banc.rs`) et à un faux serveur vidéo, ou à un vrai `livekit-server` lancé par le banc | |
 | Réunion Visio du canal (#840, #961), et ses épinglés en retard (#1382) | `pins_tests.rs` (la lecture est-elle finie ; le premier envoi n’attend pas le serveur ; la question au serveur meurt avec le canal, et repart à la réouverture ; le droit d’épingler suit les droits du salon, et l’interface en est prévenue) ; `components/VisioDialog.test.tsx` (le focus à l’ouverture, avant les épinglés, et quand la salle arrive) ; `mobile/Sheets.visio.test.tsx` (au téléphone : rejoindre, lancer, attendre les épinglés, depuis la liste) | | `bureau/visio.spec.ts` (démo ouverte avec `?epingles-retardes` pour #1382), `telephone/options-canal.spec.ts` |
 | Règles d’accès (EXT) | `rooms_tests.rs` (essais `regle_d_acces`) | | |

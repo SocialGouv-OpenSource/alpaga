@@ -52,7 +52,11 @@ use crate::{
     },
     matrix::{
         MatrixService,
-        appel::{CALL_MEMBER, CallNow, NO_CALL, call_now},
+        appel::{
+            CALL_MEMBER, CallNow, NO_CALL,
+            appareils::{Devices, Inbox},
+            call_now, own_member_key,
+        },
     },
 };
 
@@ -222,7 +226,7 @@ enum Gate {
     Send,
     /// Elle ne part pas, et la page reçoit cette erreur.
     Refuse(&'static str),
-    /// Elle lancerait un appel : elle ne part pas, et l'onglet se ferme.
+    /// Elle lancerait un appel : elle ne part pas, et la page apprend qu'il est terminé.
     Launches,
 }
 
@@ -250,7 +254,10 @@ impl Progress {
     /// l'appel, lu pour une entrée seulement.
     fn gate(&mut self, written: Written, now: &CallNow) -> Gate {
         match written {
-            Written::Other => Gate::Send,
+            Written::Other | Written::Keys => Gate::Send,
+            // On n'arrive à l'onglet que si le serveur a montré un appel, et un événement
+            // d'état ne disparaît pas, il se vide : sans aucun, la lecture est ratée.
+            Written::Presence(presence) if presence.enters && now.seen.events == 0 => Gate::Refuse(UNREAD),
             Written::Presence(presence) if self.writes(&presence, now) => Gate::Send,
             Written::Presence(_) => Gate::Launches,
             Written::Delayed { request, id, now } => match self.delayed.get(&id) {
@@ -284,14 +291,19 @@ impl Progress {
             }
             return true;
         }
-        // Déjà entré, la page redit sa présence de temps en temps, même restée seule.
-        if !self.again(key.as_deref(), now) && !now.others {
+        if self.launches(presence, now) {
             return false;
         }
         // On y entre de nouveau : un départ d'avant, resté sans réponse, ne la lâche plus.
         self.leaving.retain(|_, gone| Some(gone.as_str()) != key.as_deref());
         self.seats.extend(key);
         true
+    }
+
+    /// Cette entrée lancerait-elle un appel, d'après ce que dit `now` ? Déjà entrée, la
+    /// page redit sa présence de temps en temps, même restée seule : ce n'en est pas un.
+    fn launches(&self, presence: &Presence, now: &CallNow) -> bool {
+        presence.enters && !now.others && !self.again(presence.key.as_deref(), now)
     }
 
     /// Cette entrée redit-elle une présence qu'on tient encore ? Un départ parti la
@@ -321,7 +333,8 @@ impl Progress {
         {
             self.delayed.insert(id.to_owned(), answer["data"]["state_key"].as_str().map(str::to_owned));
         }
-        if let Some(Presence { key: Some(key), enters: true, .. }) = presence(answer) {
+        let written = presence(answer);
+        if let Some(Presence { key: Some(key), enters: true, .. }) = written {
             if accepted {
                 // Un refus arrivé entre-temps a pu l'oublier.
                 self.seats.insert(key.clone());
@@ -425,6 +438,8 @@ enum Route {
 enum Written {
     /// Rien, ou un événement que les droits du pilote suffisent à juger.
     Other,
+    /// Des messages d'appareil à appareil : leurs destinataires se jugent.
+    Keys,
     Presence(Presence),
     /// Une entrée que le serveur n'enverrait que plus tard.
     DelayedEntry,
@@ -469,6 +484,13 @@ fn written(message: &Value) -> Written {
             _ => Written::Unreadable,
         };
     }
+    if message["action"] == SEND_TO_DEVICE {
+        // Des objets, et rien d'autre : le pilote lit aussi un tableau à la place.
+        return match message["data"]["messages"].as_object() {
+            Some(users) if users.values().all(Value::is_object) => Written::Keys,
+            _ => Written::Unreadable,
+        };
+    }
     if message["action"] != SEND_EVENT {
         return Written::Other;
     }
@@ -483,6 +505,7 @@ fn written(message: &Value) -> Written {
 }
 
 const SEND_EVENT: &str = "send_event";
+const SEND_TO_DEVICE: &str = "send_to_device";
 const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 
 /// La présence que ce message écrit, s'il en écrit une. Un départ programmé
@@ -613,6 +636,9 @@ pub async fn join(
         return Err("L’écran d’appel n’est pas dans cette version d’Alpaga.".into());
     }
 
+    // Avant tout onglet et toute demande au réseau.
+    service.call_own_device().await.map_err(fail)?;
+
     // Le réseau de la page se lit avant de l'ouvrir. Sans lui, pas d'onglet : il
     // n'y a pas de page ouverte à tout le réseau en repli.
     let service_url = service.call_token_service(&room_id).await.map_err(fail)?;
@@ -636,6 +662,8 @@ pub async fn join(
     let page = format!("{}/index.html", CALL_TAB.origin());
     let prepared = service.call_page(&room_id, &page).await.map_err(fail)?;
     let (widget_id, handle) = (prepared.widget_id, Arc::new(prepared.handle));
+    // Avant le pilote : les clés qu'il donnera à la page, le moteur les aura reçues aussi.
+    let keys = Inbox::new(prepared.room.clone());
     let (outbox, inbox) = mpsc::unbounded_channel();
     {
         let mut guard = CALL.lock().unwrap();
@@ -674,13 +702,7 @@ pub async fn join(
     // Du pilote à la page.
     let to_page = tauri::async_runtime::spawn({
         let (app, widget_id) = (app.clone(), widget_id.clone());
-        async move {
-            while let Some(message) = handle.recv().await {
-                if !from_driver(&app, &widget_id, &message) {
-                    break;
-                }
-            }
-        }
+        relay(handle, keys, move |message| from_driver(&app, &widget_id, message))
     });
     // Le pilote : il vit tant que l'onglet est là. S'il s'arrête avant, la page n'est
     // plus reliée au salon : l'appel se ferme.
@@ -741,6 +763,77 @@ fn post(app: &AppHandle, message: &str) -> bool {
     coque::eval(app, CALL_TAB.key, format!("window.postMessage({message}, '*')"))
 }
 
+/// Le pilote, côté page : ce qu'il a à lui dire, et ce qu'on lui répond à sa place.
+trait Source: Send + Sync {
+    fn next(&self) -> impl Future<Output = Option<String>> + Send;
+    fn answer(&self, message: String);
+}
+
+impl Source for Arc<WidgetDriverHandle> {
+    async fn next(&self) -> Option<String> {
+        self.recv().await
+    }
+
+    fn answer(&self, message: String) {
+        self.send(message);
+    }
+}
+
+/// Clés d'appel en attente d'un verdict, au plus. Au-delà, la lecture du pilote attend
+/// une place : rien n'est jeté.
+const KEYS_WAITING: usize = 256;
+
+/// Passe à la page ce que dit le pilote, tant que `deliver` la trouve là. Une clé d'appel
+/// attend le verdict sur son appareil dans une file à part, dans l'ordre d'arrivée des
+/// clés ; tout le reste passe tout de suite. Le pilote a une réponse vide dès que la clé
+/// est dans la file ; écartée, elle ne va pas à la page.
+async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -> bool + Send) {
+    let deliver = Mutex::new(deliver);
+    let (queue, mut waiting) = mpsc::channel::<(String, Value)>(KEYS_WAITING);
+    let (driver, deliver) = (&driver, &deliver);
+    let others = async move {
+        while let Some(raw) = driver.next().await {
+            let Some(mut message) = key_for_page(&raw) else {
+                if !deliver.lock().unwrap()(&raw) {
+                    break;
+                }
+                continue;
+            };
+            if queue.send((raw, message["data"].clone())).await.is_err() {
+                break;
+            }
+            // La réponse que la page donnera ensuite, le pilote ne l'attend plus : il
+            // l'ignore.
+            message["response"] = json!({});
+            driver.answer(message.to_string());
+        }
+    };
+    let judged = async move {
+        while let Some(first) = waiting.recv().await {
+            // Les clés arrivées pendant qu'on jugeait les précédentes.
+            let mut batch = vec![first];
+            while let Ok(next) = waiting.try_recv() {
+                batch.push(next);
+            }
+            keys.read_ahead(batch.iter().map(|(_, data)| data)).await;
+            for (raw, data) in batch {
+                if keys.admit(&data).await.is_ok() && !deliver.lock().unwrap()(&raw) {
+                    return;
+                }
+            }
+        }
+    };
+    tokio::join!(others, judged);
+}
+
+/// La demande du pilote qui porte à la page un message d'appareil : une clé d'appel,
+/// les droits n'en laissent pas passer d'autre.
+fn key_for_page(raw: &str) -> Option<Value> {
+    let message: Value = serde_json::from_str(raw).ok()?;
+    let key = message["api"] == "toWidget" && message["action"] == SEND_TO_DEVICE && message.get("response").is_none();
+    key.then_some(message)
+}
+
 /// Un message du pilote, pour la page. Faux si elle n'est plus là.
 fn from_driver(app: &AppHandle, widget_id: &str, raw: &str) -> bool {
     if let Ok(message) = serde_json::from_str::<Value>(raw)
@@ -797,6 +890,29 @@ async fn call_state(room: &Room, written: &Written, patience: Duration) -> Resul
     }
 }
 
+/// Ce que le serveur dit de l'appel pour juger cette demande. Quand il n'y reste personne
+/// (`launches`), il est relu avant de conclure ; sans seconde réponse, on ne sait pas.
+async fn settled_state(
+    room: &Room,
+    written: &Written,
+    patience: Patience,
+    launches: impl FnOnce(&CallNow) -> bool,
+) -> Result<CallNow, &'static str> {
+    let now = call_state(room, written, patience.read).await?;
+    if !matches!(written, Written::Presence(Presence { enters: true, .. })) || !launches(&now) {
+        return Ok(now);
+    }
+    tokio::time::sleep(patience.again).await;
+    call_state(room, written, patience.read).await
+}
+
+/// Avant de conclure qu'il n'y a plus personne, le serveur est relu après cette attente : une
+/// présence retirée par son départ programmé se remet. matrix-js-sdk 45.4.0, quand il voit la
+/// sienne manquer, rentre aussitôt, en deux demandes (départ programmé, puis présence), et
+/// réessaie une demande perdue au bout de 3 s. Avec les deux lectures, la page reste sous les
+/// dix secondes qu'elle laisse à une réponse.
+const AGAIN: Duration = Duration::from_secs(4);
+
 /// Les patiences de la file.
 #[derive(Clone, Copy, Debug)]
 struct Patience {
@@ -807,13 +923,15 @@ struct Patience {
     late: Duration,
     /// Au plus, pour lire les présences avant une entrée.
     read: Duration,
+    /// Attendu avant la seconde lecture d'un appel où il ne reste personne.
+    again: Duration,
 }
 
 /// Au plus, pour retirer les présences à la fin d'un appel.
 const LEAVE_DELAY: Duration = Duration::from_secs(5);
 
 const PATIENCE: Patience =
-    Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5), read: CHECK_DELAY };
+    Patience { answer: Duration::from_secs(12), late: Duration::from_secs(5), read: CHECK_DELAY, again: AGAIN };
 
 /// Ce que la file des demandes fait à l'app. Les essais la font tourner sans fenêtre.
 trait Desk: Send + Sync {
@@ -896,11 +1014,39 @@ impl Unanswered {
     }
 }
 
-/// Le serveur dit-il qu'il n'y a plus personne d'autre dans l'appel ? Sans réponse, on
-/// ne le sait pas : faux.
-async fn alone(room: &Room) -> bool {
-    matches!(tokio::time::timeout(CHECK_DELAY, call_now(room)).await, Ok(Ok(now)) if !now.others)
+/// Retire cette présence, entrée dans un appel que plus personne ne tient. Faux : elle y
+/// est peut-être encore.
+async fn withdraw(desk: &impl Desk, room: &Room, key: Option<&str>) -> bool {
+    let Some(key) = key.filter(|key| own_member_key(key, room.own_user_id())) else { return false };
+    let empty = room.send_state_event_raw(CALL_MEMBER, key, json!({}));
+    if !matches!(tokio::time::timeout(LEAVE_DELAY, empty).await, Ok(Ok(_))) {
+        return false;
+    }
+    desk.update(|progress, _| {
+        progress.seats.remove(key);
+        progress.held.remove(key);
+        Next::Nothing
+    });
+    true
 }
+
+/// Le serveur dit-il qu'il n'y a plus personne d'autre dans l'appel ? Sans réponse, ou
+/// sans aucun événement alors que le nôtre vient de partir, on ne le sait pas : faux.
+async fn alone(room: &Room, again: Duration) -> bool {
+    let nobody = async || {
+        let read = tokio::time::timeout(CHECK_DELAY, call_now(room)).await;
+        matches!(read, Ok(Ok(now)) if !now.others && now.seen.events > 0)
+    };
+    if !nobody().await {
+        return false;
+    }
+    tokio::time::sleep(again).await;
+    nobody().await
+}
+
+/// L'appel est terminé : la page le reconnaît à cette phrase, et le dit avec les siennes
+/// (`page-appel/network.ts`).
+const OVER: &str = "Alpaga n’entre pas dans un appel terminé.";
 
 // Deux attentes, et non des refus : la page tient pour définitif ce qui commence par
 // « Alpaga », et réessaie le reste comme après une coupure.
@@ -922,19 +1068,38 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
     });
     let mut unanswered = Unanswered { heard: answers, asked: Vec::new() };
     let patience = desk.patience();
+    let mut devices = None;
     while let Some(item) = inbox.recv().await {
         let Queued::Driver(mut message, written) = item else {
             desk.update(|progress, _| progress.hear(Fact::HungUp));
             continue;
         };
         let Some(room) = desk.room() else { break };
+        if written == Written::Keys {
+            let devices = devices.get_or_insert_with(|| Devices::new(room.clone()));
+            if !devices.recipients(&mut message["data"]["messages"]).await {
+                // Personne à qui écrire : la page a sa réponse, et rien ne part.
+                message["response"] = json!({});
+                desk.post(&message.to_string());
+                continue;
+            }
+        }
         // La clé d'une entrée : ce que le serveur dit d'elle doit être à jour.
         let entry = match &written {
             Written::Presence(Presence { key, enters: true, .. }) => Some(key.clone()),
             _ => None,
         };
         let state = if entry.is_none() || unanswered.settle(patience.answer).await {
-            call_state(&room, &written, patience.read).await
+            let launches = |now: &CallNow| {
+                let mut launches = false;
+                desk.update(|progress, _| {
+                    let Written::Presence(presence) = &written else { return Next::Nothing };
+                    launches = progress.launches(presence, now);
+                    Next::Nothing
+                });
+                launches
+            };
+            settled_state(&room, &written, patience, launches).await
         } else {
             Err(WAITING)
         };
@@ -965,9 +1130,15 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
                 let answered = unanswered.answer(&id, patience.answer).await;
                 // Le SDK redemande de lui-même : une entrée lente a pu arriver après le
                 // départ des autres, et lancer un appel.
-                if newcomer && (!answered || since.elapsed() >= patience.late) && alone(&room).await {
-                    tracing::warn!("appel : entrée sans réponse à temps, et plus personne : l'appel se ferme");
-                    desk.close();
+                if newcomer && (!answered || since.elapsed() >= patience.late) && alone(&room, patience.again).await {
+                    tracing::warn!("appel : entrée tardive, et plus personne : la présence ne reste pas");
+                    // Répondue, la présence se retire : la page voit l'appel vide, et le dit.
+                    // Sans réponse, le pilote peut encore l'envoyer : seul son arrêt, avec
+                    // l'onglet, l'en empêche.
+                    let key = entry.flatten().filter(|_| answered);
+                    if !withdraw(&desk, &room, key.as_deref()).await {
+                        desk.close();
+                    }
                 }
             }
             // Sans réponse, la page resterait en attente.
@@ -976,9 +1147,11 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
                 note_failure(&message);
                 desk.post(&message.to_string());
             }
+            // L'onglet reste : la page dit que l'appel est terminé, et coupe micro et caméra.
             Gate::Launches => {
                 tracing::warn!("appel : l'appel est fini, la page n'en lance pas un autre");
-                desk.close();
+                message["response"] = refusal(OVER);
+                desk.post(&message.to_string());
             }
         }
     }

@@ -15,9 +15,13 @@
 //!
 //! Ici, ce qui vaut pour tout écran d'appel de Tchap : le service de jetons, le
 //! serveur vidéo, la présence du compte dans l'appel. Ce que la page peut lire et
-//! envoyer est dans `droits.rs`. Ce qui est propre à la page d'Alpaga est dans
-//! `page.rs`, et là seulement.
+//! envoyer est dans `droits.rs`. L'appareil de chaque clé d'appel se juge dans
+//! `appareils.rs`. Ce qui est propre à la page d'Alpaga est dans `page.rs`, et là
+//! seulement.
+//!
+//! **D'un appareil signé** par son compte seulement ([`UNVERIFIED`]).
 
+pub mod appareils;
 pub mod droits;
 #[cfg(test)]
 pub(crate) mod essais;
@@ -58,6 +62,9 @@ pub const NOT_ENCRYPTED: &str =
 
 /// Un état pas encore reçu n'est pas « chiffré ».
 pub const ENCRYPTION_UNKNOWN: &str = "Alpaga ne sait pas encore si cette conversation est chiffrée\u{a0}: l’appel ne s’ouvre pas. Réessayez dans un instant.";
+
+/// Un appel se rejoint d'un appareil que son compte a signé.
+pub const UNVERIFIED: &str = "Cet appareil n’est pas vérifié\u{a0}: l’appel ne s’ouvre pas. Utilisez «\u{a0}Vérifier cette session\u{a0}», avec un autre de vos appareils ou votre clé de récupération, puis réessayez. Sans l’un ni l’autre, activez d’abord la sauvegarde des messages dans Tchap web\u{a0}: il vous donne une clé de récupération.";
 
 /// Tout ce qu'il faut pour ouvrir l'écran d'appel d'un salon.
 pub struct PreparedCall {
@@ -216,6 +223,14 @@ impl MatrixService {
         }
     }
 
+    /// Refuse si cet appareil n'est pas signé par son compte. Lu dans la base locale,
+    /// sans réseau.
+    pub async fn call_own_device(&self) -> Result<()> {
+        let device = self.client().await?.encryption().get_own_device().await?;
+        anyhow::ensure!(device.is_some_and(|device| device.is_cross_signed_by_owner()), UNVERIFIED);
+        Ok(())
+    }
+
     /// Retire du salon la présence d'appel écrite sous cette clé d'état, comme
     /// la page le fait en raccrochant. Pour quand elle ne peut plus le faire :
     /// app quittée, page sans réponse.
@@ -321,6 +336,25 @@ pub struct CallNow {
     pub others: bool,
     /// Les clés de cet appareil qui portent encore une présence active.
     pub ours: BTreeSet<String>,
+    /// Ce que la réponse contenait.
+    pub seen: Seen,
+}
+
+/// Le compte des événements d'appel d'une réponse, sans rien qui les désigne : pour le
+/// journal, et pour distinguer un appel vide d'une lecture ratée.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Tous ceux que le serveur a rendus.
+    pub events: usize,
+    /// Contenu vide : la personne est partie.
+    pub empty: usize,
+    pub unreadable: usize,
+    /// Sans présence encore active.
+    pub expired: usize,
+    /// Présences actives sous les clés de cet appareil.
+    pub ours: usize,
+    /// Présences actives sous d'autres clés.
+    pub others: usize,
 }
 
 /// Nom de cette lecture pour le serveur, à part de la synchronisation de l'app.
@@ -348,19 +382,45 @@ pub async fn call_now(room: &Room) -> Result<CallNow> {
         if event.get_field::<String>("type")?.as_deref() != Some(CALL_MEMBER) {
             continue;
         }
-        let Some(key) = event.get_field::<String>("state_key")? else { continue };
+        now.seen.events += 1;
+        // Parti : un contenu vide, ou qui ne dit que la raison du départ.
+        let raw = event.get_field::<serde_json::Map<String, serde_json::Value>>("content");
+        if raw.is_ok_and(|raw| raw.is_some_and(|raw| raw.keys().all(|field| field == "leave_reason"))) {
+            now.seen.empty += 1;
+            continue;
+        }
+        let Some(key) = event.get_field::<String>("state_key")? else {
+            now.seen.unreadable += 1;
+            continue;
+        };
         let since = event.get_field::<MilliSecondsSinceUnixEpoch>("origin_server_ts")?;
         // Une présence illisible ne compte pas : elle ne fait pas un appel à rejoindre.
-        let Ok(Some(content)) = event.get_field::<CallMemberEventContent>("content") else { continue };
+        let Ok(Some(content)) = event.get_field::<CallMemberEventContent>("content") else {
+            now.seen.unreadable += 1;
+            continue;
+        };
+        // Un contenu que ruma ne connaît pas se lit comme un départ.
+        if matches!(content, CallMemberEventContent::Empty(_)) {
+            now.seen.unreadable += 1;
+            continue;
+        }
         if content.active_memberships(since).is_empty() {
+            now.seen.expired += 1;
             continue;
         }
         if keys.contains(&key) {
+            now.seen.ours += 1;
             now.ours.insert(key);
         } else {
+            now.seen.others += 1;
             now.others = true;
         }
     }
+    let Seen { events, empty, unreadable, expired, ours, others } = now.seen;
+    tracing::info!(
+        "appel : présences lues : {events} événement(s), {empty} vide(s), {unreadable} illisible(s), \
+         {expired} expiré(s), {ours} à cet appareil, {others} à d'autres"
+    );
     Ok(now)
 }
 
