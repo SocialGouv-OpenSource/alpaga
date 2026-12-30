@@ -213,7 +213,7 @@ Le détail et les essais sont dans [securite.md](securite.md).
 - **Limite.** Il voit qui est connecté (compte et appareil), depuis quelle adresse, à quelles heures, le débit, et qui parle.
 
 **F2. Quelqu’un obtient les clés d’un appel, ou fait passer les siennes.** Une clé ne vient que d’un membre du salon, et le moteur vérifie l’appareil qui l’envoie : un appareil signé par son propriétaire. Les clés de la page ne partent qu’à de tels appareils (`src-tauri/src/matrix/appel/appareils.rs`). L’écran dit de quel participant on ne voit et n’entend rien, et pourquoi.
-- **Limite.** Un compte jamais vérifié est cru sur son identité du moment, comme pour les messages. Il n’y a pas de rotation périodique des clés : une personne partie garde l’ancienne jusqu’à ce que la nouvelle prenne sa place.
+- **Limite.** Il n’y a pas de rotation périodique des clés : une personne partie garde l’ancienne jusqu’à ce que la nouvelle prenne sa place.
 
 **F3. La page d’appel, qui embarque des bibliothèques tierces, sort de son rôle.** Elle vit dans un onglet à part, avec sa politique de contenu, trois adresses de réseau et les seuls droits d’un appel ; ni jeton d’accès, ni clés des salons, ni commandes du moteur (`src-tauri/src/appel.rs`, `src-tauri/src/matrix/appel/droits.rs`).
 
