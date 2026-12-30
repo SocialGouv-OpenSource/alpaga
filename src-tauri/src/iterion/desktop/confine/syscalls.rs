@@ -28,8 +28,9 @@ use seccompiler::{
     SeccompCondition, SeccompFilter, SeccompRule, TargetArch, apply_filter,
 };
 
-/// Permis sans condition. Landlock juge les chemins et les ports de ceux qui en
-/// nomment.
+/// Permis sans condition. Landlock juge les chemins qu'ils lisent ou écrivent et
+/// les ports TCP qu'ils joignent ; pas les chemins de ceux qui ne disent que
+/// l'état d'un fichier (`stat`, `readlink`).
 const ALLOWED: &[libc::c_long] = &[
     // Fichiers.
     libc::SYS_openat,
@@ -168,17 +169,27 @@ const OLDER: &[libc::c_long] = &[
 #[cfg(not(target_arch = "x86_64"))]
 const OLDER: &[libc::c_long] = &[];
 
-/// Les droits d'un fichier ouverts à un autre compte que celui de l'agent.
-const SHARED: u64 = 0o077;
+/// Les appels qui posent les droits d'un fichier, et la place de ces droits
+/// parmi leurs arguments.
+const MODES: &[(libc::c_long, u8)] = &[
+    (libc::SYS_fchmod, 1),
+    (libc::SYS_fchmodat, 2),
+    #[cfg(target_arch = "x86_64")]
+    (libc::SYS_fchmodat2, 2),
+    #[cfg(target_arch = "x86_64")]
+    (libc::SYS_chmod, 1),
+];
 
-/// Ce qui ferait naître un enfant dans un autre espace de noms du noyau.
-const NAMESPACES: i32 = libc::CLONE_NEWNS
+/// Ce qui ferait naître un enfant dans un autre espace de noms du noyau, ou le
+/// donnerait à Alpaga au lieu d'iterion : personne n'y relèverait sa fin.
+const ASTRAY: i32 = libc::CLONE_NEWNS
     | libc::CLONE_NEWCGROUP
     | libc::CLONE_NEWUTS
     | libc::CLONE_NEWIPC
     | libc::CLONE_NEWUSER
     | libc::CLONE_NEWPID
-    | libc::CLONE_NEWNET;
+    | libc::CLONE_NEWNET
+    | libc::CLONE_PARENT;
 
 /// Le filtre, prêt à être posé.
 pub(super) struct Filter(BpfProgram);
@@ -214,36 +225,33 @@ fn program() -> Result<BpfProgram, BackendError> {
     };
 
     // TCP et UDP, sur IPv4 et IPv6 : ni prise Unix, ni MPTCP, SMC ou SCTP, dont
-    // Landlock ne lit pas le port.
-    let (v4, v6) = (bits(libc::AF_INET), bits(libc::AF_INET6));
-    let (tcp, udp) = (bits(libc::IPPROTO_TCP), bits(libc::IPPROTO_UDP));
-    allow(
-        libc::SYS_socket,
-        &[
-            &[(0, Eq, v4), (2, Eq, 0)],
-            &[(0, Eq, v4), (2, Eq, tcp)],
-            &[(0, Eq, v4), (2, Eq, udp)],
-            &[(0, Eq, v6), (2, Eq, 0)],
-            &[(0, Eq, v6), (2, Eq, tcp)],
-            &[(0, Eq, v6), (2, Eq, udp)],
-        ],
-    )?;
+    // Landlock ne lit pas le port. Le type compte aussi, ses drapeaux ôtés : sans
+    // protocole, `SOCK_SEQPACKET` donne SCTP.
+    let kinds = [(libc::SOCK_STREAM, libc::IPPROTO_TCP), (libc::SOCK_DGRAM, libc::IPPROTO_UDP)];
+    let sockets: Vec<_> = [libc::AF_INET, libc::AF_INET6]
+        .into_iter()
+        .flat_map(|family| kinds.map(|(kind, protocol)| [(family, kind, 0), (family, kind, protocol)]))
+        .flatten()
+        .map(|(family, kind, protocol)| {
+            [(0, Eq, bits(family)), (1, MaskedEq(0xf), bits(kind)), (2, Eq, bits(protocol))]
+        })
+        .collect();
+    allow(libc::SYS_socket, &sockets.iter().map(|rule| rule.as_slice()).collect::<Vec<_>>())?;
     // Un envoi qui ouvre lui-même la connexion (TCP Fast Open) évite `connect`,
     // où Landlock lit le port.
     let connected = MaskedEq(bits(libc::MSG_FASTOPEN));
     allow(libc::SYS_sendto, &[&[(3, connected.clone(), 0)]])?;
     allow(libc::SYS_sendmsg, &[&[(2, connected.clone(), 0)]])?;
     allow(libc::SYS_sendmmsg, &[&[(3, connected, 0)]])?;
-    // iterion referme les droits de ses fichiers. Landlock ne juge pas ce geste :
-    // les ouvrir à un autre compte est refusé, où que soit le fichier.
-    let private = MaskedEq(SHARED);
-    allow(libc::SYS_fchmod, &[&[(1, private.clone(), 0)]])?;
-    allow(libc::SYS_fchmodat, &[&[(2, private.clone(), 0)]])?;
-    #[cfg(target_arch = "x86_64")]
-    allow(libc::SYS_chmod, &[&[(1, private, 0)]])?;
-    allow(libc::SYS_clone, &[&[(0, MaskedEq(bits(NAMESPACES)), 0)]])?;
+    // Les deux seuls droits qu'iterion pose sur ses fichiers, réservés à l'agent.
+    // Landlock ne juge pas ce geste, où que soit le fichier : tout autre droit,
+    // dont ceux qui l'ouvriraient à un autre compte, est refusé.
+    for (call, place) in MODES {
+        allow(*call, &[&[(*place, Eq, 0o600)], &[(*place, Eq, 0o700)]])?;
+    }
+    allow(libc::SYS_clone, &[&[(0, MaskedEq(bits(ASTRAY)), 0)]])?;
     // Go interrompt ses propres fils par SIGURG, qu'un autre programme ignore.
-    // Landlock ne retient les autres signaux qu'à partir de Linux 6.12.
+    // Landlock ne retient ce signal qu'à partir de Linux 6.12.
     allow(libc::SYS_tgkill, &[&[(2, Eq, bits(libc::SIGURG))]])?;
     // Pas `F_SETOWN` et ses voisins : ils font envoyer un signal à un autre programme.
     allow(

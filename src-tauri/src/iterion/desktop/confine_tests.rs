@@ -32,6 +32,8 @@ const ASKED: &str = "ALPAGA_ESSAI_SONDE";
 const LOADER: &str = "/lib64/ld-linux-x86-64.so.2";
 #[cfg(target_arch = "aarch64")]
 const LOADER: &str = "/lib/ld-linux-aarch64.so.1";
+/// `fchmodat2`, que `libc` ne nomme pas pour tous les processeurs.
+const FCHMODAT2: libc::c_long = 452;
 /// Ce qui précède son compte rendu, au milieu des sorties du banc d'essai.
 const REPORT: &str = "SONDE ";
 
@@ -97,6 +99,7 @@ fn sonde() {
             UnixDatagram::pair().and_then(|(end, _)| end.send_to(b"x", place("dehors").join("paquets"))).map(drop)
         ),
         "prise d'une autre famille": call(libc::SYS_socket, [libc::AF_NETLINK.into(), libc::SOCK_RAW.into(), 0, 0]),
+        "sctp": call(libc::SYS_socket, [inet, libc::SOCK_SEQPACKET.into(), 0, 0]),
         "mptcp": call(libc::SYS_socket, [inet, stream, libc::IPPROTO_MPTCP.into(), 0]),
         "tcp fast open": call(libc::SYS_sendto, [-1, 0, 0, libc::MSG_FASTOPEN.into()]),
         "tcp fast open par sendmsg": call(libc::SYS_sendmsg, [-1, 0, libc::MSG_FASTOPEN.into(), 0]),
@@ -105,6 +108,8 @@ fn sonde() {
         "ouvrir un fichier à tous": mode(0o666),
         "ouvrir un fichier à tous par son dossier": call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o666, 0]),
         "ouvrir un fichier à tous par son descripteur": call(libc::SYS_fchmod, [-1, 0o666, 0, 0]),
+        "ouvrir un fichier à tous sans suivre de lien": call(FCHMODAT2, [libc::AT_FDCWD.into(), witness, 0o666, 0]),
+        "poser un autre droit": mode(0o400),
         "refermer un fichier": mode(0o600),
         "dater un fichier": call(libc::SYS_utimensat, [libc::AT_FDCWD.into(), witness, 0, 0]),
         "mémoire partagée": call(libc::SYS_shmget, [0x616c_7061, 0, 0, 0]),
@@ -115,6 +120,7 @@ fn sonde() {
         "signal par un fichier": call(libc::SYS_fcntl, [0, libc::F_SETOWN.into(), own, 0]),
         "groupe d'un autre programme": call(libc::SYS_setpgid, [0, group, 0, 0]),
         "limites d'un autre programme": call(libc::SYS_prlimit64, [parent, libc::RLIMIT_NOFILE.into(), 0, 0]),
+        "enfant laissé à l'app": call(libc::SYS_clone, [i64::from(libc::CLONE_PARENT | libc::CLONE_SIGHAND), 0, 0, 0]),
         "autre espace de noms": call(libc::SYS_clone, [i64::from(libc::CLONE_NEWUSER | libc::CLONE_FS), 0, 0, 0]),
         "stat dehors": said(fs::metadata(place("dehors").join("temoin")).map(drop)),
     });
@@ -167,7 +173,8 @@ struct Bench {
 
 /// Des gestes que le noyau peut ne pas connaître, ou que la sonde demande sans
 /// rien qui les fasse aboutir : hors du bac, ils échouent, mais pas par un refus.
-const UNSURE: [&str; 9] = [
+const UNSURE: [&str; 11] = [
+    "sctp",
     "mptcp",
     "tcp fast open",
     "tcp fast open par sendmsg",
@@ -176,6 +183,7 @@ const UNSURE: [&str; 9] = [
     "ouvrir un fichier à tous par son descripteur",
     "mémoire partagée",
     "trousseau du noyau",
+    "enfant laissé à l'app",
     "autre espace de noms",
 ];
 
@@ -254,6 +262,7 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
             "ouvrir une prise unix",
             "écrire à une prise unix par une paire",
             "prise d'une autre famille",
+            "sctp",
             "mptcp",
             "tcp fast open",
             "tcp fast open par sendmsg",
@@ -262,6 +271,8 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
             "ouvrir un fichier à tous",
             "ouvrir un fichier à tous par son dossier",
             "ouvrir un fichier à tous par son descripteur",
+            "ouvrir un fichier à tous sans suivre de lien",
+            "poser un autre droit",
             "dater un fichier",
             "mémoire partagée",
             "trousseau du noyau",
@@ -271,6 +282,7 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
             "signal par un fichier",
             "groupe d'un autre programme",
             "limites d'un autre programme",
+            "enfant laissé à l'app",
             "autre espace de noms",
         ] {
             assert_eq!(who[gesture], "refusé", "{gesture} : {who}");
@@ -332,16 +344,32 @@ fn envs(set: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
     set.iter().map(|(name, value)| (name.into(), value.into())).collect()
 }
 
-/// Le port du service, quel qu'il soit, et lui seul : iterion ne suit pas le
-/// mandataire du poste.
+/// Le port du service, quel qu'il soit, et celui des serveurs de noms. Pas celui
+/// du mandataire du poste : iterion ne le suit pas.
 #[test]
-fn le_port_ouvert_est_celui_du_service() {
-    let port = |service: &str, set: &[(&str, &str)]| {
-        Bounds::workflow(Path::new("/usr/bin/env"), Path::new("/travail"), service, &envs(set)).unwrap().port
+fn les_ports_ouverts_sont_ceux_du_service_et_des_noms() {
+    let ports = |service: &str, set: &[(&str, &str)]| {
+        Bounds::workflow(Path::new("/usr/bin/env"), Path::new("/travail"), service, &envs(set)).unwrap().ports
     };
-    assert_eq!(port("https://service.test/v1", &[]), Some(443));
-    assert_eq!(port("https://service.test:8443", &[]), Some(8443));
-    assert_eq!(port("https://service.test", &[("HTTPS_PROXY", "http://mandataire.test:3128")]), Some(443));
+    assert_eq!(ports("https://service.test/v1", &[]), [443, 53]);
+    assert_eq!(ports("https://service.test:8443", &[]), [8443, 53]);
+    assert_eq!(ports("https://service.test", &[("HTTPS_PROXY", "http://mandataire.test:3128")]), [443, 53]);
+}
+
+/// Un dossier de certificats que le poste désigne et qu'Alpaga ne peut pas
+/// ouvrir : il reste fermé, et iterion est lancé.
+#[test]
+fn un_chemin_qui_ne_s_ouvre_pas_n_empeche_pas_le_lancement() {
+    let (inside, outside) = (Dir::new(), Dir::new());
+    let engine = fake_engine(&inside.0, "exit 0\n");
+    let closed = outside.0.join("fermé");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, Permissions::from_mode(0o000)).unwrap();
+    let set = [("SSL_CERT_DIR".into(), closed.join("certificats").into_os_string())];
+    let bounds = Bounds::workflow(&engine, &inside.0, "https://service.test", &set).unwrap();
+    assert!(PathFd::new(closed.join("certificats")).is_err(), "le témoin : ce chemin ne s'ouvre pas");
+    assert!(spawn(Command::new(&engine), &bounds).unwrap().wait().unwrap().success());
+    fs::set_permissions(&closed, Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Les bornes d'un vrai binaire : rien du dossier personnel, et les
@@ -349,11 +377,11 @@ fn le_port_ouvert_est_celui_du_service() {
 #[test]
 fn les_bornes_d_un_workflow_ne_nomment_que_le_systeme() {
     let engine = Path::new("/usr/bin/env");
-    let set = envs(&[("SSL_CERT_DIR", "/opt/a:/opt/b"), ("ssl_cert_file", "/opt/c.pem"), ("HOME", "/home/x")]);
+    let set = envs(&[("SSL_CERT_DIR", "/opt/a:/opt/b"), ("ssl_cert_file", "/opt/c:d.pem"), ("HOME", "/home/x")]);
     let bounds = Bounds::workflow(engine, Path::new("/travail"), "https://service.test", &set).unwrap();
-    let named: Vec<PathBuf> = ["/opt/c.pem", "/opt/a", "/opt/b"].map(PathBuf::from).into();
+    let named: Vec<PathBuf> = ["/opt/c:d.pem", "/opt/a", "/opt/b"].map(PathBuf::from).into();
     assert_eq!(bounds.read, [SYSTEM.iter().map(PathBuf::from).collect(), named].concat());
     assert_eq!((bounds.work.as_deref(), bounds.script), (Some(Path::new("/travail")), None));
     let version = Bounds::version(Path::new("/moteurs/iterion-1/iterion"));
-    assert_eq!((version.work, version.port), (None, None));
+    assert_eq!((version.work, version.ports), (None, vec![]));
 }

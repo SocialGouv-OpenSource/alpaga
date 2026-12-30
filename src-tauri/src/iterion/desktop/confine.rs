@@ -16,8 +16,8 @@
 //!   demandé ici ;
 //! - ce que `stat` et `readlink` rendent toujours, contenu exclu : si un chemin
 //!   existe, sa taille, ses dates, la cible d'un lien ;
-//! - les droits d'un fichier de l'agent, qu'iterion peut refermer, pas ouvrir à
-//!   un autre compte.
+//! - les droits d'un fichier de l'agent, qu'iterion peut mettre à 0600 ou 0700,
+//!   pas ouvrir à un autre compte.
 
 use std::{
     ffi::OsString,
@@ -43,7 +43,7 @@ const REQUIRED: ABI = ABI::V4;
 
 /// Ce qu'iterion lit du système pour joindre un service en https : les
 /// certificats, là où les cherchent les distributions, et la résolution des
-/// noms. Un chemin absent est sauté.
+/// noms.
 const SYSTEM: &[&str] = &[
     "/etc/ssl/certs",
     "/etc/ssl/cert.pem",
@@ -51,6 +51,9 @@ const SYSTEM: &[&str] = &[
     "/etc/pki/tls/certs",
     "/etc/pki/tls/cacert.pem",
     "/etc/pki/ca-trust/extracted",
+    // Les mêmes, là où mène un lien qui sort de ces dossiers (NixOS).
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
     "/usr/share/ca-certificates",
     "/usr/local/share/ca-certificates",
     "/etc/resolv.conf",
@@ -58,8 +61,9 @@ const SYSTEM: &[&str] = &[
     "/etc/nsswitch.conf",
 ];
 
-/// Les certificats que le poste désigne par l'environnement.
-const CERTIFICATES: &[&str] = &["SSL_CERT_FILE", "SSL_CERT_DIR"];
+/// Le port des serveurs de noms. Go les interroge en UDP, puis en TCP quand la
+/// réponse ne tient pas dans un paquet, ou quand `resolv.conf` le demande.
+const NAMES: u16 = 53;
 
 /// Ce qu'un lancement d'iterion peut toucher.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,21 +74,22 @@ pub(super) struct Bounds {
     read: Vec<PathBuf>,
     /// Le dossier d'exécution : tout s'y lit et s'y écrit, rien ne s'y lance.
     work: Option<PathBuf>,
-    /// Le seul port TCP qui peut être joint, celui du service.
-    port: Option<u16>,
+    /// Les ports TCP qui peuvent être joints.
+    ports: Vec<u16>,
     /// Ce qu'un faux iterion d'essai, un script `sh`, demande en plus.
     #[cfg(test)]
     script: Option<PathBuf>,
 }
 
 impl Bounds {
-    /// iterion dit sa version : il lit son dossier, n'écrit rien, ne joint rien.
+    /// iterion dit sa version : il lit son dossier, n'écrit rien, ne joint aucun
+    /// port TCP.
     pub(super) fn version(engine: &Path) -> Self {
         Self {
             engine: engine.to_owned(),
             read: engine.parent().map(Path::to_owned).into_iter().collect(),
             work: None,
-            port: None,
+            ports: Vec::new(),
             #[cfg(test)]
             script: script(engine),
         }
@@ -94,13 +99,15 @@ impl Bounds {
     /// son service de modèles, sans mandataire : il n'en suit aucun. `envs` est
     /// l'environnement qu'il reçoit.
     pub(super) fn workflow(engine: &Path, work: &Path, service: &str, envs: &[(OsString, OsString)]) -> Result<Self> {
-        let named = CERTIFICATES.iter().flat_map(|name| variable(envs, name)).flat_map(std::env::split_paths);
+        // Les certificats que le poste désigne : un fichier, et des dossiers.
+        let file = variable(envs, "SSL_CERT_FILE").map(PathBuf::from);
+        let named = file.chain(variable(envs, "SSL_CERT_DIR").flat_map(std::env::split_paths));
         let port = Url::parse(service).context("adresse du service")?.port_or_known_default();
         Ok(Self {
             engine: engine.to_owned(),
             read: SYSTEM.iter().map(PathBuf::from).chain(named).collect(),
             work: Some(work.to_owned()),
-            port: Some(port.context("adresse du service sans port")?),
+            ports: vec![port.context("adresse du service sans port")?, NAMES],
             #[cfg(test)]
             script: script(engine),
         })
@@ -135,11 +142,17 @@ fn handled(net: BitFlags<AccessNet>) -> Result<RulesetCreated, RulesetError> {
 }
 
 /// Permet `access` sur `path` et ce qu'il contient ; sur un fichier, ce qui a
-/// un sens pour un fichier. Un chemin absent est sauté.
+/// un sens pour un fichier. Un chemin absent, ou qu'Alpaga ne peut pas ouvrir
+/// non plus, est sauté : il reste fermé.
 fn allow(rules: RulesetCreated, path: &Path, access: BitFlags<AccessFs>) -> Result<RulesetCreated> {
     let place = match PathFd::new(path) {
         Ok(place) => place,
-        Err(PathFdError::OpenCall { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => return Ok(rules),
+        Err(PathFdError::OpenCall { source, .. }) => {
+            if source.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("iterion : un chemin permis reste fermé : {source}");
+            }
+            return Ok(rules);
+        }
         Err(e) => return Err(e).context("chemin permis à iterion"),
     };
     let access = if path.is_dir() { access } else { access & AccessFs::from_file(REQUIRED) };
@@ -162,8 +175,8 @@ fn rules(bounds: &Bounds) -> Result<RulesetCreated> {
     if let Some(work) = &bounds.work {
         rules = allow(rules, work, AccessFs::from_all(REQUIRED) & !BitFlags::from(AccessFs::Execute))?;
     }
-    if let Some(port) = bounds.port {
-        rules = rules.add_rule(NetPort::new(port, AccessNet::ConnectTcp)).context("port permis à iterion")?;
+    for port in &bounds.ports {
+        rules = rules.add_rule(NetPort::new(*port, AccessNet::ConnectTcp)).context("port permis à iterion")?;
     }
     #[cfg(test)]
     if let Some(home) = &bounds.script {
