@@ -282,12 +282,16 @@ async fn la_cle_ne_va_qu_aux_appareils_signes_par_leur_proprietaire() {
     let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
 
     let mut messages = serde_json::json!({
-        "@signe:localhost": { "SIGNE": { "a": 1 } },
+        "@signe:localhost": { "SIGNE": { "a": 1 }, "SUPPRIME": { "a": 4 } },
         "@nu:localhost": { "NU": { "a": 2 } },
         "@inconnu:localhost": { "X": { "a": 3 } },
     });
-    assert!(Devices::new(room.clone()).recipients(&mut messages).await);
+    let mut devices = Devices::new(room.clone());
+    assert!(devices.recipients(&mut messages).await);
     assert_eq!(messages, serde_json::json!({ "@signe:localhost": { "SIGNE": { "a": 1 } } }));
+    // À réessayer : l'appareil pas relu, et non celui qu'on a relu sans signature, ni celui
+    // que le serveur ne montre plus alors qu'il a répondu pour son compte.
+    assert_eq!(devices.unread(), BTreeMap::from([("@inconnu:localhost".to_owned(), vec!["X".to_owned()])]));
 
     let mut nobody = serde_json::json!({ "@nu:localhost": { "NU": {} } });
     assert!(!Devices::new(room).recipients(&mut nobody).await);

@@ -166,6 +166,9 @@ fn un_message_va_a_l_app_au_pilote_ou_nulle_part() {
     assert_eq!(route("w", &reply), Route::HungUp);
     reply["requestId"] = json!("pilote-1");
     assert_eq!(route("w", &reply), Route::Driver(Written::Other));
+    // La réponse à la présence que le moteur a remise lui-même : le pilote n'en sait rien.
+    reply["requestId"] = json!(BACK_REQUEST);
+    assert_eq!(route("w", &reply), Route::Dropped);
 
     // Un autre widget, un message qui n'est pas de la page, un message incomplet.
     assert_eq!(route("autre", &request("fr.gouv.social.alpaga.entre", json!({}))), Route::Dropped);
@@ -268,6 +271,41 @@ fn entered() -> Progress {
     assert!(arrive(&mut progress, &seat("r1", true), true, false));
     answer(&mut progress, &seat("r1", true), true);
     progress
+}
+
+/// Notre présence, portée à la page sous l'événement `event`, avec les messages du salon
+/// ou avec son état.
+fn carried(action: &str, event: &str) -> Value {
+    let presence = json!({ "type": CALL_MEMBER, "state_key": "cle", "event_id": event });
+    let data = if action == UPDATE_STATE { json!({ "state": [presence] }) } else { presence };
+    json!({ "api": "toWidget", "action": action, "data": data })
+}
+
+/// Seul l'état du salon dit à la page qu'elle est entrée : une entrée acceptée reste à
+/// lui remettre tant qu'elle ne l'y a pas reçue, que la réponse arrive avant ou après.
+#[test]
+fn une_entree_acceptee_reste_a_remettre_tant_que_l_etat_ne_l_a_pas_portee() {
+    let presence = seat("r1", true);
+    let mut progress = Progress::default();
+    progress.awaits("r1".to_owned(), "cle".to_owned());
+    assert_eq!(progress.missing(), None, "sans réponse, rien n'est accepté");
+    progress.driver_says(&carried(SEND_EVENT, "$presence"));
+    progress.driver_says(&carried(UPDATE_STATE, "$ancienne"));
+    answer(&mut progress, &presence, true);
+    assert_eq!(progress.missing(), Some(("cle".to_owned(), "$presence".to_owned())));
+    progress.driver_says(&carried(UPDATE_STATE, "$presence"));
+    assert_eq!(progress.missing(), None);
+
+    // Portée par l'état avant la réponse.
+    progress.awaits("r1".to_owned(), "cle".to_owned());
+    progress.driver_says(&carried(UPDATE_STATE, "$presence"));
+    answer(&mut progress, &presence, true);
+    assert_eq!(progress.missing(), None);
+
+    // Refusée : il n'y a rien à remettre.
+    progress.awaits("r1".to_owned(), "cle".to_owned());
+    answer(&mut progress, &presence, false);
+    assert_eq!(progress.missing(), None);
 }
 
 /// L'appel s'est fini pendant que la page attendait : la présence qu'elle écrirait
@@ -605,10 +643,9 @@ async fn line_with(patience: Patience) -> Line<impl Deref<Target = MatrixMockSer
     let pump = window.clone();
     tokio::spawn(async move {
         while let Some(raw) = pump.handle.recv().await {
-            let message: Value = serde_json::from_str(&raw).unwrap();
-            if message.get("response").is_some() {
-                pump.progress.lock().unwrap().answered(&message);
-            }
+            let mut message: Value = serde_json::from_str(&raw).unwrap();
+            pump.progress.lock().unwrap().add_unread(&mut message);
+            pump.progress.lock().unwrap().driver_says(&message);
             pump.posted.lock().unwrap().push(message);
         }
     });
@@ -901,6 +938,48 @@ async fn une_entree_tardive_ne_ferme_pas_un_appel_qui_continue() {
     assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
 }
 
+impl<S: Deref<Target = MatrixMockServer>, G> Line<S, G> {
+    /// Les présences que la page a reçues du moteur, dans un état mis à jour.
+    fn shown(&self) -> Vec<Value> {
+        let posted = self.window.posted.lock().unwrap();
+        let states = posted.iter().filter(|m| m["action"] == "update_state");
+        states.flat_map(|m| m["data"]["state"].as_array().cloned().unwrap_or_default()).collect()
+    }
+}
+
+/// La synchronisation de l'app n'a pas rendu notre présence : le moteur la relit et la
+/// remet à la page, telle que le serveur la tient.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notre_presence_acceptee_est_remise_a_la_page() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::read_back_says(&line.server, banc::SENT).await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    let next = line.leave();
+    line.answer(&next).await;
+    let shown = line.shown();
+    let ours: Vec<_> = shown.iter().filter(|event| event["state_key"] == line.key.as_str()).collect();
+    assert_eq!(ours.len(), 1, "{shown:?}");
+    assert_eq!(ours[0]["event_id"], banc::SENT);
+    assert_eq!(ours[0]["type"], CALL_MEMBER);
+    assert!(ours[0]["room_id"].is_string() && ours[0]["content"]["application"] == "m.call");
+}
+
+/// Le serveur montre sous notre clé un autre événement que celui qu'il vient d'accepter :
+/// il n'est pas remis.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_presence_que_le_serveur_n_a_pas_acceptee_n_est_pas_remise() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::read_back_says(&line.server, "$ancienne").await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    let next = line.leave();
+    line.answer(&next).await;
+    assert_eq!(line.shown().iter().filter(|event| event["state_key"] == line.key.as_str()).count(), 0);
+}
+
 const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 
 /// Le numéro d'un départ programmé finit dans l'adresse d'une demande, que le client
@@ -1146,14 +1225,41 @@ async fn une_cle_ecartee_ne_va_pas_a_la_page_et_le_pilote_a_sa_reponse() {
     assert_eq!(answers, [expected]);
 }
 
-/// Personne à qui écrire : la page a sa réponse, et rien ne part.
+/// Personne à qui écrire : la page a sa réponse, et rien ne part. Un appareil qu'on n'a pas
+/// pu relire y figure parmi les manqués, pour qu'elle réessaie.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sans_destinataire_signe_la_page_a_sa_reponse_et_rien_ne_part() {
     let mut line = line().await;
     let data = json!({ "type": KEYS_KIND, "messages": { "@autre:localhost": { "AUTRE": {} } } });
     let id = line.ask("send_to_device", data);
-    assert_eq!(line.answer(&id).await, json!({}));
+    assert_eq!(line.answer(&id).await, json!({ "failures": { "@autre:localhost": ["AUTRE"] } }));
     assert_eq!(banc::written(&line.server, "/sendToDevice/").await.len(), 0);
+}
+
+#[test]
+fn les_destinataires_pas_relus_s_ajoutent_aux_manques_du_pilote() {
+    let unread = || BTreeMap::from([("@autre:exemple.fr".to_owned(), vec!["AUTRE".to_owned()])]);
+    let mut progress = Progress::default();
+    progress.unread.insert("envoi".into(), unread());
+    let mut other = json!({ "requestId": "ailleurs", "response": {} });
+    assert!(!progress.add_unread(&mut other));
+
+    let mut answered = json!({ "requestId": "envoi", "response": { "failures": { "@autre:exemple.fr": ["SEUL"] } } });
+    assert!(progress.add_unread(&mut answered));
+    assert_eq!(answered["response"]["failures"], json!({ "@autre:exemple.fr": ["SEUL", "AUTRE"] }));
+    // Une fois seulement.
+    assert!(!progress.add_unread(&mut answered));
+
+    progress.unread.insert("envoi".into(), unread());
+    let mut clean = json!({ "requestId": "envoi", "response": {} });
+    assert!(progress.add_unread(&mut clean));
+    assert_eq!(clean["response"]["failures"], json!({ "@autre:exemple.fr": ["AUTRE"] }));
+
+    // En erreur, la page renvoie déjà à tous.
+    progress.unread.insert("envoi".into(), unread());
+    let mut failed = json!({ "requestId": "envoi", "response": { "error": { "message": "non" } } });
+    assert!(!progress.add_unread(&mut failed));
+    assert!(progress.unread.is_empty());
 }
 
 /// Le pilote lit aussi un tableau à la place d'un objet : seule la forme prévue passe.

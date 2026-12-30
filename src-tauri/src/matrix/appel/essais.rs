@@ -525,6 +525,21 @@ pub(crate) async fn call_says(server: &MatrixMockServer, others: bool, ours: boo
     reads(server, events, after).await;
 }
 
+/// Ce que le serveur répond à la relecture qui suit une entrée : notre présence, sous
+/// l'événement `event`.
+pub(crate) async fn read_back_says(server: &MatrixMockServer, event: &str) {
+    let mut ours = presence(&own_id(), DEVICE, "https://jetons.exemple.fr");
+    ours["event_id"] = json!(event);
+    let rooms = json!({ ROOM: { "required_state": [ours] } });
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .and(body_partial_json(json!({ "conn_id": CALL_BACK })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pos": "1", "rooms": rooms })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+}
+
 /// La prochaine lecture ne montre aucun événement d'appel : une lecture ratée.
 pub(crate) async fn call_says_nothing(server: &MatrixMockServer) {
     reads(server, Vec::new(), Duration::ZERO).await;

@@ -13,12 +13,13 @@
 mod essais;
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     pin::Pin,
     time::Duration,
 };
 
 use futures_util::{Stream, StreamExt, future::join_all};
+use matrix_sdk::ruma::api::client::keys::get_keys;
 use matrix_sdk::{
     Room, ToDeviceMessage,
     deserialized_responses::{AlgorithmInfo, DeviceLinkProblem, EncryptionInfo, VerificationLevel, VerificationState},
@@ -104,11 +105,19 @@ pub(crate) struct Devices {
     /// Les relectures faites d'avance pour les clés en attente : pas refaites pour elles,
     /// même ratées.
     tried: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
+    /// Les destinataires du dernier envoi écartés faute d'avoir pu les relire (compte, puis
+    /// appareils) : à réessayer. Un appareil relu et sans signature n'en est pas.
+    unread: BTreeMap<String, Vec<String>>,
 }
 
 impl Devices {
     pub(crate) fn new(room: Room) -> Self {
-        Self { room, read: BTreeSet::new(), tried: BTreeSet::new() }
+        Self { room, read: BTreeSet::new(), tried: BTreeSet::new(), unread: BTreeMap::new() }
+    }
+
+    /// Les destinataires pas relus du dernier envoi, rendus une fois.
+    pub(crate) fn unread(&mut self) -> BTreeMap<String, Vec<String>> {
+        std::mem::take(&mut self.unread)
     }
 
     async fn member(&self, user: &UserId) -> bool {
@@ -157,6 +166,34 @@ impl Devices {
         }
     }
 
+    /// Parmi ces appareils restés inconnus, ceux que leur serveur ne montre pas alors qu'il
+    /// répond pour leur compte : supprimés. La relecture du SDK ne dit pas quels comptes sa
+    /// réponse portait, on le redemande donc. Sans réponse, aucun n'est dit supprimé.
+    async fn gone(&self, unknown: &[(OwnedUserId, OwnedDeviceId)]) -> BTreeSet<(OwnedUserId, OwnedDeviceId)> {
+        let client = self.room.client();
+        let mut missing = Vec::new();
+        for (user, device) in unknown {
+            if matches!(client.encryption().get_device(user, device).await, Ok(None)) {
+                missing.push((user.clone(), device.clone()));
+            }
+        }
+        if missing.is_empty() {
+            return BTreeSet::new();
+        }
+        let mut request = get_keys::v3::Request::new();
+        request.device_keys = missing.iter().map(|(user, _)| (user.clone(), Vec::new())).collect();
+        let Ok(Ok(response)) = tokio::time::timeout(READ, client.send(request).into_future()).await else {
+            return BTreeSet::new();
+        };
+        missing
+            .into_iter()
+            .filter(|(user, device)| {
+                !response.failures.contains_key(user.server_name().as_str())
+                    && response.device_keys.get(user).is_some_and(|devices| !devices.contains_key(device))
+            })
+            .collect()
+    }
+
     /// Ne laisse, dans les destinataires d'un envoi de la page (compte, puis
     /// appareil), que les appareils signés par leur propriétaire. « * », tous les
     /// appareils d'un compte, est refusé. Faux : il ne reste personne.
@@ -177,15 +214,21 @@ impl Devices {
             }
         }
         self.read(&unknown).await;
+        let gone = self.gone(&unknown).await;
+        self.unread.clear();
         let mut kept = Map::new();
-        let (mut signed, mut unsigned, mut unread) = (0, 0, 0);
+        let (mut signed, mut unsigned, mut removed, mut unread) = (0, 0, 0, 0);
         for (user, device) in &asked {
             if self.signed(user, device).await.is_none() {
-                // Relu et toujours sans signature, ou pas relu du tout.
-                if self.read.contains(&(user.clone(), device.clone())) {
+                // Relu et toujours sans signature, supprimé, ou pas relu du tout.
+                let pair = (user.clone(), device.clone());
+                if self.read.contains(&pair) {
                     unsigned += 1;
+                } else if gone.contains(&pair) {
+                    removed += 1;
                 } else {
                     unread += 1;
+                    self.unread.entry(user.to_string()).or_default().push(device.to_string());
                 }
                 continue;
             }
@@ -204,6 +247,9 @@ impl Devices {
             .sum();
         if unsigned > 0 {
             tracing::warn!("appel : {unsigned} destinataire(s) sans la clé : appareil non signé par son propriétaire");
+        }
+        if removed > 0 {
+            tracing::warn!("appel : {removed} destinataire(s) sans la clé : appareil que son serveur ne montre plus");
         }
         if unread > 0 {
             tracing::warn!("appel : {unread} destinataire(s) sans la clé : appareil pas relu");

@@ -141,3 +141,39 @@ it("la nouvelle clé n'attend pas la fin des essais : ils continuent derrière",
     vi.useRealTimers();
   }
 });
+
+/** La page devant un pilote qui dit, à chaque envoi, les appareils restés sans la clé. */
+function missing(...answers: Array<Record<string, string[]>>) {
+  const asked: string[][] = [];
+  const transport = {
+    sendComplete: (_action: string, data: { devices: Array<{ deviceId: string }> }) => {
+      asked.push(data.devices.map((device) => device.deviceId));
+      return Promise.resolve({ response: { failures: answers[Math.min(asked.length, answers.length) - 1] } });
+    },
+  };
+  nameOutages({ transport } as unknown as WidgetApi);
+  // Comme la bibliothèque : elle envoie, et ne lit pas la réponse.
+  const send = async (_type: string, devices: Array<{ deviceId: string }>) => {
+    await (transport.sendComplete as (action: string, data: object) => Promise<unknown>)("send_to_device", { devices });
+  };
+  const client = { encryptAndSendToDevice: send } as unknown as Parameters<typeof insistOnKeys>[0];
+  insistOnKeys(client, 1);
+  const devices = [
+    { userId: "@camille:exemple.fr", deviceId: "A" },
+    { userId: "@sacha:exemple.fr", deviceId: "B" },
+    { userId: "@sacha:exemple.fr", deviceId: "C" },
+  ];
+  return { asked, sent: client.encryptAndSendToDevice("type", devices, {}) };
+}
+
+it("des appareils restés sans notre clé la reçoivent à nouveau, et eux seuls", async () => {
+  const { asked, sent } = missing({ "@sacha:exemple.fr": ["C"] }, {});
+  await sent;
+  expect(asked).toEqual([["A", "B", "C"], ["C"]]);
+});
+
+it("un appareil que rien n'atteint n'est pas réessayé sans fin", async () => {
+  const { asked, sent } = missing({ "@camille:exemple.fr": ["A"] });
+  await expect(sent).rejects.toThrow("sans notre clé");
+  expect(asked).toHaveLength(30);
+});
