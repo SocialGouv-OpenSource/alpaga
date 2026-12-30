@@ -1,0 +1,40 @@
+; Le bac d'iterion sous macOS (#1315). Tout est refusé, sauf ce qui est nommé ici.
+; Paramètres : MOTEUR (le programme), TRAVAIL (le dossier d'exécution), SERVICE (« *:443 »).
+(version 1)
+(deny default)
+
+; Le seul programme qui se lance est iterion, et il ne parle qu'aux siens.
+(allow process-exec (literal (param "MOTEUR")))
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+(allow sysctl-read)
+
+; Ce qu'un programme Go lit du système : ses bibliothèques, les certificats, les noms.
+(allow file-read-metadata)
+(allow file-read*
+  (literal "/")
+  (literal (param "MOTEUR"))
+  (subpath "/usr/lib")
+  (subpath "/System/Library")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/etc/ssl")
+  (literal "/private/etc/hosts")
+  (literal "/private/etc/resolv.conf")
+  (literal "/private/var/run/resolv.conf")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom"))
+(allow file-write-data (literal "/dev/null"))
+
+; Son dossier d'exécution : tout s'y lit et s'y écrit, rien ne s'y lance.
+(allow file-read* file-write* (subpath (param "TRAVAIL")))
+
+; Le service de modèles, la résolution des noms, et l'avis du système sur un certificat.
+(allow network-outbound
+  (remote tcp (param "SERVICE"))
+  (literal "/private/var/run/mDNSResponder"))
+(allow mach-lookup
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent"))
