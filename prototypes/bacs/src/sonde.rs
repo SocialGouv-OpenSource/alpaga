@@ -1,6 +1,6 @@
 //! Ce que ce processus peut encore. Chaque demande répond OUI ou NON.
 //!
-//! - `lire=`, `lister=`, `attributs=`, `ecrire=`, `fermer=` (retirer le droit de traverser) : un chemin ;
+//! - `lire=`, `lister=`, `attributs=`, `canonique=`, `ecrire=`, `fermer=` (retirer le droit de traverser) : un chemin ;
 //! - `resoudre=NOM`, `tcp=HÔTE:PORT`, `servir` (un serveur et son client, tous deux ici) ;
 //! - `prise=CHEMIN` : une prise Unix ; `programme=CHEMIN` : lancer un autre programme ;
 //! - `env=NOM` ; `enfant=demande|demande` : la même sonde dans un processus enfant.
@@ -33,6 +33,8 @@ pub fn probe(asked: &[OsString]) -> i32 {
                 .to_socket_addrs()
                 .map(|found| found.map(|address| address.ip().to_string()).collect::<Vec<_>>().join(", "))
                 .map_err(text),
+            // `GetFinalPathNameByHandle` sous Windows : le vrai chemin, sans lire les dossiers parents ?
+            "canonique" => fs::canonicalize(what).map(|path| path.display().to_string()).map_err(text),
             "attributs" => fs::symlink_metadata(what).map(|_| "lus".to_owned()).map_err(text),
             "tcp" => tcp(what),
             "servir" => own_loopback(),

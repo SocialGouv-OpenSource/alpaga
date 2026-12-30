@@ -31,7 +31,10 @@ use windows::{
             TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenAppContainerSid, TokenElevationType, TokenIntegrityLevel,
             TokenIsAppContainer, TokenIsLessPrivilegedAppContainer,
         },
-        Storage::FileSystem::{FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ},
+        Storage::FileSystem::{
+            DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_REMOVE_DEFINITION, DefineDosDeviceW,
+            FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
+        },
         System::{
             JobObjects::{
                 CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
@@ -77,6 +80,8 @@ struct Order {
     caps: Vec<OsString>,
     lpac: bool,
     write: Vec<OsString>,
+    /// Un nom de périphérique, `Q:` ou un mot, et le dossier où il mène.
+    names: Vec<(OsString, OsString)>,
     read: Vec<OsString>,
     envs: Vec<(OsString, OsString)>,
     limit: Duration,
@@ -91,6 +96,7 @@ fn order(args: Vec<OsString>) -> Order {
         caps: vec![],
         lpac: false,
         write: vec![],
+        names: vec![],
         read: vec![],
         envs: vec![],
         limit: Duration::from_secs(60),
@@ -103,6 +109,11 @@ fn order(args: Vec<OsString>) -> Order {
             "--cap" => order.caps.push(value()),
             "--lpac" => order.lpac = true,
             "--ecrire" => order.write.push(value()),
+            "--nom" => {
+                let pair = value().into_string().expect("nom lisible");
+                let (name, folder) = pair.split_once('=').expect("NOM=DOSSIER");
+                order.names.push((name.into(), folder.into()));
+            }
             "--lire" => order.read.push(value()),
             "--cwd" => order.cwd = value(),
             "--delai" => order.limit = Duration::from_secs(value().to_str().unwrap().parse().unwrap()),
@@ -125,7 +136,17 @@ fn launch(args: Vec<OsString>) -> i32 {
     let order = order(args);
     println!("== lanceur : {}", token());
     let started = Instant::now();
-    match unsafe { confined(&order) } {
+    let named: Result<Vec<Named>> = order.names.iter().map(|(name, folder)| Named::new(name, folder)).collect();
+    let named = match named {
+        Ok(named) => named,
+        Err(refused) => {
+            println!("== REFUS du nom : {refused}");
+            return 3;
+        }
+    };
+    let done = unsafe { confined(&order) };
+    drop(named);
+    match done {
         Ok((code, stdout, stderr)) => {
             println!("== code={code:#x} en {} ms", started.elapsed().as_millis());
             print!("{}", String::from_utf8_lossy(&stdout));
@@ -138,6 +159,25 @@ fn launch(args: Vec<OsString>) -> i32 {
             println!("== REFUS : {refused}");
             3
         }
+    }
+}
+
+/// Un nom provisoire pour un dossier (`DefineDosDevice`), retiré ensuite. Il vaut pour la
+/// session de l'agent, et le bureau n'en est pas prévenu.
+struct Named(HSTRING, HSTRING);
+
+impl Named {
+    fn new(name: &OsStr, folder: &OsStr) -> Result<Self> {
+        let named = Self(HSTRING::from(name), HSTRING::from(folder));
+        unsafe { DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, &named.0, &named.1)? };
+        Ok(named)
+    }
+}
+
+impl Drop for Named {
+    fn drop(&mut self) {
+        let flags = DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE | DDD_NO_BROADCAST_SYSTEM;
+        println!("== nom retiré : {:?}", unsafe { DefineDosDeviceW(flags, &self.0, &self.1) });
     }
 }
 

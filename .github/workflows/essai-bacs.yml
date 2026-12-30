@@ -27,6 +27,9 @@ jobs:
             prototypes
             rust-toolchain.toml
       - run: cargo build --release --locked --manifest-path prototypes/bacs/Cargo.toml --target-dir cible
+        env:
+          # Sans la bibliothèque d'exécution de Microsoft : le conteneur Docker du voisin ne l'a pas.
+          RUSTFLAGS: -C target-feature=+crt-static
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bac
@@ -90,7 +93,10 @@ jobs:
           $voisin = ''
           if (Get-Command docker -ErrorAction SilentlyContinue) {
             $id = docker run -d -v C:\essai:C:\essai:ro mcr.microsoft.com/windows/nanoserver:ltsc2025 C:\essai\bac.exe service 0.0.0.0:48132
-            if ($LASTEXITCODE -eq 0) { $voisin = (docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $id) + ':48132' }
+            Start-Sleep 5
+            docker logs $id
+            $ip = docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $id
+            if ($ip -match '^\d+(\.\d+){3}$') { $voisin = "${ip}:48132" }
           }
           Write-Output "voisin : $voisin"
           $compte = [pscredential]::new("$env:COMPUTERNAME\essai", $secret)
@@ -99,7 +105,16 @@ jobs:
             '-Local', '48130', '-Reseau', "${adresse}:48131", '-Journal', 'C:\essai\journal\mesures.txt'
           if ($voisin) { $suite += '-Voisin', $voisin }
           $lance = Start-Process $pwsh -Credential $compte -LoadUserProfile -WorkingDirectory C:\essai -ArgumentList $suite -PassThru
-          if (-not $lance.WaitForExit(900000)) { $lance.Kill($true); Write-Output '::error::Mesures trop longues.' }
+          # Le réseau devient « privé » quand les mesures le demandent.
+          $fin = (Get-Date).AddMinutes(15)
+          while (-not $lance.HasExited -and (Get-Date) -lt $fin) {
+            if ((Test-Path C:\essai\journal\rendre-prive) -and -not (Test-Path C:\essai\prive-fait)) {
+              Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
+              New-Item C:\essai\prive-fait | Out-Null
+            }
+            Start-Sleep 1
+          }
+          if (-not $lance.HasExited) { $lance.Kill($true); Write-Output '::error::Mesures trop longues.' }
           Get-Content C:\essai\journal\mesures.txt
           Write-Output '######## Les services'
           Get-Content C:\essai\service-local.txt, C:\essai\service-reseau.txt

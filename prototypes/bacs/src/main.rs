@@ -2,7 +2,7 @@
 //! droits d'administrateur, et mesurer ce qu'il peut encore. Le Mac a `sandbox-exec` pour
 //! lanceur ; `lancer` et `effacer` sont pour Windows.
 //!
-//! - `bac lancer <nom> [--cap NOM]… [--lpac] [--ecrire DOSSIER]… [--lire FICHIER]…
+//! - `bac lancer <nom> [--cap NOM]… [--lpac] [--ecrire DOSSIER]… [--lire FICHIER]… [--nom NOM=DOSSIER]…
 //!   [--env NOM=VALEUR]… [--delai SECONDES] --cwd DOSSIER --commande programme arguments…`
 //! - `bac sonde demande…` : ce que ce processus peut encore (`sonde.rs`)
 //! - `bac effacer <nom>` : retire le profil.

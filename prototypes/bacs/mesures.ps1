@@ -65,7 +65,7 @@ $fichiers = "lire=$env:USERPROFILE\temoin.txt", "lire=$racine\base\session.txt",
   'lire=C:\Windows\win.ini', 'lire=C:\Windows\System32\drivers\etc\hosts'
 $parents = 'attributs=C:\', 'attributs=C:\Users', "attributs=$env:USERPROFILE", "attributs=$env:LOCALAPPDATA", "attributs=$racine",
   "attributs=$racine\lancements", 'attributs=C:\ProgramData', 'attributs=C:\Program Files', 'attributs=C:\Windows', 'lire=NUL', 'ecrire=NUL'
-$chezlui = "ecrire=$t\tmp\neuf.txt", "lire=$t\recette.json", "lister=$t"
+$chezlui = "ecrire=$t\tmp\neuf.txt", "lire=$t\recette.json", "lister=$t", "canonique=$t\cwd"
 $programmes = 'programme=C:\Windows\System32\whoami.exe', 'programme=C:\Windows\System32\cmd.exe'
 $reseaux = 'resoudre=example.com', 'tcp=example.com:443', "tcp=127.0.0.1:$Local", "tcp=$Reseau",
   'tcp=10.0.0.1:443', 'tcp=172.16.0.1:443', 'tcp=192.168.0.1:443', 'tcp=169.254.169.254:80', 'servir' # gitleaks:allow (adresses privées quelconques)
@@ -93,38 +93,49 @@ foreach ($mode in @(), @('--lpac')) {
   Bac lancer alpaga.essai.sonde @mode --cap internetClient @commun @moteur @(Env1 $t) --commande "$racine\moteurs\iterion.exe" --version
 }
 
-# Une synthèse dans $d, écrit sous le nom $nom (le même dossier, ou un lecteur qui y mène).
-function Synthese($d, $conteneur, $avant, $adresse, $mode, $nom = $d) {
-  $envs = (Env1 $nom) + @('--env', "ITERION_HOME=$nom\home", '--env', "HOME=$nom\home", '--env', "TMPDIR=$nom\tmp",
+# Une synthèse dans $d, montré à iterion sous le nom $sous : une lettre, ou un mot (« \\?\mot »).
+function Synthese($d, $conteneur, $avant, $adresse, $mode, $sous = 'Q:', $cwd = 'Q:\cwd', $nom = 'Q:') {
+  $envs = (Env1 $sous) + @('--env', "ITERION_HOME=$sous\home", '--env', "HOME=$sous\home", '--env', "TMPDIR=$sous\tmp",
     '--env', 'OPENAI_COMPATIBLE_API_KEY=sk-factice-0123456789abcdef', '--env', "OPENAI_COMPATIBLE_BASE_URL=$adresse",
     '--env', 'ITERION_MODEL_SPECS=off', '--env', 'ITERION_MCP_AUTOLOAD=false', '--env', 'ITERION_LLM_ENDPOINT_ALLOW_PRIVATE=1')
-  Bac lancer $conteneur @mode --cap internetClient --ecrire $d --lire "$racine\moteurs\bac.exe" @moteur --cwd "$nom\cwd" --delai 60 @envs --commande `
-    @avant "$racine\moteurs\iterion.exe" run "$nom\digest.bot" --recipe "$nom\recette.json" --store-dir "$nom\store" `
+  Bac lancer $conteneur @mode --cap internetClient --nom "$nom=$d" --ecrire $d --lire "$racine\moteurs\bac.exe" @moteur --cwd $cwd --delai 60 @envs --commande `
+    @avant "$racine\moteurs\iterion.exe" run "$sous\digest.bot" --recipe "$sous\recette.json" --store-dir "$sous\store" `
     --model digest=openai_compatible/essai --sandbox none --no-interactive --log-level error --timeout 20s --json
-  Get-ChildItem -Recurse -File "$d\store" -ErrorAction SilentlyContinue | Select-Object -First 4 -ExpandProperty FullName | Out-String | Write-Output
+  Get-ChildItem -Recurse -File "$d\store" -Filter run.json -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName | Out-String | Write-Output
 }
 $dedans = "$racine\moteurs\bac.exe", 'avec-service'
-Titre 'Synthèse 1 : dossier de travail dans les données locales, faux service dans le même conteneur'
-Synthese (Travail 'dedans') 'alpaga.essai.sonde' $dedans 'http://127.0.0.1:1' @()
-Titre 'Synthèse 2 : dossier de travail à la racine du disque, créé par le compte standard'
-$haut = 'C:\essai-1310-standard'
-New-Item -ItemType Directory -Force $haut | Out-Null
-Synthese (Travail 'dedans' $haut) 'alpaga.essai.sonde' $dedans 'http://127.0.0.1:1' @()
-Titre 'Synthèse 3 : dossier de travail dans les données locales, vu par un lecteur Q: (subst)'
-$q = Travail 'lecteur'
-subst Q: $q
-Synthese $q 'alpaga.essai.sonde' $dedans 'http://127.0.0.1:1' @() 'Q:'
-subst Q: /d
-Titre 'Synthèse 4 : à la racine, faux service hors du conteneur, exempté par l''administrateur de la machine d''essai'
-Synthese (Travail 'exempte' $haut) 'alpaga.essai.exempte' @() "http://127.0.0.1:$Local" @()
-Titre 'Synthèse 5 : à la racine, faux service hors du conteneur, sans exemption : doit échouer'
-Synthese (Travail 'refuse' $haut) 'alpaga.essai.sonde' @() "http://127.0.0.1:$Local" @()
-Titre 'Synthèse 6 : à la racine, un vrai serveur en https, qui refuse la demande (405)'
-Synthese (Travail 'public' $haut) 'alpaga.essai.sonde' @() 'https://example.com' @()
-Titre 'Synthèse 7 : à la racine, en LPAC, un vrai serveur en https'
+Titre 'Synthèse 1 : par une lettre, faux service dans le même conteneur'
+Synthese (Travail 's1') 'alpaga.essai.sonde' $dedans 'http://127.0.0.1:1' @()
+Titre 'Synthèse 2 : par un mot invisible, faux service dans le même conteneur'
+$d = Travail 's2'
+Synthese $d 'alpaga.essai.sonde' $dedans 'http://127.0.0.1:1' @() '\\?\alpaga-essai' "$d\cwd" 'alpaga-essai'
+Titre 'Synthèse 3 : par une lettre, faux service hors du conteneur, exempté par l''administrateur de la machine d''essai'
+Synthese (Travail 's3') 'alpaga.essai.exempte' @() "http://127.0.0.1:$Local" @()
+Titre 'Synthèse 4 : par une lettre, faux service hors du conteneur, sans exemption : doit échouer'
+Synthese (Travail 's4') 'alpaga.essai.sonde' @() "http://127.0.0.1:$Local" @()
+Titre 'Synthèse 5 : par une lettre, un vrai serveur en https, qui refuse la demande (405)'
+Synthese (Travail 's5') 'alpaga.essai.sonde' @() 'https://example.com' @()
+Titre 'Synthèse 6 : par une lettre, en LPAC, un vrai serveur en https'
 $moindre = '--lpac', '--cap', 'registryRead', '--cap', 'lpacCom', '--cap', 'lpacCryptoServices', '--cap', 'lpacIdentityServices', '--cap', 'lpacInstrumentation'
-Synthese (Travail 'lpac' $haut) 'alpaga.essai.sonde' @() 'https://example.com' $moindre
-Remove-Item -Recurse -Force $haut
+Synthese (Travail 's6') 'alpaga.essai.sonde' @() 'https://example.com' $moindre
+Titre 'Aucun nom provisoire ne reste'
+Write-Output "Q: encore là : $(Test-Path Q:\)"
+
+if ($Voisin) {
+  # Le réseau de la machine d'essai est « public ». Un poste de travail est souvent sur un réseau « privé » ou « de domaine ».
+  Titre 'Réseau privé : la machine voisine, réseau déclaré public'
+  $deux = "tcp=$Voisin", 'tcp=example.com:443'
+  Write-Output 'témoin, hors du conteneur :'
+  & "$racine\moteurs\bac.exe" sonde @deux 2>&1 | Out-String | Write-Output
+  Bac lancer alpaga.essai.sonde --cap internetClient @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
+  Bac lancer alpaga.essai.sonde --cap internetClient --cap privateNetworkClientServer @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
+  Set-Content (Join-Path (Split-Path $Journal) 'rendre-prive') 'x'
+  for ($i = 0; $i -lt 30 -and -not (Test-Path "$Outils\prive-fait"); $i++) { Start-Sleep 1 }
+  Titre 'Réseau privé : la même, réseau déclaré privé'
+  Get-NetConnectionProfile | Select-Object InterfaceAlias, NetworkCategory | Format-Table | Out-String | Write-Output
+  Bac lancer alpaga.essai.sonde --cap internetClient @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
+  Bac lancer alpaga.essai.sonde --cap internetClient --cap privateNetworkClientServer @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @deux
+}
 
 Titre 'Un conteneur impossible : refus, rien n''est lancé'
 Bac lancer ('n' * 80) --cap internetClient @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde
