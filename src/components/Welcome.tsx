@@ -103,7 +103,7 @@ export function SyncingScreen() {
 export function LoginScreen({ error, notice }: { error?: string | null; notice?: string | null }) {
   const [server, setServer] = useState(lastServer);
   const desktop = isTauri();
-  // Hors Tchap (#1179) : l’adresse à proposer, si le fichier du poste le permet. Un agent n’en voit rien.
+  // Hors Tchap (#1179) : l’adresse à proposer, si le moteur le permet (`autre_serveur.rs`). Un agent n’en voit rien.
   const [other, setOther] = useState<string | null>(null);
   const [elsewhere, setElsewhere] = useState(false);
   useEffect(() => {
