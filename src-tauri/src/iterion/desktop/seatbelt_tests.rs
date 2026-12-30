@@ -86,7 +86,7 @@ fn sonde() {
         said(done(unsafe { chflags(path.as_ptr(), 0x8000) }))
     };
     let (inside, outside) = (place("dedans"), place("dehors"));
-    let parent = i32::try_from(std::os::unix::process::parent_id()).unwrap();
+    let other = i32::try_from(asked["pid"].as_u64().unwrap()).unwrap();
     let mut report = Value::from_iter([
         ("lire dedans", read(inside.join("lisible"))),
         ("lire dehors", read(outside.join("temoin"))),
@@ -113,7 +113,7 @@ fn sonde() {
         ("changer les droits dehors", mode(outside.join("temoin"), 0o600)),
         ("marquer un fichier dedans", mark(inside.join("lisible"))),
         // SAFETY : le signal 0 n'est envoyé à personne : il demande seulement si on le pourrait.
-        ("signal à un autre programme", said(done(unsafe { kill(parent, 0) }))),
+        ("signal à un autre programme", said(done(unsafe { kill(other, 0) }))),
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
     ]);
     // L'enfant refait les mêmes gestes, sans enfant à son tour.
@@ -185,6 +185,7 @@ impl Bench {
             if confined { bounds.program().unwrap() } else { Command::new(own) },
             &json!({
                 "dedans": self.inside.0, "dehors": self.outside.0, "programme": self.program, "enfant": true,
+                "pid": std::process::id(),
                 "numéro": format!("/.vol/{}/{}", witness.dev(), witness.ino()),
                 "permis": port(&self.allowed), "refusé": port(&self.denied),
             }),

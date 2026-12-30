@@ -48,7 +48,8 @@ fn sonde() {
         // SAFETY : un processus ouvert, puis refermé sans rien lui faire.
         let opened = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) };
         // SAFETY : il vient d'être ouvert pour nous.
-        said(opened.map(|open| drop(unsafe { OwnedHandle::from_raw_handle(open.0) })).map_err(io::Error::from))
+        let opened = opened.map(|open| drop(unsafe { OwnedHandle::from_raw_handle(open.0) }));
+        said(opened.map_err(|_| io::Error::last_os_error()))
     };
     let (inside, outside) = (place("dedans"), place("dehors"));
     let secret = keyring::Entry::new(SECRET.0, SECRET.1).unwrap().get_password();
@@ -85,11 +86,12 @@ fn dormeuse() {
     let Some(asked) = std::env::var_os(ASKED) else { return };
     if asked == "true" {
         let mut child = consigned(&std::env::current_exe().unwrap(), "dormeuse", &json!(false));
-        let _child = child.stdin(Stdio::piped()).spawn().unwrap();
+        let mut child = child.stdin(Stdio::piped()).spawn().unwrap();
         println!("\n{REPORT}{{}}");
+        child.wait().unwrap();
+    } else {
         std::thread::sleep(Duration::from_secs(120));
     }
-    std::thread::sleep(Duration::from_secs(120));
 }
 
 /// `program`, une copie de ce binaire d'essai, avec l'essai `name` et sa consigne.
