@@ -1245,10 +1245,38 @@ async fn plus_de_quinze_cles_en_attente_ne_perdent_rien() {
 async fn une_cle_ecartee_ne_va_pas_a_la_page_et_le_pilote_a_sa_reponse() {
     let heard = futures_util::stream::iter([key_heard(false)]);
     let (shown, answers) = relayed(key_then_answer().to_vec(), heard).await;
-    assert_eq!(names(&shown), ["suite"]);
+    // La page n'a pas la clé : elle apprend seulement qu'une clé a été écartée.
+    assert_eq!(names(&shown), ["suite", DISCARD_REQUEST]);
     let [mut expected, _] = key_then_answer();
     expected["response"] = json!({});
     assert_eq!(answers, [expected]);
+}
+
+/// D'une clé écartée, la page apprend le compte, l'appareil et un motif d'une liste fermée.
+/// Rien de la clé ; rien quand elle ne touche aucune vignette.
+#[test]
+fn la_page_apprend_de_qui_venait_une_cle_ecartee_et_pourquoi() {
+    let [key, _] = key_then_answer();
+    let raw = key.to_string();
+    for (why, motif) in [
+        (Discarded::Unsigned, "non_verifie"),
+        (Discarded::Changed, "ecartee"),
+        (Discarded::Unread, "ecartee"),
+        (Discarded::Clear, "ecartee"),
+    ] {
+        let notice: Value = serde_json::from_str(&discard_notice(&raw, &key["data"], why).unwrap()).unwrap();
+        assert_eq!(notice["action"], ecran::DISCARDED);
+        assert_eq!(notice["widgetId"], "w");
+        let claimed = &key["data"]["content"]["member"]["claimed_device_id"];
+        assert_eq!(notice["data"], json!({ "user": "@autre:localhost", "device": claimed, "motif": motif }));
+        // La réponse de la page ne va pas au pilote.
+        let mut answer = notice.clone();
+        answer["response"] = json!({});
+        assert!(matches!(route("w", &answer), Route::Dropped));
+    }
+    for why in [Discarded::Own, Discarded::Room] {
+        assert_eq!(discard_notice(&raw, &key["data"], why), None);
+    }
 }
 
 /// Personne à qui écrire : la page a sa réponse, et rien ne part. Un appareil qu'on n'a pas
