@@ -223,3 +223,25 @@ jobs:
       - name: clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+
+  mini:
+    name: Les bacs seuls (${{ matrix.machine }})
+    if: contains(github.event.head_commit.message, '[mini]')
+    runs-on: ${{ matrix.machine }}
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-latest, windows-11-arm, macos-26, macos-26-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - name: Les essais
+        run: cargo test --locked --manifest-path prototypes/mini/Cargo.toml --target-dir cible
+      - name: clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --all-targets --manifest-path prototypes/mini/Cargo.toml --target-dir cible -- -D warnings
