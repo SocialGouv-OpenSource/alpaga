@@ -1020,6 +1020,11 @@ fn chaque_issue_a_sa_phrase() {
     assert_eq!(phrase(Outcome::Saturated).as_deref(), Some("Le service est saturé\u{a0}: réessayez plus tard."));
     let rejected = "Le service refuse la demande (code 400)\u{a0}: essayez un autre modèle, ou demandez à la personne qui gère ce service.";
     assert_eq!(phrase(Outcome::Rejected).as_deref(), Some(rejected));
+    let long =
+        "Les messages à résumer sont trop longs pour ce modèle\u{a0}: choisissez un autre modèle, ou moins de canaux.";
+    assert_eq!(failed(Some("failed"), Some("CONTEXT_LENGTH_EXCEEDED")).as_deref(), Some(long));
+    let budget = "Le budget de la clé est épuisé\u{a0}: demandez à la personne qui gère ce service.";
+    assert_eq!(failed(Some("failed"), Some("USAGE_LIMIT_BLOCKED")).as_deref(), Some(budget));
     assert_eq!(phrase(Outcome::TimedOut).as_deref(), Some("La synthèse n'a pas fini à temps\u{a0}: arrêtée."));
     assert_eq!(phrase(Outcome::Stopped).as_deref(), Some("La synthèse a été arrêtée."));
     assert_eq!(
@@ -1113,7 +1118,7 @@ async fn la_liste_des_modeles_ne_redit_ni_la_cle_ni_le_texte_du_service() {
         .await;
     let local = Service::local(service.uri(), KEY.to_owned());
 
-    let (refused, journal) = with_journal(models_of(&local)).await;
+    let (refused, journal) = with_journal(models_of(&local, "")).await;
     let Err(refused) = refused else { panic!("une liste rendue malgré le refus du service") };
     // Le faux serveur est repris d'une réserve : une demande d'un autre essai peut encore y arriver.
     let asked: Vec<String> =
@@ -1143,7 +1148,7 @@ async fn la_liste_des_modeles_ne_garde_que_ceux_que_les_reglages_acceptent() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": data })))
         .mount(&service)
         .await;
-    let models = models_of(&Service::local(service.uri(), KEY.to_owned())).await.unwrap();
+    let models = models_of(&Service::local(service.uri(), KEY.to_owned()), "modele-1300").await.unwrap();
     assert_eq!(names(&models), ["modele-a", "fournisseur/modele-b=c"]);
 }
 
@@ -1182,11 +1187,16 @@ async fn silent_service() -> (String, Sent) {
     (format!("https://127.0.0.1:{port}/v1"), rx)
 }
 
-/// Attend que `count` listes des modèles aient joint le service et envoyé
-/// leur ClientHello.
-async fn connecting(sent: &mut Sent, count: usize) {
+/// Les connexions d'une liste des modèles : `/v1/models` et `/v1/model/info`,
+/// demandées ensemble.
+const PER_LIST: usize = 2;
+
+/// Attend que `lists` listes des modèles aient joint le service, et que chacune
+/// de leurs connexions ait envoyé son ClientHello : une seule liste ne passe
+/// pas pour deux.
+async fn connecting(sent: &mut Sent, lists: usize) {
     let mut seen = Vec::new();
-    while seen.len() < count {
+    while seen.len() < lists * PER_LIST {
         let (rank, read) = tokio::time::timeout(Duration::from_secs(10), sent.recv())
             .await
             .expect("une liste des modèles n'a pas joint le service")
@@ -1207,13 +1217,13 @@ async fn stopped(list: tokio::task::JoinHandle<Result<DigestModels>>) -> String 
     refusal("liste en cours à l'effacement", ended)
 }
 
-/// Les `count` connexions se ferment. Le faux service ne répond jamais au
+/// Les connexions de `lists` listes se ferment. Le faux service ne répond jamais au
 /// ClientHello : la poignée de main TLS ne finit pas, et la demande, qui porte
 /// la clé, ne peut pas partir. C'est la fermeture qui prouve que la clé ne
 /// part pas ; le service ne lit que des débuts de poignée de main.
-async fn closed(sent: &mut Sent, count: usize) {
+async fn closed(sent: &mut Sent, lists: usize) {
     let mut closed = Vec::new();
-    while closed.len() < count {
+    while closed.len() < lists * PER_LIST {
         let (rank, read) = tokio::time::timeout(Duration::from_secs(5), sent.recv())
             .await
             .expect("une connexion au service reste ouverte")
@@ -1647,7 +1657,7 @@ async fn effacer_pendant_le_choix_du_modele_ne_laisse_ni_cle_ni_modele() {
         let (silent, mut sent) = silent_service().await;
         stand_in(&bench, &silent);
         let decide = deciding(&bench, KEY).await;
-        connecting(&mut sent, 2).await;
+        connecting(&mut sent, 1).await;
 
         let failures = broken
             .then(|| [CONFIG_KEY, PENDING_KEY].map(|key| super::super::super::saved::failure::on(&bench.service, key)));
@@ -1659,7 +1669,7 @@ async fn effacer_pendant_le_choix_du_modele_ne_laisse_ni_cle_ni_modele() {
             .expect("la décision attend encore")
             .unwrap()
             .expect("la décision était rangée avant l'effacement");
-        closed(&mut sent, 2).await;
+        closed(&mut sent, 1).await;
         assert!(!state.has_key, "en panne : {broken}");
         assert_eq!(state.config.map(|config| config.service.model).unwrap_or_default(), "", "en panne : {broken}");
         assert!(stored_key(&bench).await.is_none(), "la clé est revenue, en panne : {broken}");
@@ -2550,14 +2560,14 @@ async fn la_liste_des_modeles_est_coupee_a_mille_noms() {
         .await;
     let local = Service::local(service.uri(), KEY.to_owned());
 
-    let (models, journal) = with_journal(models_of(&local)).await;
+    let (models, journal) = with_journal(models_of(&local, "")).await;
     let models = models.unwrap();
     assert_eq!(models.len(), 1_000);
     assert_eq!((models[0].id.as_str(), models[999].id.as_str()), ("modele-0", "modele-999"));
     assert!(journal.contains("1500 noms de modèles rendus, 1000 gardés"), "{journal}");
     assert!(!journal.contains("modele-"), "le journal cite le service : {journal}");
 
-    // Un DeepSeek placé après le millième modèle n'est pas coupé.
+    // Un DeepSeek placé après le millième modèle n'est pas coupé, le modèle déjà choisi non plus.
     let service = MockServer::start().await;
     let mut late = listed(1_500);
     late["data"][1_200]["id"] = json!("deepseek-v4");
@@ -2567,9 +2577,9 @@ async fn la_liste_des_modeles_est_coupee_a_mille_noms() {
         .respond_with(ResponseTemplate::new(200).set_body_json(late))
         .mount(&service)
         .await;
-    let models = models_of(&Service::local(service.uri(), KEY.to_owned())).await.unwrap();
+    let models = models_of(&Service::local(service.uri(), KEY.to_owned()), "modele-1300").await.unwrap();
     let names: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
-    assert_eq!((names.len(), &names[..3]), (1_000, &["deepseek-v4", "deepseek-v5", "modele-0"][..]));
+    assert_eq!((names.len(), &names[..4]), (1_000, &["deepseek-v4", "modele-1300", "deepseek-v5", "modele-0"][..]));
     assert_eq!(choice::suggested(&models, "").as_deref(), Some("deepseek-v5"));
 
     // Mille noms tout juste : aucun ne sort, et le journal ne dit rien.
@@ -2579,7 +2589,7 @@ async fn la_liste_des_modeles_est_coupee_a_mille_noms() {
         .respond_with(ResponseTemplate::new(200).set_body_json(listed(1_000)))
         .mount(&service)
         .await;
-    let (models, journal) = with_journal(models_of(&Service::local(service.uri(), KEY.to_owned()))).await;
+    let (models, journal) = with_journal(models_of(&Service::local(service.uri(), KEY.to_owned()), "")).await;
     assert_eq!(models.unwrap().len(), 1_000);
     assert!(!journal.contains("liste des modèles coupée"), "{journal}");
 }

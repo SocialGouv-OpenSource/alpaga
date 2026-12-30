@@ -263,7 +263,7 @@ export interface Mentionable {
   people: Member[];
   canMentionRoom: boolean;
   loadedAt: number;
-  /** `membersVersion` au chargement : une invitation, une arrivée ou un départ le rend périmé. */
+  /** `membersVersion` au chargement : une invitation, une arrivée, un départ ou un rôle changé le rend périmé. */
   version: number;
 }
 
@@ -461,7 +461,7 @@ export interface State {
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
-  /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
+  /** Augmente à chaque invitation, arrivée, départ ou rôle changé : « Membres » et les mentions se relisent. */
   membersVersion: number;
   toast: string | null;
   /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
@@ -1749,6 +1749,15 @@ async function bind() {
       setState((s) => ({
         pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin, complete: update.complete } },
       })),
+    // Un rôle donné ou retiré pendant la visite (#1681) : les droits du canal ouvert sont relus,
+    // et « Membres » comme les mentions avec eux. Caché par une équipe sans canal, il reste ouvert
+    // dans le moteur, et rien ne relirait les mentions au retour. Affiché après une ouverture
+    // refusée, il peut manquer à `openInEngine`.
+    rightsChanged: (roomId) => {
+      if (state.channelId !== roomId && !openInEngine.has(roomId)) return;
+      void loadRights(roomId);
+      setState((s) => ({ membersVersion: s.membersVersion + 1 }));
+    },
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
     // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
     verification: (update) => state.verification && setState({ verification: update }),
@@ -2057,7 +2066,8 @@ function onDigest(digest: DigestState) {
   // Le modèle arrive après la clé, et un état a pu passer entre les deux : ce qui le disait manquant n’est plus vrai.
   if (lacked && !modelMissing(digest)) {
     if (state.digestSetup?.notice?.startsWith(MODEL_TO_CHOOSE)) patchSetup({ notice: unsavedNotice() });
-    if (state.toast === MODEL_TO_CHOOSE) setState({ toast: null });
+    // Seul, ou à la suite de « Réglages de la Synthèse enregistrés. ».
+    if (state.toast?.endsWith(MODEL_TO_CHOOSE)) setState({ toast: null });
   }
 }
 
@@ -2490,9 +2500,9 @@ function digestActivated(digest: DigestState) {
     digestActivating = false;
     return;
   }
-  if (!digest.hasKey) return;
+  // Un état peut passer entre la clé et le modèle : « activée » se dit quand les deux sont là.
+  if (!digest.hasKey || lacksModel(digest)) return;
   digestActivating = false;
-  if (lacksModel(digest)) return;
   const setup = state.digestSetup;
   const shown = state.modal === "digest" && setup?.kind === "settings" && !setup.saving;
   const changed = shown && !!digest.config && draftChanged(setup.draft, digest.config, digest);
@@ -4201,7 +4211,8 @@ const mentionableLoading = new Set<string>();
 
 /**
  * Membres d’un canal pour la liste des mentions : à la première « @ », puis après un changement
- * de membres (`membersVersion`), et au plus toutes les 5 minutes.
+ * de membres ou de rôle (`membersVersion`), et au plus toutes les 5 minutes. Un changement survenu
+ * pendant une lecture attend la suivante : celle-ci range l’ancienne version.
  */
 export async function loadMentionable(roomId: string) {
   const known = state.mentionable[roomId];

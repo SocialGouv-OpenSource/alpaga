@@ -555,6 +555,8 @@ export interface BackendEvents {
   timeline(update: TimelineUpdate): void;
   /** Messages épinglés du canal ouvert. */
   pins(update: PinsUpdate): void;
+  /** Les droits d’un salon ouvert ont changé (#1681) : un rôle donné ou retiré pendant la visite. */
+  rightsChanged(roomId: string): void;
   roomMeta(meta: RoomMeta): void;
   verification(update: VerificationUpdate): void;
   /** Clic sur une notification système : ouvrir ce canal. */
