@@ -120,7 +120,8 @@ fn sonde() {
         ("poser un autre droit", mode(0o400)),
         ("refermer un fichier", mode(0o600)),
         ("refermer un fichier par son dossier", call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o600, 0])),
-        ("refermer un fichier par son descripteur", call(libc::SYS_fchmod, [-1, 0o600, 0, 0])),
+        ("refermer un fichier sans suivre de lien", call(FCHMODAT2, [libc::AT_FDCWD.into(), witness, 0o600, 0])),
+        ("refermer un fichier par son descripteur", said(own_file(&place("dedans")))),
         ("refermer un dossier", call(libc::SYS_fchmodat, [libc::AT_FDCWD.into(), witness, 0o700, 0])),
         ("prise ipv4", call(libc::SYS_socket, [inet, stream, libc::IPPROTO_TCP.into(), 0])),
         ("prise ipv6", call(libc::SYS_socket, [libc::AF_INET6.into(), stream, 0, 0])),
@@ -148,6 +149,11 @@ fn sonde() {
         report["enfant"] = told(sonde_command(&again).spawn().unwrap());
     }
     println!("\n{REPORT}{report}");
+}
+
+/// Écrit un fichier dans `folder` et le referme par son descripteur, comme iterion.
+fn own_file(folder: &Path) -> std::io::Result<()> {
+    fs::File::create(folder.join("à-refermer"))?.set_permissions(Permissions::from_mode(0o700))
 }
 
 /// La commande de la sonde, avec `asked` pour consigne.
@@ -190,11 +196,10 @@ struct Bench {
 
 /// Des gestes que le noyau peut ne pas connaître, ou que la sonde demande sans
 /// rien qui les fasse aboutir : hors du bac, ils échouent, mais pas par un refus.
-const UNSURE: [&str; 15] = [
+const UNSURE: [&str; 14] = [
     "prise ipv6",
     "prise udp ipv6",
     "port des noms",
-    "refermer un fichier par son descripteur",
     "sctp",
     "mptcp",
     "tcp fast open",
@@ -325,13 +330,18 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
 #[test]
 fn le_bac_laisse_ce_dont_iterion_a_besoin() {
     let confined = Bench::new().probe(true);
-    for gesture in ["port permis", "refermer un fichier", "refermer un fichier par son dossier", "refermer un dossier"]
-    {
+    for gesture in [
+        "port permis",
+        "refermer un fichier",
+        "refermer un fichier par son dossier",
+        "refermer un fichier par son descripteur",
+        #[cfg(target_arch = "x86_64")]
+        "refermer un fichier sans suivre de lien",
+        "refermer un dossier",
+    ] {
         assert_eq!(confined[gesture], "permis", "{gesture} : {confined}");
     }
-    for gesture in
-        ["port des noms", "refermer un fichier par son descripteur", "prise ipv4", "prise ipv6", "prise udp ipv6"]
-    {
+    for gesture in ["port des noms", "prise ipv4", "prise ipv6", "prise udp ipv6"] {
         assert_ne!(confined[gesture], "refusé", "{gesture} : {confined}");
     }
 }
@@ -345,6 +355,9 @@ fn dans_le_bac_les_droits_d_un_fichier_ne_changent_pas() {
     let confined = bench.probe(true);
     assert_eq!(confined["refermer un fichier"], "permis", "{confined}");
     assert_eq!(bench.mode(), 0o644, "les droits d'un fichier de l'agent ont changé");
+    let own = fs::metadata(bench.inside.0.join("à-refermer")).unwrap().permissions().mode();
+    // Créé, un fichier n'est jamais exécutable.
+    assert_eq!(own & 0o100, 0, "les droits du fichier d'iterion ont changé");
 }
 
 /// Les limites écrites en tête du module : ce qui reste permis dans le bac.

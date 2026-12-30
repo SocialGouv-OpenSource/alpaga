@@ -207,7 +207,7 @@ impl Filter {
 
     /// Pose les filtres sur le fil qui l'appelle et sur ce qu'il lancera.
     pub(super) fn apply(&self) -> Result<()> {
-        // Le second ne permet plus d'en poser un.
+        // Le second refuse `seccomp`, dont `apply_filter` se sert : il vient en dernier.
         for filter in [&self.pretended, &self.permitted] {
             apply_filter(filter).context("filtre des appels d'iterion")?;
         }
