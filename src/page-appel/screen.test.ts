@@ -166,3 +166,12 @@ it("avant d'entrer : le micro coché, la caméra décochée, et la phrase suit l
   expect(document.getElementById("hint")!.textContent).toContain("Votre micro et votre caméra restent éteints");
   expect(document.getElementById("heading")!.textContent).toBe("Appel de groupe · #projet-demo");
 });
+
+it("un bouton qui disparaît laisse le clavier au premier qui reste", () => {
+  const { screen, state } = call();
+  screen.render();
+  document.getElementById("leave")!.focus();
+  state.phase = { name: "left" };
+  screen.render();
+  expect(document.activeElement?.id).toBe("join");
+});
