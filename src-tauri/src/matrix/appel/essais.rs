@@ -510,16 +510,27 @@ pub(crate) async fn line_to_the_driver() -> (FauxServeur, WidgetDriverHandle, [S
 }
 
 /// Ce que le serveur répond désormais à qui lit les présences d'appel, au bout de
-/// `after` : un autre participant, notre présence, ou rien.
+/// `after` : un autre participant ou sa présence vidée, et la nôtre si `ours`.
 pub(crate) async fn call_says(server: &MatrixMockServer, others: bool, ours: bool, after: Duration) {
     let me = own_id().to_string();
-    let mut events = Vec::new();
-    if others {
-        events.push(presence(OTHER, "AUTRE", "https://jetons.exemple.fr"));
+    // Parti, l'autre reste dans le salon : sa présence est vidée, elle ne disparaît pas.
+    let mut other = presence(OTHER, "AUTRE", "https://jetons.exemple.fr");
+    if !others {
+        other["content"] = json!({});
     }
+    let mut events = vec![other];
     if ours {
         events.push(presence(&me, DEVICE, "https://jetons.exemple.fr"));
     }
+    reads(server, events, after).await;
+}
+
+/// La prochaine lecture ne montre aucun événement d'appel : une lecture ratée.
+pub(crate) async fn call_says_nothing(server: &MatrixMockServer) {
+    reads(server, Vec::new(), Duration::ZERO).await;
+}
+
+async fn reads(server: &MatrixMockServer, events: Vec<Value>, after: Duration) {
     let rooms = json!({ ROOM: { "required_state": events } });
     Mock::given(method("POST"))
         .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
@@ -755,12 +766,15 @@ async fn le_serveur_dit_qui_est_dans_l_appel() {
     answer(vec![gone(OTHER, "AUTRE"), presence(&me, DEVICE, "https://jetons.exemple.fr")]).await;
     let now = call_now(&room).await.unwrap();
     assert_eq!((now.others, now.ours), (false, [mine.clone()].into()));
+    assert_eq!(now.seen, Seen { events: 2, empty: 1, ours: 1, ..Seen::default() });
     assert!(room.has_active_room_call(), "la base locale, elle, montre encore l'autre");
 
     // Un autre participant, ou un autre appareil du compte, fait un appel à rejoindre.
     for (user, device) in [(OTHER, "AUTRE"), (me.as_str(), "TELEPHONE")] {
         answer(vec![presence(user, device, "https://jetons.exemple.fr"), gone(&me, DEVICE)]).await;
-        assert_eq!(call_now(&room).await.unwrap(), CallNow { others: true, ours: Default::default() }, "{device}");
+        let now = call_now(&room).await.unwrap();
+        assert_eq!((now.others, now.ours), (true, Default::default()), "{device}");
+        assert_eq!(now.seen, Seen { events: 2, empty: 1, others: 1, ..Seen::default() }, "{device}");
     }
 
     // Une présence périmée ou illisible ne compte pas.
@@ -769,7 +783,8 @@ async fn le_serveur_dit_qui_est_dans_l_appel() {
     let mut unreadable = presence(OTHER, "ENCORE", "https://jetons.exemple.fr");
     unreadable["content"] = json!({ "application": 3 });
     answer(vec![old, unreadable]).await;
-    assert_eq!(call_now(&room).await.unwrap(), CallNow::default());
+    let seen = Seen { events: 2, unreadable: 1, expired: 1, ..Seen::default() };
+    assert_eq!(call_now(&room).await.unwrap(), CallNow { seen, ..CallNow::default() });
     // Personne n'a jamais été en appel ; puis un serveur qui ne dit rien du salon.
     reply(json!({ ROOM: {} })).await;
     assert_eq!(call_now(&room).await.unwrap(), CallNow::default());

@@ -603,7 +603,7 @@ try {
   await cut("p2", 30_000, 28_000);
   await click("p0", "leave");
   await click("p1", "leave");
-  check("p2 dit que l'appel est fini", await says("p2", "L’appel est fini", 60_000), await status("p2"));
+  check("p2 dit que l'appel est terminé", await says("p2", "L’appel est terminé", 60_000), await status("p2"));
   await pause(3_000);
   check("sans en lancer un autre", !journal.some((line) => line.startsWith("LANCERAIT")), journal.filter((line) => /^(LANCERAIT|FAIT|SERVEUR présence|SERVEUR départ d)/.test(line)).slice(-8));
   check("et sans autre refus du moteur", journal.filter((line) => line.startsWith("REFUSÉ")).length === refusals, journal.filter((line) => line.startsWith("REFUSÉ")));
