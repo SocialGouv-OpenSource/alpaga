@@ -126,9 +126,34 @@ it("une clé écartée se dit sur la vignette, et une clé arrivée ensuite la r
   key.why = "ecartee";
   screen.render();
   expect(said()).toBe("Son et image masqués\u00a0: sa clé de chiffrement a été écartée.");
+  // Une clé arrive : `CallKeys` oublie l'écart.
   key.known = true;
+  key.why = undefined;
   screen.render();
   expect([said(), shown()]).toEqual(["", 2]);
+});
+
+it("une clé écartée après une clé acceptée se dit sans rien couper", () => {
+  const { screen, key, shown, playing } = call();
+  screen.render();
+  key.why = "ecartee";
+  screen.render();
+  expect(document.querySelector("#participants .message")!.textContent).toBe(
+    "Une clé de chiffrement à son nom a été écartée : son image et son son peuvent s’être arrêtés.",
+  );
+  expect([shown(), playing()]).toEqual([2, 2]);
+});
+
+it("l'envoi en clair se dit avant l'attente d'une clé et avant une clé écartée", () => {
+  const { screen, publications, key, shown, playing } = call();
+  publications[0].isEncrypted = false;
+  key.known = false;
+  for (const why of [undefined, "non_verifie"] as const) {
+    key.why = why;
+    screen.render();
+    expect(document.querySelector("#participants .message")!.textContent).toContain("les envoie sans chiffrement");
+    expect([shown(), playing()]).toEqual([0, 0]);
+  }
 });
 
 it("le nom d'une vignette est un texte masqué, et la vignette le dit avec son état", () => {

@@ -90,3 +90,29 @@ it("un trousseau neuf par entrée : rien de l'appel quitté ne passe à la salle
   expect(keys.ring.getKeys()).toEqual([]);
   expect(keys.knows(OTHER)).toBe(false);
 });
+
+it("un écart s'oublie à la clé suivante de cet appareil, pas quand une ancienne est redite", async () => {
+  const keys = new CallKeys(OWN);
+  const room = session();
+  keys.follow(room as unknown as Parameters<CallKeys["follow"]>[0]);
+  const member = { userId: "@autre:exemple.fr", deviceId: "LA" };
+  const why = () => keys.discarded(member.userId, member.deviceId);
+  room.give(member, OTHER, 0);
+  keys.discard(member.userId, member.deviceId, "ecartee");
+  // La bibliothèque redit les clés reçues à une salle neuve.
+  room.give(member, OTHER, 0);
+  expect(why()).toBe("ecartee");
+  room.give(member, OTHER, 1);
+  expect(why()).toBeUndefined();
+  await keys.settled();
+});
+
+it("les écarts gardés sont bornés : les plus anciens partent", () => {
+  const keys = new CallKeys(OWN);
+  for (let index = 0; index <= 256; index++) keys.discard("@autre:exemple.fr", `D${index}`, "ecartee");
+  expect(keys.discarded("@autre:exemple.fr", "D0")).toBeUndefined();
+  expect(keys.discarded("@autre:exemple.fr", "D1")).toBe("ecartee");
+  expect(keys.discarded("@autre:exemple.fr", "D256")).toBe("ecartee");
+  keys.discard("@autre:exemple.fr", "L".repeat(256), "ecartee");
+  expect(keys.discarded("@autre:exemple.fr", "L".repeat(256))).toBeUndefined();
+});
