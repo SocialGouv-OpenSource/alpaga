@@ -11,4 +11,4 @@
 # Mode d'emploi : docs/securite.md, « Failles connues des dépendances ».
 
 RUSTSEC-2026-0724 | zbus@4.4.0 | 2027-01-31 | Jamais compilé : cargo l'inscrit au Cargo.lock pour une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
-RUSTSEC-2026-0724 | zbus@5.19.0 | 2027-01-31 | Pas de correctif pour la branche 5. Attend le passage à zbus 6 des greffons de Tauri (tauri-apps/plugins-workspace#3716) et de tray-icon (tauri-apps/tauri#16739). Linux seulement ; il faut un programme déjà lancé dans la session de l'agent ; arrêt des échanges avec le bureau, aucune fuite.
+RUSTSEC-2026-0740 | zbus@4.4.0 | 2027-01-31 | Jamais compilé : cargo l'inscrit au Cargo.lock pour une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
