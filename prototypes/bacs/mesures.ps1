@@ -46,8 +46,11 @@ function Travail($nom) {
   Copy-Item "$Outils\digest.bot", "$Outils\recette.json" $dossier
   $dossier
 }
+# Ce que CreateProcessW exige de l'environnement d'un conteneur, trouvé plus bas.
+$script:enPlus = @()
 function Env1($t) {
   '--env', "SystemRoot=$env:SystemRoot", '--env', "windir=$env:windir", '--env', "TEMP=$t\tmp", '--env', "TMP=$t\tmp"
+  foreach ($nom in $script:enPlus) { '--env'; "$nom=$([Environment]::GetEnvironmentVariable($nom))" }
 }
 
 $t = Travail 'sonde'
@@ -66,6 +69,18 @@ Titre 'Témoin : hors du conteneur'
 Remove-Item "$env:USERPROFILE\neuf.txt", "$racine\moteurs\neuf.txt", 'C:\Users\Public\neuf.txt', "$t\tmp\*" -ErrorAction SilentlyContinue
 
 $commun = '--ecrire', $t, '--lire', "$racine\moteurs\bac.exe", '--cwd', "$t\cwd"
+Titre 'Les variables sans lesquelles rien ne se lance'
+$essais = @(), @('LOCALAPPDATA'), @('USERPROFILE'), @('LOCALAPPDATA', 'USERPROFILE'), @('LOCALAPPDATA', 'USERPROFILE', 'APPDATA', 'SystemDrive', 'PATH'),
+  @([Environment]::GetEnvironmentVariables().Keys | Where-Object { $_ -notin 'SystemRoot', 'windir', 'TEMP', 'TMP' })
+$trouve = $null
+foreach ($essai in $essais) {
+  $script:enPlus = $essai
+  $dit = & "$racine\moteurs\bac.exe" lancer alpaga.essai.sonde --cap internetClient @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde env=LOCALAPPDATA env=TEMP env=USERPROFILE 2>&1
+  $code = $LASTEXITCODE
+  Write-Output "en plus : [$($essai -join ', ')] -> $code"
+  if ($code -eq 0 -and $null -eq $trouve) { $trouve = $essai; $dit | Select-String 'env=|pid' | Out-String | Write-Output }
+}
+if ($null -ne $trouve) { $script:enPlus = $trouve }
 Titre 'Dans le conteneur, avec internetClient'
 Bac lancer alpaga.essai.sonde --cap internetClient @commun @(Env1 $t) --commande "$racine\moteurs\bac.exe" sonde @fichiers @chezlui @programmes @reseaux env=TEMP env=LOCALAPPDATA $enfant
 Titre 'Dans le conteneur, avec internetClient et privateNetworkClientServer'

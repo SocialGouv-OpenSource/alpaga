@@ -342,7 +342,8 @@ unsafe fn confined(order: &Order) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         }
         let security = [SECURITY_CAPABILITIES {
             AppContainerSid: sid,
-            Capabilities: caps.as_mut_ptr(),
+            // Sans capacité, un pointeur non nul est refusé.
+            Capabilities: if caps.is_empty() { ptr::null_mut() } else { caps.as_mut_ptr() },
             CapabilityCount: caps.len() as u32,
             Reserved: 0,
         }];
@@ -382,7 +383,7 @@ unsafe fn confined(order: &Order) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         );
         drop((stdout_write, stderr_write));
         FreeSid(sid);
-        made?;
+        made.inspect_err(|_| println!("== refusé par CreateProcessW"))?;
         let (process, _thread) =
             (OwnedHandle::from_raw_handle(process.hProcess.0), OwnedHandle::from_raw_handle(process.hThread.0));
         let [out, err] = [&mut stdout, &mut stderr].map(|pipe| pipe.try_clone().expect("tuyau"));
