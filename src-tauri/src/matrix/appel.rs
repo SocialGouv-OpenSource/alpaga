@@ -15,9 +15,13 @@
 //!
 //! Ici, ce qui vaut pour tout écran d'appel de Tchap : le service de jetons, le
 //! serveur vidéo, la présence du compte dans l'appel. Ce que la page peut lire et
-//! envoyer est dans `droits.rs`. Ce qui est propre à la page d'Alpaga est dans
-//! `page.rs`, et là seulement.
+//! envoyer est dans `droits.rs`. L'appareil de chaque clé d'appel se juge dans
+//! `appareils.rs`. Ce qui est propre à la page d'Alpaga est dans `page.rs`, et là
+//! seulement.
+//!
+//! **D'un appareil signé** par son compte seulement ([`UNVERIFIED`]).
 
+pub mod appareils;
 pub mod droits;
 #[cfg(test)]
 pub(crate) mod essais;
@@ -58,6 +62,9 @@ pub const NOT_ENCRYPTED: &str =
 
 /// Un état pas encore reçu n'est pas « chiffré ».
 pub const ENCRYPTION_UNKNOWN: &str = "Alpaga ne sait pas encore si cette conversation est chiffrée\u{a0}: l’appel ne s’ouvre pas. Réessayez dans un instant.";
+
+/// Un appel se rejoint d'un appareil que son compte a signé.
+pub const UNVERIFIED: &str = "Cet appareil n’est pas vérifié\u{a0}: l’appel ne s’ouvre pas. Utilisez «\u{a0}Vérifier cette session\u{a0}», avec un autre de vos appareils ou votre clé de récupération, puis réessayez. Sans l’un ni l’autre, activez d’abord la sauvegarde des messages dans Tchap web\u{a0}: il vous donne une clé de récupération.";
 
 /// Tout ce qu'il faut pour ouvrir l'écran d'appel d'un salon.
 pub struct PreparedCall {
@@ -214,6 +221,14 @@ impl MatrixService {
             EncryptionState::Unknown => anyhow::bail!(ENCRYPTION_UNKNOWN),
             _ => anyhow::bail!(NOT_ENCRYPTED),
         }
+    }
+
+    /// Refuse si cet appareil n'est pas signé par son compte. Lu dans la base locale,
+    /// sans réseau.
+    pub async fn call_own_device(&self) -> Result<()> {
+        let device = self.client().await?.encryption().get_own_device().await?;
+        anyhow::ensure!(device.is_some_and(|device| device.is_cross_signed_by_owner()), UNVERIFIED);
+        Ok(())
     }
 
     /// Retire du salon la présence d'appel écrite sous cette clé d'état, comme

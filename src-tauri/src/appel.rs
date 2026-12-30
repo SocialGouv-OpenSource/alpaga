@@ -52,7 +52,11 @@ use crate::{
     },
     matrix::{
         MatrixService,
-        appel::{CALL_MEMBER, CallNow, NO_CALL, call_now},
+        appel::{
+            CALL_MEMBER, CallNow, NO_CALL,
+            appareils::{Devices, Inbox},
+            call_now,
+        },
     },
 };
 
@@ -250,7 +254,7 @@ impl Progress {
     /// l'appel, lu pour une entrée seulement.
     fn gate(&mut self, written: Written, now: &CallNow) -> Gate {
         match written {
-            Written::Other => Gate::Send,
+            Written::Other | Written::Keys => Gate::Send,
             Written::Presence(presence) if self.writes(&presence, now) => Gate::Send,
             Written::Presence(_) => Gate::Launches,
             Written::Delayed { request, id, now } => match self.delayed.get(&id) {
@@ -425,6 +429,8 @@ enum Route {
 enum Written {
     /// Rien, ou un événement que les droits du pilote suffisent à juger.
     Other,
+    /// Des messages d'appareil à appareil : leurs destinataires se jugent.
+    Keys,
     Presence(Presence),
     /// Une entrée que le serveur n'enverrait que plus tard.
     DelayedEntry,
@@ -469,6 +475,13 @@ fn written(message: &Value) -> Written {
             _ => Written::Unreadable,
         };
     }
+    if message["action"] == SEND_TO_DEVICE {
+        // Des objets, et rien d'autre : le pilote lit aussi un tableau à la place.
+        return match message["data"]["messages"].as_object() {
+            Some(users) if users.values().all(Value::is_object) => Written::Keys,
+            _ => Written::Unreadable,
+        };
+    }
     if message["action"] != SEND_EVENT {
         return Written::Other;
     }
@@ -483,6 +496,7 @@ fn written(message: &Value) -> Written {
 }
 
 const SEND_EVENT: &str = "send_event";
+const SEND_TO_DEVICE: &str = "send_to_device";
 const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 
 /// La présence que ce message écrit, s'il en écrit une. Un départ programmé
@@ -613,6 +627,9 @@ pub async fn join(
         return Err("L’écran d’appel n’est pas dans cette version d’Alpaga.".into());
     }
 
+    // Avant tout onglet et toute demande au réseau.
+    service.call_own_device().await.map_err(fail)?;
+
     // Le réseau de la page se lit avant de l'ouvrir. Sans lui, pas d'onglet : il
     // n'y a pas de page ouverte à tout le réseau en repli.
     let service_url = service.call_token_service(&room_id).await.map_err(fail)?;
@@ -636,6 +653,8 @@ pub async fn join(
     let page = format!("{}/index.html", CALL_TAB.origin());
     let prepared = service.call_page(&room_id, &page).await.map_err(fail)?;
     let (widget_id, handle) = (prepared.widget_id, Arc::new(prepared.handle));
+    // Avant le pilote : les clés qu'il donnera à la page, le moteur les aura reçues aussi.
+    let keys = Inbox::new(prepared.room.clone());
     let (outbox, inbox) = mpsc::unbounded_channel();
     {
         let mut guard = CALL.lock().unwrap();
@@ -674,13 +693,7 @@ pub async fn join(
     // Du pilote à la page.
     let to_page = tauri::async_runtime::spawn({
         let (app, widget_id) = (app.clone(), widget_id.clone());
-        async move {
-            while let Some(message) = handle.recv().await {
-                if !from_driver(&app, &widget_id, &message) {
-                    break;
-                }
-            }
-        }
+        relay(handle, keys, move |message| from_driver(&app, &widget_id, message))
     });
     // Le pilote : il vit tant que l'onglet est là. S'il s'arrête avant, la page n'est
     // plus reliée au salon : l'appel se ferme.
@@ -739,6 +752,77 @@ fn tell(app: &AppHandle) {
 fn post(app: &AppHandle, message: &str) -> bool {
     // Un texte JSON est aussi une expression JavaScript.
     coque::eval(app, CALL_TAB.key, format!("window.postMessage({message}, '*')"))
+}
+
+/// Le pilote, côté page : ce qu'il a à lui dire, et ce qu'on lui répond à sa place.
+trait Source: Send + Sync {
+    fn next(&self) -> impl Future<Output = Option<String>> + Send;
+    fn answer(&self, message: String);
+}
+
+impl Source for Arc<WidgetDriverHandle> {
+    async fn next(&self) -> Option<String> {
+        self.recv().await
+    }
+
+    fn answer(&self, message: String) {
+        self.send(message);
+    }
+}
+
+/// Clés d'appel en attente d'un verdict, au plus. Au-delà, la lecture du pilote attend
+/// une place : rien n'est jeté.
+const KEYS_WAITING: usize = 256;
+
+/// Passe à la page ce que dit le pilote, tant que `deliver` la trouve là. Une clé d'appel
+/// attend le verdict sur son appareil dans une file à part, dans l'ordre d'arrivée des
+/// clés ; tout le reste passe tout de suite. Le pilote a une réponse vide dès que la clé
+/// est dans la file ; écartée, elle ne va pas à la page.
+async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -> bool + Send) {
+    let deliver = Mutex::new(deliver);
+    let (queue, mut waiting) = mpsc::channel::<(String, Value)>(KEYS_WAITING);
+    let (driver, deliver) = (&driver, &deliver);
+    let others = async move {
+        while let Some(raw) = driver.next().await {
+            let Some(mut message) = key_for_page(&raw) else {
+                if !deliver.lock().unwrap()(&raw) {
+                    break;
+                }
+                continue;
+            };
+            if queue.send((raw, message["data"].clone())).await.is_err() {
+                break;
+            }
+            // La réponse que la page donnera ensuite, le pilote ne l'attend plus : il
+            // l'ignore.
+            message["response"] = json!({});
+            driver.answer(message.to_string());
+        }
+    };
+    let judged = async move {
+        while let Some(first) = waiting.recv().await {
+            // Les clés arrivées pendant qu'on jugeait les précédentes.
+            let mut batch = vec![first];
+            while let Ok(next) = waiting.try_recv() {
+                batch.push(next);
+            }
+            keys.read_ahead(batch.iter().map(|(_, data)| data)).await;
+            for (raw, data) in batch {
+                if keys.admit(&data).await.is_ok() && !deliver.lock().unwrap()(&raw) {
+                    return;
+                }
+            }
+        }
+    };
+    tokio::join!(others, judged);
+}
+
+/// La demande du pilote qui porte à la page un message d'appareil : une clé d'appel,
+/// les droits n'en laissent pas passer d'autre.
+fn key_for_page(raw: &str) -> Option<Value> {
+    let message: Value = serde_json::from_str(raw).ok()?;
+    let key = message["api"] == "toWidget" && message["action"] == SEND_TO_DEVICE && message.get("response").is_none();
+    key.then_some(message)
 }
 
 /// Un message du pilote, pour la page. Faux si elle n'est plus là.
@@ -922,12 +1006,22 @@ async fn to_driver(desk: impl Desk, mut inbox: mpsc::UnboundedReceiver<Queued>) 
     });
     let mut unanswered = Unanswered { heard: answers, asked: Vec::new() };
     let patience = desk.patience();
+    let mut devices = None;
     while let Some(item) = inbox.recv().await {
         let Queued::Driver(mut message, written) = item else {
             desk.update(|progress, _| progress.hear(Fact::HungUp));
             continue;
         };
         let Some(room) = desk.room() else { break };
+        if written == Written::Keys {
+            let devices = devices.get_or_insert_with(|| Devices::new(room.clone()));
+            if !devices.recipients(&mut message["data"]["messages"]).await {
+                // Personne à qui écrire : la page a sa réponse, et rien ne part.
+                message["response"] = json!({});
+                desk.post(&message.to_string());
+                continue;
+            }
+        }
         // La clé d'une entrée : ce que le serveur dit d'elle doit être à jour.
         let entry = match &written {
             Written::Presence(Presence { key, enters: true, .. }) => Some(key.clone()),

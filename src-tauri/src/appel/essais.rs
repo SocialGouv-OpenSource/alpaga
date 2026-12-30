@@ -1,6 +1,14 @@
 //! Essais de l'onglet d'appel (`appel.rs`), sans fenêtre ni réseau : ce que sa
 //! déclaration ouvre, où vont les messages de la page, et comment l'appel finit.
 
+use matrix_sdk::{
+    ToDeviceMessage,
+    deserialized_responses::{AlgorithmInfo, EncryptionInfo, VerificationLevel, VerificationState},
+    ruma::{UserId, serde::Raw},
+};
+
+use futures_util::StreamExt as _;
+
 use super::*;
 use crate::coque::{
     commandes,
@@ -876,6 +884,183 @@ fn la_deconnexion_raccroche_d_abord() {
     let logout = &lib[lib.find("async fn logout(").unwrap()..];
     let logout = &logout[..logout.find("\n}").unwrap()];
     let places = [logout.find("appel::hang_up("), logout.find(".logout()")];
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{places:?}");
+}
+
+// ------------------------------------------------------ les clés d'appel et les appareils
+
+const KEYS_KIND: &str = "io.element.call.encryption_keys";
+
+/// Un pilote qui a ces messages à dire, et note ce qu'on lui répond à la place de la page.
+#[derive(Clone, Default)]
+struct Said {
+    messages: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+    answers: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+impl Source for Said {
+    async fn next(&self) -> Option<String> {
+        self.messages.lock().unwrap().pop_front()
+    }
+
+    fn answer(&self, message: String) {
+        self.answers.lock().unwrap().push(serde_json::from_str(&message).unwrap());
+    }
+}
+
+fn key_content() -> Value {
+    json!({ "room_id": "!salon:localhost", "member": { "claimed_device_id": "AUTRE" } })
+}
+
+/// La demande du pilote qui porte une clé, puis la réponse à une demande de la page.
+fn key_then_answer() -> [Value; 2] {
+    let data = json!({ "type": KEYS_KIND, "sender": "@autre:localhost", "content": key_content(), "encrypted": true });
+    [
+        json!({ "api": "toWidget", "widgetId": "w", "requestId": "cle", "action": "send_to_device", "data": data }),
+        json!({ "api": "fromWidget", "widgetId": "w", "requestId": "suite", "action": "send_event", "response": {} }),
+    ]
+}
+
+/// La même clé telle que le moteur la reçoit, chiffrée par un appareil signé ou en clair.
+fn key_heard(encrypted: bool) -> ToDeviceMessage {
+    let raw = json!({ "type": KEYS_KIND, "sender": "@autre:localhost", "content": key_content() });
+    let encryption_info = encrypted.then(|| EncryptionInfo {
+        sender: UserId::parse("@autre:localhost").unwrap(),
+        sender_device: Some("AUTRE".into()),
+        forwarder: None,
+        algorithm_info: AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: "CLE".into() },
+        verification_state: VerificationState::Unverified(VerificationLevel::UnverifiedIdentity),
+    });
+    ToDeviceMessage { raw: Raw::from_json_string(raw.to_string()).unwrap(), encryption_info }
+}
+
+/// Ce que le pilote dit à la page : ces clés, puis la réponse à une demande de la page.
+fn keys_then_answer(keys: u64) -> Vec<Value> {
+    let [key, answer] = key_then_answer();
+    let mut said: Vec<Value> = (0..keys)
+        .map(|rank| {
+            let mut key = key.clone();
+            key["requestId"] = json!(format!("cle{rank}"));
+            key["data"]["content"]["media_key"]["index"] = json!(rank);
+            key
+        })
+        .collect();
+    said.push(answer);
+    said
+}
+
+/// La clé de ce rang telle que le moteur la reçoit, chiffrée par un appareil signé.
+fn key_heard_at(rank: u64) -> ToDeviceMessage {
+    let mut content = key_content();
+    content["media_key"]["index"] = json!(rank);
+    let raw = json!({ "type": KEYS_KIND, "sender": "@autre:localhost", "content": content });
+    let raw = Raw::from_json_string(raw.to_string()).unwrap();
+    ToDeviceMessage { raw, ..key_heard(true) }
+}
+
+/// Les copies du moteur, arrivées dans cet ordre après un moment.
+fn heard_late(ranks: Vec<u64>) -> impl futures_util::Stream<Item = ToDeviceMessage> + Send + 'static {
+    futures_util::stream::once(tokio::time::sleep(Duration::from_millis(300)))
+        .flat_map(move |()| futures_util::stream::iter(ranks.clone().into_iter().map(key_heard_at)))
+}
+
+/// Ce que la page reçoit, et ce qui est répondu au pilote à sa place. Avec chaque
+/// message reçu, le nombre de réponses que le pilote avait déjà.
+async fn relayed(
+    said: Vec<Value>,
+    heard: impl futures_util::Stream<Item = ToDeviceMessage> + Send + 'static,
+) -> (Vec<(String, usize)>, Vec<Value>) {
+    let (_server, _handle, _ids, room, _session) = banc::line_to_the_driver().await;
+    let driver = Said::default();
+    driver.messages.lock().unwrap().extend(said.into_iter().map(|message| message.to_string()));
+    let mut shown = Vec::new();
+    relay(driver.clone(), Inbox::hearing(room, Box::pin(heard)), |raw| {
+        let message: Value = serde_json::from_str(raw).unwrap();
+        let answered = driver.answers.lock().unwrap().len();
+        shown.push((message["requestId"].as_str().unwrap().to_owned(), answered));
+        true
+    })
+    .await;
+    let answers = driver.answers.lock().unwrap().clone();
+    (shown, answers)
+}
+
+fn names(shown: &[(String, usize)]) -> Vec<&str> {
+    shown.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+/// Seules les clés attendent un verdict : le reste passe tout de suite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_reponse_passe_pendant_qu_une_cle_attend() {
+    let (shown, answers) = relayed(keys_then_answer(1), heard_late(vec![0])).await;
+    assert_eq!(names(&shown), ["suite", "cle0"]);
+    assert_eq!(answers.len(), 1);
+}
+
+/// La première clé attend encore sa copie quand celle de la seconde est là : la page les
+/// reçoit dans leur ordre d'arrivée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deux_cles_gardent_leur_ordre() {
+    let (shown, _) = relayed(keys_then_answer(2), heard_late(vec![1, 0])).await;
+    assert_eq!(names(&shown), ["suite", "cle0", "cle1"]);
+}
+
+/// Le pilote ne garde que quinze demandes sans réponse : il a la sienne dès que la clé
+/// est dans la file, sans attendre le verdict.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plus_de_quinze_cles_en_attente_ne_perdent_rien() {
+    let (shown, answers) = relayed(keys_then_answer(40), heard_late((0..40).collect())).await;
+    let expected: Vec<String> = (0..40).map(|rank| format!("cle{rank}")).collect();
+    assert_eq!(names(&shown)[1..], expected);
+    assert_eq!(shown[1].1, 40, "réponses au pilote avant le premier verdict");
+    assert_eq!(answers.len(), 40);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_ecartee_ne_va_pas_a_la_page_et_le_pilote_a_sa_reponse() {
+    let heard = futures_util::stream::iter([key_heard(false)]);
+    let (shown, answers) = relayed(key_then_answer().to_vec(), heard).await;
+    assert_eq!(names(&shown), ["suite"]);
+    let [mut expected, _] = key_then_answer();
+    expected["response"] = json!({});
+    assert_eq!(answers, [expected]);
+}
+
+/// Personne à qui écrire : la page a sa réponse, et rien ne part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sans_destinataire_signe_la_page_a_sa_reponse_et_rien_ne_part() {
+    let mut line = line().await;
+    let data = json!({ "type": KEYS_KIND, "messages": { "@autre:localhost": { "AUTRE": {} } } });
+    let id = line.ask("send_to_device", data);
+    assert_eq!(line.answer(&id).await, json!({}));
+    assert_eq!(banc::written(&line.server, "/sendToDevice/").await.len(), 0);
+}
+
+/// Le pilote lit aussi un tableau à la place d'un objet : seule la forme prévue passe.
+#[test]
+fn un_envoi_d_appareil_d_une_autre_forme_ne_part_pas() {
+    let expected = json!({ "type": KEYS_KIND, "messages": { "@autre:exemple.fr": { "AUTRE": {} } } });
+    assert_eq!(written(&request("send_to_device", expected)), Written::Keys);
+    for data in [
+        json!([KEYS_KIND, {}]),
+        json!({ "type": KEYS_KIND }),
+        json!({ "type": KEYS_KIND, "messages": [] }),
+        json!({ "type": KEYS_KIND, "messages": { "@autre:exemple.fr": [] } }),
+    ] {
+        assert_eq!(written(&request("send_to_device", data.clone())), Written::Unreadable, "{data}");
+    }
+}
+
+/// L'appareil se juge avant tout onglet et toute demande au réseau ; et les clés
+/// s'écoutent avant que le pilote tourne.
+#[test]
+fn rejoindre_juge_l_appareil_puis_ecoute_les_cles_avant_le_pilote() {
+    let source = include_str!("../appel.rs");
+    let join = &source[source.find("pub async fn join(").unwrap()..];
+    let join = &join[..join.find("\n}").unwrap()];
+    let places =
+        ["call_own_device()", "call_token_service(", "call_page(", "Inbox::new(", "coque::open(", ".driver.run("]
+            .map(|step| join.find(step));
     assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{places:?}");
 }
 
