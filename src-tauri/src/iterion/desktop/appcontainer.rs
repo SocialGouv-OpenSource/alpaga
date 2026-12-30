@@ -25,7 +25,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
     ptr,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, TryLockError},
     time::{Duration, Instant},
 };
 
@@ -118,10 +118,13 @@ pub(super) fn refusal() -> Option<&'static str> {
     None
 }
 
-/// Efface le conteneur, et ce qu'un lancement interrompu y aurait laissé.
+/// Efface le conteneur, et ce qu'un lancement interrompu y aurait laissé. Un
+/// lancement en cours s'en charge lui-même, à sa fin.
 pub(super) fn forget() -> Result<()> {
-    let _alone = alone(&ALONE);
-    delete()
+    match ALONE.try_lock() {
+        Err(TryLockError::WouldBlock) => Ok(()),
+        _alone => delete(),
+    }
 }
 
 /// Un conteneur absent n'est pas une erreur, pour Windows non plus.

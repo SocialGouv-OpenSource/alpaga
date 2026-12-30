@@ -954,7 +954,6 @@ pub(crate) fn running(pid: &Path) -> bool {
 /// Il est gardé d'un essai à l'autre dans le dossier temporaire (environ
 /// 160 Mo). `ALPAGA_ESSAI_ITERION` peut nommer un binaire déjà téléchargé : il
 /// est copié à sa place, puis vérifié de la même façon, sans réseau.
-#[cfg(unix)]
 pub(crate) async fn real_engine() -> PathBuf {
     use super::super::{binary, current, github, install, make_executable, verified};
     static ENGINE: tokio::sync::OnceCell<PathBuf> = tokio::sync::OnceCell::const_new();
@@ -1439,4 +1438,120 @@ fn une_cle_qui_porte_un_caractere_de_mise_en_forme_se_cherche_sans_lui() {
     let short = Service::new(ADDRESS.to_owned(), format!("abc{}def", "\u{200b}".repeat(20)));
     assert_eq!(short.redacted("abcdef"), None);
     assert!(!short.names_key("abcdef"));
+}
+
+/// Le vrai iterion, dans son conteneur : Windows lui ferme les services du poste, donc le
+/// faux service de modèles y est lancé avec lui, par [`service_et_iterion`].
+#[cfg(windows)]
+mod conteneur {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+
+    use super::*;
+
+    const ASKED: &str = "ALPAGA_ESSAI_ITERION_LANCE";
+
+    /// Le faux service, et iterion à côté. Lancée par l'essai ci-dessous ; seule, elle ne
+    /// fait rien.
+    #[test]
+    #[ignore = "sonde lancée par vrai_iterion_finit_une_synthese_dans_son_conteneur"]
+    fn service_et_iterion() {
+        let Some(asked) = std::env::var_os(ASKED) else { return };
+        let asked: Value = serde_json::from_str(asked.to_str().unwrap()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || listener.incoming().flatten().for_each(|stream| answer(stream).unwrap()));
+        let args = asked["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap());
+        let mut iterion = std::process::Command::new(asked["iterion"].as_str().unwrap());
+        iterion.args(args).env_remove(ASKED).env("OPENAI_COMPATIBLE_BASE_URL", address);
+        let done = iterion.stdin(std::process::Stdio::piped()).output().unwrap();
+        println!("ITERION {} {}", done.status, String::from_utf8_lossy(&done.stderr).replace('\n', " / "));
+    }
+
+    /// Une réponse d'un service compatible OpenAI, juste assez pour finir la synthèse.
+    fn answer(mut stream: std::net::TcpStream) -> std::io::Result<()> {
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header)?;
+            if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+            if header.trim().is_empty() {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        std::io::Read::read_exact(&mut reader, &mut body)?;
+        let body: Value = serde_json::from_slice(&body)?;
+        let tool = body["tool_choice"]["function"]["name"].as_str().unwrap_or("structured_output");
+        let digest = json!({ "nothing": false, "title": "Mise en production jeudi", "points": [
+            { "title": "Jeudi 14 h", "summary": "La version part jeudi.", "importance": "act", "sources": ["m1"] }
+        ] });
+        let call = json!({ "index": 0, "id": "call_1", "type": "function",
+            "function": { "name": tool, "arguments": digest.to_string() } });
+        let chunk = |delta: Value, finish: Value| {
+            let choice = json!({ "index": 0, "delta": delta, "finish_reason": finish });
+            let chunk = json!({ "id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "essai", "choices": [choice] });
+            format!("data: {chunk}\n\n")
+        };
+        let said = chunk(json!({ "role": "assistant", "content": "" }), Value::Null)
+            + &chunk(json!({ "tool_calls": [call] }), Value::Null)
+            + &chunk(json!({}), json!("tool_calls"))
+            + "data: [DONE]\n\n";
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}",
+            said.len()
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+    async fn vrai_iterion_finit_une_synthese_dans_son_conteneur() {
+        let (dir, iterion) = (Dir::new(), real_engine().await);
+        // La sonde à côté d'iterion : ils ont le même dossier, que le conteneur peut lire.
+        let probe = iterion.with_file_name("sonde.exe");
+        fs::copy(std::env::current_exe().unwrap(), &probe).unwrap();
+        let asked = launching(probe.clone(), dir.0.join("digest-run"), service());
+        let work = Workdir::create(&asked.parent).unwrap();
+        fs::write(work.bot(), include_str!("../../matrix/digest/digest.bot")).unwrap();
+        let recipe = json!({
+            "name": "alpaga_digest_run", "workflow_ref": { "name": "alpaga_digest" },
+            "preset_vars": {
+                "messages_json": [{ "id": "m1", "channel": "Équipe produit", "author": "Camille", "mine": "non",
+                    "time": "2026-12-21T09:12:00Z", "text": "La mise en production est fixée à jeudi 14 h." }],
+                "instruction_json": { "consigne": "Ce qui demande une action" }, "recent_json": [],
+                "nonce": "00112233445566778899aabbccddeeff",
+            },
+            "budget": { "max_duration": "3m", "max_tokens": 200_000 },
+        });
+        fs::write(work.recipe(), recipe.to_string()).unwrap();
+        let view = confine::View::new(work.root()).unwrap();
+        let seen = Workdir { root: view.root() };
+        let built = invocation(&asked, &seen, std::env::vars_os()).unwrap_or_else(|_| panic!("commande refusée"));
+        let bounds = Bounds::workflow(&probe, work.root(), "https://service.test", &[]).unwrap();
+        let mut command = super::super::super::command(bounds.program().unwrap(), &seen.cwd()).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let args: Vec<_> = built.args.iter().map(|arg| arg.to_str().unwrap()).collect();
+        command
+            .args(["--ignored", "--exact", &format!("{module}::service_et_iterion"), "--nocapture"])
+            .env_clear()
+            .envs(built.envs)
+            .env("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", "1")
+            .env(ASKED, json!({ "iterion": iterion, "args": args }).to_string());
+        let running = confine::spawn(command, &bounds).unwrap();
+        let done = super::super::super::finish(running, Duration::from_secs(90)).unwrap();
+        let said = String::from_utf8_lossy(&done.stdout).into_owned();
+        let runs = entries(&work.store().join("runs"));
+        assert_eq!(runs.len(), 1, "{said}");
+        let digest = node_output(&work, &runs[0], "digest").unwrap_or_else(|| panic!("aucune synthèse : {said}"));
+        assert_eq!(digest["title"], "Mise en production jeudi", "{said}");
+        drop(view);
+        work.remove().unwrap();
+        assert_eq!(entries(&asked.parent), Vec::<String>::new());
+    }
 }

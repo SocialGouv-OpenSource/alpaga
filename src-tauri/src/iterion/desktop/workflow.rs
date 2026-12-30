@@ -400,6 +400,8 @@ pub(crate) fn sweep(parent: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e).context("lecture du dossier des lancements d'iterion"),
     }
+    #[cfg(windows)]
+    confine::forget()?;
     for entry in fs::read_dir(parent).context("lecture du dossier des lancements d'iterion")? {
         let entry = entry.context("lecture du dossier des lancements d'iterion")?;
         // `file_type` ne suit pas un lien : seul un vrai dossier part.
@@ -686,12 +688,19 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// seulement, qu'iterion est arrêté. Bloquant. N'efface rien, ne lit pas
 /// l'issue. Ni son erreur ni le journal ne citent les sorties d'iterion.
 fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> Result<Exit> {
-    let invocation = invocation(launch, dir, std::env::vars_os())?;
+    // Sous Windows, iterion voit son dossier par une lettre de lecteur.
+    #[cfg(windows)]
+    let view = confine::View::new(dir.root())?;
+    #[cfg(windows)]
+    let seen = &Workdir { root: view.root() };
+    #[cfg(unix)]
+    let seen = dir;
+    let invocation = invocation(launch, seen, std::env::vars_os())?;
     write_private(&dir.bot(), launch.bot.as_bytes()).context("écriture du workflow d'iterion")?;
     let recipe = serde_json::to_vec(&launch.recipe).context("écriture de la recette d'iterion")?;
     write_private(&dir.recipe(), &recipe).context("écriture de la recette d'iterion")?;
     let bounds = Bounds::workflow(&launch.binary, dir.root(), launch.service.root()?, &invocation.envs)?;
-    let mut command = super::command(bounds.program()?, &dir.cwd())?;
+    let mut command = super::command(bounds.program()?, &seen.cwd())?;
     command.args(&invocation.args).env_clear().envs(invocation.envs);
     super::watched(&mut command);
     // Relue juste avant de lancer : un arrêt demandé entre-temps ne lance rien.
