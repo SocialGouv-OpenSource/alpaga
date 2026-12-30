@@ -86,10 +86,18 @@ jobs:
           # L'exemption de boucle locale, pour un seul des deux conteneurs. Elle demande un administrateur.
           CheckNetIsolation LoopbackExempt -a -n=alpaga.essai.exempte
           CheckNetIsolation LoopbackExempt -s
+          # Une autre machine du réseau privé : un conteneur Docker, là où il y en a.
+          $voisin = ''
+          if (Get-Command docker -ErrorAction SilentlyContinue) {
+            $id = docker run -d -v C:\essai:C:\essai:ro mcr.microsoft.com/windows/nanoserver:ltsc2025 C:\essai\bac.exe service 0.0.0.0:48132
+            if ($LASTEXITCODE -eq 0) { $voisin = (docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $id) + ':48132' }
+          }
+          Write-Output "voisin : $voisin"
           $compte = [pscredential]::new("$env:COMPUTERNAME\essai", $secret)
           $pwsh = (Get-Command pwsh).Source
           $suite = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\essai\mesures.ps1', '-Outils', 'C:\essai',
             '-Local', '48130', '-Reseau', "${adresse}:48131", '-Journal', 'C:\essai\journal\mesures.txt'
+          if ($voisin) { $suite += '-Voisin', $voisin }
           $lance = Start-Process $pwsh -Credential $compte -LoadUserProfile -WorkingDirectory C:\essai -ArgumentList $suite -PassThru
           if (-not $lance.WaitForExit(900000)) { $lance.Kill($true); Write-Output '::error::Mesures trop longues.' }
           Get-Content C:\essai\journal\mesures.txt

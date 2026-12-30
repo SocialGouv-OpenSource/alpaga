@@ -1,6 +1,6 @@
 //! Ce que ce processus peut encore. Chaque demande répond OUI ou NON.
 //!
-//! - `lire=`, `lister=`, `ecrire=`, `fermer=` (retirer le droit de traverser) : un chemin ;
+//! - `lire=`, `lister=`, `attributs=`, `ecrire=`, `fermer=` (retirer le droit de traverser) : un chemin ;
 //! - `resoudre=NOM`, `tcp=HÔTE:PORT`, `servir` (un serveur et son client, tous deux ici) ;
 //! - `prise=CHEMIN` : une prise Unix ; `programme=CHEMIN` : lancer un autre programme ;
 //! - `env=NOM` ; `enfant=demande|demande` : la même sonde dans un processus enfant.
@@ -15,7 +15,7 @@ use std::{
 
 type Said = Result<String, String>;
 
-const PATIENCE: Duration = Duration::from_secs(8);
+const PATIENCE: Duration = Duration::from_secs(3);
 
 pub fn probe(asked: &[OsString]) -> i32 {
     println!("pid {} : {}", std::process::id(), identity());
@@ -29,9 +29,11 @@ pub fn probe(asked: &[OsString]) -> i32 {
             "ecrire" => fs::write(what, "écrit par la sonde").map(|()| "écrit".to_owned()).map_err(text),
             "fermer" => close(what),
             "env" => Ok(std::env::var(what).unwrap_or_else(|_| "absente".to_owned())),
-            "resoudre" => {
-                (what, 443).to_socket_addrs().map(|found| format!("{} adresses", found.count())).map_err(text)
-            }
+            "resoudre" => (what, 443)
+                .to_socket_addrs()
+                .map(|found| found.map(|address| address.ip().to_string()).collect::<Vec<_>>().join(", "))
+                .map_err(text),
+            "attributs" => fs::symlink_metadata(what).map(|_| "lus".to_owned()).map_err(text),
             "tcp" => tcp(what),
             "servir" => own_loopback(),
             "prise" => socket(what),
@@ -100,13 +102,16 @@ fn own_loopback() -> Said {
 }
 
 fn program(what: &str) -> Said {
-    let done = Command::new(what).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    done.map(|status| format!("lancé, {status}")).map_err(text)
+    // Des tuyaux, et non `NUL` : un conteneur Windows ne peut pas l'ouvrir.
+    let done = Command::new(what).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let done = done.and_then(std::process::Child::wait_with_output);
+    done.map(|output| format!("lancé, {}", output.status)).map_err(text)
 }
 
 fn child(what: &str) -> Said {
     let own = std::env::current_exe().map_err(text)?;
     let asked = what.split('|').filter(|ask| !ask.is_empty());
-    let output = Command::new(own).arg("sonde").args(asked).output().map_err(text)?;
+    let run = Command::new(own).arg("sonde").args(asked).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
+    let output = run.and_then(std::process::Child::wait_with_output).map_err(text)?;
     Ok(format!("{}\n    {}", output.status, String::from_utf8_lossy(&output.stdout).trim().replace('\n', "\n    ")))
 }

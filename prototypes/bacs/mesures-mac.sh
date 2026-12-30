@@ -68,22 +68,16 @@ titre "Un vrai serveur en https : le certificat et le nom se vérifient, le serv
 synthese public '*:443' https://example.com
 titre "La même, bavarde"
 niveau=debug; synthese public-bavard '*:443' https://example.com | grep -v '│' | cut -c1-300 | sed 's/^[0-9:]* //' | sort | uniq -c | sort -rn | sed -n 1,20p; niveau=
-# La règle qui manque, si la demande n'aboutit pas : chacune seule, puis toutes.
-regles=('(allow network-outbound (remote udp "*:53"))'
-  '(allow network-outbound (remote udp "*:53") (remote tcp "*:53"))'
-  '(allow network-bind (local ip "*:*"))'
-  '(allow system-socket)'
-  '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.logd"))'
-  '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd"))'
-  '(allow mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.ocspd"))'
-  '(allow file-read* (subpath "/Library/Keychains") (subpath "/private/var/db/mds"))'
-  '(allow mach-lookup)')
-i=0
-for regle in "${regles[@]}" "${regles[*]}"; do
-  i=$((i + 1)); profil="$HOME/variante-$i.sb"; { cat "$outils/iterion.sb"; echo "$regle"; } > "$profil"
-  titre "Variante $i : $regle"
-  synthese "variante-$i" '*:443' https://example.com | cut -c1-200 | grep -m2 'error\|status' ; profil=
-done
+# Ce que change la règle du tri des adresses : sans elle, puis avec elle, puis hors du bac.
+titre "Sans la règle du tri des adresses"
+profil="$HOME/sans-tri.sb"; grep -v 'com.apple.netsrc\|AF_SYSTEM' "$outils/iterion.sb" > "$profil"
+bac_mac "$base/moteurs/bac" "$d" '*:443' sonde resoudre=example.com resoudre=github.com resoudre=www.wikipedia.org
+synthese sans-tri '*:443' https://example.com | grep -m2 'error\|status'
+profil=
+titre "Avec elle"
+bac_mac "$base/moteurs/bac" "$d" '*:443' sonde resoudre=example.com resoudre=github.com resoudre=www.wikipedia.org
+titre "Hors du bac"
+"$base/moteurs/bac" sonde resoudre=example.com resoudre=github.com resoudre=www.wikipedia.org
 
 titre "Le même, hors du bac : la même réponse"
 d=$(travail public-libre)
