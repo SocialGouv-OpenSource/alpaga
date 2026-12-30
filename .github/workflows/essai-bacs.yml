@@ -6,7 +6,7 @@ name: Prototypes des bacs d'iterion
 on:
   push:
     branches: ["devthejo/desktop-1310-bacs"]
-    paths: ["prototypes/bacs/**", ".github/workflows/essai-bacs.yml"]
+    paths: ["prototypes/**", "src-tauri/**", ".github/workflows/essai-bacs.yml"]
 
 permissions: {}
 
