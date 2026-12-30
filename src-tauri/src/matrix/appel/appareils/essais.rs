@@ -394,6 +394,17 @@ async fn un_appareil_relu_doit_avoir_la_cle_du_message() {
     }
 }
 
+/// Une clé ne vient que d'un membre du salon, même d'un appareil déjà connu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_ne_vient_que_d_un_membre_du_salon() {
+    let (_server, _bench, room) = call_room().await;
+    for state in [SIGNED, VerificationState::Verified] {
+        let encryption = from("@dehors:localhost", "DEHORS", state);
+        let verdict = judge(&room, "@dehors:localhost", content("DEHORS", ROOM), Some(encryption)).await;
+        assert_eq!(verdict, Err(Discarded::Stranger));
+    }
+}
+
 /// Pour un compte hors du salon, rien n'est relu.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn un_expediteur_hors_du_salon_n_est_pas_relu() {
@@ -431,7 +442,7 @@ async fn une_identite_changee_ne_recoit_pas_la_cle() {
         .mount(server.server())
         .await;
     let bench = banc::signed_session(&server).await;
-    sync(&bench, &server, banc::room(vec![])).await;
+    sync(&bench, &server, room_with(&["@signe:localhost"])).await;
     let other = peer(&server, "@signe:localhost", "SIGNE", true).await;
     let alpaga = bench.service.client().await.unwrap();
     let room = alpaga.get_room(room_id!("!salon:localhost")).unwrap();

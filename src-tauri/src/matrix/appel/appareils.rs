@@ -1,9 +1,10 @@
 //! L'appareil de chaque clé d'appel (#1161) : le moteur vérifie l'appareil qui envoie
 //! une clé.
 //!
-//! Une clé n'arrive à la page que reçue chiffrée, de l'appareil qu'elle annonce, qui
-//! n'est pas le nôtre et que son propriétaire a signé, pour le salon de l'appel. Et la
-//! page n'envoie les siennes qu'aux appareils signés par leur propriétaire.
+//! Une clé ne vient que d'un membre du salon. Elle n'arrive à la page que reçue chiffrée,
+//! de l'appareil qu'elle annonce, qui n'est pas le nôtre et que son propriétaire a signé,
+//! pour le salon de l'appel. Et la page n'envoie les siennes qu'aux appareils signés par
+//! leur propriétaire.
 //!
 //! Le pilote du SDK ne dit d'un message que son type, son contenu, son expéditeur et
 //! s'il était chiffré : le moteur écoute les mêmes messages de son côté, où le SDK
@@ -49,7 +50,7 @@ pub(crate) enum Discarded {
     Device,
     Own,
     Room,
-    /// Appareil pas encore lu, et expéditeur absent du salon.
+    /// L'expéditeur n'est pas membre du salon.
     Stranger,
     Unsigned,
     /// L'identité du compte a changé depuis sa vérification.
@@ -333,6 +334,10 @@ impl Inbox {
         let message = self.message(data).await.ok_or(Discarded::Unheard)?;
         let encryption = message.encryption_info.ok_or(Discarded::Clear)?;
         let device = self.announced(&data["content"], &encryption)?;
+        // Lu dans la base locale, où l'entrée dans l'appel a mis la liste entière.
+        if !self.devices.member(&encryption.sender).await {
+            return Err(Discarded::Stranger);
+        }
         match standing(&encryption.verification_state) {
             Standing::Signed => Ok(()),
             // Vérifié sur cet appareil seulement ne suffit pas : la signature se relit.
@@ -364,17 +369,14 @@ impl Inbox {
     }
 
     /// Le nouvel arrivant : son appareil ou sa signature n'étaient pas encore lus ici.
-    /// On ne relit que les comptes des membres du salon, et la clé du message doit
-    /// être celle de l'appareil relu.
+    /// La clé du message doit être celle de l'appareil relu. L'expéditeur est membre
+    /// du salon, [`Self::verdict`] l'a vérifié.
     async fn read_again(&mut self, encryption: &EncryptionInfo, device: &DeviceId) -> Result<(), Discarded> {
         let AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used } = &encryption.algorithm_info
         else {
             return Err(Discarded::Unsigned);
         };
         let sender = &encryption.sender;
-        if !self.devices.member(sender).await {
-            return Err(Discarded::Stranger);
-        }
         let mut found = self.devices.signed(sender, device).await;
         if found.is_none() {
             self.devices.read(&[(sender.clone(), device.to_owned())]).await;
