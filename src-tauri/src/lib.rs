@@ -87,7 +87,7 @@ async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
 }
 
 /// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
-/// fichier du poste le demande.
+/// fichier du poste le demande, ou dans une version d'essai.
 #[tauri::command]
 fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
     autre_serveur::current(&app)
