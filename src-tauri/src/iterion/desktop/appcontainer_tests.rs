@@ -296,7 +296,8 @@ fn ce_qu_iterion_ferme_s_efface() {
     told(&said);
     let container = packages().unwrap().join(child._container.name.to_os_string());
     for place in [&bench.inside.0, &container.join("AC").join("Temp")] {
-        let refused = fs::read_dir(place.join("0-fermé")).map(|_| "ouvert").map_err(|e| e.kind());
+        // Pas une lecture : un administrateur, sous Git Bash, liste même un dossier fermé.
+        let refused = fs::write(place.join("0-fermé").join("autre"), "").map_err(|e| e.kind());
         assert_eq!(refused, Err(io::ErrorKind::PermissionDenied), "témoin : fermé à l'agent, {place:?}");
     }
     let started = Instant::now();
