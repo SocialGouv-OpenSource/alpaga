@@ -48,6 +48,14 @@ pub fn probe(asked: &[OsString]) -> i32 {
             #[cfg(windows)]
             "fenetres" => crate::session::windows(),
             #[cfg(windows)]
+            "ecran" => crate::session::screen(),
+            #[cfg(windows)]
+            "peindre" => crate::session::paint(),
+            #[cfg(windows)]
+            "appuyer" => crate::session::press(),
+            #[cfg(windows)]
+            "touche" => crate::session::key(),
+            #[cfg(windows)]
             "registre" => crate::session::registry(what),
             other => Err(format!("demande inconnue : {other}")),
         };

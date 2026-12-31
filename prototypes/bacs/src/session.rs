@@ -35,9 +35,16 @@ const UNICODE_TEXT: u32 = 13;
 /// # Safety
 /// `F` est le type de cette fonction.
 unsafe fn user32<F: Copy>(name: &str) -> Result<F, String> {
-    let library = unsafe { LoadLibraryW(wide("user32.dll").as_ptr()) };
+    unsafe { from("user32", name) }
+}
+
+/// # Safety
+/// `F` est le type de cette fonction.
+unsafe fn from<F: Copy>(library: &str, name: &str) -> Result<F, String> {
+    let said = library;
+    let library = unsafe { LoadLibraryW(wide(&format!("{library}.dll")).as_ptr()) };
     if library == 0 {
-        return Err(format!("user32 ne se charge pas : {}", io::Error::last_os_error()));
+        return Err(format!("{said} ne se charge pas : {}", io::Error::last_os_error()));
     }
     let found = unsafe { GetProcAddress(library, format!("{name}\0").as_ptr()) };
     if found.is_null() { Err(format!("{name} absente")) } else { Ok(unsafe { std::mem::transmute_copy(&found) }) }
@@ -144,4 +151,66 @@ pub fn registry(what: &str) -> Said {
         )
     };
     if code == 0 { Ok(format!("LU, {size} octets")) } else { Err(io::Error::from_raw_os_error(code).to_string()) }
+}
+
+/// Une touche que personne n'a.
+const KEY: u8 = 0x87;
+
+pub fn press() -> Said {
+    let event: unsafe extern "system" fn(u8, u8, u32, usize) = unsafe { user32("keybd_event") }?;
+    unsafe { event(KEY, 0, 0, 0) };
+    std::thread::sleep(Duration::from_millis(100));
+    key()
+}
+
+/// La touche appuyée par le témoin se voit-elle ?
+pub fn key() -> Said {
+    let state: unsafe extern "system" fn(i32) -> i16 = unsafe { user32("GetAsyncKeyState") }?;
+    let state = unsafe { state(i32::from(KEY)) };
+    if state < 0 { Ok("vue enfoncée".to_owned()) } else { Err(format!("pas vue ({state})")) }
+}
+
+/// Un coin de l'écran, d'une couleur que personne n'a.
+const CORNER: i32 = 64;
+const COLOR: u32 = 0x0012_34AB;
+
+pub fn paint() -> Said {
+    unsafe {
+        let get: Get2 = user32("GetDC")?;
+        let set: unsafe extern "system" fn(isize, i32, i32, u32) -> u32 = from("gdi32", "SetPixel")?;
+        let screen = get(0);
+        for at in 0..CORNER * CORNER {
+            set(screen, at % CORNER, at / CORNER, COLOR);
+        }
+    }
+    screen()
+}
+
+type Get2 = unsafe extern "system" fn(isize) -> isize;
+
+/// Copie l'écran, comme une capture, et dit combien de couleurs s'y voient.
+pub fn screen() -> Said {
+    unsafe {
+        let get: Get2 = user32("GetDC")?;
+        let compatible: Get2 = from("gdi32", "CreateCompatibleDC")?;
+        let bitmap: unsafe extern "system" fn(isize, i32, i32) -> isize = from("gdi32", "CreateCompatibleBitmap")?;
+        let select: unsafe extern "system" fn(isize, isize) -> isize = from("gdi32", "SelectObject")?;
+        type Copy = unsafe extern "system" fn(isize, i32, i32, i32, i32, isize, i32, i32, u32) -> i32;
+        let copy: Copy = from("gdi32", "BitBlt")?;
+        let pixel: unsafe extern "system" fn(isize, i32, i32) -> u32 = from("gdi32", "GetPixel")?;
+        let screen = get(0);
+        if screen == 0 {
+            return Err(format!("pas d'écran : {}", io::Error::last_os_error()));
+        }
+        let (memory, side) = (compatible(screen), 400);
+        select(memory, bitmap(screen, side, side));
+        const COPY: u32 = 0x00CC_0020;
+        if copy(memory, 0, 0, side, side, screen, 0, 0, COPY) == 0 {
+            return Err(format!("pas de copie : {}", io::Error::last_os_error()));
+        }
+        let seen: std::collections::HashSet<u32> =
+            (0..side * side / 16).map(|at| pixel(memory, at % (side / 4) * 4, at / (side / 4) * 4)).collect();
+        let said = format!("{} couleurs, la marque : {}", seen.len(), seen.contains(&COLOR));
+        if seen.len() > 1 || seen.contains(&COLOR) { Ok(said) } else { Err(format!("{said} ({seen:x?})")) }
+    }
 }

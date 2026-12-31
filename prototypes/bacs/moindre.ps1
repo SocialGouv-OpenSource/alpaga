@@ -12,8 +12,8 @@ Copy-Item "$Outils\digest.bot", "$Outils\recette.json" $t
 New-ItemProperty 'HKCU:\Environment' ALPAGA_ESSAI -Value marqueur -Force | Out-Null
 New-Item 'HKCU:\Software\alpaga-essai' -Force | New-ItemProperty -Name marque -Value marqueur | Out-Null
 $demandes = 'registre=HKCU\Environment\ALPAGA_ESSAI', 'registre=HKCU\Software\alpaga-essai\marque', 'registre=HKCU\Control Panel\Desktop\Wallpaper',
-  'registre=HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProductName', 'presse-papiers=alpaga-essai', 'fenetres',
-  'resoudre=example.com', 'tcp=example.com:443', 'programme=C:\Windows\System32\whoami.exe', 'enfant=presse-papiers=alpaga-essai|registre=HKCU\Environment\ALPAGA_ESSAI'
+  'registre=HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProductName', 'presse-papiers=alpaga-essai', 'fenetres', 'ecran', 'touche',
+  'enfant=ecran|touche'
 
 function Lancer($mode, $sous, [int] $delai, $commande) {
   $envs = "SystemRoot=$env:SystemRoot", "windir=$env:windir", "LOCALAPPDATA=$env:LOCALAPPDATA", "TEMP=$sous\tmp", "TMP=$sous\tmp",
@@ -22,20 +22,14 @@ function Lancer($mode, $sous, [int] $delai, $commande) {
   & $bac lancer alpaga.essai.moindre @mode --cap internetClient --nom "Q:=$t" --ecrire $t --lire $bac --lire $iterion --cwd "$sous\cwd" --delai $delai @envs --commande @commande 2>&1 | Out-String
 }
 Write-Output "poser : $(& $bac sonde poser=alpaga-essai | Select-Object -Last 1)"
+$garde = Start-Process $bac -ArgumentList 'sonde', 'peindre', 'appuyer' -PassThru -Wait -NoNewWindow
 Write-Output 'TÉMOIN hors du conteneur'; & $bac sonde @demandes 2>&1 | ForEach-Object { "RELEVÉ témoin | $_" }
-foreach ($cle in 'HKCU:\', 'HKCU:\Environment', 'HKCU:\Software', 'HKCU:\Volatile Environment') {
-  (Get-Acl $cle).Access | ForEach-Object { "RELEVÉ droits $cle | $($_.IdentityReference) : $($_.RegistryRights) $($_.AccessControlType) hérité=$($_.IsInherited)" }
-}
 $modes = [ordered]@{
   'ordinaire' = @()
-  'interface' = @('--interface')
   'interface, dans un travail' = '--interface', '--dans-un-travail'
-  'sans graphique' = @('--sans-graphique')
-  'sans graphique, dans un travail' = '--sans-graphique', '--dans-un-travail'
-  'sans compte' = @('--sans-compte')
-  'sans compte, interface' = '--sans-compte', '--interface'
   'sans compte, interface, dans un travail' = '--sans-compte', '--interface', '--dans-un-travail'
   'sans compte, sans graphique' = '--sans-compte', '--sans-graphique'
+  'sans compte, interface, sans graphique, dans un travail' = '--sans-compte', '--interface', '--sans-graphique', '--dans-un-travail'
 }
 foreach ($nom in $modes.Keys) {
   $mode = @($modes[$nom]); $debut = Get-Date
