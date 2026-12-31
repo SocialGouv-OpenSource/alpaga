@@ -125,6 +125,9 @@ outils/verifier-signatures.sh
 outils/verifier-latest-json.sh
 outils/retirer-version.sh
 .github/workflows/retirer-version.yml
+# « Alpaga Essai » : signature Apple et pré-version.
+.github/workflows/essai.yml
+outils/publier-essai.sh
 outils/version-precedente.sh
 outils/version-du-profil.sh
 outils/apt-installer.sh
