@@ -533,6 +533,16 @@ try {
   const discarded = (page, device, motif) => until(async () => journal.includes(`ÉCARTÉE p${page} ${device} ${motif}`), 10_000);
   const sentTo = (device) => journal.some((line) => line.startsWith("SERVEUR message d'appareil") && line.endsWith(` à ${device}`));
 
+  // La page ignore qui elle ne sait pas membre : `gina`, absente de la liste, en témoigne.
+  await order("liste frank");
+  await order("arrive-seul gina");
+  await order("arrive-seul frank");
+  check("membre que la synchronisation n'a pas dit : le moteur remet son adhésion, la page le montre", await until(async () => journal.includes("ADHÉSION p0 @frank:example.org") && (await tileOf("p0", "@frank"))), await tiles("p0"));
+  check("qui la liste des membres ne nomme pas n'a pas de vignette", (await tiles("p0")).length === 4, await tiles("p0"));
+  await order("part-seul frank");
+  await order("part-seul gina");
+  check("parti, il n'a plus de vignette", await until(async () => (await tiles("p0")).length === 3), await tiles("p0"));
+
   // Un compte qui arrive dans le salon : ses appareils ne sont pas encore lus.
   await order("illisible 1");
   await order("arrive EVE");
