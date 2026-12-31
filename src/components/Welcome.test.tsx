@@ -142,14 +142,16 @@ describe("vérification de la session (#1726)", () => {
     root = createRoot(document.body.firstElementChild!);
     await act(async () => root.render(<RecoveryScreen />));
   };
+  /** Sans les espaces insécables, que `typographie.test.ts` garde. */
+  const lu = () => text().replace(/\u00a0/g, " ");
   /** L’écran, puis l’attente de l’autre appareil, puis la saisie de la clé. */
   const textes = async () => {
-    const accueil = text();
+    const accueil = lu();
     await act(async () => setState({ verification: { stage: "requested" } }));
-    const attente = text();
+    const attente = lu();
     await act(async () => setState({ verification: null }));
     await act(async () => button("Saisir ma clé de récupération")!.click());
-    return { accueil, attente, cle: text() };
+    return { accueil, attente, cle: lu() };
   };
   afterEach(async () => {
     await act(async () => root.unmount());

@@ -380,7 +380,7 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
           {other
             ? "Vous l’avez enregistrée quand vous avez activé la sauvegarde de vos messages."
             : "Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages."}{" "}
-          Elle commence par « Es » : cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
+          Elle commence par « Es » : cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
         </p>
       </div>
       <ErrorBox text={refusal} />
@@ -407,7 +407,7 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
           />
           <p className="welcome-hint">
             {other
-              ? "Ouvrez une autre session de votre compte, par exemple Element : une demande de vérification s’y affiche."
+              ? "Ouvrez une autre session de votre compte, par exemple Element : une demande de vérification s’y affiche."
               : IS_MOBILE
                 ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
                 : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
@@ -423,8 +423,8 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
                   Tchap ouvert là-bas, la renvoyer suffit. */}
               <p className="welcome-hint">
                 {other
-                  ? "Rien ne s’affiche ? Laissez l’autre session ouverte quelques secondes, puis renvoyez la demande."
-                  : "Rien ne s’affiche ? Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la demande."}
+                  ? "Rien ne s’affiche ? Laissez l’autre session ouverte quelques secondes, puis renvoyez la demande."
+                  : "Rien ne s’affiche ? Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la demande."}
               </p>
               <button type="button" className="btn-link welcome-later" onClick={startVerification}>
                 Renvoyer la demande
@@ -504,7 +504,7 @@ function VerifySession({ error, onLater }: { error?: string | null; onLater: () 
 
 /** Hors Tchap (#1726), sur ordinateur seulement : rien n’y parle de Tchap. */
 const VERIFY_INTRO_ELSEWHERE =
-  "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis une autre session de votre compte, par exemple Element, ou avec la clé de récupération de votre compte.";
+  "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis une autre session de votre compte, par exemple Element, ou avec la clé de récupération de votre compte.";
 const VERIFY_INTRO = IS_MOBILE
   ? "Pour lire vos messages chiffrés sur ce téléphone, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre ordinateur, par exemple), ou avec la clé de récupération de votre compte."
   : "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple), ou avec la clé de récupération de votre compte.";
