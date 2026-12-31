@@ -1540,7 +1540,7 @@ mod conteneur {
         let seen = Workdir { root: view.root() };
         let built = invocation(&asked, &seen, std::env::vars_os()).unwrap_or_else(|_| panic!("commande refusée"));
         let bounds = Bounds::workflow(&probe, work.root(), "https://service.test", &[]).unwrap();
-        let mut command = super::super::super::command(bounds.program().unwrap(), &seen.cwd()).unwrap();
+        let mut command = super::super::super::command(bounds.program(), &seen.cwd()).unwrap();
         let module = module_path!().split_once("::").unwrap().1;
         let args: Vec<_> = built.args.iter().map(|arg| arg.to_str().unwrap()).collect();
         command

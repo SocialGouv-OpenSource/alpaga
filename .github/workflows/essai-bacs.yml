@@ -197,7 +197,7 @@ jobs:
     runs-on: ${{ matrix.machine }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

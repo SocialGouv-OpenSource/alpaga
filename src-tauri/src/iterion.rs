@@ -541,7 +541,7 @@ mod desktop {
     async fn version(binary: &Path) -> Result<Output> {
         let dir = binary.parent().context("dossier d'iterion")?;
         let bounds = confine::Bounds::version(binary);
-        let mut command = command(bounds.program()?, dir)?;
+        let mut command = command(bounds.program(), dir)?;
         command.arg("--version");
         tauri::async_runtime::spawn_blocking(move || run(command, &bounds, CHECK_TIMEOUT))
             .await
@@ -1388,9 +1388,11 @@ mod desktop {
             let held = fs::File::open(&theirs).unwrap();
             held.lock().unwrap();
             remove_partials(&dir.0, &ESSAI);
-            assert_eq!(fs::read(&theirs).unwrap(), b"en cours");
+            // Windows ne laisse pas lire un fichier verrouillé.
+            assert!(theirs.exists());
             // Abandonné : plus de verrou, il est retiré.
             drop(held);
+            assert_eq!(fs::read(&theirs).unwrap(), b"en cours");
             once_released("le téléchargement abandonné", || {
                 remove_partials(&dir.0, &ESSAI);
                 !theirs.exists()

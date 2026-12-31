@@ -182,7 +182,7 @@ impl Bench {
         let bounds = Bounds::workflow(&own, &self.inside.0, &service, &[]).unwrap();
         assert!(!bounds.profile.contains("ESSAI"), "un vrai binaire n'a pas les bornes d'un script");
         let mut command = consigned(
-            if confined { bounds.program().unwrap() } else { Command::new(own) },
+            if confined { bounds.program() } else { Command::new(own) },
             &json!({
                 "dedans": self.inside.0, "dehors": self.outside.0, "programme": self.program, "enfant": true,
                 "pid": std::process::id(),
@@ -230,7 +230,7 @@ fn un_profil_refuse_ne_lance_rien() {
     let trace = dir.0.join("trace");
     let engine = fake_engine(&dir.0, &format!("echo x > '{}'\n", trace.display()));
     let mut bounds = Bounds::workflow(&engine, &dir.0, "https://service.test", &[]).unwrap();
-    let launched = |bounds: &Bounds| spawn(bounds.program().unwrap(), bounds).unwrap().wait().unwrap().success();
+    let launched = |bounds: &Bounds| spawn(bounds.program(), bounds).unwrap().wait().unwrap().success();
     assert!(launched(&bounds), "témoin : le bon profil laisse partir");
     fs::remove_file(&trace).unwrap();
     bounds.profile.push_str("(allow geste-inconnu)\n");
@@ -263,7 +263,7 @@ fn les_bornes_disent_le_port_et_le_dossier() {
     let bounds = |service: &str| Bounds::workflow(engine, Path::new("/private/tmp"), service, &[]).unwrap();
     assert_eq!(bounds("https://service.test/v1").port, Some(443));
     assert_eq!(bounds("http://service.test").port, Some(80));
-    let given = bounds("https://service.test:8443").program().unwrap();
+    let given = bounds("https://service.test:8443").program();
     let given: Vec<_> = given.get_args().skip(2).collect();
     assert_eq!(
         given,

@@ -108,8 +108,8 @@ impl Bounds {
         Ok(Self { engine: engine.to_owned(), work: Some(work.to_owned()) })
     }
 
-    pub(super) fn program(&self) -> Result<Command> {
-        Ok(Command::new(&self.engine))
+    pub(super) fn program(&self) -> Command {
+        Command::new(&self.engine)
     }
 }
 

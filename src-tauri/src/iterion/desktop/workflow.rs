@@ -700,7 +700,7 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
     let recipe = serde_json::to_vec(&launch.recipe).context("écriture de la recette d'iterion")?;
     write_private(&dir.recipe(), &recipe).context("écriture de la recette d'iterion")?;
     let bounds = Bounds::workflow(&launch.binary, dir.root(), launch.service.root()?, &invocation.envs)?;
-    let mut command = super::command(bounds.program()?, &seen.cwd())?;
+    let mut command = super::command(bounds.program(), &seen.cwd())?;
     command.args(&invocation.args).env_clear().envs(invocation.envs);
     super::watched(&mut command);
     // Relue juste avant de lancer : un arrêt demandé entre-temps ne lance rien.

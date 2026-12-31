@@ -259,7 +259,7 @@ fn un_lancement_impossible_est_une_erreur() {
     let dir = Dir::new();
     let bounds = Bounds::version(&dir.0.join("absent.exe"));
     for _ in 0..2 {
-        let mut command = bounds.program().unwrap();
+        let mut command = bounds.program();
         command.current_dir(&dir.0);
         assert!(spawn(command, &bounds).is_err());
     }

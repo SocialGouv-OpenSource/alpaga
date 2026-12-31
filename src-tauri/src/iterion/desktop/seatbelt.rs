@@ -67,10 +67,11 @@ impl Bounds {
     }
 
     /// Le programme à lancer : `sandbox-exec`, avec le profil, puis iterion.
-    pub(super) fn program(&self) -> Result<Command> {
-        // Seatbelt juge le vrai chemin d'un fichier, une fois les liens suivis.
-        let real = |path: &Path| path.canonicalize().map(PathBuf::into_os_string).context("chemin permis à iterion");
-        let engine = real(&self.engine)?;
+    pub(super) fn program(&self) -> Command {
+        // Seatbelt juge le vrai chemin d'un fichier, une fois les liens suivis. Un chemin
+        // sans vrai chemin reste fermé.
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned()).into_os_string();
+        let engine = real(&self.engine);
         let mut command = Command::new(SANDBOX);
         command.arg("-p").arg(&self.profile);
         let mut set = |name: &str, value: &OsStr| {
@@ -79,16 +80,16 @@ impl Bounds {
             command.arg("-D").arg(given);
         };
         set("MOTEUR", &engine);
-        set("DOSSIER", &real(&self.folder)?);
+        set("DOSSIER", &real(&self.folder));
         if let Some(port) = self.port {
             set("SERVICE", format!("*:{port}").as_ref());
         }
         #[cfg(test)]
         if let Some(home) = self.engine.parent().filter(|_| script(&self.engine)) {
-            set("ESSAI", &real(home)?);
+            set("ESSAI", &real(home));
         }
         command.arg(engine);
-        Ok(command)
+        command
     }
 }
 
@@ -99,8 +100,10 @@ pub(super) fn refusal() -> Option<&'static str> {
 
 /// Lance `command`, que [`Bounds::program`] a commencée : le profil est posé avant
 /// le premier pas d'iterion.
-pub(super) fn spawn(mut command: Command, _bounds: &Bounds) -> Result<Child> {
+pub(super) fn spawn(mut command: Command, bounds: &Bounds) -> Result<Child> {
     ensure!(command.get_program() == SANDBOX, "iterion ne se lance pas hors de son bac");
+    // Sans iterion, `sandbox-exec` partirait quand même, et son échec se lirait comme celui d'iterion.
+    std::fs::metadata(&bounds.engine).context("lancement d'iterion")?;
     command.spawn().context("lancement d'iterion")
 }
 
