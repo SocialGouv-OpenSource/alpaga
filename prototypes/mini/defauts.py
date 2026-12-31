@@ -7,6 +7,7 @@ MAC = [
     ("un lien suivi au milieu du chemin", "leftovers.rs", "flags | NO_LINK | OURS", "(flags & !NO_LINK) | OURS", "un_chemin_detourne"),
     ("un dossier fermé pas rouvert", "leftovers.rs", "fchmodat(folder, name, 0o700, LINK_ITSELF)", "fchmodat(folder, name, 0o000, LINK_ITSELF)", "un_dossier_ferme"),
     ("un dossier déjà ôté arrête tout", "leftovers.rs", "Err(e) if e.kind() == ErrorKind::NotFound => {\n                        self.after(Ok(()));", "Err(e) if e.kind() == ErrorKind::NotFound && id == (0, 0) => {\n                        self.after(Ok(()));", "deux_effacements"),
+    ("un dossier ôté juste ouvert arrête tout", "leftovers.rs", "match here.open(&name).and_then(|inside| Ok((inside.id()?, inside))) {\n                        Ok(found) => found,", "match here.open(&name).map(|inside| (inside.id(), inside)) {\n                        Ok((id, inside)) => (id?, inside),", "deux_effacements"),
     ("on remonte n'importe où", "leftovers.rs", "Ok((above.id()? == id).then_some(above))", "Ok((above.id()? == id || true).then_some(above))", "un_dossier_deplace"),
     ("tout permis", "seatbelt.sb", "(deny default)", "(allow default)", BAC),
     ("tout se lance", "seatbelt.sb", '(allow process-exec (literal (param "MOTEUR")))', "(allow process-exec)", "iterion_ne_devient_pas"),

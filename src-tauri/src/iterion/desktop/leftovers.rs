@@ -623,8 +623,9 @@ mod thorough {
             while let Some(level) = levels.last_mut() {
                 if let Some(name) = level.folders.pop() {
                     self.on_time()?;
-                    let inside = match here.open(&name) {
-                        Ok(inside) => inside,
+                    // Sur Mac, un dossier ôté n'a plus de numéro, même tenu ouvert.
+                    let (id, inside) = match here.open(&name).and_then(|inside| Ok((inside.id()?, inside))) {
+                        Ok(found) => found,
                         // Changé en fichier ou en lien depuis sa lecture.
                         Err(e) if e.kind() == ErrorKind::NotADirectory => {
                             self.after(here.remove_file(&name));
@@ -651,7 +652,8 @@ mod thorough {
                         }
                     }
                     here = inside;
-                    levels.push(self.read(&here, name)?);
+                    let folders = self.read(&here)?;
+                    levels.push(Level { name, id, folders });
                     continue;
                 }
                 let name = std::mem::take(&mut level.name);
@@ -685,18 +687,18 @@ mod thorough {
         }
 
         /// Ôte les fichiers et les liens de `here`, et relève ses dossiers.
-        fn read(&mut self, here: &Held, name: OsString) -> Result<Level> {
-            let mut level = Level { name, id: here.id()?, folders: Vec::new() };
+        fn read(&mut self, here: &Held) -> Result<Vec<OsString>> {
+            let mut folders = Vec::new();
             let entries = match here.entries() {
                 Ok(entries) => entries,
                 Err(e) => {
                     self.after(Err(e));
-                    return Ok(level);
+                    return Ok(folders);
                 }
             };
             for entry in entries {
                 match entry {
-                    Ok((name, true)) => level.folders.push(name),
+                    Ok((name, true)) => folders.push(name),
                     Ok((name, false)) => {
                         self.after(here.remove_file(&name));
                         self.on_time()?;
@@ -704,7 +706,7 @@ mod thorough {
                     Err(e) => self.after(Err(e)),
                 }
             }
-            Ok(level)
+            Ok(folders)
         }
 
         /// Met le dossier `name` de `here` dans celui des lancements, où un prochain ménage le

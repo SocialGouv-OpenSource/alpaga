@@ -311,6 +311,14 @@ fn des_milliers_de_restes_ne_retiennent_pas_alpaga() {
 fn deux_effacements_a_la_fois_aboutissent() {
     for _ in 0..20 {
         let bench = Bench::new();
+        let both = || {
+            std::thread::scope(|scope| {
+                for done in [0, 1].map(|_| scope.spawn(|| erase(&bench.folder))) {
+                    done.join().unwrap().unwrap();
+                }
+            });
+            assert_eq!(fs::read_dir(bench.folder.parent().unwrap()).unwrap().count(), 0, "rien ne reste");
+        };
         for name in 0..400 {
             let folder = bench.folder.join((name % 10).to_string());
             fs::create_dir_all(&folder).unwrap();
@@ -318,21 +326,18 @@ fn deux_effacements_a_la_fois_aboutissent() {
         }
         // Les dossiers que l'un remonte apparaissent derrière la lecture de l'autre.
         fs::create_dir_all((0..400).fold(bench.folder.join("fond"), |path, _| path.join("d"))).unwrap();
-        std::thread::scope(|scope| {
-            for done in [0, 1].map(|_| scope.spawn(|| erase(&bench.folder))) {
-                done.join().unwrap().unwrap();
-            }
-        });
+        both();
         // Tout parti entre-temps n'est pas une erreur non plus.
         clear(&bench.folder, PATIENCE).unwrap();
-        bench.erased();
+        // Ici, l'un ôte sans cesse le dossier que l'autre vient d'ouvrir.
+        for name in 0..1_000 {
+            fs::create_dir_all(bench.folder.join(name.to_string())).unwrap();
+        }
+        both();
         // Ici, tous deux veulent couper le même dossier, et rien d'autre n'avance.
         fs::create_dir_all((1..=DEPTH).fold(bench.folder.clone(), |path, _| path.join("d"))).unwrap();
-        std::thread::scope(|scope| {
-            for done in [0, 1].map(|_| scope.spawn(|| erase(&bench.folder))) {
-                done.join().unwrap().unwrap();
-            }
-        });
+        both();
+        bench.erased();
     }
 }
 
