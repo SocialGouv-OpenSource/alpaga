@@ -68,7 +68,7 @@ mod secret;
 mod vrai_iterion_tests;
 
 #[cfg(all(desktop, not(sans_tauri)))]
-pub(super) use run::{HALT_PATIENCE, Slot};
+pub(super) use run::{HALT_PATIENCE, Slot, sweep_doomed};
 
 /// Les réglages, chiffrés dans la base du compte.
 const CONFIG_KEY: &[u8] = b"alpaga.digest.config";

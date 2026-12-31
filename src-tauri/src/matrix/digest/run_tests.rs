@@ -2126,6 +2126,79 @@ async fn les_restes_d_un_lancement_interrompu_s_effacent_a_l_ouverture_de_la_ses
     assert!(listed(&runs).is_empty(), "restes d'un lancement après l'ouverture : {:?}", listed(&runs));
 }
 
+/// Un reste que l'effacement ordinaire ne sait pas ouvrir : iterion l'a fermé à l'agent.
+#[cfg(unix)]
+fn closed_leftover(store_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let closed = store_dir.join(RUN_DIR).join("reste").join("fermé");
+    fs::create_dir_all(&closed).unwrap();
+    fs::write(closed.join("message"), "texte d'un message").unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(fs::read_dir(&closed).is_err(), "témoin : le dossier est fermé");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_deconnexion_efface_la_base_malgre_un_reste_ferme() {
+    let server = mock_server().await;
+    let bench = session(&server).await;
+    closed_leftover(&store_dir(&bench).await);
+    bench.service.clone().logout().await.unwrap();
+    assert!(bench.stores().is_empty(), "bases restées après la déconnexion : {:?}", bench.stores());
+}
+
+/// Au lancement, les bases qui ne resserviront pas : toutes sans session, les
+/// seules marquées sans trousseau.
+#[cfg(unix)]
+#[tokio::test]
+async fn une_vieille_base_part_au_lancement_malgre_un_reste_ferme() {
+    let bench = Bench::new();
+    bench.add_store("ancienne");
+    closed_leftover(&bench.stores_dir().join("ancienne"));
+    bench.service.clone().restore().await;
+    assert!(bench.stores().is_empty(), "sans session : {:?}", bench.stores());
+
+    let bench = Bench::new();
+    bench.add_store("marquée");
+    let store = bench.stores_dir().join("marquée");
+    closed_leftover(&store);
+    fs::write(store.join(crate::matrix::UNSAVED_MARK), b"").unwrap();
+    bench.remove_keyring();
+    bench.service.clone().restore().await;
+    assert!(bench.stores().is_empty(), "sans trousseau : {:?}", bench.stores());
+}
+
+/// Un lien à la place du dossier des lancements part avec la base, sans être suivi.
+#[cfg(unix)]
+#[tokio::test]
+async fn une_vieille_base_part_meme_si_le_dossier_des_lancements_est_un_lien() {
+    let (bench, elsewhere) = (Bench::new(), Dir::new());
+    let kept = elsewhere.0.join("reste").join("garde");
+    fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    fs::write(&kept, "à l'agent").unwrap();
+    bench.add_store("ancienne");
+    std::os::unix::fs::symlink(&elsewhere.0, bench.stores_dir().join("ancienne").join(RUN_DIR)).unwrap();
+    bench.service.clone().restore().await;
+    assert!(bench.stores().is_empty(), "{:?}", bench.stores());
+    assert!(kept.exists(), "le lien a été suivi");
+}
+
+/// Une base que l'agent ne peut plus ouvrir n'est pas une base effacée.
+#[cfg(unix)]
+#[tokio::test]
+async fn une_base_fermee_a_l_agent_n_est_pas_dite_effacee() {
+    use std::os::unix::fs::PermissionsExt;
+    let bench = Bench::new();
+    bench.add_store("fermée");
+    let (stores, store) = (bench.stores_dir(), bench.stores_dir().join("fermée"));
+    fs::set_permissions(&stores, fs::Permissions::from_mode(0o600)).unwrap();
+    let erased = MatrixService::erase_store(store.clone()).await;
+    fs::set_permissions(&stores, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(erased.is_err() && store.is_dir());
+    MatrixService::erase_store(store.clone()).await.unwrap();
+    MatrixService::erase_store(store).await.expect("déjà partie");
+}
+
 /// Pendant que la déconnexion attend iterion, son dossier existe encore
 /// dans la base du compte. Il disparaît avec elle dès la fin du lancement.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

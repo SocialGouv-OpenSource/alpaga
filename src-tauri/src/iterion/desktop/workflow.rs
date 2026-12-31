@@ -32,6 +32,7 @@ use url::Url;
 use super::{
     Asset,
     confine::{self, Bounds},
+    leftovers,
 };
 
 /// Délai dur d'un lancement : au-delà, iterion est arrêté avec son groupe de
@@ -44,6 +45,10 @@ pub(crate) const MODELS_LIMIT: Duration = Duration::from_secs(10);
 /// Octets lus, au plus, de chaque réponse du service sur ses modèles : des
 /// services publics rendent une liste de plus de 4 Mio.
 const MODELS_BYTES: usize = 8 << 20;
+
+/// Octets lus, au plus, de ce qu'iterion range d'un lancement (`run.json`) : un
+/// lot au plafond en fait moins d'un Mio.
+const RUN_BYTES: u64 = 2 << 20;
 
 /// L'effort qui coupe le raisonnement du modèle (`--effort-for`).
 const NO_REASONING: &str = "none";
@@ -380,19 +385,15 @@ impl Workdir {
     /// reste est une erreur : son contenu est en clair. Un dossier déjà
     /// parti, avec la base du compte, n'en est pas une.
     fn remove(self) -> Result<()> {
-        match fs::remove_dir_all(self.root()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                Err(e).context("effacement du dossier de travail d'iterion")
-            }
-            _ => Ok(()),
-        }
+        leftovers::erase(&[self.root]).context("effacement du dossier de travail d'iterion")
     }
 }
 
 /// Efface les dossiers de travail restés sous `parent` après un plantage ou
 /// un arrêt forcé : de vrais dossiers seulement, sans suivre de lien. Sans
 /// `parent`, rien à faire ; un `parent` qui n'est pas un vrai dossier est une
-/// erreur, et rien n'est effacé à travers lui.
+/// erreur, et rien n'est effacé à travers lui. Un reste qui résiste n'empêche pas
+/// d'effacer les autres : la première erreur se rend à la fin.
 pub(crate) fn sweep(parent: &Path) -> Result<()> {
     // Les conteneurs d'un plantage, et l'un n'empêche pas l'autre.
     #[cfg(windows)]
@@ -409,14 +410,21 @@ fn sweep_folders(parent: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e).context("lecture du dossier des lancements d'iterion"),
     }
-    for entry in fs::read_dir(parent).context("lecture du dossier des lancements d'iterion")? {
-        let entry = entry.context("lecture du dossier des lancements d'iterion")?;
-        // `file_type` ne suit pas un lien : seul un vrai dossier part.
-        if entry.file_type().context("lecture d'un reste de lancement d'iterion")?.is_dir() {
-            fs::remove_dir_all(entry.path()).context("effacement d'un reste de lancement d'iterion")?;
+    // Un autre effacement peut y déposer ce qu'il remonte : fini quand il n'y a plus rien.
+    loop {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(parent).context("lecture du dossier des lancements d'iterion")? {
+            let entry = entry.context("lecture du dossier des lancements d'iterion")?;
+            // `file_type` ne suit pas un lien : seul un vrai dossier part.
+            if entry.file_type().context("lecture d'un reste de lancement d'iterion")?.is_dir() {
+                found.push(entry.path());
+            }
         }
+        if found.is_empty() {
+            return Ok(());
+        }
+        leftovers::erase(&found).context("effacement d'un reste de lancement d'iterion")?;
     }
-    Ok(())
 }
 
 /// De quoi arrêter un lancement depuis un autre fil, et attendre qu'il ait
@@ -821,9 +829,11 @@ fn report(stdout: &[u8]) -> Report {
 }
 
 /// La sortie du nœud `node` d'un run fini : `<store>/runs/<run_id>/run.json`,
-/// `.checkpoint.outputs.<node>`. Rien si le fichier ou la sortie manque.
-fn node_output(store: &Path, run_id: &str, node: &str) -> Option<Value> {
-    let run = fs::read(store.join("runs").join(run_id).join("run.json")).ok()?;
+/// `.checkpoint.outputs.<node>`. Rien si le fichier ou la sortie manque, ou si
+/// le fichier n'en est pas un vrai, ou dépasse [`RUN_BYTES`].
+fn node_output(dir: &Workdir, run_id: &str, node: &str) -> Option<Value> {
+    let run = dir.store().join("runs").join(run_id).join("run.json");
+    let run = leftovers::read(dir.root(), &run, RUN_BYTES).ok()?;
     let mut run: Value = serde_json::from_slice(&run).ok()?;
     Some(run.get_mut("checkpoint")?.get_mut("outputs")?.get_mut(node)?.take())
 }
@@ -837,7 +847,7 @@ fn outcome(exit: &Exit, dir: &Workdir, node: &str) -> Outcome {
         End::Exited => {}
     }
     match report(&exit.stdout) {
-        Report::Finished { run_id } => match node_output(&dir.store(), &run_id, node) {
+        Report::Finished { run_id } => match node_output(dir, &run_id, node) {
             Some(output) => Outcome::Finished(output),
             None => Outcome::Failed { status: Label::parse("finished"), code: None },
         },

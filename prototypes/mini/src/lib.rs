@@ -1,6 +1,5 @@
 #![allow(dead_code)]
-/// L'aide du moteur dont le bac Windows se sert.
-#[cfg(windows)]
+/// L'aide du moteur dont les bacs et l'effacement se servent.
 mod storage {
     pub fn random_hex(bytes: usize) -> anyhow::Result<String> {
         use std::hash::{BuildHasher, Hasher};

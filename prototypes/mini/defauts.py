@@ -3,6 +3,9 @@ import pathlib, subprocess, sys
 D = pathlib.Path(__file__).parents[2] / "src-tauri/src/iterion/desktop"
 BAC = "dans_le_bac_rien_ne_se_touche"
 MAC = [
+    ("un dossier changé en lien s'ouvre", "leftovers.rs", "let found = if follow { fs::metadata(path) } else { fs::symlink_metadata(path) }?;",
+     "let _ = follow;\n                let found = fs::metadata(path)?;", "un_dossier_change_en_lien"),
+    ("on remonte n'importe où", "leftovers.rs", "Ok((above.id()? == id).then_some(above))", "Ok((above.id()? == id || true).then_some(above))", "un_dossier_deplace"),
     ("tout permis", "seatbelt.sb", "(deny default)", "(allow default)", BAC),
     ("tout se lance", "seatbelt.sb", '(allow process-exec (literal (param "MOTEUR")))', "(allow process-exec)", BAC),
     ("signaux à tous", "seatbelt.sb", "(allow signal (target same-sandbox))", "(allow signal)", BAC),
