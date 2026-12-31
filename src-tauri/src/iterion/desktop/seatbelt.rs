@@ -9,7 +9,8 @@
 //! - l'adresse jointe : Seatbelt filtre le port, pas l'hôte ;
 //! - les noms demandés : mDNSResponder, hors du bac, les résout pour lui ;
 //! - les dossiers au-dessus des siens : leurs dates et leurs droits, pas leur contenu ;
-//! - l'existence d'un chemin qu'il connaît.
+//! - l'existence d'un chemin qu'il connaît, et le nom des disques montés (`statfs`) ;
+//! - sur un vieux macOS, le nom de dossiers et de programmes, par leur numéro (`seatbelt.sb`).
 
 use std::{
     ffi::{OsStr, OsString},

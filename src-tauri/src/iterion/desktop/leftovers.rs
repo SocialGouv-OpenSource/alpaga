@@ -77,6 +77,19 @@ fn erase_one(folder: &Path, patience: Duration) -> Result<()> {
 
 use thorough::{clear, reach};
 
+/// Refait `act` tant qu'il échoue, un court moment : sous Windows, un processus qui finit, ou un
+/// antivirus, peut tenir un fichier encore un instant.
+#[cfg(windows)]
+pub(super) fn insist(mut act: impl FnMut() -> Result<()>) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match act() {
+            Err(_) if started.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
+    }
+}
+
 /// L'effacement ordinaire (`fs::remove_dir_all`) ne suit aucun lien sous Windows, mais il n'a
 /// pas de limite de temps, et un dossier fermé l'arrête. iterion peut en fermer un ; il est à
 /// l'agent, qui le rouvre. iterion et ce qu'il a lancé sont alors arrêtés : rien ne change sous
@@ -91,7 +104,7 @@ mod thorough {
         fs::{self, File},
         io::{self, ErrorKind},
         os::windows::fs::FileTypeExt,
-        path::{Path, absolute},
+        path::{Component, Path, PathBuf, Prefix, absolute},
         time::{Duration, Instant},
     };
 
@@ -125,13 +138,14 @@ mod thorough {
         // Au compte de l'agent, et au propriétaire si ce n'est pas lui.
         let rights = HSTRING::from(format!("D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;{})", confine::account()?));
         let mut clearing = Clearing { until, rights, first: None };
-        // Résolu, un chemin n'est plus limité à 260 caractères. Certains disques virtuels ne
-        // savent pas le résoudre.
+        // Certains disques virtuels ne savent pas résoudre un chemin.
         let top = match fs::canonicalize(folder) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-            top => top.or_else(|_| absolute(folder))?,
+            Ok(top) => top,
+            Err(_) => verbatim(absolute(folder)?),
         };
-        let (mut here, prefix, mut raised) = (top.clone(), random_hex(8)?, Some(0));
+        let (mut here, prefix, mut raised) = (top.clone(), random_hex(8)?, 0_u64);
+        // La profondeur d'un dossier qui refuse de remonter : rien dessous ne remonterait non plus.
+        let mut refused = None;
         // Pour chaque dossier commencé, ceux qui restent à vider.
         let mut levels = vec![clearing.read(&here)?];
         while let Some(level) = levels.last_mut() {
@@ -140,23 +154,43 @@ mod thorough {
                 clearing.after(fs::remove_dir(&here));
                 here.pop();
                 levels.pop();
+                refused = refused.filter(|&depth| levels.len() > depth);
                 continue;
             };
             here.push(name);
-            if let Some(rank) = raised.filter(|_| here.as_os_str().len() > top.as_os_str().len() + LONG) {
-                // Il remonte tout en haut, où il se videra à son tour. Un refus coûte cher, et se
-                // répéterait à chaque niveau.
-                let new = OsString::from(format!("{prefix}-{rank}"));
-                raised = fs::rename(&here, top.join(&new)).is_ok().then_some(rank + 1);
-                if raised.is_some() {
+            if refused.is_none() && here.as_os_str().len() > top.as_os_str().len() + LONG {
+                // Il remonte tout en haut, où il se videra à son tour. Fermé, il refuserait : ne pas
+                // pouvoir le rouvrir se verra au geste suivant.
+                let _ = open(&here, &clearing.rights);
+                let new = OsString::from(format!("{prefix}-{raised}"));
+                if fs::rename(&here, top.join(&new)).is_ok() {
+                    raised += 1;
                     here.pop();
                     levels[0].push(new);
                     continue;
                 }
+                refused = Some(levels.len());
             }
             levels.push(clearing.read(&here)?);
         }
-        Ok(clearing.first.map_or(Ok(()), Err)?)
+        match fs::symlink_metadata(&top) {
+            // Un autre effacement a tout ôté : ce qui résistait aussi.
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            _ => Ok(clearing.first.map_or(Ok(()), Err)?),
+        }
+    }
+
+    /// `path` lu tel quel, comme un chemin résolu : ni limité à 260 caractères, ni privé des points
+    /// et des espaces qui finissent un nom.
+    pub(super) fn verbatim(path: PathBuf) -> PathBuf {
+        match path.components().next() {
+            Some(Component::Prefix(found)) if matches!(found.kind(), Prefix::Disk(_)) => {
+                let mut whole = OsString::from(r"\\?\");
+                whole.push(path);
+                whole.into()
+            }
+            _ => path,
+        }
     }
 
     struct Clearing {

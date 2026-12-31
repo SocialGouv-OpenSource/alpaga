@@ -164,18 +164,15 @@ fn delete(name: &HSTRING) -> Result<()> {
 }
 
 /// Efface un conteneur, puis son dossier : Windows peut le laisser, et s'arrête sur un dossier
-/// qu'iterion y a fermé. Un processus qui finit, ou un antivirus, peut le tenir encore un instant.
+/// qu'iterion y a fermé.
 fn erase(name: &HSTRING) -> Result<()> {
-    let (started, folder) = (Instant::now(), packages()?.join(name.to_os_string()));
-    loop {
+    let folder = packages()?.join(name.to_os_string());
+    super::leftovers::insist(|| {
         let container = delete(name);
         let folder = super::leftovers::erase_within(std::slice::from_ref(&folder), ENDING)
             .context("dossier du conteneur d'iterion");
-        match container.and(folder) {
-            Err(_) if started.elapsed() < ENDING => std::thread::sleep(Duration::from_millis(50)),
-            done => return done,
-        }
-    }
+        container.and(folder)
+    })
 }
 
 /// Là où Windows met le dossier de chaque conteneur, à son nom.

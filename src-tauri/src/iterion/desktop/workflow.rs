@@ -389,7 +389,12 @@ impl Workdir {
     /// reste est une erreur : son contenu est en clair. Un dossier déjà
     /// parti, avec la base du compte, n'en est pas une.
     fn remove(self) -> Result<()> {
-        leftovers::erase(&[self.root]).context("effacement du dossier de travail d'iterion")
+        let erase = || leftovers::erase(std::slice::from_ref(&self.root));
+        #[cfg(windows)]
+        let done = leftovers::insist(erase);
+        #[cfg(unix)]
+        let done = erase();
+        done.context("effacement du dossier de travail d'iterion")
     }
 }
 

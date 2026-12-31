@@ -94,21 +94,66 @@ fn ce_qui_resiste_n_arrete_pas_le_reste() {
     assert!(!folder.exists());
 }
 
-/// Plus profond que Windows n'en parcourt à temps par des chemins complets. Assemblée par
-/// tranches : renommer un dossier y est lent.
-#[test]
-fn une_arborescence_sans_fond_s_efface() {
-    let dir = Dir::new();
-    let (folder, above) = (dir.0.join("reste"), dir.0.join("au-dessus"));
-    fs::create_dir(&folder).unwrap();
+/// Fait à `place` une arborescence plus profonde que Windows n'en parcourt à temps par des
+/// chemins complets. Assemblée par tranches : renommer un dossier y est lent.
+fn bottomless(dir: &Dir, place: &Path) {
+    let (slices, above) = (dir.0.join("tranches"), dir.0.join("au-dessus"));
+    fs::create_dir(&slices).unwrap();
     for _ in 0..40 {
         let bottom = (0..200).fold(above.clone(), |path, _| path.join("d"));
         fs::create_dir_all(&bottom).unwrap();
-        fs::rename(&folder, bottom.join("d")).unwrap();
-        fs::rename(&above, &folder).unwrap();
+        fs::rename(&slices, bottom.join("d")).unwrap();
+        fs::rename(&above, &slices).unwrap();
     }
+    fs::rename(slices, place).unwrap();
+}
+
+/// Un dossier de `folder` assez loin pour devoir remonter, et parcouru en premier.
+fn far(folder: &Path) -> PathBuf {
+    let above = folder.join("z".repeat(255));
+    fs::create_dir_all(&above).unwrap();
+    fs::canonicalize(above).unwrap().join("f".repeat(250))
+}
+
+/// Et le refus d'un dossier de remonter n'arrête pas les autres.
+#[test]
+fn une_arborescence_sans_fond_s_efface() {
+    let dir = Dir::new();
+    let folder = dir.0.join("reste");
+    let far = far(&folder);
+    fs::create_dir(&far).unwrap();
+    fs::write(far.join("message"), "en clair").unwrap();
+    let held = fs::File::options().read(true).share_mode(0).open(far.join("message")).unwrap();
+    bottomless(&dir, &folder.join("a"));
+    assert!(erase(std::slice::from_ref(&folder)).is_err());
+    assert_eq!((far.exists(), folder.join("a").exists()), (true, false));
+    drop(held);
     erase(std::slice::from_ref(&folder)).unwrap();
     assert!(!folder.exists());
+}
+
+#[test]
+fn une_arborescence_sans_fond_sous_un_dossier_ferme_s_efface() {
+    let dir = Dir::new();
+    let folder = dir.0.join("reste");
+    let far = far(&folder);
+    closed(&far, || bottomless(&dir, &far.join("a")));
+    erase(std::slice::from_ref(&folder)).unwrap();
+    assert!(!folder.exists());
+}
+
+/// Un dossier qu'un autre effacement a ôté n'est pas une erreur.
+#[test]
+fn un_dossier_deja_parti_n_est_pas_une_erreur() {
+    let dir = Dir::new();
+    clear(&dir.0.join("absent"), PATIENCE).unwrap();
+}
+
+#[test]
+fn un_chemin_qui_ne_se_resout_pas_se_lit_tel_quel() {
+    for (path, expected) in [(r"C:\a. ", r"\\?\C:\a. "), (r"\\?\C:\a", r"\\?\C:\a"), (r"\\hôte\a", r"\\hôte\a")] {
+        assert_eq!(thorough::verbatim(path.into()), Path::new(expected));
+    }
 }
 
 /// Le reste d'un Alpaga lancé en administrateur est aux administrateurs, pas à l'agent : le

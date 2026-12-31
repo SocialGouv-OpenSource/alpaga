@@ -1634,6 +1634,23 @@ mod conteneur {
         fs::remove_dir_all(container).unwrap();
     }
 
+    /// Un antivirus lit encore un fichier à la fin d'un lancement : la synthèse n'est pas perdue.
+    #[test]
+    fn un_fichier_tenu_un_instant_n_empeche_pas_d_effacer() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Dir::new();
+        let work = Workdir::create(&dir.0).unwrap();
+        fs::write(work.bot(), "en clair").unwrap();
+        let held = fs::File::options().read(true).share_mode(0).open(work.bot()).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        work.remove().unwrap();
+        release.join().unwrap();
+        assert_eq!(entries(&dir.0), Vec::<String>::new());
+    }
+
     /// iterion a ici les appels graphiques, comme la sonde qui le lance : c'est
     /// `vrai_iterion_joint_un_service_en_https` qui le montre sans eux.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
