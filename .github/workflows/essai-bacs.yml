@@ -234,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: ${{ fromJSON(contains(github.event.head_commit.message, '[win]') && '["windows-latest", "windows-11-arm"]' || '["windows-latest", "windows-11-arm", "macos-26", "macos-26-intel"]') }}
+        machine: ${{ fromJSON(contains(github.event.head_commit.message, '[win]') && '["windows-latest", "windows-11-arm"]' || contains(github.event.head_commit.message, '[pomme]') && '["macos-26", "macos-26-intel"]' || '["windows-latest", "windows-11-arm", "macos-26", "macos-26-intel"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -242,8 +242,11 @@ jobs:
       - uses: ./.github/actions/rust
       - name: Les essais
         run: cargo test --locked --manifest-path prototypes/mini/Cargo.toml --target-dir cible
+      - name: Les sondes des relecteurs
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[sondes]') }}
+        run: cargo test --locked --manifest-path prototypes/mini/Cargo.toml --target-dir cible --lib -- sondes --nocapture --test-threads=1
       - name: Vingt fois de suite
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[sondes]') }}
         shell: bash
         run: |
           essai=$(cargo test --locked --lib --no-run --manifest-path prototypes/mini/Cargo.toml --target-dir cible 2>&1 | sed -n 's/.*(\(.*\))$/\1/p')
