@@ -10,11 +10,22 @@
 ; (`F_GETPATH` et ses variantes). Ni celui des disques montés (`getfsstat`, deux appels).
 (deny syscall-unix (syscall-number 18 217 347 427))
 (deny system-fcntl (fcntl-command 50 71 102))
+; macOS lui-même le demande pour lancer un programme, et abandonne si on le lui refuse.
+(allow system-fcntl
+  (require-all
+    (fcntl-command 50)
+    (require-any
+      (literal "/")
+      (literal (param "MOTEUR"))
+      (subpath "/usr/lib")
+      (subpath "/System")
+      (subpath "/private/preboot")
+      (subpath "/private/var/db/dyld"))))
 
 ; `sandbox-exec` devient iterion, qui ne lance rien : rien ne lui survit.
 (allow process-exec (literal (param "MOTEUR")))
 (allow signal (target self))
-(allow process-info-codesignature (target self))
+(allow process-info* process-info-codesignature (target self))
 
 ; Ce que le système dit de la machine et de lui-même, et rien des autres programmes :
 ; `kern.procargs2` donnerait leurs arguments et leur environnement.
