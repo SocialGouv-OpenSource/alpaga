@@ -22,7 +22,7 @@ L’application ne se met pas à jour seule : pour changer de version, recommenc
 L’écran « Vérifiez cette session » s’affiche. Sans cette étape, les anciens messages chiffrés restent illisibles. Deux façons de faire :
 
 - **Avec la clé.** Choisissez « Saisir ma clé de récupération », collez-la, puis « Vérifier cette session ».
-- **Avec Element.** Ouvrez Element sur un appareil déjà vérifié. Dans Alpaga Essai, choisissez « Vérifier avec un autre appareil », acceptez la demande dans Element, comparez les emojis, puis confirmez des deux côtés (« Ils correspondent » dans Alpaga Essai). Lancez toujours la demande depuis Alpaga Essai : une demande partie d’Element ne s’y affiche pas.
+- **Avec Element.** Ouvrez Element sur un appareil déjà vérifié. Dans Alpaga Essai, choisissez « Vérifier avec un autre appareil », acceptez la demande dans Element, comparez les emojis, puis confirmez des deux côtés (« Ils correspondent » dans Alpaga Essai). La demande peut aussi partir d’Element : Alpaga Essai l’affiche alors, avec « Accepter » et « Refuser ».
 
 Si vous avez choisi « Plus tard », « Vérifier cette session » reste dans le menu de votre compte.
 

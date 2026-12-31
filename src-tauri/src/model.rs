@@ -58,10 +58,13 @@ pub struct SasEmoji {
     pub description: String,
 }
 
-/// Étape de la vérification de cette session depuis un autre appareil.
+/// Étape d'une vérification entre cette session et un autre appareil du compte.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "stage", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum VerificationUpdate {
+    /// Demande reçue d'un autre appareil du compte (#1725) : à accepter ou refuser ici.
+    /// Le nom est celui que cet appareil se donne.
+    Received { device: String },
     /// Demande envoyée : à accepter sur un autre appareil.
     Requested,
     /// Demande acceptée : la comparaison se prépare.

@@ -126,6 +126,12 @@ async fn verification_start(service: Service<'_>) -> Result<(), String> {
     service.inner().clone().verification_start().await.map_err(fail)
 }
 
+/// « Accepter » une demande partie d'un autre appareil (#1725).
+#[tauri::command]
+fn verification_accept(service: Service<'_>) -> Result<(), String> {
+    service.verification_accept().map_err(fail)
+}
+
 #[tauri::command]
 async fn verification_confirm(service: Service<'_>) -> Result<(), String> {
     service.verification_confirm().await.map_err(fail)
@@ -1236,6 +1242,7 @@ pub fn run() {
             recover,
             skip_recovery,
             verification_start,
+            verification_accept,
             verification_confirm,
             verification_mismatch,
             verification_cancel,

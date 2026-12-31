@@ -459,6 +459,8 @@ export interface State {
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
+  /** Celle en cours vient d’un autre appareil (#1725) : elle a sa propre fenêtre. */
+  verificationReceived: boolean;
   /** Augmente à chaque invitation, arrivée, départ ou rôle changé : « Membres » et les mentions se relisent. */
   membersVersion: number;
   toast: string | null;
@@ -827,6 +829,7 @@ let state: State = {
   digestEngine: NO_ENGINE,
   showRecovery: false,
   verification: null,
+  verificationReceived: false,
   membersVersion: 0,
   toast: null,
   syncDown: false,
@@ -1337,13 +1340,23 @@ function resetThreads() {
 
 // ---------------------------------------------------------------- événements
 
+const NO_VERIFICATION = { verification: null, verificationReceived: false };
+
+/** La vérification en cours reste-t-elle affichée quand la session change d’état ? */
+function keepsVerification(s: State, next: SessionState): boolean {
+  if (next.kind === "needsRecovery" || (next.kind === "ready" && !next.verified)) return true;
+  // Demande reçue (#1725) : aussi dans une session déjà vérifiée, ou pas encore ouverte. Sa
+  // fenêtre dit la fin, sauf après l’écran « Vérifiez cette session », qui vient de la dire.
+  if (!s.verificationReceived || (next.kind !== "ready" && next.kind !== "syncing")) return false;
+  return !(s.session.kind === "needsRecovery" && s.verification?.stage === "done");
+}
+
 /** Changement d’état de la session, annoncé par le moteur (exportée pour les tests). */
 export function onSession(session: SessionState) {
   setState((s) => ({
     session,
     showRecovery: session.kind === "ready" && (!session.verified || session.keysMissing) ? s.showRecovery : false,
-    verification:
-      session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
+    ...(keepsVerification(s, session) ? {} : NO_VERIFICATION),
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadMentionLog();
@@ -1444,7 +1457,7 @@ function emptyAccount(): Partial<State> {
     digestSetup: null,
     digestEngine: NO_ENGINE,
     showRecovery: false,
-    verification: null,
+    ...NO_VERIFICATION,
     seenThreads: {},
     participated: [],
     participatedLoading: false,
@@ -1779,8 +1792,7 @@ async function bind() {
       setState((s) => ({ membersVersion: s.membersVersion + 1 }));
     },
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
-    // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
-    verification: (update) => state.verification && setState({ verification: update }),
+    verification: onVerification,
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
@@ -3023,14 +3035,31 @@ export async function updateNow() {
   if (found()) await installUpdate();
 }
 
+/** Étape d’une vérification, annoncée par le moteur (exportée pour les tests). */
+export function onVerification(update: VerificationUpdate) {
+  // Demande d’un autre appareil (#1725) : elle s’affiche d’elle-même.
+  if (update.stage === "received") return setState({ verification: update, verificationReceived: true });
+  // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
+  if (!state.verification) return;
+  // Annulée, expirée ou acceptée ailleurs avant toute réponse ici : il n’y a rien à dire.
+  if (state.verification.stage === "received" && update.stage === "cancelled") return setState(NO_VERIFICATION);
+  setState({ verification: update });
+}
+
 /** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
 const verificationFailed = (e: unknown) =>
   state.verification && setState({ verification: { stage: "cancelled", reason: errorText(e) } });
 
 /** Demande à un autre appareil (Tchap sur le téléphone…) de vérifier cette session. */
 export function startVerification() {
-  setState({ verification: { stage: "requested" } });
+  setState({ verification: { stage: "requested" }, verificationReceived: false });
   backend.verificationStart().catch(verificationFailed);
+}
+
+/** « Accepter » la demande d’un autre appareil (#1725). « Refuser » : `cancelVerification`. */
+export function acceptVerification() {
+  setState({ verification: { stage: "accepted" } });
+  backend.verificationAccept().catch(verificationFailed);
 }
 
 /** « Ils correspondent ». */
@@ -3046,8 +3075,8 @@ export function rejectVerification() {
 /** Abandon : retour au choix de la méthode. */
 export function cancelVerification() {
   if (!state.verification) return;
-  const running = state.verification.stage !== "cancelled";
-  setState({ verification: null });
+  const running = state.verification.stage !== "cancelled" && state.verification.stage !== "done";
+  setState(NO_VERIFICATION);
   if (running) void backend.verificationCancel().catch(() => {});
 }
 
