@@ -37,7 +37,10 @@ use std::{
 use matrix_sdk::{
     Client, Room, RoomState,
     config::SyncSettings,
-    encryption::verification::{Verification, VerificationRequestState},
+    encryption::{
+        identities::Device,
+        verification::{Verification, VerificationRequest, VerificationRequestState},
+    },
     ruma::{
         EventId, OwnedEventId, OwnedTransactionId, RoomId, RoomVersionId,
         api::client::{
@@ -1419,6 +1422,7 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
 /// au retour, la session d'Alpaga est vérifiée.
 async fn verifier_par_emojis(bench: &Bench, ancien: &Client) {
     let compte = ancien.user_id().unwrap().to_owned();
+    connaitre_alpaga(bench, ancien).await;
     // L'ancien appareil note la demande de vérification qu'il reçoit.
     let recue = Arc::new(Mutex::new(None::<OwnedTransactionId>));
     ancien.add_event_handler({
@@ -1431,6 +1435,20 @@ async fn verifier_par_emojis(bench: &Bench, ancien: &Client) {
         }
     });
 
+    // Alpaga demande ; l'ancien appareil accepte.
+    bench.service.clone().verification_start().await.expect("demande de vérification envoyée par le moteur");
+    let demande = chez_bob(ancien, "demande reçue par l'ancien appareil", async || {
+        let id = recue.lock().unwrap().clone()?;
+        ancien.encryption().get_verification_request(&compte, id.as_str()).await
+    })
+    .await;
+    demande.accept().await.expect("demande acceptée par l'ancien appareil");
+    comparer_les_emojis(bench, ancien, &demande).await;
+}
+
+/// La session d'Alpaga, ouverte et pas encore vérifiée, est connue de l'ancien appareil.
+async fn connaitre_alpaga(bench: &Bench, ancien: &Client) -> Device {
+    let compte = ancien.user_id().unwrap().to_owned();
     let etat = session_quand(bench, ancien, "session du moteur ouverte, pas encore vérifiée", |etat| {
         etat["kind"] == "ready" || etat["kind"] == "needsRecovery"
     })
@@ -1443,17 +1461,11 @@ async fn verifier_par_emojis(bench: &Bench, ancien: &Client) {
     chez_bob(ancien, "session d'Alpaga connue de l'ancien appareil", async || {
         ancien.encryption().get_device(&compte, &alpaga).await.unwrap()
     })
-    .await;
+    .await
+}
 
-    // Alpaga demande ; l'ancien appareil accepte.
-    bench.service.clone().verification_start().await.expect("demande de vérification envoyée par le moteur");
-    let demande = chez_bob(ancien, "demande reçue par l'ancien appareil", async || {
-        let id = recue.lock().unwrap().clone()?;
-        ancien.encryption().get_verification_request(&compte, id.as_str()).await
-    })
-    .await;
-    demande.accept().await.expect("demande acceptée par l'ancien appareil");
-
+/// La demande est acceptée : la comparaison va jusqu'à une session d'Alpaga vérifiée.
+async fn comparer_les_emojis(bench: &Bench, ancien: &Client, demande: &VerificationRequest) {
     // Le moteur lance la comparaison ; l'ancien appareil la suit.
     let comparaison = chez_bob(ancien, "comparaison d'emojis lancée", async || match demande.state() {
         VerificationRequestState::Transitioned { verification: Verification::SasV1(sas) } => Some(sas),
@@ -1653,4 +1665,34 @@ async fn profil_precedent_relu() {
     assert_eq!(genre, "text");
     let envoye = EventId::parse(&envoye).unwrap();
     assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "le message d'émile est en clair");
+}
+
+/// La vérification part de l'autre appareil (#1725) : Alpaga montre la demande, l'accepte, et
+/// la session est vérifiée. Une seconde, dans la session vérifiée, se retire quand l'autre
+/// appareil l'annule.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_verification_demandee_par_l_autre_appareil() {
+    let serveur = serveur();
+    let compte = nouveau_compte(&serveur, "camille");
+    let ancien = ancien_appareil(&serveur, &compte).await;
+    ancien.encryption().recovery().enable().await.expect("récupération activée par l'autre client");
+    let bench = autre_serveur_a_verifier(&serveur, &compte, &ancien).await;
+    let etapes = |etape: &str| bench.emitted("verification").iter().filter(|e| e["stage"] == etape).count();
+
+    let alpaga = connaitre_alpaga(&bench, &ancien).await;
+    let demande = alpaga.request_verification().await.expect("demande de l'ancien appareil");
+    chez_bob(&ancien, "demande montrée par Alpaga", async || (etapes("received") == 1).then_some(())).await;
+    assert_eq!(bench.emitted("verification")[0]["device"], "Ancien appareil (essai)");
+    bench.service.verification_accept().expect("demande acceptée dans Alpaga");
+    comparer_les_emojis(&bench, &ancien, &demande).await;
+
+    // La première, finie, est oubliée : le SDK n'en veut qu'une à la fois.
+    ancien.sync_once(SyncSettings::default().timeout(Duration::from_secs(1))).await.expect("synchronisation");
+    let seconde = alpaga.request_verification().await.expect("seconde demande de l'ancien appareil");
+    chez_bob(&ancien, "seconde demande montrée", async || (etapes("received") == 2).then_some(())).await;
+    seconde.cancel().await.expect("annulée par l'ancien appareil");
+    chez_bob(&ancien, "seconde demande retirée", async || (etapes("cancelled") == 1).then_some(())).await;
+    bench.service.verification_accept().expect_err("la demande retirée ne s'accepte plus");
+    bench.service.clone().logout().await.expect("déconnexion");
 }
