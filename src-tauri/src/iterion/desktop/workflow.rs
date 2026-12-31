@@ -389,7 +389,12 @@ impl Workdir {
     /// reste est une erreur : son contenu est en clair. Un dossier déjà
     /// parti, avec la base du compte, n'en est pas une.
     fn remove(self) -> Result<()> {
-        leftovers::erase(&[self.root]).context("effacement du dossier de travail d'iterion")
+        let erase = || leftovers::erase(std::slice::from_ref(&self.root));
+        #[cfg(windows)]
+        let done = leftovers::insist(erase);
+        #[cfg(unix)]
+        let done = erase();
+        done.context("effacement du dossier de travail d'iterion")
     }
 }
 
@@ -399,6 +404,15 @@ impl Workdir {
 /// erreur, et rien n'est effacé à travers lui. Un reste qui résiste n'empêche pas
 /// d'effacer les autres : la première erreur se rend à la fin.
 pub(crate) fn sweep(parent: &Path) -> Result<()> {
+    // Les conteneurs d'un plantage, et l'un n'empêche pas l'autre.
+    #[cfg(windows)]
+    let containers = confine::forget();
+    #[cfg(unix)]
+    let containers = Ok(());
+    sweep_folders(parent).and(containers)
+}
+
+fn sweep_folders(parent: &Path) -> Result<()> {
     match fs::symlink_metadata(parent) {
         Ok(found) if found.is_dir() => {}
         Ok(_) => bail!("le dossier des lancements d'iterion n'est pas un dossier\u{a0}: rien n'y est effacé"),
@@ -703,12 +717,19 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// seulement, qu'iterion est arrêté. Bloquant. N'efface rien, ne lit pas
 /// l'issue. Ni son erreur ni le journal ne citent les sorties d'iterion.
 fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> Result<Exit> {
-    let invocation = invocation(launch, dir, std::env::vars_os())?;
+    // Sous Windows, iterion voit son dossier par une lettre de lecteur.
+    #[cfg(windows)]
+    let view = confine::View::new(dir.root())?;
+    #[cfg(windows)]
+    let seen = &Workdir { root: view.root() };
+    #[cfg(unix)]
+    let seen = dir;
+    let invocation = invocation(launch, seen, std::env::vars_os())?;
     write_private(&dir.bot(), launch.bot.as_bytes()).context("écriture du workflow d'iterion")?;
     let recipe = serde_json::to_vec(&launch.recipe).context("écriture de la recette d'iterion")?;
     write_private(&dir.recipe(), &recipe).context("écriture de la recette d'iterion")?;
     let bounds = Bounds::workflow(&launch.binary, dir.root(), launch.service.root()?, &invocation.envs)?;
-    let mut command = super::command(bounds.program(), &dir.cwd())?;
+    let mut command = super::command(bounds.program(), &seen.cwd())?;
     command.args(&invocation.args).env_clear().envs(invocation.envs);
     super::watched(&mut command);
     // Relue juste avant de lancer : un arrêt demandé entre-temps ne lance rien.

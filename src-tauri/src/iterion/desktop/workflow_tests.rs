@@ -973,7 +973,6 @@ pub(crate) fn running(pid: &Path) -> bool {
 /// Il est gardé d'un essai à l'autre dans le dossier temporaire (environ
 /// 160 Mo). `ALPAGA_ESSAI_ITERION` peut nommer un binaire déjà téléchargé : il
 /// est copié à sa place, puis vérifié de la même façon, sans réseau.
-#[cfg(unix)]
 pub(crate) async fn real_engine() -> PathBuf {
     use super::super::{binary, current, github, install, make_executable, verified};
     static ENGINE: tokio::sync::OnceCell<PathBuf> = tokio::sync::OnceCell::const_new();
@@ -997,7 +996,6 @@ pub(crate) async fn real_engine() -> PathBuf {
 }
 
 /// Un lancement du vrai iterion : le vrai workflow, sur un message.
-#[cfg(unix)]
 async fn really_launching(dir: &Dir, service: Service) -> Launch {
     let recipe = json!({
         "name": "alpaga_digest_run", "workflow_ref": { "name": "alpaga_digest" },
@@ -1016,7 +1014,6 @@ async fn really_launching(dir: &Dir, service: Service) -> Launch {
 /// Un vrai serveur en https, depuis le bac : son nom se résout, et le système juge son
 /// certificat. GitHub, d'où vient déjà iterion, répond qu'il n'a pas de tel service ; un
 /// certificat refusé finirait au délai (`TIMEOUT`).
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
 async fn vrai_iterion_joint_un_service_en_https() {
@@ -1535,4 +1532,161 @@ fn une_cle_qui_porte_un_caractere_de_mise_en_forme_se_cherche_sans_lui() {
     let short = Service::new(ADDRESS.to_owned(), format!("abc{}def", "\u{200b}".repeat(20)));
     assert_eq!(short.redacted("abcdef"), None);
     assert!(!short.names_key("abcdef"));
+}
+
+/// Le vrai iterion, dans son conteneur : Windows lui ferme les services du poste, donc le
+/// faux service de modèles y est lancé avec lui, par [`service_et_iterion`].
+#[cfg(windows)]
+mod conteneur {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+
+    use super::*;
+
+    const ASKED: &str = "ALPAGA_ESSAI_ITERION_LANCE";
+    /// Ce qui précède les sorties d'iterion, au milieu de celles du banc d'essai.
+    const REPORT: &str = "ITERION ";
+
+    /// Le faux service, et iterion à côté. Lancée par l'essai ci-dessous ; seule, elle ne
+    /// fait rien.
+    #[test]
+    #[ignore = "sonde lancée par vrai_iterion_finit_une_synthese_dans_son_conteneur"]
+    fn service_et_iterion() {
+        let Some(asked) = std::env::var_os(ASKED) else { return };
+        let asked: Value = serde_json::from_str(asked.to_str().unwrap()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || listener.incoming().flatten().for_each(|stream| answer(stream).unwrap()));
+        let args = asked["args"].as_array().unwrap().iter().map(|arg| arg.as_str().unwrap());
+        let mut iterion = std::process::Command::new(asked["iterion"].as_str().unwrap());
+        iterion.args(args).env_remove(ASKED).env("OPENAI_COMPATIBLE_BASE_URL", address);
+        let done = iterion.stdin(std::process::Stdio::piped()).output().unwrap();
+        let said = [done.stdout, done.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
+        println!("\n{REPORT}{}", json!(said));
+    }
+
+    /// Une réponse d'un service compatible OpenAI, juste assez pour finir la synthèse.
+    fn answer(mut stream: std::net::TcpStream) -> std::io::Result<()> {
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut length = 0;
+        loop {
+            let mut header = String::new();
+            reader.read_line(&mut header)?;
+            if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+            if header.trim().is_empty() {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        std::io::Read::read_exact(&mut reader, &mut body)?;
+        let body: Value = serde_json::from_slice(&body)?;
+        let tool = body["tool_choice"]["function"]["name"].as_str().unwrap_or("structured_output");
+        let digest = json!({ "nothing": false, "title": "Mise en production jeudi", "points": [
+            { "title": "Jeudi 14 h", "summary": "La version part jeudi.", "importance": "act", "sources": ["m1"] }
+        ] });
+        let call = json!({ "index": 0, "id": "call_1", "type": "function",
+            "function": { "name": tool, "arguments": digest.to_string() } });
+        let chunk = |delta: Value, finish: Value| {
+            let choice = json!({ "index": 0, "delta": delta, "finish_reason": finish });
+            let chunk = json!({ "id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "essai", "choices": [choice] });
+            format!("data: {chunk}\n\n")
+        };
+        let said = [
+            chunk(json!({ "role": "assistant", "content": "" }), Value::Null),
+            chunk(json!({ "tool_calls": [call] }), Value::Null),
+            chunk(json!({}), json!("tool_calls")),
+            "data: [DONE]\n\n".to_owned(),
+        ]
+        .concat();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}",
+            said.len()
+        )
+    }
+
+    /// Le conteneur d'un plantage, que quelqu'un tient encore : les messages partent quand même.
+    #[test]
+    fn un_conteneur_qui_resiste_n_empeche_pas_d_effacer_les_messages() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, begun) = (Dir::new(), std::time::Instant::now());
+        let packages = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages");
+        let container = packages.join(format!("alpaga.iterion.essai-{}", std::process::id()));
+        fs::create_dir_all(&container).unwrap();
+        let held = container.join("tenu");
+        let held = fs::File::options().write(true).create_new(true).share_mode(0).open(held).unwrap();
+        // Tant qu'un autre essai lance iterion, le ménage laisse les conteneurs.
+        loop {
+            fs::create_dir(dir.0.join("reste")).unwrap();
+            fs::write(dir.0.join("reste").join("message"), "en clair").unwrap();
+            let swept = sweep(&dir.0);
+            assert_eq!(entries(&dir.0), Vec::<String>::new());
+            if swept.is_err() {
+                break;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(60), "témoin : le conteneur résiste");
+        }
+        drop(held);
+        fs::remove_dir_all(container).unwrap();
+    }
+
+    /// Un antivirus lit encore un fichier à la fin d'un lancement : la synthèse n'est pas perdue.
+    #[test]
+    fn un_fichier_tenu_un_instant_n_empeche_pas_d_effacer() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = Dir::new();
+        let work = Workdir::create(&dir.0).unwrap();
+        fs::write(work.bot(), "en clair").unwrap();
+        let held = fs::File::options().read(true).share_mode(0).open(work.bot()).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        work.remove().unwrap();
+        release.join().unwrap();
+        assert_eq!(entries(&dir.0), Vec::<String>::new());
+    }
+
+    /// iterion a ici les appels graphiques, comme la sonde qui le lance : c'est
+    /// `vrai_iterion_joint_un_service_en_https` qui le montre sans eux.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+    async fn vrai_iterion_finit_une_synthese_dans_son_conteneur() {
+        let dir = Dir::new();
+        let asked = really_launching(&dir, service()).await;
+        // La sonde à côté d'iterion : ils ont le même dossier, que le conteneur peut lire.
+        let (iterion, probe) = (asked.binary.clone(), asked.binary.with_file_name("sonde.exe"));
+        fs::copy(std::env::current_exe().unwrap(), &probe).unwrap();
+        let work = Workdir::create(&asked.parent).unwrap();
+        fs::write(work.bot(), asked.bot).unwrap();
+        fs::write(work.recipe(), asked.recipe.to_string()).unwrap();
+        let view = confine::View::new(work.root()).unwrap();
+        let seen = Workdir { root: view.root() };
+        let built = invocation(&asked, &seen, std::env::vars_os()).unwrap_or_else(|_| panic!("commande refusée"));
+        let bounds = Bounds::workflow(&probe, work.root(), "https://service.test", &[]).unwrap();
+        let mut command = super::super::super::command(bounds.program(), &seen.cwd()).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let args: Vec<_> = built.args.iter().map(|arg| arg.to_str().unwrap()).collect();
+        command
+            .args(["--ignored", "--exact", &format!("{module}::service_et_iterion"), "--nocapture"])
+            .env_clear()
+            .envs(built.envs)
+            .env("ITERION_LLM_ENDPOINT_ALLOW_PRIVATE", "1")
+            .env(ASKED, json!({ "iterion": iterion, "args": args }).to_string());
+        let running = confine::spawn(command, &bounds).unwrap();
+        let done = super::super::super::finish(running, Duration::from_secs(90)).unwrap();
+        let said = String::from_utf8_lossy(&done.stdout).into_owned();
+        let report = said.lines().find_map(|line| line.strip_prefix(REPORT)).unwrap_or_else(|| panic!("{said}"));
+        let [stdout, stderr]: [String; 2] = serde_json::from_str(report).unwrap();
+        let outcome = outcome(&exited(&stdout), &work, "digest");
+        let Outcome::Finished(digest) = outcome else { panic!("{outcome:?} : {stdout} {stderr}") };
+        assert_eq!((digest["title"].as_str(), stderr.as_str()), (Some("Mise en production jeudi"), ""));
+        drop(view);
+        work.remove().unwrap();
+        assert_eq!(entries(&asked.parent), Vec::<String>::new());
+    }
 }

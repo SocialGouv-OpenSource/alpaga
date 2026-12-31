@@ -7,8 +7,8 @@
 //! ni lui faire lire ou effacer autre chose. Et chaque essai doit avancer : ce
 //! dossier contient des messages en clair.
 //!
-//! Sous Linux et sur Mac. Sous Windows, iterion n'a pas de bac : il a déjà les droits
-//! de l'agent, et l'effacement est l'ordinaire.
+//! Windows a son propre effacement : rien n'y vit plus dans ce dossier quand Alpaga y
+//! revient, car ce qu'iterion a lancé s'arrête avec lui.
 
 use std::{
     fs,
@@ -51,7 +51,7 @@ pub(super) fn erase(folders: &[PathBuf]) -> Result<()> {
     erase_within(folders, PATIENCE)
 }
 
-fn erase_within(folders: &[PathBuf], patience: Duration) -> Result<()> {
+pub(super) fn erase_within(folders: &[PathBuf], patience: Duration) -> Result<()> {
     let (begun, mut first) = (Instant::now(), Ok(()));
     for (done, folder) in folders.iter().enumerate() {
         if done > 0 && begun.elapsed() > 2 * patience {
@@ -75,19 +75,196 @@ fn erase_one(folder: &Path, patience: Duration) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 use thorough::{clear, reach};
 
-/// Un iterion sans bac : l'effacement ordinaire.
-#[cfg(not(unix))]
-fn clear(folder: &Path, _patience: Duration) -> Result<()> {
-    Ok(fs::remove_dir_all(folder)?)
+/// Refait `act` tant qu'il échoue, un court moment : sous Windows, un processus qui finit, ou un
+/// antivirus, peut tenir un fichier encore un instant.
+#[cfg(windows)]
+pub(super) fn insist(mut act: impl FnMut() -> Result<()>) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match act() {
+            Err(_) if started.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
+    }
 }
 
-#[cfg(not(unix))]
-fn reach(folder: &Path, below: &Path) -> Result<Option<fs::File>> {
-    let path = folder.join(below);
-    Ok(if fs::symlink_metadata(&path)?.is_file() { Some(fs::File::open(path)?) } else { None })
+/// L'effacement ordinaire (`fs::remove_dir_all`) ne suit aucun lien sous Windows, mais il n'a
+/// pas de limite de temps, et un dossier fermé l'arrête. iterion peut en fermer un ; il est à
+/// l'agent, qui le rouvre. iterion et ce qu'il a lancé sont alors arrêtés : rien ne change sous
+/// nos pas.
+///
+/// iterion peut aussi fermer un dossier à son propriétaire. Celui-là reste, avec ce qu'il
+/// contient, et c'est une erreur ; ce qui est à côté part.
+#[cfg(windows)]
+mod thorough {
+    use std::{
+        ffi::OsString,
+        fs::{self, File},
+        io::{self, ErrorKind},
+        os::windows::fs::FileTypeExt,
+        path::{Component, Path, PathBuf, Prefix, absolute},
+        time::{Duration, Instant},
+    };
+
+    use anyhow::{Result, ensure};
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            Security::{
+                Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+                DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SetFileSecurityW,
+            },
+            Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, SetFileAttributesW},
+        },
+        core::HSTRING,
+    };
+
+    use super::super::confine;
+    use crate::storage::random_hex;
+
+    /// Ce qu'un dossier peut ajouter au chemin de `folder` : au-delà, il est trop profond. Windows
+    /// relit tout le chemin à chaque geste.
+    const LONG: usize = 500;
+
+    /// Vide `folder`, puis le retire. Le temps se compte du début.
+    pub(super) fn clear(folder: &Path, patience: Duration) -> Result<()> {
+        // Une seconde au moins, pour que chaque essai avance.
+        clear_until(folder, Instant::now() + patience.max(Duration::from_secs(1)))
+    }
+
+    pub(super) fn clear_until(folder: &Path, until: Instant) -> Result<()> {
+        // Au compte de l'agent, et au propriétaire si ce n'est pas lui.
+        let rights = HSTRING::from(format!("D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;{})", confine::account()?));
+        let mut clearing = Clearing { until, rights, first: None };
+        // Certains disques virtuels ne savent pas résoudre un chemin.
+        let top = match fs::canonicalize(folder) {
+            Ok(top) => top,
+            Err(_) => verbatim(absolute(folder)?),
+        };
+        let (mut here, prefix, mut raised) = (top.clone(), random_hex(8)?, 0_u64);
+        // La profondeur d'un dossier qui refuse de remonter : rien dessous ne remonterait non plus.
+        let mut refused = None;
+        // Pour chaque dossier commencé, ceux qui restent à vider.
+        let mut levels = vec![clearing.read(&here)?];
+        while let Some(level) = levels.last_mut() {
+            clearing.on_time()?;
+            let Some(name) = level.pop() else {
+                clearing.after(fs::remove_dir(&here));
+                here.pop();
+                levels.pop();
+                refused = refused.filter(|&depth| levels.len() > depth);
+                continue;
+            };
+            here.push(name);
+            if refused.is_none() && here.as_os_str().len() > top.as_os_str().len() + LONG {
+                // Il remonte tout en haut, où il se videra à son tour. Fermé, il refuserait : ne pas
+                // pouvoir le rouvrir se verra au geste suivant.
+                let _ = open(&here, &clearing.rights);
+                let new = OsString::from(format!("{prefix}-{raised}"));
+                if fs::rename(&here, top.join(&new)).is_ok() {
+                    raised += 1;
+                    here.pop();
+                    levels[0].push(new);
+                    continue;
+                }
+                refused = Some(levels.len());
+            }
+            levels.push(clearing.read(&here)?);
+        }
+        match fs::symlink_metadata(&top) {
+            // Un autre effacement a tout ôté : ce qui résistait aussi.
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            _ => Ok(clearing.first.map_or(Ok(()), Err)?),
+        }
+    }
+
+    /// `path` lu tel quel, comme un chemin résolu : ni limité à 260 caractères, ni privé des points
+    /// et des espaces qui finissent un nom.
+    pub(super) fn verbatim(path: PathBuf) -> PathBuf {
+        match path.components().next() {
+            Some(Component::Prefix(found)) if matches!(found.kind(), Prefix::Disk(_)) => {
+                let mut whole = OsString::from(r"\\?\");
+                whole.push(path);
+                whole.into()
+            }
+            _ => path,
+        }
+    }
+
+    struct Clearing {
+        /// La fin de l'essai.
+        until: Instant,
+        /// Ceux que reçoit un dossier rouvert.
+        rights: HSTRING,
+        /// La première entrée qui résiste. Elle n'arrête pas les autres.
+        first: Option<io::Error>,
+    }
+
+    impl Clearing {
+        fn on_time(&self) -> Result<()> {
+            ensure!(Instant::now() < self.until, "trop long à effacer");
+            Ok(())
+        }
+
+        /// Après avoir voulu ôter ou lire une entrée. Déjà partie, elle ne résiste pas.
+        fn after<T>(&mut self, done: io::Result<T>) -> Option<T> {
+            match done {
+                Ok(done) => return Some(done),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => self.first = self.first.take().or(Some(e)),
+            }
+            None
+        }
+
+        /// Rouvre `here`, ôte ses fichiers et ses liens, et rend les noms de ses dossiers.
+        fn read(&mut self, here: &Path) -> Result<Vec<OsString>> {
+            self.after(open(here, &self.rights));
+            let mut folders = Vec::new();
+            for entry in self.after(fs::read_dir(here)).into_iter().flatten() {
+                self.on_time()?;
+                let known = entry.and_then(|entry| Ok((entry.file_type()?, entry)));
+                let Some((kind, entry)) = self.after(known) else { continue };
+                if kind.is_dir() {
+                    folders.push(entry.file_name());
+                } else if kind.is_symlink_dir() {
+                    // Un lien vers un dossier s'ôte comme un dossier.
+                    self.after(fs::remove_dir(entry.path()));
+                } else {
+                    self.after(fs::remove_file(entry.path()));
+                }
+            }
+            Ok(folders)
+        }
+    }
+
+    /// Remplace les droits de `folder` par `rights`, et lève la lecture seule, qui le garderait.
+    /// Rien ne change pour ce qu'il contient : qui peut tout faire dans un dossier peut l'en ôter.
+    fn open(folder: &Path, rights: &HSTRING) -> io::Result<()> {
+        let mut read = PSECURITY_DESCRIPTOR::default();
+        // SAFETY : deux chaînes qui vivent jusqu'au retour ; `read` est rendu après son dernier usage.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(rights, SDDL_REVISION_1, &mut read, None)?;
+            let folder = HSTRING::from(folder);
+            let done = SetFileSecurityW(&folder, DACL_SECURITY_INFORMATION, read).ok();
+            LocalFree(Some(HLOCAL(read.0)));
+            done?;
+            Ok(SetFileAttributesW(&folder, FILE_ATTRIBUTE_NORMAL)?)
+        }
+    }
+
+    /// Le fichier `below`, sous `folder`, sans passer par un lien. Rien si ce n'est pas un
+    /// fichier.
+    pub(super) fn reach(folder: &Path, below: &Path) -> Result<Option<File>> {
+        let mut path = folder.to_owned();
+        for name in below.parent().into_iter().flatten() {
+            path.push(name);
+            ensure!(fs::symlink_metadata(&path)?.is_dir(), "pas un dossier");
+        }
+        path.push(below.file_name().unwrap_or_default());
+        Ok(if fs::symlink_metadata(&path)?.is_file() { Some(File::open(path)?) } else { None })
+    }
 }
 
 /// L'effacement ordinaire (`fs::remove_dir_all`), qu'une arborescence piégée n'arrête
@@ -617,3 +794,7 @@ mod thorough {
 #[cfg(all(test, unix))]
 #[path = "leftovers_tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "leftovers_windows_tests.rs"]
+pub(super) mod tests;

@@ -256,6 +256,8 @@ async fn readable_on_disk(bench: &Bench, secrets: &[&str]) -> Vec<String> {
         let bytes = match fs::read(&file) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // Sous Windows, SQLite verrouille par moments cet index du journal, qui ne porte aucun texte.
+            Err(_) if cfg!(windows) && file.to_string_lossy().ends_with("-shm") => continue,
             Err(e) => panic!("{file:?} illisible : {e}"),
         };
         for secret in secrets {

@@ -279,7 +279,7 @@ Sur ordinateur, la Synthèse résume pour vous les messages récents des canaux 
 - vers le service dont vous saisissez l’adresse : le texte des messages des canaux choisis, le nom affiché de leur auteur, le nom du canal et l’heure, avec votre consigne ;
 - vers GitHub : rien de vos messages. Quand Alpaga y télécharge le moteur de synthèse (iterion), GitHub voit l’adresse IP de votre poste, l’heure, qu’il s’agit d’Alpaga (sa version) et, par le fichier demandé, le système de l’ordinateur.
 
-**Sous Linux et sur Mac**, Alpaga enferme le moteur de synthèse : il ne lit pas vos fichiers et n’atteint pas votre trousseau. Sous Linux, il faut pour cela la version 6.7 du noyau ou une plus récente. Ubuntu 24.04 et Debian 13 conviennent ; Ubuntu 22.04 convient avec le noyau 6.8 de ses mises à jour, pas avec son noyau d’origine. Sur un système trop ancien, l’assistant le dit, et rien n’est téléchargé. Un Mac resté à macOS 14.0 ou 14.1 ne pourra sans doute pas lancer de synthèse : mettez macOS à jour.
+**Alpaga enferme le moteur de synthèse** : il ne lit pas vos fichiers et n’atteint pas votre trousseau. Sous Linux, il faut pour cela la version 6.7 du noyau ou une plus récente. Ubuntu 24.04 et Debian 13 conviennent ; Ubuntu 22.04 convient avec le noyau 6.8 de ses mises à jour, pas avec son noyau d’origine. Sur un système trop ancien, l’assistant le dit, et rien n’est téléchargé. Un Mac resté à macOS 14.0 ou 14.1 ne pourra sans doute pas lancer de synthèse : mettez macOS à jour. Sous Windows, une clé USB au format FAT ou exFAT, branchée pendant une synthèse, reste ouverte au moteur.
 
 **Derrière un mandataire (proxy).** Le moteur de synthèse joint le service directement. Si votre réseau impose un mandataire pour sortir, la synthèse échoue.
 
