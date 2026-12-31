@@ -1241,6 +1241,65 @@ async fn plus_de_quinze_cles_en_attente_ne_perdent_rien() {
     assert_eq!(answers.len(), 40);
 }
 
+/// Un pilote qui dit ce qu'on lui envoie, tant que la ligne est ouverte.
+struct Open(tokio::sync::Mutex<mpsc::UnboundedReceiver<String>>);
+
+impl Source for Open {
+    async fn next(&self) -> Option<String> {
+        self.0.lock().await.recv().await
+    }
+
+    fn answer(&self, _message: String) {}
+}
+
+/// La clé d'un arrivant pas encore dans le salon attend : la page la reçoit quand la
+/// synchronisation apporte son adhésion. Raccrocher jette celles qui attendent, sans les
+/// attendre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_page_recoit_la_cle_quand_l_adhesion_arrive() {
+    let (server, _handle, _ids, room, session) = banc::line_to_the_driver().await;
+    let newcomer = "@nouveau:localhost";
+    let key = |user: &str, rank: u64| {
+        let [mut key, _] = key_then_answer();
+        key["requestId"] = json!(format!("cle{rank}"));
+        key["data"]["sender"] = json!(user);
+        key["data"]["content"]["media_key"] = json!({ "index": rank });
+        key.to_string()
+    };
+    let heard: Vec<ToDeviceMessage> = [(newcomer, 0), ("@dehors:localhost", 1)]
+        .map(|(user, rank)| {
+            let mut content = key_content();
+            content["media_key"] = json!({ "index": rank });
+            let raw = json!({ "type": KEYS_KIND, "sender": user, "content": content });
+            let mut message =
+                ToDeviceMessage { raw: Raw::from_json_string(raw.to_string()).unwrap(), ..key_heard(true) };
+            message.encryption_info.as_mut().unwrap().sender = UserId::parse(user).unwrap();
+            message
+        })
+        .into();
+    let (driver, said) = mpsc::unbounded_channel();
+    let (deliver, mut page) = mpsc::unbounded_channel();
+    let keys = Inbox::hearing(room.clone(), Box::pin(futures_util::stream::iter(heard)));
+    let relayed = relay(Open(tokio::sync::Mutex::new(said)), keys, move |raw| {
+        let message: Value = serde_json::from_str(raw).unwrap();
+        deliver.send(message["requestId"].as_str().unwrap().to_owned()).is_ok()
+    });
+    let script = async {
+        driver.send(key(newcomer, 0)).unwrap();
+        driver.send(key("@dehors:localhost", 1)).unwrap();
+        let early = tokio::time::timeout(Duration::from_millis(500), page.recv()).await;
+        assert!(early.is_err(), "{early:?}");
+        session.joins(&server, newcomer).await;
+        let shown = tokio::time::timeout(Duration::from_secs(5), page.recv()).await;
+        assert_eq!(shown.expect("la clé attendue").as_deref(), Some("cle0"));
+        drop(driver);
+    };
+    tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(relayed, script) })
+        .await
+        .expect("la file ne se ferme pas avec une clé en attente");
+    assert_eq!(page.recv().await, None);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_cle_ecartee_ne_va_pas_a_la_page_et_le_pilote_a_sa_reponse() {
     let heard = futures_util::stream::iter([key_heard(false)]);

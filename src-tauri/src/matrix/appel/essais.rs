@@ -519,7 +519,7 @@ pub(super) async fn signed_session(server: &MatrixMockServer) -> Bench {
 /// Ce qu'il faut pour brancher la file de l'onglet sur le vrai pilote : une page qui a
 /// ses droits d'envoyer sa présence et de programmer son départ. La session vit tant
 /// que la garde, le dernier élément, est là.
-pub(crate) async fn line_to_the_driver() -> (FauxServeur, WidgetDriverHandle, [String; 2], Room, impl Sized) {
+pub(crate) async fn line_to_the_driver() -> (FauxServeur, WidgetDriverHandle, [String; 2], Room, Session) {
     let me = own_id();
     let own = format!("_{me}_{DEVICE}_m.call");
     let wanted = [
@@ -530,7 +530,21 @@ pub(crate) async fn line_to_the_driver() -> (FauxServeur, WidgetDriverHandle, [S
     let (server, page) = page_in_call(&wanted.iter().map(|w| &**w).collect::<Vec<_>>()).await;
     let bench = page._bench.unwrap();
     let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
-    (server, page.handle, [page.widget_id, own], room, bench)
+    (server, page.handle, [page.widget_id, own], room, Session(bench))
+}
+
+/// La session de la ligne : elle vit tant que celle-ci.
+pub(crate) struct Session(Bench);
+
+impl Session {
+    /// Ce compte entre dans le salon, à la synchronisation que voici.
+    pub(crate) async fn joins(&self, server: &MatrixMockServer, user: &str) {
+        let content = json!({ "membership": "join" });
+        let mut after = plain_room(vec![event("m.room.member", user, user, "$entre", 5, content)]);
+        // Le SDK ignore une réponse au même jeton que la précédente.
+        after["next_batch"] = json!("s-entre");
+        sync(&self.0, server, after).await;
+    }
 }
 
 /// Ce que le serveur répond désormais à qui lit les présences d'appel, au bout de

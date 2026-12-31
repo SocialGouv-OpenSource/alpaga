@@ -177,6 +177,119 @@ fn room_with(users: &[&str]) -> Value {
     room
 }
 
+/// La clé de ce rang, envoyée par cet appareil.
+fn ranked(device: &str, rank: u64) -> Value {
+    let mut content = content(device, ROOM);
+    content["media_key"]["index"] = serde_json::json!(rank);
+    content
+}
+
+/// Le moteur a reçu ces clés de son côté, chacune chiffrée par un appareil signé.
+fn inbox_with(room: &Room, keys: &[(&str, Value)]) -> Inbox {
+    let messages: Vec<_> = keys
+        .iter()
+        .map(|(user, content)| {
+            let device = content["member"]["claimed_device_id"].as_str().unwrap();
+            heard(user, content, Some(from(user, device, SIGNED)))
+        })
+        .collect();
+    Inbox::hearing(room.clone(), Box::pin(futures_util::stream::iter(messages)))
+}
+
+/// Ce que le pilote donne : la clé de ce compte.
+async fn receive(inbox: &mut Inbox, (user, content): &(&str, Value)) -> Vec<(u64, Result<(), Discarded>)> {
+    verdicts(inbox.receive(String::new(), given(user, content)).await)
+}
+
+fn verdicts(judged: Vec<Judged>) -> Vec<(u64, Result<(), Discarded>)> {
+    let rank = |judged: &Judged| judged.data["content"]["media_key"]["index"].as_u64().unwrap();
+    judged.iter().map(|judged| (rank(judged), judged.verdict)).collect()
+}
+
+/// Les clés mises de côté qui sortent une fois que le salon a bougé ou le délai passé.
+async fn later(inbox: &mut Inbox) -> Vec<(u64, Result<(), Discarded>)> {
+    tokio::time::timeout(Duration::from_secs(5), inbox.stirred()).await.expect("rien ne réveille");
+    verdicts(inbox.release(None).await)
+}
+
+const NEWCOMER: &str = "@nouveau:localhost";
+
+/// La clé d'un arrivant dont l'adhésion n'est pas encore dans la base : gardée de côté,
+/// elle passe quand la synchronisation l'apporte.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_cle_arrivee_avant_l_adhesion_passe_quand_elle_arrive() {
+    let (server, bench, room) = call_room().await;
+    let key = (NEWCOMER, ranked("NEUF", 0));
+    let mut inbox = inbox_with(&room, std::slice::from_ref(&key));
+    assert_eq!(receive(&mut inbox, &key).await, []);
+    sync(&bench, &server, room_with(&[NEWCOMER])).await;
+    assert_eq!(later(&mut inbox).await, [(0, Ok(()))]);
+}
+
+/// Un compte qui n'entre jamais n'a rien, ne coûte aucune demande au serveur et ne fait
+/// attendre personne ; sa clé est écartée au bout du délai.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_compte_qui_n_entre_jamais_n_a_rien_et_ne_coute_rien() {
+    let (server, _bench, room) = call_room().await;
+    // Ce qui le concernerait : son adhésion ou ses appareils. L'app, elle, synchronise à côté.
+    let requests = async || {
+        let requests = server.server().received_requests().await.unwrap();
+        let about = |request: &&matrix_sdk::test_utils::wiremock::Request| {
+            let path = request.url.path();
+            path.contains("member") || String::from_utf8_lossy(&request.body).contains("@dehors")
+        };
+        requests.iter().filter(about).count()
+    };
+    let keys = [("@dehors:localhost", ranked("DEHORS", 0)), (OTHER, ranked("AUTRE", 1))];
+    let mut inbox = inbox_with(&room, &keys);
+    inbox.aside_for = Duration::from_millis(500);
+    let (before, since) = (requests().await, std::time::Instant::now());
+    assert_eq!(receive(&mut inbox, &keys[0]).await, []);
+    assert_eq!(receive(&mut inbox, &keys[1]).await, [(1, Ok(()))]);
+    assert!(since.elapsed() < Duration::from_millis(500), "{:?}", since.elapsed());
+    assert_eq!(later(&mut inbox).await, [(0, Err(Discarded::Stranger))]);
+    assert!(inbox.aside.is_empty());
+    assert_eq!(requests().await, before);
+}
+
+/// Peu de clés gardées, par compte et en tout : les plus anciennes partent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn les_cles_gardees_de_cote_sont_bornees() {
+    let (server, bench, room) = call_room().await;
+    let keys: Vec<_> = (0..6).map(|rank| (NEWCOMER, ranked("NEUF", rank))).collect();
+    let mut inbox = inbox_with(&room, &keys);
+    let mut chased = Vec::new();
+    for key in &keys {
+        chased.extend(receive(&mut inbox, key).await);
+    }
+    assert_eq!(chased, [(0, Err(Discarded::Stranger)), (1, Err(Discarded::Stranger))]);
+    assert_eq!(inbox.aside.len(), ASIDE_PER_ACCOUNT);
+    sync(&bench, &server, room_with(&[NEWCOMER])).await;
+    let expected: Vec<_> = (2..6).map(|rank| (rank, Ok(()))).collect();
+    assert_eq!(later(&mut inbox).await, expected);
+
+    let strangers: Vec<String> = (0..40).map(|rank| format!("@dehors{rank}:localhost")).collect();
+    let keys: Vec<_> = strangers.iter().map(|user| (user.as_str(), ranked("DEHORS", 0))).collect();
+    let mut inbox = inbox_with(&room, &keys);
+    let mut chased = 0;
+    for key in &keys {
+        chased += receive(&mut inbox, key).await.len();
+    }
+    assert_eq!((inbox.aside.len(), chased), (ASIDE, keys.len() - ASIDE));
+}
+
+/// Une clé plus récente du même compte ne double pas celle qui attendait : la page
+/// garderait l'ancienne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_mise_de_cote_sort_avant_une_plus_recente() {
+    let (server, bench, room) = call_room().await;
+    let keys = [(NEWCOMER, ranked("NEUF", 0)), (NEWCOMER, ranked("NEUF", 1))];
+    let mut inbox = inbox_with(&room, &keys);
+    assert_eq!(receive(&mut inbox, &keys[0]).await, []);
+    sync(&bench, &server, room_with(&[NEWCOMER])).await;
+    assert_eq!(receive(&mut inbox, &keys[1]).await, [(0, Ok(())), (1, Ok(()))]);
+}
+
 /// Un appareil d'un autre compte, connu du faux serveur seul : ses
 /// clés ne sont pas lues d'avance ici.
 async fn peer(server: &MatrixMockServer, user: &str, device: &str, signed: bool) -> Client {
