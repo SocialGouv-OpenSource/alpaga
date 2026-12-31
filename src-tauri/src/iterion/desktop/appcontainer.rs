@@ -74,7 +74,7 @@ use windows::{
 /// Le conteneur d'iterion. Windows lui donne un dossier à lui, dans les données de
 /// l'agent, où iterion écrit ses fichiers temporaires : il s'efface avec lui.
 const NAME: PCWSTR = w!("alpaga.iterion");
-/// Le délai laissé aux processus arrêtés pour disparaître.
+/// Le délai laissé aux processus arrêtés pour disparaître, puis à leur conteneur.
 const ENDING: Duration = Duration::from_secs(5);
 
 /// Un seul lancement à la fois : le conteneur s'efface après chacun.
@@ -127,10 +127,17 @@ pub(super) fn forget() -> Result<()> {
     }
 }
 
-/// Un conteneur absent n'est pas une erreur, pour Windows non plus.
+/// Un conteneur absent n'est pas une erreur, pour Windows non plus. Un processus qui
+/// finit, ou un antivirus, peut tenir encore un instant son dossier.
 fn delete() -> Result<()> {
-    // SAFETY : `NAME` est une chaîne statique.
-    unsafe { DeleteAppContainerProfile(NAME) }.context("effacement du conteneur d'iterion")
+    let started = Instant::now();
+    loop {
+        // SAFETY : `NAME` est une chaîne statique.
+        match unsafe { DeleteAppContainerProfile(NAME) } {
+            Err(_) if started.elapsed() < ENDING => std::thread::sleep(Duration::from_millis(50)),
+            done => return done.context("effacement du conteneur d'iterion"),
+        }
+    }
 }
 
 /// Le dossier d'exécution, tel qu'iterion le voit : une lettre de lecteur, le temps

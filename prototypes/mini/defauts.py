@@ -41,7 +41,7 @@ def essais(nom):
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
 vus, tous = 0, WINDOWS if sys.platform == "win32" else MAC
 for nom, fichier, avant, apres, essai in tous:
-    f = D / fichier; tel = f.read_bytes(); s = tel.decode()
+    f = D / fichier; tel = f.read_bytes(); s = tel.decode().replace("\r\n", "\n")
     assert s.count(avant) == 1, (nom, s.count(avant))
     try:
         f.write_bytes(s.replace(avant, apres).encode()); r = essais(essai)
@@ -50,7 +50,9 @@ for nom, fichier, avant, apres, essai in tous:
     sorti = r.stdout + r.stderr
     dit = "ATTRAPÉ" if "test result: FAILED" in sorti else "ne compile pas" if "error" in sorti and "test result" not in sorti else "PAS ATTRAPÉ"
     vus += dit == "ATTRAPÉ"
-    raison = next((l for l in sorti.splitlines() if "left == right" in l or l.startswith("error") or "bornes" in l), "")
-    print(f"{dit:15} {nom} : {raison[:150]}", flush=True)
+    lignes = sorti.splitlines()
+    raison = next((" ".join(lignes[i + 1 : i + 2]) for i, l in enumerate(lignes) if "panicked at" in l), "")
+    raison = raison or next((l for l in lignes if l.startswith("error")), "")
+    print(f"{dit:15} {nom} : {raison[:110]}", flush=True)
 print(f"{vus} défauts attrapés sur {len(tous)}")
 sys.exit(vus != len(tous))
