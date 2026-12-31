@@ -432,3 +432,7 @@ fn les_bornes_disent_le_port_et_le_dossier() {
         assert!(!version.profile.contains(word), "{word} : dire sa version n'en a pas besoin");
     }
 }
+
+#[path = "sondes_mac.rs"]
+#[allow(clippy::all)]
+mod sondes;
