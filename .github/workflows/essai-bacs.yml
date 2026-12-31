@@ -291,6 +291,12 @@ jobs:
           essai=$(cargo test --locked --lib --no-run --manifest-path prototypes/mini/Cargo.toml --target-dir cible 2>&1 | sed -n 's/.*(\(.*\))$/\1/p')
           rates=0; for i in $(seq 20); do "${essai//\\//}" > tour.txt 2>&1 || { rates=$((rates+1)); grep -A4 'panicked at' tour.txt; }; done
           echo "ratés : $rates sur 20"; [ "$rates" = 0 ]
+      - name: Sous un compte ordinaire
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          $dit = cargo test --locked --lib --no-run --manifest-path prototypes/mini/Cargo.toml --target-dir cible 2>&1 | Out-String
+          prototypes/mini/compte.ps1 ([regex]::Match($dit, '\((\S+\.exe)\)').Groups[1].Value)
       - name: Les défauts
         if: ${{ !cancelled() && contains(github.event.head_commit.message, '[défauts]') }}
         run: python prototypes/mini/defauts.py
@@ -332,6 +338,12 @@ jobs:
       - name: Le vrai iterion
         if: ${{ !cancelled() }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored vrai_iterion --test-threads=2
+      - name: Le vrai iterion sous un compte ordinaire
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $dit = cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --no-run 2>&1 | Out-String
+          prototypes/mini/compte.ps1 (Join-Path src-tauri ([regex]::Match($dit, '\((\S+\.exe)\)').Groups[1].Value)) --ignored vrai_iterion --test-threads=2
       - name: clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings

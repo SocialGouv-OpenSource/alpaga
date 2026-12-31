@@ -153,12 +153,19 @@ fn forget_left() -> Result<()> {
     first
 }
 
-/// Efface un conteneur, puis son dossier, que Windows peut laisser.
+/// Efface un conteneur, puis son dossier : Windows peut le laisser, et s'arrête sur un dossier
+/// qu'iterion y a fermé. Un conteneur absent n'est pas une erreur, pour Windows non plus. Un
+/// processus qui finit, ou un antivirus, peut tenir encore un instant ce dossier.
 fn erase(name: &HSTRING) -> Result<()> {
-    delete(name)?;
-    match fs::remove_dir_all(packages()?.join(name.to_os_string())) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e).context("dossier d'un conteneur d'iterion"),
-        _ => Ok(()),
+    let (started, folder) = (Instant::now(), packages()?.join(name.to_os_string()));
+    loop {
+        // SAFETY : une chaîne qui vit jusqu'au retour.
+        let container = unsafe { DeleteAppContainerProfile(name) }.context("effacement du conteneur d'iterion");
+        let folder = super::leftovers::erase(std::slice::from_ref(&folder)).context("dossier du conteneur d'iterion");
+        match container.and(folder) {
+            Err(_) if started.elapsed() < ENDING => std::thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
     }
 }
 
@@ -176,19 +183,6 @@ fn left() -> Result<Vec<HSTRING>> {
     };
     let names = entries.flatten().map(|entry| entry.file_name());
     Ok(names.filter(|name| name.to_string_lossy().starts_with(NAMES)).map(HSTRING::from).collect())
-}
-
-/// Un conteneur absent n'est pas une erreur, pour Windows non plus. Un processus qui
-/// finit, ou un antivirus, peut tenir encore un instant son dossier.
-fn delete(name: &HSTRING) -> Result<()> {
-    let started = Instant::now();
-    loop {
-        // SAFETY : une chaîne qui vit jusqu'au retour.
-        match unsafe { DeleteAppContainerProfile(name) } {
-            Err(_) if started.elapsed() < ENDING => std::thread::sleep(Duration::from_millis(50)),
-            done => return done.context("effacement du conteneur d'iterion"),
-        }
-    }
 }
 
 /// Un conteneur neuf. Windows lui donne un dossier à lui, dans les données de l'agent, où
@@ -443,7 +437,8 @@ pub(super) fn spawn(command: Command, bounds: &Bounds) -> Result<Running> {
     let (mut package, mut world) = (known(WinBuiltinAnyPackageSid)?, known(WinWorldSid)?);
     let any = [&mut package, &mut world].map(|sid| PSID(sid.as_mut_ptr().cast()));
     grant(home, any, FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0).context("dossier d'iterion")?;
-    // Ni lancer, ni changer les droits : iterion pourrait fermer un dossier à l'agent.
+    // Ni lancer, ni changer les droits de ces deux dossiers. Ceux qu'iterion y crée, il peut les
+    // fermer : l'effacement les rouvre.
     let access = (FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD).0;
     let own = [container.sid, nobody.logon()];
     grant(&packages()?.join(container.name.to_os_string()), own, access).context("dossier du conteneur d'iterion")?;

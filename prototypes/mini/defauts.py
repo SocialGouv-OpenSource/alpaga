@@ -55,6 +55,12 @@ WINDOWS = [
     ("ce qu'iterion crée lui est fermé", "appcontainer.rs", "        nobody.keep_its_own()?;\n", "", BAC_W),
     ("appels graphiques permis", "appcontainer.rs", "const SILENT: u64 = 1 << 28;", "const SILENT: u64 = 0;", "un_programme_graphique"),
     ("la première lettre libre", "appcontainer.rs", "None if free.is_none() => free = Some(name),", "None => free = Some(name),", "la_lettre_montre"),
+    ("un dossier fermé pas rouvert", "leftovers.rs", "            self.after(open(here));\n", "", "un_dossier_ferme_s_efface"),
+    ("ce qui résiste arrête le reste", "leftovers.rs", "        if fs::remove_dir_all(folder).is_ok() {\n            return Ok(());\n        }\n",
+     "        if !folder.as_os_str().is_empty() {\n            return Ok(fs::remove_dir_all(folder)?);\n        }\n", "ce_qui_resiste"),
+    ("un lien suivi au milieu du chemin", "leftovers.rs", "            ensure!(fs::symlink_metadata(&path)?.is_dir(), \"pas un dossier\");\n", "", "un_lien_ne_se_suit_pas"),
+    ("le conteneur s'efface sans rouvrir", "appcontainer.rs", "super::leftovers::erase(std::slice::from_ref(&folder))",
+     "fs::remove_dir_all(&folder).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })", "ce_qu_iterion_ferme"),
     ("guillemet nu", "appcontainer.rs", "line.extend(std::iter::repeat_n(back, slashes + 1));", "line.extend(std::iter::repeat_n(back, slashes));", "la_ligne_de_commande"),
 ]
 def essais(nom):

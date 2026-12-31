@@ -14,7 +14,10 @@ use windows::Win32::{
     System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_TERMINATE},
 };
 
-use super::{super::workflow::tests::Dir, *};
+use super::{
+    super::{leftovers, workflow::tests::Dir},
+    *,
+};
 
 /// Ce que la sonde doit tenter, en JSON.
 const ASKED: &str = "ALPAGA_ESSAI_SONDE";
@@ -267,6 +270,40 @@ fn le_conteneur_part_avec_son_dossier() {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+/// Ferme des dossiers dans celui que [`ASKED`] nomme, et dans celui du conteneur.
+#[test]
+#[ignore = "sonde lancée par les autres essais"]
+fn fermeuse() {
+    let Some(asked) = std::env::var_os(ASKED) else { return };
+    let asked: Value = serde_json::from_str(asked.to_str().unwrap()).unwrap();
+    for place in [PathBuf::from(asked.as_str().unwrap()), std::env::temp_dir()] {
+        leftovers::tests::trap(&place);
+    }
+    println!("\n{REPORT}{{}}");
+}
+
+/// iterion peut fermer un dossier qu'il crée : ses messages partent quand même, et ce qu'il a
+/// mis dans le dossier de son conteneur aussi.
+#[test]
+fn ce_qu_iterion_ferme_s_efface() {
+    let bench = Bench::new();
+    let mut child = bench.confined("fermeuse", &json!(bench.inside.0));
+    let mut said = Vec::new();
+    child.stdout.take().unwrap().read_to_end(&mut said).unwrap();
+    child.wait().unwrap();
+    told(&said);
+    let container = packages().unwrap().join(child._container.name.to_os_string());
+    let closed =
+        |place: &Path| fs::read_dir(place.join("0-fermé")).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+    assert!(closed(&bench.inside.0) && closed(&container.join("AC").join("Temp")), "témoin : fermés à l'agent");
+    let started = Instant::now();
+    drop(child);
+    assert!(started.elapsed() < ENDING, "effacé sans attendre la limite");
+    assert!(!container.exists());
+    leftovers::erase(&[bench.inside.0.clone()]).unwrap();
+    assert!(!bench.inside.0.exists());
 }
 
 /// Arrêté, iterion emporte ce qu'il a lancé : personne ne garde plus ses sorties.

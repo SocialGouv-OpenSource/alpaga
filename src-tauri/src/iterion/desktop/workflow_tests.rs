@@ -1619,6 +1619,8 @@ mod conteneur {
         fs::remove_dir_all(container).unwrap();
     }
 
+    /// iterion a ici les appels graphiques, comme la sonde qui le lance : c'est
+    /// `vrai_iterion_joint_un_service_en_https` qui le montre sans eux.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
     async fn vrai_iterion_finit_une_synthese_dans_son_conteneur() {

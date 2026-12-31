@@ -7,8 +7,8 @@
 //! ni lui faire lire ou effacer autre chose. Et chaque essai doit avancer : ce
 //! dossier contient des messages en clair.
 //!
-//! Sous Linux et sur Mac. Sous Windows, l'effacement est l'ordinaire : il ne suit pas de
-//! lien, mais un dossier qu'iterion aurait fermé à l'agent lui résiste. C'est une erreur.
+//! Windows a son propre effacement : rien n'y vit plus dans ce dossier quand Alpaga y
+//! revient, car ce qu'iterion a lancé s'arrête avec lui.
 
 use std::{
     fs,
@@ -67,19 +67,132 @@ fn erase_one(folder: &Path, patience: Duration) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 use thorough::{clear, reach};
 
-/// L'effacement ordinaire.
-#[cfg(not(unix))]
-fn clear(folder: &Path, _patience: Duration) -> Result<()> {
-    Ok(fs::remove_dir_all(folder)?)
-}
+/// L'effacement ordinaire (`fs::remove_dir_all`) ne suit aucun lien sous Windows, mais un
+/// dossier fermé l'arrête. iterion peut en fermer un ; il est à l'agent, qui le rouvre. iterion
+/// et ce qu'il a lancé sont alors arrêtés : rien ne change sous nos pas.
+///
+/// iterion peut aussi fermer un dossier à son propriétaire. Celui-là reste, avec ce qu'il
+/// contient, et c'est une erreur ; ce qui est à côté part.
+#[cfg(windows)]
+mod thorough {
+    use std::{
+        ffi::OsString,
+        fs::{self, File},
+        io::{self, ErrorKind},
+        os::windows::fs::FileTypeExt,
+        path::Path,
+        time::Duration,
+    };
 
-#[cfg(not(unix))]
-fn reach(folder: &Path, below: &Path) -> Result<Option<fs::File>> {
-    let path = folder.join(below);
-    Ok(if fs::symlink_metadata(&path)?.is_file() { Some(fs::File::open(path)?) } else { None })
+    use anyhow::{Result, ensure};
+    use windows::{
+        Win32::{
+            Foundation::{HLOCAL, LocalFree},
+            Security::{
+                Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+                DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SetFileSecurityW,
+            },
+        },
+        core::{HSTRING, w},
+    };
+
+    pub(super) fn clear(folder: &Path, _patience: Duration) -> Result<()> {
+        if fs::remove_dir_all(folder).is_ok() {
+            return Ok(());
+        }
+        // Un chemin résolu n'a pas de limite de longueur.
+        let mut here = match fs::canonicalize(folder) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            here => here?,
+        };
+        let mut left = Left(None);
+        // Pour chaque dossier commencé, ceux qui restent à vider.
+        let mut levels = vec![left.read(&here)];
+        while let Some(level) = levels.last_mut() {
+            if let Some(name) = level.pop() {
+                here.push(name);
+                levels.push(left.read(&here));
+            } else {
+                // Vide, un dossier s'ôte même fermé.
+                left.after(fs::remove_dir_all(&here).or_else(|_| fs::remove_dir(&here)));
+                here.pop();
+                levels.pop();
+            }
+        }
+        // Ce qui a résisté un instant a pu partir avec le reste.
+        match fs::symlink_metadata(folder) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            _ => Ok(left.0.map_or(Ok(()), Err)?),
+        }
+    }
+
+    /// La première entrée qui résiste. Elle n'arrête pas les autres.
+    struct Left(Option<io::Error>);
+
+    impl Left {
+        fn after(&mut self, done: io::Result<()>) {
+            match done {
+                Err(e) if e.kind() != ErrorKind::NotFound => self.0 = self.0.take().or(Some(e)),
+                _ => {}
+            }
+        }
+
+        /// Rouvre `here`, ôte ses fichiers et ses liens, et rend les noms de ses dossiers.
+        fn read(&mut self, here: &Path) -> Vec<OsString> {
+            self.after(open(here));
+            let mut folders = Vec::new();
+            let entries = match fs::read_dir(here) {
+                Ok(entries) => entries,
+                Err(e) => {
+                    self.after(Err(e));
+                    return folders;
+                }
+            };
+            for entry in entries {
+                match entry.and_then(|entry| Ok((entry.file_type()?, entry))) {
+                    Ok((kind, entry)) if kind.is_dir() => folders.push(entry.file_name()),
+                    // Un lien vers un dossier s'ôte comme un dossier.
+                    Ok((kind, entry)) if kind.is_symlink_dir() => self.after(fs::remove_dir(entry.path())),
+                    Ok((_, entry)) => self.after(fs::remove_file(entry.path())),
+                    Err(e) => self.after(Err(e)),
+                }
+            }
+            folders
+        }
+    }
+
+    /// Donne tous les droits sur `folder` à son propriétaire, et à lui seul. Rien ne change
+    /// pour ce que le dossier contient : qui peut tout y faire peut l'en ôter.
+    fn open(folder: &Path) -> io::Result<()> {
+        let mut rights = PSECURITY_DESCRIPTOR::default();
+        // SAFETY : deux chaînes qui vivent jusqu'au retour ; `rights` est rendu après son dernier
+        // usage.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("D:P(A;OICI;FA;;;OW)"),
+                SDDL_REVISION_1,
+                &mut rights,
+                None,
+            )?;
+            let done = SetFileSecurityW(&HSTRING::from(folder), DACL_SECURITY_INFORMATION, rights).ok();
+            LocalFree(Some(HLOCAL(rights.0)));
+            Ok(done?)
+        }
+    }
+
+    /// Le fichier `below`, sous `folder`, sans passer par un lien. Rien si ce n'est pas un
+    /// fichier.
+    pub(super) fn reach(folder: &Path, below: &Path) -> Result<Option<File>> {
+        let mut path = folder.to_owned();
+        for name in below.parent().into_iter().flatten() {
+            path.push(name);
+            ensure!(fs::symlink_metadata(&path)?.is_dir(), "pas un dossier");
+        }
+        path.push(below.file_name().unwrap_or_default());
+        Ok(if fs::symlink_metadata(&path)?.is_file() { Some(File::open(path)?) } else { None })
+    }
 }
 
 /// L'effacement ordinaire (`fs::remove_dir_all`), qu'une arborescence piégée n'arrête
@@ -583,3 +696,7 @@ mod thorough {
 #[cfg(all(test, unix))]
 #[path = "leftovers_tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "leftovers_windows_tests.rs"]
+pub(super) mod tests;

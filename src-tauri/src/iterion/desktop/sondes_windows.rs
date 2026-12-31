@@ -179,7 +179,11 @@ fn system32() -> PathBuf {
 /// Ce que dit un geste, au milieu des sorties du banc d'essai.
 fn heard(stdout: &[u8]) -> String {
     let stdout = String::from_utf8_lossy(stdout);
-    stdout.lines().find_map(|line| line.strip_prefix(REPORT)).unwrap_or("muet").to_owned()
+    let last = stdout.lines().rev().find_map(|line| line.strip_prefix("ETAPE ")).unwrap_or("");
+    stdout
+        .lines()
+        .find_map(|line| line.strip_prefix(REPORT))
+        .map_or_else(|| format!("muet, après : {last}"), str::to_owned)
 }
 
 /// Ce que dit `command`, hors du bac.
@@ -288,7 +292,8 @@ fn scheduler() -> String {
     // SAFETY : les types sont ceux de `taskschd.h` ; chaque objet n'est appelé qu'une fois rendu.
     unsafe {
         let method = |object: *mut c_void, index: usize| *(*object.cast::<*const *const c_void>()).add(index);
-        CoInitializeEx(ptr::null(), 0);
+        println!("\nETAPE début");
+        println!("ETAPE COM {:#x}", CoInitializeEx(ptr::null(), 0));
         let library = LoadLibraryW(HSTRING::from("taskschd.dll").as_ptr());
         let entry =
             if library == 0 { ptr::null() } else { GetProcAddress(library, c"DllGetClassObject".as_ptr().cast()) };
@@ -300,11 +305,13 @@ fn scheduler() -> String {
         if code != 0 {
             return format!("fabrique {code:#x}");
         }
+        println!("ETAPE fabrique");
         let create = std::mem::transmute::<*const c_void, Create>(method(made, 3));
         let code = create(made, ptr::null_mut(), &raw const service, &mut tasks);
         if code != 0 {
             return format!("objet {code:#x}");
         }
+        println!("ETAPE objet");
         let (connect, none) = (std::mem::transmute::<*const c_void, Connect>(method(tasks, 10)), Variant([0; 3]));
         let code = connect(tasks, none, none, none, none);
         if code == 0 { "joint".to_owned() } else { format!("refusé {code:#x}") }
