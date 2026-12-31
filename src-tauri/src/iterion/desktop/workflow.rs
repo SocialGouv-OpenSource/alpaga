@@ -394,14 +394,21 @@ impl Workdir {
 /// `parent`, rien à faire ; un `parent` qui n'est pas un vrai dossier est une
 /// erreur, et rien n'est effacé à travers lui.
 pub(crate) fn sweep(parent: &Path) -> Result<()> {
+    // Les conteneurs d'un plantage, et l'un n'empêche pas l'autre.
+    #[cfg(windows)]
+    let containers = confine::forget();
+    #[cfg(unix)]
+    let containers = Ok(());
+    sweep_folders(parent).and(containers)
+}
+
+fn sweep_folders(parent: &Path) -> Result<()> {
     match fs::symlink_metadata(parent) {
         Ok(found) if found.is_dir() => {}
         Ok(_) => bail!("le dossier des lancements d'iterion n'est pas un dossier\u{a0}: rien n'y est effacé"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e).context("lecture du dossier des lancements d'iterion"),
     }
-    #[cfg(windows)]
-    confine::forget()?;
     for entry in fs::read_dir(parent).context("lecture du dossier des lancements d'iterion")? {
         let entry = entry.context("lecture du dossier des lancements d'iterion")?;
         // `file_type` ne suit pas un lien : seul un vrai dossier part.

@@ -249,19 +249,20 @@ fn un_programme_graphique_ne_demarre_pas() {
 fn le_conteneur_part_avec_son_dossier() {
     // Personne d'autre n'en a un tant que nous tenons le verrou.
     let _alone = alone(&ALONE);
-    forget_left().unwrap();
     for crashed in [false, true] {
         let container = Container::new().unwrap();
-        let [folder] = &left().unwrap()[..] else { panic!("témoin : un conteneur, un dossier") };
+        let folder = packages().unwrap().join(container.name.to_os_string());
+        assert!(left().unwrap().contains(&container.name), "témoin : un conteneur, un dossier");
         fs::write(folder.join("AC").join("Temp").join("message"), "en clair").unwrap();
         if crashed {
             std::mem::forget(container);
-            forget_left().unwrap();
+            // Un autre essai peut en laisser un qui résiste.
+            let _ = forget_left();
         } else {
             drop(container);
         }
         let started = Instant::now();
-        while !left().unwrap().is_empty() {
+        while folder.exists() {
             assert!(started.elapsed() < ENDING, "le dossier du conteneur reste");
             std::thread::sleep(Duration::from_millis(10));
         }

@@ -41,6 +41,7 @@ pub fn probe(asked: &[OsString]) -> i32 {
             "prise" => socket(what),
             "programme" => program(what),
             "enfant" => child(what),
+            "commande" => command(what),
             #[cfg(windows)]
             "poser" => crate::session::put(what),
             #[cfg(windows)]
@@ -124,6 +125,20 @@ fn program(what: &str) -> Said {
     let done = Command::new(what).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let done = done.and_then(std::process::Child::wait_with_output);
     done.map(|output| format!("lancé, {}", output.status)).map_err(text)
+}
+
+/// Un programme et ses arguments, séparés par des `~`. OUI s'il finit bien.
+fn command(what: &str) -> Said {
+    let mut words = what.split('~');
+    let mut command = Command::new(words.next().unwrap());
+    let run = command.args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let output = run.and_then(std::process::Child::wait_with_output).map_err(text)?;
+    let said = String::from_utf8_lossy(&[output.stdout, output.stderr].concat())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let said = format!("{} : {}", output.status, said.chars().take(140).collect::<String>());
+    if output.status.success() { Ok(said) } else { Err(said) }
 }
 
 fn child(what: &str) -> Said {

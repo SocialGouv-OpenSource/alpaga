@@ -1515,6 +1515,31 @@ mod conteneur {
         )
     }
 
+    /// Le conteneur d'un plantage, que quelqu'un tient encore : les messages partent quand même.
+    #[test]
+    fn un_conteneur_qui_resiste_n_empeche_pas_d_effacer_les_messages() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, begun) = (Dir::new(), std::time::Instant::now());
+        let packages = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages");
+        let container = packages.join(format!("alpaga.iterion.essai-{}", std::process::id()));
+        fs::create_dir_all(&container).unwrap();
+        let held = container.join("tenu");
+        let held = fs::File::options().write(true).create(true).share_mode(0).open(held).unwrap();
+        // Tant qu'un autre essai lance iterion, le ménage laisse les conteneurs.
+        loop {
+            fs::create_dir(dir.0.join("reste")).unwrap();
+            fs::write(dir.0.join("reste").join("message"), "en clair").unwrap();
+            let swept = sweep(&dir.0);
+            assert_eq!(entries(&dir.0), Vec::<String>::new());
+            if swept.is_err() {
+                break;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(60), "témoin : le conteneur résiste");
+        }
+        drop(held);
+        fs::remove_dir_all(container).unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
     async fn vrai_iterion_finit_une_synthese_dans_son_conteneur() {

@@ -147,15 +147,19 @@ pub(super) fn forget() -> Result<()> {
 
 fn forget_left() -> Result<()> {
     let mut first = Ok(());
-    for folder in left()? {
-        let name = HSTRING::from(folder.file_name().unwrap_or_default());
-        let gone = delete(&name).and_then(|()| match fs::remove_dir_all(&folder) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e).context("dossier d'un conteneur d'iterion"),
-            _ => Ok(()),
-        });
-        first = first.and(gone);
+    for name in left()? {
+        first = first.and(erase(&name));
     }
     first
+}
+
+/// Efface un conteneur, puis son dossier, que Windows peut laisser.
+fn erase(name: &HSTRING) -> Result<()> {
+    delete(name)?;
+    match fs::remove_dir_all(packages()?.join(name.to_os_string())) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e).context("dossier d'un conteneur d'iterion"),
+        _ => Ok(()),
+    }
 }
 
 /// Là où Windows met le dossier de chaque conteneur, à son nom.
@@ -164,14 +168,14 @@ fn packages() -> Result<PathBuf> {
     Ok(Path::new(&local).join("Packages"))
 }
 
-/// Les dossiers des conteneurs d'iterion.
-fn left() -> Result<Vec<PathBuf>> {
+/// Les conteneurs d'iterion qui ont encore un dossier.
+fn left() -> Result<Vec<HSTRING>> {
     let entries = match fs::read_dir(packages()?) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries.context("dossiers des conteneurs")?,
     };
-    let ours = |entry: &fs::DirEntry| entry.file_name().to_string_lossy().starts_with(NAMES);
-    Ok(entries.flatten().filter(ours).map(|entry| entry.path()).collect())
+    let names = entries.flatten().map(|entry| entry.file_name());
+    Ok(names.filter(|name| name.to_string_lossy().starts_with(NAMES)).map(HSTRING::from).collect())
 }
 
 /// Un conteneur absent n'est pas une erreur, pour Windows non plus. Un processus qui
@@ -207,7 +211,7 @@ impl Drop for Container {
     fn drop(&mut self) {
         // SAFETY : rendu par `CreateAppContainerProfile`, une seule fois.
         unsafe { FreeSid(self.sid) };
-        if let Err(e) = delete(&self.name) {
+        if let Err(e) = erase(&self.name) {
             tracing::warn!("iterion : son conteneur reste : {e:#}");
         }
     }
