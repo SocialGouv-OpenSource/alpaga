@@ -1,15 +1,14 @@
 //! Lancer iterion confiné par le système (#1315, ADR 0003). Mac : Seatbelt, que
 //! pose `sandbox-exec`, un outil de macOS, avant de devenir iterion.
 //!
-//! Le profil (`seatbelt.sb`, puis sa suite) refuse tout sauf ce qu'il nomme, à
-//! iterion et à tout ce qu'il lance. Il n'y a pas de repli sans confinement :
+//! Le profil (`seatbelt.sb`, puis sa suite) refuse tout sauf ce qu'il nomme. iterion
+//! ne lance aucun programme, pas même le sien. Il n'y a pas de repli sans confinement :
 //! sans `sandbox-exec`, ou si macOS refuse le profil, iterion n'est pas lancé.
 //!
 //! Ce qui reste ouvert :
 //! - l'adresse jointe : Seatbelt filtre le port, pas l'hôte ;
 //! - les noms demandés : mDNSResponder, hors du bac, les résout pour lui ;
-//! - ce que `stat` et `readlink` rendent toujours, contenu exclu : si un chemin
-//!   existe, sa taille, ses dates, la cible d'un lien.
+//! - les dossiers au-dessus des siens : leurs dates et leurs droits, pas leur contenu.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -32,7 +31,7 @@ const VERSION: &str = "(allow file-read* (subpath (param \"DOSSIER\")))\n";
 const WORKFLOW: &str = include_str!("seatbelt-workflow.sb");
 /// Ce qu'un faux iterion d'essai, un script `sh`, demande en plus.
 #[cfg(test)]
-const SCRIPT: &str = "(allow process-exec file-read*)\n(allow file-write* (subpath (param \"ESSAI\")))\n";
+const SCRIPT: &str = "(allow process-exec process-fork file-map-executable file-read*)\n(allow file-write* (subpath (param \"ESSAI\")))\n";
 
 /// Ce qu'un lancement d'iterion peut toucher.
 #[derive(Clone, Debug, PartialEq)]

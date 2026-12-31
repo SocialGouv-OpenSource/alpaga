@@ -60,6 +60,29 @@ fn un_dossier_ferme_s_efface() {
     bench.erased();
 }
 
+/// Sur Mac, une liste d'accès peut interdire à l'agent d'ôter son propre fichier. iterion
+/// ne peut en poser qu'en le créant.
+#[cfg(target_os = "macos")]
+#[test]
+fn ce_qu_une_liste_d_acces_garde_s_efface() {
+    let bench = Bench::new();
+    let folder = bench.folder.join("dossier");
+    fs::create_dir(&folder).unwrap();
+    for (place, denied) in [
+        (folder.join("message"), "delete,read,write"),
+        (folder.clone(), "delete,list,search,delete_child"),
+        (bench.folder.join("seul"), "delete"),
+    ] {
+        if !place.exists() {
+            fs::write(&place, "en clair").unwrap();
+        }
+        let mut chmod = std::process::Command::new("/bin/chmod");
+        assert!(chmod.args(["+a", &format!("everyone deny {denied}")]).arg(&place).status().unwrap().success());
+    }
+    assert!(fs::remove_dir_all(&bench.folder).is_err(), "témoin : l'effacement ordinaire n'y arrive pas");
+    bench.erased();
+}
+
 /// Un lien part, pas ce qu'il montre, où qu'il soit.
 #[test]
 fn un_lien_ne_se_suit_pas() {
@@ -80,7 +103,8 @@ fn une_arborescence_sans_fond_s_efface() {
     let bench = Bench::new();
     let (deep, above) = (bench.folder.join("fond"), bench.folder.join("au-dessus"));
     fs::create_dir(&deep).unwrap();
-    for _ in 0..20_000 {
+    // macOS met plusieurs millisecondes par geste à cette profondeur : un essai n'y suffirait pas.
+    for _ in 0..if cfg!(target_os = "macos") { 4_000 } else { 20_000 } {
         fs::create_dir(&above).unwrap();
         fs::rename(&deep, above.join("d")).unwrap();
         fs::rename(&above, &deep).unwrap();

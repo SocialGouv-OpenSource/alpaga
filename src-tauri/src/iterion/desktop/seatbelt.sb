@@ -6,25 +6,33 @@
 ; Ouvert malgré ce refus, tant qu'on ne le nomme pas.
 (deny process-info* file-map-executable iokit-get-properties nvram*)
 
-; Le seul programme qui se lance est iterion, et il ne parle qu'aux siens.
+; `sandbox-exec` devient iterion, qui ne lance rien : rien ne lui survit.
 (allow process-exec (literal (param "MOTEUR")))
-(allow process-fork)
-(allow signal (target same-sandbox))
-(allow process-info* (target same-sandbox))
+(allow signal (target self))
+(allow process-info* (target self))
 
 ; Ce que le système dit de la machine et de lui-même, et rien des autres programmes :
 ; `kern.procargs2` donnerait leurs arguments et leur environnement.
 (allow sysctl-read
   (sysctl-name-prefix "hw.")
   (sysctl-name-prefix "kern.os")
-  (sysctl-name-prefix "net.routetable")
   (sysctl-name "kern.hostname")
   (sysctl-name "kern.maxfilesperproc")
   (sysctl-name "kern.version")
   (sysctl-name "sysctl.proc_translated"))
 
+; Les dossiers par où passent ses chemins, sans leur contenu. Tout permettre ici lui
+; donnerait le nom de chaque fichier de l'agent, à partir de son seul numéro.
+(allow file-read-metadata
+  (path-ancestors (param "MOTEUR"))
+  (path-ancestors (param "DOSSIER"))
+  (literal "/etc")
+  (literal "/tmp")
+  (literal "/var")
+  (literal "/private/etc")
+  (literal "/private/etc/localtime"))
+
 ; Ce qu'un programme Go lit du système pour démarrer.
-(allow file-read-metadata)
 (allow file-read*
   (literal "/")
   (literal (param "MOTEUR"))

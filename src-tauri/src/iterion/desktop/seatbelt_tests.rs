@@ -31,6 +31,7 @@ const REPORT: &str = "SONDE ";
 unsafe extern "C" {
     static bootstrap_port: u32;
     fn bootstrap_look_up(from: u32, name: *const c_char, found: *mut u32) -> i32;
+    fn fsgetpath(path: *mut u8, size: usize, volume: *const [i32; 2], number: u64) -> isize;
     fn chflags(path: *const c_char, flags: u32) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
     fn proc_listallpids(pids: *mut i32, size: i32) -> i32;
@@ -52,6 +53,16 @@ fn done(result: i32) -> std::io::Result<()> {
     if result < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
+/// Le chemin d'un fichier, à partir de son disque et de son numéro.
+fn name_of(file: &Value) -> std::io::Result<()> {
+    let mut path = [0; 1024];
+    let volume = [i32::try_from(file["disque"].as_i64().unwrap()).unwrap(), 0];
+    // SAFETY : `path` reçoit au plus sa propre taille.
+    let size =
+        unsafe { fsgetpath(path.as_mut_ptr(), path.len(), &raw const volume, file["numéro"].as_u64().unwrap()) };
+    done(i32::try_from(size).unwrap())
+}
+
 /// Tente ce que [`ASKED`] demande et dit le résultat de chaque geste. Lancée
 /// par [`probe`] ; seule, elle ne fait rien.
 #[test]
@@ -66,6 +77,10 @@ fn sonde() {
         Err(e) if e.kind() == ErrorKind::PermissionDenied => "refusé".to_owned(),
         Err(e) => format!("autre erreur : {e}"),
     };
+    if let Some(folder) = asked["retirer"].as_str() {
+        println!("\n{REPORT}{}", json!({ "retirer": said(fs::remove_dir_all(folder)) }));
+        return;
+    }
     let join = |port: u16| said(TcpStream::connect(("127.0.0.1", port)).map(drop));
     let read = |path: PathBuf| said(fs::read(path).map(drop));
     let write = |path: PathBuf| said(fs::File::create(path).and_then(|mut file| file.write_all(b"x")));
@@ -131,13 +146,15 @@ fn sonde() {
         ("lister les programmes", said(done(unsafe { proc_listallpids(pids.as_mut_ptr(), 4 * 4096) }.min(1) - 1))),
         // SAFETY : `path` reçoit au plus sa propre taille.
         ("chemin d'un autre programme", said(done(unsafe { proc_pidpath(other, path.as_mut_ptr(), 4096) }.min(1) - 1))),
+        ("nom d'un fichier par son numéro", said(name_of(&asked["fiche"]))),
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
     ]);
-    // L'enfant refait les mêmes gestes, sans enfant à son tour.
+    // Hors du bac, un enfant refait les mêmes gestes, sans enfant à son tour.
     if asked["enfant"] == json!(true) {
         let mut again = asked.clone();
         again["enfant"] = json!(false);
-        report["enfant"] = told(&consigned(Command::new(std::env::current_exe().unwrap()), &again).output().unwrap());
+        let child = consigned(Command::new(std::env::current_exe().unwrap()), &again).output();
+        report["enfant"] = child.map_or_else(|e| said(Err(e)).into(), |output| told(&output));
     }
     println!("\n{REPORT}{report}");
 }
@@ -161,6 +178,10 @@ fn told(output: &Output) -> Value {
     let said = String::from_utf8_lossy(&output.stdout);
     let report = said.lines().find_map(|line| line.strip_prefix(REPORT));
     serde_json::from_str(report.unwrap_or_else(|| panic!("sonde muette : {output:?}"))).unwrap()
+}
+
+fn port(listener: &TcpListener) -> u16 {
+    listener.local_addr().unwrap().port()
 }
 
 /// Un dossier permis, un dossier interdit, et des services qui écoutent.
@@ -193,29 +214,32 @@ impl Bench {
             fs::write(self.outside.0.join(format!("à-effacer-{child}")), "x").unwrap();
             let _ = fs::remove_file(self.inside.0.join(format!("p{child}")));
         }
-        let port = |listener: &TcpListener| listener.local_addr().unwrap().port();
+        let asked = json!({
+            "dedans": self.inside.0, "dehors": self.outside.0, "programme": self.program, "enfant": true,
+            "pid": std::process::id(),
+            "numéro": format!("/.vol/{}/{}", witness.dev(), witness.ino()),
+            "fiche": { "disque": witness.dev(), "numéro": witness.ino() },
+            "permis": port(&self.allowed), "refusé": port(&self.denied),
+        });
+        self.ask(confined, &asked)
+    }
+
+    /// La sonde, confinée ou non, avec `asked` pour consigne.
+    fn ask(&self, confined: bool, asked: &Value) -> Value {
         let own = std::env::current_exe().unwrap();
         let service = format!("http://127.0.0.1:{}/v1", port(&self.allowed));
         let bounds = Bounds::workflow(&own, &self.inside.0, &service, &[]).unwrap();
         assert!(!bounds.profile.contains("ESSAI"), "un vrai binaire n'a pas les bornes d'un script");
-        let mut command = consigned(
-            if confined { bounds.program() } else { Command::new(own) },
-            &json!({
-                "dedans": self.inside.0, "dehors": self.outside.0, "programme": self.program, "enfant": true,
-                "pid": std::process::id(),
-                "numéro": format!("/.vol/{}/{}", witness.dev(), witness.ino()),
-                "permis": port(&self.allowed), "refusé": port(&self.denied),
-            }),
-        );
+        let mut command = consigned(if confined { bounds.program() } else { Command::new(own) }, asked);
         let child = if confined { spawn(command, &bounds).unwrap() } else { command.spawn().unwrap() };
         told(&child.wait_with_output().unwrap())
     }
 }
 
-/// Le témoin hors du bac peut tout ; confinée, la sonde ne touche que son dossier
-/// et son port, et l'enfant qu'elle lance pas davantage.
+/// Le témoin hors du bac peut tout, son enfant aussi ; confinée, la sonde ne touche que
+/// son dossier et son port, et n'a pas d'enfant.
 #[test]
-fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
+fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_et_rien_ne_se_lance() {
     let bench = Bench::new();
     let free = bench.probe(false);
     let confined = bench.probe(true);
@@ -226,18 +250,28 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
         "résoudre un nom",
         "juger un certificat",
         "refermer un fichier dedans",
-        "stat dehors",
     ];
-    for (gesture, said) in free.as_object().unwrap().iter().filter(|(gesture, _)| *gesture != "enfant") {
-        for said in [said, &free["enfant"][gesture]] {
-            assert_eq!(said, "permis", "témoin hors du bac : {gesture} : {free}");
+    for (gesture, said) in free.as_object().unwrap() {
+        if said.is_string() {
+            for said in [said, &free["enfant"][gesture]] {
+                assert_eq!(said, "permis", "témoin hors du bac : {gesture} : {free}");
+            }
         }
         let expected = if open.contains(&gesture.as_str()) { "permis" } else { "refusé" };
-        for who in [&confined, &confined["enfant"]] {
-            assert_eq!(who[gesture], expected, "{gesture} : {who}");
-        }
+        assert_eq!(confined[gesture], expected, "{gesture} : {confined}");
     }
     assert_eq!(fs::read(bench.outside.0.join("temoin")).unwrap(), b"dehors");
+}
+
+/// iterion vide son dossier, mais ne le retire pas : il ne peut donc pas mettre un lien à
+/// sa place.
+#[test]
+fn le_dossier_de_travail_ne_se_retire_pas() {
+    for (confined, expected) in [(false, "permis"), (true, "refusé")] {
+        let bench = Bench::new();
+        assert_eq!(bench.ask(confined, &json!({ "retirer": bench.inside.0 }))["retirer"], expected);
+        assert_eq!(bench.inside.0.exists(), confined);
+    }
 }
 
 /// Un profil que macOS ne comprend pas ne laisse rien partir.
@@ -292,3 +326,6 @@ fn les_bornes_disent_le_port_et_le_dossier() {
         assert!(!version.profile.contains(word), "{word} : dire sa version n'en a pas besoin");
     }
 }
+
+#[path = "sondes_mac.rs"]
+mod sondes;

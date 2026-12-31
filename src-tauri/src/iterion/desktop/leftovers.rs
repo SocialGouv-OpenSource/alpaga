@@ -91,7 +91,7 @@ mod thorough {
         fs::{self, File},
         io::{self, ErrorKind},
         os::unix::fs::MetadataExt,
-        path::{Path, PathBuf},
+        path::Path,
         time::{Duration, Instant},
     };
 
@@ -220,13 +220,13 @@ mod thorough {
     mod system {
         use std::{
             ffi::{CString, OsStr, OsString, c_char, c_int, c_void},
-            fs::{File, OpenOptions, Permissions},
+            fs::{File, OpenOptions},
             io::{self, ErrorKind},
             os::{
                 fd::{AsRawFd, FromRawFd, IntoRawFd},
                 unix::{
                     ffi::{OsStrExt, OsStringExt},
-                    fs::{OpenOptionsExt, PermissionsExt},
+                    fs::OpenOptionsExt,
                 },
             },
             path::Path,
@@ -263,6 +263,14 @@ mod thorough {
             fn unlinkat(folder: c_int, name: *const c_char, flags: c_int) -> c_int;
             fn renameat(from: c_int, name: *const c_char, to: c_int, place: *const c_char) -> c_int;
             fn fchmodat(folder: c_int, name: *const c_char, mode: u16, flags: c_int) -> c_int;
+            fn setattrlistat(
+                folder: c_int,
+                name: *const c_char,
+                what: *const c_void,
+                value: *const c_void,
+                size: usize,
+                options: u32,
+            ) -> c_int;
             #[cfg_attr(target_arch = "x86_64", link_name = "fdopendir$INODE64")]
             fn fdopendir(folder: c_int) -> *mut c_void;
             #[cfg_attr(target_arch = "x86_64", link_name = "readdir$INODE64")]
@@ -301,18 +309,28 @@ mod thorough {
                 }
             }
 
-            /// Le même, rouvert à l'agent.
+            /// Le même, rouvert à l'agent. Un refus de le rouvrir se verra au geste suivant.
             pub(in super::super) fn open(&self, name: &OsStr) -> io::Result<Self> {
-                let held = match self.enter(name) {
-                    Err(e) if e.kind() == ErrorKind::PermissionDenied => {
-                        // SAFETY : une chaîne qui vit jusqu'au retour, lue seulement.
-                        self.call(name, |folder, name| unsafe { fchmodat(folder, name, 0o700, LINK_ITSELF) })?;
-                        self.enter(name)?
-                    }
-                    held => held?,
-                };
-                held.0.set_permissions(Permissions::from_mode(0o700))?;
-                Ok(held)
+                let _ = self.unlist(name);
+                // SAFETY : une chaîne qui vit jusqu'au retour, lue seulement.
+                let _ = self.call(name, |folder, name| unsafe { fchmodat(folder, name, 0o700, LINK_ITSELF) });
+                self.enter(name)
+            }
+
+            /// Retire à `name` sa liste d'accès. iterion ne peut pas en poser, sauf en créant un
+            /// fichier, et elle interdirait à l'agent lui-même de l'ôter.
+            fn unlist(&self, name: &OsStr) -> io::Result<()> {
+                /// `struct attrlist` : `ATTR_BIT_MAP_COUNT`, puis `ATTR_CMN_EXTENDED_SECURITY`.
+                const WHAT: [u32; 6] = [5, 0x0040_0000, 0, 0, 0, 0];
+                /// Où commence la liste et sa taille, puis `struct kauth_filesec` : sa marque, deux
+                /// identifiants vides, et `KAUTH_FILESEC_NOACL`.
+                const NONE: [u32; 13] = [8, 44, 0x012c_c16d, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 0];
+                const NO_FOLLOW: u32 = 1;
+                let (what, none) = (WHAT.as_ptr().cast(), NONE.as_ptr().cast());
+                // SAFETY : une chaîne et deux constantes, lues seulement, dont la taille est dite.
+                let done =
+                    |folder, name| unsafe { setattrlistat(folder, name, what, none, size_of_val(&NONE), NO_FOLLOW) };
+                self.call(name, done).map(drop)
             }
 
             /// Le fichier `name`, ni à travers un lien, ni en attendant : ouvrir un tube ou un
@@ -341,7 +359,11 @@ mod thorough {
 
             pub(super) fn remove_file(&self, name: &OsStr) -> io::Result<()> {
                 // SAFETY : une chaîne qui vit jusqu'au retour, lue seulement.
-                self.call(name, |folder, name| unsafe { unlinkat(folder, name, 0) }).map(drop)
+                let remove = || self.call(name, |folder, name| unsafe { unlinkat(folder, name, 0) }).map(drop);
+                match remove() {
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied && self.unlist(name).is_ok() => remove(),
+                    done => done,
+                }
             }
 
             pub(super) fn remove_dir(&self, name: &OsStr) -> io::Result<()> {

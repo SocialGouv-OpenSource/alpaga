@@ -5,6 +5,8 @@
 ; s'y verrouille contre l'effacement.
 (allow file-read* file-write* (subpath (param "DOSSIER")))
 (deny file-write-flags file-write-acl)
+; Le dossier lui-même ne se retire pas, ni ne se remplace par un lien.
+(deny file-write-create file-write-unlink (literal (param "DOSSIER")))
 
 ; Le service de modèles, les certificats, la résolution des noms.
 (allow file-read*

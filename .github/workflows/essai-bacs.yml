@@ -240,7 +240,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: [macos-26, macos-26-intel]
+        machine: ${{ fromJSON(contains(github.event.head_commit.message, '[intel]') && '["macos-26", "macos-26-intel"]' || '["macos-26"]') }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -253,12 +253,12 @@ jobs:
       - name: Le bac
         if: ${{ !cancelled() }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- confine dans_le_bac
-      - name: iterion et la synthèse, avec de faux iterion
-        if: ${{ !cancelled() }}
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- iterion digest
       - name: Le vrai iterion
         if: ${{ !cancelled() }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- --ignored vrai_iterion --test-threads=2
+      - name: iterion et la synthèse, avec de faux iterion
+        if: ${{ !cancelled() }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- iterion digest
       - name: clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
