@@ -103,6 +103,7 @@ mod thorough {
                 Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
                 DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SetFileSecurityW,
             },
+            Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, SetFileAttributesW},
         },
         core::HSTRING,
     };
@@ -110,8 +111,9 @@ mod thorough {
     use super::super::confine;
     use crate::storage::random_hex;
 
-    /// Au-delà, le chemin d'un dossier est trop long : Windows le relit en entier à chaque geste.
-    const LONG: usize = 4_096;
+    /// Ce qu'un dossier peut ajouter au chemin de `folder` : au-delà, il est trop profond. Windows
+    /// relit tout le chemin à chaque geste.
+    const LONG: usize = 500;
 
     /// Vide `folder`, puis le retire. Le temps se compte du début.
     pub(super) fn clear(folder: &Path, patience: Duration) -> Result<()> {
@@ -129,7 +131,7 @@ mod thorough {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
             top => top.or_else(|_| absolute(folder))?,
         };
-        let (mut here, prefix, mut raised) = (top.clone(), random_hex(8)?, 0);
+        let (mut here, prefix, mut raised) = (top.clone(), random_hex(8)?, Some(0));
         // Pour chaque dossier commencé, ceux qui restent à vider.
         let mut levels = vec![clearing.read(&here)?];
         while let Some(level) = levels.last_mut() {
@@ -141,11 +143,12 @@ mod thorough {
                 continue;
             };
             here.push(name);
-            if here.as_os_str().len() > LONG {
-                // Il remonte tout en haut, où il se videra à son tour.
-                let new = OsString::from(format!("{prefix}-{raised}"));
-                if fs::rename(&here, top.join(&new)).is_ok() {
-                    raised += 1;
+            if let Some(rank) = raised.filter(|_| here.as_os_str().len() > top.as_os_str().len() + LONG) {
+                // Il remonte tout en haut, où il se videra à son tour. Un refus coûte cher, et se
+                // répéterait à chaque niveau.
+                let new = OsString::from(format!("{prefix}-{rank}"));
+                raised = fs::rename(&here, top.join(&new)).is_ok().then_some(rank + 1);
+                if raised.is_some() {
                     here.pop();
                     levels[0].push(new);
                     continue;
@@ -202,16 +205,18 @@ mod thorough {
         }
     }
 
-    /// Remplace les droits de `folder` par `rights`. Rien ne change pour ce qu'il contient :
-    /// qui peut tout faire dans un dossier peut l'en ôter.
+    /// Remplace les droits de `folder` par `rights`, et lève la lecture seule, qui le garderait.
+    /// Rien ne change pour ce qu'il contient : qui peut tout faire dans un dossier peut l'en ôter.
     fn open(folder: &Path, rights: &HSTRING) -> io::Result<()> {
         let mut read = PSECURITY_DESCRIPTOR::default();
         // SAFETY : deux chaînes qui vivent jusqu'au retour ; `read` est rendu après son dernier usage.
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(rights, SDDL_REVISION_1, &mut read, None)?;
-            let done = SetFileSecurityW(&HSTRING::from(folder), DACL_SECURITY_INFORMATION, read).ok();
+            let folder = HSTRING::from(folder);
+            let done = SetFileSecurityW(&folder, DACL_SECURITY_INFORMATION, read).ok();
             LocalFree(Some(HLOCAL(read.0)));
-            Ok(done?)
+            done?;
+            Ok(SetFileAttributesW(&folder, FILE_ATTRIBUTE_NORMAL)?)
         }
     }
 
