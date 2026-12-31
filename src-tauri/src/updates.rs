@@ -6,9 +6,12 @@
 //! Rien ne s'installe sans le clic « Installer et redémarrer » : la mise à jour
 //! est proposée, jamais imposée.
 //!
-//! Un seul canal (#753) : la version marquée « Latest », seule vue par
-//! `releases/latest/download`. Chaque version publiée l'est ; le canal des
+//! Un seul canal (#753) pour l'app publiée : la version marquée « Latest », seule
+//! vue par `releases/latest/download`. Chaque version publiée l'est ; le canal des
 //! versions de test, lu par l'API GitHub, a été retiré avec son réglage.
+//! « Alpaga Essai » (#1704), une autre app, lit le sien, à une adresse fixe, et
+//! n'accepte qu'un numéro d'essai plus récent. Aucune des deux ne lit l'adresse
+//! de l'autre.
 //!
 //! L'archive téléchargée n'est installée que si sa signature correspond à la clé
 //! publique de `tauri.conf.json` (`plugins.updater.pubkey`). Le greffon ne
@@ -36,6 +39,28 @@ use tauri::AppHandle;
 /// Le `latest.json` de la version marquée « Latest ». Un brouillon et une
 /// pré-version n'y sont jamais.
 const STABLE: &str = "https://github.com/SocialGouv-OpenSource/alpaga/releases/latest/download/latest.json";
+
+/// Le `latest.json` d'« Alpaga Essai » : celui d'une pré-version au tag fixe
+/// « essai » (`essai.yml`), jamais marquée « Latest ».
+const TRIAL_FEED: &str = "https://github.com/SocialGouv-OpenSource/alpaga/releases/download/essai/latest.json";
+
+/// L'adresse que lit l'app d'identifiant `identifier`, et si elle n'accepte que
+/// des numéros d'essai. Rien pour une autre compilation (essai de la voix) :
+/// elle ne se met pas à jour.
+fn feed(identifier: &str) -> Option<(&'static str, bool)> {
+    match identifier {
+        "fr.gouv.social.alpaga" => Some((STABLE, false)),
+        "fr.gouv.social.alpaga.essai" => Some((TRIAL_FEED, true)),
+        _ => None,
+    }
+}
+
+/// Un numéro d'essai : « 0.4.31-essai.2 ».
+fn trial_number(version: &str) -> bool {
+    version
+        .split_once("-essai.")
+        .is_some_and(|(_, number)| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+}
 
 /// Version proposée à l'interface.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -209,7 +234,7 @@ mod desktop {
     use tauri_plugin_updater::{Update, UpdaterExt};
     use url::Url;
 
-    use super::{Available, MacOs, Mode, Progress, STABLE, mode_of, needs, system};
+    use super::{Available, MacOs, Mode, Progress, feed, mode_of, needs, system, trial_number};
 
     /// Délai pour lire `latest.json`.
     const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -223,7 +248,7 @@ mod desktop {
 
     pub fn mode() -> Mode {
         mode_of(
-            cfg!(debug_assertions) || crate::identite::TRIAL,
+            cfg!(debug_assertions) || feed(crate::identite::IDENTIFIER).is_none(),
             cfg!(target_os = "linux"),
             std::env::var_os("APPIMAGE").is_some(),
         )
@@ -236,25 +261,41 @@ mod desktop {
     }
 
     pub async fn check(app: &AppHandle) -> Result<Option<Available>> {
-        if !supported() {
+        let Some((endpoint, trial)) = feed(crate::identite::IDENTIFIER).filter(|_| supported()) else {
             return Ok(None);
-        }
-        find(app, STABLE, system()).await
+        };
+        find(app, endpoint, system(), trial).await
     }
 
     /// Lit le `latest.json` de `endpoint` et garde la mise à jour trouvée pour
     /// `install`. L'adresse n'est un paramètre que pour les essais, qui lisent
-    /// un serveur local (#912) : l'app ne passe que `STABLE`, par `check`, et
-    /// rien ne permet de la changer dans une app publiée. `system` : le macOS de
-    /// ce Mac. Une version qu'il n'ouvrirait pas est rendue, mais pas gardée :
-    /// rien ne peut donc l'installer.
-    async fn find<R: Runtime>(app: &AppHandle<R>, endpoint: &str, system: Option<MacOs>) -> Result<Option<Available>> {
-        let builder = app.updater_builder().endpoints(vec![Url::parse(endpoint)?])?.timeout(CHECK_TIMEOUT);
+    /// un serveur local (#912) : l'app ne passe que celle de `feed`, par
+    /// `check`, et rien ne permet de la changer dans une app publiée. `system` :
+    /// le macOS de ce Mac. Une version qu'il n'ouvrirait pas est rendue, mais pas
+    /// gardée : rien ne peut donc l'installer. `trial` : seul un numéro d'essai
+    /// plus récent que celui, d'essai aussi, qui tourne est proposé. Une version
+    /// d'essai construite à la main, sans numéro d'essai, reste donc en place.
+    async fn find<R: Runtime>(
+        app: &AppHandle<R>,
+        endpoint: &str,
+        system: Option<MacOs>,
+        trial: bool,
+    ) -> Result<Option<Available>> {
+        let mut builder = app.updater_builder().endpoints(vec![Url::parse(endpoint)?])?.timeout(CHECK_TIMEOUT);
         // Windows (#713) : l'installateur attend la fin de ce processus avant
         // de remplacer l'app (`nsis/hooks.nsh`). Sans cela, il la voyait encore
         // se fermer, renonçait, et l'agent restait sans Alpaga.
         #[cfg(windows)]
-        let builder = builder.installer_arg(format!("/ALPAGAPID={}", std::process::id()));
+        {
+            builder = builder.installer_arg(format!("/ALPAGAPID={}", std::process::id()));
+        }
+        if trial {
+            builder = builder.version_comparator(|current, release| {
+                trial_number(&current.to_string())
+                    && trial_number(&release.version.to_string())
+                    && release.version > current
+            });
+        }
         let updater = builder.build().context("vérification des mises à jour")?;
         let mut update = updater.check().await.context("recherche d'une mise à jour")?;
         let found = update.as_ref().map(|update| Available {
@@ -344,6 +385,7 @@ mod desktop {
 
         use super::*;
         use crate::updates::Needs;
+        use crate::updates::{STABLE, TRIAL_FEED};
 
         // Les vecteurs d'essai publics de tauri-plugin-updater 2.14 : une paire
         // de clés jetable, et la signature de l'archive `test` pour la version
@@ -441,7 +483,7 @@ mod desktop {
         #[tokio::test]
         async fn une_version_plus_recente_est_proposee() {
             let app = app("1.0.0");
-            let found = find(app.handle(), &serve("2.0.0", "Les nouveautés.", ARCHIVE), None).await.unwrap();
+            let found = find(app.handle(), &serve("2.0.0", "Les nouveautés.", ARCHIVE), None, false).await.unwrap();
             assert_eq!(
                 found,
                 Some(Available { version: "2.0.0".into(), notes: Some("Les nouveautés.".into()), needs: None })
@@ -449,7 +491,7 @@ mod desktop {
             assert_eq!(pending(app.handle()).unwrap().version, "2.0.0");
 
             // Des notes vides ne sont pas des notes.
-            let found = find(app.handle(), &serve("2.0.0", " \n", ARCHIVE), None).await.unwrap();
+            let found = find(app.handle(), &serve("2.0.0", " \n", ARCHIVE), None, false).await.unwrap();
             assert_eq!(found, Some(Available { version: "2.0.0".into(), notes: None, needs: None }));
         }
 
@@ -459,7 +501,7 @@ mod desktop {
         async fn la_meme_version_et_une_plus_ancienne_ne_sont_pas_proposees() {
             for installed in ["2.0.0", "2.0.1", "2.1.0-beta.1"] {
                 let app = app(installed);
-                let found = find(app.handle(), &serve("2.0.0", "", ARCHIVE), None).await.unwrap();
+                let found = find(app.handle(), &serve("2.0.0", "", ARCHIVE), None, false).await.unwrap();
                 assert_eq!(found, None, "version installée : {installed}");
                 let waiting = pending(app.handle()).err().map(|e| e.to_string());
                 assert_eq!(waiting.as_deref(), Some("aucune mise à jour en attente"));
@@ -474,9 +516,9 @@ mod desktop {
             let app = app("1.0.0");
             let with = |minimum| serve_with("2.0.0", "", ARCHIVE, SIGNATURE, minimum);
             // Une mise à jour possible, trouvée avant, ne reste pas en attente.
-            assert!(find(app.handle(), &with(None), Some((13, 6, 0))).await.unwrap().is_some());
+            assert!(find(app.handle(), &with(None), Some((13, 6, 0)), false).await.unwrap().is_some());
             assert!(pending(app.handle()).is_ok());
-            let found = find(app.handle(), &with(Some("14.0")), Some((13, 6, 0))).await.unwrap().unwrap();
+            let found = find(app.handle(), &with(Some("14.0")), Some((13, 6, 0)), false).await.unwrap().unwrap();
             assert_eq!(found.needs, Some(Needs { minimum: "14".into(), system: "13.6".into() }));
             assert!(pending(app.handle()).is_err());
 
@@ -487,7 +529,7 @@ mod desktop {
                 (None, Some((13, 6, 0))),
                 (Some("14.0"), None),
             ] {
-                let found = find(app.handle(), &with(minimum), system).await.unwrap().unwrap();
+                let found = find(app.handle(), &with(minimum), system, false).await.unwrap().unwrap();
                 assert_eq!(found.needs, None, "{minimum:?} {system:?}");
                 assert!(pending(app.handle()).is_ok(), "{minimum:?} {system:?}");
             }
@@ -497,8 +539,8 @@ mod desktop {
         #[tokio::test]
         async fn une_recherche_vide_oublie_la_mise_a_jour_en_attente() {
             let app = app("1.0.0");
-            assert!(find(app.handle(), &serve("2.0.0", "", ARCHIVE), None).await.unwrap().is_some());
-            assert!(find(app.handle(), &serve("1.0.0", "", ARCHIVE), None).await.unwrap().is_none());
+            assert!(find(app.handle(), &serve("2.0.0", "", ARCHIVE), None, false).await.unwrap().is_some());
+            assert!(find(app.handle(), &serve("1.0.0", "", ARCHIVE), None, false).await.unwrap().is_none());
             assert!(pending(app.handle()).is_err());
         }
 
@@ -508,7 +550,7 @@ mod desktop {
             let progress = Arc::new(Mutex::new(Vec::new()));
             let seen = progress.clone();
             app.listen("update-progress", move |event| seen.lock().unwrap().push(event.payload().to_owned()));
-            find(app.handle(), &serve("2.0.0", "", ARCHIVE), None).await.unwrap();
+            find(app.handle(), &serve("2.0.0", "", ARCHIVE), None, false).await.unwrap();
 
             let archive = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap();
             assert_eq!(archive, ARCHIVE);
@@ -520,7 +562,7 @@ mod desktop {
         #[tokio::test]
         async fn une_archive_mal_signee_est_refusee() {
             let app = app("1.0.0");
-            find(app.handle(), &serve("2.0.0", "", b"archive falsifiee"), None).await.unwrap();
+            find(app.handle(), &serve("2.0.0", "", b"archive falsifiee"), None, false).await.unwrap();
 
             let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
             assert_eq!(refused.to_string(), "installation de la mise à jour");
@@ -536,7 +578,7 @@ mod desktop {
         #[tokio::test]
         async fn une_archive_signee_pour_une_autre_version_est_refusee() {
             let app = app("2.0.1");
-            assert!(find(app.handle(), &serve("3.0.0", "", ARCHIVE), None).await.unwrap().is_some());
+            assert!(find(app.handle(), &serve("3.0.0", "", ARCHIVE), None, false).await.unwrap().is_some());
 
             let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
             let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
@@ -552,7 +594,7 @@ mod desktop {
         #[tokio::test]
         async fn une_signature_sans_numero_de_version_est_refusee() {
             let app = app_trusting("1.0.0", PUBKEY_UNVERSIONED);
-            find(app.handle(), &serve_signed("2.0.0", "", ARCHIVE, SIGNATURE_UNVERSIONED), None).await.unwrap();
+            find(app.handle(), &serve_signed("2.0.0", "", ARCHIVE, SIGNATURE_UNVERSIONED), None, false).await.unwrap();
 
             let refused = download(app.handle(), &pending(app.handle()).unwrap()).await.unwrap_err();
             let cause = refused.downcast_ref::<tauri_plugin_updater::Error>();
@@ -569,6 +611,45 @@ mod desktop {
             let updater = updater.as_object().unwrap();
             let allowed = ["pubkey", "requireSignedVersion", "windows"];
             assert!(updater.keys().all(|key| allowed.contains(&key.as_str())), "{:?}", updater.keys());
+        }
+
+        /// L'app publiée ne lit jamais l'adresse de l'essai, ni l'essai celle
+        /// de l'app publiée (#1704).
+        #[test]
+        fn chaque_app_ne_lit_que_son_adresse() {
+            let identifier = |config: &str| {
+                let config: serde_json::Value = serde_json::from_str(config).unwrap();
+                config["identifier"].as_str().unwrap().to_owned()
+            };
+            let published = identifier(include_str!("../tauri.conf.json"));
+            let trial = identifier(include_str!("../tauri.essai.conf.json"));
+            assert_eq!(feed(&published), Some((STABLE, false)));
+            assert_eq!(feed(&trial), Some((TRIAL_FEED, true)));
+            assert!(TRIAL_FEED.starts_with("https://github.com/SocialGouv-OpenSource/alpaga/releases/download/essai/"));
+            assert!(!TRIAL_FEED.contains("/releases/latest/"));
+            assert_eq!(feed(&identifier(include_str!("../tauri.essai-voix.conf.json"))), None);
+        }
+
+        /// Une version d'essai n'accepte qu'un numéro d'essai plus récent.
+        #[tokio::test]
+        async fn un_essai_n_accepte_qu_un_essai_plus_recent() {
+            for (current, announced, offered) in [
+                ("0.4.31-essai.1", "0.4.31-essai.2", true),
+                ("0.4.31-essai.1", "0.4.32-essai.1", true),
+                ("0.4.31-essai.2", "0.4.32-essai.1", true),
+                ("0.4.31-essai.9", "0.4.31-essai.10", true),
+                ("0.4.31-essai.2", "0.4.31-essai.1", false),
+                ("0.4.31-essai.2", "0.4.31-essai.2", false),
+                ("0.4.32-essai.1", "0.4.31-essai.2", false),
+                ("0.4.31-essai.1", "0.4.31", false),
+                ("0.4.31-essai.1", "0.4.32", false),
+                // Construite à la main : pas de numéro d'essai.
+                ("0.4.30", "0.4.31-essai.1", false),
+            ] {
+                let app = app(current);
+                let found = find(app.handle(), &serve(announced, "", ARCHIVE), None, true).await.unwrap();
+                assert_eq!(found.is_some(), offered, "{current} → {announced}");
+            }
         }
 
         #[test]

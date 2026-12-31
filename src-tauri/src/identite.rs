@@ -16,8 +16,8 @@ pub const IDENTIFIER: &str = match option_env!("ALPAGA_IDENTIFIANT") {
     None => PUBLISHED,
 };
 
-/// Une version d'essai : elle ne se met pas à jour, et son icône de la barre
-/// des menus porte un mot.
+/// Une version d'essai : son icône de la barre des menus porte un mot. Elle ne
+/// lit jamais les mises à jour de l'app publiée (`updates.rs`).
 #[cfg_attr(any(mobile, sans_tauri), allow(dead_code))]
 pub const TRIAL: bool = IDENTIFIER.len() != PUBLISHED.len();
 
