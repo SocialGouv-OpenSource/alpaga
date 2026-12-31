@@ -34,7 +34,8 @@ export type SessionState =
    * de la personne, sans ouvrir la session. Aucun autre champ : l’écran ne dépend de rien du compte.
    */
   | { kind: "rescue" }
-  | { kind: "needsRecovery"; userId: string; error?: string | null }
+  /** `otherServer` : comme pour `ready`, l’écran ne parle pas de Tchap (#1726). */
+  | { kind: "needsRecovery"; userId: string; error?: string | null; otherServer?: boolean }
   /**
    * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
    * même vérifié, il ne déchiffre pas l’ancien historique sans la clé de récupération.

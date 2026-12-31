@@ -2977,7 +2977,8 @@ export const loginPassword = (address: string, user: string, password: string): 
   backend.loginPassword(address, user, password).then(() => null, errorText);
 
 /** La session est sur un serveur hors Tchap (#1179). */
-export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.session.otherServer;
+export const onOtherServer = ({ session }: State) =>
+  (session.kind === "ready" || session.kind === "needsRecovery") && !!session.otherServer;
 
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 

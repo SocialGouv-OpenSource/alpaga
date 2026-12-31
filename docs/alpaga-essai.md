@@ -24,7 +24,7 @@ L’écran « Vérifiez cette session » s’affiche. Sans cette étape, les anc
 - **Avec la clé.** Choisissez « Saisir ma clé de récupération », collez-la, puis « Vérifier cette session ».
 - **Avec Element.** Ouvrez Element sur un appareil déjà vérifié. Dans Alpaga Essai, choisissez « Vérifier avec un autre appareil », acceptez la demande dans Element, comparez les emojis, puis confirmez des deux côtés (« Ils correspondent » dans Alpaga Essai). La demande peut aussi partir d’Element : Alpaga Essai l’affiche alors, avec « Accepter » et « Refuser ».
 
-Ces écrans parlent de Tchap : ici, lisez « Element ». Si vous avez choisi « Plus tard », « Vérifier cette session » reste dans le menu de votre compte.
+Si vous avez choisi « Plus tard », « Vérifier cette session » reste dans le menu de votre compte.
 
 ## Ce qui ne marche pas encore
 
