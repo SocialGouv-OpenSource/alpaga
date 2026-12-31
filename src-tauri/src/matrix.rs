@@ -384,6 +384,8 @@ struct Active {
     timelines: HashMap<String, TimelineHandle>,
     /// Canaux et fils en train de s'ouvrir (#1549).
     openings: HashMap<String, Weak<Opening>>,
+    /// Appel en cours (widget et salon), gardé abonné (#1161, `appel/abonnement.rs`).
+    call: Option<(String, OwnedRoomId)>,
     /// Fichiers des canaux (#671) : un Timeline à part, fils compris, que le
     /// panneau « Fichiers » fait remonter. Gardé pour la séance.
     files: HashMap<String, Arc<Timeline>>,
@@ -1185,6 +1187,7 @@ impl MatrixService {
             tasks,
             timelines: HashMap::new(),
             openings: HashMap::new(),
+            call: None,
             files: HashMap::new(),
             store_dir,
             passphrase,
@@ -3414,7 +3417,10 @@ impl MatrixService {
             // Abonnement au salon ouvert, comme dans Element X : la
             // synchronisation y envoie plus de messages récents et l'état
             // affiché à l'écran, dont la liste des messages épinglés.
-            active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
+            // Celui de l'appel en cours reste : poser des abonnements remplace les précédents.
+            let call = active.call.as_ref().map(|(_, call)| &**call);
+            let rooms: Vec<&RoomId> = [room.room_id()].into_iter().chain(call).collect();
+            active.sync.room_list_service().set_room_subscriptions(&rooms).await;
             self.spawn_in_session(self.clone().refresh_threads(room.clone()));
             self.spawn_in_session(self.clone().open_pins(room.clone()));
             if !self.on_other_server()
@@ -3486,6 +3492,7 @@ impl MatrixService {
             }
             if thread_root.is_none()
                 && let Ok(id) = RoomId::parse(&room_id)
+                && active.call.as_ref().is_none_or(|(_, call)| *call != id)
             {
                 active.sync.room_list_service().remove_room_subscriptions(&[&id]);
             }

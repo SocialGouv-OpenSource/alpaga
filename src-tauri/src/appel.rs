@@ -895,6 +895,9 @@ pub async fn join(
         });
     }
 
+    // Avant que la page ne lise le salon : un arrivant doit y être connu.
+    service.call_follow(&widget_id, &prepared.room).await;
+
     let opening = Opening {
         integration: &CALL_TAB,
         url: prepared.url.to_string(),
@@ -906,6 +909,7 @@ pub async fn join(
     };
     if let Err(error) = coque::open(&app, opening) {
         take(&widget_id);
+        service.call_unfollow(&widget_id).await;
         return match error {
             OpenError::AlreadyOpen => Ok(Joining::DejaOuvert),
             error => Err(format!("L’onglet d’appel ne s’est pas ouvert\u{a0}: {error}")),
@@ -1512,6 +1516,7 @@ async fn close(app: AppHandle, call: Call) {
     tracing::info!("appel : fin (présences à retirer par le moteur : {})", call.progress.seats.len());
     coque::close(&app, CALL_TAB.key);
     let service = app.state::<Arc<MatrixService>>().inner().clone();
+    service.call_unfollow(&call.widget_id).await;
     end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, LEAVE_DELAY).await;
 }
 
