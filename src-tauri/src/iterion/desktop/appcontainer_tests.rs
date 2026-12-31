@@ -295,14 +295,15 @@ fn ce_qu_iterion_ferme_s_efface() {
     child.wait().unwrap();
     told(&said);
     let container = packages().unwrap().join(child._container.name.to_os_string());
-    let closed =
-        |place: &Path| fs::read_dir(place.join("0-fermé")).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
-    assert!(closed(&bench.inside.0) && closed(&container.join("AC").join("Temp")), "témoin : fermés à l'agent");
+    for place in [&bench.inside.0, &container.join("AC").join("Temp")] {
+        let refused = fs::read_dir(place.join("0-fermé")).map(|_| "ouvert").map_err(|e| e.kind());
+        assert_eq!(refused, Err(io::ErrorKind::PermissionDenied), "témoin : fermé à l'agent, {place:?}");
+    }
     let started = Instant::now();
     drop(child);
     assert!(started.elapsed() < ENDING, "effacé sans attendre la limite");
     assert!(!container.exists());
-    leftovers::erase(&[bench.inside.0.clone()]).unwrap();
+    leftovers::erase(std::slice::from_ref(&bench.inside.0)).unwrap();
     assert!(!bench.inside.0.exists());
 }
 
@@ -380,7 +381,3 @@ fn la_ligne_de_commande_se_relit_a_l_identique() {
     let line = String::from_utf16(&line(&command)).unwrap();
     assert_eq!(line, "\"C:\\a b\\iterion.exe\" \"dit \\\"oui\\\"\" \"X:\\\\\" \"\" \"\\\\\" \"é=1\"\0");
 }
-
-#[path = "sondes_windows.rs"]
-#[allow(clippy::all)]
-mod sondes;

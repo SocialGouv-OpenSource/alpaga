@@ -11,7 +11,13 @@ Copy-Item $Essai C:\essai\essai.exe
 param([string]$Suite)
 $j = 'C:\essai\journal\essais.txt'
 $qui = whoami /groups | Select-String 'S-1-16-\d+'
-"compte $env:USERNAME, $env:LOCALAPPDATA, intégrité $($qui.Matches[0].Value), administrateur $([bool](whoami /groups | Select-String 'S-1-5-32-544'))" | Out-File $j -Encoding utf8
+"compte $(whoami), $([Environment]::GetFolderPath('LocalApplicationData')), intégrité $($qui.Matches[0].Value), administrateur $([bool](whoami /groups | Select-String 'S-1-5-32-544'))" | Out-File $j -Encoding utf8
+# Les variables sont encore celles de qui a créé ce compte : celles-ci viennent de Windows.
+$env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
+$env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+$env:TEMP = $env:TMP = Join-Path $env:LOCALAPPDATA 'Temp'
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 $env:RUST_TEST_THREADS = '4'
 cmd /c "C:\essai\essai.exe $Suite >> $j 2>&1"
 "code $LASTEXITCODE" | Out-File $j -Append -Encoding utf8

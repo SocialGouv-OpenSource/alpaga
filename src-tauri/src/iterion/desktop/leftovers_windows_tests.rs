@@ -59,25 +59,27 @@ fn un_dossier_ferme_s_efface() {
     fs::create_dir(&folder).unwrap();
     trap(&folder);
     assert!(fs::remove_dir_all(&folder).is_err(), "témoin : l'effacement ordinaire n'y arrive pas");
-    erase(&[folder.clone()]).unwrap();
+    erase(std::slice::from_ref(&folder)).unwrap();
     assert!(!folder.exists());
 }
 
-/// Ce qui résiste, ici un fichier tenu, est une erreur et n'arrête pas le reste.
+/// Ce qui résiste, ici des fichiers tenus, est une erreur et n'arrête pas le reste, où que ce
+/// soit dans l'ordre.
 #[test]
 fn ce_qui_resiste_n_arrete_pas_le_reste() {
     let dir = Dir::new();
     let folder = dir.0.join("reste");
-    for name in ["0", "1"] {
+    for name in ["0", "1", "2"] {
         fs::create_dir_all(folder.join(name)).unwrap();
         fs::write(folder.join(name).join("message"), "en clair").unwrap();
     }
-    let held = fs::File::options().read(true).share_mode(0).open(folder.join("0").join("message")).unwrap();
-    assert!(erase(&[folder.clone()]).is_err());
+    let held = ["0", "2"]
+        .map(|name| fs::File::options().read(true).share_mode(0).open(folder.join(name).join("message")).unwrap());
+    assert!(erase(std::slice::from_ref(&folder)).is_err());
     let left: Vec<_> = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).collect();
-    assert_eq!(left, ["0"]);
+    assert_eq!(left, ["0", "2"]);
     drop(held);
-    erase(&[folder.clone()]).unwrap();
+    erase(std::slice::from_ref(&folder)).unwrap();
     assert!(!folder.exists());
 }
 
@@ -98,7 +100,7 @@ fn un_lien_ne_se_suit_pas() {
     assert!(read(&folder, &link.join("garde"), 100).is_err());
     // Fermé, il fait passer par l'effacement qui rouvre.
     trap(&folder);
-    erase(&[folder.clone()]).unwrap();
+    erase(std::slice::from_ref(&folder)).unwrap();
     assert!(!folder.exists());
     assert_eq!(fs::read(witness.join("garde")).unwrap(), "à l'agent".as_bytes());
 }

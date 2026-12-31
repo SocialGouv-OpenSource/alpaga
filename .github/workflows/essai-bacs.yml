@@ -343,7 +343,7 @@ jobs:
         shell: pwsh
         run: |
           $dit = cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --no-run 2>&1 | Out-String
-          prototypes/mini/compte.ps1 (Join-Path src-tauri ([regex]::Match($dit, '\((\S+\.exe)\)').Groups[1].Value)) --ignored vrai_iterion --test-threads=2
+          prototypes/mini/compte.ps1 ([regex]::Match($dit, '\((\S+\.exe)\)').Groups[1].Value) --ignored vrai_iterion --test-threads=2
       - name: clippy
         if: ${{ !cancelled() }}
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
