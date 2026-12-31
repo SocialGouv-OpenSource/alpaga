@@ -13,6 +13,17 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.31 — 31 décembre 2026
+
+- **Vérifier un appareil.** Quand vous lancez une vérification depuis un autre de vos appareils, Alpaga vous la montre. Vous l’acceptez ou la refusez, puis vous comparez les emojis.
+- **Votre rôle dans un canal.** Si votre rôle change pendant que vous êtes dans un canal, Alpaga en tient compte tout de suite pour épingler, supprimer un message ou gérer les membres. Si le serveur refuse un changement dans « Membres », Alpaga vous le dit même si vous avez fermé le panneau.
+- **Réunion Visio.** La fenêtre vérifie d’abord si le canal a déjà une salle, avant de vous proposer d’en lancer une. Les lecteurs d’écran annoncent la recherche et son résultat.
+- **Téléphone.** Les actions d’un message proposent « Épingler au canal », et la feuille du canal a « Messages épinglés ».
+  - La feuille du canal propose aussi de rejoindre la réunion Visio du canal, ou d’en lancer une.
+  - L’onglet « Compte » a la liste de vos brouillons.
+  - Quand vous touchez un message dans « Messages enregistrés » ou « Rappels », son canal s’affiche directement.
+- **Linux.** Le composant qui relie Alpaga à votre bureau passe à sa version corrigée.
+
 ## 0.4.30 — 28 décembre 2026
 
 - **Envoi des messages.** Vos messages arrivent dans l’ordre où vous les envoyez, même quand le premier contient un lien avec aperçu. Si un message est refusé, son texte revient sans effacer ce que vous avez commencé à écrire. Si un envoi prend du temps, « Envoi en cours… » s’affiche près de la zone de saisie.
