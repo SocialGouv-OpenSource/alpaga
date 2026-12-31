@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 
 /// Le temps d'effacer des dossiers de travail, compté pour chacun du premier progrès, qui
 /// vient au plus tard après le même temps, sauf si lire un dossier énorme en prend plus.
@@ -29,16 +29,9 @@ const PATIENCE: Duration = Duration::from_secs(30);
 pub(super) fn read(folder: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
     let below = path.strip_prefix(folder)?;
     ensure!(below.components().all(|part| matches!(part, Component::Normal(_))), "hors du dossier");
-    let (_held, path) = reach(folder, below)?;
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    // Ni à travers un lien, ni en attendant : ouvrir un tube ou un terminal peut ne
-    // jamais rendre la main.
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, thorough::PLAIN);
-    ensure!(fs::symlink_metadata(&path)?.is_file(), "pas un fichier");
-    let file = options.open(&path)?;
-    ensure!(file.metadata()?.is_file(), "pas un fichier");
+    let Some(file) = reach(folder, below)?.filter(|file| file.metadata().is_ok_and(|found| found.is_file())) else {
+        bail!("pas un fichier")
+    };
     let mut content = Vec::new();
     file.take(limit + 1).read_to_end(&mut content)?;
     ensure!(content.len() as u64 <= limit, "plus long que prévu");
@@ -79,8 +72,9 @@ fn clear(folder: &Path, _patience: Duration) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn reach(folder: &Path, below: &Path) -> Result<((), PathBuf)> {
-    Ok(((), folder.join(below)))
+fn reach(folder: &Path, below: &Path) -> Result<Option<fs::File>> {
+    let path = folder.join(below);
+    Ok(if fs::symlink_metadata(&path)?.is_file() { Some(fs::File::open(path)?) } else { None })
 }
 
 /// L'effacement ordinaire (`fs::remove_dir_all`), qu'une arborescence piégée n'arrête
@@ -94,9 +88,9 @@ fn reach(folder: &Path, below: &Path) -> Result<((), PathBuf)> {
 mod thorough {
     use std::{
         ffi::{OsStr, OsString},
-        fs::{self, Permissions},
+        fs::{self, File},
         io::{self, ErrorKind},
-        os::unix::fs::{MetadataExt, PermissionsExt},
+        os::unix::fs::MetadataExt,
         path::{Path, PathBuf},
         time::{Duration, Instant},
     };
@@ -104,8 +98,6 @@ mod thorough {
     use anyhow::{Context, Result, bail, ensure};
 
     use crate::storage::random_hex;
-
-    pub(super) use held::{Held, PLAIN};
 
     /// Vide `folder`, puis le retire. Chaque essai avance.
     pub(super) fn clear(folder: &Path, patience: Duration) -> Result<()> {
@@ -115,100 +107,288 @@ mod thorough {
         Clearing { parent, tops, prefix, patience, last, until: None, progress: 0, left: None }.run()
     }
 
-    /// Un chemin vers `below`, sous `folder`, où aucun dossier n'est un lien. Il vaut
-    /// tant que le dossier rendu avec lui est tenu ouvert.
-    pub(super) fn reach(folder: &Path, below: &Path) -> Result<(Held, PathBuf)> {
-        let mut held = Held::hold(folder, true)?;
+    /// Le fichier `below`, sous `folder`, sans passer par un lien. Rien si ce n'est pas un
+    /// fichier.
+    pub(super) fn reach(folder: &Path, below: &Path) -> Result<Option<File>> {
+        let mut held = Held::hold(folder)?;
         for name in below.parent().into_iter().flatten() {
-            held = Held::hold(&held.at(name), false)?;
+            held = held.enter(name)?;
         }
-        let path = held.at(below.file_name().unwrap_or_default());
-        Ok((held, path))
+        Ok(held.file(below.file_name().unwrap_or_default())?)
     }
 
-    /// Un dossier que rien ne remplace : le renommer ou mettre un lien à sa place ne
-    /// change pas celui où l'on travaille. `hold` le prend sans droit de le lire : il
-    /// peut avoir été fermé à l'agent lui-même.
-    #[cfg(target_os = "linux")]
-    mod held {
-        use std::{
-            fs::{File, OpenOptions},
-            io,
-            os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
-            path::{Path, PathBuf},
-        };
-
-        /// Ouvrir un fichier ni à travers un lien, ni en attendant.
-        pub(in super::super) const PLAIN: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
-
-        /// Tenu ouvert, et nommé par son descripteur.
-        pub(in super::super) struct Held(File);
-
-        impl Held {
-            pub(super) fn hold(path: &Path, follow: bool) -> io::Result<Self> {
-                let flags = libc::O_PATH | libc::O_DIRECTORY | if follow { 0 } else { libc::O_NOFOLLOW };
-                OpenOptions::new().read(true).custom_flags(flags).open(path).map(Self)
-            }
-
-            pub(super) fn path(&self) -> PathBuf {
-                Path::new("/proc/self/fd").join(self.0.as_raw_fd().to_string())
-            }
-        }
-    }
-
-    /// Le même, sur Mac, qui n'a ni `/proc` ni `O_PATH`.
-    #[cfg(target_os = "macos")]
-    mod held {
-        use std::{
-            fs,
-            io::{self, ErrorKind},
-            os::unix::fs::MetadataExt,
-            path::{Path, PathBuf},
-        };
-
-        /// `O_NOFOLLOW | O_NONBLOCK` : ouvrir un fichier ni à travers un lien, ni en attendant.
-        pub(in super::super) const PLAIN: i32 = 0x100 | 0x4;
-
-        /// Nommé par son disque et son numéro : `/.vol/<disque>/<numéro>` mène à lui, où
-        /// qu'il soit. APFS ne redonne jamais un numéro.
-        pub(in super::super) struct Held(u64, u64);
-
-        impl Held {
-            pub(super) fn hold(path: &Path, follow: bool) -> io::Result<Self> {
-                let found = if follow { fs::metadata(path) } else { fs::symlink_metadata(path) }?;
-                if !found.is_dir() {
-                    return Err(ErrorKind::NotADirectory.into());
-                }
-                Ok(Self(found.dev(), found.ino()))
-            }
-
-            pub(super) fn path(&self) -> PathBuf {
-                PathBuf::from(format!("/.vol/{}/{}", self.0, self.1))
-            }
-        }
-    }
+    /// Un dossier tenu ouvert : le renommer ou mettre un lien à sa place ne change
+    /// pas celui où l'on travaille. Chaque geste y prend le nom d'une entrée, jamais un
+    /// chemin.
+    pub(super) struct Held(File);
 
     impl Held {
-        /// Le dossier à `path`, jamais à travers un dernier lien, rouvert à l'agent.
-        pub(super) fn open(path: &Path) -> io::Result<Self> {
-            let held = Self::hold(path, false)?;
-            fs::set_permissions(held.path(), Permissions::from_mode(0o700))?;
-            Ok(held)
-        }
-
-        fn at(&self, name: impl AsRef<OsStr>) -> PathBuf {
-            self.path().join(name.as_ref())
-        }
-
         /// Le dossier du dessus, si c'est toujours `id`, celui d'où l'on est venu : un
         /// programme qui déplacerait celui-ci nous ferait remonter ailleurs.
         pub(super) fn above(&self, id: (u64, u64)) -> io::Result<Option<Self>> {
-            let above = Self::hold(&self.at(".."), false)?;
+            let above = self.enter("..".as_ref())?;
             Ok((above.id()? == id).then_some(above))
         }
 
         pub(super) fn id(&self) -> io::Result<(u64, u64)> {
-            fs::metadata(self.path()).map(|found| (found.dev(), found.ino()))
+            self.0.metadata().map(|found| (found.dev(), found.ino()))
+        }
+    }
+
+    /// Linux nomme un dossier ouvert : `/proc/self/fd/<numéro>`. Il l'ouvre aussi sans
+    /// droit de le lire (`O_PATH`), car iterion peut l'avoir fermé à l'agent lui-même.
+    #[cfg(target_os = "linux")]
+    mod system {
+        use std::{
+            ffi::{OsStr, OsString},
+            fs::{self, File, OpenOptions, Permissions},
+            io,
+            os::{
+                fd::AsRawFd,
+                unix::fs::{OpenOptionsExt, PermissionsExt},
+            },
+            path::{Path, PathBuf},
+        };
+
+        use super::Held;
+
+        fn folder(path: &Path, flags: i32) -> io::Result<Held> {
+            OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | flags).open(path).map(Held)
+        }
+
+        impl Held {
+            /// Le dossier à `path`.
+            pub(in super::super) fn hold(path: &Path) -> io::Result<Self> {
+                folder(path, 0)
+            }
+
+            fn path(&self) -> PathBuf {
+                Path::new("/proc/self/fd").join(self.0.as_raw_fd().to_string())
+            }
+
+            fn at(&self, name: &OsStr) -> PathBuf {
+                self.path().join(name)
+            }
+
+            /// Le dossier `name`, jamais à travers un lien.
+            pub(super) fn enter(&self, name: &OsStr) -> io::Result<Self> {
+                folder(&self.at(name), libc::O_NOFOLLOW)
+            }
+
+            /// Le même, rouvert à l'agent.
+            pub(in super::super) fn open(&self, name: &OsStr) -> io::Result<Self> {
+                let held = self.enter(name)?;
+                fs::set_permissions(held.path(), Permissions::from_mode(0o700))?;
+                Ok(held)
+            }
+
+            /// Le fichier `name`, ni à travers un lien, ni en attendant : ouvrir un tube ou un
+            /// terminal peut ne jamais rendre la main.
+            pub(super) fn file(&self, name: &OsStr) -> io::Result<Option<File>> {
+                if !fs::symlink_metadata(self.at(name))?.is_file() {
+                    return Ok(None);
+                }
+                let mut options = OpenOptions::new();
+                options.read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+                options.open(self.at(name)).map(Some)
+            }
+
+            /// Ses entrées, et si chacune est un dossier.
+            pub(super) fn entries(&self) -> io::Result<impl Iterator<Item = io::Result<(OsString, bool)>>> {
+                let kind = |entry: fs::DirEntry| Ok((entry.file_name(), entry.file_type()?.is_dir()));
+                Ok(fs::read_dir(self.path())?.map(move |entry| entry.and_then(kind)))
+            }
+
+            pub(super) fn remove_file(&self, name: &OsStr) -> io::Result<()> {
+                fs::remove_file(self.at(name))
+            }
+
+            pub(super) fn remove_dir(&self, name: &OsStr) -> io::Result<()> {
+                fs::remove_dir(self.at(name))
+            }
+
+            pub(super) fn rename(&self, name: &OsStr, place: &Path) -> io::Result<()> {
+                fs::rename(self.at(name), place)
+            }
+        }
+    }
+
+    /// macOS ne nomme pas un dossier ouvert : `/.vol/<disque>/<numéro>` redevient un chemin,
+    /// qu'un lien peut détourner. Les gestes passent donc par les appels POSIX qui
+    /// partent d'un dossier ouvert.
+    #[cfg(target_os = "macos")]
+    mod system {
+        use std::{
+            ffi::{CString, OsStr, OsString, c_char, c_int, c_void},
+            fs::{File, OpenOptions, Permissions},
+            io::{self, ErrorKind},
+            os::{
+                fd::{AsRawFd, FromRawFd, IntoRawFd},
+                unix::{
+                    ffi::{OsStrExt, OsStringExt},
+                    fs::{OpenOptionsExt, PermissionsExt},
+                },
+            },
+            path::Path,
+        };
+
+        use super::Held;
+
+        /// `O_DIRECTORY`, `O_NOFOLLOW`, `O_NONBLOCK` et `O_CLOEXEC`.
+        const FOLDER: c_int = 0x0010_0000;
+        const NO_LINK: c_int = 0x0100;
+        const NO_WAIT: c_int = 0x0004;
+        const OURS: c_int = 0x0100_0000;
+        /// `AT_FDCWD`, `AT_SYMLINK_NOFOLLOW` et `AT_REMOVEDIR`.
+        const ANYWHERE: c_int = -2;
+        const LINK_ITSELF: c_int = 0x0020;
+        const REMOVE_FOLDER: c_int = 0x0080;
+        /// `ELOOP` : un lien, là où l'on n'en suit pas. `ENOTDIR`, que Linux rend alors.
+        const LINK: i32 = 62;
+        const NOT_A_FOLDER: i32 = 20;
+
+        /// `struct dirent`, dont le nom ne tient que `length` octets.
+        #[repr(C)]
+        struct Entry {
+            number: u64,
+            position: u64,
+            size: u16,
+            length: u16,
+            kind: u8,
+            name: [u8; 1024],
+        }
+
+        unsafe extern "C" {
+            fn openat(folder: c_int, name: *const c_char, flags: c_int, ...) -> c_int;
+            fn unlinkat(folder: c_int, name: *const c_char, flags: c_int) -> c_int;
+            fn renameat(from: c_int, name: *const c_char, to: c_int, place: *const c_char) -> c_int;
+            fn fchmodat(folder: c_int, name: *const c_char, mode: u16, flags: c_int) -> c_int;
+            #[cfg_attr(target_arch = "x86_64", link_name = "fdopendir$INODE64")]
+            fn fdopendir(folder: c_int) -> *mut c_void;
+            #[cfg_attr(target_arch = "x86_64", link_name = "readdir$INODE64")]
+            fn readdir(reading: *mut c_void) -> *const Entry;
+            fn closedir(reading: *mut c_void) -> c_int;
+        }
+
+        /// Ce qu'un appel a rendu : un nombre, ou moins un et l'erreur du système.
+        fn done(result: c_int) -> io::Result<c_int> {
+            if result < 0 { Err(io::Error::last_os_error()) } else { Ok(result) }
+        }
+
+        impl Held {
+            /// Le dossier à `path`.
+            pub(in super::super) fn hold(path: &Path) -> io::Result<Self> {
+                OpenOptions::new().read(true).custom_flags(FOLDER).open(path).map(Self)
+            }
+
+            fn call(&self, name: &OsStr, call: impl FnOnce(c_int, *const c_char) -> c_int) -> io::Result<c_int> {
+                let name = CString::new(name.as_bytes())?;
+                done(call(self.0.as_raw_fd(), name.as_ptr()))
+            }
+
+            fn openat(&self, name: &OsStr, flags: c_int) -> io::Result<File> {
+                // SAFETY : une chaîne qui vit jusqu'au retour, lue seulement.
+                let opened = self.call(name, |folder, name| unsafe { openat(folder, name, flags | NO_LINK | OURS) })?;
+                // SAFETY : il vient d'être ouvert pour nous.
+                Ok(unsafe { File::from_raw_fd(opened) })
+            }
+
+            /// Le dossier `name`, jamais à travers un lien.
+            pub(super) fn enter(&self, name: &OsStr) -> io::Result<Self> {
+                match self.openat(name, FOLDER) {
+                    Err(e) if e.raw_os_error() == Some(LINK) => Err(io::Error::from_raw_os_error(NOT_A_FOLDER)),
+                    folder => folder.map(Self),
+                }
+            }
+
+            /// Le même, rouvert à l'agent.
+            pub(in super::super) fn open(&self, name: &OsStr) -> io::Result<Self> {
+                let held = match self.enter(name) {
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+                        // SAFETY : une chaîne qui vit jusqu'au retour, lue seulement.
+                        self.call(name, |folder, name| unsafe { fchmodat(folder, name, 0o700, LINK_ITSELF) })?;
+                        self.enter(name)?
+                    }
+                    held => held?,
+                };
+                held.0.set_permissions(Permissions::from_mode(0o700))?;
+                Ok(held)
+            }
+
+            /// Le fichier `name`, ni à travers un lien, ni en attendant : ouvrir un tube ou un
+            /// terminal peut ne jamais rendre la main.
+            pub(super) fn file(&self, name: &OsStr) -> io::Result<Option<File>> {
+                match self.openat(name, NO_WAIT) {
+                    Err(e) if e.raw_os_error() == Some(LINK) => Ok(None),
+                    file => file.map(Some),
+                }
+            }
+
+            /// Ses entrées, et si chacune est un dossier.
+            pub(super) fn entries(&self) -> io::Result<Entries> {
+                // Rouvert : la lecture a sa propre position.
+                let folder = self.openat(".".as_ref(), FOLDER)?.into_raw_fd();
+                // SAFETY : la lecture prend ce dossier, ouvert pour elle.
+                let reading = unsafe { fdopendir(folder) };
+                if reading.is_null() {
+                    let refused = io::Error::last_os_error();
+                    // SAFETY : la lecture ne l'a pas pris.
+                    drop(unsafe { File::from_raw_fd(folder) });
+                    return Err(refused);
+                }
+                Ok(Entries(reading))
+            }
+
+            pub(super) fn remove_file(&self, name: &OsStr) -> io::Result<()> {
+                // SAFETY : une chaîne qui vit jusqu'au retour, lue seulement.
+                self.call(name, |folder, name| unsafe { unlinkat(folder, name, 0) }).map(drop)
+            }
+
+            pub(super) fn remove_dir(&self, name: &OsStr) -> io::Result<()> {
+                // SAFETY : une chaîne qui vit jusqu'au retour, lue seulement.
+                self.call(name, |folder, name| unsafe { unlinkat(folder, name, REMOVE_FOLDER) }).map(drop)
+            }
+
+            pub(super) fn rename(&self, name: &OsStr, place: &Path) -> io::Result<()> {
+                let place = CString::new(place.as_os_str().as_bytes())?;
+                // SAFETY : deux chaînes qui vivent jusqu'au retour, lues seulement.
+                self.call(name, |folder, name| unsafe { renameat(folder, name, ANYWHERE, place.as_ptr()) }).map(drop)
+            }
+        }
+
+        /// Une lecture en cours. Une erreur au milieu la finit : le dossier, pas vide, résiste
+        /// alors à son retrait.
+        pub(super) struct Entries(*mut c_void);
+
+        impl Iterator for Entries {
+            type Item = io::Result<(OsString, bool)>;
+
+            fn next(&mut self) -> Option<Self::Item> {
+                loop {
+                    // SAFETY : la lecture est ouverte ; une entrée vaut jusqu'à la suivante, et son
+                    // nom a la longueur qu'elle dit.
+                    let (name, kind) = unsafe {
+                        let entry = readdir(self.0);
+                        if entry.is_null() {
+                            return None;
+                        }
+                        let name = (&raw const (*entry).name).cast::<u8>();
+                        (std::slice::from_raw_parts(name, usize::from((*entry).length)), (*entry).kind)
+                    };
+                    if name == b"." || name == b".." {
+                        continue;
+                    }
+                    // `DT_DIR`, ou `DT_UNKNOWN`, qu'un disque réseau peut rendre : l'ouvrir le dira.
+                    return Some(Ok((OsString::from_vec(name.to_vec()), matches!(kind, 4 | 0))));
+                }
+            }
+        }
+
+        impl Drop for Entries {
+            fn drop(&mut self) {
+                // SAFETY : ouverte par `entries`, fermée une seule fois.
+                unsafe { closedir(self.0) };
+            }
         }
     }
 
@@ -258,17 +438,17 @@ mod thorough {
         /// pile, ni les fichiers ouverts, ni la longueur des chemins ne dépendent de sa
         /// profondeur.
         fn pass(&mut self) -> Result<()> {
-            let mut here = Held::hold(self.parent, true)?;
+            let mut here = Held::hold(self.parent)?;
             let id = here.id().context("dossier des lancements illisible")?;
             let mut levels = vec![Level { name: OsString::new(), id, folders: self.tops.clone() }];
             while let Some(level) = levels.last_mut() {
                 if let Some(name) = level.folders.pop() {
                     self.on_time()?;
-                    let inside = match Held::open(&here.at(&name)) {
+                    let inside = match here.open(&name) {
                         Ok(inside) => inside,
                         // Changé en fichier ou en lien depuis sa lecture.
                         Err(e) if e.kind() == ErrorKind::NotADirectory => {
-                            self.after(fs::remove_file(here.at(&name)));
+                            self.after(here.remove_file(&name));
                             continue;
                         }
                         Err(e) => {
@@ -278,7 +458,7 @@ mod thorough {
                     };
                     // Trop profond pour un essai : coupé là, ce qui est au-dessus peut partir.
                     let deep = levels.len() > 1 && self.last.elapsed() >= self.patience;
-                    if let Some(piece) = deep.then(|| self.cut(&here.at(&name))).flatten() {
+                    if let Some(piece) = deep.then(|| self.cut(&here, &name)).flatten() {
                         levels[0].folders.push(piece);
                     } else {
                         here = inside;
@@ -290,12 +470,21 @@ mod thorough {
                 levels.pop();
                 let Some(above) = levels.last() else { break };
                 self.on_time()?;
-                if let Some(up) = here.above(above.id)? {
+                let up = match here.above(above.id) {
+                    // Sur Mac, un dossier ôté n'a plus de dossier du dessus : un autre effacement
+                    // avance, et le tour suivant prend ce qu'il laisse.
+                    Err(e) if e.kind() == ErrorKind::NotFound => {
+                        self.after(Ok(()));
+                        None
+                    }
+                    up => up?,
+                };
+                if let Some(up) = up {
                     here = up;
-                    self.after(fs::remove_dir(here.at(name)));
+                    self.after(here.remove_dir(&name));
                 } else {
                     self.after(Err(io::Error::other("déplacé sous nos pas")));
-                    here = Held::hold(self.parent, true)?;
+                    here = Held::hold(self.parent)?;
                     levels.truncate(1);
                 }
             }
@@ -310,7 +499,7 @@ mod thorough {
         /// Ôte les fichiers et les liens de `here`, et relève ses dossiers.
         fn read(&mut self, here: &Held, name: OsString) -> Result<Level> {
             let mut level = Level { name, id: here.id()?, folders: Vec::new() };
-            let entries = match fs::read_dir(here.path()) {
+            let entries = match here.entries() {
                 Ok(entries) => entries,
                 Err(e) => {
                     self.after(Err(e));
@@ -318,10 +507,10 @@ mod thorough {
                 }
             };
             for entry in entries {
-                match entry.and_then(|entry| Ok((entry.file_type()?.is_dir(), entry))) {
-                    Ok((true, entry)) => level.folders.push(entry.file_name()),
-                    Ok((false, entry)) => {
-                        self.after(fs::remove_file(entry.path()));
+                match entry {
+                    Ok((name, true)) => level.folders.push(name),
+                    Ok((name, false)) => {
+                        self.after(here.remove_file(&name));
                         self.on_time()?;
                     }
                     Err(e) => self.after(Err(e)),
@@ -330,19 +519,19 @@ mod thorough {
             Ok(level)
         }
 
-        /// Met le dossier `path` dans celui des lancements, où un prochain ménage le
+        /// Met le dossier `name` de `here` dans celui des lancements, où un prochain ménage le
         /// trouve aussi, et rend son nouveau nom. Rien si le système refuse.
-        fn cut(&mut self, path: &Path) -> Option<OsString> {
-            let name = OsString::from(format!("{}-{}", self.prefix, self.progress));
-            let place = self.parent.join(&name);
-            fs::rename(path, &place).ok()?;
+        fn cut(&mut self, here: &Held, name: &OsStr) -> Option<OsString> {
+            let new = OsString::from(format!("{}-{}", self.prefix, self.progress));
+            let place = self.parent.join(&new);
+            here.rename(name, &place).ok()?;
             self.after(Ok(()));
             // Changé en fichier au dernier moment, un prochain ménage ne le verrait pas.
             if !fs::symlink_metadata(&place).is_ok_and(|found| found.is_dir()) {
                 self.after(fs::remove_file(place));
             }
-            self.tops.push(name.clone());
-            Some(name)
+            self.tops.push(new.clone());
+            Some(new)
         }
 
         /// Après avoir voulu ôter une entrée. Déjà partie, elle n'est pas une erreur : un

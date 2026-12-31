@@ -759,9 +759,10 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
         }
         std::thread::sleep(super::POLL);
     }
-    // Fini sans être relevé (`exited`) : il l'est maintenant, ses sorties fermées.
+    // Fini sans être relevé (`exited`) : il l'est maintenant, ses sorties fermées, et ce
+    // qu'il aurait laissé tourner s'arrête avec lui.
     if end == End::Exited {
-        child.wait().context("attente d'iterion")?;
+        super::stop(&mut child);
     }
     Ok(Exit {
         end,

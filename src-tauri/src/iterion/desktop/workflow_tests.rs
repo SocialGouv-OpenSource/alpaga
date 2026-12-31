@@ -1432,6 +1432,18 @@ fi
         assert_eq!(entries(&parent), Vec::<String>::new(), "rien ne reste du lancement");
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_descendant_qui_se_tait_ne_survit_pas_au_lancement() {
+        let dir = Dir::new();
+        let pid = dir.0.join("pid");
+        let output = json!({ "nothing": true, "title": "", "points": [] });
+        let left = sleeping(&pid).replace("sleep 120 &", "sleep 120 > /dev/null 2>&1 &").replace("wait\n", "");
+        let asked = launching_script(&dir, &format!("{left}{}", finishing("digest", &output)));
+        assert_eq!(launch(asked, Handle::new(), LIMIT).await.unwrap(), Outcome::Finished(output));
+        assert!(pid.exists(), "témoin : le descendant a été lancé");
+        until("le descendant du faux iterion arrêté", || !running(&pid));
+    }
+
     #[test]
     fn un_descendant_qui_garde_la_sortie_ne_fait_pas_attendre_le_lancement() {
         let dir = Dir::new();
@@ -1591,7 +1603,7 @@ mod conteneur {
         let container = packages.join(format!("alpaga.iterion.essai-{}", std::process::id()));
         fs::create_dir_all(&container).unwrap();
         let held = container.join("tenu");
-        let held = fs::File::options().write(true).create(true).share_mode(0).open(held).unwrap();
+        let held = fs::File::options().write(true).create_new(true).share_mode(0).open(held).unwrap();
         // Tant qu'un autre essai lance iterion, le ménage laisse les conteneurs.
         loop {
             fs::create_dir(dir.0.join("reste")).unwrap();

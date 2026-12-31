@@ -175,9 +175,8 @@ fn resisting<T>(message: &Path, _goes: &Path, work: impl FnOnce() -> T) -> T {
 #[test]
 fn un_dossier_change_en_lien_ne_s_ouvre_pas() {
     let bench = Bench::new();
-    let link = bench.folder.join("dossier");
-    symlink(&bench.witness, &link).unwrap();
-    assert!(thorough::Held::open(&link).is_err());
+    symlink(&bench.witness, bench.folder.join("dossier")).unwrap();
+    assert!(thorough::Held::hold(&bench.folder).unwrap().open("dossier".as_ref()).is_err());
     bench.erased();
 }
 
@@ -187,8 +186,8 @@ fn un_dossier_deplace_ne_fait_pas_remonter_ailleurs() {
     let bench = Bench::new();
     let from = bench.folder.join("départ");
     fs::create_dir_all(from.join("dedans")).unwrap();
-    let id = thorough::Held::open(&from).unwrap().id().unwrap();
-    let inside = thorough::Held::open(&from.join("dedans")).unwrap();
+    let above = thorough::Held::hold(&from).unwrap();
+    let (id, inside) = (above.id().unwrap(), above.open("dedans".as_ref()).unwrap());
     assert_eq!(inside.above(id).unwrap().expect("témoin : pas encore déplacé").id().unwrap(), id);
     fs::rename(from.join("dedans"), bench.folder.join("ailleurs")).unwrap();
     assert!(inside.above(id).unwrap().is_none());

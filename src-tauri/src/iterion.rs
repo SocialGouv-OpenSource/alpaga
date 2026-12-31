@@ -653,6 +653,8 @@ mod desktop {
             }
             std::thread::sleep(POLL);
         }
+        // Ce qu'il aurait laissé tourner s'arrête avec lui. Déjà fini, il garde son code.
+        stop(&mut child);
         let status = child.wait().context("attente d'iterion")?;
         Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
     }
@@ -1238,6 +1240,23 @@ mod desktop {
             let stopping = Instant::now();
             while running(&pid) {
                 assert!(stopping.elapsed() < Duration::from_secs(10), "le descendant {pid} tourne encore");
+                std::thread::sleep(POLL);
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_la_fin_les_descendants_d_iterion_sont_arretes_aussi() {
+            let dir = Dir::new("descendants-a-la-fin");
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
+            // Ses sorties fermées, rien ne dit que le descendant tourne encore.
+            command.args(["-c", "sleep 30 > /dev/null 2>&1 & echo $! > descendant; exit 3"]);
+            let done = run(command, Duration::from_secs(60)).unwrap();
+            assert_eq!(done.status.code(), Some(3), "le code d'iterion, pas celui d'un arrêt");
+            let pid = fs::read_to_string(dir.0.join("descendant")).unwrap().trim().to_owned();
+            let started = Instant::now();
+            while running(&pid) {
+                assert!(started.elapsed() < Duration::from_secs(10), "le descendant {pid} tourne encore");
                 std::thread::sleep(POLL);
             }
         }
