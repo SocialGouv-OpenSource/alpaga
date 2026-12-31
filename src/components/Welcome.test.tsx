@@ -5,7 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Backend } from "../lib/types";
+import type { Backend, SessionState } from "../lib/types";
 
 const engine = vi.hoisted(() => ({
   /** Ce que le fichier du poste permet. */
@@ -40,8 +40,8 @@ vi.mock("../lib/tauri", () => ({
     ) as unknown as Backend,
 }));
 
-const { LoginScreen } = await import("./Welcome");
-const { getState } = await import("../lib/store");
+const { LoginScreen, RecoveryScreen } = await import("./Welcome");
+const { getState, setState } = await import("../lib/store");
 const { DEFAULT_SERVER, TCHAP_SERVERS } = await import("../lib/servers");
 
 const PASSWORD = "mot-de-passe-fictif";
@@ -131,5 +131,46 @@ describe("autre serveur (#1179)", () => {
 
     await act(async () => button("Retour")!.click());
     expect(text()).toContain("Votre serveur Tchap");
+  });
+});
+
+describe("vérification de la session (#1726)", () => {
+  const ouvrir = async (otherServer: boolean) => {
+    const session: SessionState = { kind: "needsRecovery", userId: "@a:exemple.test", otherServer };
+    setState({ session, verification: null });
+    document.body.innerHTML = "<div></div>";
+    root = createRoot(document.body.firstElementChild!);
+    await act(async () => root.render(<RecoveryScreen />));
+  };
+  /** L’écran, puis l’attente de l’autre appareil, puis la saisie de la clé. */
+  const textes = async () => {
+    const accueil = text();
+    await act(async () => setState({ verification: { stage: "requested" } }));
+    const attente = text();
+    await act(async () => setState({ verification: null }));
+    await act(async () => button("Saisir ma clé de récupération")!.click());
+    return { accueil, attente, cle: text() };
+  };
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    setState({ session: { kind: "loggedOut" }, verification: null });
+  });
+
+  it("hors de Tchap, aucun écran ne parle de Tchap", async () => {
+    await ouvrir(true);
+    const { accueil, attente, cle } = await textes();
+    expect(accueil).toContain("une autre session de votre compte, par exemple Element");
+    expect(attente).toContain("une autre session de votre compte, par exemple Element");
+    expect(cle).toContain("Elle commence par « Es »");
+    for (const ecran of [accueil, attente, cle]) expect(ecran).not.toContain("Tchap");
+  });
+
+  it("sur Tchap, les textes ne changent pas", async () => {
+    await ouvrir(false);
+    const { accueil, attente, cle } = await textes();
+    expect(accueil).toContain("depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple)");
+    expect(attente).toContain("Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur");
+    expect(attente).toContain("Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la demande.");
+    expect(cle).toContain("Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par");
   });
 });
