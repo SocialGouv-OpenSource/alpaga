@@ -150,7 +150,7 @@ Deux cas sortent de ce modèle :
   - La clé du service n’est écrite dans aucun fichier : iterion ne la reçoit que par son environnement.
 - **Limites.**
   - Le temps d’un lancement, les messages du lot sont lisibles par tout programme lancé par l’agent.
-  - Si l’app plante, ou si iterion ne rend pas la main à l’arrêt (5 secondes de patience, 2 à la sortie de l’app), le dossier peut rester jusqu’à l’ouverture de session suivante, « Désactiver et effacer » ou la déconnexion.
+  - Si l’app plante, si iterion ne rend pas la main à l’arrêt (5 secondes de patience, 2 à la sortie de l’app), ou si l’effacement ne finit pas en 30 secondes, ce dossier, ou ce qu’il en reste, peut rester jusqu’à l’ouverture de session suivante, « Désactiver et effacer » ou la déconnexion.
   - Si l’app plante ou est tuée pendant un lancement, rien n’arrête iterion : il peut survivre jusqu’à son propre délai (`--timeout 150s`), la clé du service dans son environnement, et encore écrire dans son dossier de travail.
   - Sous Windows, aucun droit n’est posé sur ce dossier, et l’arrêt ne touche qu’iterion, pas ses descendants.
   - Que le vrai iterion n’écrive la clé dans aucun fichier n’est gardé que par un essai lancé à la main (`vrai_iterion_n_ecrit_la_cle_dans_aucun_fichier`).
