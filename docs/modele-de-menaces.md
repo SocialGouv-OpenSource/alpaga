@@ -154,7 +154,7 @@ Deux cas sortent de ce modèle :
   - Si l’app plante ou est tuée pendant un lancement, rien n’arrête iterion : il peut survivre jusqu’à son propre délai (`--timeout 150s`), la clé du service dans son environnement, et encore écrire dans son dossier de travail.
   - Sous Windows, aucun droit n’est posé sur ce dossier, et l’arrêt ne touche qu’iterion, pas ses descendants.
   - Que le vrai iterion n’écrive la clé dans aucun fichier n’est gardé que par un essai lancé à la main (`vrai_iterion_n_ecrit_la_cle_dans_aucun_fichier`).
-- **À relire.** `Workdir`, `sweep`, `execute` et `blocking` dans `src-tauri/src/iterion/desktop/workflow.rs` ; `Slot::halt`, `digest_opened` et `digest_halted` dans `src-tauri/src/matrix/digest/run.rs` ; `teardown` dans `src-tauri/src/matrix.rs`.
+- **À relire.** `Workdir`, `sweep`, `execute` et `blocking` dans `src-tauri/src/iterion/desktop/workflow.rs` ; `src-tauri/src/iterion/desktop/leftovers.rs` ; `Slot::halt`, `digest_opened` et `digest_halted` dans `src-tauri/src/matrix/digest/run.rs` ; `teardown` dans `src-tauri/src/matrix.rs`.
 
 ### E. La chaîne de fabrication
 

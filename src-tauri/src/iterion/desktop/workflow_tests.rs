@@ -520,6 +520,25 @@ fn la_sortie_du_noeud_se_lit_dans_le_store_d_un_run_fini() {
     }
 }
 
+/// iterion ne peut pas lire ce fichier : Alpaga ne le lit pas pour lui.
+#[cfg(target_os = "linux")]
+#[test]
+fn un_lien_a_la_place_du_store_ne_mene_pas_dehors() {
+    let (dir, outside) = (Dir::new(), Dir::new());
+    let work = Workdir::create(&dir.0.join("digest-run")).unwrap();
+    let run = outside.0.join("runs").join("01a29d6a-14b6");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(run.join("run.json"), json!({ "checkpoint": { "outputs": { "digest": "dehors" } } }).to_string())
+        .unwrap();
+    fs::remove_dir(work.store()).unwrap();
+    std::os::unix::fs::symlink(&outside.0, work.store()).unwrap();
+    assert!(
+        work.store().join("runs").join("01a29d6a-14b6").join("run.json").is_file(),
+        "témoin : le lien mène au fichier"
+    );
+    assert_eq!(node_output(&work, "01a29d6a-14b6", "digest"), None);
+}
+
 #[test]
 fn ni_l_issue_ni_le_journal_ne_citent_le_texte_du_service() {
     let dir = Dir::new();
@@ -1089,6 +1108,25 @@ mod unix {
         let written = fs::read(&received).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&written).unwrap(), recipe, "la recette reçue par iterion");
         assert!(!String::from_utf8_lossy(&written).contains(KEY), "la clé n'est pas dans la recette");
+    }
+
+    /// Un iterion piégé dit qu'il a fini, met un lien à la place de sa sortie et
+    /// ferme à l'agent un dossier qui garde un message : l'issue est un échec, et
+    /// rien ne reste.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ce_qu_un_iterion_piege_laisse_ne_se_suit_pas_et_ne_reste_pas() {
+        let dir = Dir::new();
+        let output = json!({ "nothing": true, "title": "", "points": [] });
+        let trap = r#"mkdir -m 300 "$store/fermé" && echo message > "$store/fermé/message"
+mv "$store/runs/$id/run.json" "$store/ailleurs.json"
+ln -s "$store/ailleurs.json" "$store/runs/$id/run.json"
+"#;
+        let asked = launching_script(&dir, &format!("{}{trap}", finishing("digest", &output)));
+        let parent = asked.parent.clone();
+        let issue = launch(asked, Handle::new(), LIMIT).await.unwrap();
+        assert_eq!(issue, Outcome::Failed { status: Label::parse("finished"), code: None });
+        assert_eq!(entries(&parent), Vec::<String>::new());
     }
 
     #[test]

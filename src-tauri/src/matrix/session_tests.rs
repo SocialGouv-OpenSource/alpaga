@@ -308,6 +308,12 @@ impl Bench {
         self.seen.session.lock().unwrap().clone()
     }
 
+    /// Le poste n'a pas de trousseau (Linux).
+    #[cfg(target_os = "linux")]
+    pub(super) fn remove_keyring(&self) {
+        self.seen.no_keyring.store(true, Ordering::Relaxed);
+    }
+
     /// Le trousseau refuse de rendre ce qu'il a.
     pub(super) fn lock_keyring(&self) {
         self.seen.locked.store(true, Ordering::Relaxed);
@@ -1024,7 +1030,7 @@ async fn sans_trousseau_les_bases_non_rangees_partent() {
     bench.add_store("rangee-ailleurs");
     bench.add_store("non-rangee");
     fs::write(bench.stores_dir().join("non-rangee").join(super::UNSAVED_MARK), b"").unwrap();
-    bench.seen.no_keyring.store(true, Ordering::Relaxed);
+    bench.remove_keyring();
 
     bench.service.clone().restore().await;
     // Une information, pas une erreur (#589).
