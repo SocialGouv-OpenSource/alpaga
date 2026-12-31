@@ -41,6 +41,14 @@ pub fn probe(asked: &[OsString]) -> i32 {
             "prise" => socket(what),
             "programme" => program(what),
             "enfant" => child(what),
+            #[cfg(windows)]
+            "poser" => crate::session::put(what),
+            #[cfg(windows)]
+            "presse-papiers" => crate::session::clipboard(what),
+            #[cfg(windows)]
+            "fenetres" => crate::session::windows(),
+            #[cfg(windows)]
+            "registre" => crate::session::registry(what),
             other => Err(format!("demande inconnue : {other}")),
         };
         let (word, said) = match said {

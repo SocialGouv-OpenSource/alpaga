@@ -37,17 +37,19 @@ use windows::{
         },
         System::{
             JobObjects::{
-                CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_UILIMIT,
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_UI_RESTRICTIONS,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
-                JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
-                TerminateJobObject,
+                JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+                SetInformationJobObject, TerminateJobObject,
             },
             Pipes::CreatePipe,
             Threading::{
                 CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
                 EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, InitializeProcThreadAttributeList,
                 LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
                 UpdateProcThreadAttribute, WaitForSingleObject,
             },
@@ -79,6 +81,14 @@ struct Order {
     name: OsString,
     caps: Vec<OsString>,
     lpac: bool,
+    /// Les interdictions d'interface du travail.
+    interface: bool,
+    /// Aucun appel graphique (win32k).
+    silent: bool,
+    /// Aucun processus enfant.
+    childless: bool,
+    /// Le lanceur est lui-même dans un travail.
+    nested: bool,
     write: Vec<OsString>,
     /// Un nom de périphérique, `Q:` ou un mot, et le dossier où il mène.
     names: Vec<(OsString, OsString)>,
@@ -95,6 +105,10 @@ fn order(args: Vec<OsString>) -> Order {
         name: args.next().expect("nom du conteneur"),
         caps: vec![],
         lpac: false,
+        interface: false,
+        silent: false,
+        childless: false,
+        nested: false,
         write: vec![],
         names: vec![],
         read: vec![],
@@ -108,6 +122,10 @@ fn order(args: Vec<OsString>) -> Order {
         match arg.to_str().expect("option lisible") {
             "--cap" => order.caps.push(value()),
             "--lpac" => order.lpac = true,
+            "--interface" => order.interface = true,
+            "--sans-graphique" => order.silent = true,
+            "--sans-enfant" => order.childless = true,
+            "--dans-un-travail" => order.nested = true,
             "--ecrire" => order.write.push(value()),
             "--nom" => {
                 let pair = value().into_string().expect("nom lisible");
@@ -267,7 +285,7 @@ unsafe fn pipe() -> Result<(File, OwnedHandle)> {
 }
 
 /// Un travail qui emporte tous ses processus quand on le ferme.
-unsafe fn job() -> Result<OwnedHandle> {
+unsafe fn job(interface: bool) -> Result<OwnedHandle> {
     unsafe {
         let job = CreateJobObjectW(None, PCWSTR::null())?;
         let owned = OwnedHandle::from_raw_handle(job.0);
@@ -279,6 +297,12 @@ unsafe fn job() -> Result<OwnedHandle> {
             (&raw const limits).cast(),
             size_of_val(&limits) as u32,
         )?;
+        if interface {
+            // Poignées, presse-papiers (lire, écrire), réglages, écran, atomes, bureau, session.
+            let limits = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictionsClass: JOB_OBJECT_UILIMIT(0xFF) };
+            let size = size_of_val(&limits) as u32;
+            SetInformationJobObject(job, JobObjectBasicUIRestrictions, (&raw const limits).cast(), size)?;
+        }
         Ok(owned)
     }
 }
@@ -389,16 +413,30 @@ unsafe fn confined(order: &Order) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         }];
         let ((mut stdout, stdout_write), (mut stderr, stderr_write)) = (pipe()?, pipe()?);
         let inherited = [HANDLE(stdout_write.as_raw_handle()), HANDLE(stderr_write.as_raw_handle())];
-        let job = job()?;
+        let around = job(false)?;
+        if order.nested {
+            AssignProcessToJobObject(HANDLE(around.as_raw_handle()), GetCurrentProcess())?;
+        }
+        let job = job(order.interface)?;
         let jobs = [HANDLE(job.as_raw_handle())];
         // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
         let less = [1u32];
-        let mut attributes = Attributes::new(4)?;
+        // PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON
+        let silent = [1u64 << 28];
+        // PROCESS_CREATION_CHILD_PROCESS_RESTRICTED
+        let childless = [1u32];
+        let mut attributes = Attributes::new(6)?;
         attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;
         attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
         attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
         if order.lpac {
             attributes.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &less)?;
+        }
+        if order.silent {
+            attributes.set(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &silent)?;
+        }
+        if order.childless {
+            attributes.set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childless)?;
         }
         let mut startup = STARTUPINFOEXW { lpAttributeList: attributes.list(), ..Default::default() };
         startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
