@@ -29,7 +29,8 @@ pub enum SessionState {
     /// Connecté, première synchronisation en cours.
     Syncing { user_id: String },
     /// Cette session doit être déverrouillée avec la clé de récupération.
-    NeedsRecovery { user_id: String, error: Option<String> },
+    /// `other_server` : comme pour `Ready`, l'écran ne parle pas de Tchap (#1726).
+    NeedsRecovery { user_id: String, error: Option<String>, other_server: bool },
     /// Prêt.
     /// `keys_missing` : le compte a une sauvegarde des clés que cet appareil
     /// ne sait pas ouvrir (#551) ; la clé de récupération y donne accès.

@@ -1355,7 +1355,11 @@ impl MatrixService {
             && matches!(recovery, RecoveryState::Enabled | RecoveryState::Incomplete);
         if needs_key {
             if !matches!(current, SessionState::NeedsRecovery { .. }) {
-                self.set_state(SessionState::NeedsRecovery { user_id: me.user_id, error: None });
+                self.set_state(SessionState::NeedsRecovery {
+                    user_id: me.user_id,
+                    error: None,
+                    other_server: self.on_other_server(),
+                });
             }
         } else {
             self.set_state(SessionState::Ready {
@@ -1431,6 +1435,7 @@ impl MatrixService {
                     self.set_state(SessionState::NeedsRecovery {
                         user_id: me.user_id,
                         error: Some(refusal.message().into()),
+                        other_server: self.on_other_server(),
                     });
                 }
                 Err(anyhow!(refusal.message()))
