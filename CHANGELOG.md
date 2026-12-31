@@ -13,7 +13,7 @@ de description à la version publiée.
 
 ## À venir
 
-## 0.4.31 — 31 décembre 2026
+## 0.4.32 — 31 décembre 2026
 
 - **Vérifier un appareil.** Quand vous lancez une vérification depuis un autre de vos appareils, Alpaga vous la montre. Vous l’acceptez ou la refusez, puis vous comparez les emojis.
 - **Votre rôle dans un canal.** Si votre rôle change pendant que vous êtes dans un canal, Alpaga en tient compte tout de suite pour épingler, supprimer un message ou gérer les membres. Si le serveur refuse un changement dans « Membres », Alpaga vous le dit même si vous avez fermé le panneau.
