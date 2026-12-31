@@ -110,6 +110,11 @@ impl Bounds {
             script: script(engine),
         })
     }
+
+    /// Le programme à lancer : iterion lui-même, que le fil de son lancement confine.
+    pub(super) fn program(&self) -> Command {
+        Command::new(&self.engine)
+    }
 }
 
 /// Les valeurs que `envs` donne à `name`, quelle que soit la casse du nom.

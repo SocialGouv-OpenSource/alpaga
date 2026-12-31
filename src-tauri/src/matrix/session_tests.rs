@@ -309,7 +309,7 @@ impl Bench {
     }
 
     /// Le poste n'a pas de trousseau (Linux).
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) fn remove_keyring(&self) {
         self.seen.no_keyring.store(true, Ordering::Relaxed);
     }

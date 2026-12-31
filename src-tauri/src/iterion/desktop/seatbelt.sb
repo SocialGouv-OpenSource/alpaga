@@ -1,0 +1,57 @@
+; Le bac d'iterion sous macOS (#1315). Tout est refusé, sauf ce qui est nommé ici et
+; dans la suite que `seatbelt.rs` choisit selon le lancement.
+; Paramètres : MOTEUR (iterion), DOSSIER (là où il travaille).
+(version 1)
+(deny default)
+; Ouvert malgré ce refus, tant qu'on ne le nomme pas.
+(deny process-info* process-info-codesignature file-map-executable iokit-get-properties nvram*)
+; Ces appels se ferment par leur numéro, faute d'une opération qui le fasse à coup sûr.
+; `getfsstat` (18, 347 et 426) rend la liste des disques, et `searchfs` (225) cherche un nom sur
+; tout un disque. `fsgetpath` (217 et 427), `getattrlist` (220) et `getattrlistat` (476) rendent
+; le chemin d'un fichier à partir de son seul numéro.
+; Un dossier ou un programme s'ouvre aussi par son seul numéro, sans le lire. Son chemin ne se
+; demande donc pas non plus : ni par `fgetattrlist` (228), ni par `F_GETPATH` et ses deux
+; variantes, qu'un vieux macOS ne sait pas refuser.
+(deny syscall-unix (syscall-number 18 217 220 225 228 347 426 427 476))
+(when (defined? 'system-fcntl)
+  (deny system-fcntl (fcntl-command 50 71 102)))
+
+; `sandbox-exec` devient iterion, qui ne lance rien : rien ne lui survit.
+(allow process-exec (literal (param "MOTEUR")))
+(allow signal (target self))
+(allow process-info* process-info-codesignature (target self))
+
+; Ce que le système dit de la machine et de lui-même, et rien des autres programmes :
+; `kern.procargs2` donnerait leurs arguments et leur environnement.
+(allow sysctl-read
+  (sysctl-name-prefix "hw.")
+  (sysctl-name-prefix "kern.os")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.version")
+  (sysctl-name "sysctl.proc_translated"))
+
+; Les dossiers par où passent ses chemins, sans leur contenu. Tout permettre ici lui
+; donnerait aussi le nom de chaque fichier de l'agent, à partir de son seul numéro.
+(allow file-read-metadata
+  (path-ancestors (param "MOTEUR"))
+  (path-ancestors (param "DOSSIER"))
+  (literal "/etc")
+  (literal "/tmp")
+  (literal "/var")
+  (literal "/private/etc")
+  (literal "/private/etc/localtime"))
+
+; Ce qu'un programme Go lit du système pour démarrer.
+(allow file-read*
+  (literal "/")
+  (literal (param "MOTEUR"))
+  (subpath "/usr/lib")
+  (subpath "/System/Library")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/private/var/db/dyld")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom"))
+(allow file-write-data (literal "/dev/null"))
+(allow file-map-executable (literal (param "MOTEUR")) (subpath "/usr/lib") (subpath "/System/Library"))

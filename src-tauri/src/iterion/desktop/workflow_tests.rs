@@ -521,7 +521,7 @@ fn la_sortie_du_noeud_se_lit_dans_le_store_d_un_run_fini() {
 }
 
 /// iterion ne peut pas lire ce fichier : Alpaga ne le lit pas pour lui.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn un_lien_a_la_place_du_store_ne_mene_pas_dehors() {
     let (dir, outside) = (Dir::new(), Dir::new());
@@ -996,6 +996,37 @@ pub(crate) async fn real_engine() -> PathBuf {
     engine.await.clone()
 }
 
+/// Un lancement du vrai iterion : le vrai workflow, sur un message.
+#[cfg(unix)]
+async fn really_launching(dir: &Dir, service: Service) -> Launch {
+    let recipe = json!({
+        "name": "alpaga_digest_run", "workflow_ref": { "name": "alpaga_digest" },
+        "preset_vars": {
+            "messages_json": [{ "id": "m1", "channel": "Équipe produit", "author": "Camille", "mine": "non",
+                "time": "2026-12-21T09:12:00Z", "text": "La mise en production est fixée à jeudi 14 h." }],
+            "instruction_json": { "consigne": "Ce qui demande une action" }, "recent_json": [],
+            "nonce": "00112233445566778899aabbccddeeff",
+        },
+        "budget": { "max_duration": "3m", "max_tokens": 200_000 },
+    });
+    let asked = launching(real_engine().await, dir.0.join("digest-run"), service);
+    Launch { bot: include_str!("../../matrix/digest/digest.bot"), recipe, ..asked }
+}
+
+/// Un vrai serveur en https, depuis le bac : son nom se résout, et le système juge son
+/// certificat. GitHub, d'où vient déjà iterion, répond qu'il n'a pas de tel service ; un
+/// certificat refusé finirait au délai (`TIMEOUT`).
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+async fn vrai_iterion_joint_un_service_en_https() {
+    let dir = Dir::new();
+    let asked = really_launching(&dir, Service::new("https://api.github.com".to_owned(), KEY.to_owned())).await;
+    let outcome = launch(asked, Handle::new(), Duration::from_secs(90)).await.unwrap();
+    let failed = Outcome::Failed { status: Label::parse("failed"), code: Label::parse("MODEL_UNAVAILABLE") };
+    assert_eq!(outcome, failed);
+}
+
 /// Un lancement dont le dossier de travail reste : ce qu'iterion y a laissé
 /// se lit avant l'effacement. Pour les essais sur le vrai binaire.
 #[cfg(unix)]
@@ -1082,7 +1113,6 @@ mod unix {
 
     /// Un workflow se lance dans le bac : iterion finit, mais ce qu'il tente
     /// d'écrire hors de son dossier n'existe pas. Le même geste, hors du bac, réussit.
-    #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn le_workflow_tourne_dans_le_bac() {
         let (dir, outside) = (Dir::new(), Dir::new());
@@ -1113,7 +1143,7 @@ mod unix {
     /// Un iterion piégé dit qu'il a fini, met un lien à la place de sa sortie et
     /// ferme à l'agent un dossier qui garde un message : l'issue est un échec, et
     /// rien ne reste.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ce_qu_un_iterion_piege_laisse_ne_se_suit_pas_et_ne_reste_pas() {
         let dir = Dir::new();
@@ -1175,6 +1205,21 @@ ln -s "$store/ailleurs.json" "$store/runs/$id/run.json"
         for file in [work.bot(), work.recipe(), work.cwd().join(".env")] {
             assert_eq!(mode(&file), 0o600, "{file:?}");
         }
+    }
+
+    /// Un dossier personnel derrière un lien : iterion n'a pas le droit de suivre ce lien, et
+    /// ne reçoit que le vrai chemin.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn le_dossier_de_travail_a_son_vrai_chemin() {
+        let dir = Dir::new();
+        let link = dir.0.join("lien");
+        fs::create_dir(dir.0.join("vrai")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("vrai"), &link).unwrap();
+        let work = Workdir::create(&link).unwrap();
+        assert_eq!(work.root().parent().unwrap(), dir.0.join("vrai").canonicalize().unwrap());
+        work.remove().unwrap();
+        assert_eq!(entries(&link), Vec::<String>::new());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1403,6 +1448,18 @@ fi
         let failed = launch(asked, Handle::new(), LIMIT).await.unwrap_err();
         assert!(format!("{failed:#}").contains("lancement d'iterion"), "{failed:#}");
         assert_eq!(entries(&parent), Vec::<String>::new(), "rien ne reste du lancement");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_descendant_qui_se_tait_ne_survit_pas_au_lancement() {
+        let dir = Dir::new();
+        let pid = dir.0.join("pid");
+        let output = json!({ "nothing": true, "title": "", "points": [] });
+        let left = sleeping(&pid).replace("sleep 120 &", "sleep 120 > /dev/null 2>&1 &").replace("wait\n", "");
+        let asked = launching_script(&dir, &format!("{left}{}", finishing("digest", &output)));
+        assert_eq!(launch(asked, Handle::new(), LIMIT).await.unwrap(), Outcome::Finished(output));
+        assert!(pid.exists(), "témoin : le descendant a été lancé");
+        until("le descendant du faux iterion arrêté", || !running(&pid));
     }
 
     #[test]
