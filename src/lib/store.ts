@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
-import { attachmentName, forgetVerdicts } from "./attachments";
+import { attachmentName, forgetVerdicts, knownVerdict, markAccepted } from "./attachments";
 import { copyText } from "./clipboard";
 import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
@@ -637,9 +637,22 @@ export function previewSrc(eventId: string, index: number): string | undefined {
 }
 /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message. */
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
+/**
+ * Hors Tchap (#1724), pas d’antivirus : le moteur ne télécharge une pièce jointe qu’après le clic
+ * de la personne. À n’appeler que depuis ce clic. Sur Tchap, rien à dire : l’antivirus décide.
+ */
+export async function acceptAttachment(eventId: string): Promise<void> {
+  if (!onOtherServer(state) || knownVerdict(eventId) === "accepted") return;
+  await backend.mediaAccept(eventId);
+  markAccepted(eventId);
+}
 /** Image entière d’un message, pour la copier. */
 export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
-export const mediaPlay = (eventId: string) => backend.mediaPlay(eventId);
+/** Son ou vidéo à lire, après « Écouter » ou « Regarder ». */
+export async function mediaPlay(eventId: string): Promise<ArrayBuffer> {
+  await acceptAttachment(eventId);
+  return backend.mediaPlay(eventId);
+}
 /** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
 export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
 export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
@@ -647,6 +660,7 @@ export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
 /** Enregistre la pièce jointe d’un message dans Téléchargements ; le toast dit sous quel nom. */
 export async function saveAttachment(eventId: string): Promise<void> {
   try {
+    await acceptAttachment(eventId);
     const name = await backend.mediaSave(eventId);
     setState({ downloaded: { ...state.downloaded, [eventId]: name } });
     notify(`Enregistré dans Téléchargements : ${name}`);
@@ -666,17 +680,25 @@ export async function revealAttachment(eventId: string): Promise<void> {
 
 /** Ouvre en grand l’image d’un message. */
 export function openViewer(message: Message) {
-  if (!message.eventId || !message.attachment) return;
-  setState({ viewing: { message, attachment: message.attachment }, modal: "viewer", modalRoom: null });
+  const { eventId, attachment } = message;
+  if (!eventId || !attachment) return;
+  const show = () => setState({ viewing: { message, attachment }, modal: "viewer", modalRoom: null });
+  // Hors Tchap (#1724), depuis la liste des fichiers : ce clic demande l’image.
+  if (!onOtherServer(state) || knownVerdict(eventId) === "accepted") return show();
+  void acceptAttachment(eventId).then(show, (e) => notify(errorText(e)));
 }
 
 /**
  * Image en grand (#781) : les images du fil ou du canal où est celle-ci, de la plus ancienne
- * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus.
+ * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus. Hors Tchap
+ * (#1724), seulement celles que la personne a demandées : passer à la suivante n’en télécharge pas.
  */
 export function viewerImages(s: State, eventId: string): Message[] {
+  const other = onOtherServer(s);
   for (const timeline of Object.values(s.timelines)) {
-    const images = timeline.items.filter((m) => m.kind === "image" && m.attachment && m.eventId);
+    const images = timeline.items.filter(
+      (m) => m.kind === "image" && m.attachment && m.eventId && (!other || knownVerdict(m.eventId) === "accepted"),
+    );
     if (images.some((m) => m.eventId === eventId)) return images;
   }
   return [];

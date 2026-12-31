@@ -70,7 +70,7 @@ Dans `matrix/`, un module par domaine :
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
-| `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap |
+| `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap ; hors de Tchap, sans antivirus, jamais avant un clic |
 | `unmarked.rs` | Texte d’un message sans ses marques de mise en forme, pour les citations et les notifications. La page a sa version (`quotePreview`) ; les deux lisent les exemples de `src/lib/sans-marques.json`, et ceux de `src/lib/citation-de-repli.json` pour la citation de repli d’une réponse (`strip_reply_fallback`, `stripReplyFallback`) |
 | `turns.rs` | L’ordre des envois : dans un canal, un message n’en double pas un autre avant la file d’envoi du SDK |
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |

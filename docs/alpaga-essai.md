@@ -26,9 +26,12 @@ L’écran « Vérifiez cette session » s’affiche. Sans cette étape, les anc
 
 Ces écrans parlent de Tchap : ici, lisez « Element ». Si vous avez choisi « Plus tard », « Vérifier cette session » reste dans le menu de votre compte.
 
+## Images et fichiers reçus
+
+Sur Tchap, un antivirus analyse chaque fichier avant qu’il n’arrive. Un autre serveur n’en a pas : la carte du fichier dit « Fichier non analysé par un antivirus », et rien ne se télécharge avant votre clic. Une image se montre avec « Afficher », un fichier s’enregistre avec « Télécharger ». Ne le faites que si vous savez qui vous l’envoie, et pourquoi.
+
 ## Ce qui ne marche pas encore
 
-- **Images et fichiers reçus** : ils ne se téléchargent pas. Alpaga attend le feu vert de l’antivirus de Tchap, que les autres serveurs n’ont pas. Ouvrez-les dans Element.
 - **Connexion par le navigateur** : seul le mot de passe est accepté. Un compte qui n’en a pas ne peut pas entrer.
 - **Téléphone** : « Autre serveur » n’existe que sur ordinateur.
 
