@@ -622,7 +622,7 @@ mod thorough {
             while let Some(level) = levels.last_mut() {
                 if let Some(name) = level.folders.pop() {
                     self.on_time()?;
-                    // Sur Mac, un dossier ôté n'a plus de numéro, même tenu ouvert.
+                    // Sur Mac, un dossier ôté à l'instant où il s'ouvre peut n'avoir plus de numéro.
                     let (id, inside) = match here.open(&name).and_then(|inside| Ok((inside.id()?, inside))) {
                         Ok(found) => found,
                         // Changé en fichier ou en lien depuis sa lecture.
@@ -660,7 +660,7 @@ mod thorough {
                 let Some(above) = levels.last() else { break };
                 self.on_time()?;
                 let up = match here.above(above.id) {
-                    // Sur Mac, un dossier ôté n'a plus de dossier du dessus : un autre effacement
+                    // Sur Mac, il peut aussi n'avoir plus de dossier du dessus : un autre effacement
                     // avance, et le tour suivant prend ce qu'il laisse.
                     Err(e) if e.kind() == ErrorKind::NotFound => {
                         self.after(Ok(()));

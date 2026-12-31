@@ -5,12 +5,14 @@
 (deny default)
 ; Ouvert malgré ce refus, tant qu'on ne le nomme pas.
 (deny process-info* process-info-codesignature file-map-executable iokit-get-properties nvram*)
-; Aucune opération ne ferme ces appels, qui se nomment par leur numéro : `getfsstat` (18, 347
-; et 426) rend la liste des disques, et `fsgetpath` (217 et 427) le chemin de tout fichier à
-; partir de son seul numéro.
-(deny syscall-unix (syscall-number 18 217 347 426 427))
+; Ces appels se ferment par leur numéro, faute d'une opération qui le fasse à coup sûr.
+; `getfsstat` (18, 347 et 426) rend la liste des disques, `searchfs` (225) cherche un nom sur
+; tout un disque, et `fsgetpath` (217 et 427) rend le chemin de tout fichier à partir de son
+; seul numéro.
 ; Un dossier ou un programme s'ouvre aussi par son seul numéro, sans le lire. Son chemin ne se
-; demande donc pas : `F_GETPATH` et ses deux variantes. Un vieux macOS ne sait pas le refuser.
+; demande donc pas non plus : ni par `fgetattrlist` (228), ni par `F_GETPATH` et ses deux
+; variantes, qu'un vieux macOS ne sait pas refuser.
+(deny syscall-unix (syscall-number 18 217 225 228 347 426 427))
 (when (defined? 'system-fcntl)
   (deny system-fcntl (fcntl-command 50 71 102)))
 

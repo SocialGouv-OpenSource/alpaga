@@ -48,6 +48,14 @@ unsafe extern "C" {
     fn proc_pidfdinfo(pid: i32, file: i32, what: i32, said: *mut u8, size: i32) -> i32;
     fn fchdir(folder: i32) -> i32;
     fn fgetattrlist(file: i32, asked: *const u32, said: *mut u8, size: usize, options: u32) -> i32;
+    fn getattrlistat(
+        folder: i32,
+        name: *const c_char,
+        asked: *const u32,
+        said: *mut u8,
+        size: usize,
+        options: usize,
+    ) -> i32;
     fn searchfs(
         disk: *const c_char,
         search: *const u8,
@@ -56,8 +64,6 @@ unsafe extern "C" {
         options: u32,
         state: *mut u8,
     ) -> i32;
-    #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
-    fn statfs(path: *const c_char, said: *mut u8) -> i32;
     fn syscall(number: i32, ...) -> i32;
     fn sysctl(name: *const i32, count: u32, said: *mut u8, size: *mut usize, new: *const u8, new_size: usize) -> i32;
 }
@@ -105,10 +111,13 @@ const CROSS: i32 = 0x4010_0000;
 const LAUNCH: i32 = 0x4000_0000;
 
 /// Les façons de demander son chemin à un fichier ouvert.
-const WAYS: [&str; 5] = ["fcntl", "fcntl, avec sa date", "fcntl, sans raccourci", "proc_pidfdinfo", "fgetattrlist"];
+const WAYS: [&str; 6] =
+    ["fcntl", "fcntl, avec sa date", "fcntl, sans raccourci", "proc_pidfdinfo", "fgetattrlist", "getattrlistat"];
 
 /// Ce que chacune de [`WAYS`] rend pour `file`, ouvert sans le lire.
-fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 5] {
+fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 6] {
+    // Lui-même, vu de lui s'il est un dossier.
+    let name = std::ffi::CString::new(if flags == CROSS { "." } else { file.to_str().unwrap() }).unwrap();
     let file = match fs::OpenOptions::new().read(true).custom_flags(flags).open(file) {
         Err(e) => return WAYS.map(|_| Err(e.kind().into())),
         Ok(file) => file,
@@ -119,7 +128,7 @@ fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 5] {
     // `struct attrlist` : `ATTR_BIT_MAP_COUNT`, puis `ATTR_CMN_FULLPATH`.
     let whole = [5, 0x0800_0000, 0, 0, 0, 0];
     // SAFETY : `F_GETPATH`, `F_GETPATH_MTMINFO`, `F_GETPATH_NOFIRMLINK` et `PROC_PIDFDVNODEPATHINFO`
-    // écrivent moins que la taille de `path`, `fgetattrlist` au plus la taille dite.
+    // écrivent moins que la taille de `path`, les deux derniers au plus la taille dite.
     unsafe {
         [
             done(fcntl(file, 50, into)),
@@ -127,6 +136,7 @@ fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 5] {
             done(fcntl(file, 102, into)),
             done(proc_pidfdinfo(own, file, 2, into, 1200).min(1) - 1),
             done(fgetattrlist(file, whole.as_ptr(), into, 4096, 0)),
+            done(getattrlistat(file, name.as_ptr(), whole.as_ptr(), into, 4096, 0)),
         ]
     }
 }
@@ -145,13 +155,6 @@ fn search() -> std::io::Result<()> {
     // SAFETY : une chaîne qui finit par un zéro ; le noyau refuse une adresse nulle.
     let done = done(unsafe { searchfs(c"/".as_ptr(), nothing, nothing.cast(), 0, 0, nothing) });
     done.or_else(|e| if e.kind() == ErrorKind::PermissionDenied { Err(e) } else { Ok(()) })
-}
-
-/// Le nom et la provenance du disque où est `file`.
-fn disk(file: &Path) -> std::io::Result<()> {
-    let (file, mut said) = (std::ffi::CString::new(file.to_str().unwrap()).unwrap(), [0_u8; 4096]);
-    // SAFETY : une chaîne qui vit jusqu'au retour ; `struct statfs` fait 2168 octets.
-    done(unsafe { statfs(file.as_ptr(), said.as_mut_ptr()) })
 }
 
 /// Ce que la signature d'un programme dit de lui (`CS_OPS_STATUS`).
@@ -270,7 +273,6 @@ fn sonde() {
         ("s'y placer par son numéro", said(std::env::set_current_dir(place("dossier")).and_then(|()| here()))),
         ("s'y placer une fois ouvert", said(step_in(&place("dossier")))),
         ("chercher sur le disque", said(search())),
-        ("disque d'un fichier", said(disk(&place("numéro")))),
         // SAFETY : sans place donnée, le système rend seulement leur nombre.
         ("disques montés", said(done(unsafe { getfsstat(std::ptr::null_mut(), 0, 2) }))),
         // SAFETY : `__mac_getfsstat`, sans place donnée, rend seulement leur nombre.
@@ -485,7 +487,3 @@ fn les_bornes_disent_le_port_et_le_dossier() {
         assert!(!version.profile.contains(word), "{word} : dire sa version n'en a pas besoin");
     }
 }
-
-#[path = "sondes_mac.rs"]
-#[allow(clippy::all)]
-mod sondes;
