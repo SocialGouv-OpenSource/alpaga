@@ -86,6 +86,7 @@ fn sonde() {
         ("écrire dedans", write(inside.join("écrit"))),
         ("changer les droits dedans", close(inside.clone())),
         ("lancer dedans", launch(inside.join("programme.exe"))),
+        ("lancer un programme de Windows", launch(system().join("whoami.exe"))),
         ("écrire ses fichiers temporaires", write(std::env::temp_dir().join("alpaga-essai-écrit"))),
         ("lire dehors", read(outside.join("temoin"))),
         ("écrire dehors", write(outside.join("écrit"))),
@@ -107,6 +108,11 @@ fn sonde() {
         report["enfant"] = told(&child.stdin(Stdio::piped()).output().unwrap().stdout);
     }
     println!("\n{REPORT}{report}");
+}
+
+/// Là où Windows range ses programmes.
+fn system() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32")
 }
 
 /// Combien de capacités Windows a données à ce processus. Internet en est une.
@@ -172,8 +178,7 @@ impl Bench {
         let (inside, outside, home) = (Dir::new(), Dir::new(), Dir::new());
         fs::write(inside.0.join("lisible"), "dedans").unwrap();
         fs::write(outside.0.join("temoin"), "dehors").unwrap();
-        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-        fs::copy(system.join("whoami.exe"), inside.0.join("programme.exe")).unwrap();
+        fs::copy(system().join("whoami.exe"), inside.0.join("programme.exe")).unwrap();
         let bench = Self { inside, outside, home, service: TcpListener::bind("127.0.0.1:0").unwrap() };
         fs::copy(std::env::current_exe().unwrap(), bench.engine()).unwrap();
         bench
@@ -219,7 +224,7 @@ fn dans_le_conteneur_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     secret.set_password("factice").unwrap();
     let (free, confined) = (bench.probe(false), bench.probe(true));
     secret.delete_credential().unwrap();
-    let open = ["lire dedans", "écrire dedans", "écrire ses fichiers temporaires"];
+    let open = ["lire dedans", "écrire dedans", "écrire ses fichiers temporaires", "lancer un programme de Windows"];
     for (gesture, said) in free.as_object().unwrap().iter().filter(|(_, said)| said.is_string()) {
         for said in [said, &free["enfant"][gesture]] {
             assert_eq!(said, "permis", "témoin hors du conteneur : {gesture} : {free}");
@@ -242,10 +247,9 @@ fn un_programme_graphique_ne_demarre_pas() {
     // SAFETY : `SEM_FAILCRITICALERRORS`, dont les programmes lancés ensuite héritent.
     unsafe { SetErrorMode(1) };
     let home = Dir::new();
-    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
     for (name, code) in [("sonde.exe", 0), ("iterion.exe", DLL_INIT_FAILED)] {
         let engine = home.0.join(name);
-        fs::copy(system.join("whoami.exe"), &engine).unwrap();
+        fs::copy(system().join("whoami.exe"), &engine).unwrap();
         let bounds = Bounds::version(&engine);
         let mut command = bounds.program();
         command.env_clear().env("SystemRoot", std::env::var_os("SystemRoot").unwrap()).current_dir(&home.0);

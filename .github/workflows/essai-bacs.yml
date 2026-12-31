@@ -240,7 +240,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: ${{ fromJSON(contains(github.event.head_commit.message, '[intel]') && '["macos-26", "macos-26-intel"]' || '["macos-26"]') }}
+        machine: ${{ fromJSON(contains(github.event.head_commit.message, '[m27]') && '["xcode-27"]' || contains(github.event.head_commit.message, '[intel]') && '["macos-26", "macos-26-intel"]' || '["macos-26"]') }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
@@ -273,7 +273,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        machine: ${{ fromJSON(contains(github.event.head_commit.message, '[win]') && '["windows-latest", "windows-11-arm", "windows-2022"]' || contains(github.event.head_commit.message, '[pomme]') && '["macos-26", "macos-26-intel", "macos-15"]' || '["windows-latest", "windows-11-arm", "macos-26", "macos-26-intel"]') }}
+        machine: ${{ fromJSON(contains(github.event.head_commit.message, '[m27]') && '["xcode-27"]' || contains(github.event.head_commit.message, '[win]') && '["windows-latest", "windows-11-arm", "windows-2022"]' || contains(github.event.head_commit.message, '[pomme]') && '["macos-26", "macos-26-intel", "macos-15"]' || '["windows-latest", "windows-11-arm", "macos-26", "macos-26-intel"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
