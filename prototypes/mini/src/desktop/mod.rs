@@ -1,14 +1,12 @@
 #[cfg_attr(target_os = "macos", path = "../../../../src-tauri/src/iterion/desktop/seatbelt.rs")]
 #[cfg_attr(windows, path = "../../../../src-tauri/src/iterion/desktop/appcontainer.rs")]
 mod confine;
-#[cfg(target_os = "macos")]
 #[path = "../../../../src-tauri/src/iterion/desktop/leftovers.rs"]
 mod leftovers;
 
 /// Les aides d'essai du moteur dont les bacs se servent, telles quelles.
 mod workflow {
     /// Celui du moteur, sans ses contrôles.
-    #[cfg(target_os = "macos")]
     pub fn sweep(parent: &std::path::Path) -> anyhow::Result<()> {
         loop {
             let found: Vec<_> = std::fs::read_dir(parent)?.map(|entry| entry.unwrap().path()).collect();
