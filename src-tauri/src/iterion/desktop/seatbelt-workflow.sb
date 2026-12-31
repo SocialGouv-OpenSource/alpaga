@@ -5,6 +5,9 @@
 ; s'y verrouille contre l'effacement.
 (allow file-read* file-write* (subpath (param "DOSSIER")))
 (deny file-write-flags file-write-acl)
+; Rien n'y vient de dehors par un lien ou un clone, qui en garderait les verrous.
+(deny file-link file-clone)
+(allow file-link file-clone (subpath (param "DOSSIER")))
 ; Le dossier lui-même ne se retire pas, ni ne se remplace par un lien.
 (deny file-write-create file-write-unlink (literal (param "DOSSIER")))
 

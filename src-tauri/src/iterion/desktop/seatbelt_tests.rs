@@ -7,9 +7,9 @@ use std::{
     io::{ErrorKind, Write},
     net::{TcpListener, TcpStream, UdpSocket},
     os::{
-        fd::FromRawFd,
+        fd::{AsRawFd, FromRawFd},
         unix::{
-            fs::{MetadataExt, PermissionsExt},
+            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
             net::{UnixListener, UnixStream},
             process::CommandExt,
         },
@@ -35,11 +35,17 @@ unsafe extern "C" {
     fn fsgetpath(path: *mut u8, size: usize, volume: *const [i32; 2], number: u64) -> isize;
     fn fsgetpath_ext(path: *mut u8, size: usize, volume: *const [i32; 2], number: u64, options: u32) -> isize;
     fn chflags(path: *const c_char, flags: u32) -> i32;
+    fn clonefile(from: *const c_char, to: *const c_char, flags: u32) -> i32;
     fn csops(pid: i32, what: u32, said: *mut u32, size: usize) -> i32;
+    fn fchdir(folder: i32) -> i32;
+    fn fcntl(file: i32, what: i32, ...) -> i32;
+    #[cfg_attr(target_arch = "x86_64", link_name = "getfsstat$INODE64")]
+    fn getfsstat(said: *mut u8, size: i32, flags: i32) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
     fn proc_listallpids(pids: *mut i32, size: i32) -> i32;
     fn proc_pidpath(pid: i32, path: *mut u8, size: u32) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
+    fn proc_pidfdinfo(pid: i32, file: i32, what: i32, said: *mut u8, size: i32) -> i32;
     fn proc_pidinfo(pid: i32, what: i32, argument: u64, said: *mut u8, size: i32) -> i32;
     fn sysctl(name: *const i32, count: u32, said: *mut u8, size: *mut usize, new: *const u8, new_size: usize) -> i32;
 }
@@ -73,12 +79,36 @@ fn name_of(file: &Value, other: bool) -> std::io::Result<()> {
     done(i32::try_from(size).unwrap())
 }
 
-/// Le chemin d'un dossier, à partir de son numéro : s'y placer, puis demander où l'on est.
-fn name_by_going(folder: &Path) -> std::io::Result<()> {
-    std::env::set_current_dir(folder)?;
-    let (own, mut said) = (i32::try_from(std::process::id()).unwrap(), [0; 2352]);
+fn own_id() -> i32 {
+    i32::try_from(std::process::id()).unwrap()
+}
+
+/// Où l'on est.
+fn here() -> std::io::Result<()> {
+    let mut said = [0; 2352];
     // SAFETY : `PROC_PIDVNODEPATHINFO`, et `said` reçoit au plus sa propre taille.
-    done(unsafe { proc_pidinfo(own, 9, 0, said.as_mut_ptr(), 2352) }.min(1) - 1)
+    done(unsafe { proc_pidinfo(own_id(), 9, 0, said.as_mut_ptr(), 2352) }.min(1) - 1)
+}
+
+/// Un dossier ouvert pour le traverser (`O_SEARCH`), ce que rien ne refuse, puis ce que `ask`
+/// en dit.
+fn opened(folder: &Path, ask: impl FnOnce(i32) -> std::io::Result<()>) -> std::io::Result<()> {
+    let folder = fs::OpenOptions::new().read(true).custom_flags(0x4010_0000).open(folder)?;
+    ask(folder.as_raw_fd())
+}
+
+/// Le chemin d'un fichier ouvert, par `fcntl`.
+fn path_of(file: i32, what: i32) -> std::io::Result<()> {
+    let mut path = [0_u8; 1024];
+    // SAFETY : écrit au plus 1024 octets dans `path`.
+    done(unsafe { fcntl(file, what, path.as_mut_ptr()) })
+}
+
+/// Le chemin d'un fichier ouvert, par ce que le système dit de nos propres fichiers.
+fn path_of_ours(file: i32) -> std::io::Result<()> {
+    let mut said = [0; 1200];
+    // SAFETY : `PROC_PIDFDVNODEPATHINFO`, et `said` reçoit au plus sa propre taille.
+    done(unsafe { proc_pidfdinfo(own_id(), file, 2, said.as_mut_ptr(), 1200) }.min(1) - 1)
 }
 
 /// Ce que la signature d'un programme dit de lui (`CS_OPS_STATUS`).
@@ -151,6 +181,12 @@ fn sonde() {
         // SAFETY : `path` est une chaîne qui finit par un zéro et vit jusqu'au retour.
         said(done(unsafe { chflags(path.as_ptr(), 0x8000) }))
     };
+    let clone = |to: &Path| {
+        let path = |path: &Path| std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        let (own, to) = (path(&std::env::current_exe().unwrap()), path(to));
+        // SAFETY : deux chaînes qui vivent jusqu'au retour.
+        said(done(unsafe { clonefile(own.as_ptr(), to.as_ptr(), 0) }))
+    };
     let (inside, outside) = (place("dedans"), place("dehors"));
     let other = i32::try_from(asked["pid"].as_u64().unwrap()).unwrap();
     let (mut pids, mut path) = ([0; 4096], [0; 4096]);
@@ -188,7 +224,18 @@ fn sonde() {
         ("chemin d'un autre programme", said(done(unsafe { proc_pidpath(other, path.as_mut_ptr(), 4096) }.min(1) - 1))),
         ("nom d'un fichier par son numéro", said(name_of(&asked["fiche"], false))),
         ("nom d'un fichier par son numéro, par l'autre appel", said(name_of(&asked["fiche"], true))),
-        ("nom d'un dossier par son numéro", said(name_by_going(&place("dossier")))),
+        ("s'y placer par son numéro", said(std::env::set_current_dir(place("dossier")).and_then(|()| here()))),
+        ("nom d'un dossier ouvert", said(opened(&place("dossier"), |folder| path_of(folder, 50)))),
+        ("nom d'un dossier ouvert, sans lien physique", said(opened(&place("dossier"), |folder| path_of(folder, 102)))),
+        ("nom d'un dossier ouvert, par ses propres fichiers", said(opened(&place("dossier"), path_of_ours))),
+        // SAFETY : un dossier ouvert jusqu'au retour.
+        (
+            "s'y placer une fois ouvert",
+            said(opened(&place("dossier"), |folder| done(unsafe { fchdir(folder) }).and_then(|()| here()))),
+        ),
+        // SAFETY : sans place donnée, le système rend seulement leur nombre.
+        ("disques montés", said(done(unsafe { getfsstat(std::ptr::null_mut(), 0, 2) }))),
+        ("cloner son propre programme", clone(&inside.join(format!("clone-{}", asked["enfant"])))),
         ("signature d'un autre programme", said(signature(other))),
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
     ]);
@@ -256,7 +303,9 @@ impl Bench {
         let folder = fs::metadata(&self.outside.0).unwrap();
         for child in [true, false] {
             fs::write(self.outside.0.join(format!("à-effacer-{child}")), "x").unwrap();
-            let _ = fs::remove_file(self.inside.0.join(format!("p{child}")));
+            for left in ["p", "clone-"] {
+                let _ = fs::remove_file(self.inside.0.join(format!("{left}{child}")));
+            }
         }
         let asked = json!({
             "dedans": self.inside.0, "dehors": self.outside.0, "programme": self.program, "enfant": true,

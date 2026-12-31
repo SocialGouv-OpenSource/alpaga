@@ -32,6 +32,11 @@ unsafe extern "system" {
     fn RegCloseKey(key: isize) -> i32;
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetErrorMode(mode: u32) -> u32;
+}
+
 /// Ouvre en lecture les variables d'environnement de l'agent, là où Windows les garde.
 fn variables() -> io::Result<()> {
     let (current_user, read) = (0x8000_0001_u32.cast_signed() as isize, 0x0002_0019);
@@ -233,6 +238,9 @@ fn dans_le_conteneur_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
 #[test]
 fn un_programme_graphique_ne_demarre_pas() {
     const DLL_INIT_FAILED: u32 = 0xC000_0142;
+    // Sinon, Windows peut montrer cet échec à l'écran, et attendre qu'on le ferme.
+    // SAFETY : `SEM_FAILCRITICALERRORS`, dont les programmes lancés ensuite héritent.
+    unsafe { SetErrorMode(1) };
     let home = Dir::new();
     let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
     for (name, code) in [("sonde.exe", 0), ("iterion.exe", DLL_INIT_FAILED)] {
