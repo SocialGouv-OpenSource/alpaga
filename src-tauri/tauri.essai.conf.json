@@ -9,7 +9,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerHooks": null
+        "installerHooks": "./nsis/hooks-essai.nsh"
       }
     }
   },
