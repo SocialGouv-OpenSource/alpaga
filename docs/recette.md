@@ -245,6 +245,8 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 ### Synthèse
 
+- [ ] Bureau, version publiée : le menu du compte ne propose pas « Synthèse… », et la liste des canaux n’a pas de ligne « Synthèse ». Les lignes suivantes demandent une app construite avec la fonction Cargo `synthese` (`npm run tauri build -- --features synthese`).
+
 Sur ordinateur, avec l’adresse et la clé d’un service de modèles autorisé. Les essais de navigateur ne voient que la démo : ni le vrai moteur, ni le service, ni le téléchargement, ni la vraie fenêtre de confirmation (la démo la simule).
 
 - [ ] Bureau, sans activation (#1023) : la liste des canaux n’a pas de ligne « Synthèse ». Le menu du compte propose « Synthèse… », qui ouvre l’assistant à l’étape 1 sur 6. Téléphone : ni ligne ni entrée.

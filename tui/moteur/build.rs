@@ -8,6 +8,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(sans_tauri)");
     println!("cargo::rustc-check-cfg=cfg(desktop)");
     println!("cargo::rustc-check-cfg=cfg(mobile)");
+    // Une fonction de l'app, que le moteur sans Tauri n'a pas (`matrix/digest.rs`).
+    println!("cargo::rustc-check-cfg=cfg(feature, values(\"synthese\"))");
     println!("cargo::rustc-cfg=sans_tauri");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if matches!(os.as_str(), "ios" | "android") {

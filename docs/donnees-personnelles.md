@@ -116,6 +116,8 @@ L’abonnement demande au serveur le format `event_id_only`. Le serveur n’envo
 
 La synthèse fait sortir des messages de Tchap. Le moteur lit les messages récents des canaux des réglages, puis lance iterion, un programme à part, qui les envoie au service de modèles dont l’agent a confirmé l’adresse et saisi la clé, dans la fenêtre de confirmation (#1033). Le service rend une synthèse. Le moteur la revalide et la range dans la base chiffrée du compte.
 
+Les versions publiées ne la proposent pas encore : ni menu, ni téléchargement d’iterion, ni envoi. Il faut construire l’app avec la fonction Cargo `synthese`. Elle s’ouvrira quand iterion tournera isolé ([ADR 0003](adr/0003-iterion-dans-le-bac-du-systeme.md)), sur décision du responsable du projet.
+
 La synthèse est désactivée par défaut. L’assistant (#1023) ne l’active qu’après avoir dit ce qui sort de l’appareil, et avec l’accord de l’agent.
 
 - **À qui.** À l’adresse que l’agent a saisie. Elle doit être en `https`. Alpaga ne propose aucun service : le code ne contient aucune adresse par défaut.
