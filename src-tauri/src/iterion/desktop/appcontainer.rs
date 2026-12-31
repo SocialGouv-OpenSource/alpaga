@@ -36,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use windows::{
     Win32::{
         Foundation::{
@@ -146,8 +146,10 @@ pub(super) fn forget() -> Result<()> {
 }
 
 fn forget_left() -> Result<()> {
-    let mut first = Ok(());
+    let (started, mut first) = (Instant::now(), Ok(()));
     for name in left()? {
+        // Chaque lancement peut en ajouter un qui résiste : le suivant reprend.
+        ensure!(started.elapsed() < ENDING, "d'anciens conteneurs d'iterion restent");
         first = first.and(erase(&name));
     }
     first
@@ -161,7 +163,8 @@ fn erase(name: &HSTRING) -> Result<()> {
     loop {
         // SAFETY : une chaîne qui vit jusqu'au retour.
         let container = unsafe { DeleteAppContainerProfile(name) }.context("effacement du conteneur d'iterion");
-        let folder = super::leftovers::erase(std::slice::from_ref(&folder)).context("dossier du conteneur d'iterion");
+        let folder = super::leftovers::erase_within(std::slice::from_ref(&folder), ENDING)
+            .context("dossier du conteneur d'iterion");
         match container.and(folder) {
             Err(_) if started.elapsed() < ENDING => std::thread::sleep(Duration::from_millis(50)),
             done => return done,

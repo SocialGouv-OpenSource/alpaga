@@ -42,11 +42,18 @@ pub(crate) fn closed(folder: &Path, fill: impl FnOnce()) {
     });
 }
 
-/// Des messages dans des dossiers fermés l'un dans l'autre, et un à côté.
+/// Des messages dans des dossiers fermés l'un dans l'autre, et un à côté ; un fichier et un
+/// dossier en lecture seule.
 pub(crate) fn trap(folder: &Path) {
     let (above, below) = (folder.join("0-fermé"), folder.join("0-fermé").join("dedans"));
     closed(&above, || {
         fs::write(above.join("message"), "en clair").unwrap();
+        fs::create_dir(above.join("gardé")).unwrap();
+        for name in ["message", "gardé"] {
+            let mut kept = fs::metadata(above.join(name)).unwrap().permissions();
+            kept.set_readonly(true);
+            fs::set_permissions(above.join(name), kept).unwrap();
+        }
         closed(&below, || fs::write(below.join("message"), "en clair").unwrap());
     });
     fs::write(folder.join("message"), "en clair").unwrap();
@@ -58,6 +65,10 @@ fn un_dossier_ferme_s_efface() {
     let folder = dir.0.join("reste");
     fs::create_dir(&folder).unwrap();
     trap(&folder);
+    // Et sous un chemin de plus de 260 caractères.
+    let deep = [(); 3].iter().fold(fs::canonicalize(&folder).unwrap(), |path, ()| path.join("x".repeat(100)));
+    fs::create_dir_all(&deep).unwrap();
+    trap(&deep);
     assert!(fs::remove_dir_all(&folder).is_err(), "témoin : l'effacement ordinaire n'y arrive pas");
     erase(std::slice::from_ref(&folder)).unwrap();
     assert!(!folder.exists());
@@ -80,6 +91,40 @@ fn ce_qui_resiste_n_arrete_pas_le_reste() {
     assert_eq!(left, ["0", "2"]);
     drop(held);
     erase(std::slice::from_ref(&folder)).unwrap();
+    assert!(!folder.exists());
+}
+
+/// Un fond qui résiste sous des milliers de dossiers : l'ouverture de la session attend, donc
+/// chacun ne se tente qu'une fois.
+#[test]
+fn un_fond_qui_resiste_ne_fait_pas_attendre() {
+    let dir = Dir::new();
+    let folder = dir.0.join("reste");
+    fs::create_dir(&folder).unwrap();
+    let mut bottom = fs::canonicalize(&folder).unwrap();
+    for _ in 0..2_000 {
+        bottom.push("d");
+        fs::create_dir(&bottom).unwrap();
+    }
+    fs::write(bottom.join("message"), "en clair").unwrap();
+    let held = fs::File::options().read(true).share_mode(0).open(bottom.join("message")).unwrap();
+    let started = Instant::now();
+    assert!(erase(std::slice::from_ref(&folder)).is_err());
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    drop(held);
+    erase(std::slice::from_ref(&folder)).unwrap();
+    assert!(!folder.exists());
+}
+
+/// iterion choisit combien il laisse : un essai a une fin, et le suivant reprend.
+#[test]
+fn un_essai_a_une_fin() {
+    let dir = Dir::new();
+    let folder = dir.0.join("reste");
+    fs::create_dir_all(folder.join("dedans")).unwrap();
+    assert!(thorough::clear_until(&folder, Instant::now()).unwrap_err().to_string().contains("trop long"));
+    assert!(folder.exists());
+    clear(&folder, Duration::ZERO).unwrap();
     assert!(!folder.exists());
 }
 
