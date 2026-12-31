@@ -11,6 +11,7 @@ use std::{
         unix::{
             fs::{MetadataExt, PermissionsExt},
             net::{UnixListener, UnixStream},
+            process::CommandExt,
         },
     },
     process::{Output, Stdio},
@@ -112,6 +113,17 @@ fn sonde() {
     };
     if let Some(folder) = asked["retirer"].as_str() {
         println!("\n{REPORT}{}", json!({ "retirer": said(fs::remove_dir_all(folder)) }));
+        return;
+    }
+    if let Some(program) = asked["devenir"].as_str() {
+        let mut other = Command::new(program);
+        other.args(std::env::args_os().skip(1)).env(ASKED, json!({ "devenu": true }).to_string());
+        // Ne revient que d'un refus : sinon, c'est l'autre programme qui parle.
+        println!("\n{REPORT}{}", json!({ "devenir": said(Err(other.exec())) }));
+        return;
+    }
+    if asked["devenu"] == json!(true) {
+        println!("\n{REPORT}{}", json!({ "devenir": "permis" }));
         return;
     }
     let join = |port: u16| said(TcpStream::connect(("127.0.0.1", port)).map(drop));
@@ -305,6 +317,18 @@ fn dans_le_bac_rien_ne_se_touche_hors_des_bornes_et_rien_ne_se_lance() {
     assert_eq!(fs::read(bench.outside.0.join("temoin")).unwrap(), b"dehors");
 }
 
+/// iterion ne devient pas un autre programme, même posé dans son dossier. Le lancer comme un
+/// enfant ne le dirait pas : le bac refuse déjà tout enfant.
+#[test]
+fn iterion_ne_devient_pas_un_autre_programme() {
+    for (confined, expected) in [(false, "permis"), (true, "refusé")] {
+        let bench = Bench::new();
+        let program = bench.inside.0.join("autre");
+        fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        assert_eq!(bench.ask(confined, &json!({ "devenir": program }))["devenir"], expected);
+    }
+}
+
 /// iterion vide son dossier, mais ne le retire pas : il ne peut donc pas mettre un lien à
 /// sa place.
 #[test]
@@ -368,7 +392,3 @@ fn les_bornes_disent_le_port_et_le_dossier() {
         assert!(!version.profile.contains(word), "{word} : dire sa version n'en a pas besoin");
     }
 }
-
-#[path = "sondes_mac.rs"]
-#[allow(clippy::all)]
-mod sondes;

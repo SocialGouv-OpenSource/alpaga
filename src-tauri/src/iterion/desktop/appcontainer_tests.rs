@@ -343,3 +343,7 @@ fn la_ligne_de_commande_se_relit_a_l_identique() {
     let line = String::from_utf16(&line(&command)).unwrap();
     assert_eq!(line, "\"C:\\a b\\iterion.exe\" \"dit \\\"oui\\\"\" \"X:\\\\\" \"\" \"\\\\\" \"é=1\"\0");
 }
+
+#[path = "sondes_windows.rs"]
+#[allow(clippy::all)]
+mod sondes;
