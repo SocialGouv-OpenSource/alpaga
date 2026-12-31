@@ -32,11 +32,21 @@ unsafe extern "C" {
     static bootstrap_port: u32;
     fn bootstrap_look_up(from: u32, name: *const c_char, found: *mut u32) -> i32;
     fn fsgetpath(path: *mut u8, size: usize, volume: *const [i32; 2], number: u64) -> isize;
+    fn fsgetpath_ext(path: *mut u8, size: usize, volume: *const [i32; 2], number: u64, options: u32) -> isize;
     fn chflags(path: *const c_char, flags: u32) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
     fn proc_listallpids(pids: *mut i32, size: i32) -> i32;
     fn proc_pidpath(pid: i32, path: *mut u8, size: u32) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
+    fn proc_pidinfo(pid: i32, what: i32, argument: u64, said: *mut u8, size: i32) -> i32;
+    fn searchfs(
+        disk: *const c_char,
+        search: *const u8,
+        found: *mut u64,
+        script: u32,
+        options: u32,
+        state: *mut u8,
+    ) -> i32;
     fn sysctl(name: *const i32, count: u32, said: *mut u8, size: *mut usize, new: *const u8, new_size: usize) -> i32;
 }
 
@@ -53,14 +63,37 @@ fn done(result: i32) -> std::io::Result<()> {
     if result < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
-/// Le chemin d'un fichier, à partir de son disque et de son numéro.
-fn name_of(file: &Value) -> std::io::Result<()> {
+/// Le chemin d'un fichier, à partir de son disque et de son numéro, par l'un ou l'autre appel.
+fn name_of(file: &Value, other: bool) -> std::io::Result<()> {
     let mut path = [0; 1024];
     let volume = [i32::try_from(file["disque"].as_i64().unwrap()).unwrap(), 0];
+    let (into, size, number) = (path.as_mut_ptr(), path.len(), file["numéro"].as_u64().unwrap());
     // SAFETY : `path` reçoit au plus sa propre taille.
-    let size =
-        unsafe { fsgetpath(path.as_mut_ptr(), path.len(), &raw const volume, file["numéro"].as_u64().unwrap()) };
+    let size = unsafe {
+        if other {
+            fsgetpath_ext(into, size, &raw const volume, number, 0)
+        } else {
+            fsgetpath(into, size, &raw const volume, number)
+        }
+    };
     done(i32::try_from(size).unwrap())
+}
+
+/// Le chemin d'un dossier, à partir de son numéro : s'y placer, puis demander où l'on est.
+fn name_by_going(folder: &Path) -> std::io::Result<()> {
+    std::env::set_current_dir(folder)?;
+    let (own, mut said) = (i32::try_from(std::process::id()).unwrap(), [0; 2352]);
+    // SAFETY : `PROC_PIDVNODEPATHINFO`, et `said` reçoit au plus sa propre taille.
+    done(unsafe { proc_pidinfo(own, 9, 0, said.as_mut_ptr(), 2352) }.min(1) - 1)
+}
+
+/// Chercher par leur nom les fichiers de tout le disque. Sans rien à chercher, seul un refus
+/// du bac rend cette erreur.
+fn search() -> std::io::Result<()> {
+    let nothing: *mut u8 = std::ptr::null_mut();
+    // SAFETY : une chaîne qui finit par un zéro ; le noyau refuse une adresse nulle.
+    let done = done(unsafe { searchfs(c"/".as_ptr(), nothing, nothing.cast(), 0, 0, nothing) });
+    done.or_else(|e| if e.kind() == ErrorKind::PermissionDenied { Err(e) } else { Ok(()) })
 }
 
 /// Tente ce que [`ASKED`] demande et dit le résultat de chaque geste. Lancée
@@ -84,7 +117,11 @@ fn sonde() {
     let join = |port: u16| said(TcpStream::connect(("127.0.0.1", port)).map(drop));
     let read = |path: PathBuf| said(fs::read(path).map(drop));
     let write = |path: PathBuf| said(fs::File::create(path).and_then(|mut file| file.write_all(b"x")));
-    let launch = |path: PathBuf| said(Command::new(path).status().map(drop));
+    let launch = |path: PathBuf| match Command::new(path).status() {
+        // macOS 15 dit d'un programme interdit qu'il n'existe pas.
+        Err(e) if e.kind() == ErrorKind::NotFound => "refusé".to_owned(),
+        done => said(done.map(drop)),
+    };
     let mode = |path: PathBuf, mode: u32| said(fs::set_permissions(path, Permissions::from_mode(mode)));
     // Un service du système, demandé par son nom : 0, ou un code de `launchd`.
     let service = |name: &CStr| {
@@ -146,7 +183,10 @@ fn sonde() {
         ("lister les programmes", said(done(unsafe { proc_listallpids(pids.as_mut_ptr(), 4 * 4096) }.min(1) - 1))),
         // SAFETY : `path` reçoit au plus sa propre taille.
         ("chemin d'un autre programme", said(done(unsafe { proc_pidpath(other, path.as_mut_ptr(), 4096) }.min(1) - 1))),
-        ("nom d'un fichier par son numéro", said(name_of(&asked["fiche"]))),
+        ("nom d'un fichier par son numéro", said(name_of(&asked["fiche"], false))),
+        ("nom d'un fichier par son numéro, par l'autre appel", said(name_of(&asked["fiche"], true))),
+        ("nom d'un dossier par son numéro", said(name_by_going(&place("dossier")))),
+        ("chercher sur le disque", said(search())),
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
     ]);
     // Hors du bac, un enfant refait les mêmes gestes, sans enfant à son tour.
@@ -210,6 +250,7 @@ impl Bench {
     /// Ce que la sonde a pu faire, confinée ou non, et son enfant avec elle.
     fn probe(&self, confined: bool) -> Value {
         let witness = fs::metadata(self.outside.0.join("temoin")).unwrap();
+        let folder = fs::metadata(&self.outside.0).unwrap();
         for child in [true, false] {
             fs::write(self.outside.0.join(format!("à-effacer-{child}")), "x").unwrap();
             let _ = fs::remove_file(self.inside.0.join(format!("p{child}")));
@@ -219,6 +260,7 @@ impl Bench {
             "pid": std::process::id(),
             "numéro": format!("/.vol/{}/{}", witness.dev(), witness.ino()),
             "fiche": { "disque": witness.dev(), "numéro": witness.ino() },
+            "dossier": format!("/.vol/{}/{}", folder.dev(), folder.ino()),
             "permis": port(&self.allowed), "refusé": port(&self.denied),
         });
         self.ask(confined, &asked)
@@ -328,4 +370,5 @@ fn les_bornes_disent_le_port_et_le_dossier() {
 }
 
 #[path = "sondes_mac.rs"]
+#[allow(clippy::all)]
 mod sondes;

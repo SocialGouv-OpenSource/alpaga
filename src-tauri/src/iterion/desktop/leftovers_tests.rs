@@ -103,8 +103,7 @@ fn une_arborescence_sans_fond_s_efface() {
     let bench = Bench::new();
     let (deep, above) = (bench.folder.join("fond"), bench.folder.join("au-dessus"));
     fs::create_dir(&deep).unwrap();
-    // macOS met plusieurs millisecondes par geste à cette profondeur : un essai n'y suffirait pas.
-    for _ in 0..if cfg!(target_os = "macos") { 4_000 } else { 20_000 } {
+    for _ in 0..20_000 {
         fs::create_dir(&above).unwrap();
         fs::rename(&deep, above.join("d")).unwrap();
         fs::rename(&above, &deep).unwrap();

@@ -15,6 +15,10 @@ MAC = [
     ("tout du système se lit", "seatbelt.sb", '  (sysctl-name-prefix "kern.os")\n', '  (sysctl-name-prefix "kern.")\n', BAC),
     ("tout se lit", "seatbelt.sb", "(allow file-read-metadata\n", "(allow file-read*)\n(allow file-read-metadata\n", BAC),
     ("les noms de fichiers se lisent", "seatbelt.sb", "(allow file-read-metadata\n", "(allow file-read-metadata)\n(allow file-read-metadata\n", BAC),
+    ("un chemin par son numéro", "seatbelt.sb", "(syscall-number 217 225 427)", "(syscall-number 217 225)", BAC),
+    ("un chemin par son numéro, par l'autre appel", "seatbelt.sb", "(syscall-number 217 225 427)", "(syscall-number 225 427)", BAC),
+    ("tout le disque se cherche", "seatbelt.sb", "(syscall-number 217 225 427)", "(syscall-number 217 427)", BAC),
+    ("un dossier trop profond ne se coupe pas", "leftovers.rs", "let deep = late || levels.len() > DEPTH;", "let deep = late && DEPTH > 0;", "une_arborescence_sans_fond"),
     ("iterion a des enfants", "seatbelt.sb", "(allow signal (target self))", "(allow signal (target self))\n(allow process-fork)", BAC),
     ("son dossier se retire", "seatbelt-workflow.sb", "(deny file-write-create file-write-unlink (literal (param \"DOSSIER\")))\n", "", "le_dossier_de_travail"),
     ("la liste d'un dossier reste", "leftovers.rs", "                let _ = self.unlist(name);\n", "", "ce_qu_une_liste"),
@@ -55,7 +59,7 @@ WINDOWS = [
 ]
 def essais(nom):
     return subprocess.run(["cargo", "test", "--locked", "--lib", "--manifest-path", "prototypes/mini/Cargo.toml", "--target-dir", "cible", "--", nom],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=400)
 vus, tous = 0, WINDOWS if sys.platform == "win32" else MAC
 for nom, fichier, avant, apres, essai in tous:
     f = D / fichier; tel = f.read_bytes(); s = tel.decode().replace("\r\n", "\n")

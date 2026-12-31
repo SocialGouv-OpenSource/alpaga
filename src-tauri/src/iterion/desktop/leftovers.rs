@@ -7,8 +7,8 @@
 //! ni lui faire lire ou effacer autre chose. Et chaque essai doit avancer : ce
 //! dossier contient des messages en clair.
 //!
-//! Sous Linux et sur Mac. Sous Windows, iterion n'a pas de bac : il a déjà les droits
-//! de l'agent, et l'effacement est l'ordinaire.
+//! Sous Linux et sur Mac. Sous Windows, l'effacement est l'ordinaire : il ne suit pas de
+//! lien, mais un dossier qu'iterion aurait fermé à l'agent lui résiste. C'est une erreur.
 
 use std::{
     fs,
@@ -24,6 +24,11 @@ use anyhow::{Result, bail, ensure};
 /// Au-delà, ce qui reste est une erreur, et le prochain essai continue. Un programme qui
 /// y écrirait sans cesse ne retient pas Alpaga.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Au-delà, un dossier est trop profond : il se coupe. Sous des milliers de dossiers, macOS
+/// met des millisecondes à chaque geste, et l'essai n'y suffirait pas.
+#[cfg(unix)]
+const DEPTH: usize = 200;
 
 /// Le contenu de `path`, sous `folder` : un vrai fichier de `limit` octets au plus.
 pub(super) fn read(folder: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
@@ -65,7 +70,7 @@ fn erase_one(folder: &Path, patience: Duration) -> Result<()> {
 #[cfg(unix)]
 use thorough::{clear, reach};
 
-/// Un iterion sans bac : l'effacement ordinaire.
+/// L'effacement ordinaire.
 #[cfg(not(unix))]
 fn clear(folder: &Path, _patience: Duration) -> Result<()> {
     Ok(fs::remove_dir_all(folder)?)
@@ -97,6 +102,7 @@ mod thorough {
 
     use anyhow::{Context, Result, bail, ensure};
 
+    use super::DEPTH;
     use crate::storage::random_hex;
 
     /// Vide `folder`, puis le retire. Chaque essai avance.
@@ -478,8 +484,10 @@ mod thorough {
                             continue;
                         }
                     };
-                    // Trop profond pour un essai : coupé là, ce qui est au-dessus peut partir.
-                    let deep = levels.len() > 1 && self.last.elapsed() >= self.patience;
+                    // Trop profond, ou trop long à descendre : coupé là, ce qui est au-dessus
+                    // peut partir.
+                    let late = levels.len() > 1 && self.last.elapsed() >= self.patience;
+                    let deep = late || levels.len() > DEPTH;
                     if let Some(piece) = deep.then(|| self.cut(&here, &name)).flatten() {
                         levels[0].folders.push(piece);
                     } else {
