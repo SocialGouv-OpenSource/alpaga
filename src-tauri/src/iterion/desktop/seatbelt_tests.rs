@@ -48,6 +48,7 @@ unsafe extern "C" {
     fn proc_pidfdinfo(pid: i32, file: i32, what: i32, said: *mut u8, size: i32) -> i32;
     fn fchdir(folder: i32) -> i32;
     fn fgetattrlist(file: i32, asked: *const u32, said: *mut u8, size: usize, options: u32) -> i32;
+    fn getattrlist(name: *const c_char, asked: *const u32, said: *mut u8, size: usize, options: u32) -> i32;
     fn getattrlistat(
         folder: i32,
         name: *const c_char,
@@ -110,14 +111,29 @@ const EVENTS: i32 = 0x8000;
 const CROSS: i32 = 0x4010_0000;
 const LAUNCH: i32 = 0x4000_0000;
 
+/// `struct attrlist` : `ATTR_BIT_MAP_COUNT`, puis `ATTR_CMN_FULLPATH`.
+const WHOLE: [u32; 6] = [5, 0x0800_0000, 0, 0, 0, 0];
+
+/// Le chemin de `file`, demandé sans l'ouvrir, par l'un ou l'autre appel.
+fn path_unopened(file: &Path, other: bool) -> std::io::Result<()> {
+    let (file, mut path) = (std::ffi::CString::new(file.to_str().unwrap()).unwrap(), [0_u8; 4096]);
+    let (name, into) = (file.as_ptr(), path.as_mut_ptr());
+    // SAFETY : une chaîne et une constante, lues seulement ; `path` reçoit au plus sa propre taille.
+    done(unsafe {
+        if other {
+            // `AT_FDCWD`
+            getattrlistat(-2, name, WHOLE.as_ptr(), into, 4096, 0)
+        } else {
+            getattrlist(name, WHOLE.as_ptr(), into, 4096, 0)
+        }
+    })
+}
+
 /// Les façons de demander son chemin à un fichier ouvert.
-const WAYS: [&str; 6] =
-    ["fcntl", "fcntl, avec sa date", "fcntl, sans raccourci", "proc_pidfdinfo", "fgetattrlist", "getattrlistat"];
+const WAYS: [&str; 5] = ["fcntl", "fcntl, avec sa date", "fcntl, sans raccourci", "proc_pidfdinfo", "fgetattrlist"];
 
 /// Ce que chacune de [`WAYS`] rend pour `file`, ouvert sans le lire.
-fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 6] {
-    // Lui-même, vu de lui s'il est un dossier.
-    let name = std::ffi::CString::new(if flags == CROSS { "." } else { file.to_str().unwrap() }).unwrap();
+fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 5] {
     let file = match fs::OpenOptions::new().read(true).custom_flags(flags).open(file) {
         Err(e) => return WAYS.map(|_| Err(e.kind().into())),
         Ok(file) => file,
@@ -125,18 +141,15 @@ fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 6] {
     let (file, own) = (file.as_raw_fd(), i32::try_from(std::process::id()).unwrap());
     let mut path = [0_u8; 4096];
     let into = path.as_mut_ptr();
-    // `struct attrlist` : `ATTR_BIT_MAP_COUNT`, puis `ATTR_CMN_FULLPATH`.
-    let whole = [5, 0x0800_0000, 0, 0, 0, 0];
     // SAFETY : `F_GETPATH`, `F_GETPATH_MTMINFO`, `F_GETPATH_NOFIRMLINK` et `PROC_PIDFDVNODEPATHINFO`
-    // écrivent moins que la taille de `path`, les deux derniers au plus la taille dite.
+    // écrivent moins que la taille de `path`, `fgetattrlist` au plus la taille dite.
     unsafe {
         [
             done(fcntl(file, 50, into)),
             done(fcntl(file, 71, into)),
             done(fcntl(file, 102, into)),
             done(proc_pidfdinfo(own, file, 2, into, 1200).min(1) - 1),
-            done(fgetattrlist(file, whole.as_ptr(), into, 4096, 0)),
-            done(getattrlistat(file, name.as_ptr(), whole.as_ptr(), into, 4096, 0)),
+            done(fgetattrlist(file, WHOLE.as_ptr(), into, 4096, 0)),
         ]
     }
 }
@@ -284,6 +297,10 @@ fn sonde() {
     for (what, file, flags) in
         [("fichier", "numéro", EVENTS), ("dossier", "dossier", CROSS), ("programme", "outil", LAUNCH)]
     {
+        for (way, other) in [("getattrlist", false), ("getattrlistat", true)] {
+            report[format!("chemin d'un {what} sans l'ouvrir, {way}")] =
+                said(path_unopened(&place(file), other)).into();
+        }
         for (way, done) in WAYS.into_iter().zip(paths_unread(&place(file), flags)) {
             report[format!("chemin d'un {what} ouvert sans le lire, {way}")] = said(done).into();
         }

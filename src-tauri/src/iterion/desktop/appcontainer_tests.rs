@@ -325,6 +325,8 @@ fn un_ancien_conteneur_qui_resiste_n_arrete_pas_les_autres() {
         fs::create_dir_all(folder).unwrap();
         fs::write(folder.join("message"), "en clair").unwrap();
     }
+    // Windows efface lui-même le reste, sauf un dossier fermé.
+    leftovers::tests::trap(&next);
     let file = fs::File::options().read(true).share_mode(0).open(held.join("message")).unwrap();
     assert!(forget_left().is_err());
     assert_eq!((held.exists(), next.exists()), (true, false));
