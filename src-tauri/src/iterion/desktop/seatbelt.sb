@@ -20,8 +20,6 @@
 (allow process-exec (literal (param "MOTEUR")))
 (allow signal (target self))
 (allow process-info* process-info-codesignature (target self))
-; Sauf le chemin de ce qu'il a ouvert.
-(deny process-info-pidfdinfo)
 
 ; Ce que le système dit de la machine et de lui-même, et rien des autres programmes :
 ; `kern.procargs2` donnerait leurs arguments et leur environnement.

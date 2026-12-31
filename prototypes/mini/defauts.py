@@ -25,7 +25,6 @@ MAC = [
     ("le chemin d'un dossier ouvert", "seatbelt.sb", "(fcntl-command 50 71 102)", "(fcntl-command 71 102)", BAC),
     ("le chemin d'un dossier ouvert, avec sa date", "seatbelt.sb", "(fcntl-command 50 71 102)", "(fcntl-command 50 102)", BAC),
     ("le chemin d'un dossier ouvert, sans raccourci", "seatbelt.sb", "(fcntl-command 50 71 102)", "(fcntl-command 50 71)", BAC),
-    ("le chemin d'un dossier ouvert, par proc_pidfdinfo", "seatbelt.sb", "(deny process-info-pidfdinfo)\n", "", BAC),
     ("un clone vient de dehors", "seatbelt-workflow.sb", "(deny file-link file-clone)\n", "", BAC),
     ("les signatures des autres programmes se lisent", "seatbelt.sb", "(deny process-info* process-info-codesignature ", "(deny process-info* ", BAC),
     ("un dossier trop profond ne se coupe pas", "leftovers.rs", "if late || levels.len() > DEPTH {", "if late && DEPTH > 0 {", "une_arborescence_sans_fond"),
