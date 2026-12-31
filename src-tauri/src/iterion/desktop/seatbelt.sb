@@ -5,22 +5,12 @@
 (deny default)
 ; Ouvert malgré ce refus, tant qu'on ne le nomme pas.
 (deny process-info* process-info-codesignature file-map-executable iokit-get-properties nvram*)
-; Un fichier se désigne aussi par son seul numéro, et rien ne refuse de l'ouvrir sans le lire.
-; Son chemin ne doit donc pas se demander : ni par `fsgetpath` (deux appels), ni par `fcntl`
-; (`F_GETPATH` et ses variantes). Ni celui des disques montés (`getfsstat`, deux appels).
+; `fsgetpath` (deux appels) rend le chemin de tout fichier à partir de son seul numéro, et
+; `getfsstat` (deux appels) la liste des disques. Aucune opération ne les ferme.
+; Il reste une voie, pour un dossier ou un programme : l'ouvrir par son numéro sans le lire,
+; puis demander son chemin à `fcntl`. macOS fait cette demande pour lancer tout programme, et
+; abandonne si on la lui refuse.
 (deny syscall-unix (syscall-number 18 217 347 427))
-(deny system-fcntl (fcntl-command 50 71 102))
-; macOS lui-même le demande pour lancer un programme, et abandonne si on le lui refuse.
-(allow system-fcntl
-  (require-all
-    (fcntl-command 50)
-    (require-any
-      (literal "/")
-      (literal (param "MOTEUR"))
-      (subpath "/usr/lib")
-      (subpath "/System")
-      (subpath "/private/preboot")
-      (subpath "/private/var/db/dyld"))))
 
 ; `sandbox-exec` devient iterion, qui ne lance rien : rien ne lui survit.
 (allow process-exec (literal (param "MOTEUR")))

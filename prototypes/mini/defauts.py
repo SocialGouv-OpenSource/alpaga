@@ -18,8 +18,6 @@ MAC = [
     ("un chemin par son numéro", "seatbelt.sb", "(syscall-number 18 217 347 427)", "(syscall-number 18 217 347)", BAC),
     ("un chemin par son numéro, par l'autre appel", "seatbelt.sb", "(syscall-number 18 217 347 427)", "(syscall-number 18 347 427)", BAC),
     ("les disques montés se lisent", "seatbelt.sb", "(syscall-number 18 217 347 427)", "(syscall-number 217 427)", BAC),
-    ("un fichier ouvert dit son chemin", "seatbelt.sb", "(deny system-fcntl (fcntl-command 50 71 102))", "(deny system-fcntl (fcntl-command 71 102))", BAC),
-    ("un fichier ouvert dit son chemin, sans lien physique", "seatbelt.sb", "(deny system-fcntl (fcntl-command 50 71 102))", "(deny system-fcntl (fcntl-command 50 71))", BAC),
     ("un clone vient de dehors", "seatbelt-workflow.sb", "(deny file-link file-clone)\n", "", BAC),
     ("les signatures des autres programmes se lisent", "seatbelt.sb", "(deny process-info* process-info-codesignature ", "(deny process-info* ", BAC),
     ("un dossier trop profond ne se coupe pas", "leftovers.rs", "if late || levels.len() > DEPTH {", "if late && DEPTH > 0 {", "une_arborescence_sans_fond"),

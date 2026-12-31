@@ -37,7 +37,6 @@ unsafe extern "C" {
     fn chflags(path: *const c_char, flags: u32) -> i32;
     fn clonefile(from: *const c_char, to: *const c_char, flags: u32) -> i32;
     fn csops(pid: i32, what: u32, said: *mut u32, size: usize) -> i32;
-    fn fchdir(folder: i32) -> i32;
     fn fcntl(file: i32, what: i32, ...) -> i32;
     #[cfg_attr(target_arch = "x86_64", link_name = "getfsstat$INODE64")]
     fn getfsstat(said: *mut u8, size: i32, flags: i32) -> i32;
@@ -45,7 +44,6 @@ unsafe extern "C" {
     fn proc_listallpids(pids: *mut i32, size: i32) -> i32;
     fn proc_pidpath(pid: i32, path: *mut u8, size: u32) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
-    fn proc_pidfdinfo(pid: i32, file: i32, what: i32, said: *mut u8, size: i32) -> i32;
     fn proc_pidinfo(pid: i32, what: i32, argument: u64, said: *mut u8, size: i32) -> i32;
     fn sysctl(name: *const i32, count: u32, said: *mut u8, size: *mut usize, new: *const u8, new_size: usize) -> i32;
 }
@@ -79,36 +77,20 @@ fn name_of(file: &Value, other: bool) -> std::io::Result<()> {
     done(i32::try_from(size).unwrap())
 }
 
-fn own_id() -> i32 {
-    i32::try_from(std::process::id()).unwrap()
-}
-
 /// Où l'on est.
 fn here() -> std::io::Result<()> {
-    let mut said = [0; 2352];
+    let (own, mut said) = (i32::try_from(std::process::id()).unwrap(), [0; 2352]);
     // SAFETY : `PROC_PIDVNODEPATHINFO`, et `said` reçoit au plus sa propre taille.
-    done(unsafe { proc_pidinfo(own_id(), 9, 0, said.as_mut_ptr(), 2352) }.min(1) - 1)
+    done(unsafe { proc_pidinfo(own, 9, 0, said.as_mut_ptr(), 2352) }.min(1) - 1)
 }
 
-/// Un dossier ouvert pour le traverser (`O_SEARCH`), ce que rien ne refuse, puis ce que `ask`
-/// en dit.
-fn opened(folder: &Path, ask: impl FnOnce(i32) -> std::io::Result<()>) -> std::io::Result<()> {
-    let folder = fs::OpenOptions::new().read(true).custom_flags(0x4010_0000).open(folder)?;
-    ask(folder.as_raw_fd())
-}
-
-/// Le chemin d'un fichier ouvert, par `fcntl`.
-fn path_of(file: i32, what: i32) -> std::io::Result<()> {
+/// Le chemin d'un fichier ouvert pour ses seuls événements (`O_EVTONLY`), sans le lire, par
+/// `fcntl` (`F_GETPATH`).
+fn path_unread(file: &Path) -> std::io::Result<()> {
+    let file = fs::OpenOptions::new().read(true).custom_flags(0x8000).open(file)?;
     let mut path = [0_u8; 1024];
     // SAFETY : écrit au plus 1024 octets dans `path`.
-    done(unsafe { fcntl(file, what, path.as_mut_ptr()) })
-}
-
-/// Le chemin d'un fichier ouvert, par ce que le système dit de nos propres fichiers.
-fn path_of_ours(file: i32) -> std::io::Result<()> {
-    let mut said = [0; 1200];
-    // SAFETY : `PROC_PIDFDVNODEPATHINFO`, et `said` reçoit au plus sa propre taille.
-    done(unsafe { proc_pidfdinfo(own_id(), file, 2, said.as_mut_ptr(), 1200) }.min(1) - 1)
+    done(unsafe { fcntl(file.as_raw_fd(), 50, path.as_mut_ptr()) })
 }
 
 /// Ce que la signature d'un programme dit de lui (`CS_OPS_STATUS`).
@@ -225,14 +207,7 @@ fn sonde() {
         ("nom d'un fichier par son numéro", said(name_of(&asked["fiche"], false))),
         ("nom d'un fichier par son numéro, par l'autre appel", said(name_of(&asked["fiche"], true))),
         ("s'y placer par son numéro", said(std::env::set_current_dir(place("dossier")).and_then(|()| here()))),
-        ("nom d'un dossier ouvert", said(opened(&place("dossier"), |folder| path_of(folder, 50)))),
-        ("nom d'un dossier ouvert, sans lien physique", said(opened(&place("dossier"), |folder| path_of(folder, 102)))),
-        ("nom d'un dossier ouvert, par ses propres fichiers", said(opened(&place("dossier"), path_of_ours))),
-        // SAFETY : un dossier ouvert jusqu'au retour.
-        (
-            "s'y placer une fois ouvert",
-            said(opened(&place("dossier"), |folder| done(unsafe { fchdir(folder) }).and_then(|()| here()))),
-        ),
+        ("nom d'un fichier ouvert sans le lire", said(path_unread(&place("numéro")))),
         // SAFETY : sans place donnée, le système rend seulement leur nombre.
         ("disques montés", said(done(unsafe { getfsstat(std::ptr::null_mut(), 0, 2) }))),
         ("cloner son propre programme", clone(&inside.join(format!("clone-{}", asked["enfant"])))),
@@ -432,7 +407,3 @@ fn les_bornes_disent_le_port_et_le_dossier() {
         assert!(!version.profile.contains(word), "{word} : dire sa version n'en a pas besoin");
     }
 }
-
-#[path = "sondes_mac.rs"]
-#[allow(clippy::all)]
-mod sondes;
