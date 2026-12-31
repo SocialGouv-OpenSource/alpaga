@@ -78,6 +78,7 @@ export function createTauriBackend(): Backend {
     previewSrc: (eventId, index) =>
       eventId.startsWith("$") ? `${convertFileSrc(eventId, "alpaga-media")}?apercu=${index}` : null,
     mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
+    mediaAccept: (eventId) => invoke<MediaVerdict>("media_accept", { eventId }),
     mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
     mediaPlay: (eventId) => invoke<ArrayBuffer>("media_play", { eventId }),
     mediaSave: (eventId) => invoke<string>("media_save", { eventId }),
@@ -99,6 +100,7 @@ export function createTauriBackend(): Backend {
     skipRecovery: () => invoke("skip_recovery"),
     openAnyway: () => invoke("session_open_anyway"),
     verificationStart: () => invoke("verification_start"),
+    verificationAccept: () => invoke("verification_accept"),
     verificationConfirm: () => invoke("verification_confirm"),
     verificationMismatch: () => invoke("verification_mismatch"),
     verificationCancel: () => invoke("verification_cancel"),

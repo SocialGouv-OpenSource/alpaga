@@ -57,7 +57,7 @@ Dans `matrix/`, un module par domaine :
 | Module | Rôle |
 | --- | --- |
 | `sso.rs`, `host.rs`, `http.rs` | Retour du navigateur à la connexion ; ce que le moteur demande à l’app ; client HTTP |
-| `other_server.rs` | Connexion par mot de passe à un serveur hors Tchap, si le fichier du poste le permet (`autre_serveur.rs`, à côté de `matrix/`) |
+| `other_server.rs` | Connexion par mot de passe à un serveur hors Tchap, si le fichier du poste ou une version d’essai le permet (`autre_serveur.rs`, à côté de `matrix/`) |
 | `sending.rs`, `wake.rs` | Reprise après une coupure, une veille ou un changement de réseau |
 | `session_tasks.rs` | Tâches lancées au fil de la session (ouverture d’un canal, nom inconnu, mention reçue) : elles s’arrêtent avec elle. Les lancer par `spawn_in_session`, pas par `tauri::async_runtime::spawn` |
 | `sync_loops.rs` | Service de synchronisation, et le départ de ses deux boucles. L’arrêter par `sending::stop_sync`, jamais par `sync.stop()` : l’ordre peut s’y perdre |
@@ -71,7 +71,7 @@ Dans `matrix/`, un module par domaine :
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
-| `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap |
+| `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap ; hors de Tchap, sans antivirus, jamais avant un clic |
 | `unmarked.rs` | Texte d’un message sans ses marques de mise en forme, pour les citations et les notifications. La page a sa version (`quotePreview`) ; les deux lisent les exemples de `src/lib/sans-marques.json`, et ceux de `src/lib/citation-de-repli.json` pour la citation de repli d’une réponse (`strip_reply_fallback`, `stripReplyFallback`) |
 | `turns.rs` | L’ordre des envois : dans un canal, un message n’en double pas un autre avant la file d’envoi du SDK |
 | `opengraph.rs`, `previews.rs` | Aperçus de liens : lecture de la page par l’expéditeur ; aperçus joints aux messages |

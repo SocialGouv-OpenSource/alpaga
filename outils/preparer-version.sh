@@ -28,7 +28,7 @@ done
 
 racine=$(git rev-parse --show-toplevel)
 git -C "$racine" fetch -q origin main --tags
-dernier=$(git -C "$racine" tag -l 'v*' --sort=-v:refname | head -1)
+dernier=$(git -C "$racine" tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n 1p)
 ancienne=$(git -C "$racine" show origin/main:src-tauri/tauri.conf.json | jq -er .version)
 build0=$(git -C "$racine" show origin/main:src-tauri/tauri.ios.conf.json | jq -er .bundle.iOS.bundleVersion)
 IFS=. read -r ma mi co <<<"$ancienne"

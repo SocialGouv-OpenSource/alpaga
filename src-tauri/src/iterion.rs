@@ -79,8 +79,9 @@ struct Progress {
 /// Le moteur est-il possible sur ce poste, et déjà là ?
 #[tauri::command]
 pub async fn iterion_state(app: AppHandle) -> Result<Engine, String> {
+    // Il ne sert qu'à la synthèse : éteinte, il n'est pas proposé.
     #[cfg(desktop)]
-    let state = desktop::state_for(&app);
+    let state = if crate::matrix::digest::AVAILABLE { desktop::state_for(&app) } else { Ok(Engine::unsupported()) };
     #[cfg(mobile)]
     let state: anyhow::Result<Engine> = {
         let _ = &app;
@@ -95,7 +96,11 @@ pub async fn iterion_state(app: AppHandle) -> Result<Engine, String> {
 #[tauri::command]
 pub async fn iterion_install(app: AppHandle) -> Result<Engine, String> {
     #[cfg(desktop)]
-    let done = desktop::install_for(&app).await;
+    let done = if crate::matrix::digest::AVAILABLE {
+        desktop::install_for(&app).await
+    } else {
+        Err(anyhow::anyhow!("la synthèse n'est pas proposée dans cette version"))
+    };
     #[cfg(mobile)]
     let done: anyhow::Result<Engine> = {
         let _ = &app;
