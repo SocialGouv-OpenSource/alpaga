@@ -20,8 +20,8 @@ BAC_W = "dans_le_conteneur_rien_ne_se_touche"
 WINDOWS = [
     ("sans conteneur", "appcontainer.rs", "        attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;\n",
      "        let _ = (PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security);\n", BAC_W),
-    ("droits du dossier ouverts", "appcontainer.rs", "FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD",
-     "windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS | DELETE | FILE_DELETE_CHILD", BAC_W),
+    ("droits du dossier ouverts", "appcontainer.rs", "(FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD)",
+     "(windows::Win32::Storage::FileSystem::FILE_ALL_ACCESS | DELETE | FILE_DELETE_CHILD)", BAC_W),
     ("lancer dans le dossier", "appcontainer.rs", "FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD",
      "FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE | FILE_DELETE_CHILD", BAC_W),
     ("écrire à côté d'iterion", "appcontainer.rs", "FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0)", "FILE_GENERIC_READ.0 | FILE_GENERIC_WRITE.0 | FILE_GENERIC_EXECUTE.0)", BAC_W),
@@ -35,6 +35,10 @@ WINDOWS = [
     ("la lettre d'un plantage reste", "appcontainer.rs", "work.parent().is_some_and(|runs| below(&target, runs))",
      "work.parent().is_some_and(|runs| below(&target, runs) && false)", "la_lettre_montre"),
     ("sans internet", "appcontainer.rs", "        CapabilityCount: u32::try_from(capabilities.len())?,\n", "        CapabilityCount: 0,\n", BAC_W),
+    ("le compte de l'agent ouvre encore", "appcontainer.rs", "            Some(handle(&nobody.token)),\n", "            None,\n", BAC_W),
+    ("ce qu'iterion crée lui est fermé", "appcontainer.rs", "        nobody.keep_its_own()?;\n", "", BAC_W),
+    ("appels graphiques permis", "appcontainer.rs", "const SILENT: u64 = 1 << 28;", "const SILENT: u64 = 0;", "un_programme_graphique"),
+    ("la première lettre libre", "appcontainer.rs", "None if free.is_none() => free = Some(name),", "None => free = Some(name),", "la_lettre_montre"),
     ("guillemet nu", "appcontainer.rs", "line.extend(std::iter::repeat_n(back, slashes + 1));", "line.extend(std::iter::repeat_n(back, slashes));", "la_ligne_de_commande"),
 ]
 def essais(nom):

@@ -5,13 +5,20 @@
 //! poste qui ne lui sont pas ouverts ; ce qu'iterion lance y reste avec lui. Il
 //! n'y a pas de repli sans confinement : sans conteneur, rien n'est lancé.
 //!
-//! `std::process::Command` ne sait pas lancer dans un conteneur. Le lancement
-//! passe donc par `CreateProcessW`, et [`Running`] y prend la place de `Child`.
+//! Un conteneur seul lirait encore une partie du registre de l'agent, ses variables
+//! d'environnement comprises, son presse-papiers et son écran. D'où deux gardes de
+//! plus : le compte de l'agent n'ouvre rien à iterion ([`Nobody`]), et Windows lui
+//! refuse tout appel graphique ([`SILENT`]).
+//!
+//! `std::process::Command` ne sait pas lancer dans un conteneur. Le lancement passe
+//! donc par `CreateProcessAsUserW`, et [`Running`] y prend la place de `Child`.
 //!
 //! Ce qui reste ouvert :
 //! - l'adresse et le port joints, dont ceux du réseau interne : Windows ne le
 //!   sépare d'internet que sur un poste d'entreprise réglé pour cela ;
-//! - `C:\Windows` et `C:\Program Files`, que tout conteneur peut lire.
+//! - ce que tout conteneur peut lire : `C:\Windows`, `C:\Program Files`, et les
+//!   réglages du poste dans le registre ;
+//! - un disque sans droits d'accès (FAT, exFAT) : une clé USB, le plus souvent.
 
 use std::{
     ffi::{OsStr, OsString, c_void},
@@ -33,7 +40,8 @@ use anyhow::{Context, Result, bail};
 use windows::{
     Win32::{
         Foundation::{
-            HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_FAILED, WAIT_OBJECT_0,
+            GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_FAILED,
+            WAIT_OBJECT_0,
         },
         Security::{
             ACL,
@@ -41,11 +49,14 @@ use windows::{
                 EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, SE_FILE_OBJECT, SetEntriesInAclW,
                 SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
             },
-            CreateWellKnownSid, DACL_SECURITY_INFORMATION, FreeSid,
+            CreateRestrictedToken, CreateWellKnownSid, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, FreeSid,
+            GetTokenInformation,
             Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
             PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
-            SUB_CONTAINERS_AND_OBJECTS_INHERIT, WELL_KNOWN_SID_TYPE, WinBuiltinAnyPackageSid,
-            WinCapabilityInternetClientSid,
+            SUB_CONTAINERS_AND_OBJECTS_INHERIT, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY,
+            TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+            TokenDefaultDacl, TokenLogonSid, TokenUser, WELL_KNOWN_SID_TYPE, WinBuiltinAdministratorsSid,
+            WinBuiltinAnyPackageSid, WinCapabilityInternetClientSid, WinWorldSid,
         },
         Storage::FileSystem::{
             DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION, DELETE,
@@ -61,11 +72,13 @@ use windows::{
             },
             Pipes::CreatePipe,
             Threading::{
-                CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
-                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
-                LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-                PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-                UpdateProcThreadAttribute, WaitForSingleObject,
+                CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DeleteProcThreadAttributeList,
+                EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
+                InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW, UpdateProcThreadAttribute,
+                WaitForSingleObject,
             },
         },
     },
@@ -77,6 +90,10 @@ use windows::{
 const NAMES: &str = "alpaga.iterion.";
 /// Le délai laissé aux processus arrêtés pour disparaître, puis à leur conteneur.
 const ENDING: Duration = Duration::from_secs(5);
+/// Aucun appel graphique, ni pour iterion ni pour ce qu'il lance : pas d'écran, de
+/// fenêtres ni de presse-papiers. Un programme qui en a besoin ne démarre pas.
+/// `PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON`.
+const SILENT: u64 = 1 << 28;
 
 /// Un seul lancement à la fois : tout autre conteneur est alors un reste.
 static ALONE: Mutex<()> = Mutex::new(());
@@ -141,10 +158,15 @@ fn forget_left() -> Result<()> {
     first
 }
 
-/// Les dossiers des conteneurs d'iterion. Windows y met le nom du conteneur.
-fn left() -> Result<Vec<PathBuf>> {
+/// Là où Windows met le dossier de chaque conteneur, à son nom.
+fn packages() -> Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").context("dossier des données locales")?;
-    let entries = match fs::read_dir(Path::new(&local).join("Packages")) {
+    Ok(Path::new(&local).join("Packages"))
+}
+
+/// Les dossiers des conteneurs d'iterion.
+fn left() -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(packages()?) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries.context("dossiers des conteneurs")?,
     };
@@ -191,6 +213,75 @@ impl Drop for Container {
     }
 }
 
+/// Le jeton d'iterion : une copie du nôtre, où ni le compte de l'agent ni les
+/// administrateurs n'ouvrent plus rien. Windows exige alors deux droits sur ce qu'il
+/// touche : celui de son conteneur, et celui d'un groupe qui compte encore.
+struct Nobody {
+    token: OwnedHandle,
+    /// L'identifiant de la session de l'agent, un de ces groupes.
+    logon: Vec<usize>,
+}
+
+impl Nobody {
+    fn new() -> windows::core::Result<Self> {
+        let (mut own, mut token) = (HANDLE::default(), HANDLE::default());
+        let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+        // SAFETY : le jeton vient d'être ouvert pour nous.
+        let own = unsafe {
+            OpenProcessToken(GetCurrentProcess(), access, &mut own)?;
+            OwnedHandle::from_raw_handle(own.0)
+        };
+        let (user, mut admins) = (told(&own, TokenUser)?, known(WinBuiltinAdministratorsSid)?);
+        // SAFETY : `TokenUser` rend un `TOKEN_USER`, dont l'identifiant vit dans `user`.
+        let user = unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+        let refused =
+            [user, PSID(admins.as_mut_ptr().cast())].map(|sid| SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0 });
+        // SAFETY : ces identifiants vivent jusqu'au retour ; la copie du jeton est pour nous.
+        let token = unsafe {
+            CreateRestrictedToken(handle(&own), DISABLE_MAX_PRIVILEGE, Some(&refused), None, None, &mut token)?;
+            OwnedHandle::from_raw_handle(token.0)
+        };
+        let nobody = Self { logon: told(&own, TokenLogonSid)?, token };
+        nobody.keep_its_own()?;
+        Ok(nobody)
+    }
+
+    fn logon(&self) -> PSID {
+        // SAFETY : `TokenLogonSid` rend un `TOKEN_GROUPS` d'un groupe, qui vit dans `logon`.
+        unsafe { (*self.logon.as_ptr().cast::<TOKEN_GROUPS>()).Groups[0].Sid }
+    }
+
+    /// Ce qu'iterion crée sans en dire les droits s'ouvre à sa session : le compte seul ne
+    /// le lui rouvrirait pas.
+    fn keep_its_own(&self) -> windows::core::Result<()> {
+        let old = told(&self.token, TokenDefaultDacl)?;
+        // SAFETY : `TokenDefaultDacl` rend un `TOKEN_DEFAULT_DACL`, dont la liste vit dans `old`.
+        let old = unsafe { (*old.as_ptr().cast::<TOKEN_DEFAULT_DACL>()).DefaultDacl };
+        let mut new = ptr::null_mut();
+        // SAFETY : `new` est rendue après son dernier usage.
+        unsafe {
+            SetEntriesInAclW(Some(&[allow(self.logon(), GENERIC_ALL.0)]), Some(old), &mut new).ok()?;
+            let default = TOKEN_DEFAULT_DACL { DefaultDacl: new };
+            let done =
+                SetTokenInformation(handle(&self.token), TokenDefaultDacl, (&raw const default).cast(), size(&default));
+            LocalFree(Some(HLOCAL(new.cast())));
+            done
+        }
+    }
+}
+
+/// Ce que `token` dit de lui.
+fn told(token: &OwnedHandle, class: TOKEN_INFORMATION_CLASS) -> windows::core::Result<Vec<usize>> {
+    let mut length = 0;
+    // SAFETY : le premier appel échoue toujours, et dit la place qu'il faut ; le second la reçoit.
+    unsafe {
+        let _ = GetTokenInformation(handle(token), class, None, 0, &mut length);
+        let mut said = vec![0; (length as usize).div_ceil(size_of::<usize>()).max(1)];
+        GetTokenInformation(handle(token), class, Some(said.as_mut_ptr().cast()), length, &mut length)?;
+        Ok(said)
+    }
+}
+
 /// Le dossier d'exécution, tel qu'iterion le voit : une lettre de lecteur, le temps
 /// du lancement. iterion résout son chemin depuis la racine du disque, et le
 /// conteneur lui ferme `C:\Users`. La lettre ne vaut que pour la session de l'agent.
@@ -206,6 +297,7 @@ impl View {
         for letter in (b'D'..=b'Z').rev() {
             let name = HSTRING::from(format!("{}:", char::from(letter)));
             match shown(&name) {
+                None if free.is_none() => free = Some(name),
                 // Restée d'un plantage : elle montre un dossier de travail du même compte.
                 Some(target) if work.parent().is_some_and(|runs| below(&target, runs)) => {
                     let target = HSTRING::from(target);
@@ -213,10 +305,9 @@ impl View {
                     // SAFETY : deux chaînes qui vivent jusqu'au retour.
                     unsafe { DefineDosDeviceW(flags | DDD_NO_BROADCAST_SYSTEM, &name, &target) }
                         .context("retrait d'une lettre de lecteur restée")?;
-                    free = Some(name);
+                    free = free.or(Some(name));
                 }
-                Some(_) => {}
-                None => free = Some(name),
+                _ => {}
             }
         }
         let Some(name) = free else { bail!("aucune lettre de lecteur libre pour le dossier d'iterion") };
@@ -341,18 +432,21 @@ pub(super) fn spawn(command: Command, bounds: &Bounds) -> Result<Running> {
         tracing::warn!("iterion : un ancien conteneur reste : {e:#}");
     }
     let container = Container::new()?;
-    // Le même droit pour tout conteneur : iterion est public, et celui d'un lancement
-    // s'ajouterait aux précédents.
+    let nobody = Nobody::new().context("jeton d'iterion")?;
+    // Le même droit pour tout conteneur et tout compte : iterion est public, et celui d'un
+    // lancement s'ajouterait aux précédents.
     let home = bounds.engine.parent().context("dossier d'iterion")?;
-    let mut any = known(WinBuiltinAnyPackageSid)?;
-    grant(home, PSID(any.as_mut_ptr().cast()), FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0)
-        .context("dossier d'iterion")?;
+    let (mut package, mut world) = (known(WinBuiltinAnyPackageSid)?, known(WinWorldSid)?);
+    let any = [&mut package, &mut world].map(|sid| PSID(sid.as_mut_ptr().cast()));
+    grant(home, any, FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0).context("dossier d'iterion")?;
+    // Ni lancer, ni changer les droits : iterion pourrait fermer un dossier à l'agent.
+    let access = (FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD).0;
+    let own = [container.sid, nobody.logon()];
+    grant(&packages()?.join(container.name.to_os_string()), own, access).context("dossier du conteneur d'iterion")?;
     let mut internet = known(WinCapabilityInternetClientSid)?;
     let mut capabilities = Vec::new();
     if let Some(work) = &bounds.work {
-        // Ni lancer, ni changer les droits : iterion pourrait fermer ce dossier à l'agent.
-        let access = FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD;
-        grant(work, container.sid, access.0).context("dossier d'exécution d'iterion")?;
+        grant(work, own, access).context("dossier d'exécution d'iterion")?;
         const SE_GROUP_ENABLED: u32 = 4;
         let internet = PSID(internet.as_mut_ptr().cast());
         capabilities.push(SID_AND_ATTRIBUTES { Sid: internet, Attributes: SE_GROUP_ENABLED });
@@ -367,12 +461,14 @@ pub(super) fn spawn(command: Command, bounds: &Bounds) -> Result<Running> {
     let ((stdout, stdout_end), (stderr, stderr_end)) = (pipe()?, pipe()?);
     let (job, inherited) = (job()?, [handle(&stdout_end), handle(&stderr_end)]);
     let jobs = [handle(&job)];
-    let mut attributes = Attributes::new(3)?;
+    let silent = [if needs_screen(&bounds.engine) { 0 } else { SILENT }];
+    let mut attributes = Attributes::new(4)?;
     // SAFETY : ce que ces attributs montrent vit jusqu'à la fin de cette fonction.
     unsafe {
         attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;
         attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
         attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
+        attributes.set(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &silent)?;
     }
     let mut startup = STARTUPINFOEXW { lpAttributeList: attributes.list(), ..Default::default() };
     startup.StartupInfo.cb = size(&startup);
@@ -386,7 +482,8 @@ pub(super) fn spawn(command: Command, bounds: &Bounds) -> Result<Running> {
     // SAFETY : chaque pointeur montre une valeur de cette fonction ; `line` et `envs`
     // finissent par un zéro, `envs` par deux.
     unsafe {
-        CreateProcessW(
+        CreateProcessAsUserW(
+            Some(handle(&nobody.token)),
             &program,
             Some(PWSTR(line.as_mut_ptr())),
             None,
@@ -406,6 +503,12 @@ pub(super) fn spawn(command: Command, bounds: &Bounds) -> Result<Running> {
     Ok(Running { stdout: Some(stdout), stderr: Some(stderr), process, job, _container: container, _alone: alone })
 }
 
+/// Le binaire d'essai, copié sous ce nom, ne démarre pas sans fenêtres. Rien ne change
+/// pour iterion.
+fn needs_screen(engine: &Path) -> bool {
+    cfg!(test) && engine.file_name() == Some(OsStr::new("sonde.exe"))
+}
+
 fn handle(owned: &OwnedHandle) -> HANDLE {
     HANDLE(owned.as_raw_handle())
 }
@@ -423,12 +526,9 @@ fn known(kind: WELL_KNOWN_SID_TYPE) -> windows::core::Result<[u32; 17]> {
     Ok(sid)
 }
 
-/// Ouvre à `sid` `folder` et tout ce qu'il contient.
-fn grant(folder: &Path, sid: PSID, access: u32) -> windows::core::Result<()> {
-    let folder = HSTRING::from(folder);
-    let (mut old, mut new, mut descriptor) =
-        (ptr::null_mut::<ACL>(), ptr::null_mut::<ACL>(), PSECURITY_DESCRIPTOR::default());
-    let entry = EXPLICIT_ACCESS_W {
+/// `access`, à `sid`, pour un dossier et tout ce qu'il contient.
+fn allow(sid: PSID, access: u32) -> EXPLICIT_ACCESS_W {
+    EXPLICIT_ACCESS_W {
         grfAccessPermissions: access,
         grfAccessMode: GRANT_ACCESS,
         grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
@@ -438,12 +538,19 @@ fn grant(folder: &Path, sid: PSID, access: u32) -> windows::core::Result<()> {
             ptstrName: PWSTR(sid.0.cast()),
             ..Default::default()
         },
-    };
+    }
+}
+
+/// Ouvre `folder` au conteneur et au groupe de `sids` : iterion a besoin des deux.
+fn grant(folder: &Path, sids: [PSID; 2], access: u32) -> windows::core::Result<()> {
+    let folder = HSTRING::from(folder);
+    let (mut old, mut new, mut descriptor) =
+        (ptr::null_mut::<ACL>(), ptr::null_mut::<ACL>(), PSECURITY_DESCRIPTOR::default());
     // SAFETY : `old` vit dans `descriptor`, rendu après son dernier usage, comme `new`.
     unsafe {
         let kind = DACL_SECURITY_INFORMATION;
         GetNamedSecurityInfoW(&folder, SE_FILE_OBJECT, kind, None, None, Some(&mut old), None, &mut descriptor).ok()?;
-        let done = SetEntriesInAclW(Some(&[entry]), Some(old), &mut new)
+        let done = SetEntriesInAclW(Some(&sids.map(|sid| allow(sid, access))), Some(old), &mut new)
             .ok()
             .and_then(|()| SetNamedSecurityInfoW(&folder, SE_FILE_OBJECT, kind, None, None, Some(new), None).ok());
         LocalFree(Some(HLOCAL(new.cast())));

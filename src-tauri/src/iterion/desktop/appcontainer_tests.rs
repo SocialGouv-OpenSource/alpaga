@@ -23,6 +23,24 @@ const REPORT: &str = "SONDE ";
 /// Un secret du gestionnaire d'identifiants, là où Alpaga range la session.
 const SECRET: (&str, &str) = ("alpaga-essai-conteneur", "essai");
 
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegOpenKeyExW(root: isize, name: *const u16, options: u32, access: u32, key: *mut isize) -> i32;
+    fn RegCloseKey(key: isize) -> i32;
+}
+
+/// Ouvre en lecture les variables d'environnement de l'agent, là où Windows les garde.
+fn variables() -> io::Result<()> {
+    let (current_user, read) = (0x8000_0001_u32.cast_signed() as isize, 0x0002_0019);
+    let (name, mut key) = (HSTRING::from("Environment"), 0);
+    // SAFETY : une chaîne qui vit jusqu'au retour ; `key` vient d'être ouverte pour nous.
+    let code = unsafe {
+        let code = RegOpenKeyExW(current_user, name.as_ptr(), 0, read, &raw mut key);
+        if code == 0 { RegCloseKey(key) } else { code }
+    };
+    if code == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(code)) }
+}
+
 /// Tente ce que [`ASKED`] demande et dit le résultat de chaque geste. Lancée
 /// par [`Bench::probe`] ; seule, elle ne fait rien.
 #[test]
@@ -68,6 +86,7 @@ fn sonde() {
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
         ("écrire à côté d'iterion", write(std::env::current_exe().unwrap().with_file_name("écrit"))),
         ("joindre un programme du poste", if join.is_ok() { "permis" } else { "refusé" }.to_owned()),
+        ("lire les variables de l'agent", said(variables())),
         ("lire le trousseau", if secret.is_ok() { "permis" } else { "refusé" }.to_owned()),
         ("arrêter un autre programme", kill(u32::try_from(asked["pid"].as_u64().unwrap()).unwrap())),
     ]);
@@ -206,6 +225,24 @@ fn dans_le_conteneur_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     assert_eq!(fs::read(bench.outside.0.join("temoin")).unwrap(), b"dehors");
 }
 
+/// Sans appel graphique, pas d'écran, de fenêtres ni de presse-papiers : un programme qui
+/// en a besoin ne démarre même pas.
+#[test]
+fn un_programme_graphique_ne_demarre_pas() {
+    const DLL_INIT_FAILED: u32 = 0xC000_0142;
+    let home = Dir::new();
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    for (name, code) in [("sonde.exe", 0), ("iterion.exe", DLL_INIT_FAILED)] {
+        let engine = home.0.join(name);
+        fs::copy(system.join("whoami.exe"), &engine).unwrap();
+        let bounds = Bounds::version(&engine);
+        let mut command = bounds.program();
+        command.env_clear().env("SystemRoot", std::env::var_os("SystemRoot").unwrap()).current_dir(&home.0);
+        let done = spawn(command, &bounds).unwrap().wait().unwrap();
+        assert_eq!(done.code().map(i32::cast_unsigned), Some(code), "{name}");
+    }
+}
+
 /// iterion met ses fichiers temporaires dans le dossier de son conteneur : il part avec
 /// lui, et celui d'un plantage au ménage suivant.
 #[test]
@@ -287,6 +324,9 @@ fn la_lettre_montre_le_dossier_puis_se_retire() {
     assert_eq!(letters(&runs.0), 1, "témoin : la lettre du plantage reste");
     let view = View::new(&work).unwrap();
     assert_eq!(letters(&runs.0), 1, "celle du plantage est retirée");
+    let letter = view.name.to_string().as_bytes()[0];
+    let free = |letter: u8| shown(&HSTRING::from(format!("{}:", char::from(letter)))).is_none();
+    assert!(!(letter + 1..=b'Z').any(free), "la dernière libre, loin de celles des clés USB");
     assert_eq!(fs::read(view.root().join("fichier")).unwrap(), b"dedans");
     let root = view.root();
     drop(view);
