@@ -5,17 +5,21 @@
 (deny default)
 ; Ouvert malgré ce refus, tant qu'on ne le nomme pas.
 (deny process-info* process-info-codesignature file-map-executable iokit-get-properties nvram*)
-; `fsgetpath` (deux appels) rend le chemin de tout fichier à partir de son seul numéro, et
-; `getfsstat` (deux appels) la liste des disques. Aucune opération ne les ferme.
-; Il reste une voie, pour un dossier ou un programme : l'ouvrir par son numéro sans le lire,
-; puis demander son chemin à `fcntl`. macOS fait cette demande pour lancer tout programme, et
-; abandonne si on la lui refuse.
-(deny syscall-unix (syscall-number 18 217 347 427))
+; Aucune opération ne ferme ces appels, qui se nomment par leur numéro : `getfsstat` (18, 347
+; et 426) rend la liste des disques, et `fsgetpath` (217 et 427) le chemin de tout fichier à
+; partir de son seul numéro.
+(deny syscall-unix (syscall-number 18 217 347 426 427))
+; Un dossier ou un programme s'ouvre aussi par son seul numéro, sans le lire. Son chemin ne se
+; demande donc pas : `F_GETPATH` et ses deux variantes. Un vieux macOS ne sait pas le refuser.
+(when (defined? 'system-fcntl)
+  (deny system-fcntl (fcntl-command 50 71 102)))
 
 ; `sandbox-exec` devient iterion, qui ne lance rien : rien ne lui survit.
 (allow process-exec (literal (param "MOTEUR")))
 (allow signal (target self))
 (allow process-info* process-info-codesignature (target self))
+; Sauf le chemin de ce qu'il a ouvert.
+(deny process-info-pidfdinfo)
 
 ; Ce que le système dit de la machine et de lui-même, et rien des autres programmes :
 ; `kern.procargs2` donnerait leurs arguments et leur environnement.

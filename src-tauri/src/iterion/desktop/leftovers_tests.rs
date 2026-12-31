@@ -327,8 +327,9 @@ fn deux_effacements_a_la_fois_aboutissent() {
         // Les dossiers que l'un remonte apparaissent derrière la lecture de l'autre.
         fs::create_dir_all((0..400).fold(bench.folder.join("fond"), |path, _| path.join("d"))).unwrap();
         both();
-        // Tout parti entre-temps n'est pas une erreur non plus.
+        // Tout parti entre-temps n'est pas une erreur non plus, même avec la base du compte.
         clear(&bench.folder, PATIENCE).unwrap();
+        clear(&bench.folder.join("dossier"), PATIENCE).unwrap();
         // Ici, l'un ôte sans cesse le dossier que l'autre vient d'ouvrir.
         for name in 0..1_000 {
             fs::create_dir_all(bench.folder.join(name.to_string())).unwrap();

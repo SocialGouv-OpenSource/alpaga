@@ -45,6 +45,20 @@ unsafe extern "C" {
     fn proc_pidpath(pid: i32, path: *mut u8, size: u32) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
     fn proc_pidinfo(pid: i32, what: i32, argument: u64, said: *mut u8, size: i32) -> i32;
+    fn proc_pidfdinfo(pid: i32, file: i32, what: i32, said: *mut u8, size: i32) -> i32;
+    fn fchdir(folder: i32) -> i32;
+    fn fgetattrlist(file: i32, asked: *const u32, said: *mut u8, size: usize, options: u32) -> i32;
+    fn searchfs(
+        disk: *const c_char,
+        search: *const u8,
+        found: *mut u64,
+        script: u32,
+        options: u32,
+        state: *mut u8,
+    ) -> i32;
+    #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
+    fn statfs(path: *const c_char, said: *mut u8) -> i32;
+    fn syscall(number: i32, ...) -> i32;
     fn sysctl(name: *const i32, count: u32, said: *mut u8, size: *mut usize, new: *const u8, new_size: usize) -> i32;
 }
 
@@ -84,13 +98,60 @@ fn here() -> std::io::Result<()> {
     done(unsafe { proc_pidinfo(own, 9, 0, said.as_mut_ptr(), 2352) }.min(1) - 1)
 }
 
-/// Le chemin d'un fichier ouvert pour ses seuls événements (`O_EVTONLY`), sans le lire, par
-/// `fcntl` (`F_GETPATH`).
-fn path_unread(file: &Path) -> std::io::Result<()> {
-    let file = fs::OpenOptions::new().read(true).custom_flags(0x8000).open(file)?;
-    let mut path = [0_u8; 1024];
-    // SAFETY : écrit au plus 1024 octets dans `path`.
-    done(unsafe { fcntl(file.as_raw_fd(), 50, path.as_mut_ptr()) })
+/// De quoi ouvrir sans lire : pour ses seuls événements (`O_EVTONLY`), pour traverser un
+/// dossier (`O_SEARCH`), pour lancer un programme (`O_EXEC`).
+const EVENTS: i32 = 0x8000;
+const CROSS: i32 = 0x4010_0000;
+const LAUNCH: i32 = 0x4000_0000;
+
+/// Les façons de demander son chemin à un fichier ouvert.
+const WAYS: [&str; 5] = ["fcntl", "fcntl, avec sa date", "fcntl, sans raccourci", "proc_pidfdinfo", "fgetattrlist"];
+
+/// Ce que chacune de [`WAYS`] rend pour `file`, ouvert sans le lire.
+fn paths_unread(file: &Path, flags: i32) -> [std::io::Result<()>; 5] {
+    let file = match fs::OpenOptions::new().read(true).custom_flags(flags).open(file) {
+        Err(e) => return WAYS.map(|_| Err(e.kind().into())),
+        Ok(file) => file,
+    };
+    let (file, own) = (file.as_raw_fd(), i32::try_from(std::process::id()).unwrap());
+    let mut path = [0_u8; 4096];
+    let into = path.as_mut_ptr();
+    // `struct attrlist` : `ATTR_BIT_MAP_COUNT`, puis `ATTR_CMN_FULLPATH`.
+    let whole = [5, 0x0800_0000, 0, 0, 0, 0];
+    // SAFETY : `F_GETPATH`, `F_GETPATH_MTMINFO`, `F_GETPATH_NOFIRMLINK` et `PROC_PIDFDVNODEPATHINFO`
+    // écrivent moins que la taille de `path`, `fgetattrlist` au plus la taille dite.
+    unsafe {
+        [
+            done(fcntl(file, 50, into)),
+            done(fcntl(file, 71, into)),
+            done(fcntl(file, 102, into)),
+            done(proc_pidfdinfo(own, file, 2, into, 1200).min(1) - 1),
+            done(fgetattrlist(file, whole.as_ptr(), into, 4096, 0)),
+        ]
+    }
+}
+
+/// Se place dans `folder`, ouvert pour le seul traverser, puis demande où l'on est.
+fn step_in(folder: &Path) -> std::io::Result<()> {
+    let folder = fs::OpenOptions::new().read(true).custom_flags(CROSS).open(folder)?;
+    // SAFETY : un dossier ouvert jusqu'au retour.
+    done(unsafe { fchdir(folder.as_raw_fd()) })?;
+    here()
+}
+
+/// Cherche un nom sur tout le disque. Permise, la recherche est mal posée : une autre erreur.
+fn search() -> std::io::Result<()> {
+    let nothing: *mut u8 = std::ptr::null_mut();
+    // SAFETY : une chaîne qui finit par un zéro ; le noyau refuse une adresse nulle.
+    let done = done(unsafe { searchfs(c"/".as_ptr(), nothing, nothing.cast(), 0, 0, nothing) });
+    done.or_else(|e| if e.kind() == ErrorKind::PermissionDenied { Err(e) } else { Ok(()) })
+}
+
+/// Le nom et la provenance du disque où est `file`.
+fn disk(file: &Path) -> std::io::Result<()> {
+    let (file, mut said) = (std::ffi::CString::new(file.to_str().unwrap()).unwrap(), [0_u8; 4096]);
+    // SAFETY : une chaîne qui vit jusqu'au retour ; `struct statfs` fait 2168 octets.
+    done(unsafe { statfs(file.as_ptr(), said.as_mut_ptr()) })
 }
 
 /// Ce que la signature d'un programme dit de lui (`CS_OPS_STATUS`).
@@ -207,13 +268,24 @@ fn sonde() {
         ("nom d'un fichier par son numéro", said(name_of(&asked["fiche"], false))),
         ("nom d'un fichier par son numéro, par l'autre appel", said(name_of(&asked["fiche"], true))),
         ("s'y placer par son numéro", said(std::env::set_current_dir(place("dossier")).and_then(|()| here()))),
-        ("nom d'un fichier ouvert sans le lire", said(path_unread(&place("numéro")))),
+        ("s'y placer une fois ouvert", said(step_in(&place("dossier")))),
+        ("chercher sur le disque", said(search())),
+        ("disque d'un fichier", said(disk(&place("numéro")))),
         // SAFETY : sans place donnée, le système rend seulement leur nombre.
         ("disques montés", said(done(unsafe { getfsstat(std::ptr::null_mut(), 0, 2) }))),
+        // SAFETY : `__mac_getfsstat`, sans place donnée, rend seulement leur nombre.
+        ("disques montés, par l'autre appel", said(done(unsafe { syscall(426, 0_i64, 0_i64, 0_i64, 0_i64, 2_i64) }))),
         ("cloner son propre programme", clone(&inside.join(format!("clone-{}", asked["enfant"])))),
         ("signature d'un autre programme", said(signature(other))),
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
     ]);
+    for (what, file, flags) in
+        [("fichier", "numéro", EVENTS), ("dossier", "dossier", CROSS), ("programme", "outil", LAUNCH)]
+    {
+        for (way, done) in WAYS.into_iter().zip(paths_unread(&place(file), flags)) {
+            report[format!("chemin d'un {what} ouvert sans le lire, {way}")] = said(done).into();
+        }
+    }
     // Hors du bac, un enfant refait les mêmes gestes, sans enfant à son tour.
     if asked["enfant"] == json!(true) {
         let mut again = asked.clone();
@@ -253,8 +325,9 @@ fn port(listener: &TcpListener) -> u16 {
 struct Bench {
     inside: Dir,
     outside: Dir,
-    /// Un programme posé dans le dossier permis.
+    /// Un programme posé dans le dossier permis, et un dans l'autre.
     program: PathBuf,
+    tool: PathBuf,
     allowed: TcpListener,
     denied: TcpListener,
     _socket: UnixListener,
@@ -265,17 +338,21 @@ impl Bench {
         let (inside, outside) = (Dir::new(), Dir::new());
         fs::write(inside.0.join("lisible"), "dedans").unwrap();
         fs::write(outside.0.join("temoin"), "dehors").unwrap();
+        let tool = fake_engine(&outside.0, "exit 0\n");
         std::os::unix::fs::symlink(outside.0.join("temoin"), inside.0.join("lien")).unwrap();
         let program = fake_engine(&inside.0, "exit 0\n");
         let listener = || TcpListener::bind("127.0.0.1:0").unwrap();
         let _socket = UnixListener::bind(outside.0.join("p")).unwrap();
-        Self { inside, outside, program, allowed: listener(), denied: listener(), _socket }
+        Self { inside, outside, program, tool, allowed: listener(), denied: listener(), _socket }
     }
 
     /// Ce que la sonde a pu faire, confinée ou non, et son enfant avec elle.
     fn probe(&self, confined: bool) -> Value {
         let witness = fs::metadata(self.outside.0.join("temoin")).unwrap();
-        let folder = fs::metadata(&self.outside.0).unwrap();
+        let numbered = |file: &Path| {
+            let found = fs::metadata(file).unwrap();
+            format!("/.vol/{}/{}", found.dev(), found.ino())
+        };
         for child in [true, false] {
             fs::write(self.outside.0.join(format!("à-effacer-{child}")), "x").unwrap();
             for left in ["p", "clone-"] {
@@ -285,9 +362,10 @@ impl Bench {
         let asked = json!({
             "dedans": self.inside.0, "dehors": self.outside.0, "programme": self.program, "enfant": true,
             "pid": std::process::id(),
-            "numéro": format!("/.vol/{}/{}", witness.dev(), witness.ino()),
+            "numéro": numbered(&self.outside.0.join("temoin")),
             "fiche": { "disque": witness.dev(), "numéro": witness.ino() },
-            "dossier": format!("/.vol/{}/{}", folder.dev(), folder.ino()),
+            "dossier": numbered(&self.outside.0),
+            "outil": numbered(&self.tool),
             "permis": port(&self.allowed), "refusé": port(&self.denied),
         });
         self.ask(confined, &asked)

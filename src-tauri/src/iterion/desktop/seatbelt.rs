@@ -9,8 +9,7 @@
 //! - l'adresse jointe : Seatbelt filtre le port, pas l'hôte ;
 //! - les noms demandés : mDNSResponder, hors du bac, les résout pour lui ;
 //! - les dossiers au-dessus des siens : leurs dates et leurs droits, pas leur contenu ;
-//! - l'existence d'un chemin qu'il connaît, et le nom de dossiers et de programmes dont il
-//!   devinerait le numéro (`seatbelt.sb`).
+//! - l'existence d'un chemin qu'il connaît.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -31,9 +30,10 @@ const START: &str = include_str!("seatbelt.sb");
 /// iterion dit sa version : il lit son dossier, n'écrit rien, ne joint rien.
 const VERSION: &str = "(allow file-read* (subpath (param \"DOSSIER\")))\n";
 const WORKFLOW: &str = include_str!("seatbelt-workflow.sb");
-/// Ce qu'un faux iterion d'essai, un script `sh`, demande en plus.
+/// Ce qu'un faux iterion d'essai, un script `sh`, demande en plus. macOS demande le chemin
+/// d'un fichier ouvert (`F_GETPATH`) pour lancer `sh`.
 #[cfg(test)]
-const SCRIPT: &str = "(allow process-exec process-fork file-map-executable file-read*)\n(allow file-write* (subpath (param \"ESSAI\")))\n";
+const SCRIPT: &str = "(allow process-exec process-fork file-map-executable file-read*)\n(allow system-fcntl (fcntl-command 50))\n(allow file-write* (subpath (param \"ESSAI\")))\n";
 
 /// Ce qu'un lancement d'iterion peut toucher.
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +105,10 @@ pub(super) fn spawn(mut command: Command, bounds: &Bounds) -> Result<Child> {
     ensure!(command.get_program() == SANDBOX, "iterion ne se lance pas hors de son bac");
     // Sans iterion, `sandbox-exec` partirait quand même, et son échec se lirait comme celui d'iterion.
     std::fs::metadata(&bounds.engine).context("lancement d'iterion")?;
+    // iterion y lit où il est : le demander au système lui est refusé (`F_GETPATH`).
+    if let Some(folder) = command.get_current_dir().map(Path::canonicalize) {
+        command.env("PWD", folder.context("lancement d'iterion")?);
+    }
     command.spawn().context("lancement d'iterion")
 }
 

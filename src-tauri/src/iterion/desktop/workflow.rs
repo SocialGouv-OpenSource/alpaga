@@ -417,7 +417,12 @@ fn sweep_folders(parent: &Path) -> Result<()> {
     // Un autre effacement peut y déposer ce qu'il remonte : fini quand il n'y a plus rien.
     loop {
         let mut found = Vec::new();
-        for entry in fs::read_dir(parent).context("lecture du dossier des lancements d'iterion")? {
+        let entries = match fs::read_dir(parent) {
+            // Parti entre-temps, avec la base du compte.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            entries => entries.context("lecture du dossier des lancements d'iterion")?,
+        };
+        for entry in entries {
             let entry = entry.context("lecture du dossier des lancements d'iterion")?;
             // `file_type` ne suit pas un lien : seul un vrai dossier part.
             if entry.file_type().context("lecture d'un reste de lancement d'iterion")?.is_dir() {

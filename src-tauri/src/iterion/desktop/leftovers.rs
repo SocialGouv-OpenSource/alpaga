@@ -617,8 +617,7 @@ mod thorough {
         /// pile, ni les fichiers ouverts, ni la longueur des chemins ne dépendent de sa
         /// profondeur.
         fn pass(&mut self) -> Result<()> {
-            let mut here = Held::hold(self.parent)?;
-            let id = here.id().context("dossier des lancements illisible")?;
+            let Some((mut here, id)) = self.runs()? else { return Ok(()) };
             let mut levels = vec![Level { name: OsString::new(), id, folders: self.tops.clone() }];
             while let Some(level) = levels.last_mut() {
                 if let Some(name) = level.folders.pop() {
@@ -667,18 +666,36 @@ mod thorough {
                         self.after(Ok(()));
                         None
                     }
-                    up => up?,
+                    Err(e) => {
+                        self.after(Err(e));
+                        None
+                    }
+                    Ok(up) => up,
                 };
                 if let Some(up) = up {
                     here = up;
                     self.after(here.remove_dir(&name));
                 } else {
                     self.after(Err(io::Error::other("déplacé sous nos pas")));
-                    here = Held::hold(self.parent)?;
+                    let Some((runs, _)) = self.runs()? else { return Ok(()) };
+                    here = runs;
                     levels.truncate(1);
                 }
             }
             Ok(())
+        }
+
+        /// Le dossier des lancements. Il ne part que vide, avec la base du compte : alors,
+        /// plus rien ne reste.
+        fn runs(&mut self) -> Result<Option<(Held, (u64, u64))>> {
+            match Held::hold(self.parent).and_then(|runs| Ok((runs.id()?, runs))) {
+                Ok((id, runs)) => Ok(Some((runs, id))),
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    self.left = None;
+                    Ok(None)
+                }
+                Err(e) => Err(e).context("dossier des lancements illisible"),
+            }
         }
 
         fn on_time(&self) -> Result<()> {
