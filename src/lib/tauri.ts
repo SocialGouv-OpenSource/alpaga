@@ -78,6 +78,7 @@ export function createTauriBackend(): Backend {
     previewSrc: (eventId, index) =>
       eventId.startsWith("$") ? `${convertFileSrc(eventId, "alpaga-media")}?apercu=${index}` : null,
     mediaScan: (eventId) => invoke<MediaVerdict>("media_scan", { eventId }),
+    mediaAccept: (eventId) => invoke<MediaVerdict>("media_accept", { eventId }),
     mediaImage: (eventId) => invoke<ArrayBuffer>("media_image", { eventId }),
     mediaPlay: (eventId) => invoke<ArrayBuffer>("media_play", { eventId }),
     mediaSave: (eventId) => invoke<string>("media_save", { eventId }),

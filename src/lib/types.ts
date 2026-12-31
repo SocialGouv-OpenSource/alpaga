@@ -278,8 +278,11 @@ export interface Attachment {
   height: number | null;
 }
 
-/** Verdict de l’antivirus de Tchap sur une pièce jointe. */
-export type MediaVerdict = "clean" | "blocked";
+/**
+ * Verdict de l’antivirus de Tchap sur une pièce jointe. Un serveur hors Tchap n’en a pas
+ * (#1724) : « unscanned » avant le clic de la personne, « accepted » après.
+ */
+export type MediaVerdict = "clean" | "blocked" | "unscanned" | "accepted";
 
 /** Personne dont le dernier accusé de lecture porte sur un message. */
 export interface Reader {
@@ -878,6 +881,8 @@ export interface Backend {
   previewSrc(eventId: string, index: number): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
+  /** Hors Tchap (#1724) : la personne a cliqué pour avoir cette pièce jointe, non analysée. Refusé sur Tchap. */
+  mediaAccept(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
   mediaImage(eventId: string): Promise<ArrayBuffer>;
   /** Son ou vidéo d’un message, après le feu vert de l’antivirus, à lire en mémoire (#779). */
