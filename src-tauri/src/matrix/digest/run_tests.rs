@@ -2127,7 +2127,7 @@ async fn les_restes_d_un_lancement_interrompu_s_effacent_a_l_ouverture_de_la_ses
 }
 
 /// Un reste que l'effacement ordinaire ne sait pas ouvrir : iterion l'a fermé à l'agent.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn closed_leftover(store_dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let closed = store_dir.join(RUN_DIR).join("reste").join("fermé");
@@ -2137,7 +2137,7 @@ fn closed_leftover(store_dir: &Path) {
     assert!(fs::read_dir(&closed).is_err(), "témoin : le dossier est fermé");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn la_deconnexion_efface_la_base_malgre_un_reste_ferme() {
     let server = mock_server().await;
@@ -2149,7 +2149,7 @@ async fn la_deconnexion_efface_la_base_malgre_un_reste_ferme() {
 
 /// Au lancement, les bases qui ne resserviront pas : toutes sans session, les
 /// seules marquées sans trousseau.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test]
 async fn une_vieille_base_part_au_lancement_malgre_un_reste_ferme() {
     let bench = Bench::new();

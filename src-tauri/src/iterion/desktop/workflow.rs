@@ -246,8 +246,8 @@ pub(crate) enum Outcome {
     Stopped,
     /// Arrêté au délai dur.
     TimedOut,
-    /// Rien n'est lancé : ce système ne sait pas confiner iterion.
-    Unconfined,
+    /// Rien n'est lancé : ce système ne sait pas confiner iterion, et voici pourquoi.
+    Unconfined(&'static str),
 }
 
 impl fmt::Debug for Outcome {
@@ -262,7 +262,7 @@ impl fmt::Debug for Outcome {
             }
             Self::Stopped => f.write_str("Stopped"),
             Self::TimedOut => f.write_str("TimedOut"),
-            Self::Unconfined => f.write_str("Unconfined"),
+            Self::Unconfined(_) => f.write_str("Unconfined"),
         }
     }
 }
@@ -343,6 +343,10 @@ impl Workdir {
         for path in [dir.root.clone(), dir.cwd(), dir.store(), dir.home(), dir.tmp()] {
             crate::logs::create_private_dir(&path).context("création du dossier de travail d'iterion")?;
         }
+        // Sur Mac, le bac juge le vrai chemin : iterion reçoit le même, et non celui d'un lien
+        // qu'il n'a pas le droit de suivre.
+        #[cfg(target_os = "macos")]
+        let dir = Self { root: dir.root.canonicalize().context("dossier de travail d'iterion")? };
         Ok(dir)
     }
 
@@ -404,7 +408,12 @@ pub(crate) fn sweep(parent: &Path) -> Result<()> {
     // Un autre effacement peut y déposer ce qu'il remonte : fini quand il n'y a plus rien.
     loop {
         let mut found = Vec::new();
-        for entry in fs::read_dir(parent).context("lecture du dossier des lancements d'iterion")? {
+        let entries = match fs::read_dir(parent) {
+            // Parti entre-temps, avec la base du compte.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            entries => entries.context("lecture du dossier des lancements d'iterion")?,
+        };
+        for entry in entries {
             let entry = entry.context("lecture du dossier des lancements d'iterion")?;
             // `file_type` ne suit pas un lien : seul un vrai dossier part.
             if entry.file_type().context("lecture d'un reste de lancement d'iterion")?.is_dir() {
@@ -698,8 +707,8 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
     write_private(&dir.bot(), launch.bot.as_bytes()).context("écriture du workflow d'iterion")?;
     let recipe = serde_json::to_vec(&launch.recipe).context("écriture de la recette d'iterion")?;
     write_private(&dir.recipe(), &recipe).context("écriture de la recette d'iterion")?;
-    let mut command = super::command(&launch.binary, &dir.cwd())?;
     let bounds = Bounds::workflow(&launch.binary, dir.root(), launch.service.root()?, &invocation.envs)?;
+    let mut command = super::command(bounds.program(), &dir.cwd())?;
     command.args(&invocation.args).env_clear().envs(invocation.envs);
     super::watched(&mut command);
     // Relue juste avant de lancer : un arrêt demandé entre-temps ne lance rien.
@@ -743,9 +752,10 @@ fn execute(launch: &Launch, dir: &Workdir, handle: &Handle, limit: Duration) -> 
         }
         std::thread::sleep(super::POLL);
     }
-    // Fini sans être relevé (`exited`) : il l'est maintenant, ses sorties fermées.
+    // Fini sans être relevé (`exited`) : il l'est maintenant, ses sorties fermées, et ce
+    // qu'il aurait laissé tourner s'arrête avec lui.
     if end == End::Exited {
-        child.wait().context("attente d'iterion")?;
+        super::stop(&mut child);
     }
     Ok(Exit {
         end,
@@ -851,8 +861,8 @@ fn blocking(launch: &Launch, handle: &Handle, limit: Duration) -> Result<Outcome
     // Prise en premier, rendue en dernier : l'attente de la poignée ne finit
     // qu'une fois le dossier effacé.
     let Some(_turn) = handle.take()? else { return Ok(Outcome::Stopped) };
-    if confine::refusal().is_some() {
-        return Ok(Outcome::Unconfined);
+    if let Some(refusal) = confine::refusal() {
+        return Ok(Outcome::Unconfined(refusal));
     }
     let dir = Workdir::create(&launch.parent)?;
     let run = execute(launch, &dir, handle, limit).map(|exit| outcome(&exit, &dir, launch.node));

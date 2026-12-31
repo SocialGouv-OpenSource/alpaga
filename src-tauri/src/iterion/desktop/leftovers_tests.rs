@@ -60,6 +60,29 @@ fn un_dossier_ferme_s_efface() {
     bench.erased();
 }
 
+/// Sur Mac, une liste d'accès peut interdire à l'agent d'ôter son propre fichier. iterion
+/// ne peut en poser qu'en le créant.
+#[cfg(target_os = "macos")]
+#[test]
+fn ce_qu_une_liste_d_acces_garde_s_efface() {
+    let bench = Bench::new();
+    let folder = bench.folder.join("dossier");
+    fs::create_dir(&folder).unwrap();
+    for (place, denied) in [
+        (folder.join("message"), "delete,read,write"),
+        (folder.clone(), "delete,list,search,delete_child"),
+        (bench.folder.join("seul"), "delete"),
+    ] {
+        if !place.exists() {
+            fs::write(&place, "en clair").unwrap();
+        }
+        let mut chmod = std::process::Command::new("/bin/chmod");
+        assert!(chmod.args(["+a", &format!("everyone deny {denied}")]).arg(&place).status().unwrap().success());
+    }
+    assert!(fs::remove_dir_all(&bench.folder).is_err(), "témoin : l'effacement ordinaire n'y arrive pas");
+    bench.erased();
+}
+
 /// Un lien part, pas ce qu'il montre, où qu'il soit.
 #[test]
 fn un_lien_ne_se_suit_pas() {
@@ -133,7 +156,6 @@ fn ce_qui_ne_se_coupe_pas_part_sur_place() {
 /// Ce que le système refuse d'ôter n'arrête pas le reste, et se dit.
 #[test]
 fn ce_qui_resiste_n_arrete_pas_le_reste() {
-    use landlock::{AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr};
     let bench = Bench::new();
     let (stays, goes) = (bench.folder.join("reste"), bench.folder.join("part"));
     for place in [&stays, &goes] {
@@ -141,29 +163,43 @@ fn ce_qui_resiste_n_arrete_pas_le_reste() {
         fs::write(place.join("dedans").join("message"), "en clair").unwrap();
     }
     fs::write(bench.folder.join("devant"), "x").unwrap();
-    // Un fil qui n'ôte de fichier que dans `goes`.
-    let rules = Ruleset::default().handle_access(AccessFs::RemoveFile).unwrap().create().unwrap();
-    let rules = rules.add_rule(PathBeneath::new(PathFd::new(&goes).unwrap(), AccessFs::RemoveFile)).unwrap();
-    let refused = std::thread::scope(|scope| {
-        let working = scope.spawn(|| {
-            rules.restrict_self().unwrap();
-            clear(&bench.folder, PATIENCE).unwrap_err()
-        });
-        working.join().unwrap()
-    });
+    let message = stays.join("dedans").join("message");
+    let refused = resisting(&message, &goes, || clear(&bench.folder, PATIENCE).unwrap_err());
     assert_eq!(refused.downcast::<std::io::Error>().unwrap().kind(), ErrorKind::PermissionDenied);
-    assert!(stays.join("dedans").join("message").exists(), "témoin : il résiste");
+    assert!(message.exists(), "témoin : il résiste");
     assert!(!goes.join("dedans").join("message").exists(), "le reste devait partir");
     bench.erased();
+}
+
+/// `work`, dans un fil qui n'ôte de fichier que dans `goes`.
+#[cfg(target_os = "linux")]
+fn resisting<T: Send>(_message: &Path, goes: &Path, work: impl FnOnce() -> T + Send) -> T {
+    use landlock::{AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr};
+    let rules = Ruleset::default().handle_access(AccessFs::RemoveFile).unwrap().create().unwrap();
+    let rules = rules.add_rule(PathBeneath::new(PathFd::new(goes).unwrap(), AccessFs::RemoveFile)).unwrap();
+    let confined = || {
+        rules.restrict_self().unwrap();
+        work()
+    };
+    std::thread::scope(|scope| scope.spawn(confined).join().unwrap())
+}
+
+/// `work`, pendant que `message` est verrouillé.
+#[cfg(target_os = "macos")]
+fn resisting<T>(message: &Path, _goes: &Path, work: impl FnOnce() -> T) -> T {
+    let lock = |flag| std::process::Command::new("/usr/bin/chflags").arg(flag).arg(message).status().unwrap().success();
+    assert!(lock("uchg"));
+    let done = work();
+    assert!(lock("nouchg"));
+    done
 }
 
 /// Un dossier changé en lien entre sa lecture et son ouverture.
 #[test]
 fn un_dossier_change_en_lien_ne_s_ouvre_pas() {
     let bench = Bench::new();
-    let link = bench.folder.join("dossier");
-    symlink(&bench.witness, &link).unwrap();
-    assert!(thorough::Held::open(&link).is_err());
+    symlink(&bench.witness, bench.folder.join("dossier")).unwrap();
+    assert!(thorough::Held::hold(&bench.folder).unwrap().open("dossier".as_ref()).is_err());
     bench.erased();
 }
 
@@ -173,8 +209,8 @@ fn un_dossier_deplace_ne_fait_pas_remonter_ailleurs() {
     let bench = Bench::new();
     let from = bench.folder.join("départ");
     fs::create_dir_all(from.join("dedans")).unwrap();
-    let id = thorough::Held::open(&from).unwrap().id().unwrap();
-    let inside = thorough::Held::open(&from.join("dedans")).unwrap();
+    let above = thorough::Held::hold(&from).unwrap();
+    let (id, inside) = (above.id().unwrap(), above.open("dedans".as_ref()).unwrap());
     assert_eq!(inside.above(id).unwrap().expect("témoin : pas encore déplacé").id().unwrap(), id);
     fs::rename(from.join("dedans"), bench.folder.join("ailleurs")).unwrap();
     assert!(inside.above(id).unwrap().is_none());
@@ -257,12 +293,32 @@ fn un_reste_qui_resiste_n_empeche_pas_d_effacer_les_autres() {
     assert_eq!(fs::read_dir(&runs).unwrap().count(), 0);
 }
 
+/// iterion choisit combien de dossiers il laisse : au-delà d'un temps, on s'arrête là.
+#[test]
+fn des_milliers_de_restes_ne_retiennent_pas_alpaga() {
+    let bench = Bench::new();
+    let left = ["un", "deux", "trois"].map(|name| bench.folder.join(name));
+    for folder in &left {
+        fs::create_dir(folder).unwrap();
+    }
+    assert!(erase_within(&left, Duration::ZERO).unwrap_err().to_string().contains("trop long"));
+    assert_eq!(left.map(|folder| folder.exists()), [false, true, true], "le premier part quand même");
+}
+
 /// La déconnexion n'attend qu'un temps la fin d'un lancement : les deux effacent
 /// alors le même dossier.
 #[test]
 fn deux_effacements_a_la_fois_aboutissent() {
     for _ in 0..20 {
         let bench = Bench::new();
+        let both = || {
+            std::thread::scope(|scope| {
+                for done in [0, 1].map(|_| scope.spawn(|| erase(&bench.folder))) {
+                    done.join().unwrap().unwrap();
+                }
+            });
+            assert_eq!(fs::read_dir(bench.folder.parent().unwrap()).unwrap().count(), 0, "rien ne reste");
+        };
         for name in 0..400 {
             let folder = bench.folder.join((name % 10).to_string());
             fs::create_dir_all(&folder).unwrap();
@@ -270,13 +326,13 @@ fn deux_effacements_a_la_fois_aboutissent() {
         }
         // Les dossiers que l'un remonte apparaissent derrière la lecture de l'autre.
         fs::create_dir_all((0..400).fold(bench.folder.join("fond"), |path, _| path.join("d"))).unwrap();
-        std::thread::scope(|scope| {
-            for done in [0, 1].map(|_| scope.spawn(|| erase(&bench.folder))) {
-                done.join().unwrap().unwrap();
-            }
-        });
-        // Tout parti entre-temps n'est pas une erreur non plus.
+        both();
+        // Tout parti entre-temps n'est pas une erreur non plus, même avec la base du compte.
         clear(&bench.folder, PATIENCE).unwrap();
+        clear(&bench.folder.join("dossier"), PATIENCE).unwrap();
+        // Ici, tous deux veulent couper le même dossier, et rien d'autre n'avance.
+        fs::create_dir_all((1..=DEPTH).fold(bench.folder.clone(), |path, _| path.join("d"))).unwrap();
+        both();
         bench.erased();
     }
 }

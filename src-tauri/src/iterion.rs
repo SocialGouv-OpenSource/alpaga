@@ -17,9 +17,10 @@
 //! (`iterion/desktop/workflow.rs`), s'y ajoutent l'adresse du service de
 //! modèles et sa clé, qu'iterion ne reçoit que par cet environnement, et un
 //! dossier de travail où il écrit en clair ce qu'il lit, effacé après chaque
-//! lancement. Sous Linux, il tourne dans un bac du système
-//! (`iterion/desktop/confine.rs`). Sous Windows et sur Mac, rien ne le confine
-//! encore : ce qui protège, c'est que seul le binaire épinglé tourne.
+//! lancement. Sous Linux et sur Mac, il tourne dans un bac du système
+//! (`iterion/desktop/confine.rs`, `iterion/desktop/seatbelt.rs`). Sous Windows,
+//! rien ne le confine encore : ce qui protège, c'est que seul le binaire épinglé
+//! tourne.
 //!
 //! Bureau seulement : ni iOS ni Android ne lancent un second programme.
 
@@ -130,9 +131,10 @@ mod desktop {
     /// Lancer un workflow dans un dossier de travail, et lire son issue (#1021).
     pub(crate) mod workflow;
 
-    /// Lancer iterion dans le bac de processus du système (ADR 0003). Seul Linux
-    /// en a un pour l'instant ; Windows (#1310) et Mac (#1315) le lancent sans.
-    #[cfg_attr(not(target_os = "linux"), path = "unconfined.rs")]
+    /// Lancer iterion dans le bac de processus du système (ADR 0003). Windows
+    /// (#1310) le lance encore sans.
+    #[cfg_attr(target_os = "macos", path = "seatbelt.rs")]
+    #[cfg_attr(windows, path = "unconfined.rs")]
     mod confine;
 
     /// Lire et effacer ce qu'iterion laisse dans son dossier de travail.
@@ -537,9 +539,9 @@ mod desktop {
     /// Ce qu'iterion répond à `--version`, lancé dans son dossier.
     async fn version(binary: &Path) -> Result<Output> {
         let dir = binary.parent().context("dossier d'iterion")?;
-        let mut command = command(binary, dir)?;
-        command.arg("--version");
         let bounds = confine::Bounds::version(binary);
+        let mut command = command(bounds.program(), dir)?;
+        command.arg("--version");
         tauri::async_runtime::spawn_blocking(move || run(command, &bounds, CHECK_TIMEOUT))
             .await
             .context("lancement d'iterion")?
@@ -565,11 +567,10 @@ mod desktop {
         said.trim().strip_prefix(version).is_some_and(|rest| rest.is_empty() || rest.starts_with('+'))
     }
 
-    /// La commande qui lance iterion : dans `dir`, sans entrée, sans fenêtre,
-    /// avec le seul environnement qui passe, et sans `.env` du poste.
-    fn command(binary: &Path, dir: &Path) -> Result<Command> {
+    /// Prépare `command`, qui lance iterion : dans `dir`, sans entrée, sans
+    /// fenêtre, avec le seul environnement qui passe, et sans `.env` du poste.
+    fn command(mut command: Command, dir: &Path) -> Result<Command> {
         fence(dir)?;
-        let mut command = Command::new(binary);
         command.current_dir(dir).env_clear().envs(passed(std::env::vars_os())).stdin(Stdio::null());
         #[cfg(windows)]
         {
@@ -654,6 +655,8 @@ mod desktop {
             }
             std::thread::sleep(POLL);
         }
+        // Ce qu'il aurait laissé tourner s'arrête avec lui. Déjà fini, il garde son code.
+        stop(&mut child);
         let status = child.wait().context("attente d'iterion")?;
         Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
     }
@@ -1081,7 +1084,7 @@ mod desktop {
         #[test]
         fn une_sortie_plus_grosse_qu_un_tuyau_est_lue_jusqu_au_bout() {
             let dir = Dir::new("sortie");
-            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
             command.args(["-c", "head -c 200000 /dev/zero; echo fin >&2"]);
             let output = run(command, Duration::from_secs(20)).unwrap();
             assert!(output.status.success());
@@ -1093,7 +1096,7 @@ mod desktop {
         #[test]
         fn une_sortie_enorme_est_lue_jusqu_au_bout_et_gardee_jusqu_au_plafond() {
             let dir = Dir::new("plafond");
-            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
             // Une écriture refusée (tuyau fermé avant la fin) se voit au code de sortie.
             command.args(["-c", "head -c 3000000 /dev/zero || exit 9; echo fin >&2"]);
             let output = run(command, Duration::from_secs(20)).unwrap();
@@ -1125,7 +1128,7 @@ mod desktop {
         #[test]
         fn un_iterion_qui_ne_finit_pas_est_arrete_au_delai() {
             let dir = Dir::new("delai");
-            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
             command.args(["-c", "exec sleep 30"]);
             let started = Instant::now();
             let stopped = run(command, Duration::from_millis(200)).unwrap_err();
@@ -1139,7 +1142,7 @@ mod desktop {
             let dir = Dir::new("environnement");
             // CARGO_MANIFEST_DIR est posé par cargo pour les essais, et ne passe pas.
             assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
-            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
             command.args(["-c", "echo \"manifeste=${CARGO_MANIFEST_DIR:-absent}\"; pwd"]);
             let output = run(command, Duration::from_secs(20)).unwrap();
             let said = String::from_utf8_lossy(&output.stdout);
@@ -1152,7 +1155,7 @@ mod desktop {
         #[test]
         fn le_dossier_de_lancement_recoit_un_env_vide() {
             let dir = Dir::new("env-vide");
-            command(Path::new("/bin/sh"), &dir.0).unwrap();
+            command(Command::new("/bin/sh"), &dir.0).unwrap();
             let fence = dir.0.join(".env");
             assert_eq!(fs::read(&fence).unwrap(), b"");
             #[cfg(unix)]
@@ -1162,7 +1165,7 @@ mod desktop {
             }
             // Rempli entre-temps, il est vidé au lancement suivant.
             fs::write(&fence, "OPENAI_API_KEY=sk-essai\n").unwrap();
-            command(Path::new("/bin/sh"), &dir.0).unwrap();
+            command(Command::new("/bin/sh"), &dir.0).unwrap();
             assert_eq!(fs::read(&fence).unwrap(), b"");
         }
 
@@ -1170,7 +1173,7 @@ mod desktop {
         fn un_env_qui_est_un_dossier_empeche_le_lancement() {
             let dir = Dir::new("env-dossier");
             fs::create_dir(dir.0.join(".env")).unwrap();
-            let refused = command(Path::new("/bin/sh"), &dir.0).unwrap_err();
+            let refused = command(Command::new("/bin/sh"), &dir.0).unwrap_err();
             assert!(format!("{refused:#}").contains("n'est pas un fichier"), "{refused:#}");
         }
 
@@ -1181,7 +1184,7 @@ mod desktop {
             let target = dir.0.join("ailleurs");
             fs::write(&target, "contenu d'un autre fichier").unwrap();
             std::os::unix::fs::symlink(&target, dir.0.join(".env")).unwrap();
-            let refused = command(Path::new("/bin/sh"), &dir.0).unwrap_err();
+            let refused = command(Command::new("/bin/sh"), &dir.0).unwrap_err();
             assert!(format!("{refused:#}").contains("n'est pas un fichier"), "{refused:#}");
             assert_eq!(fs::read_to_string(&target).unwrap(), "contenu d'un autre fichier");
         }
@@ -1190,7 +1193,7 @@ mod desktop {
         #[test]
         fn au_delai_les_descendants_d_iterion_sont_arretes_aussi() {
             let dir = Dir::new("descendants");
-            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
             // Un descendant qui survivrait trente secondes à l'arrêt de son parent.
             command.args(["-c", "sleep 30 & echo $! > descendant; wait"]);
             let stopped = run(command, Duration::from_secs(2)).unwrap_err();
@@ -1226,7 +1229,7 @@ mod desktop {
         #[test]
         fn un_descendant_qui_garde_la_sortie_ne_fait_pas_attendre() {
             let dir = Dir::new("sortie-gardee");
-            let mut command = command(Path::new("/bin/sh"), &dir.0).unwrap();
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
             // Le processus lancé finit aussitôt ; son descendant garde la sortie trente secondes.
             command.args(["-c", "sleep 30 & echo $! > descendant; echo fini"]);
             let started = Instant::now();
@@ -1238,6 +1241,23 @@ mod desktop {
             let stopping = Instant::now();
             while running(&pid) {
                 assert!(stopping.elapsed() < Duration::from_secs(10), "le descendant {pid} tourne encore");
+                std::thread::sleep(POLL);
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_la_fin_les_descendants_d_iterion_sont_arretes_aussi() {
+            let dir = Dir::new("descendants-a-la-fin");
+            let mut command = command(Command::new("/bin/sh"), &dir.0).unwrap();
+            // Ses sorties fermées, rien ne dit que le descendant tourne encore.
+            command.args(["-c", "sleep 30 > /dev/null 2>&1 & echo $! > descendant; exit 3"]);
+            let done = run(command, Duration::from_secs(60)).unwrap();
+            assert_eq!(done.status.code(), Some(3), "le code d'iterion, pas celui d'un arrêt");
+            let pid = fs::read_to_string(dir.0.join("descendant")).unwrap().trim().to_owned();
+            let started = Instant::now();
+            while running(&pid) {
+                assert!(started.elapsed() < Duration::from_secs(10), "le descendant {pid} tourne encore");
                 std::thread::sleep(POLL);
             }
         }
@@ -1551,7 +1571,7 @@ mod desktop {
 
         /// `--version` se demande aussi dans le bac : un faux iterion répond, sans
         /// pouvoir écrire hors de son dossier.
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn la_version_se_demande_dans_le_bac() {
             let (inside, outside) = (Dir::new("bac-dedans"), Dir::new("bac-dehors"));
