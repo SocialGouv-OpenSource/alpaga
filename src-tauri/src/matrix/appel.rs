@@ -23,6 +23,7 @@
 
 mod abonnement;
 pub mod appareils;
+pub mod arrivants;
 pub mod droits;
 #[cfg(test)]
 pub(crate) mod essais;

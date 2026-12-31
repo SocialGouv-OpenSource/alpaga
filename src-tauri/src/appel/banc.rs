@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::{Desk, Fact, Next, OVER, Progress, Queued, Route, ecran, relay, route, to_driver};
-use crate::matrix::appel::{appareils::Inbox, essais::mock_server, page::prepare};
+use crate::matrix::appel::{appareils::Inbox, arrivants::Arrivals, essais::mock_server, page::prepare};
 
 const ROOM: &str = "!salon:example.org";
 const OPENID: &str = "essai-openid";
@@ -505,6 +505,7 @@ async fn banc_des_pages() {
         writeln!(stream, "{}", json!({ "ancre": prepared.url.fragment().unwrap() })).unwrap();
         // Avant le pilote : les clés qu'il donnera à la page, le moteur les aura reçues aussi.
         let keys = Inbox::new(prepared.room.clone());
+        let arrivals = Arrivals::new(prepared.room.clone(), prepared.widget_id.clone());
         let handle = Arc::new(prepared.handle);
         let seat = Seat {
             room: prepared.room.clone(),
@@ -517,7 +518,7 @@ async fn banc_des_pages() {
         tokio::spawn(to_driver(seat.clone(), queued));
         tokio::spawn({
             let seat = seat.clone();
-            relay(handle, keys, move |raw: &str| seat.deliver(page, raw))
+            relay(handle, keys, arrivals, move |raw: &str| seat.deliver(page, raw))
         });
         let widget_id = prepared.widget_id;
         std::thread::spawn(move || {

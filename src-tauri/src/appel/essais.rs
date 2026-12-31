@@ -5,6 +5,7 @@ use matrix_sdk::{
     ToDeviceMessage,
     deserialized_responses::{AlgorithmInfo, EncryptionInfo, VerificationLevel, VerificationState},
     ruma::{UserId, serde::Raw},
+    test_utils::wiremock::{Mock, ResponseTemplate, matchers::path_regex},
 };
 
 use futures_util::StreamExt as _;
@@ -17,7 +18,7 @@ use crate::coque::{
     reglage::Settings,
     regles::{Asked, Rules},
 };
-use crate::matrix::appel::{Seen, essais as banc};
+use crate::matrix::appel::{Seen, arrivants::Arrivals, essais as banc};
 
 fn rules() -> Rules {
     let hosts = hosts(&token_service("https://jetons.exemple.fr").unwrap(), "wss://appels.exemple.fr").unwrap();
@@ -194,6 +195,9 @@ fn un_message_va_a_l_app_au_pilote_ou_nulle_part() {
     assert_eq!(route("w", &reply), Route::Driver(Written::Other));
     // La réponse à la présence que le moteur a remise lui-même : le pilote n'en sait rien.
     reply["requestId"] = json!(BACK_REQUEST);
+    assert_eq!(route("w", &reply), Route::Dropped);
+    // De même pour l'adhésion d'un participant.
+    reply["requestId"] = json!(ARRIVAL_REQUEST);
     assert_eq!(route("w", &reply), Route::Dropped);
 
     // Un autre widget, un message qui n'est pas de la page, un message incomplet.
@@ -1199,7 +1203,8 @@ async fn relayed(
     let driver = Said::default();
     driver.messages.lock().unwrap().extend(said.into_iter().map(|message| message.to_string()));
     let mut shown = Vec::new();
-    relay(driver.clone(), Inbox::hearing(room, Box::pin(heard)), |raw| {
+    let arrivals = Arrivals::new(room.clone(), "w".into());
+    relay(driver.clone(), Inbox::hearing(room, Box::pin(heard)), arrivals, |raw| {
         let message: Value = serde_json::from_str(raw).unwrap();
         let answered = driver.answers.lock().unwrap().len();
         shown.push((message["requestId"].as_str().unwrap().to_owned(), answered));
@@ -1280,7 +1285,8 @@ async fn la_page_recoit_la_cle_quand_l_adhesion_arrive() {
     let (driver, said) = mpsc::unbounded_channel();
     let (deliver, mut page) = mpsc::unbounded_channel();
     let keys = Inbox::hearing(room.clone(), Box::pin(futures_util::stream::iter(heard)));
-    let relayed = relay(Open(tokio::sync::Mutex::new(said)), keys, move |raw| {
+    let arrivals = Arrivals::new(room.clone(), "w".into());
+    let relayed = relay(Open(tokio::sync::Mutex::new(said)), keys, arrivals, move |raw| {
         let message: Value = serde_json::from_str(raw).unwrap();
         deliver.send(message["requestId"].as_str().unwrap().to_owned()).is_ok()
     });
@@ -1298,6 +1304,54 @@ async fn la_page_recoit_la_cle_quand_l_adhesion_arrive() {
         .await
         .expect("la file ne se ferme pas avec une clé en attente");
     assert_eq!(page.recv().await, None);
+}
+
+/// Un arrivant dont la synchronisation n'a pas porté l'adhésion : sa présence la fait relire,
+/// la page la reçoit, et sa clé, gardée de côté, suit sans attendre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_presence_d_un_arrivant_inconnu_fait_suivre_son_adhesion_puis_sa_cle() {
+    let (server, _handle, _ids, room, _session) = banc::line_to_the_driver().await;
+    let newcomer = "@nouveau:localhost";
+    let joined = json!({ "type": "m.room.member", "state_key": newcomer, "sender": newcomer, "event_id": "$entre",
+        "origin_server_ts": 5, "room_id": "!salon:localhost", "content": { "membership": "join" } });
+    Mock::given(path_regex("/members$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [joined] })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let [mut key, _] = key_then_answer();
+    key["requestId"] = json!("cle");
+    key["data"]["sender"] = json!(newcomer);
+    let presence = json!({ "api": "toWidget", "widgetId": "w", "requestId": "presence", "action": UPDATE_STATE,
+        "data": { "state": [{ "type": CALL_MEMBER, "state_key": format!("_{newcomer}_X_m.call"), "sender": newcomer,
+            "event_id": "$la", "room_id": "!salon:localhost", "content": { "application": "m.call" } }] } });
+    let mut heard = key_heard(true);
+    let raw = json!({ "type": KEYS_KIND, "sender": newcomer, "content": key_content() });
+    heard.raw = Raw::from_json_string(raw.to_string()).unwrap();
+    heard.encryption_info.as_mut().unwrap().sender = UserId::parse(newcomer).unwrap();
+
+    let (driver, said) = mpsc::unbounded_channel();
+    let (deliver, mut page) = mpsc::unbounded_channel();
+    let keys = Inbox::hearing(room.clone(), Box::pin(futures_util::stream::iter([heard])));
+    let arrivals = Arrivals::new(room.clone(), "w".into());
+    let relayed = relay(Open(tokio::sync::Mutex::new(said)), keys, arrivals, move |raw| {
+        let message: Value = serde_json::from_str(raw).unwrap();
+        deliver.send(message["requestId"].as_str().unwrap().to_owned()).is_ok()
+    });
+    let script = async {
+        driver.send(key.to_string()).unwrap();
+        let early = tokio::time::timeout(Duration::from_millis(500), page.recv()).await;
+        assert!(early.is_err(), "{early:?}");
+        driver.send(presence.to_string()).unwrap();
+        for expected in ["presence", ARRIVAL_REQUEST, "cle"] {
+            let shown = tokio::time::timeout(Duration::from_secs(5), page.recv()).await;
+            assert_eq!(shown.expect(expected).as_deref(), Some(expected));
+        }
+        drop(driver);
+    };
+    tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(relayed, script) })
+        .await
+        .expect("le relais ne se ferme pas");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

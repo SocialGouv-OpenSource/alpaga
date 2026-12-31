@@ -41,7 +41,10 @@ use page as ecran;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::{Notify, mpsc},
+    time::Instant,
+};
 
 use crate::{
     coque::{
@@ -56,6 +59,7 @@ use crate::{
         appel::{
             CALL_MEMBER, CallNow, NO_CALL,
             appareils::{Devices, Discarded, Inbox, Judged},
+            arrivants::{ARRIVAL_REQUEST, Arrivals},
             call_now, call_presence, own_member_key,
         },
     },
@@ -615,7 +619,9 @@ fn route(widget_id: &str, message: &Value) -> Route {
     match (message["api"].as_str(), message.get("response").is_some()) {
         (Some("toWidget"), true) if message["requestId"] == HANGUP_REQUEST => Route::HungUp,
         // La réponse à un message du moteur : le pilote n'a rien demandé.
-        (Some("toWidget"), true) if message["requestId"] == BACK_REQUEST || message["requestId"] == DISCARD_REQUEST => {
+        (Some("toWidget"), true)
+            if [BACK_REQUEST, DISCARD_REQUEST, ARRIVAL_REQUEST].iter().any(|own| message["requestId"] == *own) =>
+        {
             Route::Dropped
         }
         (Some("toWidget"), true) => Route::Driver(Written::Other),
@@ -878,6 +884,7 @@ pub async fn join(
     let (widget_id, handle) = (prepared.widget_id, Arc::new(prepared.handle));
     // Avant le pilote : les clés qu'il donnera à la page, le moteur les aura reçues aussi.
     let keys = Inbox::new(prepared.room.clone());
+    let arrivals = Arrivals::new(prepared.room.clone(), widget_id.clone());
     let (outbox, inbox) = mpsc::unbounded_channel();
     {
         let mut guard = CALL.lock().unwrap();
@@ -926,7 +933,7 @@ pub async fn join(
     // Du pilote à la page.
     let to_page = tauri::async_runtime::spawn({
         let (app, widget_id) = (app.clone(), widget_id.clone());
-        relay(handle, keys, move |message| from_driver(&app, &widget_id, message))
+        relay(handle, keys, arrivals, move |message| from_driver(&app, &widget_id, message))
     });
     // Le pilote : il vit tant que l'onglet est là. S'il s'arrête avant, la page n'est
     // plus reliée au salon : l'appel se ferme.
@@ -1035,16 +1042,24 @@ const KEYS_WAITING: usize = 256;
 /// est dans la file ; écartée, elle ne va pas à la page, qui apprend seulement de qui elle
 /// venait et pourquoi ([`discard_notice`]). Celle d'un compte pas encore membre attend à
 /// part, sans retenir les autres ([`Inbox::receive`]) ; la file fermée, elle est jetée.
-async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -> bool + Send) {
+/// Après un message du pilote, l'adhésion qui manquerait à la page lui est remise ([`Arrivals`]),
+/// sans retenir non plus les suivants.
+async fn relay(driver: impl Source, mut keys: Inbox, mut arrivals: Arrivals, deliver: impl FnMut(&str) -> bool + Send) {
     let deliver = Mutex::new(deliver);
     let (queue, mut waiting) = mpsc::channel::<(String, Value)>(KEYS_WAITING);
     let (driver, deliver) = (&driver, &deliver);
+    // Ce que la page a reçu du pilote, pour le filet des arrivants ; et ce qu'il lui a remis :
+    // la liste des membres qu'il relit n'est dans aucune réponse de la synchronisation.
+    let (shown, mut showing) = mpsc::unbounded_channel::<String>();
+    let learnt = Notify::new();
+    let learnt = &learnt;
     let others = async move {
         while let Some(raw) = driver.next().await {
             let Some(mut message) = key_for_page(&raw) else {
                 if !deliver.lock().unwrap()(&raw) {
                     break;
                 }
+                let _ = shown.send(raw);
                 continue;
             };
             if queue.send((raw, message["data"].clone())).await.is_err() {
@@ -1074,6 +1089,7 @@ async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -
                     None => return,
                 },
                 () = keys.stirred() => None,
+                () = learnt.notified() => None,
             };
             let Some(first) = first else {
                 if !hand(keys.release(None).await) {
@@ -1094,7 +1110,17 @@ async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -
             }
         }
     };
-    tokio::join!(others, judged);
+    let followed = async move {
+        while let Some(raw) = showing.recv().await {
+            for said in arrivals.follow(&raw).await {
+                if !deliver.lock().unwrap()(&said) {
+                    return;
+                }
+                learnt.notify_one();
+            }
+        }
+    };
+    tokio::join!(others, judged, followed);
 }
 
 /// Ce que la page apprend d'une clé écartée, pour que la vignette ne reste pas en attente :
