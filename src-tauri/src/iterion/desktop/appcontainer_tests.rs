@@ -316,6 +316,23 @@ fn ce_qu_iterion_ferme_s_efface() {
     assert!(!bench.inside.0.exists());
 }
 
+/// Un ancien conteneur qui résiste n'empêche pas d'effacer les suivants.
+#[test]
+fn un_ancien_conteneur_qui_resiste_n_arrete_pas_les_autres() {
+    let _alone = alone(&ALONE);
+    let [held, next] = [0, 1].map(|rank| packages().unwrap().join(format!("{NAMES}{rank}-{}", std::process::id())));
+    for folder in [&held, &next] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("message"), "en clair").unwrap();
+    }
+    let file = fs::File::options().read(true).share_mode(0).open(held.join("message")).unwrap();
+    assert!(forget_left().is_err());
+    assert_eq!((held.exists(), next.exists()), (true, false));
+    drop(file);
+    forget_left().unwrap();
+    assert!(!held.exists());
+}
+
 /// Arrêté, iterion emporte ce qu'il a lancé : personne ne garde plus ses sorties.
 #[test]
 fn l_arret_emporte_les_descendants() {

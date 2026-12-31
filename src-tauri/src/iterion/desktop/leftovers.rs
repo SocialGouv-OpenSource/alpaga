@@ -77,13 +77,13 @@ fn erase_one(folder: &Path, patience: Duration) -> Result<()> {
 
 use thorough::{clear, reach};
 
-/// L'effacement ordinaire (`fs::remove_dir_all`) ne suit aucun lien sous Windows, mais un
-/// dossier fermé l'arrête. iterion peut en fermer un ; il est à l'agent, qui le rouvre. iterion
-/// et ce qu'il a lancé sont alors arrêtés : rien ne change sous nos pas.
+/// L'effacement ordinaire (`fs::remove_dir_all`) ne suit aucun lien sous Windows, mais il n'a
+/// pas de limite de temps, et un dossier fermé l'arrête. iterion peut en fermer un ; il est à
+/// l'agent, qui le rouvre. iterion et ce qu'il a lancé sont alors arrêtés : rien ne change sous
+/// nos pas.
 ///
 /// iterion peut aussi fermer un dossier à son propriétaire. Celui-là reste, avec ce qu'il
-/// contient, et c'est une erreur ; ce qui est à côté part. Un dossier qui résiste ne se tente
-/// qu'une fois : l'ouverture de la session attend.
+/// contient, et c'est une erreur ; ce qui est à côté part.
 #[cfg(windows)]
 mod thorough {
     use std::{
@@ -91,7 +91,7 @@ mod thorough {
         fs::{self, File},
         io::{self, ErrorKind},
         os::windows::fs::FileTypeExt,
-        path::Path,
+        path::{Path, absolute},
         time::{Duration, Instant},
     };
 
@@ -104,50 +104,65 @@ mod thorough {
                 DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SetFileSecurityW,
             },
         },
-        core::{HSTRING, w},
+        core::HSTRING,
     };
 
+    use super::super::confine;
+    use crate::storage::random_hex;
+
+    /// Au-delà, le chemin d'un dossier est trop long : Windows le relit en entier à chaque geste.
+    const LONG: usize = 4_096;
+
+    /// Vide `folder`, puis le retire. Le temps se compte du début.
     pub(super) fn clear(folder: &Path, patience: Duration) -> Result<()> {
         // Une seconde au moins, pour que chaque essai avance.
         clear_until(folder, Instant::now() + patience.max(Duration::from_secs(1)))
     }
 
     pub(super) fn clear_until(folder: &Path, until: Instant) -> Result<()> {
-        let mut clearing = Clearing { until, resisted: false };
-        // Résolu, un chemin n'est plus limité à 260 caractères.
-        let mut here = match fs::canonicalize(folder) {
+        // Au compte de l'agent, et au propriétaire si ce n'est pas lui.
+        let rights = HSTRING::from(format!("D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;{})", confine::account()?));
+        let mut clearing = Clearing { until, rights, first: None };
+        // Résolu, un chemin n'est plus limité à 260 caractères. Certains disques virtuels ne
+        // savent pas le résoudre.
+        let top = match fs::canonicalize(folder) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-            here => here?,
+            top => top.or_else(|_| absolute(folder))?,
         };
+        let (mut here, prefix, mut raised) = (top.clone(), random_hex(8)?, 0);
         // Pour chaque dossier commencé, ceux qui restent à vider.
         let mut levels = vec![clearing.read(&here)?];
         while let Some(level) = levels.last_mut() {
             clearing.on_time()?;
-            if let Some(name) = level.pop() {
-                here.push(name);
-                levels.push(clearing.read(&here)?);
-            } else {
+            let Some(name) = level.pop() else {
                 clearing.after(fs::remove_dir(&here));
                 here.pop();
                 levels.pop();
+                continue;
+            };
+            here.push(name);
+            if here.as_os_str().len() > LONG {
+                // Il remonte tout en haut, où il se videra à son tour.
+                let new = OsString::from(format!("{prefix}-{raised}"));
+                if fs::rename(&here, top.join(&new)).is_ok() {
+                    raised += 1;
+                    here.pop();
+                    levels[0].push(new);
+                    continue;
+                }
             }
+            levels.push(clearing.read(&here)?);
         }
-        if !clearing.resisted {
-            return Ok(());
-        }
-        // Une seule reprise : ce qui a résisté un instant, ou ce qui est plus profond qu'un
-        // chemin n'a de longueur, où l'effacement ordinaire descend quand même.
-        match fs::remove_dir_all(folder) {
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            done => Ok(done?),
-        }
+        Ok(clearing.first.map_or(Ok(()), Err)?)
     }
 
     struct Clearing {
         /// La fin de l'essai.
         until: Instant,
-        /// Si une entrée a résisté. Elle n'arrête pas les autres.
-        resisted: bool,
+        /// Ceux que reçoit un dossier rouvert.
+        rights: HSTRING,
+        /// La première entrée qui résiste. Elle n'arrête pas les autres.
+        first: Option<io::Error>,
     }
 
     impl Clearing {
@@ -158,13 +173,17 @@ mod thorough {
 
         /// Après avoir voulu ôter ou lire une entrée. Déjà partie, elle ne résiste pas.
         fn after<T>(&mut self, done: io::Result<T>) -> Option<T> {
-            self.resisted |= done.as_ref().is_err_and(|e| e.kind() != ErrorKind::NotFound);
-            done.ok()
+            match done {
+                Ok(done) => return Some(done),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => self.first = self.first.take().or(Some(e)),
+            }
+            None
         }
 
         /// Rouvre `here`, ôte ses fichiers et ses liens, et rend les noms de ses dossiers.
         fn read(&mut self, here: &Path) -> Result<Vec<OsString>> {
-            self.after(open(here));
+            self.after(open(here, &self.rights));
             let mut folders = Vec::new();
             for entry in self.after(fs::read_dir(here)).into_iter().flatten() {
                 self.on_time()?;
@@ -183,21 +202,15 @@ mod thorough {
         }
     }
 
-    /// Donne tous les droits sur `folder` à son propriétaire, et à lui seul. Rien ne change
-    /// pour ce que le dossier contient : qui peut tout y faire peut l'en ôter.
-    fn open(folder: &Path) -> io::Result<()> {
-        let mut rights = PSECURITY_DESCRIPTOR::default();
-        // SAFETY : deux chaînes qui vivent jusqu'au retour ; `rights` est rendu après son dernier
-        // usage.
+    /// Remplace les droits de `folder` par `rights`. Rien ne change pour ce qu'il contient :
+    /// qui peut tout faire dans un dossier peut l'en ôter.
+    fn open(folder: &Path, rights: &HSTRING) -> io::Result<()> {
+        let mut read = PSECURITY_DESCRIPTOR::default();
+        // SAFETY : deux chaînes qui vivent jusqu'au retour ; `read` est rendu après son dernier usage.
         unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                w!("D:P(A;OICI;FA;;;OW)"),
-                SDDL_REVISION_1,
-                &mut rights,
-                None,
-            )?;
-            let done = SetFileSecurityW(&HSTRING::from(folder), DACL_SECURITY_INFORMATION, rights).ok();
-            LocalFree(Some(HLOCAL(rights.0)));
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(rights, SDDL_REVISION_1, &mut read, None)?;
+            let done = SetFileSecurityW(&HSTRING::from(folder), DACL_SECURITY_INFORMATION, read).ok();
+            LocalFree(Some(HLOCAL(read.0)));
             Ok(done?)
         }
     }

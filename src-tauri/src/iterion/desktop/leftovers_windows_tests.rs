@@ -94,6 +94,36 @@ fn ce_qui_resiste_n_arrete_pas_le_reste() {
     assert!(!folder.exists());
 }
 
+/// Bien plus profond qu'un chemin n'a de longueur.
+#[test]
+fn une_arborescence_sans_fond_s_efface() {
+    let dir = Dir::new();
+    let (folder, deep, above) = (dir.0.join("reste"), dir.0.join("fond"), dir.0.join("au-dessus"));
+    fs::create_dir(&deep).unwrap();
+    for _ in 0..20_000 {
+        fs::create_dir(&above).unwrap();
+        fs::rename(&deep, above.join("d")).unwrap();
+        fs::rename(&above, &deep).unwrap();
+    }
+    fs::rename(&deep, &folder).unwrap();
+    erase(std::slice::from_ref(&folder)).unwrap();
+    assert!(!folder.exists());
+}
+
+/// Le reste d'un Alpaga lancé en administrateur est aux administrateurs, pas à l'agent : le
+/// rouvrir ne le lui ferme pas. Seul un administrateur peut faire cet essai.
+#[test]
+fn le_dossier_d_un_autre_proprietaire_s_efface() {
+    let dir = Dir::new();
+    let folder = dir.0.join("reste");
+    fs::create_dir_all(folder.join("dedans")).unwrap();
+    let given = Command::new("icacls").arg(&folder).args(["/setowner", "*S-1-5-18", "/T"]).output().unwrap();
+    if given.status.success() {
+        erase(std::slice::from_ref(&folder)).unwrap();
+        assert!(!folder.exists());
+    }
+}
+
 /// Un fond qui résiste sous des milliers de dossiers : l'ouverture de la session attend, donc
 /// chacun ne se tente qu'une fois.
 #[test]

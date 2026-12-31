@@ -36,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use windows::{
     Win32::{
         Foundation::{
@@ -46,8 +46,8 @@ use windows::{
         Security::{
             ACL,
             Authorization::{
-                EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, SE_FILE_OBJECT, SetEntriesInAclW,
-                SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+                ConvertSidToStringSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+                SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
             },
             CreateRestrictedToken, CreateWellKnownSid, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE, FreeSid,
             GetTokenInformation,
@@ -146,23 +146,29 @@ pub(super) fn forget() -> Result<()> {
 }
 
 fn forget_left() -> Result<()> {
-    let (started, mut first) = (Instant::now(), Ok(()));
-    for name in left()? {
-        // Chaque lancement peut en ajouter un qui résiste : le suivant reprend.
-        ensure!(started.elapsed() < ENDING, "d'anciens conteneurs d'iterion restent");
-        first = first.and(erase(&name));
+    let (names, packages) = (left()?, packages()?);
+    let folders: Vec<_> = names.iter().map(|name| packages.join(name.to_os_string())).collect();
+    // Les dossiers d'abord : c'est par eux que `left` retrouve un conteneur. Celui qui résiste
+    // n'empêche pas d'effacer les autres.
+    let mut first = super::leftovers::erase_within(&folders, ENDING).context("dossiers d'anciens conteneurs d'iterion");
+    for name in &names {
+        first = first.and(delete(name));
     }
     first
 }
 
+/// Un conteneur absent n'est pas une erreur, pour Windows non plus.
+fn delete(name: &HSTRING) -> Result<()> {
+    // SAFETY : une chaîne qui vit jusqu'au retour.
+    unsafe { DeleteAppContainerProfile(name) }.context("effacement du conteneur d'iterion")
+}
+
 /// Efface un conteneur, puis son dossier : Windows peut le laisser, et s'arrête sur un dossier
-/// qu'iterion y a fermé. Un conteneur absent n'est pas une erreur, pour Windows non plus. Un
-/// processus qui finit, ou un antivirus, peut tenir encore un instant ce dossier.
+/// qu'iterion y a fermé. Un processus qui finit, ou un antivirus, peut le tenir encore un instant.
 fn erase(name: &HSTRING) -> Result<()> {
     let (started, folder) = (Instant::now(), packages()?.join(name.to_os_string()));
     loop {
-        // SAFETY : une chaîne qui vit jusqu'au retour.
-        let container = unsafe { DeleteAppContainerProfile(name) }.context("effacement du conteneur d'iterion");
+        let container = delete(name);
         let folder = super::leftovers::erase_within(std::slice::from_ref(&folder), ENDING)
             .context("dossier du conteneur d'iterion");
         match container.and(folder) {
@@ -268,6 +274,21 @@ impl Nobody {
             LocalFree(Some(HLOCAL(new.cast())));
             done
         }
+    }
+}
+
+/// L'identifiant du compte de l'agent, comme Windows l'écrit.
+pub(super) fn account() -> windows::core::Result<String> {
+    let (mut own, mut text) = (HANDLE::default(), PWSTR::null());
+    // SAFETY : le jeton vient d'être ouvert pour nous ; `TokenUser` rend un `TOKEN_USER`, dont
+    // l'identifiant vit dans `user` ; `text` est rendu après son dernier usage.
+    unsafe {
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut own)?;
+        let user = told(&OwnedHandle::from_raw_handle(own.0), TokenUser)?;
+        ConvertSidToStringSidW((*user.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut text)?;
+        let account = text.to_string();
+        LocalFree(Some(HLOCAL(text.0.cast())));
+        Ok(account?)
     }
 }
 
