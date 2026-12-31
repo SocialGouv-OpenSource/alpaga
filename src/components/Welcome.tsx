@@ -9,6 +9,7 @@ import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
 import { sasLabel } from "../lib/sas";
 import {
+  acceptVerification,
   cancelLogin,
   cancelVerification,
   confirmVerification,
@@ -25,6 +26,7 @@ import {
 } from "../lib/store";
 import type { VerificationUpdate } from "../lib/types";
 import { IconAlert, IconInfo } from "./icons";
+import { isolated } from "./ui";
 import aguets from "../mobile/mascotte/aguets.webp";
 import icone from "../mobile/mascotte/icone.webp";
 
@@ -387,9 +389,28 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
   );
 }
 
-/** Étapes de la vérification depuis un autre appareil. */
-function VerificationSteps({ update }: { update: VerificationUpdate }) {
+/**
+ * Étapes de la vérification avec un autre appareil. `onClose` : demande reçue dans l’app déjà
+ * ouverte (#1725), dont la fenêtre se ferme à la fin.
+ */
+function VerificationSteps({ update, onClose }: { update: VerificationUpdate; onClose?: () => void }) {
+  const received = useStore((s) => s.verificationReceived);
   switch (update.stage) {
+    case "received":
+      return (
+        <div className="welcome-form">
+          <p className="welcome-hint" style={{ overflowWrap: "anywhere" }}>
+            L’appareil « {isolated(update.device)} », connecté à votre compte, demande une vérification. Acceptez-la
+            seulement si vous venez de la lancer vous-même sur cet appareil.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={acceptVerification}>
+            Accepter
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
+            Refuser
+          </button>
+        </div>
+      );
     case "requested":
     case "accepted":
       return (
@@ -397,12 +418,14 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
           <Waiting
             text={update.stage === "requested" ? "En attente de votre autre appareil…" : "Préparation de la comparaison…"}
           />
-          <p className="welcome-hint">
-            {IS_MOBILE
-              ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
-              : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
-            Acceptez-la.
-          </p>
+          {!received && (
+            <p className="welcome-hint">
+              {IS_MOBILE
+                ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
+                : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
+              Acceptez-la.
+            </p>
+          )}
           <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
             Annuler
           </button>
@@ -454,8 +477,26 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
         </div>
       );
     case "done":
+      if (onClose)
+        return (
+          <div className="welcome-form">
+            <p className="welcome-hint">Vérification réussie.</p>
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Fermer
+            </button>
+          </div>
+        );
       return <Waiting text="Session vérifiée. Récupération de vos messages…" />;
     case "cancelled":
+      if (onClose)
+        return (
+          <div className="welcome-form">
+            <ErrorBox text={update.reason} />
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Fermer
+            </button>
+          </div>
+        );
       return (
         <div className="welcome-form">
           <ErrorBox text={update.reason} />
@@ -510,9 +551,11 @@ export function RecoveryScreen({ error }: { error?: string | null }) {
  * de l'ancien historique absentes de cet appareil (#551).
  */
 export function RecoveryDialog() {
+  const received = useStore((s) => s.session.kind === "ready" && s.verificationReceived);
   const show = useStore(
     (s) => s.showRecovery && s.session.kind === "ready" && (!s.session.verified || !!s.session.keysMissing),
   );
+  if (received) return <ReceivedCard />;
   return show ? <RecoveryCard /> : null;
 }
 
@@ -538,6 +581,44 @@ function RecoveryCard() {
             setState({ showRecovery: false });
           }}
         />
+      </div>
+    </div>
+  );
+}
+
+/** Demande partie d’un autre appareil du compte (#1725), dans l’app déjà ouverte. */
+function ReceivedCard() {
+  const card = useRef<HTMLDivElement>(null);
+  const update = useStore((s) => s.verification);
+  // La fenêtre s’ouvre d’elle-même, peut-être en pleine saisie : le focus va sur elle, pas sur
+  // « Accepter », qu’une touche Entrée ou Espace déjà partie choisirait.
+  useEffect(() => card.current?.focus(), []);
+  useDialogFocus(card, cancelVerification);
+  if (!update) return null;
+  return (
+    <div className="overlay">
+      <div
+        ref={card}
+        tabIndex={-1}
+        className="welcome-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="received-title"
+        aria-describedby="received-steps"
+        onKeyDown={(e) => {
+          // Avant une fenêtre restée dessous, qui se fermerait à sa place.
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          cancelVerification();
+        }}
+      >
+        <Brand />
+        <h1 id="received-title" style={{ margin: "0 0 6px", fontSize: 18 }}>
+          Demande de vérification
+        </h1>
+        <div id="received-steps" aria-live="polite">
+          <VerificationSteps update={update} onClose={cancelVerification} />
+        </div>
       </div>
     </div>
   );

@@ -506,6 +506,8 @@ export interface SasEmoji {
 
 /** Étape de la vérification de cette session depuis un autre appareil. */
 export type VerificationUpdate =
+  /** Demande d’un autre appareil du compte (#1725), sous le nom qu’il se donne. */
+  | { stage: "received"; device: string }
   | { stage: "requested" }
   | { stage: "accepted" }
   | { stage: "emojis"; emojis: SasEmoji[] }
@@ -914,6 +916,8 @@ export interface Backend {
   openAnyway(): Promise<void>;
   /** Vérification depuis un autre appareil, par comparaison d'emojis. */
   verificationStart(): Promise<void>;
+  /** « Accepter » une demande reçue d’un autre appareil (#1725). */
+  verificationAccept(): Promise<void>;
   verificationConfirm(): Promise<void>;
   verificationMismatch(): Promise<void>;
   verificationCancel(): Promise<void>;

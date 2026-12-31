@@ -1665,6 +1665,10 @@ export function createDemoBackend(): Backend {
       step(1800, () => handlers?.verification({ stage: "accepted" }));
       step(2600, () => handlers?.verification({ stage: "emojis", emojis: randomEmojis() }));
     },
+    verificationAccept: async () => {
+      stopVerify();
+      step(800, () => handlers?.verification({ stage: "emojis", emojis: randomEmojis() }));
+    },
     verificationConfirm: async () => {
       stopVerify();
       handlers?.verification({ stage: "confirmed" });
