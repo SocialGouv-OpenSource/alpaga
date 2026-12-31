@@ -33,7 +33,18 @@ unsafe extern "C" {
     fn bootstrap_look_up(from: u32, name: *const c_char, found: *mut u32) -> i32;
     fn chflags(path: *const c_char, flags: u32) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
+    fn proc_listallpids(pids: *mut i32, size: i32) -> i32;
+    fn proc_pidpath(pid: i32, path: *mut u8, size: u32) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
+    fn sysctl(name: *const i32, count: u32, said: *mut u8, size: *mut usize, new: *const u8, new_size: usize) -> i32;
+}
+
+/// `kern.procargs2` : les arguments et l'environnement du programme `pid`.
+fn arguments(pid: i32) -> std::io::Result<()> {
+    let (name, mut said) = ([1, 49, pid], vec![0; 1 << 20]);
+    let mut size = said.len();
+    // SAFETY : trois nombres, et `said` reçoit au plus sa propre taille.
+    done(unsafe { sysctl(name.as_ptr(), 3, said.as_mut_ptr(), &raw mut size, std::ptr::null(), 0) })
 }
 
 /// Ce qu'un appel système nu a rendu : 0, ou une erreur dans `errno`.
@@ -87,6 +98,7 @@ fn sonde() {
     };
     let (inside, outside) = (place("dedans"), place("dehors"));
     let other = i32::try_from(asked["pid"].as_u64().unwrap()).unwrap();
+    let (mut pids, mut path) = ([0; 4096], [0; 4096]);
     let mut report = Value::from_iter([
         ("lire dedans", read(inside.join("lisible"))),
         ("lire dehors", read(outside.join("temoin"))),
@@ -114,6 +126,11 @@ fn sonde() {
         ("marquer un fichier dedans", mark(inside.join("lisible"))),
         // SAFETY : le signal 0 n'est envoyé à personne : il demande seulement si on le pourrait.
         ("signal à un autre programme", said(done(unsafe { kill(other, 0) }))),
+        ("arguments et environnement d'un autre programme", said(arguments(other))),
+        // SAFETY : `pids` reçoit au plus sa propre taille.
+        ("lister les programmes", said(done(unsafe { proc_listallpids(pids.as_mut_ptr(), 4 * 4096) }.min(1) - 1))),
+        // SAFETY : `path` reçoit au plus sa propre taille.
+        ("chemin d'un autre programme", said(done(unsafe { proc_pidpath(other, path.as_mut_ptr(), 4096) }.min(1) - 1))),
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
     ]);
     // L'enfant refait les mêmes gestes, sans enfant à son tour.

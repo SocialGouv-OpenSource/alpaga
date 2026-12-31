@@ -6,6 +6,8 @@ MAC = [
     ("tout permis", "seatbelt.sb", "(deny default)", "(allow default)", BAC),
     ("tout se lance", "seatbelt.sb", '(allow process-exec (literal (param "MOTEUR")))', "(allow process-exec)", BAC),
     ("signaux à tous", "seatbelt.sb", "(allow signal (target same-sandbox))", "(allow signal)", BAC),
+    ("les autres programmes se voient", "seatbelt.sb", "(deny process-info* ", "(deny ", BAC),
+    ("tout du système se lit", "seatbelt.sb", '  (sysctl-name-prefix "kern.os")\n', '  (sysctl-name-prefix "kern.")\n', BAC),
     ("tout se lit", "seatbelt.sb", "(allow file-read-metadata)", "(allow file-read*)", BAC),
     ("fichiers verrouillés", "seatbelt-workflow.sb", "(deny file-write-flags file-write-acl)\n", "", BAC),
     ("tout se joint", "seatbelt-workflow.sb", '(remote tcp (param "SERVICE"))', "(remote ip)", BAC),

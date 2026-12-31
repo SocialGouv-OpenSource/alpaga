@@ -3,13 +3,25 @@
 ; Paramètres : MOTEUR (iterion), DOSSIER (là où il travaille).
 (version 1)
 (deny default)
+; Ouvert malgré ce refus, tant qu'on ne le nomme pas.
+(deny process-info* file-map-executable iokit-get-properties nvram*)
 
 ; Le seul programme qui se lance est iterion, et il ne parle qu'aux siens.
 (allow process-exec (literal (param "MOTEUR")))
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow process-info* (target same-sandbox))
-(allow sysctl-read)
+
+; Ce que le système dit de la machine et de lui-même, et rien des autres programmes :
+; `kern.procargs2` donnerait leurs arguments et leur environnement.
+(allow sysctl-read
+  (sysctl-name-prefix "hw.")
+  (sysctl-name-prefix "kern.os")
+  (sysctl-name-prefix "net.routetable")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.version")
+  (sysctl-name "sysctl.proc_translated"))
 
 ; Ce qu'un programme Go lit du système pour démarrer.
 (allow file-read-metadata)
@@ -24,3 +36,4 @@
   (literal "/dev/random")
   (literal "/dev/urandom"))
 (allow file-write-data (literal "/dev/null"))
+(allow file-map-executable (literal (param "MOTEUR")) (subpath "/usr/lib") (subpath "/System/Library"))
