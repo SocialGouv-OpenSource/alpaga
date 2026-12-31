@@ -896,7 +896,13 @@ pub async fn join(
     }
 
     // Avant que la page ne lise le salon : un arrivant doit y être connu.
-    service.call_follow(&widget_id, &prepared.room).await;
+    // Raccrochée ou déconnectée pendant l'attente : la personne n'est plus dans cet appel,
+    // aucun onglet ne s'ouvre.
+    if !service.call_follow(&widget_id, &prepared.room, || held(&widget_id)).await {
+        take(&widget_id);
+        tracing::info!("appel : non ouvert : quitté pendant son ouverture");
+        return Err("L’appel a été quitté pendant son ouverture.".into());
+    }
 
     let opening = Opening {
         integration: &CALL_TAB,
@@ -943,9 +949,19 @@ pub async fn join(
             to_page.abort();
             driver.abort();
             from_page.abort();
+            // Raccroché entre l'attente et l'ouverture : l'onglet ne reste pas sans appel.
+            if guard.is_none() {
+                drop(guard);
+                coque::close(&app, CALL_TAB.key);
+            }
         }
     }
     Ok(Joining::Ouvert)
+}
+
+/// L'appel de ce widget est-il toujours celui qui est ouvert ?
+fn held(widget_id: &str) -> bool {
+    CALL.lock().unwrap().as_ref().is_some_and(|call| call.widget_id == widget_id)
 }
 
 /// L'appel de ce widget, retiré : il n'y en a plus d'ouvert.

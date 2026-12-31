@@ -14,7 +14,7 @@ use matrix_sdk::{
     ruma::{RoomId, UserId, events::room::member::MembershipState},
     test_utils::wiremock::{
         Mock, Request, ResponseTemplate,
-        matchers::{method, path},
+        matchers::{method, path, path_regex},
     },
 };
 use serde_json::{Value, json};
@@ -137,7 +137,7 @@ async fn elsewhere(fake: &Fake, bench: &Bench) {
 async fn quitter_le_canal_pendant_l_appel_le_garde_abonne() {
     let (fake, bench) = fake().await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
-    bench.service.call_follow("w", &room(&bench, ROOM).await).await;
+    bench.service.call_follow("w", &room(&bench, ROOM).await, || true).await;
     bench.service.timeline_close(ROOM.into(), None).await;
     follows(&fake, &[ROOM]).await;
     bench.service.call_unfollow("w").await;
@@ -148,7 +148,7 @@ async fn quitter_le_canal_pendant_l_appel_le_garde_abonne() {
 async fn ouvrir_un_autre_canal_garde_le_salon_de_l_appel() {
     let (fake, bench) = fake().await;
     elsewhere(&fake, &bench).await;
-    bench.service.call_follow("w", &room(&bench, ROOM).await).await;
+    bench.service.call_follow("w", &room(&bench, ROOM).await, || true).await;
     follows(&fake, &[ROOM]).await;
     bench.service.clone().timeline_open(ELSEWHERE.into(), None).await.unwrap();
     follows(&fake, &[ROOM, ELSEWHERE]).await;
@@ -163,8 +163,8 @@ async fn raccrocher_laisse_ce_que_l_ecran_demande() {
     let (fake, bench) = fake().await;
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
     let call = room(&bench, ROOM).await;
-    bench.service.call_follow("avant", &call).await;
-    bench.service.call_follow("w", &call).await;
+    bench.service.call_follow("avant", &call, || true).await;
+    bench.service.call_follow("w", &call, || true).await;
     bench.service.call_unfollow("avant").await;
     bench.service.timeline_close(ROOM.into(), None).await;
     follows(&fake, &[ROOM]).await;
@@ -181,7 +181,7 @@ async fn raccrocher_laisse_ce_que_l_ecran_demande() {
 async fn un_arrivant_est_appris_quand_le_canal_de_l_appel_n_est_pas_a_l_ecran() {
     let (fake, bench) = fake().await;
     let call = room(&bench, ROOM).await;
-    bench.service.call_follow("w", &call).await;
+    bench.service.call_follow("w", &call, || true).await;
     fake.arrived.store(true, Ordering::SeqCst);
     let newcomer = UserId::parse(NEWCOMER).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -201,7 +201,7 @@ async fn un_arrivant_est_appris_quand_le_canal_de_l_appel_n_est_pas_a_l_ecran() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_position_oubliee_ne_perd_pas_l_abonnement_de_l_appel() {
     let (fake, bench) = fake().await;
-    bench.service.call_follow("w", &room(&bench, ROOM).await).await;
+    bench.service.call_follow("w", &room(&bench, ROOM).await, || true).await;
     follows(&fake, &[ROOM]).await;
     fake.forgets.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -210,5 +210,74 @@ async fn une_position_oubliee_ne_perd_pas_l_abonnement_de_l_appel() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
+    follows(&fake, &[ROOM]).await;
+}
+
+/// Les membres, que le serveur met ce temps à donner.
+async fn slow_members(fake: &Fake, delay: Duration) {
+    Mock::given(path_regex("/members$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [] })).set_delay(delay))
+        .with_priority(1)
+        .mount(fake.server.server())
+        .await;
+}
+
+/// Entre dans l'appel à part, et n'en revient qu'une fois les membres demandés.
+async fn entering(fake: &Fake, bench: &Bench, held: &Arc<AtomicBool>) -> tokio::task::JoinHandle<bool> {
+    let asked = async || {
+        let requests = fake.server.server().received_requests().await.unwrap_or_default();
+        requests.iter().filter(|request| request.url.path().ends_with("/members")).count()
+    };
+    let (before, room) = (asked().await, room(bench, ROOM).await);
+    let (service, held) = (bench.service.clone(), held.clone());
+    let entry = tokio::spawn(async move { service.call_follow("w", &room, move || held.load(Ordering::SeqCst)).await });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while asked().await == before {
+        assert!(Instant::now() < deadline, "membres pas demandés");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    entry
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn raccrocher_pendant_l_ouverture_n_ouvre_rien_et_ne_garde_rien() {
+    let (fake, bench) = fake().await;
+    slow_members(&fake, Duration::from_secs(1)).await;
+    let held = Arc::new(AtomicBool::new(true));
+    let entry = entering(&fake, &bench, &held).await;
+    // Raccrocher : l'appel est retiré, puis son abonnement.
+    held.store(false, Ordering::SeqCst);
+    bench.service.call_unfollow("w").await;
+    assert!(!entry.await.unwrap());
+    follows(&fake, &[]).await;
+}
+
+/// Raccroché avant même que l'abonnement soit posé : il ne reste pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn un_appel_deja_retire_ne_garde_pas_l_abonnement() {
+    let (fake, bench) = fake().await;
+    let room = room(&bench, ROOM).await;
+    assert!(!bench.service.call_follow("w", &room, || false).await);
+    follows(&fake, &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn une_fin_de_session_pendant_l_ouverture_n_ouvre_rien() {
+    let (fake, bench) = fake().await;
+    slow_members(&fake, Duration::from_secs(1)).await;
+    let held = Arc::new(AtomicBool::new(true));
+    let entry = entering(&fake, &bench, &held).await;
+    bench.service.clone().logout().await.unwrap();
+    assert!(!entry.await.unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn un_serveur_lent_a_donner_les_membres_ne_retient_pas_l_entree() {
+    let (fake, bench) = fake().await;
+    slow_members(&fake, Duration::from_secs(60)).await;
+    let held = Arc::new(AtomicBool::new(true));
+    let entry = entering(&fake, &bench, &held).await;
+    let entered = tokio::time::timeout(Duration::from_secs(9), entry).await;
+    assert!(entered.expect("l'entrée attend encore les membres").unwrap());
     follows(&fake, &[ROOM]).await;
 }

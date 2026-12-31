@@ -10,19 +10,24 @@
 #[cfg(test)]
 mod essais;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use matrix_sdk::{Room, ruma::RoomId};
 use matrix_sdk_ui::room_list_service::State;
 
 use crate::matrix::{Active, MatrixService, left_rooms::open_rooms, sync_loops::Synchro};
 
+/// Le temps laissé à la relecture des membres : un serveur lent ne retient pas « Rejoindre ».
+const MEMBERS_PATIENCE: Duration = Duration::from_secs(5);
+
 impl MatrixService {
     /// Garde abonné le salon de cet appel (`widget_id`) jusqu'à [`Self::call_unfollow`].
-    pub(crate) async fn call_follow(self: &Arc<Self>, widget_id: &str, room: &Room) {
+    /// `held` : l'appel est-il toujours celui qu'on ouvre ? Faux : raccroché, ou session finie,
+    /// pendant l'attente ; rien ne reste abonné, et rien ne doit s'ouvrir.
+    pub(crate) async fn call_follow(self: &Arc<Self>, widget_id: &str, room: &Room, held: impl Fn() -> bool) -> bool {
         let sync = {
             let mut guard = self.active.lock().await;
-            let Some(active) = guard.as_mut() else { return };
+            let Some(active) = guard.as_mut() else { return false };
             active.call = Some((widget_id.to_owned(), room.room_id().to_owned()));
             follow(active).await;
             active.sync.clone()
@@ -30,9 +35,19 @@ impl MatrixService {
         self.spawn_in_session(self.clone().keep_call_followed(widget_id.to_owned(), sync));
         // Un abonnement neuf donne les membres à relire : qui est entré avant qu'il ne soit
         // en place n'est peut-être dans aucune réponse.
-        if room.sync_members().await.is_err() {
+        if !matches!(tokio::time::timeout(MEMBERS_PATIENCE, room.sync_members()).await, Ok(Ok(()))) {
             tracing::warn!("appel : membres du salon pas relus après l'abonnement");
         }
+        // Une session finie a emporté l'appel avec elle.
+        let guard = self.active.lock().await;
+        let followed =
+            guard.as_ref().and_then(|active| active.call.as_ref()).is_some_and(|(current, _)| current == widget_id);
+        drop(guard);
+        if followed && held() {
+            return true;
+        }
+        self.call_unfollow(widget_id).await;
+        false
     }
 
     /// L'appel est fini : son salon ne reste abonné que si un canal ouvert le demande. La
