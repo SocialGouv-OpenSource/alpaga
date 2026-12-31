@@ -3,7 +3,7 @@
 //! lanceur ; `lancer` et `effacer` sont pour Windows.
 //!
 //! - `bac lancer <nom> [--cap NOM]… [--lpac] [--ecrire DOSSIER]… [--lire FICHIER]… [--nom NOM=DOSSIER]…
-//!   [--interface] [--sans-graphique] [--sans-enfant] [--dans-un-travail] [--env NOM=VALEUR]… [--delai SECONDES] --cwd DOSSIER --commande programme arguments…`
+//!   [--interface] [--sans-graphique] [--sans-enfant] [--sans-compte] [--dans-un-travail] [--env NOM=VALEUR]… [--delai SECONDES] --cwd DOSSIER --commande programme arguments…`
 //! - `bac sonde demande…` : ce que ce processus peut encore (`sonde.rs`)
 //! - `bac effacer <nom>` : retire le profil.
 //! - `bac service ADRESSE:PORT` : un faux service de modèles, qui répond toujours la même synthèse.

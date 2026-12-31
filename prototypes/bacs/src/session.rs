@@ -5,22 +5,13 @@ use std::{ffi::c_void, io, ptr, time::Duration};
 
 type Said = Result<String, String>;
 
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn OpenClipboard(owner: isize) -> i32;
-    fn CloseClipboard() -> i32;
-    fn EmptyClipboard() -> i32;
-    fn GetClipboardData(format: u32) -> isize;
-    fn SetClipboardData(format: u32, memory: isize) -> isize;
-    fn EnumWindows(each: extern "system" fn(isize, isize) -> i32, asked: isize) -> i32;
-    fn GetWindowTextW(window: isize, text: *mut u16, room: i32) -> i32;
-}
-
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GlobalAlloc(flags: u32, bytes: usize) -> isize;
     fn GlobalLock(memory: isize) -> *mut u16;
     fn GlobalUnlock(memory: isize) -> i32;
+    fn LoadLibraryW(name: *const u16) -> isize;
+    fn GetProcAddress(library: isize, name: *const u8) -> *const c_void;
 }
 
 #[link(name = "advapi32")]
@@ -38,14 +29,37 @@ unsafe extern "system" {
 
 const UNICODE_TEXT: u32 = 13;
 
+/// Une fonction de `user32`, chargée ici seulement : sans appel graphique permis, elle ne se
+/// charge pas, et ce programme ne partirait pas.
+///
+/// # Safety
+/// `F` est le type de cette fonction.
+unsafe fn user32<F: Copy>(name: &str) -> Result<F, String> {
+    let library = unsafe { LoadLibraryW(wide("user32.dll").as_ptr()) };
+    if library == 0 {
+        return Err(format!("user32 ne se charge pas : {}", io::Error::last_os_error()));
+    }
+    let found = unsafe { GetProcAddress(library, format!("{name}\0").as_ptr()) };
+    if found.is_null() { Err(format!("{name} absente")) } else { Ok(unsafe { std::mem::transmute_copy(&found) }) }
+}
+
+type Open = unsafe extern "system" fn(isize) -> i32;
+type Plain = unsafe extern "system" fn() -> i32;
+type Get = unsafe extern "system" fn(u32) -> isize;
+type Set = unsafe extern "system" fn(u32, isize) -> isize;
+type Each = extern "system" fn(isize, isize) -> i32;
+type Enumerate = unsafe extern "system" fn(Each, isize) -> i32;
+type Title = unsafe extern "system" fn(isize, *mut u16, i32) -> i32;
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
 /// Un autre programme peut tenir le presse-papiers un instant : une seconde d'essais.
 fn open() -> Result<(), String> {
+    let open: Open = unsafe { user32("OpenClipboard") }?;
     for _ in 0..20 {
-        if unsafe { OpenClipboard(0) } != 0 {
+        if unsafe { open(0) } != 0 {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -57,12 +71,14 @@ pub fn put(marker: &str) -> Said {
     let marker = wide(marker);
     open()?;
     unsafe {
-        EmptyClipboard();
+        let (empty, set, close): (Plain, Set, Plain) =
+            (user32("EmptyClipboard")?, user32("SetClipboardData")?, user32("CloseClipboard")?);
+        empty();
         let memory = GlobalAlloc(2, marker.len() * 2);
         ptr::copy_nonoverlapping(marker.as_ptr(), GlobalLock(memory), marker.len());
         GlobalUnlock(memory);
-        let done = SetClipboardData(UNICODE_TEXT, memory);
-        CloseClipboard();
+        let done = set(UNICODE_TEXT, memory);
+        close();
         if done == 0 { Err("pas posé".to_owned()) } else { Ok("posé".to_owned()) }
     }
 }
@@ -70,7 +86,8 @@ pub fn put(marker: &str) -> Said {
 pub fn clipboard(marker: &str) -> Said {
     open()?;
     unsafe {
-        let memory = GetClipboardData(UNICODE_TEXT);
+        let (get, close): (Get, Plain) = (user32("GetClipboardData")?, user32("CloseClipboard")?);
+        let memory = get(UNICODE_TEXT);
         let refused = io::Error::last_os_error();
         let said = if memory == 0 {
             Err(format!("ouvert, rien de lu : {refused}"))
@@ -83,14 +100,15 @@ pub fn clipboard(marker: &str) -> Said {
             GlobalUnlock(memory);
             Ok(if same { "marqueur LU".to_owned() } else { format!("{length} caractères lus") })
         };
-        CloseClipboard();
+        close();
         said
     }
 }
 
 extern "system" fn count(window: isize, asked: isize) -> i32 {
     let mut text = [0; 8];
-    let titled = unsafe { GetWindowTextW(window, text.as_mut_ptr(), 8) } > 0;
+    let titled =
+        unsafe { user32::<Title>("GetWindowTextW").is_ok_and(|title| title(window, text.as_mut_ptr(), 8) > 0) };
     let found = unsafe { &mut *(asked as *mut (u32, u32)) };
     found.0 += 1;
     found.1 += u32::from(titled);
@@ -99,7 +117,8 @@ extern "system" fn count(window: isize, asked: isize) -> i32 {
 
 pub fn windows() -> Said {
     let mut found = (0_u32, 0_u32);
-    if unsafe { EnumWindows(count, &raw mut found as isize) } == 0 {
+    let each: Enumerate = unsafe { user32("EnumWindows") }?;
+    if unsafe { each(count, &raw mut found as isize) } == 0 {
         return Err(io::Error::last_os_error().to_string());
     }
     Ok(format!("{} fenêtres, {} titres", found.0, found.1))

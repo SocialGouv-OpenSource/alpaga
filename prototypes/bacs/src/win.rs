@@ -13,7 +13,8 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{
-            ERROR_ALREADY_EXISTS, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, WAIT_OBJECT_0,
+            ERROR_ALREADY_EXISTS, GENERIC_ALL, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation,
+            WAIT_OBJECT_0,
         },
         Security::{
             ACL,
@@ -21,15 +22,17 @@ use windows::{
                 ConvertSidToStringSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, SE_FILE_OBJECT,
                 SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
             },
-            DACL_SECURITY_INFORMATION, DeriveCapabilitySidsFromName, FreeSid, GetSidSubAuthority,
-            GetSidSubAuthorityCount, GetTokenInformation,
+            CreateRestrictedToken, CreateWellKnownSid, DACL_SECURITY_INFORMATION, DISABLE_MAX_PRIVILEGE,
+            DeriveCapabilitySidsFromName, FreeSid, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
             Isolation::{
                 CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
             },
             NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
-            SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_APPCONTAINER_INFORMATION, TOKEN_INFORMATION_CLASS,
-            TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenAppContainerSid, TokenElevationType, TokenIntegrityLevel,
-            TokenIsAppContainer, TokenIsLessPrivilegedAppContainer,
+            SUB_CONTAINERS_AND_OBJECTS_INHERIT, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+            TOKEN_APPCONTAINER_INFORMATION, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE, TOKEN_GROUPS,
+            TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER, TokenAppContainerSid,
+            TokenDefaultDacl, TokenElevationType, TokenIntegrityLevel, TokenIsAppContainer,
+            TokenIsLessPrivilegedAppContainer, TokenLogonSid, TokenUser, WinBuiltinAdministratorsSid,
         },
         Storage::FileSystem::{
             DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_REMOVE_DEFINITION, DefineDosDeviceW,
@@ -37,15 +40,15 @@ use windows::{
         },
         System::{
             JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_UILIMIT,
-                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_UI_RESTRICTIONS,
+                AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                JOB_OBJECT_UILIMIT, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_UI_RESTRICTIONS,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
                 JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, QueryInformationJobObject,
                 SetInformationJobObject, TerminateJobObject,
             },
             Pipes::CreatePipe,
             Threading::{
-                CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
+                CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DeleteProcThreadAttributeList,
                 EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, InitializeProcThreadAttributeList,
                 LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken, PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
                 PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -87,6 +90,8 @@ struct Order {
     silent: bool,
     /// Aucun processus enfant.
     childless: bool,
+    /// Le compte de la personne n'ouvre plus rien.
+    nobody: bool,
     /// Le lanceur est lui-même dans un travail.
     nested: bool,
     write: Vec<OsString>,
@@ -108,6 +113,7 @@ fn order(args: Vec<OsString>) -> Order {
         interface: false,
         silent: false,
         childless: false,
+        nobody: false,
         nested: false,
         write: vec![],
         names: vec![],
@@ -125,6 +131,7 @@ fn order(args: Vec<OsString>) -> Order {
             "--interface" => order.interface = true,
             "--sans-graphique" => order.silent = true,
             "--sans-enfant" => order.childless = true,
+            "--sans-compte" => order.nobody = true,
             "--dans-un-travail" => order.nested = true,
             "--ecrire" => order.write.push(value()),
             "--nom" => {
@@ -255,6 +262,57 @@ unsafe fn grant(path: &OsStr, sid: PSID, access: u32, inherit: bool) -> Result<(
         LocalFree(Some(HLOCAL(new.cast())));
         LocalFree(Some(HLOCAL(descriptor.0)));
         set
+    }
+}
+
+unsafe fn told(token: &OwnedHandle, class: TOKEN_INFORMATION_CLASS) -> Result<Vec<usize>> {
+    let (token, mut size) = (HANDLE(token.as_raw_handle()), 0);
+    unsafe {
+        let _ = GetTokenInformation(token, class, None, 0, &mut size);
+        let mut said = vec![0; (size as usize).div_ceil(size_of::<usize>()).max(1)];
+        GetTokenInformation(token, class, Some(said.as_mut_ptr().cast()), size, &mut size)?;
+        Ok(said)
+    }
+}
+
+/// Une copie de notre jeton où le compte de la personne, et les administrateurs, ne comptent
+/// plus que pour refuser. Avec l'identifiant de sa session, qui compte toujours.
+unsafe fn nobody() -> Result<(OwnedHandle, Vec<usize>)> {
+    unsafe {
+        let mut own = HANDLE::default();
+        let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+        OpenProcessToken(GetCurrentProcess(), access, &mut own)?;
+        let own = OwnedHandle::from_raw_handle(own.0);
+        let (user, logon) = (told(&own, TokenUser)?, told(&own, TokenLogonSid)?);
+        let (mut admins, mut length) = ([0_u32; 17], 68);
+        let admins = PSID(admins.as_mut_ptr().cast());
+        CreateWellKnownSid(WinBuiltinAdministratorsSid, None, Some(admins), &mut length)?;
+        let user = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        let off = [user, admins].map(|sid| SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0 });
+        let mut new = HANDLE::default();
+        CreateRestrictedToken(HANDLE(own.as_raw_handle()), DISABLE_MAX_PRIVILEGE, Some(&off), None, None, &mut new)?;
+        let new = OwnedHandle::from_raw_handle(new.0);
+        // Ce qu'iterion crée sans dire de droits s'ouvre à la session, et plus au seul compte.
+        let old = told(&new, TokenDefaultDacl)?;
+        let entry = EXPLICIT_ACCESS_W {
+            grfAccessPermissions: GENERIC_ALL.0,
+            grfAccessMode: GRANT_ACCESS,
+            grfInheritance: NO_INHERITANCE,
+            Trustee: TRUSTEE_W {
+                TrusteeForm: TRUSTEE_IS_SID,
+                TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+                ptstrName: PWSTR((*logon.as_ptr().cast::<TOKEN_GROUPS>()).Groups[0].Sid.0.cast()),
+                ..Default::default()
+            },
+        };
+        let mut acl = ptr::null_mut();
+        let old = (*old.as_ptr().cast::<TOKEN_DEFAULT_DACL>()).DefaultDacl;
+        SetEntriesInAclW(Some(&[entry]), Some(old), &mut acl).ok()?;
+        let default = TOKEN_DEFAULT_DACL { DefaultDacl: acl };
+        let size = size_of_val(&default) as u32;
+        SetTokenInformation(HANDLE(new.as_raw_handle()), TokenDefaultDacl, (&raw const default).cast(), size)?;
+        LocalFree(Some(HLOCAL(acl.cast())));
+        Ok((new, logon))
     }
 }
 
@@ -399,6 +457,20 @@ unsafe fn confined(order: &Order) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         for path in &order.read {
             grant(path, sid, FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0, false)?;
         }
+        let nobody = if order.nobody { Some(nobody()?) } else { None };
+        if let Some((_, logon)) = &nobody {
+            // Le droit du conteneur ne suffit pas : il en faut un aussi au jeton. La session de la personne.
+            let logon = (*logon.as_ptr().cast::<TOKEN_GROUPS>()).Groups[0].Sid;
+            println!("== session {}", text(logon));
+            let own = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").expect("données locales"));
+            let own = own.join("Packages").join(&order.name).into_os_string();
+            for path in order.write.iter().chain([&own]) {
+                grant(path, logon, FILE_ALL_ACCESS.0, true)?;
+            }
+            for path in &order.read {
+                grant(path, logon, FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0, false)?;
+            }
+        }
         const SE_GROUP_ENABLED: u32 = 4;
         let mut caps = vec![];
         for name in &order.caps {
@@ -413,10 +485,12 @@ unsafe fn confined(order: &Order) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         }];
         let ((mut stdout, stdout_write), (mut stderr, stderr_write)) = (pipe()?, pipe()?);
         let inherited = [HANDLE(stdout_write.as_raw_handle()), HANDLE(stderr_write.as_raw_handle())];
-        let around = job(false)?;
         if order.nested {
-            AssignProcessToJobObject(HANDLE(around.as_raw_handle()), GetCurrentProcess())?;
+            AssignProcessToJobObject(CreateJobObjectW(None, PCWSTR::null())?, GetCurrentProcess())?;
         }
+        let mut nested = false.into();
+        IsProcessInJob(GetCurrentProcess(), None, &mut nested)?;
+        println!("== lanceur dans un travail : {}", nested.as_bool());
         let job = job(order.interface)?;
         let jobs = [HANDLE(job.as_raw_handle())];
         // PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT
@@ -447,7 +521,8 @@ unsafe fn confined(order: &Order) -> Result<(u32, Vec<u8>, Vec<u8>)> {
             (HSTRING::from(order.command[0].as_os_str()), line(&order.command), block(&order.envs));
         let cwd = wide(&order.cwd);
         let mut process = PROCESS_INFORMATION::default();
-        let made = CreateProcessW(
+        let made = CreateProcessAsUserW(
+            nobody.as_ref().map(|(token, _)| HANDLE(token.as_raw_handle())),
             &program,
             Some(PWSTR(command.as_mut_ptr())),
             None,
@@ -461,7 +536,7 @@ unsafe fn confined(order: &Order) -> Result<(u32, Vec<u8>, Vec<u8>)> {
         );
         drop((stdout_write, stderr_write));
         FreeSid(sid);
-        made.inspect_err(|_| println!("== refusé par CreateProcessW"))?;
+        made.inspect_err(|_| println!("== refusé par CreateProcessAsUserW"))?;
         let (process, _thread) =
             (OwnedHandle::from_raw_handle(process.hProcess.0), OwnedHandle::from_raw_handle(process.hThread.0));
         let [out, err] = [&mut stdout, &mut stderr].map(|pipe| pipe.try_clone().expect("tuyau"));

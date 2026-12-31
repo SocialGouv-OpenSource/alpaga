@@ -23,27 +23,23 @@ function Lancer($mode, $sous, [int] $delai, $commande) {
 }
 Write-Output "poser : $(& $bac sonde poser=alpaga-essai | Select-Object -Last 1)"
 Write-Output 'TÉMOIN hors du conteneur'; & $bac sonde @demandes 2>&1 | ForEach-Object { "RELEVÉ témoin | $_" }
-$moindre = { param($caps) @('--lpac') + @($caps | ForEach-Object { '--cap'; $_ }) }
+foreach ($cle in 'HKCU:\', 'HKCU:\Environment', 'HKCU:\Software', 'HKCU:\Volatile Environment') {
+  (Get-Acl $cle).Access | ForEach-Object { "RELEVÉ droits $cle | $($_.IdentityReference) : $($_.RegistryRights) $($_.AccessControlType) hérité=$($_.IsInherited)" }
+}
 $modes = [ordered]@{
   'ordinaire' = @()
   'interface' = @('--interface')
   'interface, dans un travail' = '--interface', '--dans-un-travail'
   'sans graphique' = @('--sans-graphique')
   'sans graphique, dans un travail' = '--sans-graphique', '--dans-un-travail'
-  'sans graphique ni enfant' = '--sans-graphique', '--sans-enfant'
-  'moindre, aucune' = @('--lpac')
-  'moindre, registryRead' = & $moindre @('registryRead')
-  'moindre, crypto' = & $moindre @('lpacCryptoServices')
-  'moindre, com' = & $moindre @('lpacCom')
-  'moindre, crypto com' = & $moindre @('lpacCryptoServices', 'lpacCom')
-  'moindre, crypto identity' = & $moindre @('lpacCryptoServices', 'lpacIdentityServices')
-  'moindre, tout sauf registryRead' = & $moindre @('lpacCom', 'lpacCryptoServices', 'lpacIdentityServices', 'lpacInstrumentation')
-  'moindre, registryRead crypto' = & $moindre @('registryRead', 'lpacCryptoServices')
-  'moindre, registryRead crypto, sans graphique ni enfant' = (& $moindre @('registryRead', 'lpacCryptoServices')) + '--sans-graphique', '--sans-enfant'
+  'sans compte' = @('--sans-compte')
+  'sans compte, interface' = '--sans-compte', '--interface'
+  'sans compte, interface, dans un travail' = '--sans-compte', '--interface', '--dans-un-travail'
+  'sans compte, sans graphique' = '--sans-compte', '--sans-graphique'
 }
 foreach ($nom in $modes.Keys) {
   $mode = @($modes[$nom]); $debut = Get-Date
-  (Lancer $mode $t 15 (@($bac, 'sonde') + $demandes)) -split "`r?`n" | Where-Object { $_ -match '^\s*(OUI|NON) |REFUS|refus|trop long' } | ForEach-Object { "RELEVÉ $nom | $_" }
+  (Lancer $mode $t 15 (@($bac, 'sonde') + $demandes)) -split "`r?`n" | Where-Object { $_ -match '^\s*(OUI|NON) |REFUS|refus|trop long|code=|dans un travail' } | ForEach-Object { "RELEVÉ $nom | $_" }
   $version = if ((Lancer $mode $t 15 @($iterion, '--version')) -match '(?m)^v7\.') { 'oui' } else { 'NON' }
   $dit = Lancer $mode 'Q:' 30 @($iterion, 'run', 'Q:\digest.bot', '--recipe', 'Q:\recette.json', '--store-dir', 'Q:\store', '--model', 'digest=openai_compatible/essai', '--sandbox', 'none', '--no-interactive', '--log-level', 'error', '--timeout', '20s', '--json')
   $https = if ($dit -match 'API error 405') { 'oui' } else { 'NON : ' + (($dit -replace '\s+', ' ')[0..400] -join '') }
