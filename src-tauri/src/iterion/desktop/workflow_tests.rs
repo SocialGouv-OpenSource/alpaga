@@ -1204,6 +1204,21 @@ ln -s "$store/ailleurs.json" "$store/runs/$id/run.json"
         }
     }
 
+    /// Un dossier personnel derrière un lien : iterion n'a pas le droit de suivre ce lien, et
+    /// ne reçoit que le vrai chemin.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn le_dossier_de_travail_a_son_vrai_chemin() {
+        let dir = Dir::new();
+        let link = dir.0.join("lien");
+        fs::create_dir(dir.0.join("vrai")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("vrai"), &link).unwrap();
+        let work = Workdir::create(&link).unwrap();
+        assert_eq!(work.root().parent().unwrap(), dir.0.join("vrai").canonicalize().unwrap());
+        work.remove().unwrap();
+        assert_eq!(entries(&link), Vec::<String>::new());
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn le_dossier_de_travail_disparait_apres_un_succes() {
         let dir = Dir::new();

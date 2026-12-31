@@ -22,7 +22,8 @@ use anyhow::{Result, bail, ensure};
 /// Le temps d'effacer des dossiers de travail, compté pour chacun du premier progrès, qui
 /// vient au plus tard après le même temps, sauf si lire un dossier énorme en prend plus.
 /// Au-delà, ce qui reste est une erreur, et le prochain essai continue. Un programme qui
-/// y écrirait sans cesse ne retient pas Alpaga.
+/// y écrirait sans cesse ne retient pas Alpaga, ni des milliers de dossiers : tous ensemble,
+/// ils n'ont que le double.
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Au-delà, un dossier est trop profond : il se coupe. Sous des milliers de dossiers, macOS
@@ -47,10 +48,17 @@ pub(super) fn read(folder: &Path, path: &Path, limit: u64) -> Result<Vec<u8>> {
 /// déjà parti n'est pas une erreur. Celui qui résiste n'empêche pas d'effacer les autres,
 /// et leur laisse leur part du temps : la première erreur se rend à la fin.
 pub(super) fn erase(folders: &[PathBuf]) -> Result<()> {
+    erase_within(folders, PATIENCE)
+}
+
+fn erase_within(folders: &[PathBuf], patience: Duration) -> Result<()> {
     let (begun, mut first) = (Instant::now(), Ok(()));
     for (done, folder) in folders.iter().enumerate() {
+        if done > 0 && begun.elapsed() > 2 * patience {
+            return first.and_then(|()| bail!("trop long à effacer"));
+        }
         let waiting = u32::try_from(folders.len() - done).unwrap_or(u32::MAX);
-        first = first.and(erase_one(folder, PATIENCE.saturating_sub(begun.elapsed()) / waiting));
+        first = first.and(erase_one(folder, patience.saturating_sub(begun.elapsed()) / waiting));
     }
     first
 }
@@ -600,13 +608,20 @@ mod thorough {
                     // Trop profond, ou trop long à descendre : coupé là, ce qui est au-dessus
                     // peut partir.
                     let late = levels.len() > 1 && self.last.elapsed() >= self.patience;
-                    let deep = late || levels.len() > DEPTH;
-                    if let Some(piece) = deep.then(|| self.cut(&here, &name)).flatten() {
-                        levels[0].folders.push(piece);
-                    } else {
-                        here = inside;
-                        levels.push(self.read(&here, name)?);
+                    if late || levels.len() > DEPTH {
+                        match self.cut(&here, &name) {
+                            Ok(piece) => {
+                                levels[0].folders.push(piece);
+                                continue;
+                            }
+                            // Un autre effacement l'a pris.
+                            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                            // Le système refuse : il se vide sur place.
+                            Err(_) => {}
+                        }
                     }
+                    here = inside;
+                    levels.push(self.read(&here, name)?);
                     continue;
                 }
                 let name = std::mem::take(&mut level.name);
@@ -663,18 +678,18 @@ mod thorough {
         }
 
         /// Met le dossier `name` de `here` dans celui des lancements, où un prochain ménage le
-        /// trouve aussi, et rend son nouveau nom. Rien si le système refuse.
-        fn cut(&mut self, here: &Held, name: &OsStr) -> Option<OsString> {
+        /// trouve aussi, et rend son nouveau nom.
+        fn cut(&mut self, here: &Held, name: &OsStr) -> io::Result<OsString> {
             let new = OsString::from(format!("{}-{}", self.prefix, self.progress));
             let place = self.parent.join(&new);
-            here.rename(name, &place).ok()?;
+            here.rename(name, &place)?;
             self.after(Ok(()));
             // Changé en fichier au dernier moment, un prochain ménage ne le verrait pas.
             if !fs::symlink_metadata(&place).is_ok_and(|found| found.is_dir()) {
                 self.after(fs::remove_file(place));
             }
             self.tops.push(new.clone());
-            Some(new)
+            Ok(new)
         }
 
         /// Après avoir voulu ôter une entrée. Déjà partie, elle n'est pas une erreur : un

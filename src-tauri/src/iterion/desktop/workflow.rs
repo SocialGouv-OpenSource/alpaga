@@ -343,6 +343,10 @@ impl Workdir {
         for path in [dir.root.clone(), dir.cwd(), dir.store(), dir.home(), dir.tmp()] {
             crate::logs::create_private_dir(&path).context("création du dossier de travail d'iterion")?;
         }
+        // Sur Mac, le bac juge le vrai chemin : iterion reçoit le même, et non celui d'un lien
+        // qu'il n'a pas le droit de suivre.
+        #[cfg(target_os = "macos")]
+        let dir = Self { root: dir.root.canonicalize().context("dossier de travail d'iterion")? };
         Ok(dir)
     }
 

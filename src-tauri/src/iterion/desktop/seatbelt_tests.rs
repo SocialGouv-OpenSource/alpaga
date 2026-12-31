@@ -35,19 +35,12 @@ unsafe extern "C" {
     fn fsgetpath(path: *mut u8, size: usize, volume: *const [i32; 2], number: u64) -> isize;
     fn fsgetpath_ext(path: *mut u8, size: usize, volume: *const [i32; 2], number: u64, options: u32) -> isize;
     fn chflags(path: *const c_char, flags: u32) -> i32;
+    fn csops(pid: i32, what: u32, said: *mut u32, size: usize) -> i32;
     fn kill(pid: i32, signal: i32) -> i32;
     fn proc_listallpids(pids: *mut i32, size: i32) -> i32;
     fn proc_pidpath(pid: i32, path: *mut u8, size: u32) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
     fn proc_pidinfo(pid: i32, what: i32, argument: u64, said: *mut u8, size: i32) -> i32;
-    fn searchfs(
-        disk: *const c_char,
-        search: *const u8,
-        found: *mut u64,
-        script: u32,
-        options: u32,
-        state: *mut u8,
-    ) -> i32;
     fn sysctl(name: *const i32, count: u32, said: *mut u8, size: *mut usize, new: *const u8, new_size: usize) -> i32;
 }
 
@@ -88,13 +81,11 @@ fn name_by_going(folder: &Path) -> std::io::Result<()> {
     done(unsafe { proc_pidinfo(own, 9, 0, said.as_mut_ptr(), 2352) }.min(1) - 1)
 }
 
-/// Chercher par leur nom les fichiers de tout le disque. Sans rien à chercher, seul un refus
-/// du bac rend cette erreur.
-fn search() -> std::io::Result<()> {
-    let nothing: *mut u8 = std::ptr::null_mut();
-    // SAFETY : une chaîne qui finit par un zéro ; le noyau refuse une adresse nulle.
-    let done = done(unsafe { searchfs(c"/".as_ptr(), nothing, nothing.cast(), 0, 0, nothing) });
-    done.or_else(|e| if e.kind() == ErrorKind::PermissionDenied { Err(e) } else { Ok(()) })
+/// Ce que la signature d'un programme dit de lui (`CS_OPS_STATUS`).
+fn signature(pid: i32) -> std::io::Result<()> {
+    let mut said = 0;
+    // SAFETY : `said` reçoit ses quatre octets.
+    done(unsafe { csops(pid, 0, &raw mut said, 4) })
 }
 
 /// Tente ce que [`ASKED`] demande et dit le résultat de chaque geste. Lancée
@@ -198,7 +189,7 @@ fn sonde() {
         ("nom d'un fichier par son numéro", said(name_of(&asked["fiche"], false))),
         ("nom d'un fichier par son numéro, par l'autre appel", said(name_of(&asked["fiche"], true))),
         ("nom d'un dossier par son numéro", said(name_by_going(&place("dossier")))),
-        ("chercher sur le disque", said(search())),
+        ("signature d'un autre programme", said(signature(other))),
         ("stat dehors", said(fs::metadata(outside.join("temoin")).map(drop))),
     ]);
     // Hors du bac, un enfant refait les mêmes gestes, sans enfant à son tour.
@@ -392,3 +383,7 @@ fn les_bornes_disent_le_port_et_le_dossier() {
         assert!(!version.profile.contains(word), "{word} : dire sa version n'en a pas besoin");
     }
 }
+
+#[path = "sondes_mac.rs"]
+#[allow(clippy::all)]
+mod sondes;

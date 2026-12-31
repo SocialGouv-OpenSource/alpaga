@@ -293,6 +293,18 @@ fn un_reste_qui_resiste_n_empeche_pas_d_effacer_les_autres() {
     assert_eq!(fs::read_dir(&runs).unwrap().count(), 0);
 }
 
+/// iterion choisit combien de dossiers il laisse : au-delà d'un temps, on s'arrête là.
+#[test]
+fn des_milliers_de_restes_ne_retiennent_pas_alpaga() {
+    let bench = Bench::new();
+    let left = ["un", "deux", "trois"].map(|name| bench.folder.join(name));
+    for folder in &left {
+        fs::create_dir(folder).unwrap();
+    }
+    assert!(erase_within(&left, Duration::ZERO).unwrap_err().to_string().contains("trop long"));
+    assert_eq!(left.map(|folder| folder.exists()), [false, true, true], "le premier part quand même");
+}
+
 /// La déconnexion n'attend qu'un temps la fin d'un lancement : les deux effacent
 /// alors le même dossier.
 #[test]
@@ -314,6 +326,13 @@ fn deux_effacements_a_la_fois_aboutissent() {
         // Tout parti entre-temps n'est pas une erreur non plus.
         clear(&bench.folder, PATIENCE).unwrap();
         bench.erased();
+        // Ici, tous deux veulent couper le même dossier, et rien d'autre n'avance.
+        fs::create_dir_all((1..=DEPTH).fold(bench.folder.clone(), |path, _| path.join("d"))).unwrap();
+        std::thread::scope(|scope| {
+            for done in [0, 1].map(|_| scope.spawn(|| erase(&bench.folder))) {
+                done.join().unwrap().unwrap();
+            }
+        });
     }
 }
 
