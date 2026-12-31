@@ -6,11 +6,11 @@ Il vous faut l’adresse du serveur, votre identifiant, votre mot de passe et la
 
 ## Installer
 
-1. Sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases), ouvrez la plus récente dont le titre commence par « Alpaga Essai ».
+1. Sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases), ouvrez la plus récente dont le titre est « Alpaga Essai » suivi d’un numéro.
 2. Téléchargez le fichier de votre ordinateur : `.dmg` pour un Mac à puce Apple, `-setup.exe` pour Windows, `.deb` ou `.AppImage` pour Linux.
 3. Installez-la comme Alpaga, sans retirer Alpaga. Sur Mac, glissez « Alpaga Essai » dans Applications.
 
-L’application ne se met pas à jour seule : pour changer de version, recommencez ces trois étapes.
+Depuis la version 0.4.31-essai.2, l’application propose elle-même les versions d’essai suivantes, comme Alpaga. Si vous avez la 0.4.31-essai.1, ou un paquet `.deb` sous Linux, recommencez ces trois étapes : vos données restent.
 
 ## Se connecter
 
