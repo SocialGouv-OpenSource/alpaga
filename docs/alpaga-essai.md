@@ -1,0 +1,35 @@
+# Alpaga Essai : lire un salon Matrix hors de Tchap
+
+« Alpaga Essai » est une seconde application, pour les équipes qui développent Alpaga. Elle ouvre un compte Matrix qui n’est pas sur Tchap. Elle a ses propres données : votre Alpaga habituel reste connecté à Tchap, et les deux peuvent être ouvertes ensemble.
+
+Il vous faut l’adresse du serveur, votre identifiant, votre mot de passe et la clé de récupération de ce compte. S’il est neuf, ouvrez-le d’abord dans Element et activez-y la récupération : Alpaga ne crée pas la clé.
+
+## Installer
+
+1. Sur la [page des versions](https://github.com/SocialGouv-OpenSource/alpaga/releases), ouvrez la plus récente dont le titre commence par « Alpaga Essai ».
+2. Téléchargez le fichier de votre ordinateur : `.dmg` pour un Mac à puce Apple, `-setup.exe` pour Windows, `.deb` ou `.AppImage` pour Linux.
+3. Installez-la comme Alpaga, sans retirer Alpaga. Sur Mac, glissez « Alpaga Essai » dans Applications.
+
+L’application ne se met pas à jour seule : pour changer de version, recommencez ces trois étapes.
+
+## Se connecter
+
+1. Sous « Votre compte n’est pas sur Tchap ? », choisissez « Autre serveur ».
+2. Remplissez « Adresse du serveur » (par exemple `https://matrix.exemple.fr`), « Identifiant » et « Mot de passe », puis « Se connecter ». N’utilisez pas ici le mot de passe de votre compte Tchap.
+
+## Vérifier la session
+
+L’écran « Vérifiez cette session » s’affiche. Sans cette étape, les anciens messages chiffrés restent illisibles. Deux façons de faire :
+
+- **Avec la clé.** Choisissez « Saisir ma clé de récupération », collez-la, puis « Vérifier cette session ».
+- **Avec Element.** Ouvrez Element sur un appareil déjà vérifié. Dans Alpaga Essai, choisissez « Vérifier avec un autre appareil », acceptez la demande dans Element, comparez les emojis, puis confirmez des deux côtés (« Ils correspondent » dans Alpaga Essai). Lancez toujours la demande depuis Alpaga Essai : une demande partie d’Element ne s’y affiche pas.
+
+Ces écrans parlent de Tchap : ici, lisez « Element ». Si vous avez choisi « Plus tard », « Vérifier cette session » reste dans le menu de votre compte.
+
+## Ce qui ne marche pas encore
+
+- **Images et fichiers reçus** : ils ne se téléchargent pas. Alpaga attend le feu vert de l’antivirus de Tchap, que les autres serveurs n’ont pas. Ouvrez-les dans Element.
+- **Connexion par le navigateur** : seul le mot de passe est accepté. Un compte qui n’en a pas ne peut pas entrer.
+- **Téléphone** : « Autre serveur » n’existe que sur ordinateur.
+
+Une gêne, un message illisible ? Ouvrez un [ticket](https://github.com/SocialGouv-OpenSource/alpaga/issues), sans y écrire l’adresse du serveur ni un nom de compte.

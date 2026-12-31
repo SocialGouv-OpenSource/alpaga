@@ -181,4 +181,5 @@ Un binaire qui ne se lance pas ne laisse pas de fichier. L’essai prouve que le
 
 - [`carte-du-code.md`](carte-du-code.md) : pour la maintenance, où chercher un bug, les zones sensibles, les essais par zone et les pièges déjà rencontrés.
 - [`securite.md`](securite.md) : modèle de menace, configuration Tauri, constats des revues de sécurité.
+- [`alpaga-essai.md`](alpaga-essai.md) : installer « Alpaga Essai » et lire un salon Matrix hors de Tchap.
 - Le README : installation, développement, version mobile, construction et publication.
