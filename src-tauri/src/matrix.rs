@@ -455,7 +455,7 @@ impl Verifying {
     /// Une demande déjà annulée ne compte plus, même si son suivi ne l'a pas encore vu :
     /// un appareil qui renvoie la sienne annule d'abord la précédente.
     fn busy(&self) -> bool {
-        self.taken && !self.request.as_ref().is_some_and(|request| request.is_cancelled() || request.is_done())
+        self.taken && !self.request.as_ref().is_some_and(|request| request.is_cancelled())
     }
 }
 
@@ -1533,6 +1533,8 @@ impl MatrixService {
                 let device = other_device_data.device_id().to_owned();
                 let name = other_device_data.display_name().unwrap_or(device.as_str()).to_owned();
                 let flow = self.clone().received_flow(attempt, client, request.clone(), device, name, accepted);
+                // La précédente, annulée, retenait peut-être encore l'état de la session.
+                self.verification_busy.store(false, Ordering::Relaxed);
                 *verifying = Verifying {
                     attempt,
                     taken: true,
