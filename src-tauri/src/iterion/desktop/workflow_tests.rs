@@ -1452,6 +1452,8 @@ mod conteneur {
     use super::*;
 
     const ASKED: &str = "ALPAGA_ESSAI_ITERION_LANCE";
+    /// Ce qui précède les sorties d'iterion, au milieu de celles du banc d'essai.
+    const REPORT: &str = "ITERION ";
 
     /// Le faux service, et iterion à côté. Lancée par l'essai ci-dessous ; seule, elle ne
     /// fait rien.
@@ -1467,7 +1469,8 @@ mod conteneur {
         let mut iterion = std::process::Command::new(asked["iterion"].as_str().unwrap());
         iterion.args(args).env_remove(ASKED).env("OPENAI_COMPATIBLE_BASE_URL", address);
         let done = iterion.stdin(std::process::Stdio::piped()).output().unwrap();
-        println!("ITERION {} {}", done.status, String::from_utf8_lossy(&done.stderr).replace('\n', " / "));
+        let said = [done.stdout, done.stderr].map(|said| String::from_utf8_lossy(&said).into_owned());
+        println!("\n{REPORT}{}", json!(said));
     }
 
     /// Une réponse d'un service compatible OpenAI, juste assez pour finir la synthèse.
@@ -1498,10 +1501,13 @@ mod conteneur {
             let chunk = json!({ "id": "c1", "object": "chat.completion.chunk", "created": 0, "model": "essai", "choices": [choice] });
             format!("data: {chunk}\n\n")
         };
-        let said = chunk(json!({ "role": "assistant", "content": "" }), Value::Null)
-            + &chunk(json!({ "tool_calls": [call] }), Value::Null)
-            + &chunk(json!({}), json!("tool_calls"))
-            + "data: [DONE]\n\n";
+        let said = [
+            chunk(json!({ "role": "assistant", "content": "" }), Value::Null),
+            chunk(json!({ "tool_calls": [call] }), Value::Null),
+            chunk(json!({}), json!("tool_calls")),
+            "data: [DONE]\n\n".to_owned(),
+        ]
+        .concat();
         write!(
             stream,
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{said}",
@@ -1546,10 +1552,11 @@ mod conteneur {
         let running = confine::spawn(command, &bounds).unwrap();
         let done = super::super::super::finish(running, Duration::from_secs(90)).unwrap();
         let said = String::from_utf8_lossy(&done.stdout).into_owned();
-        let runs = entries(&work.store().join("runs"));
-        assert_eq!(runs.len(), 1, "{said}");
-        let digest = node_output(&work, &runs[0], "digest").unwrap_or_else(|| panic!("aucune synthèse : {said}"));
-        assert_eq!(digest["title"], "Mise en production jeudi", "{said}");
+        let report = said.lines().find_map(|line| line.strip_prefix(REPORT)).unwrap_or_else(|| panic!("{said}"));
+        let [stdout, stderr]: [String; 2] = serde_json::from_str(report).unwrap();
+        let outcome = outcome(&exited(&stdout), &work, "digest");
+        let Outcome::Finished(digest) = outcome else { panic!("{outcome:?} : {stdout} {stderr}") };
+        assert_eq!((digest["title"].as_str(), stderr.as_str()), (Some("Mise en production jeudi"), ""));
         drop(view);
         work.remove().unwrap();
         assert_eq!(entries(&asked.parent), Vec::<String>::new());

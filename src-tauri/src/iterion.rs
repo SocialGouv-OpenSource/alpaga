@@ -1582,7 +1582,7 @@ mod desktop {
             fs::create_dir_all(&bare).unwrap();
             let mut witness = Command::new(&installed);
             witness.current_dir(&bare).env_clear().stdin(Stdio::null()).arg("--version");
-            let told = run(witness, CHECK_TIMEOUT).unwrap();
+            let told = witness.output().unwrap();
             assert!(
                 String::from_utf8_lossy(&told.stderr).contains(".env"),
                 "sans la barrière, iterion ne dit plus qu'il lit un `.env` : cet essai ne prouve plus rien"
