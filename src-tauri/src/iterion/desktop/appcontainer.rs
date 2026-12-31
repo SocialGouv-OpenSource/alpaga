@@ -15,7 +15,7 @@
 
 use std::{
     ffi::{OsStr, OsString, c_void},
-    fs::File,
+    fs::{self, File},
     io,
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
@@ -44,7 +44,8 @@ use windows::{
             CreateWellKnownSid, DACL_SECURITY_INFORMATION, FreeSid,
             Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
             PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
-            SUB_CONTAINERS_AND_OBJECTS_INHERIT, WinCapabilityInternetClientSid,
+            SUB_CONTAINERS_AND_OBJECTS_INHERIT, WELL_KNOWN_SID_TYPE, WinBuiltinAnyPackageSid,
+            WinCapabilityInternetClientSid,
         },
         Storage::FileSystem::{
             DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM, DDD_RAW_TARGET_PATH, DDD_REMOVE_DEFINITION, DELETE,
@@ -68,16 +69,16 @@ use windows::{
             },
         },
     },
-    core::{HSTRING, PCWSTR, PWSTR, w},
+    core::{HSTRING, PCWSTR, PWSTR},
 };
 
-/// Le conteneur d'iterion. Windows lui donne un dossier à lui, dans les données de
-/// l'agent, où iterion écrit ses fichiers temporaires : il s'efface avec lui.
-const NAME: PCWSTR = w!("alpaga.iterion");
+/// Le début du nom des conteneurs d'iterion. Chaque lancement a le sien : Windows finit
+/// d'en effacer un après avoir répondu, et emporterait celui qui reprendrait son nom.
+const NAMES: &str = "alpaga.iterion.";
 /// Le délai laissé aux processus arrêtés pour disparaître, puis à leur conteneur.
 const ENDING: Duration = Duration::from_secs(5);
 
-/// Un seul lancement à la fois : le conteneur s'efface après chacun.
+/// Un seul lancement à la fois : tout autre conteneur est alors un reste.
 static ALONE: Mutex<()> = Mutex::new(());
 /// Une seule lettre se choisit à la fois.
 static LETTERS: Mutex<()> = Mutex::new(());
@@ -118,24 +119,74 @@ pub(super) fn refusal() -> Option<&'static str> {
     None
 }
 
-/// Efface le conteneur, et ce qu'un lancement interrompu y aurait laissé. Un
-/// lancement en cours s'en charge lui-même, à sa fin.
+/// Efface les conteneurs que des lancements interrompus ont laissés, avec ce qu'iterion y
+/// a écrit. Un lancement en cours efface le sien à sa fin.
 pub(super) fn forget() -> Result<()> {
     match ALONE.try_lock() {
         Err(TryLockError::WouldBlock) => Ok(()),
-        _alone => delete(),
+        _alone => forget_left(),
     }
+}
+
+fn forget_left() -> Result<()> {
+    let mut first = Ok(());
+    for folder in left()? {
+        let name = HSTRING::from(folder.file_name().unwrap_or_default());
+        let gone = delete(&name).and_then(|()| match fs::remove_dir_all(&folder) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e).context("dossier d'un conteneur d'iterion"),
+            _ => Ok(()),
+        });
+        first = first.and(gone);
+    }
+    first
+}
+
+/// Les dossiers des conteneurs d'iterion. Windows y met le nom du conteneur.
+fn left() -> Result<Vec<PathBuf>> {
+    let local = std::env::var_os("LOCALAPPDATA").context("dossier des données locales")?;
+    let entries = match fs::read_dir(Path::new(&local).join("Packages")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries.context("dossiers des conteneurs")?,
+    };
+    let ours = |entry: &fs::DirEntry| entry.file_name().to_string_lossy().starts_with(NAMES);
+    Ok(entries.flatten().filter(ours).map(|entry| entry.path()).collect())
 }
 
 /// Un conteneur absent n'est pas une erreur, pour Windows non plus. Un processus qui
 /// finit, ou un antivirus, peut tenir encore un instant son dossier.
-fn delete() -> Result<()> {
+fn delete(name: &HSTRING) -> Result<()> {
     let started = Instant::now();
     loop {
-        // SAFETY : `NAME` est une chaîne statique.
-        match unsafe { DeleteAppContainerProfile(NAME) } {
+        // SAFETY : une chaîne qui vit jusqu'au retour.
+        match unsafe { DeleteAppContainerProfile(name) } {
             Err(_) if started.elapsed() < ENDING => std::thread::sleep(Duration::from_millis(50)),
             done => return done.context("effacement du conteneur d'iterion"),
+        }
+    }
+}
+
+/// Un conteneur neuf. Windows lui donne un dossier à lui, dans les données de l'agent, où
+/// iterion écrit ses fichiers temporaires. Lâché, il s'efface, son dossier compris.
+struct Container {
+    name: HSTRING,
+    sid: PSID,
+}
+
+impl Container {
+    fn new() -> Result<Self> {
+        let name = HSTRING::from(format!("{NAMES}{}", crate::storage::random_hex(8)?));
+        // SAFETY : une chaîne qui vit jusqu'au retour ; `Drop` rend l'identifiant.
+        let sid = unsafe { CreateAppContainerProfile(&name, &name, &name, None) }.context("conteneur d'iterion")?;
+        Ok(Self { name, sid })
+    }
+}
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        // SAFETY : rendu par `CreateAppContainerProfile`, une seule fois.
+        unsafe { FreeSid(self.sid) };
+        if let Err(e) = delete(&self.name) {
+            tracing::warn!("iterion : son conteneur reste : {e:#}");
         }
     }
 }
@@ -217,6 +268,8 @@ pub(super) struct Running {
     pub(super) stderr: Option<File>,
     process: OwnedHandle,
     job: OwnedHandle,
+    /// Effacé une fois ses processus finis, avant de laisser la place.
+    _container: Container,
     _alone: MutexGuard<'static, ()>,
 }
 
@@ -277,9 +330,6 @@ impl Drop for Running {
         while self.left() > 0 && started.elapsed() < ENDING {
             std::thread::sleep(Duration::from_millis(10));
         }
-        if let Err(e) = delete() {
-            tracing::warn!("iterion : son conteneur reste : {e:#}");
-        }
     }
 }
 
@@ -287,33 +337,28 @@ impl Drop for Running {
 /// vide : le conteneur ne peut pas ouvrir `NUL`.
 pub(super) fn spawn(command: Command, bounds: &Bounds) -> Result<Running> {
     let alone = alone(&ALONE);
-    // Ce qu'un plantage aurait laissé ne se rouvre pas.
-    delete()?;
-    let sid = Sid::container().context("conteneur d'iterion")?;
-    launch(&command, bounds, &sid, alone).inspect_err(|_| {
-        if let Err(e) = delete() {
-            tracing::warn!("iterion : son conteneur reste : {e:#}");
-        }
-    })
-}
-
-fn launch(command: &Command, bounds: &Bounds, sid: &Sid, alone: MutexGuard<'static, ()>) -> Result<Running> {
+    if let Err(e) = forget_left() {
+        tracing::warn!("iterion : un ancien conteneur reste : {e:#}");
+    }
+    let container = Container::new()?;
+    // Le même droit pour tout conteneur : iterion est public, et celui d'un lancement
+    // s'ajouterait aux précédents.
     let home = bounds.engine.parent().context("dossier d'iterion")?;
-    grant(home, sid, FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0).context("dossier d'iterion")?;
-    let mut internet = vec![0; 17];
+    let mut any = known(WinBuiltinAnyPackageSid)?;
+    grant(home, PSID(any.as_mut_ptr().cast()), FILE_GENERIC_READ.0 | FILE_GENERIC_EXECUTE.0)
+        .context("dossier d'iterion")?;
+    let mut internet = known(WinCapabilityInternetClientSid)?;
     let mut capabilities = Vec::new();
     if let Some(work) = &bounds.work {
         // Ni lancer, ni changer les droits : iterion pourrait fermer ce dossier à l'agent.
         let access = FILE_GENERIC_READ | FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD;
-        grant(work, sid, access.0).context("dossier d'exécution d'iterion")?;
-        let (sid, mut length) = (PSID(internet.as_mut_ptr().cast()), size::<[u32]>(&internet));
-        // SAFETY : `internet` a la place du plus long des identifiants (68 octets), et sa taille est dite.
-        unsafe { CreateWellKnownSid(WinCapabilityInternetClientSid, None, Some(sid), &mut length) }?;
+        grant(work, container.sid, access.0).context("dossier d'exécution d'iterion")?;
         const SE_GROUP_ENABLED: u32 = 4;
-        capabilities.push(SID_AND_ATTRIBUTES { Sid: sid, Attributes: SE_GROUP_ENABLED });
+        let internet = PSID(internet.as_mut_ptr().cast());
+        capabilities.push(SID_AND_ATTRIBUTES { Sid: internet, Attributes: SE_GROUP_ENABLED });
     }
     let security = [SECURITY_CAPABILITIES {
-        AppContainerSid: sid.0,
+        AppContainerSid: container.sid,
         // Sans capacité, Windows refuse un pointeur non nul.
         Capabilities: if capabilities.is_empty() { ptr::null_mut() } else { capabilities.as_mut_ptr() },
         CapabilityCount: u32::try_from(capabilities.len())?,
@@ -335,7 +380,7 @@ fn launch(command: &Command, bounds: &Bounds, sid: &Sid, alone: MutexGuard<'stat
     startup.StartupInfo.hStdOutput = inherited[0];
     startup.StartupInfo.hStdError = inherited[1];
     let program = HSTRING::from(command.get_program());
-    let (mut line, envs) = (line(command), block(command));
+    let (mut line, envs) = (line(&command), block(&command));
     let cwd = HSTRING::from(command.get_current_dir().context("dossier de lancement d'iterion")?);
     let mut process = PROCESS_INFORMATION::default();
     // SAFETY : chaque pointeur montre une valeur de cette fonction ; `line` et `envs`
@@ -358,7 +403,7 @@ fn launch(command: &Command, bounds: &Bounds, sid: &Sid, alone: MutexGuard<'stat
     // SAFETY : les deux viennent d'être ouverts pour nous.
     let (process, _thread) =
         unsafe { (OwnedHandle::from_raw_handle(process.hProcess.0), OwnedHandle::from_raw_handle(process.hThread.0)) };
-    Ok(Running { stdout: Some(stdout), stderr: Some(stderr), process, job, _alone: alone })
+    Ok(Running { stdout: Some(stdout), stderr: Some(stderr), process, job, _container: container, _alone: alone })
 }
 
 fn handle(owned: &OwnedHandle) -> HANDLE {
@@ -369,25 +414,17 @@ fn size<T: ?Sized>(value: &T) -> u32 {
     u32::try_from(size_of_val(value)).expect("une petite structure")
 }
 
-/// L'identifiant du conteneur, créé avec lui.
-struct Sid(PSID);
-
-impl Sid {
-    fn container() -> windows::core::Result<Self> {
-        // SAFETY : des chaînes statiques ; `Drop` rend l'identifiant.
-        unsafe { CreateAppContainerProfile(NAME, NAME, NAME, None) }.map(Self)
-    }
+/// Un identifiant que Windows connaît d'avance.
+fn known(kind: WELL_KNOWN_SID_TYPE) -> windows::core::Result<[u32; 17]> {
+    let mut sid = [0; 17];
+    let mut length = size(&sid);
+    // SAFETY : `sid` a la place du plus long des identifiants (68 octets), et sa taille est dite.
+    unsafe { CreateWellKnownSid(kind, None, Some(PSID(sid.as_mut_ptr().cast())), &mut length) }?;
+    Ok(sid)
 }
 
-impl Drop for Sid {
-    fn drop(&mut self) {
-        // SAFETY : rendu par `CreateAppContainerProfile`, une seule fois.
-        unsafe { FreeSid(self.0) };
-    }
-}
-
-/// Ouvre au conteneur `folder` et tout ce qu'il contient.
-fn grant(folder: &Path, sid: &Sid, access: u32) -> windows::core::Result<()> {
+/// Ouvre à `sid` `folder` et tout ce qu'il contient.
+fn grant(folder: &Path, sid: PSID, access: u32) -> windows::core::Result<()> {
     let folder = HSTRING::from(folder);
     let (mut old, mut new, mut descriptor) =
         (ptr::null_mut::<ACL>(), ptr::null_mut::<ACL>(), PSECURITY_DESCRIPTOR::default());
@@ -398,7 +435,7 @@ fn grant(folder: &Path, sid: &Sid, access: u32) -> windows::core::Result<()> {
         Trustee: TRUSTEE_W {
             TrusteeForm: TRUSTEE_IS_SID,
             TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
-            ptstrName: PWSTR(sid.0.0.cast()),
+            ptstrName: PWSTR(sid.0.cast()),
             ..Default::default()
         },
     };

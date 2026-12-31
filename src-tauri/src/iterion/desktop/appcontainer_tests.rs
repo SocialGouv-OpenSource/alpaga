@@ -2,7 +2,6 @@
 //! permis. La sonde est ce binaire d'essai lui-même ([`sonde`]).
 
 use std::{
-    fs,
     io::Read,
     net::{TcpListener, TcpStream},
     os::windows::fs::OpenOptionsExt,
@@ -205,12 +204,31 @@ fn dans_le_conteneur_rien_ne_se_touche_hors_des_bornes_ni_par_un_enfant() {
     }
     assert_eq!((&free["capacités"], &confined["capacités"]), (&json!(0), &json!(1)), "internet, et lui seul");
     assert_eq!(fs::read(bench.outside.0.join("temoin")).unwrap(), b"dehors");
-    // iterion y met ses fichiers temporaires : son dossier part avec le conteneur, et
-    // personne n'en a un autre tant que nous tenons le verrou.
-    let packages = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Packages");
+}
+
+/// iterion met ses fichiers temporaires dans le dossier de son conteneur : il part avec
+/// lui, et celui d'un plantage au ménage suivant.
+#[test]
+fn le_conteneur_part_avec_son_dossier() {
+    // Personne d'autre n'en a un tant que nous tenons le verrou.
     let _alone = alone(&ALONE);
-    assert!(packages.is_dir(), "témoin : les dossiers des conteneurs sont là");
-    assert!(!packages.join("alpaga.iterion").exists(), "le dossier du conteneur reste");
+    forget_left().unwrap();
+    for crashed in [false, true] {
+        let container = Container::new().unwrap();
+        let [folder] = &left().unwrap()[..] else { panic!("témoin : un conteneur, un dossier") };
+        fs::write(folder.join("AC").join("Temp").join("message"), "en clair").unwrap();
+        if crashed {
+            std::mem::forget(container);
+            forget_left().unwrap();
+        } else {
+            drop(container);
+        }
+        let started = Instant::now();
+        while !left().unwrap().is_empty() {
+            assert!(started.elapsed() < ENDING, "le dossier du conteneur reste");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 /// Arrêté, iterion emporte ce qu'il a lancé : personne ne garde plus ses sorties.
