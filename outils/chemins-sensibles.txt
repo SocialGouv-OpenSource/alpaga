@@ -145,6 +145,7 @@ src-tauri/src/iterion/desktop/confine/syscalls.rs
 src-tauri/src/iterion/desktop/seatbelt.rs
 src-tauri/src/iterion/desktop/seatbelt.sb
 src-tauri/src/iterion/desktop/seatbelt-workflow.sb
+src-tauri/src/iterion/desktop/appcontainer.rs
 src-tauri/src/iterion/desktop/leftovers.rs
 src-tauri/src/iterion/desktop/workflow.rs
 src-tauri/src/logs.rs fn create_private_dir

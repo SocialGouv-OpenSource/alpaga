@@ -17,10 +17,9 @@
 //! (`iterion/desktop/workflow.rs`), s'y ajoutent l'adresse du service de
 //! modèles et sa clé, qu'iterion ne reçoit que par cet environnement, et un
 //! dossier de travail où il écrit en clair ce qu'il lit, effacé après chaque
-//! lancement. Sous Linux et sur Mac, il tourne dans un bac du système
-//! (`iterion/desktop/confine.rs`, `iterion/desktop/seatbelt.rs`). Sous Windows,
-//! rien ne le confine encore : ce qui protège, c'est que seul le binaire épinglé
-//! tourne.
+//! lancement. Il tourne dans un bac du système, propre à chacun
+//! (`iterion/desktop/confine.rs` sous Linux, `seatbelt.rs` sur Mac,
+//! `appcontainer.rs` sous Windows).
 //!
 //! Bureau seulement : ni iOS ni Android ne lancent un second programme.
 
@@ -131,11 +130,16 @@ mod desktop {
     /// Lancer un workflow dans un dossier de travail, et lire son issue (#1021).
     pub(crate) mod workflow;
 
-    /// Lancer iterion dans le bac de processus du système (ADR 0003). Windows
-    /// (#1310) le lance encore sans.
+    /// Lancer iterion dans le bac de processus du système (ADR 0003).
     #[cfg_attr(target_os = "macos", path = "seatbelt.rs")]
-    #[cfg_attr(windows, path = "unconfined.rs")]
+    #[cfg_attr(windows, path = "appcontainer.rs")]
     mod confine;
+
+    /// iterion lancé.
+    #[cfg(windows)]
+    use confine::Running;
+    #[cfg(unix)]
+    use std::process::Child as Running;
 
     /// Lire et effacer ce qu'iterion laisse dans son dossier de travail.
     mod leftovers;
@@ -572,12 +576,6 @@ mod desktop {
     fn command(mut command: Command, dir: &Path) -> Result<Command> {
         fence(dir)?;
         command.current_dir(dir).env_clear().envs(passed(std::env::vars_os())).stdin(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW : pas de console qui clignote.
-            command.creation_flags(0x0800_0000);
-        }
         Ok(command)
     }
 
@@ -631,8 +629,8 @@ mod desktop {
     /// Attend la fin de `child` ([`watched`]), `limit` au plus, puis la fermeture
     /// de ses sorties, `LINGER` au plus : au-delà, iterion est arrêté, avec
     /// ceux de ses descendants restés dans son groupe de processus (sous
-    /// Windows, iterion seul). Bloquant.
-    fn finish(mut child: std::process::Child, limit: Duration) -> Result<Output> {
+    /// Windows, tous). Bloquant.
+    fn finish(mut child: Running, limit: Duration) -> Result<Output> {
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         let started = Instant::now();
@@ -666,7 +664,7 @@ mod desktop {
     /// avec lui celui de son groupe de processus, que [`stop`] peut donc
     /// arrêter sans toucher un autre groupe qui l'aurait repris. Sous Windows,
     /// il est relevé : il n'y a pas de groupe à arrêter.
-    fn exited(child: &mut std::process::Child) -> std::io::Result<bool> {
+    fn exited(child: &mut Running) -> std::io::Result<bool> {
         #[cfg(unix)]
         {
             ended_unreaped(child.id())
@@ -713,7 +711,7 @@ mod desktop {
 
     /// Arrête iterion et, sur Mac et Linux, le groupe de processus qu'il dirige,
     /// puis le relève.
-    fn stop(child: &mut std::process::Child) {
+    fn stop(child: &mut Running) {
         #[cfg(unix)]
         {
             unsafe extern "C" {
@@ -757,6 +755,7 @@ mod desktop {
         use super::*;
 
         /// [`super::run`] hors du bac : ces essais portent sur l'attente et l'arrêt.
+        #[cfg(unix)]
         fn run(mut command: Command, limit: Duration) -> Result<Output> {
             watched(&mut command);
             finish(command.spawn().context("lancement d'iterion")?, limit)
@@ -1411,9 +1410,11 @@ mod desktop {
             let held = fs::File::open(&theirs).unwrap();
             held.lock().unwrap();
             remove_partials(&dir.0, &ESSAI);
-            assert_eq!(fs::read(&theirs).unwrap(), b"en cours");
+            // Windows ne laisse pas lire un fichier verrouillé.
+            assert!(theirs.exists());
             // Abandonné : plus de verrou, il est retiré.
             drop(held);
+            assert_eq!(fs::read(&theirs).unwrap(), b"en cours");
             once_released("le téléchargement abandonné", || {
                 remove_partials(&dir.0, &ESSAI);
                 !theirs.exists()
@@ -1605,7 +1606,7 @@ mod desktop {
             fs::create_dir_all(&bare).unwrap();
             let mut witness = Command::new(&installed);
             witness.current_dir(&bare).env_clear().stdin(Stdio::null()).arg("--version");
-            let told = run(witness, CHECK_TIMEOUT).unwrap();
+            let told = witness.output().unwrap();
             assert!(
                 String::from_utf8_lossy(&told.stderr).contains(".env"),
                 "sans la barrière, iterion ne dit plus qu'il lit un `.env` : cet essai ne prouve plus rien"
