@@ -65,7 +65,6 @@ WINDOWS = [
     ("chaque niveau redescend", "leftovers.rs", "clearing.after(fs::remove_dir(&here));", "clearing.after(fs::remove_dir_all(&here));", "un_fond_qui_resiste"),
     ("chemin long pas résolu", "leftovers.rs", "match fs::canonicalize(folder) {", "match Ok::<_, io::Error>(folder.to_owned()) {", "un_dossier_ferme_s_efface"),
     ("sans limite de temps", "leftovers.rs", '            ensure!(Instant::now() < self.until, "trop long à effacer");\n            Ok(())\n', "            let _ = self.until;\n            Ok(())\n", "un_essai_a_une_fin"),
-    ("lecture seule gardée", "leftovers.rs", "            Ok(SetFileAttributesW(&folder, FILE_ATTRIBUTE_NORMAL)?)\n", "            let _ = (&folder, FILE_ATTRIBUTE_NORMAL);\n            Ok(())\n", "un_dossier_ferme_s_efface"),
     ("un lien suivi au milieu du chemin", "leftovers.rs", "            ensure!(fs::symlink_metadata(&path)?.is_dir(), \"pas un dossier\");\n", "", "un_lien_ne_se_suit_pas"),
     ("le conteneur s'efface sans rouvrir", "appcontainer.rs", "super::leftovers::erase_within(std::slice::from_ref(&folder), ENDING)",
      "fs::remove_dir_all(&folder).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })", "ce_qu_iterion_ferme"),

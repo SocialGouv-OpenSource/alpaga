@@ -103,7 +103,6 @@ mod thorough {
                 Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
                 DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SetFileSecurityW,
             },
-            Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, SetFileAttributesW},
         },
         core::{HSTRING, w},
     };
@@ -184,9 +183,8 @@ mod thorough {
         }
     }
 
-    /// Donne tous les droits sur `folder` à son propriétaire, et à lui seul, et lève l'attribut
-    /// qui le garderait. Rien ne change pour ce que le dossier contient : qui peut tout y faire
-    /// peut l'en ôter.
+    /// Donne tous les droits sur `folder` à son propriétaire, et à lui seul. Rien ne change
+    /// pour ce que le dossier contient : qui peut tout y faire peut l'en ôter.
     fn open(folder: &Path) -> io::Result<()> {
         let mut rights = PSECURITY_DESCRIPTOR::default();
         // SAFETY : deux chaînes qui vivent jusqu'au retour ; `rights` est rendu après son dernier
@@ -198,11 +196,9 @@ mod thorough {
                 &mut rights,
                 None,
             )?;
-            let folder = HSTRING::from(folder);
-            let done = SetFileSecurityW(&folder, DACL_SECURITY_INFORMATION, rights).ok();
+            let done = SetFileSecurityW(&HSTRING::from(folder), DACL_SECURITY_INFORMATION, rights).ok();
             LocalFree(Some(HLOCAL(rights.0)));
-            done?;
-            Ok(SetFileAttributesW(&folder, FILE_ATTRIBUTE_NORMAL)?)
+            Ok(done?)
         }
     }
 
