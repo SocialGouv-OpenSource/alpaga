@@ -104,6 +104,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       moteur: ${{ steps.liste.outputs.moteur }}
+      rapports: ${{ steps.liste.outputs.rapports }}
       interface: ${{ steps.liste.outputs.interface }}
       android: ${{ steps.liste.outputs.android }}
       iphone: ${{ steps.liste.outputs.iphone }}
@@ -123,7 +124,7 @@ jobs:
         run: |
           if ! fichiers=$(git diff --name-only HEAD^1 HEAD); then
             echo "::warning::Fichiers changés illisibles : tous les jobs sont lancés."
-            printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\naspect=true\ntui=true\n' >> "$GITHUB_OUTPUT"
+            printf 'moteur=true\nrapports=true\ninterface=true\nandroid=true\niphone=true\naspect=true\ntui=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$fichiers"
@@ -140,6 +141,8 @@ jobs:
             echo "version=$version"
             # Un essai du moteur lit essai-mise-a-jour-windows.ps1 (autofill.rs, #1129).
             echo "moteur=$(touche '^src-tauri/|^rust-toolchain\.toml$|(^|/)\.cargo/|(^|/)Cargo\.(toml|lock)$|^outils/(bibliotheques-tauri|apt-installer|copies-ruma)\.sh$|^outils/essai-mise-a-jour-windows\.ps1$')"
+            # Ce que lisent les essais des rapports d'erreur, pour les jouer aussi sur le Mac (#1699).
+            echo "rapports=$(touche '^src-tauri/src/(rapports|matrix/session_tests\.rs$)|^rust-toolchain\.toml$|(^|/)\.cargo/|^src-tauri/Cargo\.(toml|lock)$')"
             # Le moteur embarque des pages et des scripts que Vitest et e2e/coque jouent (#1493), et
             # e2e/coque/dictee.spec.ts lit une option dans webview2.rs. Aucun autre fichier Rust.
             # src/lib/champs.test.ts lit tauri.conf.json.
@@ -156,8 +159,8 @@ jobs:
           } | tee -a "$GITHUB_OUTPUT"
 
       # Sur main, le moteur, Windows et Android ne tournent que pour refaire leur cache de Rust
-      # (#1223). La comparaison part du dernier lancement réussi sur main, pas du commit précédent :
-      # la file fusionne parfois plusieurs PR d'un coup, et un échec laisse le cache à refaire.
+      # (#1223). Le script regarde les lancements précédents, pas le commit précédent : la file
+      # fusionne parfois plusieurs PR d'un coup, et un échec laisse le cache à refaire (#1845).
       - name: Dépendances changées
         id: dependances
         if: github.event_name == 'push'
@@ -364,7 +367,7 @@ jobs:
     runs-on: [self-hosted, alpaga-mac]
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 25
+    timeout-minutes: 45 # une première compilation des essais, sans cache
     env:
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -399,6 +402,17 @@ jobs:
       - name: clippy pour le Mac, avertissements refusés
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
 
+      # Comme sous Windows (#1699) : ce qu'un rapport lit du système. Un essai compile pour de bon les
+      # dépendances, que clippy ne fait que vérifier : seulement si l'entrée de la file touche à ces
+      # rapports. Sur main, quand les dépendances changent, pour que le cache de GitHub les garde.
+      # Un échec sur le Mac de l'utilisateur se rejoue chez GitHub, qui juge (outils/veille-mac.sh).
+      - name: essais des rapports d'erreur sur le Mac
+        if: >-
+          ${{ github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
+          (github.event_name == 'merge_group' && needs.changements.outputs.rapports != 'false') }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib rapports
+
   # Le même, chez GitHub : si le Mac de l'utilisateur n'est pas choisi, ou si sa veille y renonce.
   # Il annule alors la copie restée sur ce Mac.
   mac:
@@ -414,7 +428,7 @@ jobs:
     runs-on: macos-15-intel
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 25
+    timeout-minutes: 45 # une première compilation des essais, sans cache
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
@@ -471,9 +485,11 @@ jobs:
 
       # L'index de recherche sous Windows (#736) : la sonde des dossiers de salons, et un message
       # indexé puis retrouvé, l'index étant gardé en mémoire.
-      - name: essais de la recherche sous Windows
+      # Les rapports d'erreur (#1699) : les chemins de fichiers et la version du système, qu'un rapport
+      # lit, ne s'écrivent pas comme sous Linux.
+      - name: essais de la recherche et des rapports d'erreur sous Windows
         shell: bash
-        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib search
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib -- search rapports
 
   # `npm run verifier`, coupé en parties parallèles (outils/verifier.sh <partie>) : le moteur
   # n'a pas besoin de Node, ni les navigateurs de Rust. Sur une PR et dans la file de fusion,
