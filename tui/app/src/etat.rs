@@ -779,6 +779,8 @@ pub struct Appli {
     pub creation: Option<Creation>,
     /// « Nouveau canal », ouvert par « N » (#1808).
     pub nouveau_canal: Option<NouveauCanal>,
+    /// Combien se sont ouvertes : le numéro de la dernière.
+    pub(crate) fenetres_de_canal: u64,
     /// Un serveur Matrix hors Tchap (#1179).
     pub(crate) autre_serveur: bool,
     /// « Clore ce sondage ? » (#1075).
@@ -901,6 +903,7 @@ impl Appli {
             copie: None,
             creation: None,
             nouveau_canal: None,
+            fenetres_de_canal: 0,
             autre_serveur: false,
             cloture: None,
             signal: Signal::default(),
