@@ -30,6 +30,7 @@ import {
   inTeam,
   isDirect,
   hasDraft,
+  hasOtherReplies,
   isExternal,
   openChannel,
   openModal,
@@ -81,12 +82,16 @@ function Row({ c }: { c: Channel }) {
   // Brouillon (#652) : un crayon, comme au bureau.
   const draft = useStore((s) => hasDraft(s, c.id));
   const { unread, count, mentions, dot } = rowState(c);
+  // Réponses dans un fil où l’on n’a pas participé (#1786), comme au bureau : un point plus petit,
+  // sans gras. Une pastille ou le point d’un non-lu passe avant.
+  const otherReplies = useStore((s) => hasOtherReplies(s, c));
+  const replies = otherReplies && !unread && mentions === 0 && count === 0;
   const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
       type="button"
       className={classes}
-      aria-label={channelRowLabel(spokenRow(c), external, draft)}
+      aria-label={channelRowLabel(spokenRow(c), external, draft, 0, replies)}
       data-sheet-room={c.id}
       onClick={() => void openChannel(c.id, true)}
     >
@@ -119,6 +124,8 @@ function Row({ c }: { c: Channel }) {
       ) : dot ? (
         // Le nom de la rangée dit déjà « non lu ».
         <span className="m-unread-dot" aria-hidden="true" />
+      ) : replies ? (
+        <span className="m-unread-dot replies" aria-hidden="true" />
       ) : null}
     </button>
   );

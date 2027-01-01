@@ -721,6 +721,8 @@ pub struct Appli {
     pub tenu: Option<Tenu>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
+    /// Ce qui reste derrière le curseur, en octets (#1763) : voir `curseur.rs`.
+    pub(crate) derriere: usize,
     /// Les personnes que le message en cours mentionne (#1118).
     pub citees: Vec<Citee>,
     /// La mention qui se tape, et les membres du canal (#1118).
@@ -849,6 +851,7 @@ impl Appli {
             tenu: None,
             fil_ouvert: None,
             brouillon: String::new(),
+            derriere: 0,
             citees: Vec::new(),
             proposition: None,
             mentionnables: None,
@@ -1207,9 +1210,14 @@ impl Appli {
         let avant = self.lieu();
         let texte_avant = self.brouillon.clone();
         let edition_avant = self.edition.is_some();
+        let curseur_avant = self.curseur();
         let en_cours = self.brouillon_en_cours();
         let action = geste(self);
         let apres = self.lieu();
+        // Un autre texte a le curseur à la fin.
+        if avant != apres || edition_avant != self.edition.is_some() || self.brouillon.is_empty() {
+            self.derriere = 0;
+        }
         // La modification finie, un texte refusé entre-temps reprend la saisie (#1627).
         if edition_avant
             && self.edition.is_none()
@@ -1233,6 +1241,10 @@ impl Appli {
         let reste_ici = avant == apres;
         let change = self.brouillon != texte_avant;
         let signal = self.signaler_la_saisie(reste_ici && change, reste_ici);
+        // Le curseur a quitté le nom qui se tapait.
+        if !change && self.curseur() != curseur_avant {
+            self.proposition = None;
+        }
         let membres = self.suivre_la_mention(change, reste_ici && edition_avant == self.edition.is_some());
         if !reste_ici && let Some(b) = apres.and_then(|lieu| self.brouillons.get(&lieu)) {
             self.brouillon = b.texte.clone();
@@ -2042,7 +2054,7 @@ impl Appli {
             (vue.room_id.clone(), vue.thread_root.clone())
         };
         // La liste des mentions, si elle est affichée, prend ses touches (#1118).
-        if self.touche_mention(cle) {
+        if self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
             return None;
         }
         match cle.code {
@@ -2132,10 +2144,6 @@ impl Appli {
             KeyCode::PageUp => self.tourner_la_page(true),
             KeyCode::PageDown => self.tourner_la_page(false),
             KeyCode::Char('d') if ctrl && !dans_un_fil => self.au_direct(),
-            KeyCode::Backspace => {
-                self.brouillon.pop();
-                None
-            }
             // Échap garde le brouillon (#940) : Ctrl+U l'efface.
             KeyCode::Char('u') if ctrl => {
                 self.brouillon.clear();
@@ -2226,7 +2234,7 @@ impl Appli {
                 None
             }
             KeyCode::Char(c) if !ctrl => {
-                self.brouillon.push(c);
+                self.ecrire_au_curseur(c.encode_utf8(&mut [0; 4]));
                 None
             }
             _ => None,
@@ -2462,7 +2470,7 @@ impl Appli {
             return None;
         }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
-            self.brouillon.push_str(texte);
+            self.ecrire_au_curseur(texte);
             return None;
         }
         if !matches!(self.session, Session::LoggingIn { .. }) {

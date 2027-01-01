@@ -67,6 +67,7 @@ impl Appli {
         let Brouillon { room_id, thread_root, texte, citees } = message;
         let lieu = (room_id.clone(), thread_root.clone());
         let ici = self.lieu().as_ref() == Some(&lieu) && self.edition.is_none();
+        let curseur = self.curseur();
         let (tape, mut toutes) = if ici {
             (std::mem::take(&mut self.brouillon), std::mem::take(&mut self.citees))
         } else {
@@ -80,7 +81,8 @@ impl Appli {
             Some(revenu) => (format!("{revenu}\n\n{texte}"), tape[revenu.len()..].trim_start_matches('\n')),
             None => (texte, tape.as_str()),
         };
-        let entier = if depuis.trim().is_empty() { tete.clone() } else { format!("{tete}\n\n{depuis}") };
+        let depuis_vide = depuis.trim().is_empty();
+        let entier = if depuis_vide { tete.clone() } else { format!("{tete}\n\n{depuis}") };
         toutes.extend(citees);
         self.revenus.insert(lieu.clone(), tete);
         if ici {
@@ -91,7 +93,15 @@ impl Appli {
             if let Some(proposition) = self.proposition.as_mut() {
                 proposition.debut = (proposition.debut + entier.len()).saturating_sub(tape.len());
             }
+            // Le curseur reste où l'agent écrit : dans un texte déjà revenu, qui n'a pas
+            // bougé, ou aussi loin de la fin.
+            let fin = entier.len();
             self.brouillon = entier;
+            if curseur < recule {
+                self.placer_le_curseur(curseur);
+            } else if depuis_vide {
+                self.placer_le_curseur(fin);
+            }
             self.citees = toutes;
             return None;
         }

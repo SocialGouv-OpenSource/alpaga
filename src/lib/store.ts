@@ -1780,11 +1780,10 @@ export async function markUnreadFrom(roomId: string, m: Message) {
  * Canaux non lus que « Tout marquer comme lu » vise (#606). Une équipe : ses canaux, sans
  * les messages directs, qui s’affichent dans toutes les équipes. Une section : ce qu’elle
  * montre dans l’équipe ouverte, messages directs compris, puisqu’on les y a rangés. Un canal
- * marqué pour les réponses d’un fil en est : sa marque s’efface avec les autres (#1740). Pas au
- * téléphone, dont la liste ne montre pas encore cette marque.
+ * marqué pour les réponses d’un fil en est : sa marque s’efface avec les autres (#1740).
  */
 export function unreadIn(s: State, scope: string): Channel[] {
-  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0 || (!IS_MOBILE && hasOtherReplies(s, c)));
+  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0 || hasOtherReplies(s, c));
   if (s.teams.some((t) => t.id === scope))
     return s.channels.filter((c) => unread(c) && !isDirect(c) && c.teamIds.includes(scope));
   return s.channels.filter((c) => unread(c) && !c.favourite && c.section === scope && inTeam(c, s.teamId));
@@ -4702,7 +4701,7 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   }
   // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
   if (state.channelId !== roomId) return;
-  showMessage(eventId);
+  showMessage(eventId, threadRoot !== null);
 }
 
 // ---------------------------------------------------------------- aller à une date (#968)
@@ -4755,11 +4754,17 @@ function unfold(message: HTMLElement) {
   message.querySelector<HTMLButtonElement>('.msg-more[aria-expanded="false"]')?.click();
 }
 
-/** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
-function showMessage(eventId: string) {
+/**
+ * Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à
+ * venir. Celui qui a lancé un fil ouvert est deux fois à l’écran, dans le canal et en tête du
+ * panneau : `inThread` dit lequel on veut. Sans cela, celui du panneau serait pris pour l’autre
+ * tant que le canal se charge (#1673).
+ */
+function showMessage(eventId: string, inThread = false) {
   let tries = 0;
   const look = () => {
-    const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
+    const wanted = `.msg[data-event-id="${CSS.escape(eventId)}"]`;
+    const el = document.querySelector<HTMLElement>(inThread ? `.rhs ${wanted}` : `${wanted}:not(.rhs *)`);
     if (el) {
       unfold(el);
       el.scrollIntoView({ block: "center" });
