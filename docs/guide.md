@@ -199,6 +199,8 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - « Mes fils » montre ceux auxquels vous avez participé, dans tous vos canaux et conversations, ceux qui ont de nouvelles réponses en tête ;
   - « Tous les fils » montre les autres aussi.
 
+  Pour « Mes fils », Alpaga cherche parmi les 100 fils les plus récemment actifs de chaque canal, sans que vous ayez à l’ouvrir. Un fil plus ancien s’ajoute quand vous ouvrez son canal et remontez jusqu’à lui.
+
   Alpaga retient votre choix. La pastille de « Fils de discussion » compte ceux de vos fils qui ont de nouvelles réponses, quel que soit l’affichage choisi.
 
 ## Messages directs
