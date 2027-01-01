@@ -117,7 +117,7 @@ import type {
   UpdateMode,
   VerificationUpdate,
 } from "./types";
-import { reopened, trimTimelines, visitedFirst } from "./timelines";
+import { keepUnchanged, reopened, trimTimelines, visitedFirst } from "./timelines";
 
 /** Équipe virtuelle pour les salons rangés dans aucun espace. */
 export const OTHER_TEAM = "__autres__";
@@ -1810,7 +1810,7 @@ function onTimeline(update: TimelineUpdate) {
     timelines: {
       ...s.timelines,
       [key]: {
-        items: update.items,
+        items: keepUnchanged(s.timelines[key]?.items, update.items),
         atStart: update.atStart,
         loading: false,
         readMarker: update.readMarker ?? null,
