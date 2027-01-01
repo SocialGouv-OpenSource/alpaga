@@ -121,6 +121,23 @@ test("la largeur est retenue : après un rechargement, et pour les autres pannea
   expect(await largeur(membres)).toBe(520);
 });
 
+test("fenêtre réduite : ni un clic sur la poignée, ni ← ou Fin à la borne, ne remplacent la largeur choisie (#1805)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const fil = await ouvrirFil(page);
+  await glisser(page, poigneeDe(fil), -80);
+  expect(await largeur(fil)).toBe(520);
+  await page.setViewportSize({ width: 1200, height: 720 });
+  await expect.poll(() => largeur(fil)).toBeLessThan(520);
+  const reduite = await largeur(fil);
+  await glisser(page, poigneeDe(fil), 0);
+  expect(await largeur(fil)).toBe(reduite);
+  await poigneeDe(fil).focus();
+  for (const touche of ["ArrowLeft", "End"]) await page.keyboard.press(touche);
+  expect(await largeur(fil)).toBe(reduite);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => largeur(fil)).toBe(520);
+});
+
 test("la poignée se voit au focus du clavier, et fait partie de l'ordre de Tab", async ({ page, depart, suivant, precedent }) => {
   await ouvrirDemo(page, depart);
   const fil = await ouvrirFil(page);

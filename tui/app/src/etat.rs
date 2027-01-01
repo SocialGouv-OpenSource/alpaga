@@ -33,6 +33,7 @@ use crate::{
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
     copier::Copie,
+    creer::{self, NouveauCanal},
     depart::Depart,
     endroit::{Endroit, Reprise},
     envois,
@@ -286,6 +287,8 @@ pub enum Action {
     Voter(Vote),
     /// Envoie un nouveau sondage (#1075).
     CreerUnSondage(Creation),
+    /// Crée un canal (#1808).
+    CreerUnCanal(creer::Demande),
     /// Clôt son sondage, définitivement (#1075).
     Clore(Cloture),
     /// Dit aux autres qu'on écrit dans ce canal, ou qu'on n'écrit plus (#1076).
@@ -478,6 +481,8 @@ pub(crate) struct Attendu {
     pub(crate) entre: bool,
     /// Demandé depuis ce canal ouvert, que celui-ci remplace (#1150).
     pub(crate) depuis: Option<String>,
+    /// Créé dans cette équipe : il s'ouvre une fois qu'il y est rangé (#1808).
+    pub(crate) dans: Option<String>,
 }
 
 /// Le brouillon d'un canal, ou d'un de ses fils (#940).
@@ -776,6 +781,12 @@ pub struct Appli {
     pub copie: Option<Copie>,
     /// « Créer un sondage », ouvert par Ctrl+P (#1075).
     pub creation: Option<Creation>,
+    /// « Nouveau canal », ouvert par « N » (#1808).
+    pub nouveau_canal: Option<NouveauCanal>,
+    /// Combien se sont ouvertes : le numéro de la dernière.
+    pub(crate) fenetres_de_canal: u64,
+    /// Un serveur Matrix hors Tchap (#1179).
+    pub(crate) autre_serveur: bool,
     /// « Clore ce sondage ? » (#1075).
     pub cloture: Option<Cloture>,
     /// Signaler aux autres qu'on écrit : coupé par défaut (#1076).
@@ -898,6 +909,9 @@ impl Appli {
             adresses: None,
             copie: None,
             creation: None,
+            nouveau_canal: None,
+            fenetres_de_canal: 0,
+            autre_serveur: false,
             cloture: None,
             signal: Signal::default(),
             panne: Panne::default(),
@@ -1044,6 +1058,9 @@ impl Appli {
             self.sondage_cree(json);
             return None;
         }
+        if nom == creer::CREE {
+            return self.suivre_la_saisie(|appli| appli.canal_cree(json));
+        }
         if nom == membres::MEMBRES {
             self.membres_recus(json);
             return None;
@@ -1111,6 +1128,8 @@ impl Appli {
         if nom == "session" {
             match serde_json::from_str::<Session>(json) {
                 Ok(session) => {
+                    self.autre_serveur =
+                        serde_json::from_str(json).is_ok_and(|s: serde_json::Value| s["otherServer"] == true);
                     if matches!(session, Session::LoggedOut { .. } | Session::LoggingIn { .. }) {
                         self.panne = Panne::default();
                     }
@@ -1151,6 +1170,7 @@ impl Appli {
                         self.adresses = None;
                         self.copie = None;
                         self.creation = None;
+                        self.nouveau_canal = None;
                         self.cloture = None;
                         self.signal.fin();
                         self.membres = None;
@@ -1442,6 +1462,9 @@ impl Appli {
         if ouverte && self.creation.is_some() {
             return self.touche_creation(cle, ctrl);
         }
+        if ouverte && self.nouveau_canal.is_some() {
+            return self.touche_nouveau_canal(cle, ctrl);
+        }
         // « Clore ce sondage ? » : « o » le clôt, toute autre touche referme.
         if let Some(cloture) = self.cloture.take() {
             return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Clore(cloture));
@@ -1512,6 +1535,10 @@ impl Appli {
                     None
                 }
                 KeyCode::Char('p') => self.parcourir(),
+                KeyCode::Char('N') => {
+                    self.proposer_un_canal();
+                    None
+                }
                 KeyCode::Char('a') => self.ouvrir_les_alertes(),
                 KeyCode::Char('r') => self.ouvrir_les_rapports(),
                 KeyCode::Char('l') => {
@@ -1946,14 +1973,14 @@ impl Appli {
 
     /// Une invitation prise, ou un canal choisi : il s'ouvrira une fois rejoint.
     fn rejoindre(&mut self, room_id: String, via: Vec<String>) -> Action {
-        self.attendu = Some(Attendu { room_id: room_id.clone(), entre: false, depuis: None });
+        self.attendu = Some(Attendu { room_id: room_id.clone(), entre: false, depuis: None, dans: None });
         Action::Rejoindre { room_id, via }
     }
 
     /// Le canal rejoint s'ouvre quand la liste le montre, sauf si l'on est
     /// passé à autre chose entre-temps.
-    fn ouvrir_l_attendu(&mut self) -> Option<Action> {
-        let room_id = self.attendu.as_ref().filter(|a| a.entre)?.room_id.clone();
+    pub(crate) fn ouvrir_l_attendu(&mut self) -> Option<Action> {
+        let Attendu { room_id, dans, .. } = self.attendu.clone().filter(|a| a.entre)?;
         // Une équipe (#1080) : la liste y passe, et dit comment voir ses canaux.
         if let Some(equipe) = self.salons.teams.iter().find(|e| e.id == room_id).cloned() {
             self.attendu = None;
@@ -1964,7 +1991,10 @@ impl Appli {
             }
             return None;
         }
-        self.salons.channels.iter().find(|c| c.id == room_id && !c.invited)?;
+        self.salons
+            .channels
+            .iter()
+            .find(|c| c.id == room_id && !c.invited && dans.as_deref().is_none_or(|equipe| c.dans(equipe)))?;
         let depuis = self.attendu.take().and_then(|a| a.depuis);
         self.parcours = None;
         let libre = (self.zone == Zone::Liste || depuis.is_some_and(|ancien| self.lit_encore(&ancien)))
@@ -1981,6 +2011,7 @@ impl Appli {
             && self.inviter.is_none()
             && self.partages.is_none()
             && self.vue_epingles.is_none()
+            && self.nouveau_canal.is_none()
             && self.verification.is_none();
         if libre { self.ouvrir_resultat(Resultat { room_id, ..Default::default() }) } else { None }
     }
@@ -2534,6 +2565,10 @@ impl Appli {
             creation.ecrire(texte.trim());
             return None;
         }
+        if let Some(nouveau) = self.nouveau_canal.as_mut().filter(|n| !n.en_cours) {
+            nouveau.ecrire(texte.trim());
+            return None;
+        }
         if let Some(jointe) = self.jointe.as_mut() {
             jointe.texte.push_str(texte.trim());
             return None;
@@ -3073,6 +3108,7 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                 }
             });
         }
+        Action::CreerUnCanal(demande) => creer::creer(service, retour.clone(), demande),
         Action::Quitter { room_id, nom } => {
             let retour = retour.clone();
             tokio::spawn(async move {

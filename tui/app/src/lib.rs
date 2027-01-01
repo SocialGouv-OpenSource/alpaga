@@ -9,6 +9,7 @@ pub mod canaux;
 pub mod citations;
 pub mod citer;
 pub mod copier;
+pub mod creer;
 pub mod curseur;
 pub mod depart;
 pub mod endroit;

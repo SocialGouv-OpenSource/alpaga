@@ -149,6 +149,7 @@ function fake() {
     }),
     identity: "@moi:exemple.fr:ICI",
     resendKeys: vi.fn(() => Promise.resolve()),
+    stopKeys: vi.fn(),
     tell: vi.fn(),
     changed: vi.fn(),
   } satisfies CallDeps;
@@ -387,6 +388,14 @@ it("quitter : micro et caméra lâchés avant même que le salon ait répondu", 
   deps.presence.leave.mockImplementation(() => new Promise<void>(() => {}));
   void call.end();
   expect(rooms[0].live()).toEqual([]);
+});
+
+it("quitter arrête les renvois de notre clé", async () => {
+  const { call, deps } = fake();
+  await call.join();
+  expect(deps.stopKeys).not.toHaveBeenCalled();
+  await call.end();
+  expect(deps.stopKeys).toHaveBeenCalled();
 });
 
 it("quitter pendant qu'un appareil rouvert à la main s'ouvre : il est arrêté", async () => {

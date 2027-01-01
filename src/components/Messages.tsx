@@ -56,6 +56,8 @@ import {
   startEdit,
   startReply,
   tlKey,
+  followsThread,
+  followThread,
   toggleSaved,
   useStore,
 } from "../lib/store";
@@ -74,6 +76,8 @@ import {
   IconArrowDown,
   IconBookmark,
   IconClock,
+  IconBell,
+  IconBellOff,
   IconHistory,
   IconCopy,
   IconFile,
@@ -413,11 +417,15 @@ function MessageMenu({
   const reportable = canReport(m);
   // « Marquer comme non lu » à partir de ce message (#741) : dans le canal, pas dans un fil.
   const unreadable = !threadRoot && !!m.eventId && !m.sendState;
+  // Suivre le fil ou non (#1773) : sur le message qui l’a lancé, dans le canal ou en tête du fil.
+  const startsThread = !!m.eventId && (!!m.thread || m.eventId === threadRoot);
+  const followed = useStore((s) => startsThread && followsThread(s, roomId, m.eventId!));
   const items =
     (editable ? 1 : 0) +
     (m.body ? 1 : 0) +
     (m.eventId ? 2 : 0) +
     (unreadable ? 1 : 0) +
+    (startsThread ? 1 : 0) +
     (forwardable ? 1 : 0) +
     (reportable ? 1 : 0) +
     (deletable ? 1 : 0);
@@ -495,6 +503,17 @@ function MessageMenu({
             <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askReminder(roomId, threadRoot, m))}>
               <IconClock />
               Me le rappeler…
+            </button>
+          )}
+          {eventId && startsThread && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={pick(() => void followThread(roomId, eventId, !followed))}
+            >
+              {followed ? <IconBellOff /> : <IconBell />}
+              {followed ? "Ne plus suivre ce fil" : "Suivre ce fil"}
             </button>
           )}
           {canSeeVersions(m) && (

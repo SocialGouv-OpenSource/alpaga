@@ -103,6 +103,7 @@ import type {
   PagePreview,
   ParticipatedThread,
   ParticipatedUpdate,
+  ThreadFollow,
   Person,
   PinsUpdate,
   Placement,
@@ -203,6 +204,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Confirmation avant de prévenir tout un grand canal avec « @room » : `roomNotice` (#1827). */
+  | "notify-room"
   /** Créer un sondage dans le canal `modalRoom` (#637). */
   | "poll-create"
   /** La liste des raccourcis clavier (#651), ⌘/ ou Ctrl+/. */
@@ -264,6 +267,16 @@ export interface Editing {
   text: string;
   /** Mentions du message et celles ajoutées : elles redeviennent des liens à l’enregistrement. */
   mentions: MentionRef[];
+}
+
+/** Message qui préviendrait tout un grand canal : il attend une confirmation (#1827). */
+export interface RoomNotice {
+  roomId: string;
+  threadRoot: string | null;
+  /** Texte prêt à partir ; null pour une modification, dont le texte est dans `editing`. */
+  body: string | null;
+  /** Membres prévenus. */
+  count: number;
 }
 
 /**
@@ -418,6 +431,8 @@ export interface State {
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
   replying: Record<string, Replying>;
   deleting: Deleting | null;
+  /** Message ou modification avec « @room », à confirmer (#1827). */
+  roomNotice: RoomNotice | null;
   /** Personnes ignorées par le compte (#783) : leurs identifiants. Lue à l’ouverture d’une fiche ou de « Mon compte ». */
   ignoredUsers: string[];
   /** `ignoredUsers` a été lue, sur le serveur ou sur l’appareil : avant, elle est vide sans que l’on sache (#1582). */
@@ -517,6 +532,14 @@ export interface State {
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
+  /** Salons où cette recherche a échoué. */
+  participatedMissing: string[];
+  /** « Tous les fils » : ceux que le serveur a donnés pour les équipes ouvertes (#1644). */
+  allThreads: ParticipatedThread[];
+  allThreadsLoading: boolean;
+  allThreadsMissing: string[];
+  /** Fils suivis (vrai) ou que l’on ne suit plus (faux), par leur racine, au choix de la personne (#1773). */
+  threadFollows: Record<string, boolean>;
   /** Cette recherche a fini au moins une fois : on sait quels fils sont les nôtres (#1740). */
   participatedKnown: boolean;
   /** Réponses de fil déjà vues dans la liste des canaux (#1740), sur cet appareil. */
@@ -839,6 +862,7 @@ let state: State = {
   editing: {},
   replying: {},
   deleting: null,
+  roomNotice: null,
   ignoredUsers: [],
   ignoredKnown: false,
   ignoring: null,
@@ -884,6 +908,11 @@ let state: State = {
   seenThreads: {},
   participated: [],
   participatedLoading: false,
+  participatedMissing: [],
+  allThreads: [],
+  allThreadsLoading: false,
+  allThreadsMissing: [],
+  threadFollows: {},
   participatedKnown: false,
   threadReplies: NO_THREAD_REPLIES,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
@@ -1089,6 +1118,24 @@ function threadsEverywhere(s: State, filter: ThreadsFilter): ThreadEntry[] {
         : { roomId: p.roomId, root: p.root, fresh },
     );
   }
+  // Fils des autres, que « Tous les fils » a demandés au serveur : non lus d’après les seuls
+  // accusés de lecture suivis ici, comme ceux d’un canal ouvert.
+  for (const { roomId, root } of filter === "all" ? s.allThreads : []) {
+    const id = root.eventId;
+    if (!id || !joined.has(roomId)) continue;
+    const known = byRoot.get(id);
+    byRoot.set(
+      id,
+      known
+        ? { ...known, root: { ...known.root, thread: newerThread(known.root.thread, root.thread) } }
+        : { roomId, root, fresh: unread.has(id) },
+    );
+  }
+  // Le choix de suivre un fil, ou non, l’emporte sur la participation (#1773).
+  for (const [root, followed] of Object.entries(s.threadFollows)) {
+    if (followed) mine.add(root);
+    else mine.delete(root);
+  }
   const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
   const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
   return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
@@ -1176,13 +1223,20 @@ const isMyThread = (s: State, roomId: string, root: string) =>
 /**
  * Le canal a de nouvelles réponses dans un fil où l’on n’a pas participé (#1740) : rien
  * d’autre ne les signale, sa rangée porte un point discret. Il ne devient pas non lu (#502).
- * Rien en sourdine, ni avant de savoir quels fils sont les nôtres.
+ * Rien en sourdine, ni avant de savoir quels fils sont les nôtres. Rien non plus pour un fil
+ * suivi, que « Mes fils » compte, ni pour un fil que l’on ne suit plus (#1773).
  */
 export function hasOtherReplies(s: State, c: Channel): boolean {
   if (!c.unreadThreads.length || c.invited || c.notify === "mute" || !s.participatedKnown) return false;
   const seen = repliesSeenUntil(s, c.id);
-  return c.unreadThreads.some((root) => (c.unreadThreadTs?.[root] ?? 0) > seen && !isMyThread(s, c.id, root));
+  return c.unreadThreads.some(
+    (root) => (c.unreadThreadTs?.[root] ?? 0) > seen && !(root in s.threadFollows) && !isMyThread(s, c.id, root),
+  );
 }
+
+/** Ce fil est dans « Mes fils » : suivi, ou l’on y a participé sans avoir cessé de le suivre (#1773). */
+export const followsThread = (s: State, roomId: string, rootId: string) =>
+  s.threadFollows[rootId] ?? isMyThread(s, roomId, rootId);
 
 /** Canal ouvert, ou marqué comme lu : sa marque s’efface ; ses fils restent à lire (#1740). */
 function seeThreadReplies(roomId: string) {
@@ -1484,8 +1538,91 @@ function onParticipated(update: ParticipatedUpdate) {
   setState((s) => ({
     participated: update.loading && !update.items.length ? s.participated : update.items,
     participatedLoading: update.loading,
+    participatedMissing: update.missing ?? [],
     participatedKnown: s.participatedKnown || !update.loading,
   }));
+}
+
+/** Salons dont « Fils de discussion » montre les fils : l’équipe ouverte et les conversations privées. */
+export const threadRooms = (s: State) => s.channels.filter((c) => !c.invited && inTeam(c, s.teamId)).map((c) => c.id);
+
+/** « Tous les fils » : demande au serveur ceux de ces salons. Le moteur saute ceux qu’il vient de lire. */
+export async function searchAllThreads(roomIds: string[]) {
+  setState({ allThreadsLoading: true });
+  try {
+    onAllThreads(await backend.threadsAll(roomIds));
+  } catch {
+    // Rien n’a été cherché : la vue ne doit pas dire qu’il n’y a aucun fil.
+    setState({ allThreadsLoading: false, allThreadsMissing: roomIds });
+  }
+}
+
+function onAllThreads(update: ParticipatedUpdate) {
+  setState({ allThreads: update.items, allThreadsLoading: update.loading, allThreadsMissing: update.missing ?? [] });
+}
+
+/** Nombre de salons affichés où la recherche des fils a échoué, pour l’affichage choisi. */
+export function threadRoomsMissing(s: State, filter: ThreadsFilter): number {
+  const missing = new Set(filter === "all" ? [...s.participatedMissing, ...s.allThreadsMissing] : s.participatedMissing);
+  return threadRooms(s).filter((id) => missing.has(id)).length;
+}
+
+// ---------------------------------------------------------------- suivre un fil (#1773)
+
+/** Change à chaque fin de session : une réponse du moteur attendue avant est jetée. */
+let followTurn = 0;
+/** Choix confiés au moteur et pas encore finis. */
+let followsPending = 0;
+/** Un choix a échoué, ou la liste a changé pendant un envoi : elle est à relire. */
+let followsStale = false;
+
+const showFollows = (list: ThreadFollow[] | undefined) =>
+  setState({ threadFollows: Object.fromEntries((list ?? []).map((f) => [f.rootId, f.followed])) });
+
+/** Lit les choix du compte. Sans eux, « Mes fils » s’en tient aux fils où l’on a participé. */
+function loadThreadFollows() {
+  const turn = followTurn;
+  const target = backend;
+  followsStale = false;
+  Promise.resolve()
+    .then(() => target.threadFollows())
+    .then(
+      (list) => {
+        if (turn === followTurn && followsPending === 0) showFollows(list);
+      },
+      (e) => console.warn("fils suivis indisponibles\u00a0:", errorText(e)),
+    );
+}
+
+function onThreadFollows(list: ThreadFollow[]) {
+  if (followsPending > 0) followsStale = true;
+  else showFollows(list);
+}
+
+/** « Suivre ce fil » ou « Ne plus suivre ce fil », sur tous les appareils du compte. */
+export async function followThread(roomId: string, rootId: string, followed: boolean) {
+  const turn = followTurn;
+  followsPending += 1;
+  setState((s) => ({ threadFollows: { ...s.threadFollows, [rootId]: followed } }));
+  try {
+    const list = await backend.threadFollow(roomId, rootId, followed);
+    if (turn !== followTurn) return;
+    if (followsPending === 1) showFollows(list);
+    notify(
+      followed
+        ? `Vous suivez ce fil : ses réponses se voient dans ${IS_MOBILE ? "l’onglet « Fils »" : "« Mes fils »"}.`
+        : "Vous ne suivez plus ce fil. Une mention vous préviendra toujours.",
+    );
+  } catch (e) {
+    if (turn !== followTurn) return;
+    followsStale = true;
+    notify(`Votre choix n’a pas été enregistré : ${errorText(e)}`);
+  } finally {
+    if (turn === followTurn) {
+      followsPending -= 1;
+      if (followsPending === 0 && followsStale) loadThreadFollows();
+    }
+  }
 }
 
 const threadTimers = new Map<string, number>();
@@ -1555,6 +1692,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadReminders();
   if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") loadThreadReplies();
+  if (session.kind === "ready") loadThreadFollows();
   if (session.kind === "ready") void loadDoNotDisturb();
   if (session.kind === "ready") void loadNotifyHours();
   if (session.kind === "ready") maybeWelcome();
@@ -1626,6 +1764,7 @@ function emptyAccount(): Partial<State> {
     editing: {},
     replying: {},
     deleting: null,
+    roomNotice: null,
     ignoredUsers: [],
     ignoredKnown: false,
     ignoring: null,
@@ -1659,6 +1798,11 @@ function emptyAccount(): Partial<State> {
     seenThreads: {},
     participated: [],
     participatedLoading: false,
+    participatedMissing: [],
+    allThreads: [],
+    allThreadsLoading: false,
+    allThreadsMissing: [],
+    threadFollows: {},
     participatedKnown: false,
     threadReplies: NO_THREAD_REPLIES,
     threadsRead: {},
@@ -1678,6 +1822,9 @@ function forgetAccount() {
   knownLoading.clear();
   forgetComposerFiles();
   resetSaved();
+  followTurn += 1;
+  followsPending = 0;
+  followsStale = false;
   resetDrafts();
   resetThreads();
   onSyncStatus(true);
@@ -2009,6 +2156,8 @@ async function bind() {
     verification: onVerification,
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    allThreads: onAllThreads,
+    threadFollows: onThreadFollows,
     savedMessages: onSavedMessages,
     recentMentions: (mentionLog) => setState({ mentionLog }),
     searchIndex: (searchIndex) => setState({ searchIndex }),
@@ -3982,7 +4131,36 @@ function writtenText(parsed: ReturnType<typeof parseCommand>): string | null {
   return parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
 }
 
-export async function send(roomId: string, threadRoot: string | null, body: string) {
+/** À partir de ce nombre de membres, « @room » demande une confirmation (#1827). */
+export const ROOM_NOTICE_MIN = 20;
+
+/** « @room » dans ce texte, hors du code. */
+const saysRoom = (text: string) => !!withMentions(text, []).mentions?.room;
+
+/**
+ * Ce texte préviendrait tout un grand canal : la fenêtre de confirmation s’ouvre, et rien ne part.
+ * Sans le droit de le faire, le serveur ne prévient personne : rien à demander. Droit pas encore
+ * lu : on demande, plutôt que de déranger deux cents personnes par erreur.
+ */
+function asksRoomNotice(roomId: string, threadRoot: string | null, text: string, body: string | null): boolean {
+  const count = channelById(state, roomId)?.memberCount ?? 0;
+  if (count < ROOM_NOTICE_MIN || !saysRoom(text) || state.mentionable[roomId]?.canMentionRoom === false) return false;
+  setState({ roomNotice: { roomId, threadRoot, body, count }, modal: "notify-room", modalRoom: roomId });
+  return true;
+}
+
+/** « Envoyer » dans la confirmation de « @room » (#1827) : le message part, ou la modification s’enregistre. */
+export function confirmRoomNotice() {
+  const notice = state.roomNotice;
+  setState({ roomNotice: null, modal: null, modalRoom: null });
+  if (!notice) return;
+  const { roomId, threadRoot, body } = notice;
+  if (body === null) void saveEdit(tlKey(roomId, threadRoot), true);
+  else void send(roomId, threadRoot, body, true);
+}
+
+/** Envoie le texte et les fichiers joints ; `confirmed` : « @room » a déjà été confirmé. */
+export async function send(roomId: string, threadRoot: string | null, body: string, confirmed = false) {
   const author = account();
   // Ce qui se garde et revient en cas de refus : le texte tapé, avec son « / » ou son « // ».
   const typed = body.trim();
@@ -3995,7 +4173,11 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   if (parsed.kind === "unknown") return notify(unknownCommand(parsed.name));
   const written = writtenText(parsed);
   if (written !== null) text = written;
-  else if (parsed.kind === "command") {
+  // Avant de vider la zone de saisie : « Annuler » laisse le texte et les fichiers. « /me » compte
+  // aussi, le seul autre texte qu’une commande envoie dans ce canal.
+  const shown = written === null && parsed.kind === "command" ? (parsed.command.name === "me" ? parsed.arg : "") : text;
+  if (!confirmed && asksRoomNotice(roomId, threadRoot, shown, body)) return;
+  if (written === null && parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
     // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
     const release = holdText(key, body, refs);
@@ -4625,11 +4807,16 @@ export function cancelEdit(key: string) {
   });
 }
 
-/** Un texte vide ne supprime pas le message : la suppression passe par sa confirmation. */
-export async function saveEdit(key: string) {
+/**
+ * Un texte vide ne supprime pas le message : la suppression passe par sa confirmation. Un « @room »
+ * ajouté demande la sienne (#1827), et la modification reste ouverte ; déjà là, il ne prévient pas
+ * de nouveau.
+ */
+export async function saveEdit(key: string, confirmed = false) {
   const edit = state.editing[key];
   const text = edit?.text.trim();
   if (!edit || !text) return;
+  if (!confirmed && !saysRoom(edit.original) && asksRoomNotice(edit.roomId, edit.threadRoot, text, null)) return;
   cancelEdit(key);
   if (text === edit.original.trim()) return;
   const { markdown, mentions } = withMentions(text, edit.mentions);

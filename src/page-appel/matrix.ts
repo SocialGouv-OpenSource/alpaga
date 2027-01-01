@@ -34,6 +34,8 @@ export interface Matrix {
   room: Room;
   session: MatrixRTCSession;
   widget: WidgetApi;
+  /** Arrête les renvois de notre clé. */
+  stopKeys(): void;
 }
 
 export async function openMatrix(settings: Settings): Promise<Matrix> {
@@ -47,13 +49,13 @@ export async function openMatrix(settings: Settings): Promise<Matrix> {
     { baseUrl: "https://aucun.invalid", userId: settings.user, deviceId: settings.device },
     true,
   );
-  insistOnKeys(client);
+  const stopKeys = insistOnKeys(client);
   await client.startClient({});
   const room = client.getRoom(settings.room);
   if (!room) throw new Error("salon absent");
   const session = client.matrixRTC.getRoomSession(room);
   await session.initialMembershipCalculated;
-  return { client, room, session, widget };
+  return { client, room, session, widget, stopKeys };
 }
 
 /**

@@ -143,6 +143,7 @@ outils/apt-installer.sh
 outils/construire-apk.sh
 .github/workflows/cache-gradle.yml
 .github/workflows/version.yml
+outils/commit-de-version.sh
 .github/workflows/essai-mise-a-jour.yml
 .github/workflows/essai-apple-silicon.yml
 .github/workflows/bout-en-bout.yml
