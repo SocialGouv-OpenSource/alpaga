@@ -99,16 +99,18 @@ async fn un_choix_part_de_la_liste_du_serveur() {
         .await;
 
     let expected = json!({ "threads": [choice(ROOT, false), choice("$tel", true)] });
-    // Le serveur rapporte la liste écrite, comme Tchap.
+    // Le serveur rapporte la liste écrite, comme Tchap. Un choix refusé avant l'écriture
+    // arrête tout de suite l'essai, avec son erreur, au lieu d'attendre une écriture sans fin.
     let echo = async {
         while writes(&server).await.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         sync_follows(&bench, &server, "s2", &expected).await;
+        Ok(())
     };
-    let (list, ()) = tokio::join!(bench.service.thread_follow(ROOM.into(), ROOT.into(), false), echo);
+    let (list, ()) =
+        tokio::try_join!(bench.service.thread_follow(ROOM.into(), ROOT.into(), false), echo).expect("choix enregistré");
     assert_eq!(writes(&server).await, [expected]);
-    let list = list.unwrap();
     assert_eq!(list.len(), 2);
     assert!(!list[0].followed);
     assert_eq!(bench.service.thread_follows().await.unwrap(), list);
