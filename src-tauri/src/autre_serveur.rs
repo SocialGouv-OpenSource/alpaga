@@ -6,7 +6,7 @@
 //! `{"actif": true}`, avec, si l'on veut, l'adresse à proposer :
 //! `{"actif": true, "adresse": "https://…"}`. Alpaga n'écrit jamais ce fichier.
 //!
-//! Sans lui, l'écran ne montre rien, et la commande de connexion refuse aussi.
+//! Sans lui, l'écran ne montre rien, et les commandes de connexion refusent aussi.
 //! Au téléphone, le choix n'existe pas.
 //!
 //! Une version d'essai (`identite::TRIAL`) est faite pour cela, et aucun agent

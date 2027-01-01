@@ -107,6 +107,13 @@ async fn login_password(
     service.inner().clone().login_password(address, user, password).await.map_err(fail)
 }
 
+/// Connexion par le navigateur à un serveur hors Tchap (#1856).
+#[tauri::command]
+async fn login_browser(app: AppHandle, service: Service<'_>, address: String) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_browser(address).await.map_err(fail)
+}
+
 #[tauri::command]
 fn cancel_login(service: Service<'_>) {
     service.cancel_login();
@@ -1265,6 +1272,7 @@ pub fn run() {
             login,
             other_server,
             login_password,
+            login_browser,
             cancel_login,
             recover,
             skip_recovery,

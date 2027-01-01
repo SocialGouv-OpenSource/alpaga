@@ -57,7 +57,7 @@ Dans `matrix/`, un module par domaine :
 | Module | Rôle |
 | --- | --- |
 | `sso.rs`, `host.rs`, `http.rs` | Retour du navigateur à la connexion ; ce que le moteur demande à l’app ; client HTTP |
-| `other_server.rs` | Connexion par mot de passe à un serveur hors Tchap, si le fichier du poste ou une version d’essai le permet (`autre_serveur.rs`, à côté de `matrix/`) |
+| `other_server.rs` | Connexion à un serveur hors Tchap, par mot de passe ou par le navigateur (#1856), si le fichier du poste ou une version d’essai le permet (`autre_serveur.rs`, à côté de `matrix/`) |
 | `sending.rs`, `wake.rs` | Reprise après une coupure, une veille ou un changement de réseau |
 | `session_tasks.rs` | Tâches lancées au fil de la session (ouverture d’un canal, nom inconnu, mention reçue) : elles s’arrêtent avec elle. Les lancer par `spawn_in_session`, pas par `tauri::async_runtime::spawn` |
 | `sync_loops.rs` | Service de synchronisation, et le départ de ses deux boucles. L’arrêter par `sending::stop_sync`, jamais par `sync.stop()` : l’ordre peut s’y perdre |
