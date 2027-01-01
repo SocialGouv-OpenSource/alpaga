@@ -1,0 +1,50 @@
+# Essai jetable de #1648 : une bonne app, puis une app dont la moitié Apple Silicon s'arrête.
+name: Essai Apple Silicon, conditions
+on:
+  push:
+    branches: [essai/devops-1648-conditions]
+permissions: {}
+jobs:
+  preparer:
+    runs-on: macos-26-intel
+    permissions: { contents: read }
+    timeout-minutes: 15
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - run: |
+          gh release download v0.4.32 -p Alpaga-macOS.dmg -p Alpaga-macOS.app.tar.gz -D bon
+          mkdir -p dedans sabote && tar -xzf bon/Alpaga-macOS.app.tar.gz -C dedans
+          app=$(find dedans -maxdepth 1 -name '*.app'); binaire="$app/Contents/MacOS/alpaga"
+          echo 'int main(void) { return 1; }' > arret.c
+          clang -arch arm64 -mmacosx-version-min=13.0 -o arret arret.c
+          lipo "$binaire" -thin x86_64 -output intel
+          lipo -create intel arret -output "$binaire"
+          codesign --force --deep -s - "$app"
+          lipo -info "$binaire"
+          tar -czf sabote/Alpaga.app.tar.gz -C dedans "$(basename "$app")"
+          hdiutil create -quiet -srcfolder "$app" -volname Alpaga sabote/Alpaga.dmg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: bon, path: bon }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: sabote, path: sabote }
+  bonne:
+    needs: preparer
+    permissions: { contents: read }
+    uses: ./.github/workflows/essai-apple-silicon.yml
+    with: { artefact: bon }
+  publier-bonne:
+    needs: bonne
+    if: ${{ !cancelled() && needs.bonne.outputs.echec != 'oui' }}
+    runs-on: ubuntu-latest
+    steps: [{ run: "echo 'publiée, essai ${{ needs.bonne.result }}'" }]
+  sabotee:
+    needs: [preparer, bonne]
+    if: ${{ !cancelled() && needs.preparer.result == 'success' }}
+    permissions: { contents: read }
+    uses: ./.github/workflows/essai-apple-silicon.yml
+    with: { artefact: sabote }
+  publier-sabotee:
+    needs: sabotee
+    if: ${{ !cancelled() && needs.sabotee.outputs.echec != 'oui' }}
+    runs-on: ubuntu-latest
+    steps: [{ run: "echo 'publiée, essai ${{ needs.sabotee.result }}'" }]
