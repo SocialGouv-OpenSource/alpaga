@@ -6,6 +6,7 @@ import "./styles.css";
 import "./components/index.css";
 import App from "./App";
 import { monterOnglets } from "./coque/montage";
+import { AppProtection } from "./components/Protection";
 import { SkipLinks } from "./components/SkipLinks";
 import { TopBar } from "./components/TopBar";
 import { isTauri } from "./lib/links";
@@ -46,14 +47,16 @@ monterOnglets();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {!IS_MOBILE && <SkipLinks />}
-    {topBar && <TopBar simulated={simulatedMac} />}
-    {IS_MOBILE ? (
-      <Suspense fallback={null}>
-        <MobileApp />
-      </Suspense>
-    ) : (
-      <App />
-    )}
+    <AppProtection>
+      {!IS_MOBILE && <SkipLinks />}
+      {topBar && <TopBar simulated={simulatedMac} />}
+      {IS_MOBILE ? (
+        <Suspense fallback={null}>
+          <MobileApp />
+        </Suspense>
+      ) : (
+        <App />
+      )}
+    </AppProtection>
   </React.StrictMode>,
 );
