@@ -6,10 +6,7 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
-// Rejoindre un appel de groupe (#1161). Éteint : absent du registre de la coque et des
-// commandes. À retirer avec l'interface.
 #[cfg(desktop)]
-#[allow(dead_code)]
 mod appel;
 mod autofill;
 mod autostart;
@@ -1284,6 +1281,12 @@ pub fn run() {
             coque::coque_fermer,
             coque::coque_epingler,
             coque::coque_agir,
+            #[cfg(desktop)]
+            appel::call_join,
+            #[cfg(desktop)]
+            appel::call_hang_up,
+            #[cfg(desktop)]
+            appel::call_current,
             session_state,
             session_open_anyway,
             rooms_snapshot,

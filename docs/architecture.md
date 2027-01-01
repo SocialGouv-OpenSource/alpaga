@@ -112,7 +112,9 @@ Les identifiants reçus de la page (salons, personnes, événements) sont relus 
 
 ### Rejoindre un appel de groupe (#1161)
 
-**Éteint** : aucune commande n'y mène, et l'onglet n'est pas au registre de la coque. Prévu pour le Mac.
+Sur Mac à partir de macOS 27 (`MACOS_MIN`, `appel.rs`) seulement, et **éteint par défaut** : l'onglet est au registre de la coque, réservé (ADR 0002).
+
+Dans le chat, le bandeau du canal (`components/CallBanner.tsx`) propose « Rejoindre l'appel » quand le réglage est allumé et le salon chiffré ; sinon il mène à Tchap web. `lib/appel.ts` appelle trois commandes (`call_join`, `call_hang_up`, `call_current`) et suit l'événement `appel`, qui dit dans quel salon est l'appel ouvert et si l'on y est entré.
 
 1. `appel::join` vérifie le réglage, puis que la page d'appel est dans l'app. `matrix/appel.rs` vérifie qu'un appel est en cours et que le salon est chiffré (un état pas encore reçu vaut refus), lit le service de jetons annoncé par le serveur, puis l'adresse du serveur vidéo.
 2. La coque ouvre l'onglet avec ces adresses pour seul réseau. Avant les scripts de la page, elle pose `appel/pont.js`.

@@ -1,14 +1,11 @@
 // Zone principale : un canal (en-tête, messages, saisie), la vue « Fils de discussion » ou la Synthèse.
 
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { callCount, callText } from "../lib/a11y";
 import { clip, coverage, digestStatus, digestTitle, EXCERPT_MAX, groupItems, latestDigest, period } from "../lib/digest";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
-import { openExternal } from "../lib/links";
 import { DOWN_BANNER } from "../lib/panne";
-import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
   announce,
@@ -52,13 +49,13 @@ import {
 } from "../lib/store";
 import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
+import { CallBanner } from "./CallBanner";
 import { Composer } from "./Composer";
 import { ErrorReportsNotice } from "./ErrorReports";
 import { ReplacedBanner } from "./ReplacedBanner";
 import {
   IconAlert,
   IconBell,
-  IconCall,
   IconCheck,
   IconFile,
   IconChevron,
@@ -212,32 +209,6 @@ function ChannelHeader({ c }: { c: Channel }) {
       {!c.invited && <PinsButton roomId={c.id} />}
       {c.kind !== "dm" && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
     </header>
-  );
-}
-
-/**
- * Appel de groupe en cours dans le canal (#1160), sous l’en-tête. Tant qu’Alpaga n’a pas sa
- * fenêtre d’appel (#1161), le bouton mène à Tchap web. L’appel est dit une fois, à l’ouverture
- * du canal ou quand il y commence, pas à chaque arrivée.
- */
-function CallBanner({ c }: { c: Channel }) {
-  const participants = c.callParticipants ?? 0;
-  const active = participants > 0;
-  // Le nombre ne relance pas l’annonce : il n’est pas parmi les dépendances.
-  useEffect(() => {
-    if (active) announce(callText(c, participants));
-  }, [c.id, active]);
-  if (!active) return null;
-  return (
-    <div className="banner banner-info" role="group" aria-label="Appel de groupe">
-      <IconCall />
-      <span className="grow">
-        <strong>Appel de groupe en cours</strong> · {callCount(participants)}
-      </span>
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => openExternal(tchapWebRoom(c.id))}>
-        Ouvrir dans Tchap web
-      </button>
-    </div>
   );
 }
 
