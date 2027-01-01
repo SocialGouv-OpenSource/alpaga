@@ -26,6 +26,7 @@ pub mod liens;
 pub mod membres;
 pub mod mentionner;
 pub mod messages;
+pub mod mise_en_forme;
 pub mod page;
 pub mod panne;
 pub mod partages;

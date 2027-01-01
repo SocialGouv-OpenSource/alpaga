@@ -151,6 +151,10 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
+### La mise en forme
+
+Le gras, l'italique, les titres, les listes, les citations, le code et les tableaux d'un message s'affichent mis en forme. Un lien posé sur un mot est souligné : `o` montre son adresse avant de l'ouvrir. Un passage masqué par son auteur s'écrit « [masqué] », avec sa raison s'il en a donné une ; choisissez le message avec ↑ ↓ pour le lire.
+
 ### Un message venu d'un appareil non vérifié
 
 « Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.

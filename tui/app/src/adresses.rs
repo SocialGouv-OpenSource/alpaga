@@ -78,7 +78,9 @@ fn liens(message: &Message) -> (Vec<Url>, usize) {
     if !message.gardable() {
         return (liens, 0);
     }
-    for url in ecrites(&message.body) {
+    // Telles que l'écran les montre : le texte brut donne aussi, entre parenthèses,
+    // l'adresse d'un lien posé sur un mot, que l'agent ne voit pas (#1884).
+    for url in ecrites(&message.texte_lisible(true)) {
         if !liens.contains(&url) {
             liens.push(url);
         }
@@ -211,7 +213,10 @@ pub(crate) mod tests {
 
     #[test]
     fn un_seul_lien_s_ouvre() {
-        let mut appli = choisi("Voir https://exemple.fr/a.", Some("Voir <a href=\"https://exemple.fr/a\">ici</a>"));
+        let mut appli = choisi(
+            "Voir https://exemple.fr/a.",
+            Some("Voir <a href=\"https://exemple.fr/a\">https://exemple.fr/a</a>."),
+        );
         assert!(ecran(&appli).contains("o : ouvrir le lien"));
         assert_eq!(touche(&mut appli, KeyCode::Char('o')), vers("https://exemple.fr/a"));
         assert!(appli.brouillon.is_empty() && appli.adresses.is_none());
@@ -248,6 +253,13 @@ pub(crate) mod tests {
         assert_eq!(touche(&mut appli, KeyCode::Char('o')), None);
         assert!(ecran(&appli).contains("Adresse : https://exemple.org/x?a=1&b=2"));
         assert_eq!(touche(&mut appli, KeyCode::Enter), vers("https://exemple.org/x?a=1&b=2"));
+
+        // Le texte brut la porte, mais l'écran montre le lien mis en forme (#1884).
+        let html = "<p>Voir <a href=\"https://exemple.org/x\">le plan</a></p>";
+        let mut appli = choisi("Voir [le plan](https://exemple.org/x)", Some(html));
+        assert!(!ecran(&appli).contains("exemple.org"));
+        assert_eq!(touche(&mut appli, KeyCode::Char('o')), None);
+        assert!(ecran(&appli).contains("Adresse : https://exemple.org/x"));
 
         let mut appli = choisi("https://exemple.fr", Some("<a href=\"https://exemple.org\">https://exemple.fr</a>"));
         assert_eq!(touche(&mut appli, KeyCode::Char('o')), None);

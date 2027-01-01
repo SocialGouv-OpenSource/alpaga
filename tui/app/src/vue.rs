@@ -670,8 +670,15 @@ fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
             let reponses = format!("{n} réponse{}", if n > 1 { "s" } else { "" });
             let marque = if f.unread { Span::raw("● ").bold() } else { Span::raw("  ") };
             let canal = Span::raw(nom_du_canal(appli, &f.room_id));
-            let extrait: String =
-                f.root.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(largeur).collect();
+            let extrait: String = f
+                .root
+                .texte_lisible(false)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(largeur)
+                .collect();
             ListItem::new(vec![
                 Line::from(vec![
                     marque,
