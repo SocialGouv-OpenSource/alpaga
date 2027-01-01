@@ -1451,6 +1451,9 @@ pub fn run() {
                     service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
                 });
+                // Après une mise à jour, une seule relance (#1899).
+                #[cfg(desktop)]
+                updates::quitting();
             }
             // Mac : un clic sur l'icône du Dock rouvre la fenêtre fermée.
             #[cfg(target_os = "macos")]
