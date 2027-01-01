@@ -47,8 +47,19 @@ fn sans_commande_de_sens(ecran: &mut Buffer) {
 fn ecran(frame: &mut Frame, appli: &Appli) {
     // Un avis se lit en entier : il prend les lignes qu'il lui faut, trois au plus.
     let bas = appli.avis.as_ref().map_or(1, |a| repliees(&Line::from(a.as_str()), frame.area().width).min(3));
-    let [titre, corps, aide] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(bas)]).areas(frame.area());
+    // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
+    let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
+    let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
+    let [titre, corps, coupure, aide] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(place),
+        Constraint::Length(bas),
+    ])
+    .areas(frame.area());
+    if let Some(panne) = panne {
+        frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
+    }
     let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
     entete.extend(crate::gardes::entete(appli));
     if appli.silence {
