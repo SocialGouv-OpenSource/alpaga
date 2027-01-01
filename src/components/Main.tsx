@@ -1,6 +1,6 @@
 // Zone principale : un canal (en-tête, messages, saisie), la vue « Fils de discussion » ou la Synthèse.
 
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { callCount, callText } from "../lib/a11y";
 import { clip, coverage, digestStatus, digestTitle, EXCERPT_MAX, groupItems, latestDigest, period } from "../lib/digest";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
@@ -77,6 +77,7 @@ import { Result } from "./RightPanel";
 import { Bookmarks, VisioButton } from "./Suite";
 import { DropTarget } from "./Uploads";
 import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, MessageTime, sentence, useMenu } from "./ui";
+import { noThreads, useThreads, useThreadsPlace } from "./useThreads";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -416,16 +417,10 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
 }
 
 function ThreadsView() {
-  const timelines = useStore((s) => s.timelines);
-  const channels = useStore((s) => s.channels);
-  const participated = useStore((s) => s.participated);
-  const threadsRead = useStore((s) => s.threadsRead);
   const filter = useStore((s) => s.threadsFilter);
   const loading = useStore((s) => s.participatedLoading);
-  const threads = useMemo(
-    () => knownThreads(getState()),
-    [timelines, channels, participated, threadsRead, filter],
-  );
+  const threads = useThreads(knownThreads);
+  const place = useThreadsPlace();
   const mode = useStore((s) => s.mode);
   const mine = filter === "mine";
   return (
@@ -435,10 +430,11 @@ function ThreadsView() {
           <h1>Fils de discussion</h1>
           <div className="head-topic">
             {mine
-              ? "Les fils où vous avez participé, dans tous vos canaux"
+              ? sentence`Les fils où vous avez participé, ${place ?? "dans tous vos canaux"}`
               : mode === "demo"
-                ? "Les fils de toutes vos équipes"
+                ? sentence`Les fils ${place ?? "de toutes vos équipes"}`
                 : "Les fils des canaux consultés sur cet appareil et ceux où vous avez participé"}
+            {!mine && mode !== "demo" && place && <>, {place}</>}
             {loading && " · recherche en cours…"}
           </div>
         </div>
@@ -455,11 +451,7 @@ function ThreadsView() {
       <div className="cards">
         {threads.length === 0 && (
           <EmptyState pose={loading ? "ordinateur" : "casque"}>
-            {loading
-              ? "Recherche des fils dans vos canaux…"
-              : mine
-                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
-                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
+            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, mine)}
           </EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}

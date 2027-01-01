@@ -63,6 +63,33 @@ html.mobile .attach-acts {
   font-size: 12px;
   color: var(--muted);
 }
+/* Sous l’image : la flèche qui la replie (#1774), puis son nom et sa taille. Une cible de
+   24 px, sans hauteur de plus que la ligne. */
+.msg-image-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.msg-image-fold {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -3px 0 -3px -6px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.msg-image-fold:hover {
+  background: var(--hover);
+  color: var(--text-2);
+}
+.msg-image-fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
 
 /* Fichier : une carte avec le type, le nom et la taille. */
 .attachment {

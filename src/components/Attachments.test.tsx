@@ -62,6 +62,7 @@ async function show(m: Message, otherServer: boolean) {
 beforeEach(() => {
   vi.useFakeTimers();
   engine.calls = [];
+  setState({ foldImages: false, imageFolds: {} });
   forgetVerdicts();
 });
 // Un message déjà montré se réécrit 100 ms plus tard (`notify`) : arrêté ici, il ne part pas après la
@@ -110,6 +111,13 @@ describe("hors Tchap", () => {
     expect(engine.calls).toEqual(["clic $vocal", "lit $vocal"]);
   });
 
+  it("« Replier les images » laisse voir celle qu’on vient de demander (#1774)", async () => {
+    setState({ foldImages: true });
+    await show(PHOTO, true);
+    await click("Afficher plan.png");
+    expect(document.querySelector("img")?.getAttribute("src")).toContain("$photo");
+  });
+
   it("en grand, ← et → ne passent qu’aux images déjà demandées", async () => {
     await show(PHOTO, true);
     await click("Afficher plan.png");
@@ -126,6 +134,19 @@ describe("sur Tchap", () => {
     expect(text()).not.toContain(UNSCANNED);
     await click("Télécharger rapport.pdf");
     expect(engine.calls).toEqual(["enregistre $rapport"]);
+  });
+
+  it("une image repliée n’est pas demandée au moteur avant qu’on la rouvre (#1774)", async () => {
+    engine.verdict = "clean";
+    setState({ foldImages: true });
+    await show(PHOTO, false);
+    expect(document.querySelector("img")).toBeNull();
+    expect(engine.calls).toEqual([]);
+    expect(named("Image plan.png")?.getAttribute("aria-expanded")).toBe("false");
+
+    await click("Image plan.png");
+    expect(named("Image plan.png")?.getAttribute("aria-expanded")).toBe("true");
+    expect(engine.calls).toContain("image $photo");
   });
 
   it("un fichier bloqué n’a aucun bouton", async () => {
