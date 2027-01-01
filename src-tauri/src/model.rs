@@ -605,7 +605,7 @@ pub struct Account {
 }
 
 /// Personne trouvée dans l'annuaire Tchap, ou par son adresse e-mail.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     /// Identifiant Matrix ; absent pour une adresse e-mail sans compte Tchap.
