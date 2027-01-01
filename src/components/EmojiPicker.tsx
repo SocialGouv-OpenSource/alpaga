@@ -21,6 +21,7 @@ import {
 import { plural } from "../lib/format";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconSearch } from "./icons";
+import { SAYS_CHOICE, useListField } from "./useListField";
 
 /** Emoji par ligne : les flèches haut et bas passent d’une ligne à l’autre. */
 const COLUMNS = 9;
@@ -97,6 +98,8 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  /** Une lettre ou une flèche a été frappée. */
+  const [told, setTold] = useState(false);
   // Catégories posées (#1106) : la première tout de suite, puis une par image. Les 1 914 emojis
   // d’un coup figeaient l’app plusieurs secondes sur une machine lente.
   const [shown, setShown] = useState(1);
@@ -195,6 +198,15 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     };
   }, [all, complete, shown]);
 
+  // Dit une fois toute la grille posée : un lecteur d’écran qui annonce un rang et un nombre
+  // compte alors tous les emojis. Par une annonce (Windows), seulement après une touche.
+  const listField = useListField({
+    list: `${id}-grid`,
+    chosen: current && complete && (told || !SAYS_CHOICE) ? optionId(index) : undefined,
+    index,
+    count: flat.length,
+  });
+
   const pick = (e: Emoji, byKeyboard: boolean) => {
     rememberEmoji(e.unicode);
     onPick(toned(e, tone), byKeyboard);
@@ -257,6 +269,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     else return;
     e.preventDefault();
     byKeys.current = true;
+    setTold(true);
     // La grille se remplit encore : l’emoji visé est peut-être dans une catégorie à venir.
     setShown(Infinity);
     setActive(next);
@@ -303,22 +316,19 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
         <input
           ref={search}
           type="text"
-          role="combobox"
           aria-label={RECHERCHE_EMOJI}
           // Le nom vient de l’attribut seul : le texte indicatif s’efface à la saisie, le
           // title reprend l’étiquette, au survol (RGAA 11.1.3, #1471).
           title={RECHERCHE_EMOJI}
           placeholder="Rechercher un emoji"
-          aria-autocomplete="list"
-          aria-expanded="true"
-          aria-controls={`${id}-grid`}
-          // Dit une fois toute la grille posée : un lecteur d’écran qui annonce un rang et un
-          // nombre compte alors tous les emojis.
-          aria-activedescendant={current && complete ? optionId(index) : undefined}
+          {...listField}
           autoComplete="off"
           spellCheck={false}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setTold(true);
+            setQuery(e.target.value);
+          }}
           onKeyDown={onKeyDown}
         />
         <button
@@ -405,7 +415,8 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
         )}
       </div>
       <div className="sr-only" role="status">
-        {all && query.trim() ? plural(flat.length, "emoji trouvé", "emojis trouvés") : ""}
+        {/* Le nombre est déjà dans l’annonce de l’emoji choisi : deux phrases se couperaient. */}
+        {all && query.trim() && !(SAYS_CHOICE && flat.length) ? plural(flat.length, "emoji trouvé", "emojis trouvés") : ""}
       </div>
     </div>
   );

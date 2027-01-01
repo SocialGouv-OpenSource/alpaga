@@ -57,6 +57,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `/` | rechercher dans les messages ; le canal s'ouvre sur le message trouvé |
 | `p` | parcourir les canaux de l'équipe, en rejoindre un |
 | `n` | nouvelle conversation directe |
+| `N` | nouveau canal, dans l'équipe affichée si vous pouvez y en ajouter un, sinon hors équipe : son nom, son objet, qui peut le rejoindre, et les externes |
 | `m` | les messages qui vous mentionnent |
 | `f` | les fils où vous participez, dans l'équipe ouverte et vos conversations privées ; Tab passe à l'équipe suivante, et le bas du cadre nomme les autres équipes où un fil attend |
 | `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
@@ -149,6 +150,10 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 ### Qui a lu
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
+
+### Un message venu d'un appareil non vérifié
+
+« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
 
 ### Si la connexion est coupée
 

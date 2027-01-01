@@ -176,6 +176,9 @@ pub(crate) fn dessiner(frame: &mut Frame, rapports: &Rapports) {
 }
 
 #[cfg(test)]
+mod preuve;
+
+#[cfg(test)]
 mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 

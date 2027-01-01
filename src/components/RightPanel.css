@@ -40,7 +40,8 @@ html:not(.mobile) .rhs-sub {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* « dans #canal » et « Voir dans le canal » (#1673) : le bouton passe dessous quand la place manque. */
+/* Le titre et « Suivre ce fil » (#1773), « dans #canal » et « Voir dans le canal » (#1673) : le
+   bouton passe dessous quand la place manque. */
 html:not(.mobile) .rhs-sub-line {
   display: flex;
   flex-wrap: wrap;
@@ -145,6 +146,11 @@ html:not(.mobile) .rhs-sub-line {
   font-weight: 600;
   color: var(--muted);
   margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+/* La croix ou la corbeille, posée en haut à droite : la ligne s'arrête avant elle (#1869). */
+.result:has(+ .icon-btn) .result-where {
+  padding-right: 32px;
 }
 .result-row {
   display: flex;

@@ -32,6 +32,8 @@ pub struct Salons {
 pub struct Equipe {
     pub id: String,
     pub name: String,
+    /// La personne peut y ranger un nouveau canal (#1808).
+    pub can_add_channels: Option<bool>,
 }
 
 /// Une invitation à une équipe (`TeamInvite`).
@@ -179,7 +181,7 @@ impl Salons {
         let orphelins = self.channels.iter().any(|c| c.team_ids.is_empty() && !c.direct() && !c.est_une_equipe());
         if orphelins || liste.is_empty() {
             let nom = if self.teams.is_empty() { "Mes canaux" } else { "Autres canaux" };
-            liste.insert(0, Equipe { id: AUTRES.to_owned(), name: nom.to_owned() });
+            liste.insert(0, Equipe { id: AUTRES.to_owned(), name: nom.to_owned(), ..Default::default() });
         }
         liste
     }
@@ -353,7 +355,7 @@ mod tests {
         dm.team_ids.clear();
         let ailleurs = Canal { team_ids: vec!["!autre".into()], ..canal("!ailleurs", "Ailleurs") };
         let salons = Salons {
-            teams: vec![Equipe { id: "!equipe".into(), name: "Équipe".into() }],
+            teams: vec![Equipe { id: "!equipe".into(), name: "Équipe".into(), ..Default::default() }],
             channels: vec![
                 canal("!b", "Écoles"),
                 canal("!a", "agenda"),
@@ -447,7 +449,8 @@ mod tests {
         };
         let envoye = RoomsUpdate { team_invites: vec![invitation], ..Default::default() };
         let mut salons: Salons = serde_json::from_str(&serde_json::to_string(&envoye).unwrap()).unwrap();
-        salons.teams = ["!e1", "!e2"].map(|id| Equipe { id: id.into(), name: id.into() }).to_vec();
+        salons.teams =
+            ["!e1", "!e2"].map(|id| Equipe { id: id.into(), name: id.into(), ..Default::default() }).to_vec();
         salons.ranger_les_equipes();
         for equipe in ["!e1", "!e2"] {
             assert_eq!(titres(&salons.sections(equipe, None))[0], "Invitations : Atelier");
@@ -460,7 +463,10 @@ mod tests {
 
     #[test]
     fn equipes_et_canaux_ranges_nulle_part() {
-        let mut salons = Salons { teams: vec![Equipe { id: "!e".into(), name: "E".into() }], ..Default::default() };
+        let mut salons = Salons {
+            teams: vec![Equipe { id: "!e".into(), name: "E".into(), ..Default::default() }],
+            ..Default::default()
+        };
         assert_eq!(salons.equipes().len(), 1);
         salons.channels.push(Canal { kind: "team".into(), ..Default::default() });
         let equipes = salons.equipes();
