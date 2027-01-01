@@ -5,17 +5,17 @@ use serde_json::{Value, json};
 use super::*;
 
 /// Un dossier de données propre à l'essai, effacé à la fin.
-struct Bench(PathBuf);
+pub(super) struct Bench(pub(super) PathBuf);
 
 impl Bench {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("alpaga-rapports-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         Self(dir)
     }
 
     /// L'agent a accepté.
-    fn accepted(name: &str) -> (Self, Reports) {
+    pub(super) fn accepted(name: &str) -> (Self, Reports) {
         let bench = Self::new(name);
         write_choice(&bench.0, true).unwrap();
         let reports = Reports::open(&bench.0);
@@ -23,9 +23,8 @@ impl Bench {
     }
 
     /// Le texte de chaque rapport en attente.
-    fn waiting(&self) -> Vec<String> {
-        let Ok(files) = fs::read_dir(self.0.join(DIR)) else { return Vec::new() };
-        files.map(|file| fs::read_to_string(file.unwrap().path()).unwrap()).collect()
+    pub(super) fn waiting(&self) -> Vec<String> {
+        Reports::open(&self.0).waiting().iter().map(|path| fs::read_to_string(path).unwrap()).collect()
     }
 }
 
@@ -35,7 +34,7 @@ impl Drop for Bench {
     }
 }
 
-fn place(line: u32) -> Option<Place> {
+pub(super) fn place(line: u32) -> Option<Place> {
     let file = SourceFile::try_from("src-tauri/src/matrix.rs".to_owned()).unwrap();
     Some(Place { file, line, column: 1 })
 }
@@ -46,14 +45,35 @@ fn page_error(error: Value) -> Result<PageError, serde_json::Error> {
 
 const CHILD: &str = "ALPAGA_ESSAI_RAPPORTS";
 /// Un message de panique comme il en arrive : un nom, un salon, un chemin, un jeton.
-const SECRET: &str = "@camille:exemple.fr !salon:exemple.fr /Users/camille/note.odt jeton-abc123";
+pub(super) const SECRET: &str = "@camille:exemple.fr !salon:exemple.fr /Users/camille/note.odt jeton-abc123";
+
+/// Une adresse où rien n'écoute.
+pub(super) const CLOSED: &str = "http://cle@127.0.0.1:9/1";
+
+/// Dans un processus lancé par [`launch`] pour ce rôle : son dossier et son adresse.
+pub(super) fn child(role: &str) -> Option<(PathBuf, Option<String>)> {
+    if std::env::var(CHILD).ok()? != role {
+        return None;
+    }
+    let data = std::env::var_os("ALPAGA_ESSAI_DOSSIER")?.into();
+    Some((data, std::env::var("ALPAGA_ESSAI_ADRESSE").ok()))
+}
+
+/// Un lancement dans un processus à part : l'essai `test`, seul, dans ce rôle.
+pub(super) fn launch(test: &str, role: &str, data: &Path, address: Option<&str>) -> std::process::Output {
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", test, "--nocapture"]).env(CHILD, role).env("ALPAGA_ESSAI_DOSSIER", data);
+    if let Some(address) = address {
+        child.env("ALPAGA_ESSAI_ADRESSE", address);
+    }
+    child.output().unwrap()
+}
 
 /// Le processus que lance l'essai suivant : seul, il ne fait rien.
 #[test]
 fn processus_qui_panique() {
-    let Some(data) = std::env::var_os(CHILD) else { return };
-    let address = std::env::var("ALPAGA_ESSAI_ADRESSE").ok();
-    install(address.as_deref(), Path::new(&data));
+    let Some((data, address)) = child("panique") else { return };
+    install(address.as_deref(), &data);
     for _ in 0..2 {
         // Deux fois la même : un seul rapport.
         let _ = std::thread::spawn(|| panic!("{SECRET}")).join();
@@ -62,13 +82,8 @@ fn processus_qui_panique() {
     std::process::abort();
 }
 
-fn panic_in_child(data: &Path, address: Option<&str>) {
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    child.args(["--exact", "rapports::tests::processus_qui_panique", "--nocapture"]).env(CHILD, data);
-    if let Some(address) = address {
-        child.env("ALPAGA_ESSAI_ADRESSE", address);
-    }
-    let output = child.output().unwrap();
+pub(super) fn panic_in_child(data: &Path, address: Option<&str>) {
+    let output = launch("rapports::tests::processus_qui_panique", "panique", data, address);
     assert!(!output.status.success());
     // Le message reste où il était, sur la sortie d'erreur : la panique a bien eu lieu.
     assert!(String::from_utf8_lossy(&output.stderr).contains(SECRET));
@@ -78,7 +93,7 @@ fn panic_in_child(data: &Path, address: Option<&str>) {
 fn une_panique_laisse_un_rapport_sans_son_message() {
     let bench = Bench::new("panique");
     write_choice(&bench.0, true).unwrap();
-    panic_in_child(&bench.0, Some("https://rapports.exemple.fr/1"));
+    panic_in_child(&bench.0, Some(CLOSED));
 
     let waiting = bench.waiting();
     let [text] = &waiting[..] else { panic!("un seul rapport attendu : {waiting:?}") };
@@ -93,14 +108,14 @@ fn une_panique_laisse_un_rapport_sans_son_message() {
 
 #[test]
 fn sans_adresse_aucun_fichier() {
-    for address in [None, Some(""), Some(" ")] {
+    for address in [None, Some(""), Some(" "), Some("rapports.exemple.fr"), Some("http://cle@rapports.exemple.fr/1")] {
         let bench = Bench::new("sans-adresse");
         panic_in_child(&bench.0, address);
         assert!(!bench.0.exists());
     }
     // Cette compilation n'a pas d'adresse : rien à montrer, et le choix ne s'écrit pas.
     assert_eq!(ADDRESS, None);
-    assert_eq!(status(), Status { available: false, choice: None, on: false });
+    assert_eq!(status(), Status::default());
     assert_eq!(choose(true).unwrap(), Status::default());
 }
 
@@ -111,7 +126,7 @@ fn un_rapport_n_a_que_les_champs_permis() {
     assert!(reports.record(Kind::RoomList, place(7)));
     let report: Value = serde_json::from_str(&bench.waiting()[0]).unwrap();
     let keys = |value: &Value| value.as_object().unwrap().keys().cloned().collect::<HashSet<_>>();
-    let allowed = ["kind", "place", "version", "system", "systemVersion", "arch", "at"];
+    let allowed = ["id", "kind", "place", "version", "system", "systemVersion", "arch", "at"];
     assert_eq!(keys(&report), allowed.map(str::to_owned).into());
     assert_eq!(keys(&report["place"]), ["file", "line", "column"].map(str::to_owned).into());
     assert_eq!(report["kind"], "roomList");
@@ -204,19 +219,22 @@ fn une_meme_erreur_une_fois_et_vingt_rapports_au_plus() {
 fn rien_sans_l_accord_de_l_agent() {
     let bench = Bench::new("choix");
     let reports = Reports::open(&bench.0);
-    assert_eq!(reports.status(), Status { available: true, choice: None, on: false });
+    assert_eq!(reports.status(), Status { available: true, choice: None, on: false, last: None });
     assert!(!reports.record(Kind::RoomList, place(1)));
     assert!(!bench.0.exists());
 
     reports.choose(true).unwrap();
     assert!(reports.record(Kind::RoomList, place(1)));
-    assert_eq!(Reports::open(&bench.0).status(), Status { available: true, choice: Some(true), on: true });
+    assert_eq!(Reports::open(&bench.0).status(), Status { available: true, choice: Some(true), on: true, last: None });
 
     // Couper efface ce qui attend, et vaut au lancement suivant.
     reports.choose(false).unwrap();
     assert!(!bench.0.join(DIR).exists());
     assert!(!reports.record(Kind::RoomList, place(2)));
-    assert_eq!(Reports::open(&bench.0).status(), Status { available: true, choice: Some(false), on: false });
+    assert_eq!(
+        Reports::open(&bench.0).status(),
+        Status { available: true, choice: Some(false), on: false, last: None }
+    );
 
     // Un choix abîmé vaut un refus.
     fs::write(bench.0.join(CHOICE), "ou").unwrap();

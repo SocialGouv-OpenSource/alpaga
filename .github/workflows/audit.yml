@@ -64,7 +64,7 @@ jobs:
     steps:
       # Avant la copie du dépôt : l'installation ne voit aucun fichier de la PR. Binaire publié
       # par le projet RustSec, vérifié par l'action : pas de compilation.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-audit
 
@@ -198,7 +198,7 @@ jobs:
         run: bash licences-npm.sh "$GITHUB_WORKSPACE/package-lock.json"
 
       # Binaire publié par le projet cargo-deny, vérifié par l'action : pas de compilation.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         if: ${{ !cancelled() }}
         with:
           tool: cargo-deny
@@ -280,7 +280,7 @@ jobs:
         if: ${{ steps.concerne.outputs.essai == 'oui' }}
         run: outils/licences-npm.essai.sh
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         if: ${{ !cancelled() && steps.concerne.outputs.regle == 'oui' }}
         with:
           tool: cargo-deny
@@ -334,7 +334,7 @@ jobs:
         if: ${{ steps.concerne.outputs.essai == 'oui' }}
         run: outils/audit-cargo.essai.sh
 
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         if: ${{ !cancelled() && steps.concerne.outputs.liste == 'oui' }}
         with:
           tool: cargo-audit
