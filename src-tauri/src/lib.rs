@@ -22,6 +22,8 @@ mod capture;
 mod coque;
 mod digest_confirm;
 mod essai_demarrage;
+mod heure_locale;
+mod heures;
 #[cfg(desktop)]
 mod icons;
 mod identite;

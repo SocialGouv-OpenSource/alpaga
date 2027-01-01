@@ -46,6 +46,7 @@ use tauri::{
 #[cfg(not(sans_tauri))]
 use tauri_plugin_notification::NotificationExt;
 
+use crate::heures::{self, NotifyHours};
 #[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
 use crate::matrix::{room_mentions, unmarked::unmarked};
@@ -96,6 +97,9 @@ pub struct NotificationPrefs {
     /// Linux (#993) : volume du son des bannières, de 0 à 100.
     #[serde(deserialize_with = "volume_up_to_100")]
     pub volume: u8,
+    /// « Me prévenir seulement à ces heures » (#1813) ; rien : jamais réglé.
+    #[serde(deserialize_with = "heures::readable", skip_serializing_if = "Option::is_none")]
+    pub hours: Option<NotifyHours>,
 }
 
 /// Le volume lu dans le fichier des réglages ou reçu de la page : au-delà de
@@ -106,7 +110,14 @@ fn volume_up_to_100<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { enabled: true, sound: true, preview: true, badge: BadgeCount::All, volume: sound::DEFAULT_VOLUME }
+        Self {
+            enabled: true,
+            sound: true,
+            preview: true,
+            badge: BadgeCount::All,
+            volume: sound::DEFAULT_VOLUME,
+            hours: None,
+        }
     }
 }
 
@@ -540,11 +551,25 @@ impl Alerts {
         self.do_not_disturb()
     }
 
+    /// Ni bannière ni son en ce moment : « Ne pas déranger », ou hors des heures
+    /// choisies (#1813).
+    pub fn quiet(&self) -> bool {
+        self.do_not_disturb().is_some() || self.outside_hours(now_ms())
+    }
+
+    /// L'instant `at` (ms) est hors des heures choisies (#1813). Notifications
+    /// coupées, ces heures ne disent plus rien : un rappel demandé part à la sienne.
+    fn outside_hours(&self, at: u64) -> bool {
+        let prefs = self.prefs();
+        prefs.enabled && prefs.hours.is_some_and(|hours| hours.silent_at(at))
+    }
+
     /// Rappel d'un message (#661) : la bannière que l'agent a demandée, même
     /// quand celles des messages sont coupées, avec le son s'il est réglé. Faux
-    /// pendant « Ne pas déranger » : le rappel attend sa fin.
+    /// pendant « Ne pas déranger » ou hors des heures choisies (#1813) : le
+    /// rappel attend la reprise.
     pub fn remind(&self, title: &str, body: &str, room_id: &str) -> bool {
-        if self.do_not_disturb().is_some() {
+        if self.quiet() {
             return false;
         }
         self.show(title, body, Some(room_id), self.prefs().sound);
@@ -799,8 +824,9 @@ impl Alerts {
     /// mots-clés, salons en sourdine…) : bannière ou simple pastille. Vrai si
     /// une bannière a été demandée au système.
     pub async fn on_notification(&self, notification: Notification, room: Room) -> bool {
-        // « Ne pas déranger » (#645) : ni bannière ni son ; la pastille suit la liste.
-        if !self.prefs().enabled || self.do_not_disturb().is_some() {
+        // « Ne pas déranger » (#645) et hors des heures choisies (#1813) : ni
+        // bannière ni son ; la pastille suit la liste.
+        if !self.prefs().enabled || self.quiet() {
             return false;
         }
         let room_id = room.room_id().to_string();
@@ -811,6 +837,11 @@ impl Alerts {
             RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
                 let Ok(event) = raw.deserialize() else { return false };
                 if event.sender() == room.own_user_id() || !self.fresh(event.origin_server_ts().0.into()) {
+                    return false;
+                }
+                // Arrivé hors des heures choisies, pendant une veille : il ne
+                // prévient pas non plus au réveil (#1813).
+                if self.outside_hours(event.origin_server_ts().0.into()) {
                     return false;
                 }
                 let Some(what) = describe(&event) else { return false };
@@ -1809,6 +1840,25 @@ mod tests {
         assert_eq!(back.do_not_disturb, Some(until));
         let before: Saved = serde_json::from_value(serde_json::json!({ "closeHintShown": true })).unwrap();
         assert_eq!(before.do_not_disturb, None);
+    }
+
+    /// Les heures choisies (#1813) : absentes d'un fichier d'avant, gardées avec
+    /// les autres réglages, et oubliées seules si elles ne se lisent pas.
+    #[test]
+    fn les_heures_choisies_dans_le_fichier_des_reglages() {
+        let read = |hours: serde_json::Value| -> NotificationPrefs {
+            serde_json::from_value(serde_json::json!({ "sound": false, "volume": 40, "hours": hours })).unwrap()
+        };
+        let written = serde_json::json!({ "enabled": true, "days": [1, 2], "from": "09:00", "to": "18:00" });
+        let prefs = read(written.clone());
+        assert_eq!(serde_json::to_value(prefs).unwrap()["hours"], written);
+        for hours in [serde_json::Value::Null, serde_json::json!("9 h"), serde_json::json!({ "enabled": true })] {
+            let prefs = read(hours);
+            assert_eq!((prefs.hours, prefs.sound, prefs.volume), (None, false, 40));
+        }
+        let before: NotificationPrefs = serde_json::from_value(serde_json::json!({ "sound": false })).unwrap();
+        assert_eq!(before.hours, None);
+        assert!(serde_json::to_value(before).unwrap().get("hours").is_none());
     }
     use crate::model::Channel;
 

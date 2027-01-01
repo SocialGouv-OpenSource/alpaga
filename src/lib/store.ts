@@ -4880,6 +4880,7 @@ function showDoNotDisturb(quiet: DoNotDisturb | null) {
   return quiet;
 }
 
+/** Les heures choisies (#1813) ; null aussi quand les notifications sont coupées : rien ne reprendra. */
 let notifyHours: NotifyHours | null = null;
 let quietCheck: number | undefined;
 
@@ -4903,7 +4904,7 @@ function loadNotifyHours() {
     .then(
       (prefs) => {
         if (target !== backend) return;
-        notifyHours = prefs.hours ?? null;
+        notifyHours = (prefs.enabled && prefs.hours) || null;
         refreshQuiet();
       },
       (e) => console.warn("heures des notifications indisponibles\u00a0:", errorText(e)),
@@ -5265,7 +5266,7 @@ export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backe
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
 export async function saveNotificationPrefs(prefs: NotificationPrefs): Promise<void> {
   await backend.setNotificationPrefs(prefs);
-  notifyHours = prefs.hours ?? null;
+  notifyHours = (prefs.enabled && prefs.hours) || null;
   refreshQuiet();
 }
 

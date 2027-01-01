@@ -43,6 +43,12 @@ test("les heures choisies : le compte dit quand les notifications reprennent (#1
   // Une fin avant le début est celle du lendemain.
   await fenetre(page).getByLabel("À", { exact: true }).fill("06:00");
   await expect(fenetre(page).getByText("le lendemain")).toBeVisible();
+
+  // Notifications coupées : rien ne reprendra, le compte n'annonce plus d'heure.
+  await fenetre(page).getByLabel("À", { exact: true }).fill("18:00");
+  await expect(compte(page)).toHaveAccessibleName(/jusqu’au 6 janvier à 09:00$/);
+  await fenetre(page).getByRole("checkbox", { name: /^Me prévenir des messages qui me concernent/ }).uncheck();
+  await expect(compte(page)).toHaveAccessibleName("Mon compte");
 });
 
 test("« Ne pas déranger » s'ajoute aux heures choisies, et s'arrête à part (#1813)", async ({ page, depart }) => {
