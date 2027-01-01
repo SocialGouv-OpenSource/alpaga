@@ -47,8 +47,19 @@ fn sans_commande_de_sens(ecran: &mut Buffer) {
 fn ecran(frame: &mut Frame, appli: &Appli) {
     // Un avis se lit en entier : il prend les lignes qu'il lui faut, trois au plus.
     let bas = appli.avis.as_ref().map_or(1, |a| repliees(&Line::from(a.as_str()), frame.area().width).min(3));
-    let [titre, corps, aide] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(bas)]).areas(frame.area());
+    // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
+    let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
+    let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
+    let [titre, corps, coupure, aide] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(place),
+        Constraint::Length(bas),
+    ])
+    .areas(frame.area());
+    if let Some(panne) = panne {
+        frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
+    }
     let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
     entete.extend(crate::gardes::entete(appli));
     if appli.silence {
@@ -187,6 +198,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::sondages::dessiner_la_creation(frame, creation);
     } else if let Some(cloture) = &appli.cloture {
         crate::sondages::dessiner_la_cloture(frame, cloture);
+    } else if let Some(adresses) = &appli.adresses {
+        crate::adresses::dessiner(frame, adresses);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
     } else if let Some(inviter) = &appli.inviter {
@@ -812,8 +825,8 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
         "Message".to_owned()
     };
     let mut saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
-    if let Some(qui) = appli.qui_ecrit(&vue.room_id).filter(|_| vue.thread_root.is_none()) {
-        saisie = saisie.title(Line::from(format!(" {qui} ").italic()).right_aligned());
+    if let Some(texte) = appli.a_dire_sur_la_saisie(&vue.room_id, vue.thread_root.as_deref()) {
+        saisie = saisie.title(Line::from(format!(" {texte} ").italic()).right_aligned());
     }
     let zone_saisie = saisie.inner(bas);
     frame.render_widget(saisie, bas);
@@ -862,6 +875,12 @@ fn aide_du_message(appli: &Appli) -> String {
     if message.transferable() {
         touches.push("t : transférer");
     }
+    if message.a_un_lien() {
+        touches.push("o : ouvrir le lien");
+    }
+    if message.copiable() {
+        touches.push("c : copier");
+    }
     if let Some(epingler) = appli.epinglage() {
         touches.push(if epingler { "p : épingler" } else { "p : retirer des épinglés" });
     }
@@ -882,7 +901,7 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
     }
     if message.gardable() {
-        touches.extend(["g : enregistrer", "r : rappel"]);
+        touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
     }
     touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
     touches.join("   ")
