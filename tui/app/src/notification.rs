@@ -7,7 +7,10 @@
 
 use alpaga_moteur::model::NotifyMode;
 
-use crate::etat::{Appli, Resultat};
+use crate::{
+    etat::{Appli, Resultat},
+    vue::commande_de_sens,
+};
 
 /// De quoi couvrir un nom et un canal ; au-delà, le système coupe de toute façon.
 const LONGUEUR: usize = 200;
@@ -26,10 +29,10 @@ pub fn prise_en_charge(variable: impl Fn(&str) -> Option<String>) -> bool {
 }
 
 /// La séquence. Le nom vient d'un autre compte : sans ses caractères de
-/// contrôle, il ne peut ni la fermer, ni en ouvrir une autre. Le début fixe
-/// évite aussi « 4;… », qui règle une barre de progression.
+/// contrôle, il ne peut ni la fermer, ni en ouvrir une autre ; sans commande de
+/// sens d'écriture, il ne brouille pas l'ordre des mots. Le début fixe évite aussi « 4;… », qui règle une barre de progression.
 pub fn sequence(texte: &str) -> String {
-    let texte: String = texte.chars().filter(|c| !c.is_control()).take(LONGUEUR).collect();
+    let texte: String = texte.chars().filter(|c| !c.is_control() && !commande_de_sens(*c)).take(LONGUEUR).collect();
     format!("\x1b]9;Alpaga : {texte}\x07")
 }
 
@@ -84,6 +87,7 @@ mod tests {
     fn un_nom_ne_sort_pas_de_la_sequence() {
         let vu = sequence("mention de Ca\x07mi\x1b]52;c;eA==\x1b\\lle\u{9c}\n");
         assert_eq!(vu, "\x1b]9;Alpaga : mention de Cami]52;c;eA==\\lle\x07");
+        assert_eq!(sequence("Ca\u{202e}mille dans « \u{2066}x »"), "\x1b]9;Alpaga : Camille dans « x »\x07");
         assert_eq!(sequence(&"é".repeat(500)).chars().filter(|c| *c == 'é').count(), LONGUEUR);
     }
 
