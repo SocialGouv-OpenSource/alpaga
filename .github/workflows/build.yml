@@ -198,6 +198,7 @@ jobs:
   # lancement : pas de secours non plus.
   # La limite de 95 minutes : une machine lente a mis 77 minutes, à la 0.4.30, sans être figée. Plus
   # courte, elle ferait tout recommencer à un binaire presque fini.
+  # Le secours a 120 minutes : le 01/01/2027, aarch64 y a pris 89 minutes, et rien ne passe après lui.
   binaire-mac-aarch64:
     name: macos-binaire (aarch64-apple-darwin)
     if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
@@ -229,7 +230,7 @@ jobs:
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 95
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -272,7 +273,7 @@ jobs:
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 95
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
