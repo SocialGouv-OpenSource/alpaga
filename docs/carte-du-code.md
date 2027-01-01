@@ -70,6 +70,7 @@ Dans `matrix/`, un module par domaine :
 | `appel.rs`, `appel/` | Rejoindre un appel de groupe (#1161), sur le bureau : service de jetons, serveur vidéo, présence du compte. `droits.rs` : ce que la page d’appel peut lire et envoyer. `appareils.rs` : de quel appareil vient une clé, et à quels appareils elle part. `page.rs` : son adresse et ses réglages |
 | `compose.rs`, `edits.rs`, `uploads.rs` | Contenu des messages envoyés ; modifier et supprimer ; fichiers joints |
 | `history.rs` | Historique des modifications d’un message, lu sur le serveur |
+| `linked.rs` | Le message visé par un lien, pour la carte montrée sous le lien (#1814) |
 | `photos.rs`, `videos.rs` | Photos et vidéos envoyées sans leur position ni leurs métadonnées |
 | `antivirus.rs` | Pièces jointes reçues : jamais téléchargées avant le feu vert de l’antivirus de Tchap ; hors de Tchap, sans antivirus, jamais avant un clic |
 | `unmarked.rs` | Texte d’un message sans ses marques de mise en forme, pour les citations et les notifications. La page a sa version (`quotePreview`) ; les deux lisent les exemples de `src/lib/sans-marques.json`, et ceux de `src/lib/citation-de-repli.json` pour la citation de repli d’une réponse (`strip_reply_fallback`, `stripReplyFallback`) |
@@ -174,6 +175,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Message vocal | essais de `capture.rs` et `uploads.rs` | `VoiceRecorder.test.ts` | `bureau/message-vocal.spec.ts` |
 | Lecteur des sons et des vidéos (`MediaPlayer.tsx`) | | `format.test.ts` | `bureau/lecture-media.spec.ts`, `telephone/lecteur.spec.ts`, `telephone/media-illisible.spec.ts` |
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
+| Carte du message visé par un lien (#1814) | les essais de `linked.rs` | | |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
 | Aller au message depuis une couche du téléphone : enregistrés, rappels, épinglés (#1538) | | `store.layers.test.ts` (l’interface d’un téléphone, les épinglés compris) ; le panneau qui reste au bureau, dans `store.timelines.test.ts` | `telephone/actions-message.spec.ts`, `telephone/rappels.spec.ts` |
