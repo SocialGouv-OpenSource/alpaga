@@ -524,14 +524,11 @@ impl Inbox {
         }
         match standing(&encryption.verification_state) {
             Standing::Signed => Ok(()),
-            // Vérifié sur cet appareil seulement ne suffit pas : la signature se relit.
-            Standing::Verified => match self.devices.signed(&encryption.sender, device).await {
-                Some(_) => Ok(()),
-                None => Err(Discarded::Unsigned),
-            },
+            // Vérifié sur cet appareil seulement ne suffit pas : la signature du propriétaire
+            // décide, et se relit avant de refuser, comme pour un appareil pas encore lu.
+            Standing::Verified | Standing::Unread => self.read_again(encryption, device).await,
             Standing::Changed => Err(Discarded::Changed),
             Standing::Unsigned => Err(Discarded::Unsigned),
-            Standing::Unread => self.read_again(encryption, device).await,
         }
     }
 
@@ -552,9 +549,9 @@ impl Inbox {
         Ok(device)
     }
 
-    /// Le nouvel arrivant : son appareil ou sa signature n'étaient pas encore lus ici.
-    /// La clé du message doit être celle de l'appareil relu. L'expéditeur est membre
-    /// du salon, [`Self::judge`] l'a vérifié.
+    /// L'appareil dont la signature reste à lire ici : un nouvel arrivant, ou un appareil
+    /// vérifié sur ce poste. La clé du message doit être celle de l'appareil relu.
+    /// L'expéditeur est membre du salon, [`Self::judge`] l'a vérifié.
     async fn read_again(&mut self, encryption: &EncryptionInfo, device: &DeviceId) -> Result<(), Discarded> {
         let AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used } = &encryption.algorithm_info
         else {

@@ -298,15 +298,27 @@ async fn peer(server: &MatrixMockServer, user: &str, device: &str, signed: bool)
     // La première synchronisation publie les clés de l'appareil.
     server.mock_sync().ok_and_run(&client, |_| {}).await;
     if signed {
-        client.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
-        server
-            .mock_sync()
-            .ok_and_run(&client, |builder| {
-                builder.add_change_device(&user);
-            })
-            .await;
+        sign(server, &client).await;
     }
     client
+}
+
+/// Le pair signe son appareil : le faux serveur le montre ainsi à la lecture suivante.
+async fn sign(server: &MatrixMockServer, peer: &Client) {
+    peer.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
+    let user = peer.user_id().unwrap().to_owned();
+    server
+        .mock_sync()
+        .ok_and_run(peer, |builder| {
+            builder.add_change_device(&user);
+        })
+        .await;
+}
+
+/// Combien de fois des appareils ont été lus sur le serveur.
+async fn key_queries(server: &MatrixMockServer) -> usize {
+    let requests = server.server().received_requests().await.unwrap();
+    requests.iter().filter(|request| request.url.path().ends_with("/keys/query")).count()
 }
 
 /// Le pair chiffre ce contenu pour l'appareil d'Alpaga, qui le reçoit.
@@ -522,11 +534,17 @@ async fn un_destinataire_sans_reponse_n_est_demande_qu_une_fois() {
 
 /// Une relecture ratée ne vaut pas « déjà relu » : la clé suivante du même appareil la
 /// retente, et passe. Ratée : coupée à la limite, que l'appareil soit inconnu ici ou connu
-/// sans sa signature, ou répondue sans l'appareil.
+/// sans sa signature, vérifié ici ou non, ou répondue sans l'appareil.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_relecture_ratee_se_retente_a_la_cle_suivante() {
-    for (known, delay) in [(false, READ * 3), (true, READ * 3), (false, Duration::ZERO)] {
-        let case = format!("connu\u{a0}: {known}, réponse après {delay:?}");
+    let unsigned = VerificationState::Unverified(VerificationLevel::UnsignedDevice);
+    for (state, known, delay) in [
+        (unsigned.clone(), false, READ * 3),
+        (unsigned.clone(), true, READ * 3),
+        (unsigned, false, Duration::ZERO),
+        (VerificationState::Verified, true, READ * 3),
+    ] {
+        let case = format!("{state:?}, connu\u{a0}: {known}, réponse après {delay:?}");
         let server = mock_server().await;
         let bench = banc::signed_session(&server).await;
         sync(&bench, &server, room_with(&["@signe:localhost"])).await;
@@ -535,18 +553,11 @@ async fn une_relecture_ratee_se_retente_a_la_cle_suivante() {
         let user = signed.user_id().unwrap().to_owned();
         if known {
             alpaga.encryption().request_user_identity(&user).await.expect("première lecture");
-            signed.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
-            server
-                .mock_sync()
-                .ok_and_run(&signed, |builder| {
-                    builder.add_change_device(&user);
-                })
-                .await;
+            sign(&server, &signed).await;
         }
         let room = alpaga.get_room(room_id!("!salon:localhost")).unwrap();
         let used = signed.encryption().curve25519_key().await.unwrap().to_base64();
-        let mut encryption =
-            from("@signe:localhost", "SIGNE", VerificationState::Unverified(VerificationLevel::UnsignedDevice));
+        let mut encryption = from("@signe:localhost", "SIGNE", state);
         encryption.algorithm_info = AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used };
         let content = content("SIGNE", ROOM);
         let heard = [0, 1].map(|_| heard("@signe:localhost", &content, Some(encryption.clone())));
@@ -607,11 +618,46 @@ async fn un_appareil_relu_doit_avoir_la_cle_du_message() {
     let real = signed.encryption().curve25519_key().await.unwrap().to_base64();
     let unread = VerificationState::Unverified(VerificationLevel::UnsignedDevice);
 
-    for (key, expected) in [("CLE".to_owned(), Err(Discarded::Unsigned)), (real, Ok(()))] {
-        let mut encryption = from("@signe:localhost", "SIGNE", unread.clone());
-        encryption.algorithm_info = AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: key };
-        let verdict = judge(&room, "@signe:localhost", content("SIGNE", ROOM), Some(encryption)).await;
-        assert_eq!(verdict, expected);
+    for state in [unread, VerificationState::Verified] {
+        for (key, expected) in [("CLE".to_owned(), Err(Discarded::Unsigned)), (real.clone(), Ok(()))] {
+            let mut encryption = from("@signe:localhost", "SIGNE", state.clone());
+            encryption.algorithm_info = AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: key };
+            let verdict = judge(&room, "@signe:localhost", content("SIGNE", ROOM), Some(encryption)).await;
+            assert_eq!(verdict, expected, "{state:?}");
+        }
+    }
+}
+
+/// Vérifié sur ce poste, la signature pas encore lue : le moteur la relit avant de refuser.
+/// Signé depuis par son propriétaire, la clé passe ; toujours sans signature, elle est
+/// écartée. Une seule lecture : la clé suivante ne redemande rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_appareil_verifie_ici_est_relu_avant_d_etre_refuse() {
+    for (signs, expected) in [(true, Ok(())), (false, Err(Discarded::Unsigned))] {
+        let server = mock_server().await;
+        let bench = banc::signed_session(&server).await;
+        sync(&bench, &server, room_with(&["@pair:localhost"])).await;
+        let alpaga = bench.service.client().await.unwrap();
+        let other = peer(&server, "@pair:localhost", "PAIR", false).await;
+        let user = other.user_id().unwrap();
+        alpaga.encryption().request_user_identity(user).await.expect("première lecture");
+        let device = alpaga.encryption().get_device(user, "PAIR".into()).await.unwrap().expect("appareil lu");
+        device.set_local_trust(LocalTrust::Verified).await.expect("vérification locale");
+        if signs {
+            sign(&server, &other).await;
+        }
+        let room = alpaga.get_room(room_id!("!salon:localhost")).unwrap();
+        let used = other.encryption().curve25519_key().await.unwrap().to_base64();
+        let mut encryption = from("@pair:localhost", "PAIR", VerificationState::Verified);
+        encryption.algorithm_info = AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used };
+        let content = content("PAIR", ROOM);
+        let heard = [0, 1].map(|_| heard("@pair:localhost", &content, Some(encryption.clone())));
+        let mut inbox = Inbox::hearing(room, Box::pin(futures_util::stream::iter(heard)));
+
+        let data = given("@pair:localhost", &content);
+        let before = key_queries(&server).await;
+        let verdicts = [inbox.admit(&data).await, inbox.admit(&data).await];
+        assert_eq!((verdicts, key_queries(&server).await - before), ([expected, expected], 1), "signé\u{a0}: {signs}");
     }
 }
 
@@ -638,15 +684,10 @@ async fn un_expediteur_hors_du_salon_n_est_pas_relu() {
     let mut encryption =
         from("@dehors:localhost", "DEHORS", VerificationState::Unverified(VerificationLevel::UnsignedDevice));
     encryption.algorithm_info = AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used };
-    let queries = async || {
-        let requests = server.server().received_requests().await.unwrap();
-        requests.iter().filter(|request| request.url.path().ends_with("/keys/query")).count()
-    };
-
-    let before = queries().await;
+    let before = key_queries(&server).await;
     let verdict = judge(&room, "@dehors:localhost", content("DEHORS", ROOM), Some(encryption)).await;
     assert_eq!(verdict, Err(Discarded::Stranger));
-    assert_eq!(queries().await, before);
+    assert_eq!(key_queries(&server).await, before);
 }
 
 /// Un compte vérifié qui change d'identité ne reçoit plus les clés, même d'un appareil
@@ -675,7 +716,9 @@ async fn une_identite_changee_ne_recoit_pas_la_cle() {
 
     let mut before = asked.clone();
     assert!(Devices::new(room.clone()).recipients(&mut before).await);
-    let checked = from("@signe:localhost", "SIGNE", VerificationState::Verified);
+    let mut checked = from("@signe:localhost", "SIGNE", VerificationState::Verified);
+    let used = other.encryption().curve25519_key().await.unwrap().to_base64();
+    checked.algorithm_info = AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used };
     assert_eq!(judge(&room, "@signe:localhost", content("SIGNE", ROOM), Some(checked)).await, Ok(()));
 
     other.encryption().reset_cross_signing().await.expect("nouvelle identité");
