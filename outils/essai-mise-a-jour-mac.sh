@@ -170,7 +170,7 @@ if grep -aq ALPAGA_ESSAI_RELANCE "$binaire"; then
     ancien=$PID
     nouveau=""
     debut=$SECONDS
-    touch "$signal"
+    mkdir "$signal"
     while [ $((SECONDS - debut)) -le "$DELAI_RELANCE" ]; do
       nouveau=$(pgrep -f "^$binaire" | grep -vx "$ancien" | head -1)
       [ -z "$nouveau" ] || break
