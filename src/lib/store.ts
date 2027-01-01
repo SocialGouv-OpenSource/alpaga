@@ -1212,7 +1212,7 @@ export async function installUpdate() {
   if (!version) return;
   setState({ update: { kind: "installing", version, percent: null } });
   flushDrafts();
-  await draftWrites;
+  await Promise.all([draftWrites, directWrites]);
   const stop = await updater().onUpdateProgress(({ downloaded, total }) => {
     if (state.update.kind !== "installing") return;
     const percent = total ? Math.min(100, Math.floor((downloaded * 100) / total)) : null;
@@ -3494,13 +3494,18 @@ const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : sa lecture, et où il se range. */
 const draftPlaces = new Map<
   string,
-  { loaded: Promise<void>; save: (to: Backend, draft: Draft | null) => Promise<void> }
+  { loaded: Promise<void>; direct?: true; save: (to: Backend, draft: Draft | null) => Promise<void> }
 >();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
 /** Écritures une à une : un brouillon vidé à l’envoi n’est jamais remplacé par une écriture plus ancienne. */
 let draftWrites: Promise<void> = Promise.resolve();
+/**
+ * Celles des premiers messages (#1655), à part : le moteur les range sous le verrou des messages
+ * enregistrés, qu’un serveur lent retient. Chacune attend les écritures des canaux déjà demandées.
+ */
+let directWrites: Promise<void> = Promise.resolve();
 /** Change à chaque fin de session : une réponse qui arrive après est ignorée. */
 let draftTurn = 0;
 
@@ -3531,6 +3536,7 @@ function keepDirectDraft(person: Person, userId: string) {
   setState((s) => ({ directPeople: { ...s.directPeople, [key]: person } }));
   draftPlaces.set(key, {
     loaded: Promise.resolve(),
+    direct: true,
     save: (to, draft) => to.directDraftSave(person, draft?.text ?? null),
   });
 }
@@ -3588,12 +3594,15 @@ function writeDraft(key: string) {
   if (draftsKept.get(key) === value) return;
   draftsKept.set(key, value);
   const target = backend;
-  draftWrites = draftWrites
+  const before = place.direct ? Promise.all([directWrites, draftWrites]) : draftWrites;
+  const writing = before
     .then(() => place.save(target, draft))
     .catch(() => {
       // Pas rangé (session finie, salon quitté) : la prochaine frappe réessaiera.
       if (draftsKept.get(key) === value) draftsKept.delete(key);
     });
+  if (place.direct) directWrites = writing;
+  else draftWrites = writing;
 }
 
 /** Range tout de suite les brouillons en attente. */
