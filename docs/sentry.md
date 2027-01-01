@@ -38,7 +38,13 @@ Quatre secrets, dans l'environnement GitHub « versions », que seuls les tags `
 | `RAPPORTS_ADRESSE_TELEPHONE` | `alpaga-telephone` | Android, et l'iPhone quand la CI le construit |
 | `RAPPORTS_ADRESSE_TERMINAL` | `alpaga-terminal` | `alpaga-tui` |
 
-**Les créer est la décision du responsable du projet, et de lui seul** : la version suivante montre alors le réglage aux agents. Chacun se crée à part ; commencer par celui d'essai ne change rien pour les agents. L'adresse se copie dans Sentry, « Client Keys (DSN) », puis se colle quand la commande la demande :
+**Les créer est la décision du responsable du projet, et de lui seul**, une fois remplies les conditions de [rapports-d-erreur.md](rapports-d-erreur.md), « Avant d'allumer ». Chacun se crée à part, et pas avant que le code qui s'en sert soit dans `main` :
+
+- bureau et téléphone : après l'écran où l'agent voit ce qui part et peut couper (#1695). Avant lui, l'agent n'aurait aucun réglage à l'écran ;
+- terminal : après #1697. Avant lui, `alpaga-tui` ne se sert pas de l'adresse : elle manquerait dans l'app, et la vérification arrêterait la version ;
+- essai : il ne change rien pour les agents, c'est par lui que l'on commence.
+
+L'adresse se copie dans Sentry, « Client Keys (DSN) », puis se colle quand la commande la demande :
 
 ```bash
 gh secret set RAPPORTS_ADRESSE_ESSAI --env versions -R SocialGouv-OpenSource/alpaga
