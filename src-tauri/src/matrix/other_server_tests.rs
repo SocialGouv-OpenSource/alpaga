@@ -12,12 +12,15 @@ use matrix_sdk::test_utils::{
     mocks::MatrixMockServer,
     wiremock::{
         Mock, ResponseTemplate,
-        matchers::{method, path},
+        matchers::{method, path, path_regex},
     },
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, FauxServeur, mock_server};
+use super::{
+    antivirus::Verdict,
+    session_tests::{Bench, FauxServeur, mock_server},
+};
 
 const USER: &str = "camille";
 const PASSWORD: &str = "mot-de-passe-fictif-1179";
@@ -150,8 +153,7 @@ async fn connexion_par_mot_de_passe() {
     let found = service.search_people("@leo:externe.exemple.test".into()).await.unwrap();
     assert!(!found[0].external, "le nom d'un serveur hors Tchap ne dit pas qui est externe");
     bench.service.antivirus.remember_file("$piece", "mxc://exemple.test/piece", "piece.pdf", false);
-    let error = service.media_scan("$piece".into()).await.unwrap_err().to_string();
-    assert!(error.contains("antivirus"), "{error}");
+    assert_eq!(service.media_scan("$piece".into()).await.unwrap(), Verdict::Unscanned);
     let received = server.server().received_requests().await.unwrap();
     for request in &received {
         let path = request.url.path();
@@ -165,6 +167,66 @@ async fn connexion_par_mot_de_passe() {
     let journal = journal.text();
     assert!(journal.contains("Got response"), "le journal n'est pas écouté");
     assert!(!journal.contains(PASSWORD), "le mot de passe est au journal");
+}
+
+/// Hors Tchap, pas d'antivirus (#1724) : une pièce jointe ne vient qu'après un
+/// clic sur elle, jamais toute seule, et rien n'est demandé à un antivirus. Le
+/// clic ne vaut que pour ce message. La vignette d'un aperçu de lien, qui se
+/// charge toute seule, ne vient jamais.
+#[tokio::test]
+async fn piece_jointe_apres_un_clic() {
+    let server = ordinary().await;
+    server.mock_login().ok().mount().await;
+    let file = |id: &str, bytes: &[u8]| {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r"/media/(download|thumbnail)/exemple\.test/{id}$")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.to_vec()))
+    };
+    file("rapport", b"%PDF-1.7").expect(1).named("fichier, une fois").mount(server.server()).await;
+    file("photo", b"\x89PNG\r\n\x1a\n").expect(1).named("vignette, une fois").mount(server.server()).await;
+    file("vocal", b"OggS").expect(1).named("son, une fois").mount(server.server()).await;
+    file("autre", b"autre").expect(0).named("image jamais demandée").mount(server.server()).await;
+    file("apercu", b"apercu").expect(0).named("vignette d'aperçu").mount(server.server()).await;
+    let bench = Bench::new();
+    attempt(&bench, &server.uri()).await.unwrap();
+    let service = &bench.service;
+    service.antivirus.remember_file("$rapport", "mxc://exemple.test/rapport", "rapport.pdf", false);
+    service.antivirus.remember_file("$photo", "mxc://exemple.test/photo", "photo.png", true);
+    service.antivirus.remember_file("$autre", "mxc://exemple.test/autre", "autre.png", true);
+    service.antivirus.remember_file("$photo|0", "mxc://exemple.test/apercu", "apercu", true);
+    service.antivirus.remember_playable("$vocal", "mxc://exemple.test/vocal", "vocal.ogg");
+
+    // Avant le clic : rien, par aucun chemin, et pas une requête.
+    for id in ["$rapport", "$photo", "$autre", "$vocal"] {
+        assert_eq!(service.media_scan(id.into()).await.unwrap(), Verdict::Unscanned, "{id}");
+        assert!(service.media_save(id.into()).await.is_err(), "{id} enregistré sans clic");
+    }
+    for full in [false, true] {
+        assert!(service.message_image("$photo", full).await.is_err(), "image montrée sans clic");
+    }
+    assert!(service.media_play("$vocal".into()).await.is_err(), "son lu sans clic");
+    assert!(service.media_accept("$inconnu".into()).is_err(), "message jamais affiché");
+    let received = server.server().received_requests().await.unwrap();
+    let media = |path: &str| path.contains("/media/download/") || path.contains("/media/thumbnail/");
+    assert!(!received.iter().any(|request| media(request.url.path())), "téléchargé sans clic");
+
+    // Après le clic, ce message, et lui seul.
+    for id in ["$rapport", "$photo", "$vocal"] {
+        assert_eq!(service.media_accept(id.into()).unwrap(), Verdict::Accepted);
+        assert_eq!(service.media_scan(id.into()).await.unwrap(), Verdict::Accepted, "{id}");
+    }
+    assert_eq!(service.media_save("$rapport".into()).await.unwrap(), "rapport.pdf");
+    assert_eq!(service.message_image("$photo", false).await.unwrap(), b"\x89PNG\r\n\x1a\n");
+    assert_eq!(service.media_play("$vocal".into()).await.unwrap(), b"OggS");
+    assert!(service.message_image("$autre", false).await.is_err(), "le clic vaut pour un autre message");
+    // La vignette d'un aperçu : jamais, même si la page la demandait comme un message.
+    let _ = service.media_accept("$photo|0".into());
+    assert!(service.preview_image("$photo", 0).await.is_err(), "vignette d'aperçu chargée");
+
+    let received = server.server().received_requests().await.unwrap();
+    assert!(!received.iter().any(|request| request.url.path().contains("media_proxy")), "antivirus interrogé");
+    service.clone().logout().await.unwrap();
+    assert!(service.antivirus.nothing_accepted(), "le clic a survécu à la session");
 }
 
 /// Relancée, l'app rouvre la session et sait toujours qu'elle est hors Tchap.

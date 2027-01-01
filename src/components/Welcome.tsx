@@ -9,12 +9,14 @@ import { IS_MOBILE } from "../mobile/platform";
 import { DEFAULT_SERVER, TCHAP_SERVERS } from "../lib/servers";
 import { sasLabel } from "../lib/sas";
 import {
+  acceptVerification,
   cancelLogin,
   cancelVerification,
   confirmVerification,
   enterDemo,
   login,
   loginPassword,
+  onOtherServer,
   otherServer,
   recover,
   rejectVerification,
@@ -25,6 +27,7 @@ import {
 } from "../lib/store";
 import type { VerificationUpdate } from "../lib/types";
 import { IconAlert, IconInfo } from "./icons";
+import { isolated } from "./ui";
 import aguets from "../mobile/mascotte/aguets.webp";
 import icone from "../mobile/mascotte/icone.webp";
 
@@ -38,12 +41,15 @@ function lastServer() {
 }
 
 function Brand() {
+  const other = useStore(onOtherServer);
   return (
     <div className="brand">
       <img className="brand-mark" src={icone} width={44} height={44} alt="" draggable={false} />
       <div>
         <div className="brand-name">Alpaga</div>
-        <div className="brand-sub">{IS_MOBILE ? "Client mobile pour Tchap" : "Client de bureau pour Tchap"}</div>
+        <div className="brand-sub">
+          {IS_MOBILE ? "Client mobile pour Tchap" : other ? "Client de bureau pour Matrix" : "Client de bureau pour Tchap"}
+        </div>
       </div>
     </div>
   );
@@ -103,7 +109,7 @@ export function SyncingScreen() {
 export function LoginScreen({ error, notice }: { error?: string | null; notice?: string | null }) {
   const [server, setServer] = useState(lastServer);
   const desktop = isTauri();
-  // Hors Tchap (#1179) : l’adresse à proposer, si le fichier du poste le permet. Un agent n’en voit rien.
+  // Hors Tchap (#1179) : l’adresse à proposer, si le moteur le permet (`autre_serveur.rs`). Un agent n’en voit rien.
   const [other, setOther] = useState<string | null>(null);
   const [elsewhere, setElsewhere] = useState(false);
   useEffect(() => {
@@ -337,11 +343,12 @@ function Waiting({ text }: { text: string }) {
   );
 }
 
-/** Saisie de la clé de récupération du compte Tchap. */
+/** Saisie de la clé de récupération du compte. */
 function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => void }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState(error);
+  const other = useStore(onOtherServer);
   return (
     <form
       className="welcome-form"
@@ -372,8 +379,10 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
           onChange={(e) => setKey(e.target.value)}
         />
         <p className="field-hint">
-          Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages. Elle commence par « Es » :
-          cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
+          {other
+            ? "Vous l’avez enregistrée quand vous avez activé la sauvegarde de vos messages."
+            : "Tchap vous l’a fait enregistrer quand vous avez activé la sauvegarde de vos messages."}{" "}
+          Elle commence par « Es » : cherchez-la dans vos fichiers ou votre gestionnaire de mots de passe.
         </p>
       </div>
       <ErrorBox text={refusal} />
@@ -387,9 +396,29 @@ function RecoveryForm({ error, onBack }: { error?: string | null; onBack: () => 
   );
 }
 
-/** Étapes de la vérification depuis un autre appareil. */
-function VerificationSteps({ update }: { update: VerificationUpdate }) {
+/**
+ * Étapes de la vérification avec un autre appareil. `onClose` : demande reçue dans l’app déjà
+ * ouverte (#1725), dont la fenêtre se ferme à la fin.
+ */
+function VerificationSteps({ update, onClose }: { update: VerificationUpdate; onClose?: () => void }) {
+  const received = useStore((s) => s.verificationReceived);
+  const other = useStore(onOtherServer);
   switch (update.stage) {
+    case "received":
+      return (
+        <div className="welcome-form">
+          <p className="welcome-hint" style={{ overflowWrap: "anywhere" }}>
+            L’appareil « {isolated(update.device)} », connecté à votre compte, demande une vérification. Acceptez-la
+            seulement si vous venez de la lancer vous-même sur cet appareil.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={acceptVerification}>
+            Accepter
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
+            Refuser
+          </button>
+        </div>
+      );
     case "requested":
     case "accepted":
       return (
@@ -397,12 +426,16 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
           <Waiting
             text={update.stage === "requested" ? "En attente de votre autre appareil…" : "Préparation de la comparaison…"}
           />
-          <p className="welcome-hint">
-            {IS_MOBILE
-              ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
-              : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
-            Acceptez-la.
-          </p>
+          {!received && (
+            <p className="welcome-hint">
+              {other
+                ? "Ouvrez une autre session de votre compte, par exemple Element : une demande de vérification s’y affiche."
+                : IS_MOBILE
+                  ? "Ouvrez Tchap sur votre ordinateur ou sur un autre téléphone : une demande de vérification s’y affiche."
+                  : "Ouvrez Tchap sur votre téléphone ou sur un autre ordinateur : une demande de vérification s’y affiche."}{" "}
+              Acceptez-la.
+            </p>
+          )}
           <button type="button" className="btn btn-secondary" onClick={cancelVerification}>
             Annuler
           </button>
@@ -412,8 +445,9 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
                   en arrière-plan sur un téléphone) ignore la demande : une fois
                   Tchap ouvert là-bas, la renvoyer suffit. */}
               <p className="welcome-hint">
-                Rien ne s’affiche ? Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la
-                demande.
+                {other
+                  ? "Rien ne s’affiche ? Laissez l’autre session ouverte quelques secondes, puis renvoyez la demande."
+                  : "Rien ne s’affiche ? Laissez Tchap ouvert sur l’autre appareil quelques secondes, puis renvoyez la demande."}
               </p>
               <button type="button" className="btn-link welcome-later" onClick={startVerification}>
                 Renvoyer la demande
@@ -454,8 +488,26 @@ function VerificationSteps({ update }: { update: VerificationUpdate }) {
         </div>
       );
     case "done":
+      if (onClose)
+        return (
+          <div className="welcome-form">
+            <p className="welcome-hint">Vérification réussie.</p>
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Fermer
+            </button>
+          </div>
+        );
       return <Waiting text="Session vérifiée. Récupération de vos messages…" />;
     case "cancelled":
+      if (onClose)
+        return (
+          <div className="welcome-form">
+            <ErrorBox text={update.reason} />
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Fermer
+            </button>
+          </div>
+        );
       return (
         <div className="welcome-form">
           <ErrorBox text={update.reason} />
@@ -491,15 +543,19 @@ function VerifySession({ error, onLater }: { error?: string | null; onLater: () 
   );
 }
 
+/** Hors Tchap (#1726), sur ordinateur seulement : rien n’y parle de Tchap. */
+const VERIFY_INTRO_ELSEWHERE =
+  "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis une autre session de votre compte, par exemple Element, ou avec la clé de récupération de votre compte.";
 const VERIFY_INTRO = IS_MOBILE
   ? "Pour lire vos messages chiffrés sur ce téléphone, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre ordinateur, par exemple), ou avec la clé de récupération de votre compte."
   : "Pour lire vos messages chiffrés sur cet ordinateur, confirmez que c’est bien vous : depuis un appareil où Tchap est déjà ouvert (votre téléphone, par exemple), ou avec la clé de récupération de votre compte.";
 
 export function RecoveryScreen({ error }: { error?: string | null }) {
+  const other = useStore(onOtherServer);
   return (
     <Card>
       <h1>Vérifiez cette session</h1>
-      <p>{VERIFY_INTRO}</p>
+      <p>{other ? VERIFY_INTRO_ELSEWHERE : VERIFY_INTRO}</p>
       <VerifySession error={error} onLater={skipRecovery} />
     </Card>
   );
@@ -510,15 +566,18 @@ export function RecoveryScreen({ error }: { error?: string | null }) {
  * de l'ancien historique absentes de cet appareil (#551).
  */
 export function RecoveryDialog() {
+  const received = useStore((s) => s.session.kind === "ready" && s.verificationReceived);
   const show = useStore(
     (s) => s.showRecovery && s.session.kind === "ready" && (!s.session.verified || !!s.session.keysMissing),
   );
+  if (received) return <ReceivedCard />;
   return show ? <RecoveryCard /> : null;
 }
 
 function RecoveryCard() {
   const card = useRef<HTMLDivElement>(null);
   useDialogFocus(card);
+  const other = useStore(onOtherServer);
   return (
     <div className="overlay">
       <div
@@ -531,13 +590,51 @@ function RecoveryCard() {
       >
         <Brand />
         <h1 style={{ margin: "0 0 6px", fontSize: 18 }}>Vérifiez cette session</h1>
-        <p style={{ margin: "0 0 18px", color: "var(--muted)" }}>{VERIFY_INTRO}</p>
+        <p style={{ margin: "0 0 18px", color: "var(--muted)" }}>{other ? VERIFY_INTRO_ELSEWHERE : VERIFY_INTRO}</p>
         <VerifySession
           onLater={() => {
             cancelVerification();
             setState({ showRecovery: false });
           }}
         />
+      </div>
+    </div>
+  );
+}
+
+/** Demande partie d’un autre appareil du compte (#1725), dans l’app déjà ouverte. */
+function ReceivedCard() {
+  const card = useRef<HTMLDivElement>(null);
+  const update = useStore((s) => s.verification);
+  // La fenêtre s’ouvre d’elle-même, peut-être en pleine saisie : le focus va sur elle, pas sur
+  // « Accepter », qu’une touche Entrée ou Espace déjà partie choisirait.
+  useEffect(() => card.current?.focus(), []);
+  useDialogFocus(card, cancelVerification);
+  if (!update) return null;
+  return (
+    <div className="overlay">
+      <div
+        ref={card}
+        tabIndex={-1}
+        className="welcome-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="received-title"
+        aria-describedby="received-steps"
+        onKeyDown={(e) => {
+          // Avant une fenêtre restée dessous, qui se fermerait à sa place.
+          if (e.key !== "Escape") return;
+          e.preventDefault();
+          cancelVerification();
+        }}
+      >
+        <Brand />
+        <h1 id="received-title" style={{ margin: "0 0 6px", fontSize: 18 }}>
+          Demande de vérification
+        </h1>
+        <div id="received-steps" aria-live="polite">
+          <VerificationSteps update={update} onClose={cancelVerification} />
+        </div>
       </div>
     </div>
   );
