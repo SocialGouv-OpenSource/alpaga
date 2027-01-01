@@ -4,7 +4,7 @@
 import { Fragment, useMemo } from "react";
 import { byName, inTeam, isDirect, useStore } from "../lib/store";
 import { matchesName } from "../lib/mentions";
-import type { Channel } from "../lib/types";
+import type { Channel, Team } from "../lib/types";
 import { Marked, mentionOptionId, SuggestionHint } from "./Mentions";
 import { ChannelIcon, isolated } from "./ui";
 
@@ -23,31 +23,37 @@ export interface ChannelOption {
 
 const NONE: ChannelOption[] = [];
 
+/** Canaux qui répondent à `query`, ceux de l’équipe ouverte d’abord. */
+export function channelOptions(query: string, channels: Channel[], teams: Team[], teamId: string): ChannelOption[] {
+  const typed = query.toLocaleLowerCase("fr");
+  const starts = (c: Channel) => c.name.toLocaleLowerCase("fr").startsWith(typed);
+  const citable = channels.filter((c) => !isDirect(c) && !c.invited && !c.replacedBy);
+  return citable
+    .filter((c) => matchesName(query, c.name))
+    .sort(
+      (a, b) =>
+        Number(inTeam(b, teamId)) - Number(inTeam(a, teamId)) || Number(starts(b)) - Number(starts(a)) || byName(a, b),
+    )
+    .slice(0, SHOWN)
+    .map((channel) => {
+      const team = teams.find((t) => channel.teamIds.includes(t.id))?.name ?? "";
+      // Aussi pour l’équipe ouverte : dans une conversation privée, on peut changer d’équipe entre
+      // deux choix, et deux canaux au même texte recevraient le même lien.
+      const twin = team && citable.some((c) => c.id !== channel.id && c.name === channel.name);
+      return { channel, here: inTeam(channel, teamId), team, label: `#${channel.name}${twin ? ` (${team})` : ""}` };
+    });
+}
+
 /** Propositions pour ce qui suit « # » (`query` nul : rien en cours). */
 export function useChannelOptions(query: string | null): ChannelOption[] {
   const active = query !== null;
   const channels = useStore((s) => (active ? s.channels : null));
   const teams = useStore((s) => s.teams);
   const teamId = useStore((s) => s.teamId);
-  return useMemo(() => {
-    if (query === null || !channels) return NONE;
-    const typed = query.toLocaleLowerCase("fr");
-    const starts = (c: Channel) => c.name.toLocaleLowerCase("fr").startsWith(typed);
-    const citable = channels.filter((c) => !isDirect(c) && !c.invited && !c.replacedBy);
-    return citable
-      .filter((c) => matchesName(query, c.name))
-      .sort(
-        (a, b) =>
-          Number(inTeam(b, teamId)) - Number(inTeam(a, teamId)) || Number(starts(b)) - Number(starts(a)) || byName(a, b),
-      )
-      .slice(0, SHOWN)
-      .map((channel) => {
-        const here = inTeam(channel, teamId);
-        const team = teams.find((t) => channel.teamIds.includes(t.id))?.name ?? "";
-        const twin = !here && team && citable.some((c) => c.id !== channel.id && c.name === channel.name);
-        return { channel, here, team, label: `#${channel.name}${twin ? ` (${team})` : ""}` };
-      });
-  }, [query, channels, teams, teamId]);
+  return useMemo(
+    () => (query === null || !channels ? NONE : channelOptions(query, channels, teams, teamId)),
+    [query, channels, teams, teamId],
+  );
 }
 
 export function ChannelSuggestions({
