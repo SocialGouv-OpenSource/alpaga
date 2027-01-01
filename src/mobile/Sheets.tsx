@@ -58,6 +58,8 @@ import {
   canEdit,
   canReply,
   channelTitle,
+  followsThread,
+  followThread,
   getState,
   isDirect,
   launchVisio,
@@ -142,6 +144,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   const deletable = useStore((s) => (found ? canDelete(s, sheet.roomId, found.m) : false));
   const pinned = useStore((s) => (found ? !!found.m.eventId && !!s.pins[sheet.roomId]?.items.some((p) => p.eventId === found.m.eventId) : false));
   const canPin = useStore((s) => (found ? !!s.pins[sheet.roomId]?.canPin && !!found.m.eventId && PINNABLE.has(found.m.kind) : false));
+  const startsThread = !!found?.m.eventId && (!!found.m.thread || found.m.eventId === found.threadRoot);
+  const followed = useStore((s) => startsThread && !!found?.m.eventId && followsThread(s, sheet.roomId, found.m.eventId));
   const quick = useQuickReactions(6);
   /** Réagir avec n’importe quel emoji (#299) : le sélecteur prend la place des actions. */
   const [picking, setPicking] = useState(false);
@@ -284,6 +288,14 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
       {/* La même fenêtre des heures qu’au bureau (#699) ; le rappel vaut pour ce téléphone. */}
       {canAct && (
         <Action icon={<IconClock size={20} />} label="Me le rappeler…" onClick={() => askReminder(sheet.roomId, threadRoot, m)} />
+      )}
+      {/* Suivre le fil ou non (#1789), sur le message qui l’a lancé, comme au bureau (#1773). */}
+      {canAct && startsThread && (
+        <Action
+          icon={followed ? <IconBellOff size={20} /> : <IconBell size={20} />}
+          label={followed ? "Ne plus suivre ce fil" : "Suivre ce fil"}
+          onClick={() => void followThread(sheet.roomId, m.eventId as string, !followed)}
+        />
       )}
       {/* Les versions d’un message modifié (#965), comme « (modifié) » sur le message. */}
       {canSeeVersions(m) && (

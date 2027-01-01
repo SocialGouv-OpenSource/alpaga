@@ -113,7 +113,7 @@ function Panel({ title, sub, status, titleAction, action, children }: PanelProps
             <Title className="rhs-title" tabIndex={-1}>
               {title}
             </Title>
-            {titleAction}
+            {!IS_MOBILE && titleAction}
           </div>
           <div className="rhs-sub-line">
             <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
@@ -127,6 +127,8 @@ function Panel({ title, sub, status, titleAction, action, children }: PanelProps
             </div>
           )}
         </div>
+        {/* Au téléphone, au bout de l’en-tête, à la hauteur du doigt (#1789). */}
+        {IS_MOBILE && titleAction}
         {!IS_MOBILE && <PanelWidthButtons controls={id} width={size.width} max={size.max} onChange={size.change} />}
         <button
           type="button"
@@ -246,6 +248,8 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
   const channel = useStore((s) => channelById(s, roomId));
   const followed = useStore((s) => followsThread(s, roomId, rootId));
+  const follow = followed ? "Ne plus suivre ce fil" : "Suivre ce fil";
+  const toggleFollow = () => void followThread(roomId, rootId, !followed);
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -267,7 +271,12 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
       sub={channel ? sentence`dans ${channelName(channel)}` : ""}
       // Le nom dit l’état : pas d’aria-pressed, comme pour les épinglés (#1462).
       titleAction={
-        !IS_MOBILE && (
+        IS_MOBILE ? (
+          // Plus court à l’écran, le même nom pour VoiceOver et TalkBack (#1789).
+          <button type="button" className="m-rhs-action" aria-label={follow} onClick={toggleFollow}>
+            {followed ? "Ne plus suivre" : "Suivre"}
+          </button>
+        ) : (
           <button
             type="button"
             className="btn-link rhs-action"
@@ -276,9 +285,9 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
                 ? "Retirer ce fil de « Mes fils » ; une mention vous préviendra toujours"
                 : "Voir ses réponses dans « Mes fils », sans y écrire"
             }
-            onClick={() => void followThread(roomId, rootId, !followed)}
+            onClick={toggleFollow}
           >
-            {followed ? "Ne plus suivre ce fil" : "Suivre ce fil"}
+            {follow}
           </button>
         )
       }

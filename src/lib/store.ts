@@ -1508,7 +1508,7 @@ export async function followThread(roomId: string, rootId: string, followed: boo
     if (followsPending === 1) showFollows(list);
     notify(
       followed
-        ? "Vous suivez ce fil : ses réponses se voient dans « Mes fils »."
+        ? `Vous suivez ce fil : ses réponses se voient dans ${IS_MOBILE ? "l’onglet « Fils »" : "« Mes fils »"}.`
         : "Vous ne suivez plus ce fil. Une mention vous préviendra toujours.",
     );
   } catch (e) {
