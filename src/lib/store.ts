@@ -79,7 +79,9 @@ import type {
   DigestConfig,
   DigestConfigSent,
   DigestState,
+  DirectDraft,
   DoNotDisturb,
+  Draft,
   EngineProgress,
   MacNeeds,
   Member,
@@ -117,7 +119,7 @@ import type {
   UpdateMode,
   VerificationUpdate,
 } from "./types";
-import { reopened, trimTimelines, visitedFirst } from "./timelines";
+import { keepUnchanged, reopened, trimTimelines, visitedFirst } from "./timelines";
 
 /** Équipe virtuelle pour les salons rangés dans aucun espace. */
 export const OTHER_TEAM = "__autres__";
@@ -390,6 +392,8 @@ export interface State {
   view: "channel" | "threads" | "direct" | "digest";
   /** Personne à qui écrire : la conversation sera créée au premier message, comme dans Element. */
   directDraft: Person | null;
+  /** Personnes des premiers messages commencés (#1655), par clé de brouillon (`directKey`). */
+  directPeople: Record<string, Person>;
   /** Premier message en cours d’envoi : un second attendrait la conversation. */
   directSending: boolean;
   rhs: Rhs;
@@ -500,6 +504,10 @@ export interface State {
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
+  /** Cette recherche a fini au moins une fois : on sait quels fils sont les nôtres (#1740). */
+  participatedKnown: boolean;
+  /** Réponses de fil déjà vues dans la liste des canaux (#1740), sur cet appareil. */
+  threadReplies: ThreadReplies;
   /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
   threadsFilter: ThreadsFilter;
   /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
@@ -583,6 +591,7 @@ const CENTERED_KEY = "alpaga.conversationCentree";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
+const THREAD_REPLIES_KEY = "alpaga.reponsesVues";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -772,6 +781,8 @@ function placeToReopen(s: State): Place | null {
   return place;
 }
 
+const NO_THREAD_REPLIES: ThreadReplies = { since: 0, rooms: {} };
+
 let state: State = {
   mode: backend.mode,
   session: { kind: "loading" },
@@ -793,6 +804,7 @@ let state: State = {
   lastChannel: {},
   view: "channel",
   directDraft: null,
+  directPeople: {},
   directSending: false,
   rhs: null,
   modal: null,
@@ -846,6 +858,8 @@ let state: State = {
   seenThreads: {},
   participated: [],
   participatedLoading: false,
+  participatedKnown: false,
+  threadReplies: NO_THREAD_REPLIES,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
@@ -999,14 +1013,14 @@ export interface ThreadEntry {
 }
 
 /**
- * Fils de discussion : ceux où l’utilisateur a participé, dans tous les salons
+ * Fils de discussion, toutes équipes confondues : ceux où l’utilisateur a participé
  * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
  * consultés sur cet appareil sont à jour en direct ; la liste du serveur
  * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
  * récent au plus ancien. Un fil déjà vu dans un canal reste dans la liste
  * quand sa racine n’est plus parmi les messages chargés (#517).
  */
-export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+function threadsEverywhere(s: State, filter: ThreadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
   const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
   const joined = new Set([...s.channels, ...s.replaced].map((c) => c.id));
@@ -1049,11 +1063,106 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
 }
 
 /**
+ * Le canal qui dit de quelle équipe est un fil. Un canal remplacé (#1139) suit sa nouvelle
+ * version : lui-même peut n’être dans aucune équipe, et ses fils ne se verraient plus nulle part.
+ */
+function threadChannel(s: State, roomId: string): Channel | undefined {
+  const old = s.replaced.find((c) => c.id === roomId);
+  return s.channels.find((c) => c.id === (old?.replacedBy ?? roomId)) ?? old;
+}
+
+/** Les fils de l’équipe ouverte et des conversations privées, comme la liste des canaux (#1643). */
+export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+  return threadsEverywhere(s, filter).filter((t) => {
+    const c = threadChannel(s, t.roomId);
+    return !!c && inTeam(c, s.teamId);
+  });
+}
+
+/**
+ * Les autres équipes où un de « Mes fils » attend (#1643) : leur point s’allume dans la colonne
+ * des équipes. Un canal en sourdine n’allume rien (#378), ni un fil que l’équipe ouverte montre déjà.
+ */
+export function teamsWithUnreadThreads(s: State): Set<string> {
+  const found = new Set<string>();
+  for (const t of threadsEverywhere(s, "mine")) {
+    const c = t.fresh ? threadChannel(s, t.roomId) : undefined;
+    if (!c || c.notify === "mute" || inTeam(c, s.teamId)) continue;
+    for (const id of c.teamIds.length ? c.teamIds : [OTHER_TEAM]) found.add(id);
+  }
+  return found;
+}
+
+/**
+ * L’équipe ouverte, à dire dans « Fils de discussion » (#1643). `null` quand il n’y en a qu’une :
+ * la liste montre alors tous les fils, et l’écran n’a rien à préciser.
+ */
+export function threadsTeam(s: State): RailTeam | null {
+  const rail = railTeams(s.teams, s.channels);
+  return rail.length > 1 ? (rail.find((t) => t.id === s.teamId) ?? null) : null;
+}
+
+/**
  * Nombre de la pastille de « Fils de discussion » : les fils non lus parmi « Mes fils », quel
  * que soit le filtre affiché. « Tous les fils » ajoute ceux des canaux déjà ouverts sur cet
  * appareil : les compter ferait monter la pastille à chaque canal visité (#515).
  */
 export const unreadThreadCount = (s: State) => knownThreads(s, "mine").filter((t) => t.fresh).length;
+
+/**
+ * Jusqu’où les réponses des fils ont été vues, canal par canal (#1740) : l’heure de la plus
+ * récente à la dernière visite. `since` vaut pour un canal jamais visité : la première
+ * utilisation sur cet appareil. Sans elle, chaque fil ancien jamais ouvert marquerait son canal.
+ */
+export interface ThreadReplies {
+  since: number;
+  rooms: Record<string, number>;
+}
+
+/** Lues à l’ouverture de la session. La démo ne garde rien. */
+function loadThreadReplies() {
+  if (backend.mode !== "tauri") return;
+  const kept = load<Partial<ThreadReplies> | null>(THREAD_REPLIES_KEY, null);
+  if (typeof kept?.since === "number" && kept.rooms && typeof kept.rooms === "object") {
+    setState({ threadReplies: { since: kept.since, rooms: kept.rooms } });
+    return;
+  }
+  const threadReplies = { since: Date.now(), rooms: {} };
+  persist(THREAD_REPLIES_KEY, threadReplies);
+  setState({ threadReplies });
+}
+
+const repliesSeenUntil = ({ threadReplies }: State, roomId: string) =>
+  Math.max(threadReplies.since, threadReplies.rooms[roomId] ?? 0);
+
+/** Fil lancé par soi, ou où l’on a répondu : « Fils de discussion » le compte déjà (#515). */
+const isMyThread = (s: State, roomId: string, root: string) =>
+  s.participated.some((p) => p.root.eventId === root) ||
+  !!s.seenThreads[root]?.root.own ||
+  !!s.timelines[tlKey(roomId, root)]?.items.some((m) => m.own);
+
+/**
+ * Le canal a de nouvelles réponses dans un fil où l’on n’a pas participé (#1740) : rien
+ * d’autre ne les signale, sa rangée porte un point discret. Il ne devient pas non lu (#502).
+ * Rien en sourdine, ni avant de savoir quels fils sont les nôtres.
+ */
+export function hasOtherReplies(s: State, c: Channel): boolean {
+  if (!c.unreadThreads.length || c.invited || c.notify === "mute" || !s.participatedKnown) return false;
+  const seen = repliesSeenUntil(s, c.id);
+  return c.unreadThreads.some((root) => (c.unreadThreadTs?.[root] ?? 0) > seen && !isMyThread(s, c.id, root));
+}
+
+/** Canal ouvert, ou marqué comme lu : sa marque s’efface ; ses fils restent à lire (#1740). */
+function seeThreadReplies(roomId: string) {
+  const latest = Math.max(0, ...Object.values(channelById(state, roomId)?.unreadThreadTs ?? {}));
+  if (latest <= repliesSeenUntil(state, roomId)) return;
+  // Un canal quitté n’a plus rien à garder.
+  const here = new Set([...state.channels, ...state.replaced].map((c) => c.id));
+  const kept = Object.entries(state.threadReplies.rooms).filter(([id]) => here.has(id));
+  const threadReplies = { ...state.threadReplies, rooms: { ...Object.fromEntries(kept), [roomId]: latest } };
+  setState({ threadReplies });
+  if (backend.mode === "tauri") persist(THREAD_REPLIES_KEY, threadReplies);
+}
 
 /** Réponses non lues d’après la liste du serveur, sauf si le fil a été lu ici depuis. */
 function serverUnread(s: State, p: ParticipatedThread): boolean {
@@ -1286,7 +1395,7 @@ export async function refreshParticipated() {
   try {
     onParticipated(await backend.threadsParticipated());
   } catch {
-    setState({ participatedLoading: false });
+    setState({ participatedLoading: false, participatedKnown: true });
   }
 }
 
@@ -1295,6 +1404,7 @@ function onParticipated(update: ParticipatedUpdate) {
   setState((s) => ({
     participated: update.loading && !update.items.length ? s.participated : update.items,
     participatedLoading: update.loading,
+    participatedKnown: s.participatedKnown || !update.loading,
   }));
 }
 
@@ -1364,6 +1474,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadMentionLog();
   if (session.kind === "ready") loadReminders();
   if (session.kind === "ready") loadDigest();
+  if (session.kind === "ready") loadThreadReplies();
   if (session.kind === "ready") void loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
   // Canal rouvert pendant l’écran de chargement (#1483) : c’est maintenant qu’on le voit.
@@ -1377,6 +1488,7 @@ export function onSession(session: SessionState) {
       forget(COLLAPSED_KEY);
       forget(LAST_PLACE_KEY);
       forget(LEGACY_SAVED_KEY);
+      forget(THREAD_REPLIES_KEY);
     }
     setState(emptyAccount());
   }
@@ -1422,6 +1534,7 @@ function emptyAccount(): Partial<State> {
     lastChannel: {},
     view: "channel",
     directDraft: null,
+    directPeople: {},
     directSending: false,
     rhs: null,
     modal: null,
@@ -1463,6 +1576,8 @@ function emptyAccount(): Partial<State> {
     seenThreads: {},
     participated: [],
     participatedLoading: false,
+    participatedKnown: false,
+    threadReplies: NO_THREAD_REPLIES,
     threadsRead: {},
     search: NO_FILTERS,
     searchIndex: { kind: "none" },
@@ -1530,8 +1645,12 @@ function onRooms(update: RoomsUpdate) {
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
   const listed = [...update.channels, ...(update.replaced ?? [])];
   for (const c of listed) if (!c.invited) restoreDraft(c.id, null);
+  void restoreDirectDrafts();
   followThreads(update);
   markOpenThreadRead();
+  // Réponse de fil arrivée dans le canal que l’on regarde (#1740).
+  if (state.view === "channel" && state.channelId && state.channelId !== heldUnread && onScreen())
+    seeThreadReplies(state.channelId);
   // Rejoint par son adresse (/join #canal:serveur, #742) : on le reconnaît à ses adresses.
   const pending = pendingOpen;
   const joined = pending && listed.find((c) => (c.id === pending.id || c.aliases.includes(pending.id)) && !c.invited);
@@ -1574,6 +1693,7 @@ export async function setChannelUnread(roomId: string, unread: boolean, hold = t
   } else {
     if (heldUnread === roomId) heldUnread = null;
     forgetUnreadFrom(roomId);
+    seeThreadReplies(roomId);
   }
   const before = channelById(state, roomId);
   if (hold && before && !(roomId in state.unreadHeld))
@@ -1616,10 +1736,11 @@ export async function markUnreadFrom(roomId: string, m: Message) {
 /**
  * Canaux non lus que « Tout marquer comme lu » vise (#606). Une équipe : ses canaux, sans
  * les messages directs, qui s’affichent dans toutes les équipes. Une section : ce qu’elle
- * montre dans l’équipe ouverte, messages directs compris, puisqu’on les y a rangés.
+ * montre dans l’équipe ouverte, messages directs compris, puisqu’on les y a rangés. Un canal
+ * marqué pour les réponses d’un fil en est : sa marque s’efface avec les autres (#1740).
  */
 export function unreadIn(s: State, scope: string): Channel[] {
-  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0);
+  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0 || hasOtherReplies(s, c));
   if (s.teams.some((t) => t.id === scope))
     return s.channels.filter((c) => unread(c) && !isDirect(c) && c.teamIds.includes(scope));
   return s.channels.filter((c) => unread(c) && !c.favourite && c.section === scope && inTeam(c, s.teamId));
@@ -1683,6 +1804,7 @@ export function markCurrentRead() {
   if (current && !current.invited && (current.unread || current.mentions) && s.view === "channel") {
     markReadSoon(current.id);
   }
+  if (current && s.view === "channel" && !chatCovered && current.id !== heldUnread) seeThreadReplies(current.id);
   markOpenThreadRead();
   markDigestSeen();
 }
@@ -1720,7 +1842,7 @@ function onTimeline(update: TimelineUpdate) {
     timelines: {
       ...s.timelines,
       [key]: {
-        items: update.items,
+        items: keepUnchanged(s.timelines[key]?.items, update.items),
         atStart: update.atStart,
         loading: false,
         readMarker: update.readMarker ?? null,
@@ -3217,6 +3339,7 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   // Ouvert d’office alors que personne ne le voit (#1483) : il sera lu au retour sur la fenêtre
   // (`markCurrentRead`).
   if (!byUser && !onScreen()) return;
+  seeThreadReplies(roomId);
   if ((channel.unread || channel.mentions) && roomId !== heldUnread) void backend.markRead(roomId).catch(() => {});
 }
 
@@ -3328,8 +3451,11 @@ export async function loadFiles(roomId: string, more: boolean) {
 /** Un brouillon de la vue « Brouillons » (#662). */
 export interface DraftEntry {
   key: string;
+  /** Vide pour une conversation pas encore créée : voir `person`. */
   roomId: string;
   threadRoot: string | null;
+  /** La personne d’une conversation directe pas encore créée (#1655). */
+  person?: Person;
   text: string;
   /** Dernière frappe, si elle a eu lieu pendant la session. */
   at: number | null;
@@ -3340,10 +3466,13 @@ export function draftList(s: State): DraftEntry[] {
   return Object.entries(s.drafts)
     .filter(([, text]) => text.trim())
     .map(([key, text]) => {
+      const at = s.draftTimes[key] ?? null;
+      const person = s.directPeople[key];
+      if (person) return { key, roomId: "", threadRoot: null, person, text, at };
       const [roomId, threadRoot = null] = key.split("|");
-      return { key, roomId, threadRoot, text, at: s.draftTimes[key] ?? null };
+      return { key, roomId, threadRoot, text, at };
     })
-    .filter(({ roomId }) => channelById(s, roomId)?.invited === false)
+    .filter(({ roomId, person }) => person || channelById(s, roomId)?.invited === false)
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 }
 
@@ -3352,7 +3481,8 @@ export function openDraft(entry: DraftEntry) {
   // Au téléphone, la vue « Brouillons » est une couche : elle s’efface, pour que le canal
   // ouvert paraisse avec son brouillon (#960). Au bureau, le panneau reste en place.
   if (IS_MOBILE && state.rhs?.kind === "drafts") closeRhs();
-  if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
+  if (entry.person) void messagePerson(entry.person);
+  else if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
   else void openChannel(entry.roomId, true, true);
 }
 
@@ -3479,8 +3609,11 @@ export function setDraft(key: string, value: string) {
  * ni dans la zone de saisie ni dans la file d’envoi, et l’arrêt de l’app le perdrait.
  */
 const DRAFT_DELAY = 500;
-/** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
-const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null; loaded: Promise<void> }>();
+/** Zones de saisie dont le brouillon est gardé, par clé de timeline : sa lecture, et où il se range. */
+const draftPlaces = new Map<
+  string,
+  { loaded: Promise<void>; save: (to: Backend, draft: Draft | null) => Promise<void> }
+>();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
@@ -3507,7 +3640,42 @@ function restoreDraft(roomId: string, threadRoot: string | null) {
       // Illisible : la zone de saisie part vide, et la prochaine frappe le remplace.
     },
   );
-  draftPlaces.set(key, { roomId, threadRoot, loaded });
+  draftPlaces.set(key, { loaded, save: (to, draft) => to.draftSave(roomId, threadRoot, draft) });
+}
+
+/** Conversation pas encore créée (#1655) : sans salon, son brouillon se range avec la personne. */
+function keepDirectDraft(person: Person, userId: string) {
+  const key = directKey(userId);
+  setState((s) => ({ directPeople: { ...s.directPeople, [key]: person } }));
+  draftPlaces.set(key, {
+    loaded: Promise.resolve(),
+    save: (to, draft) => to.directDraftSave(person, draft?.text ?? null),
+  });
+}
+
+/** Premiers messages commencés déjà demandés au moteur, pour cette session. */
+let directRead = false;
+
+/** Reprend les premiers messages commencés : une fois, après un redémarrage de la page. */
+async function restoreDirectDrafts() {
+  if (directRead) return;
+  directRead = true;
+  const turn = draftTurn;
+  try {
+    const list: DirectDraft[] = await backend.directDrafts();
+    if (turn !== draftTurn) return;
+    for (const { person, text } of list) {
+      if (!person.userId) continue;
+      const key = directKey(person.userId);
+      // Ce qui a été tapé entre-temps l’emporte.
+      if (state.drafts[key] !== undefined) continue;
+      draftsKept.set(key, JSON.stringify({ text, html: null }));
+      keepDirectDraft(person, person.userId);
+      setState((s) => ({ drafts: { ...s.drafts, [key]: text } }));
+    }
+  } catch {
+    // Illisibles : la prochaine frappe les remplace.
+  }
 }
 
 /** Ajoute un texte venu d’une autre app (#962) à la suite du brouillon du canal, sans en rien perdre. */
@@ -3539,7 +3707,7 @@ function writeDraft(key: string) {
   draftsKept.set(key, value);
   const target = backend;
   draftWrites = draftWrites
-    .then(() => target.draftSave(place.roomId, place.threadRoot, draft))
+    .then(() => place.save(target, draft))
     .catch(() => {
       // Pas rangé (session finie, salon quitté) : la prochaine frappe réessaiera.
       if (draftsKept.get(key) === value) draftsKept.delete(key);
@@ -3561,6 +3729,7 @@ function resetDrafts() {
   draftPlaces.clear();
   draftsKept.clear();
   untaken.clear();
+  directRead = false;
   draftTurn++;
 }
 
@@ -4534,7 +4703,7 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   }
   // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
   if (state.channelId !== roomId) return;
-  showMessage(eventId);
+  showMessage(eventId, threadRoot !== null);
 }
 
 // ---------------------------------------------------------------- aller à une date (#968)
@@ -4587,11 +4756,17 @@ function unfold(message: HTMLElement) {
   message.querySelector<HTMLButtonElement>('.msg-more[aria-expanded="false"]')?.click();
 }
 
-/** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
-function showMessage(eventId: string) {
+/**
+ * Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à
+ * venir. Celui qui a lancé un fil ouvert est deux fois à l’écran, dans le canal et en tête du
+ * panneau : `inThread` dit lequel on veut. Sans cela, celui du panneau serait pris pour l’autre
+ * tant que le canal se charge (#1673).
+ */
+function showMessage(eventId: string, inThread = false) {
   let tries = 0;
   const look = () => {
-    const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
+    const wanted = `.msg[data-event-id="${CSS.escape(eventId)}"]`;
+    const el = document.querySelector<HTMLElement>(inThread ? `.rhs ${wanted}` : `${wanted}:not(.rhs *)`);
     if (el) {
       unfold(el);
       el.scrollIntoView({ block: "center" });
@@ -5575,8 +5750,17 @@ export async function messagePerson(person: Person): Promise<string | null> {
     // Remplacée par une nouvelle version : c’est elle qui s’ouvre.
     const roomId = state.replaced.find((c) => c.id === existing)?.replacedBy ?? existing;
     await openChannel(roomId, true);
+    // Créée entre-temps, d’un autre appareil par exemple : le message commencé l’y suit (#1655).
+    const started = state.drafts[directKey(userId)];
+    if (started?.trim()) {
+      await appendDraft(roomId, started);
+      // Rangé dans le canal avant d’être effacé d’ici : Alpaga peut se fermer entre les deux.
+      writeDraft(tlKey(roomId, null));
+      setDraft(directKey(userId), "");
+    }
     return roomId;
   }
+  keepDirectDraft(person, userId);
   const rhs = state.rhs;
   if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
   setState({
@@ -5619,10 +5803,14 @@ export async function sendFirstMessage(body: string) {
   const text = parsed.text;
   if (!person?.userId || !text || state.directSending) return;
   const key = directKey(person.userId);
+  const author = account();
+  // Gardé jusqu’à ce que la conversation existe : Alpaga peut se fermer avant (#1655).
+  const release = holdText(key, body, []);
   setDraft(key, "");
   const failure = await startConversation(person, text);
+  release(failure === null);
   if (failure === null) return;
-  setDraft(key, text);
+  giveBack(author, key, body, []);
   notify(failure);
 }
 
