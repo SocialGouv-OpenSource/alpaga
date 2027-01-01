@@ -196,13 +196,15 @@ jobs:
   # Une étape ratée (compilation, installation) écrit « echec=oui » : pas de secours, la version
   # s'arrête. « !cancelled() » reste vrai après un abandon, mais devient faux quand on annule le
   # lancement : pas de secours non plus.
+  # La limite de 95 minutes : une machine lente a mis 77 minutes, à la 0.4.30, sans être figée. Plus
+  # courte, elle ferait tout recommencer à un binaire presque fini.
   binaire-mac-aarch64:
     name: macos-binaire (aarch64-apple-darwin)
     if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
     runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 80
+    timeout-minutes: 95
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     outputs:
@@ -227,7 +229,7 @@ jobs:
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 80
+    timeout-minutes: 95
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -245,7 +247,7 @@ jobs:
     runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 80
+    timeout-minutes: 95
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     outputs:
@@ -270,7 +272,7 @@ jobs:
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 80
+    timeout-minutes: 95
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
