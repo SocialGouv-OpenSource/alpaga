@@ -217,6 +217,78 @@ describe("brouillons gardés par le moteur", () => {
       expect(direct()).toEqual([]);
       expect(order.filter((name) => name.endsWith("rafts"))).toEqual([KEY, "alpaga.demo.directDrafts"]);
     });
+
+    describe("créer la conversation est refusé (#1820)", () => {
+      beforeEach(() => {
+        // Absent de jsdom ; le store cherche le champ où le texte revient.
+        vi.stubGlobal("CSS", { escape: (text: string) => text.replace(/[^\w-]/g, "\\$&") });
+        vi.doMock("./demo", async (original) => {
+          const demo = await original<typeof import("./demo")>();
+          return {
+            ...demo,
+            createDemoBackend: () => ({
+              ...demo.createDemoBackend(),
+              startDirect: async () => {
+                await new Promise((resolve) => setTimeout(resolve, 500));
+                throw new Error("refusé");
+              },
+            }),
+          };
+        });
+      });
+
+      afterEach(() => {
+        vi.doUnmock("./demo");
+        vi.unstubAllGlobals();
+      });
+
+      it("le texte revient dans la zone de saisie, et reste gardé pour une page neuve", async () => {
+        let store = await freshPage();
+        await store.messagePerson(lea);
+        const key = store.directKey(lea.userId);
+        store.setDraft(key, "Premier message");
+        const sending = store.sendFirstMessage("Premier message");
+        expect(store.getState().drafts[key]).toBe("");
+        await vi.advanceTimersByTimeAsync(600);
+        await sending;
+        expect(store.getState().toast).toMatch(/^Message non envoyé\s: refusé$/);
+        expect(store.getState()).toMatchObject({ view: "direct", directDraft: lea, directSending: false });
+        expect(store.getState().drafts[key]).toBe("Premier message");
+        await typingPause();
+        expect(direct()).toEqual([{ person: lea, text: "Premier message" }]);
+
+        store = await freshPage();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.getState().drafts[key]).toBe("Premier message");
+      });
+
+      it("refus arrivé après un changement de compte : le texte ne va pas à l'autre", async () => {
+        const store = await freshPage();
+        await store.messagePerson(lea);
+        const key = store.directKey(lea.userId);
+        const sending = store.sendFirstMessage("Premier message");
+        await vi.advanceTimersByTimeAsync(100);
+        store.onSession({ kind: "loggedOut", error: null, kept: false });
+        store.onSession({ kind: "ready", userId: "@autre:demo", displayName: "Autre", avatar: null, verified: true });
+        await vi.advanceTimersByTimeAsync(600);
+        await sending;
+        expect(store.getState().drafts[key]).toBeUndefined();
+        expect(store.draftList(store.getState())).toEqual([]);
+      });
+    });
+
+    it("oublié à la fin de la session, avec la personne, sans écriture en attente (#1820)", async () => {
+      const store = await freshPage();
+      await store.messagePerson(lea);
+      const key = store.directKey(lea.userId);
+      store.setDraft(key, "Pas encore rangé");
+      store.onSession({ kind: "loggedOut", error: null, kept: false });
+      await typingPause();
+      expect(direct()).toEqual([]);
+      expect(store.getState().drafts[key]).toBeUndefined();
+      expect(store.getState().directPeople).toEqual({});
+      expect(store.getState().directDraft).toBeNull();
+    });
   });
 });
 

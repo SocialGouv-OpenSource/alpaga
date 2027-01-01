@@ -543,6 +543,10 @@ export interface State {
    * pleine largeur, ou une colonne centrée aux lignes plus courtes. Bureau seulement.
    */
   centered: boolean;
+  /** « Replier les images » (#1774) : une image ne montre que son nom et sa taille, sur cet ordinateur. */
+  foldImages: boolean;
+  /** Images repliées ou rouvertes une par une (#1774), par événement : ce choix passe avant le réglage. */
+  imageFolds: Record<string, boolean>;
   /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
   nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
@@ -600,6 +604,7 @@ const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
 const CENTERED_KEY = "alpaga.conversationCentree";
+const FOLD_IMAGES_KEY = "alpaga.imagesRepliees";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
@@ -881,6 +886,8 @@ let state: State = {
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
   centered: !IS_MOBILE && load<boolean>(CENTERED_KEY, false) === true,
+  foldImages: !IS_MOBILE && load<boolean>(FOLD_IMAGES_KEY, false) === true,
+  imageFolds: {},
   nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
@@ -1243,6 +1250,17 @@ export function setCentered(centered: boolean) {
   persist(CENTERED_KEY, centered);
 }
 
+/** « Replier les images » (#1774) : toutes, celles qu’on avait repliées ou rouvertes comprises. */
+export function setFoldImages(foldImages: boolean) {
+  setState({ foldImages, imageFolds: {} });
+  persist(FOLD_IMAGES_KEY, foldImages);
+}
+
+/** Replie ou rouvre une image (#1774), jusqu’à la fermeture d’Alpaga. */
+export function foldImage(eventId: string, folded: boolean) {
+  setState({ imageFolds: { ...state.imageFolds, [eventId]: folded } });
+}
+
 /** « Noms en couleur » (#1008), sur cet appareil. */
 export function setNameColors(nameColors: boolean) {
   setState({ nameColors });
@@ -1567,6 +1585,7 @@ function emptyAccount(): Partial<State> {
     versionsOf: null,
     viewing: null,
     downloaded: {},
+    imageFolds: {},
     composerFiles: {},
     uncleaned: null,
     uploadLimit: null,

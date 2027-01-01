@@ -22,8 +22,9 @@ use alpaga_moteur::{
     storage::{StoredSession, random_hex},
 };
 use alpaga_tui::{
+    brouillons::{brouillons_ecrits, garder_brouillon},
     canaux::{AUTRES, Canal},
-    etat::{Appli, Session, Zone, executer},
+    etat::{Appli, Brouillon, Session, Zone, executer},
     hote::{Evenement, Hote},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -900,6 +901,21 @@ async fn reel_liste_notifications_et_brouillon() {
     assert_eq!(tui.appli.brouillon, "à finir");
     tui.ctrl('u');
     tui.touche(KeyCode::Esc);
+
+    // Gardé pendant la frappe, puis effacé à l'envoi (#1821) : même si la seconde
+    // écriture passe la première, rien ne revient. Et la fermeture les attend.
+    let ecrire = |texte: &str| {
+        let brouillon = Brouillon { room_id: id.clone(), texte: texte.into(), ..Default::default() };
+        garder_brouillon(tui.service.clone(), brouillon)
+    };
+    let garde = async || tui.service.clone().draft_load(id.clone(), None).await.unwrap().map(|b| b.text);
+    tokio::spawn(ecrire("pendant la frappe"));
+    brouillons_ecrits().await;
+    assert_eq!(garde().await.as_deref(), Some("pendant la frappe"));
+    let (texte, efface) = (ecrire("en retard"), ecrire(""));
+    efface.await;
+    texte.await;
+    assert_eq!(garde().await, None);
 
     // Une mention de bob : le terminal sonne, le titre la compte.
     let mention = RoomMessageEventContent::text_plain("Alice, tu peux relire ?")

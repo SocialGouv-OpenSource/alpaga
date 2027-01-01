@@ -105,3 +105,52 @@ test("réponse dans un fil où l'on n'a pas participé : un point discret, effac
   await expect(lue).toBeVisible();
   await expect(lue.locator(".m-unread-dot")).toHaveCount(0);
 });
+
+test("réponse dans un fil : rien en sourdine, et le point revient une fois la sourdine levée (#1818)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}reponse-fil`);
+  const cafe = rangee(page, /^café(,|$)/);
+  await expect(cafe).toHaveAccessibleName(/nouvelles réponses dans un fil/);
+  /** Le niveau de notifications, sans ouvrir le canal : l'ouvrir effacerait le point. */
+  const regler = async (niveau: RegExp) => {
+    await appuiLong(page, cafe);
+    const options = page.getByRole("dialog", { name: "Options du canal" });
+    await expect(options).toBeVisible();
+    await page.mouse.up();
+    await options.getByRole("button", { name: /^Notifications/ }).tap();
+    const feuille = page.getByRole("dialog", { name: "Notifications de #café", exact: true });
+    await feuille.getByRole("radio", { name: niveau }).tap();
+    await expect(feuille.getByRole("radio", { name: niveau })).toBeChecked();
+    await feuille.getByRole("button", { name: "Fermer", exact: true }).tap();
+    await expect(feuille).toBeHidden();
+  };
+  await regler(/^Aucune \(sourdine\)/);
+  await expect(cafe).not.toHaveAccessibleName(/nouvelles réponses/);
+  await expect(cafe.locator(".m-unread-dot")).toHaveCount(0);
+  await regler(/^Par défaut/);
+  await expect(cafe).toHaveAccessibleName(/nouvelles réponses dans un fil/);
+  await expect(cafe.locator(".m-unread-dot")).toBeVisible();
+});
+
+test("réponse dans un fil : « Tout marquer comme lu » compte le canal, et efface son point (#1818)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}reponse-fil`);
+  const cafe = rangee(page, /^café(,|$)/);
+  await expect(cafe.locator(".m-unread-dot")).toBeVisible();
+  await ecranCanaux(page).getByRole("heading", { level: 1 }).getByRole("button").tap();
+  await page
+    .getByRole("dialog", { name: "Options de l’équipe" })
+    .getByRole("button", { name: "Tout marquer comme lu" })
+    .tap();
+  const fenetre = page.getByRole("alertdialog");
+  // Les quatre canaux non lus de la démo, et #café.
+  await expect(fenetre).toHaveAccessibleName("Marquer 5 canaux comme lus ?");
+  await fenetre.getByRole("button", { name: "Marquer comme lus" }).tap();
+  await expect(fenetre).toBeHidden();
+  await expect(cafe).toHaveAccessibleName("café");
+  await expect(cafe.locator(".m-unread-dot")).toHaveCount(0);
+});
