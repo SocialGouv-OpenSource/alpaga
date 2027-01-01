@@ -401,6 +401,7 @@ impl MatrixService {
                 reply_to: None,
                 poll: None,
                 location: None,
+                device_warning: None,
             },
         };
         Some((thread, latest))
@@ -590,6 +591,7 @@ mod tests {
                 reply_to: None,
                 poll: None,
                 location: None,
+                device_warning: None,
             },
         }
     }

@@ -17,7 +17,7 @@
 //! **Une panique** ferme l'app aussitôt (`panic = "abort"`) : le crochet écrit le
 //! rapport sur le disque, et il part au lancement suivant (`rapports/envoi.rs`). Un
 //! arrêt par le système (mémoire, pile dépassée) ne passe pas par le crochet : il n'est
-//! pas relevé.
+//! pas relevé. Au téléphone, c'est aussi la fin normale d'une app endormie.
 //!
 //! Ce module ne dépend pas de Tauri : la TUI le compile aussi (`moteur.rs`).
 
@@ -114,6 +114,8 @@ pub enum Kind {
     LocalStore,
     /// La liste des canaux ne démarre pas.
     RoomList,
+    /// Android : le processus qui affiche la page a planté ; l'app l'a rouverte (#1696).
+    WebviewCrash,
     /// Une erreur de la page.
     Page { origin: PageOrigin, name: PageErrorName },
 }
