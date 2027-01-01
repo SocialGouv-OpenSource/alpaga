@@ -1,0 +1,22 @@
+name: Essai 1647, appelé
+on:
+  workflow_call:
+    inputs:
+      plateforme:
+        type: string
+        default: ""
+permissions: {}
+jobs:
+  windows:
+    if: ${{ github.ref != 'refs/heads/main' && (!inputs.plateforme || inputs.plateforme == 'windows') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo windows
+  # La condition d'aujourd'hui, mot pour mot.
+  mac:
+    if: ${{ github.ref != 'refs/heads/main' && (!inputs.plateforme || inputs.plateforme == 'mac') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo mac

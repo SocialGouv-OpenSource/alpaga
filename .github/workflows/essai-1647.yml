@@ -1,0 +1,138 @@
+# Essai jetable (#1647) : après un secours, l'essai de mise à jour appelé est-il sauté ?
+name: Essai 1647, mise à jour après un secours
+on:
+  push:
+    branches: [essai/devops-1647-mise-a-jour]
+permissions: {}
+jobs:
+  premier-reussi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: echo bon
+  secours-reussi:
+    needs: premier-reussi
+    if: ${{ !cancelled() && (needs.premier-reussi.result == 'cancelled' || needs.premier-reussi.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo secours
+  macos-reussi:
+    needs: [premier-reussi, secours-reussi]
+    if: ${{ !cancelled() && (needs.premier-reussi.result == 'success' || needs.secours-reussi.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo assemblage
+  maj-reussi:
+    name: Mise à jour (reussi)
+    needs: macos-reussi
+    if: ${{ !cancelled() && needs.macos-reussi.result == 'success' }}
+    uses: ./.github/workflows/essai-1647-appele.yml
+    with:
+      plateforme: mac
+  maj-corrigee-reussi:
+    name: Mise à jour corrigée (reussi)
+    needs: macos-reussi
+    if: ${{ !cancelled() && needs.macos-reussi.result == 'success' }}
+    uses: ./.github/workflows/essai-1647-corrige.yml
+    with:
+      plateforme: mac
+  publication-reussi:
+    needs: [maj-reussi, maj-corrigee-reussi, macos-reussi]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          MAJ: ${{ needs.maj-reussi.result }}
+          CORRIGEE: ${{ needs.maj-corrigee-reussi.result }}
+        run: echo "reussi, condition d'aujourd'hui = $MAJ, corrigée = $CORRIGEE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  premier-echec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  secours-echec:
+    needs: premier-echec
+    if: ${{ !cancelled() && (needs.premier-echec.result == 'cancelled' || needs.premier-echec.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo secours
+  macos-echec:
+    needs: [premier-echec, secours-echec]
+    if: ${{ !cancelled() && (needs.premier-echec.result == 'success' || needs.secours-echec.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo assemblage
+  maj-echec:
+    name: Mise à jour (echec)
+    needs: macos-echec
+    if: ${{ !cancelled() && needs.macos-echec.result == 'success' }}
+    uses: ./.github/workflows/essai-1647-appele.yml
+    with:
+      plateforme: mac
+  maj-corrigee-echec:
+    name: Mise à jour corrigée (echec)
+    needs: macos-echec
+    if: ${{ !cancelled() && needs.macos-echec.result == 'success' }}
+    uses: ./.github/workflows/essai-1647-corrige.yml
+    with:
+      plateforme: mac
+  publication-echec:
+    needs: [maj-echec, maj-corrigee-echec, macos-echec]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          MAJ: ${{ needs.maj-echec.result }}
+          CORRIGEE: ${{ needs.maj-corrigee-echec.result }}
+        run: echo "echec, condition d'aujourd'hui = $MAJ, corrigée = $CORRIGEE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  premier-delai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: sleep 200
+  secours-delai:
+    needs: premier-delai
+    if: ${{ !cancelled() && (needs.premier-delai.result == 'cancelled' || needs.premier-delai.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo secours
+  macos-delai:
+    needs: [premier-delai, secours-delai]
+    if: ${{ !cancelled() && (needs.premier-delai.result == 'success' || needs.secours-delai.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo assemblage
+  maj-delai:
+    name: Mise à jour (delai)
+    needs: macos-delai
+    if: ${{ !cancelled() && needs.macos-delai.result == 'success' }}
+    uses: ./.github/workflows/essai-1647-appele.yml
+    with:
+      plateforme: mac
+  maj-corrigee-delai:
+    name: Mise à jour corrigée (delai)
+    needs: macos-delai
+    if: ${{ !cancelled() && needs.macos-delai.result == 'success' }}
+    uses: ./.github/workflows/essai-1647-corrige.yml
+    with:
+      plateforme: mac
+  publication-delai:
+    needs: [maj-delai, maj-corrigee-delai, macos-delai]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          MAJ: ${{ needs.maj-delai.result }}
+          CORRIGEE: ${{ needs.maj-corrigee-delai.result }}
+        run: echo "delai, condition d'aujourd'hui = $MAJ, corrigée = $CORRIGEE" | tee -a "$GITHUB_STEP_SUMMARY"
