@@ -17,7 +17,9 @@ de description à la version publiée.
 
 - **Fils de discussion.** « Mes fils » se remplit sans que vous ayez à ouvrir vos canaux un à un : Alpaga y cherche parmi les 100 fils les plus récents de chaque canal.
   - Sur ordinateur comme au téléphone, un petit point signale un canal où un fil auquel vous n’avez pas participé a reçu de nouvelles réponses.
+  - Sur ordinateur, « Voir dans le canal », en haut d’un fil, ouvre le canal sur le message qui a lancé ce fil.
 - **Images.** Une image ouverte en grand se voit en entier, même plus haute que la fenêtre, sur ordinateur comme au téléphone. Sur Mac, les boutons de la fenêtre ne recouvrent plus le nom du fichier.
+- **Brouillons.** Le premier message d’une nouvelle conversation directe est gardé si Alpaga se ferme avant l’envoi : vous le retrouvez dans « Brouillons ».
 - **Recherche.** Sous Windows, avec le Narrateur, vous pouvez de nouveau taper dans « Aller à ou rechercher » (Ctrl K).
 - **Longs canaux.** Dans un canal dont vous avez remonté l’historique, les nouveaux messages s’affichent plus vite.
 - **En cas d’erreur.** Si une partie d’Alpaga rencontre une erreur, le reste continue de fonctionner, et « Réessayer » la réaffiche.
