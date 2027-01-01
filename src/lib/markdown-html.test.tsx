@@ -159,6 +159,7 @@ describe("rendu", () => {
   let root: Root;
 
   beforeEach(() => {
+    vi.useFakeTimers();
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement("div");
     root = createRoot(container);
@@ -167,6 +168,9 @@ describe("rendu", () => {
   afterEach(() => {
     act(() => root.unmount());
     vi.restoreAllMocks();
+    // « Code copié. » s'efface 6 s plus tard : rien ne reste en attente à la fin du fichier (#1787).
+    vi.clearAllTimers();
+    vi.useRealTimers();
   });
 
   it("pastille : le nom vient de l'identifiant, jamais du texte du lien (#95)", async () => {
