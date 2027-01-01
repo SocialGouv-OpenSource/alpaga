@@ -610,6 +610,12 @@ async fn set_channel_section(service: Service<'_>, room_id: String, target: Stri
     service.set_channel_section(room_id, target).await.map_err(fail)
 }
 
+/// Masque une conversation privée de la liste, ou l'y remet (#1825).
+#[tauri::command]
+async fn set_conversation_hidden(service: Service<'_>, room_id: String, hidden: bool) -> Result<(), String> {
+    service.set_conversation_hidden(room_id, hidden).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn set_notify_mode(service: Service<'_>, room_id: String, mode: Option<NotifyMode>) -> Result<bool, String> {
     service.set_notify_mode(room_id, mode).await.map_err(fail)
@@ -1352,6 +1358,7 @@ pub fn run() {
             delete_section,
             set_section_order,
             set_channel_section,
+            set_conversation_hidden,
             set_notify_mode,
             set_room_mention_ignored,
             notify_keywords,

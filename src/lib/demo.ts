@@ -2598,6 +2598,13 @@ export function createDemoBackend(): Backend {
       placeIn(roomId, target);
       later(emitRooms);
     },
+    setConversationHidden: async (roomId, hidden) => {
+      await pause(300);
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("canal introuvable");
+      c.hidden = hidden;
+      later(emitRooms);
+    },
     setNotifyMode: async (roomId, mode) => {
       await pause(300);
       const c = channels.find((x) => x.id === roomId);

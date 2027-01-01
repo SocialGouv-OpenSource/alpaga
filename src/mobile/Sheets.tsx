@@ -11,6 +11,7 @@ import {
   IconBellOff,
   IconBookmark,
   IconCheck,
+  IconClose,
   IconClock,
   IconCopy,
   IconForward,
@@ -51,6 +52,7 @@ import {
   askReport,
   askVersions,
   canForward,
+  canHide,
   canReport,
   canSeeVersions,
   canCreateChannels,
@@ -84,6 +86,7 @@ import {
   savedKey,
   sectionOrderOf,
   setChannelUnread,
+  setConversationHidden,
   setNotifyMode,
   setPinned,
   setRoomMentionIgnored,
@@ -674,6 +677,14 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
           icon={<IconSettings size={20} />}
           label={isDirect(c) ? "Paramètres" : "Paramètres du canal"}
           onClick={() => openModal("settings", c.id)}
+        />
+      )}
+      {/* On n’en sort pas : elle revient au message suivant (#1825). */}
+      {canHide(c) && (
+        <Action
+          icon={<IconClose size={20} />}
+          label="Masquer de la liste"
+          onClick={() => void setConversationHidden(c.id, true)}
         />
       )}
       {!c.invited && (

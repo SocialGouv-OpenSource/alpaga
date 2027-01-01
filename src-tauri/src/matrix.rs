@@ -154,6 +154,9 @@ mod files_tests;
 mod formatting_tests;
 #[cfg(test)]
 mod group_tests;
+mod hidden;
+#[cfg(test)]
+mod hidden_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -1123,11 +1126,14 @@ impl MatrixService {
             }
         });
         let refresh = self.rooms_refresh.clone();
-        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>| {
+        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>, room: Room| {
             let refresh = refresh.clone();
             async move {
-                if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.tag") {
-                    refresh.notify_one();
+                match event.get_field::<String>("type").ok().flatten().as_deref() {
+                    Some("m.tag") => refresh.notify_one(),
+                    // Masquée ou remise depuis un autre appareil (#1825).
+                    Some(hidden::HIDDEN_EVENT) => refresh.room(room.room_id().as_str()),
+                    _ => {}
                 }
             }
         });
@@ -2704,8 +2710,9 @@ impl MatrixService {
                 && counts.notification_count > 0
                 && counts.notification_count > receipts::unread_state_notifications(client, room).await;
             let local_rule = local_access_rule(room).await;
-            let channel = Channel {
+            let mut channel = Channel {
                 section,
+                hidden: false,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
@@ -2747,6 +2754,11 @@ impl MatrixService {
                 id: id.clone(),
                 replaced_by: None,
             };
+            // Masquée de la liste (#1825), sauf si quelque chose y attend l'agent.
+            if matches!(channel.kind, "dm" | "group") && !channel.invited {
+                let waiting = channel.unread || channel.mentions > 0;
+                channel.hidden = hidden::is_hidden(room, waiting).await;
+            }
             rows.keep(id, fingerprint, local_rule, channel.clone());
             channels.push(channel);
         }
