@@ -84,10 +84,11 @@ impl Appli {
         toutes.extend(citees);
         self.revenus.insert(lieu.clone(), tete);
         if ici {
-            // La liste des mentions sait où commence le nom tapé : il a reculé, sauf
-            // dans un texte déjà revenu, qui reste en tête.
+            // La liste des mentions sait où commence le nom tapé : il a reculé. Dans un
+            // texte déjà revenu, elle se ferme : choisir effacerait ce qui vient d'arriver.
             let recule = tape.len() - depuis.len();
-            if let Some(proposition) = self.proposition.as_mut().filter(|p| p.debut >= recule) {
+            self.proposition = self.proposition.take().filter(|p| p.debut >= recule);
+            if let Some(proposition) = self.proposition.as_mut() {
                 proposition.debut = (proposition.debut + entier.len()).saturating_sub(tape.len());
             }
             self.brouillon = entier;
@@ -290,12 +291,11 @@ mod tests {
         let debut = appli.proposition.as_ref().unwrap().debut;
         assert_eq!(&appli.brouillon[debut..], "@cam");
 
-        // Le nom est dans un texte déjà revenu : il reste en tête, et n'a pas bougé.
+        // Dans un texte déjà revenu, elle se ferme : choisir un nom effacerait le suivant.
         let mut appli = ouverte();
         appli.rendre_le_texte(Brouillon { room_id: "!s".into(), texte: "voir @cam".into(), ..Default::default() });
         appli.proposition = Some(crate::mentionner::Proposition { debut: 5, ..Default::default() });
         appli.rendre_le_texte(Brouillon { room_id: "!s".into(), texte: "à l'été 27".into(), ..Default::default() });
-        let debut = appli.proposition.as_ref().unwrap().debut;
-        assert!(appli.brouillon[debut..].starts_with("@cam\n\n"));
+        assert_eq!((appli.brouillon.as_str(), appli.proposition), ("voir @cam\n\nà l'été 27", None));
     }
 }
