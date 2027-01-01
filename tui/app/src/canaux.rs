@@ -96,7 +96,7 @@ impl Canal {
         self.kind == EQUIPE
     }
 
-    fn dans(&self, equipe: &str) -> bool {
+    pub(crate) fn dans(&self, equipe: &str) -> bool {
         self.direct()
             || self.est_une_equipe()
             || if equipe == AUTRES { self.team_ids.is_empty() } else { self.team_ids.iter().any(|t| t == equipe) }
