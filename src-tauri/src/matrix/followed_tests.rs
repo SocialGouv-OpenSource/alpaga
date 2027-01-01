@@ -12,7 +12,7 @@ use matrix_sdk::{
         mocks::MatrixMockServer,
         wiremock::{
             Mock, ResponseTemplate,
-            matchers::{method, path, path_regex, query_param},
+            matchers::{method, path, path_regex, query_param, query_param_is_missing},
         },
     },
 };
@@ -119,18 +119,17 @@ async fn un_fil_suivi_sur_un_autre_appareil_entre_dans_mes_fils() {
     assert_eq!(thread(&update, ROOT)["root"]["thread"]["count"], 2);
     assert_eq!(roots_asked(&server).await, asked);
 
-    // Une réponse de plus le ramène parmi les fils récents de tous.
+    // Une réponse de plus le ramène parmi les fils récents de tous. Cette page-là se
+    // demande sans `include` : « all » est la valeur par défaut, que le SDK n'écrit pas.
     drop(listed);
-    for (include, chunk) in
-        [("participated", json!([])), ("all", json!([thread_root(ROOT, "Qui vient ?", 3, "$redit", OTHER, 70)]))]
-    {
-        Mock::given(method("GET"))
-            .and(path_regex(r"^/_matrix/client/v1/rooms/[^/]+/threads$"))
-            .and(query_param("include", include))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": chunk })))
-            .mount(server.server())
-            .await;
-    }
+    let page = || Mock::given(method("GET")).and(path_regex(r"^/_matrix/client/v1/rooms/[^/]+/threads$"));
+    let chunk = |roots: Value| ResponseTemplate::new(200).set_body_json(json!({ "chunk": roots }));
+    page().and(query_param("include", "participated")).respond_with(chunk(json!([]))).mount(server.server()).await;
+    page()
+        .and(query_param_is_missing("include"))
+        .respond_with(chunk(json!([thread_root(ROOT, "Qui vient ?", 3, "$redit", OTHER, 70)])))
+        .mount(server.server())
+        .await;
     bench.service.clone().refresh_participated(ROOM.into()).await.unwrap();
     assert_eq!(thread(&participated(&bench).await, ROOT)["root"]["thread"]["count"], 3);
     assert_eq!(roots_asked(&server).await, asked);
@@ -197,6 +196,17 @@ async fn ecrire_dans_un_fil_le_fait_suivre_de_nouveau() {
     let bench = messages_tests::session_with_room(&server).await;
     let choices =
         |followed: bool| json!({ "threads": [{ "room_id": CHANNEL, "event_id": ROOT, "followed": followed }] });
+    // Pour répondre dans un fil qu'il n'a pas, le SDK demande d'abord le message qui l'a lancé.
+    for root in ["$autre-fil", ROOT] {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r"/rooms/[^/]+/event/(%24|\$){}$", &root[1..])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "type": "m.room.message", "sender": OTHER, "event_id": root, "origin_server_ts": 1, "room_id": CHANNEL,
+                "content": { "msgtype": "m.text", "body": "Qui vient ?" },
+            })))
+            .mount(server.server())
+            .await;
+    }
     refuse_writes(&server, 1).await;
     serve_choices(&server, &choices(false)).await;
     sync_follows(&bench, &server, "s2", &choices(false)).await;
