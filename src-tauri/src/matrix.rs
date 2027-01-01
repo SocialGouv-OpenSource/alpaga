@@ -2360,16 +2360,21 @@ impl MatrixService {
             self.note_fermeture("blocage d'essai");
             std::future::pending::<()>().await;
         }
-        if let Some(active) = self.active.lock().await.take() {
+        if let Some(mut active) = self.active.lock().await.take() {
             self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
             active.stop_timelines();
+            // Une tâche en plein travail ne s'arrête qu'à sa prochaine attente. Sans sa fin,
+            // l'app fermée envoie encore un état, que l'essai prend pour celui de l'app
+            // rouverte (#1861).
+            self.note_fermeture("fin des tâches");
+            for task in std::mem::take(&mut active.tasks) {
+                let _ = task.await;
+            }
             self.note_fermeture("fin des tâches de session");
             self.end_session_tasks().await;
-            #[cfg(all(desktop, not(sans_tauri)))]
-            let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
             self.note_fermeture("digest.halt");
             #[cfg(all(desktop, not(sans_tauri)))]
