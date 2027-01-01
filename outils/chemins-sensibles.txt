@@ -2,7 +2,8 @@
 #
 # Une version qui touche l'un d'eux change la connexion, la session, le chiffrement, les
 # données gardées sur l'appareil, la mise à jour automatique, le programme qu'Alpaga
-# télécharge et lance, ou ce que la synthèse envoie à un service de modèles.
+# télécharge et lance, ce que la synthèse envoie à un service de modèles, ou ce qu'un rapport
+# d'erreur envoie.
 # `outils/chemins-sensibles.sh` lit cette liste et dit ce qui a changé depuis le dernier
 # tag ; le workflow « Chemins sensibles » l'écrit dans la PR de version.
 #
@@ -94,6 +95,9 @@ vite.config.ts
 package-lock.json ~ (matrix-js-sdk|matrix-widget-api|livekit|webrtc-adapter)
 src-tauri/tauri.macos.conf.json
 package.json ~ "(matrix-js-sdk|matrix-widget-api|livekit-client)"
+
+[Rapports d'erreur : ce qui part de chez l'agent]
+src-tauri/src/rapports.rs
 
 [Contenu reçu]
 # La copie de ruma-html : prise dans un dossier, elle n'a pas de version suivie dans Cargo.lock.
