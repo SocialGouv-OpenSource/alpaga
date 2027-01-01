@@ -1508,13 +1508,13 @@ export async function followThread(roomId: string, rootId: string, followed: boo
     if (followsPending === 1) showFollows(list);
     notify(
       followed
-        ? "Vous suivez ce fil : ses réponses se voient dans « Mes fils »."
+        ? "Vous suivez ce fil : ses réponses se voient dans « Mes fils »."
         : "Vous ne suivez plus ce fil. Une mention vous préviendra toujours.",
     );
   } catch (e) {
     if (turn !== followTurn) return;
     followsStale = true;
-    notify(`Votre choix n’a pas été enregistré : ${errorText(e)}`);
+    notify(`Votre choix n’a pas été enregistré : ${errorText(e)}`);
   } finally {
     if (turn === followTurn) {
       followsPending -= 1;

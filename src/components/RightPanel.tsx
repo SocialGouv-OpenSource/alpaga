@@ -273,8 +273,8 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
             className="btn-link rhs-action"
             title={
               followed
-                ? "Retirer ce fil de « Mes fils » ; une mention vous préviendra toujours"
-                : "Voir ses réponses dans « Mes fils », sans y écrire"
+                ? "Retirer ce fil de « Mes fils » ; une mention vous préviendra toujours"
+                : "Voir ses réponses dans « Mes fils », sans y écrire"
             }
             onClick={() => void followThread(roomId, rootId, !followed)}
           >
