@@ -20,20 +20,24 @@ use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
+    adresses::Adresses,
     alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
+    copier::Copie,
     depart::Depart,
+    envois,
     epingles::{self, EpinglesConnus, VueEpingles},
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
-    hote::Evenement,
+    hote::{self, Evenement},
     inviter::{self, Inviter},
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
     page::{Attente, Haut},
+    panne::{self, Panne},
     partages::{self, Connus, Partages},
     rapports::{self, RAPPORTS, Rapports},
     saisie::Signal,
@@ -122,6 +126,16 @@ pub enum Session {
     },
 }
 
+impl Session {
+    /// Le compte ouvert.
+    pub(crate) fn compte(&self) -> Option<&str> {
+        match self {
+            Session::Ready { user_id, .. } => Some(user_id),
+            _ => None,
+        }
+    }
+}
+
 /// Étape de la vérification de cette session depuis un autre appareil, comme
 /// le moteur l'envoie (`VerificationUpdate`, événement `verification`).
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -187,6 +201,8 @@ pub enum Action {
         room_id: String,
         event_id: String,
     },
+    /// Ouvre ce lien d'un message dans le navigateur (#1765).
+    OuvrirLeLien(Url),
     /// Canal ouvert autour d'un message : charge les suivants.
     Avancer {
         room_id: String,
@@ -464,7 +480,7 @@ pub struct Brouillon {
 }
 
 /// Une zone de saisie : un canal, ou un de ses fils.
-type Lieu = (String, Option<String>);
+pub(crate) type Lieu = (String, Option<String>);
 
 /// Le message à supprimer, tant que la confirmation est affichée (#932).
 #[derive(Clone, Debug, PartialEq)]
@@ -479,12 +495,16 @@ pub struct Suppression {
 /// texte, pour réessayer.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
-struct Refus {
-    avis: String,
-    edition: Option<Edition>,
-    texte: String,
+pub(crate) struct Refus {
+    pub avis: String,
+    pub edition: Option<Edition>,
+    pub texte: String,
     /// Une réponse citée qui n'est pas partie (#1216).
-    reponse: Option<ReponseCitee>,
+    pub reponse: Option<ReponseCitee>,
+    /// Un message qui n'est pas parti (#1627).
+    pub message: Option<Brouillon>,
+    /// Le compte qui l'a écrit : son texte ne revient pas chez un autre.
+    pub auteur: Option<String>,
 }
 
 /// Une nouvelle conversation directe (#934), comme « Nouveau message » du
@@ -570,7 +590,7 @@ impl Aller {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListeFils {
     pub fils: Vec<FilSuivi>,
-    /// Le fil choisi au clavier.
+    /// Le fil choisi au clavier, parmi ceux de l'équipe ouverte (#1650).
     pub choisi: usize,
     /// Le moteur parcourt encore les salons : la liste peut s'allonger.
     pub en_cours: bool,
@@ -705,6 +725,8 @@ pub struct Appli {
     pub tenu: Option<Tenu>,
     /// Le message en cours d'écriture.
     pub brouillon: String,
+    /// Ce qui reste derrière le curseur, en octets (#1763) : voir `curseur.rs`.
+    pub(crate) derriere: usize,
     /// Les personnes que le message en cours mentionne (#1118).
     pub citees: Vec<Citee>,
     /// La mention qui se tape, et les membres du canal (#1118).
@@ -734,12 +756,17 @@ pub struct Appli {
     pub(crate) attendu: Option<Attendu>,
     /// « Voter », sur un sondage choisi (#948).
     pub vote: Option<Vote>,
+    /// Le choix d'un lien à ouvrir, et ce qui part au presse-papiers (#1765).
+    pub(crate) adresses: Option<Adresses>,
+    pub copie: Option<Copie>,
     /// « Créer un sondage », ouvert par Ctrl+P (#1075).
     pub creation: Option<Creation>,
     /// « Clore ce sondage ? » (#1075).
     pub cloture: Option<Cloture>,
     /// Signaler aux autres qu'on écrit : coupé par défaut (#1076).
     pub signal: Signal,
+    /// La synchronisation coupée, ou qui reprend (#1764).
+    pub panne: Panne,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
     /// Inviter dans un canal : « i », ou Tab parmi les membres (#1625).
@@ -752,6 +779,11 @@ pub struct Appli {
     pub(crate) epingles: EpinglesConnus,
     /// Le canal ouvert, et qui y écrit en ce moment (#947).
     pub(crate) ecrivent: (String, Vec<String>),
+    /// Les messages qui attendent leur tour depuis assez longtemps pour le dire,
+    /// comptés par conversation (#1627).
+    pub(crate) envois: HashMap<Lieu, usize>,
+    /// Les textes refusés déjà revenus en tête d'une saisie (#1627).
+    pub(crate) revenus: HashMap<Lieu, String>,
     /// Les rappels et les messages enregistrés, ouverts par « g » (#944).
     pub gardes: Option<Gardes>,
     /// « Me le rappeler », sur un message choisi (#944).
@@ -825,6 +857,7 @@ impl Appli {
             tenu: None,
             fil_ouvert: None,
             brouillon: String::new(),
+            derriere: 0,
             citees: Vec::new(),
             proposition: None,
             mentionnables: None,
@@ -842,9 +875,12 @@ impl Appli {
             alertes: None,
             rapports: Rapports::default(),
             vote: None,
+            adresses: None,
+            copie: None,
             creation: None,
             cloture: None,
             signal: Signal::default(),
+            panne: Panne::default(),
             membres: None,
             partages: None,
             fichiers_connus: Connus::default(),
@@ -852,6 +888,8 @@ impl Appli {
             inviter: None,
             epingles: EpinglesConnus::default(),
             ecrivent: Default::default(),
+            envois: HashMap::new(),
+            revenus: HashMap::new(),
             gardes: None,
             rappel: None,
             echus: Vec::new(),
@@ -887,8 +925,7 @@ impl Appli {
             };
         }
         if nom == AVIS {
-            self.refus(json);
-            return None;
+            return self.refus(json);
         }
         if nom == BROUILLON {
             self.brouillon_garde(json);
@@ -922,7 +959,6 @@ impl Appli {
                         // Non lus d'abord ; sinon l'ordre du moteur, le plus récent d'abord.
                         fils.sort_by_key(|f| !f.unread);
                         liste.fils = fils;
-                        liste.choisi = liste.choisi.min(liste.fils.len().saturating_sub(1));
                         liste.en_cours = recus.loading;
                         liste.recue = true;
                     }
@@ -1016,6 +1052,10 @@ impl Appli {
             self.verdict_recu(json);
             return None;
         }
+        if nom == envois::ATTENTE {
+            self.attente_recue(json);
+            return None;
+        }
         if nom == membres::ECRIVENT {
             self.ecrivent_recus(json);
             return None;
@@ -1038,9 +1078,20 @@ impl Appli {
             }
             return self.suivre_la_saisie(Self::ouvrir_l_attendu);
         }
+        if nom == panne::STATUT {
+            self.panne.statut(json, Instant::now());
+            return None;
+        }
+        if nom == panne::REPRISE {
+            self.panne.reprise(json, Instant::now());
+            return None;
+        }
         if nom == "session" {
             match serde_json::from_str::<Session>(json) {
                 Ok(session) => {
+                    if matches!(session, Session::LoggedOut { .. } | Session::LoggingIn { .. }) {
+                        self.panne = Panne::default();
+                    }
                     if !matches!(session, Session::LoggingIn { .. }) {
                         self.saisie.clear();
                         self.erreur = None;
@@ -1075,6 +1126,8 @@ impl Appli {
                         self.alertes = None;
                         self.rapports.ouverte = false;
                         self.vote = None;
+                        self.adresses = None;
+                        self.copie = None;
                         self.creation = None;
                         self.cloture = None;
                         self.signal.fin();
@@ -1085,6 +1138,8 @@ impl Appli {
                         self.vue_epingles = None;
                         self.epingles = EpinglesConnus::default();
                         self.ecrivent = Default::default();
+                        self.envois.clear();
+                        self.revenus.clear();
                         self.gardes = None;
                         self.rappel = None;
                         self.echus.clear();
@@ -1167,9 +1222,24 @@ impl Appli {
         let avant = self.lieu();
         let texte_avant = self.brouillon.clone();
         let edition_avant = self.edition.is_some();
+        let curseur_avant = self.curseur();
         let en_cours = self.brouillon_en_cours();
         let action = geste(self);
         let apres = self.lieu();
+        // Un autre texte a le curseur à la fin.
+        if avant != apres || edition_avant != self.edition.is_some() || self.brouillon.is_empty() {
+            self.derriere = 0;
+        }
+        // La modification finie, un texte refusé entre-temps reprend la saisie (#1627).
+        if edition_avant
+            && self.edition.is_none()
+            && avant == apres
+            && self.brouillon.is_empty()
+            && let Some(b) = apres.as_ref().and_then(|lieu| self.brouillons.get(lieu))
+        {
+            self.brouillon = b.texte.clone();
+            self.citees = b.citees.clone();
+        }
         let garder = if avant == apres {
             // Rien d'autre à garder que la fin d'un brouillon déjà gardé.
             self.brouillon_en_cours().filter(|b| b.texte.is_empty())
@@ -1183,6 +1253,10 @@ impl Appli {
         let reste_ici = avant == apres;
         let change = self.brouillon != texte_avant;
         let signal = self.signaler_la_saisie(reste_ici && change, reste_ici);
+        // Le curseur a quitté le nom qui se tapait.
+        if !change && self.curseur() != curseur_avant {
+            self.proposition = None;
+        }
         let membres = self.suivre_la_mention(change, reste_ici && edition_avant == self.edition.is_some());
         if !reste_ici && let Some(b) = apres.and_then(|lieu| self.brouillons.get(&lieu)) {
             self.brouillon = b.texte.clone();
@@ -1305,6 +1379,9 @@ impl Appli {
         }
         if ouverte && self.rappel.is_some() {
             return self.touche_rappel(cle);
+        }
+        if ouverte && self.adresses.is_some() {
+            return self.touche_adresses(cle);
         }
         if ouverte && self.vote.is_some() {
             return self.touche_vote(cle);
@@ -1754,38 +1831,6 @@ impl Appli {
         }
     }
 
-    /// La vue « Fils » : ↑ ↓ choisissent, Entrée ouvre le fil dans son canal.
-    fn touche_fils(&mut self, cle: KeyEvent) -> Option<Action> {
-        let liste = self.fils.as_mut()?;
-        match cle.code {
-            KeyCode::Esc => {
-                self.fils = None;
-                None
-            }
-            KeyCode::Up => {
-                liste.choisi = liste.choisi.saturating_sub(1);
-                None
-            }
-            KeyCode::Down => {
-                if liste.choisi + 1 < liste.fils.len() {
-                    liste.choisi += 1;
-                }
-                None
-            }
-            KeyCode::Enter => {
-                let fil = liste.fils.get(liste.choisi)?;
-                let resultat = Resultat {
-                    room_id: fil.room_id.clone(),
-                    thread_root: Some(fil.root.event_id.clone()?),
-                    ..Default::default()
-                };
-                self.fils = None;
-                self.ouvrir_resultat(resultat)
-            }
-            _ => None,
-        }
-    }
-
     /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil, sur le
     /// message trouvé (#1215). La liste passe à une équipe qui montre ce canal.
     pub(crate) fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
@@ -2025,7 +2070,7 @@ impl Appli {
             (vue.room_id.clone(), vue.thread_root.clone())
         };
         // La liste des mentions, si elle est affichée, prend ses touches (#1118).
-        if self.touche_mention(cle) {
+        if self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
             return None;
         }
         match cle.code {
@@ -2115,10 +2160,6 @@ impl Appli {
             KeyCode::PageUp => self.tourner_la_page(true),
             KeyCode::PageDown => self.tourner_la_page(false),
             KeyCode::Char('d') if ctrl && !dans_un_fil => self.au_direct(),
-            KeyCode::Backspace => {
-                self.brouillon.pop();
-                None
-            }
             // Échap garde le brouillon (#940) : Ctrl+U l'efface.
             KeyCode::Char('u') if ctrl => {
                 self.brouillon.clear();
@@ -2168,6 +2209,16 @@ impl Appli {
                 self.proposer_la_cloture();
                 None
             }
+            // Ouvrir son lien, copier son texte ou le lien vers lui (#1765).
+            KeyCode::Char('o') if !ctrl && self.en_main().is_some_and(Message::a_un_lien) => self.ouvrir_un_lien(),
+            KeyCode::Char('c') if !ctrl && self.en_main().is_some_and(Message::copiable) => {
+                self.copier_le_texte();
+                None
+            }
+            KeyCode::Char('l') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.copier_le_lien(&room_id);
+                None
+            }
             KeyCode::Char('a') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
                 self.citer();
                 None
@@ -2199,7 +2250,7 @@ impl Appli {
                 None
             }
             KeyCode::Char(c) if !ctrl => {
-                self.brouillon.push(c);
+                self.ecrire_au_curseur(c.encode_utf8(&mut [0; 4]));
                 None
             }
             _ => None,
@@ -2255,16 +2306,21 @@ impl Appli {
     }
 
     /// Un refus du moteur : il s'affiche, et une modification refusée revient
-    /// dans la saisie si le canal est encore là et que rien ne s'y écrit.
-    fn refus(&mut self, json: &str) {
-        let Ok(refus) = serde_json::from_str::<Refus>(json) else { return };
+    /// dans la saisie si le canal est encore là et que rien ne s'y écrit. Rend le
+    /// brouillon à garder, si un message refusé revient ailleurs qu'à l'écran.
+    fn refus(&mut self, json: &str) -> Option<Action> {
+        let refus = serde_json::from_str::<Refus>(json).ok()?;
         self.info = None;
         self.avis = Some(refus.avis);
         self.attendu = None;
-        if let Some(reponse) = refus.reponse {
-            self.reponse_refusee(reponse);
+        let le_mien = refus.auteur.as_deref() == self.session.compte();
+        if let Some(reponse) = refus.reponse.filter(|_| le_mien) {
+            return self.reponse_refusee(reponse);
         }
-        let Some(edition) = refus.edition else { return };
+        if let Some(message) = refus.message.filter(|_| le_mien) {
+            return self.rendre_le_texte(message);
+        }
+        let edition = refus.edition?;
         let affiche = self
             .vue_active()
             .is_some_and(|vue| vue.room_id == edition.room_id && vue.thread_root == edition.thread_root);
@@ -2272,6 +2328,7 @@ impl Appli {
             self.brouillon = refus.texte;
             self.edition = Some(edition);
         }
+        None
     }
 
     /// Le message choisi au clavier dans le canal ou le fil affiché.
@@ -2341,7 +2398,7 @@ impl Appli {
         self.canal = Some(canaux[la].id.clone());
     }
 
-    fn changer_d_equipe(&mut self, pas: isize) {
+    pub(crate) fn changer_d_equipe(&mut self, pas: isize) {
         let equipes = self.salons.equipes();
         if equipes.is_empty() {
             return;
@@ -2415,6 +2472,7 @@ impl Appli {
             || self.vue_epingles.is_some()
             || self.rappel.is_some()
             || self.vote.is_some()
+            || self.adresses.is_some()
             || self.cloture.is_some()
         {
             return None;
@@ -2428,7 +2486,7 @@ impl Appli {
             return None;
         }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
-            self.brouillon.push_str(texte);
+            self.ecrire_au_curseur(texte);
             return None;
         }
         if !matches!(self.session, Session::LoggingIn { .. }) {
@@ -2513,7 +2571,7 @@ fn rendre_les_mots(retour: &UnboundedSender<Evenement>, mots: anyhow::Result<Vec
 }
 
 /// Une nouvelle à dire en bas de l'écran.
-fn informer(retour: &UnboundedSender<Evenement>, texte: &str) {
+pub(crate) fn informer(retour: &UnboundedSender<Evenement>, texte: &str) {
     let _ = retour.send(Evenement { nom: INFO.to_owned(), json: texte.to_owned() });
 }
 
@@ -2540,7 +2598,7 @@ fn rendre_les_gardes(
 }
 
 /// Un refus du moteur, à dire à l'écran.
-fn prevenir(retour: &UnboundedSender<Evenement>, refus: &Refus) {
+pub(crate) fn prevenir(retour: &UnboundedSender<Evenement>, refus: &Refus) {
     let json = serde_json::to_string(refus).unwrap_or_default();
     let _ = retour.send(Evenement { nom: AVIS.to_owned(), json });
 }
@@ -2548,6 +2606,16 @@ fn prevenir(retour: &UnboundedSender<Evenement>, refus: &Refus) {
 /// Confie une action au moteur. Les erreurs arrivent par l'état de la session,
 /// ou par [`AVIS`].
 pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, action: Action) {
+    // Un message prend sa place ici, avant sa tâche : deux tâches peuvent s'inverser (#1627).
+    if let Some(action) = envois::lancer(service, retour, action) {
+        confier(service, retour, action);
+    }
+}
+
+/// Les actions qui ne sont pas des messages. À part d'[`executer`] : sans
+/// optimisation, cette fonction prend une grande pile, qui s'ajouterait à celle
+/// des envois.
+fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, action: Action) {
     let service = service.clone();
     match action {
         Action::Suite(actions) => {
@@ -2727,25 +2795,6 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                         );
                     }
                 }
-            });
-        }
-        Action::EnvoyerUneAction { room_id, thread_root, texte } => {
-            tokio::spawn(async move {
-                if let Err(e) = service.send_emote(room_id, thread_root, texte).await {
-                    tracing::warn!("envoi : {e:#}");
-                }
-            });
-        }
-        Action::CreerUnSondage(creation) => {
-            let retour = retour.clone();
-            tokio::spawn(async move {
-                let (question, reponses, max) = creation.a_envoyer();
-                let fait = service.poll_create(creation.room_id, question, reponses, creation.visibles, max).await;
-                let refus = fait.err().map(|e| {
-                    tracing::warn!("sondage : {e:#}");
-                    format!("Sondage non envoyé : {e}")
-                });
-                let _ = retour.send(Evenement { nom: sondages::CREE.to_owned(), json: refus.unwrap_or_default() });
             });
         }
         Action::Clore(Cloture { room_id, thread_root, event_id, .. }) => {
@@ -3054,6 +3103,12 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
             });
         }
+        Action::OuvrirLeLien(url) => {
+            if let Err(e) = hote::ouvrir(url.as_str()) {
+                tracing::warn!("lien : {e:#}");
+                prevenir(retour, &Refus { avis: format!("Lien non ouvert : {e}"), ..Default::default() });
+            }
+        }
         Action::Avancer { room_id } => {
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_paginate_forward(room_id).await {
@@ -3061,63 +3116,17 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
                 }
             });
         }
-        Action::AuDirect { room_id, puis } => {
-            let retour = retour.clone();
-            tokio::spawn(async move {
-                service.timeline_close(room_id.clone(), None).await;
-                if let Err(e) = service.clone().timeline_open(room_id, None).await {
-                    tracing::warn!("retour aux derniers messages : {e:#}");
-                }
-                // Le canal est rouvert : ce qui part s'y affiche.
-                for action in puis {
-                    executer(&service, &retour, action);
-                }
-            });
-        }
+        // Déjà confiés au moteur par `preparer`.
+        Action::AuDirect { .. }
+        | Action::Envoyer { .. }
+        | Action::EnvoyerUneAction { .. }
+        | Action::Repondre(_)
+        | Action::CreerUnSondage(_)
+        | Action::Transferer { .. } => {}
         Action::Reagir { room_id, thread_root, event_id, cle } => {
             tokio::spawn(async move {
                 if let Err(e) = service.toggle_reaction(room_id, thread_root, event_id, cle).await {
                     tracing::warn!("réaction : {e:#}");
-                }
-            });
-        }
-        Action::Envoyer { room_id, thread_root, texte, citees } => {
-            tokio::spawn(async move {
-                let (markdown, mentions) = citations::rendre(&texte, &citees);
-                let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
-                if let Err(e) = service.send_message(room_id, thread_root, markdown, mentions, Vec::new(), None).await {
-                    tracing::warn!("envoi : {e:#}");
-                }
-            });
-        }
-        Action::Repondre(reponse) => {
-            let retour = retour.clone();
-            tokio::spawn(async move {
-                let ReponseCitee { room_id, thread_root, texte, citees, cite } = reponse.clone();
-                let (markdown, mentions) = citations::rendre(&texte, &citees);
-                let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
-                let envoi =
-                    service.send_message(room_id, thread_root, markdown, mentions, Vec::new(), Some(cite.event_id));
-                if let Err(e) = envoi.await {
-                    tracing::warn!("réponse : {e:#}");
-                    let avis = format!("Réponse non envoyée : {e}");
-                    prevenir(&retour, &Refus { avis, reponse: Some(reponse), ..Default::default() });
-                }
-            });
-        }
-        Action::Transferer { depuis: Depuis { room_id, thread_root, event_id }, vers } => {
-            let retour = retour.clone();
-            tokio::spawn(async move {
-                let ou = vers.ou();
-                match service.forward_message(room_id, thread_root, event_id, vers.room_id).await {
-                    Ok(()) => informer(&retour, &format!("Message transféré {ou}.")),
-                    Err(e) => {
-                        tracing::warn!("transfert : {e:#}");
-                        prevenir(
-                            &retour,
-                            &Refus { avis: format!("Message non transféré : {e}"), ..Default::default() },
-                        );
-                    }
                 }
             });
         }
@@ -3598,6 +3607,8 @@ mod tests {
         assert_eq!(liste.fils.iter().map(|f| f.root.body.as_str()).collect::<Vec<_>>(), ["Pas lu", "Lu"]);
         assert!(liste.en_cours && liste.recue);
 
+        // Le fil de l'autre équipe s'ouvre depuis cette équipe (#1650).
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), None);
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
             Some(Action::Suite(vec![

@@ -837,3 +837,134 @@ async fn mes_fils_gardes_quand_le_serveur_ne_donne_qu_une_page() {
     assert_eq!(update["items"].as_array().map(Vec::len), Some(1), "{update:#}");
     assert_eq!(update["items"][0]["root"]["eventId"], ROOT_READ);
 }
+
+/// Le serveur donne cette page des fils d'un salon : celle qui suit `from`, ou la première.
+async fn threads_page_after(server: &MatrixMockServer, from: Option<&str>, chunk: Value, next: Option<&str>) {
+    let page = Mock::given(method("GET")).and(path_regex(r"^/_matrix/client/v1/rooms/[^/]+/threads$"));
+    let page = match from {
+        Some(from) => page.and(query_param("from", from)),
+        None => page.and(query_param_is_missing("from")),
+    };
+    let mut body = json!({ "chunk": chunk });
+    if let Some(next) = next {
+        body["next_batch"] = json!(next);
+    }
+    page.respond_with(ResponseTemplate::new(200).set_body_json(body)).mount(server.server()).await;
+}
+
+/// Racines de « Mes fils », triées.
+fn roots(update: &Value) -> Vec<&str> {
+    let items = update["items"].as_array().unwrap();
+    let mut roots: Vec<&str> = items.iter().filter_map(|item| item["root"]["eventId"].as_str()).collect();
+    roots.sort_unstable();
+    roots
+}
+
+/// Le serveur choisit d'abord les fils les plus récemment actifs du canal, puis garde ceux
+/// où l'on a participé : une page peut être vide et avoir une suite. La première recherche
+/// lit les pages jusqu'aux 100 fils les plus récents (#1644), pas au-delà ; les suivantes
+/// n'en lisent qu'une, et ne perdent pas les fils des autres pages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_au_dela_de_la_premiere_page() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let read = thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);
+    let unread = thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30);
+    let trop_ancien = thread_root("$racine-101", "Trop ancien", 1, "$reponse-101", OTHER, 10);
+    threads_page_after(&server, None, json!([]), Some("p2")).await;
+    threads_page_after(&server, Some("p2"), json!([read]), Some("p3")).await;
+    threads_page_after(&server, Some("p3"), json!([]), Some("p4")).await;
+    threads_page_after(&server, Some("p4"), json!([]), Some("p5")).await;
+    threads_page_after(&server, Some("p5"), json!([unread]), Some("p6")).await;
+    threads_page_after(&server, Some("p6"), json!([trop_ancien]), None).await;
+
+    let update = participated(&bench).await;
+    assert_eq!(roots(&update), [ROOT_READ, ROOT_UNREAD], "{update:#}");
+    assert_eq!(thread_requests(&server).await, 5);
+
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    assert_eq!(roots(&participated(&bench).await), [ROOT_READ, ROOT_UNREAD]);
+    assert_eq!(thread_requests(&server).await, 6, "une seule page une fois le canal lu");
+}
+
+/// Un canal arrivé pendant la recherche est cherché avant qu'elle se dise finie (#1644).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_d_un_canal_arrive_pendant_la_recherche() {
+    const ARRIVE: &str = "!arrive-apres:localhost";
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let liste = |salon: &str, racine: Value| {
+        Mock::given(method("GET")).and(path_regex(format!("/rooms/[^/]*{salon}[^/]*/threads$"))).respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "chunk": [racine] })).set_delay(Duration::from_secs(2)),
+        )
+    };
+    liste("fils-essai", thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35))
+        .mount(server.server())
+        .await;
+    let mut ailleurs = thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30);
+    ailleurs["room_id"] = json!(ARRIVE);
+    liste("arrive-apres", ailleurs).mount(server.server()).await;
+
+    bench.service.clone().participated_threads().await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while thread_requests(&server).await == 0 {
+        assert!(Instant::now() < deadline, "recherche jamais partie");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut salon = sync_response()["rooms"]["join"][ROOM].clone();
+    salon["ephemeral"] = json!({ "events": [] });
+    super::unread_tests::sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": { ARRIVE: salon } } }))
+        .await;
+
+    let update = participated(&bench).await;
+    assert_eq!(roots(&update), [ROOT_READ, ROOT_UNREAD], "{update:#}");
+    assert_eq!(thread_requests(&server).await, 2);
+}
+
+/// Le serveur refuse une fois la liste d'un canal : elle est redemandée à la fin de la
+/// recherche (#1644).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_d_un_canal_refuse_une_fois() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let read = thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);
+    threads_page_after(&server, None, json!([read]), None).await;
+    Mock::given(method("GET"))
+        .and(path_regex("/threads$"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé" })))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+
+    let update = participated(&bench).await;
+    assert_eq!(roots(&update), [ROOT_READ], "{update:#}");
+    assert_eq!(thread_requests(&server).await, 2);
+}
+
+/// Le serveur refuse deux fois la deuxième page d'un canal. Ce que la première a donné est
+/// gardé, et la demande suivante reprend toutes les pages (#1644).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mes_fils_d_un_canal_lu_a_moitie() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let read = thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);
+    let unread = thread_root(ROOT_UNREAD, "Question ouverte ?", 2, REPLY_UNREAD, OTHER, 30);
+    threads_page_after(&server, None, json!([read]), Some("p2")).await;
+    threads_page_after(&server, Some("p2"), json!([unread]), None).await;
+    Mock::given(method("GET"))
+        .and(path_regex("/threads$"))
+        .and(query_param("from", "p2"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé" })))
+        .up_to_n_times(2)
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+
+    assert_eq!(roots(&participated(&bench).await), [ROOT_READ]);
+    assert_eq!(thread_requests(&server).await, 4, "deux pages, puis un seul nouvel essai");
+
+    bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
+    assert_eq!(roots(&participated(&bench).await), [ROOT_READ, ROOT_UNREAD]);
+    assert_eq!(thread_requests(&server).await, 6);
+}

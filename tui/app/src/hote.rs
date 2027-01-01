@@ -130,7 +130,7 @@ impl Reglage {
 
 /// Ouvre une adresse ou un dossier avec le programme du système, sans attendre.
 /// L'adresse est un argument, jamais passée à un shell.
-fn ouvrir(cible: &str) -> Result<()> {
+pub(crate) fn ouvrir(cible: &str) -> Result<()> {
     let programme = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let mut enfant = Command::new(programme)
         .arg(cible)
