@@ -1592,6 +1592,10 @@ export function createDemoBackend(): Backend {
         if (!scan) reject(new Error("pièce jointe inconnue"));
         else setTimeout(() => resolve(scan[0]), scan[1]);
       }),
+    // La démo est sur Tchap : l’antivirus y décide.
+    mediaAccept: async () => {
+      throw new Error("sur Tchap, l’antivirus décide");
+    },
     mediaSave: (eventId) =>
       new Promise((resolve, reject) => {
         const name = DEMO_FILES[eventId];
@@ -1664,6 +1668,10 @@ export function createDemoBackend(): Backend {
       step(0, () => handlers?.verification({ stage: "requested" }));
       step(1800, () => handlers?.verification({ stage: "accepted" }));
       step(2600, () => handlers?.verification({ stage: "emojis", emojis: randomEmojis() }));
+    },
+    verificationAccept: async () => {
+      stopVerify();
+      step(800, () => handlers?.verification({ stage: "emojis", emojis: randomEmojis() }));
     },
     verificationConfirm: async () => {
       stopVerify();

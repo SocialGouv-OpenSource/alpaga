@@ -45,8 +45,9 @@ use matrix_sdk::{
         reply::{EnforceThread, Reply},
     },
     ruma::{
-        EventEncryptionAlgorithm, EventId, Int, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedServerName, OwnedUserId,
-        RoomId, RoomOrAliasId, RoomVersionId, ServerName, UInt, UserId,
+        DeviceId, EventEncryptionAlgorithm, EventId, Int, OwnedDeviceId, OwnedEventId, OwnedMxcUri, OwnedRoomId,
+        OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId, RoomOrAliasId, RoomVersionId, ServerName, UInt,
+        UserId,
         api::client::{
             account::request_openid_token,
             context::get_context,
@@ -62,7 +63,7 @@ use matrix_sdk::{
         },
         events::{
             AnyGlobalAccountDataEvent, AnyRoomAccountDataEvent, InitialStateEvent, StateEventType,
-            key::verification::{VerificationMethod, cancel::CancelCode},
+            key::verification::{VerificationMethod, cancel::CancelCode, request::ToDeviceKeyVerificationRequestEvent},
             poll::{
                 start::PollKind,
                 unstable_end::UnstablePollEndEventContent,
@@ -435,7 +436,12 @@ struct Verifying {
     /// changent. Une tentative qui n'a plus le sien s'arrête, sans toucher à la
     /// suivante (#1144).
     attempt: u64,
+    /// Une vérification est en cours, dès avant l'envoi de sa demande : une demande
+    /// reçue ne la remplace pas (#1725).
+    taken: bool,
     request: Option<VerificationRequest>,
+    /// Demande reçue, pas encore acceptée ici.
+    accept: Option<oneshot::Sender<()>>,
     sas: Option<SasVerification>,
     task: Option<tauri::async_runtime::JoinHandle<()>>,
 }
@@ -444,6 +450,12 @@ impl Verifying {
     /// Oublie la tentative en cours ; son numéro reste, pour reconnaître la suivante.
     fn clear(&mut self) {
         *self = Self { attempt: self.attempt, ..Self::default() };
+    }
+
+    /// Une demande déjà annulée ne compte plus, même si son suivi ne l'a pas encore vu :
+    /// un appareil qui renvoie la sienne annule d'abord la précédente.
+    fn busy(&self) -> bool {
+        self.taken && !self.request.as_ref().is_some_and(|request| request.is_cancelled())
     }
 }
 
@@ -1032,6 +1044,7 @@ impl MatrixService {
         *self.session_tasks.lock().unwrap() = session_tasks.clone();
         // Pour le gestionnaire des droits, plus bas : celui des données du compte emporte `session_tasks`.
         let tasks_for_rights = session_tasks.clone();
+        let tasks_for_verification = session_tasks.clone();
         // Jeton refusé : abonnement avant la première requête de la session. Le
         // SDK ne garde pas les refus d'avant l'abonnement (#149).
         let session_changes = client.subscribe_to_session_changes();
@@ -1129,6 +1142,22 @@ impl MatrixService {
                 }
             }
         });
+        // Un autre appareil du compte demande une vérification (#1725). La TUI n'a pas
+        // d'écran pour y répondre : elle n'écoute pas.
+        if cfg!(not(sans_tauri)) {
+            let service = Arc::downgrade(&self);
+            let tasks = tasks_for_verification;
+            client.add_event_handler(move |event: ToDeviceKeyVerificationRequestEvent, client: Client| {
+                let service = service.clone();
+                let tasks = tasks.clone();
+                async move {
+                    if let Some(service) = service.upgrade() {
+                        let flow_id = event.content.transaction_id;
+                        tasks.spawn(service.verification_received(client, event.sender, flow_id));
+                    }
+                }
+            });
+        }
         // Relevées avant la synchronisation : celles que la base gardait (#1169).
         let invitations = client.invited_rooms();
         sync.start().await;
@@ -1355,7 +1384,11 @@ impl MatrixService {
             && matches!(recovery, RecoveryState::Enabled | RecoveryState::Incomplete);
         if needs_key {
             if !matches!(current, SessionState::NeedsRecovery { .. }) {
-                self.set_state(SessionState::NeedsRecovery { user_id: me.user_id, error: None });
+                self.set_state(SessionState::NeedsRecovery {
+                    user_id: me.user_id,
+                    error: None,
+                    other_server: self.on_other_server(),
+                });
             }
         } else {
             self.set_state(SessionState::Ready {
@@ -1431,6 +1464,7 @@ impl MatrixService {
                     self.set_state(SessionState::NeedsRecovery {
                         user_id: me.user_id,
                         error: Some(refusal.message().into()),
+                        other_server: self.on_other_server(),
                     });
                 }
                 Err(anyhow!(refusal.message()))
@@ -1468,7 +1502,7 @@ impl MatrixService {
     /// Demande à un autre appareil déjà connecté (Tchap sur le téléphone, par
     /// exemple) de confirmer cette session, par comparaison d'emojis.
     pub async fn verification_start(self: Arc<Self>) -> Result<()> {
-        let attempt = self.end_verification().await;
+        let attempt = self.end_verification(true).await;
         let request = match self.clone().send_verification_request(attempt).await {
             Ok(Some(request)) => request,
             Ok(None) => return Ok(()),
@@ -1482,8 +1516,102 @@ impl MatrixService {
         if verifying.attempt == attempt {
             self.verification_busy.store(true, Ordering::Relaxed);
             self.emit_verification(VerificationUpdate::Requested);
-            verifying.task = Some(tauri::async_runtime::spawn(self.clone().verification_flow(attempt, request)));
+            verifying.task = Some(tauri::async_runtime::spawn(self.clone().verification_flow(attempt, request, false)));
         }
+        Ok(())
+    }
+
+    /// Une demande partie d'un autre appareil (#1725). Seules comptent celles de notre
+    /// compte, et une seule vérification à la fois : celle en cours reste.
+    async fn verification_received(self: Arc<Self>, client: Client, sender: OwnedUserId, flow_id: OwnedTransactionId) {
+        if client.user_id() != Some(&*sender) {
+            return;
+        }
+        let Some(request) = client.encryption().get_verification_request(&sender, &flow_id).await else { return };
+        let VerificationRequestState::Requested { other_device_data, .. } = request.state() else { return };
+        let taken = {
+            let mut verifying = self.verifying.lock().unwrap();
+            let busy = verifying.busy();
+            if !busy {
+                let attempt = verifying.attempt + 1;
+                let (accept, accepted) = oneshot::channel();
+                let device = other_device_data.device_id().to_owned();
+                let name = other_device_data.display_name().unwrap_or(device.as_str()).to_owned();
+                let flow = self.clone().received_flow(attempt, client, request.clone(), device, name, accepted);
+                // La précédente, annulée, retenait peut-être encore l'état de la session.
+                self.verification_busy.store(false, Ordering::Relaxed);
+                *verifying = Verifying {
+                    attempt,
+                    taken: true,
+                    request: Some(request.clone()),
+                    accept: Some(accept),
+                    sas: None,
+                    task: Some(tauri::async_runtime::spawn(flow)),
+                };
+            }
+            busy
+        };
+        if taken {
+            // Le SDK annule les deux quand il en a deux du même compte : celle-ci s'arrête
+            // avant que la nôtre ne parte.
+            tracing::info!("demande de vérification reçue pendant une autre : refusée");
+            let _ = request.cancel().await;
+        }
+    }
+
+    /// Montre une demande reçue et attend la réponse. Annulée, expirée ou acceptée sur un
+    /// autre appareil entre-temps, elle s'arrête ; acceptée ici, la comparaison suit.
+    async fn received_flow(
+        self: Arc<Self>,
+        attempt: u64,
+        client: Client,
+        request: VerificationRequest,
+        device: OwnedDeviceId,
+        name: String,
+        mut accepted: oneshot::Receiver<()>,
+    ) {
+        if !one_side_verified(&client, &device).await {
+            tracing::info!("demande de vérification ignorée : aucun des deux appareils n'est vérifié");
+            let mut verifying = self.verifying.lock().unwrap();
+            if verifying.attempt == attempt {
+                verifying.clear();
+            }
+            return;
+        }
+        let mut changes = Box::pin(request.changes());
+        let mut state = request.state();
+        if !matches!(state, VerificationRequestState::Cancelled(_)) {
+            self.emit_step(attempt, VerificationUpdate::Received { device: name });
+        }
+        loop {
+            if let VerificationRequestState::Cancelled(info) = &state {
+                return self.stop_flow(attempt, cancel_reason(info));
+            }
+            tokio::select! {
+                answer = &mut accepted => match answer {
+                    Ok(()) => break,
+                    // Refusée, ou la session se ferme.
+                    Err(_) => return,
+                },
+                next = changes.next() => match next {
+                    Some(next) => state = next,
+                    None => return,
+                },
+            }
+        }
+        if let Err(e) = request.accept_with_methods(vec![VerificationMethod::SasV1]).await {
+            let _ = request.cancel().await;
+            return self.stop_flow(attempt, format!("La demande n'a pas pu être acceptée ({e})."));
+        }
+        self.verification_flow(attempt, request, true).await;
+    }
+
+    /// « Accepter » une demande reçue. « Refuser » est un abandon (`verification_cancel`).
+    pub fn verification_accept(&self) -> Result<()> {
+        let mut verifying = self.verifying.lock().unwrap();
+        let accept = verifying.accept.take().context("Cette demande de vérification n'est plus valable.")?;
+        self.verification_busy.store(true, Ordering::Relaxed);
+        let _ = accept.send(());
         Ok(())
     }
 
@@ -1555,7 +1683,9 @@ impl MatrixService {
     /// peuvent lancer la comparaison en même temps : le protocole n'en garde
     /// qu'une (celle de l'appareil à l'identifiant le plus petit) et la demande
     /// passe alors à celle-là, qu'il faut accepter si c'est celle de l'autre.
-    async fn verification_flow(self: Arc<Self>, attempt: u64, mut request: VerificationRequest) {
+    ///
+    /// `received` : la demande vient de l'autre appareil (#1725), rien n'est à renvoyer.
+    async fn verification_flow(self: Arc<Self>, attempt: u64, mut request: VerificationRequest, received: bool) {
         enum Next {
             Request(Option<VerificationRequestState>),
             Sas(Option<SasState>),
@@ -1563,7 +1693,7 @@ impl MatrixService {
         let mut request_changes = Box::pin(request.changes());
         let mut request_state = Some(request.state());
         let mut sent_at = Instant::now();
-        let mut resent = false;
+        let mut resent = received;
         let mut sas: Option<SasVerification> = None;
         let mut sas_changes: Option<SasChanges> = None;
         let mut sas_state: Option<SasState> = None;
@@ -1784,18 +1914,19 @@ impl MatrixService {
 
     /// Abandon par l'utilisateur.
     pub async fn verification_cancel(&self) {
-        self.end_verification().await;
+        self.end_verification(false).await;
     }
 
     /// Met fin à la tentative en cours, et rend le numéro de la suivante. Un envoi
-    /// pas encore fini le voit et s'arrête de lui-même (#1144).
-    async fn end_verification(&self) -> u64 {
+    /// pas encore fini le voit et s'arrête de lui-même (#1144). `taken` : la suivante
+    /// commence tout de suite.
+    async fn end_verification(&self, taken: bool) -> u64 {
         let (ended, next) = {
             let mut verifying = self.verifying.lock().unwrap();
             let next = verifying.attempt + 1;
             // Avec le numéro : l'état « en cours » est celui de la même tentative.
             self.verification_busy.store(false, Ordering::Relaxed);
-            (std::mem::replace(&mut *verifying, Verifying { attempt: next, ..Verifying::default() }), next)
+            (std::mem::replace(&mut *verifying, Verifying { attempt: next, taken, ..Verifying::default() }), next)
         };
         if let Some(task) = ended.task {
             task.abort();
@@ -1848,6 +1979,8 @@ impl MatrixService {
             active.stop_timelines();
             self.note_fermeture("fin des tâches de session");
             self.end_session_tasks().await;
+            // Une demande reçue pendant l'arrêt (#1725) : son suivi tiendrait la base.
+            let _ = tokio::time::timeout(CANCEL_LIMIT, self.verification_cancel()).await;
             // Synthèse : les listes des modèles en cours tiennent la clé ; elles
             // s'arrêtent avant l'effacement de la base qui la range.
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -5090,6 +5223,19 @@ async fn restricted_room_version(client: &Client) -> Result<Option<RoomVersionId
         .find(|v| versions.available.contains_key(v))
         .map(Some)
         .context("ce serveur ne permet pas d'ouvrir un canal aux membres d'une équipe")
+}
+
+/// Une comparaison d'emojis ne vérifie quelque chose que si l'un des deux appareils l'est
+/// déjà : lui seul peut signer l'autre.
+async fn one_side_verified(client: &Client, other: &DeviceId) -> bool {
+    let encryption = client.encryption();
+    if encryption.verification_state().get() == VerificationState::Verified {
+        return true;
+    }
+    let Some(me) = client.user_id() else { return false };
+    // La liste des appareils peut dater (#1138). Serveur muet : celle d'ici répond.
+    let _ = tokio::time::timeout(VERIFICATION_KNOWN, encryption.request_user_identity(me)).await;
+    encryption.get_device(me, other).await.ok().flatten().is_some_and(|device| device.is_cross_signed_by_owner())
 }
 
 /// Raison d'annulation d'une vérification, en clair.

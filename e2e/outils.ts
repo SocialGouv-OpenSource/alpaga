@@ -103,18 +103,24 @@ export function silence(secondes: number): string {
   return btoa(Array.from(octets, (o) => String.fromCharCode(o)).join(""));
 }
 
-/** Le texte de `element` est coupé : par des points de suspension, un cadre trop court, ou le bord de l'écran (#1485). */
+/**
+ * Le texte de `element` est coupé : par des points de suspension, un cadre trop court, ou le bord
+ * de l'écran (#1485). Un texte plus haut qu'une zone qui défile, ou hors de sa vue, ne l'est pas :
+ * il s'y parcourt (#1639). C'est alors cette zone qui doit tenir dans les cadres suivants.
+ */
 export const coupe = (element: Locator) =>
   element.evaluate((el) => {
     const texte = document.createRange();
     texte.selectNodeContents(el);
     const t = texte.getBoundingClientRect();
+    let { top: haut, bottom: bas } = t;
     if (t.left < -1 || t.right > innerWidth + 1) return true;
     for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
       const cadre = e.getBoundingClientRect();
       const { overflowX, overflowY } = getComputedStyle(e);
       if (overflowX !== "visible" && (t.left < cadre.left - 1 || t.right > cadre.right + 1)) return true;
-      if (/hidden|clip/.test(overflowY) && (t.top < cadre.top - 1 || t.bottom > cadre.bottom + 1)) return true;
+      if (/hidden|clip/.test(overflowY) && (haut < cadre.top - 1 || bas > cadre.bottom + 1)) return true;
+      if (/auto|scroll/.test(overflowY)) ({ top: haut, bottom: bas } = cadre);
     }
     return false;
   });
