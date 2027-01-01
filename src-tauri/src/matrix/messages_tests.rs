@@ -458,6 +458,25 @@ async fn room_non_choisi_ne_previent_personne() {
     assert_eq!(sent[2].1["msgtype"], "m.emote", "{}", sent[2].1);
 }
 
+/// Un signet ou une visio épinglés (#1843) : leur titre est du texte, même quand il contient « @room ».
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn titre_d_un_lien_epingle_ne_previent_personne() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$lien")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    for title in [Some("Règles de @room".to_owned()), None] {
+        // Seul l'envoi compte ici : ce serveur ne répond pas à l'épinglage qui le suit.
+        let _ = bench.service.pin_link(ROOM.into(), "https://exemple.fr/regles".into(), title, None).await;
+    }
+    let sent = received(&server, "/send/m.room.message/", 2).await;
+    let bodies: Vec<&Value> = sent.iter().map(|(_, content)| &content["body"]).collect();
+    assert_eq!(bodies, ["Règles de @room : https://exemple.fr/regles", "https://exemple.fr/regles"]);
+    for (_, content) in &sent {
+        assert_eq!(content["m.mentions"], json!({}), "{content}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn envoi_apres_une_coupure() {
     let server = mock_server().await;

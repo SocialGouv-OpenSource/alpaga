@@ -3948,6 +3948,8 @@ impl MatrixService {
             ),
             None => RoomMessageEventContent::text_plain(url.as_str()),
         };
+        // `m.mentions` vide (#1843) : un titre qui contient « @room » ou un nom ne prévient personne.
+        let content = content.add_mentions(matrix_sdk::ruma::events::Mentions::new());
         let event_id = room.send(content).await.context("envoi du lien")?.response.event_id;
         update_pins(&room, |pinned| {
             pinned.retain(|id| Some(id) != replaced.as_ref());
