@@ -11,10 +11,11 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{
     citations::{self, Citee},
+    citer::ReponseCitee,
     etat::{Action, Appli, Brouillon, Lieu, Refus, Session, executer, informer, prevenir},
     hote::Evenement,
-    sondages,
-    transferer::Depuis,
+    sondages::{self, Creation},
+    transferer::{Depuis, Destination},
 };
 
 /// Au-delà, le message part sans attendre que le canal rouvre : ceux d'après
@@ -127,91 +128,125 @@ impl Appli {
 }
 
 /// Donne sa place à un message, et rend la suite. Rend l'action si ce n'est pas
-/// un message.
+/// un message. Chaque sorte d'envoi a sa fonction : ensemble, leurs piles
+/// débordaient sans optimisation.
 pub(crate) fn preparer(
     service: &Arc<MatrixService>,
     retour: &UnboundedSender<Evenement>,
     action: Action,
 ) -> Result<Envoi, Box<Action>> {
     let (service, retour) = (service.clone(), retour.clone());
-    let auteur = compte(&service);
     Ok(match action {
         Action::Envoyer { room_id, thread_root, texte, citees } => {
-            let envoi = message(&service, &room_id, &thread_root, &texte, &citees, None);
-            Box::pin(async move {
-                if let Err(e) = envoi.await {
-                    non_envoye(&retour, &e, auteur, Brouillon { room_id, thread_root, texte, citees });
-                }
-            })
+            texte_simple(&service, retour, Brouillon { room_id, thread_root, texte, citees })
         }
         Action::EnvoyerUneAction { room_id, thread_root, texte } => {
-            let envoi = service.send_emote(room_id.clone(), thread_root.clone(), texte.clone());
-            Box::pin(async move {
-                if let Err(e) = envoi.await {
-                    let texte = format!("/me {texte}");
-                    non_envoye(&retour, &e, auteur, Brouillon { room_id, thread_root, texte, citees: Vec::new() });
-                }
-            })
+            une_action(service, retour, room_id, thread_root, texte)
         }
-        Action::Repondre(reponse) => {
-            let cite = Some(reponse.cite.event_id.clone());
-            let envoi =
-                message(&service, &reponse.room_id, &reponse.thread_root, &reponse.texte, &reponse.citees, cite);
-            Box::pin(async move {
-                if let Err(e) = envoi.await {
-                    tracing::warn!("réponse : {e:#}");
-                    let avis = format!("Réponse non envoyée : {e}");
-                    prevenir(&retour, &Refus { avis, reponse: Some(reponse), auteur, ..Default::default() });
-                }
-            })
-        }
-        Action::CreerUnSondage(creation) => {
-            let (question, reponses, max) = creation.a_envoyer();
-            let envoi = service.poll_create(creation.room_id, question, reponses, creation.visibles, max);
-            Box::pin(async move {
-                let refus = envoi.await.err().map(|e| {
-                    tracing::warn!("sondage : {e:#}");
-                    format!("Sondage non envoyé : {e}")
-                });
-                let _ = retour.send(Evenement { nom: sondages::CREE.to_owned(), json: refus.unwrap_or_default() });
-            })
-        }
-        Action::Transferer { depuis: Depuis { room_id, thread_root, event_id }, vers } => {
-            let ou = vers.ou();
-            let envoi = service.forward_message(room_id, thread_root, event_id, vers.room_id);
-            Box::pin(async move {
-                match envoi.await {
-                    Ok(()) => informer(&retour, &format!("Message transféré {ou}.")),
-                    Err(e) => {
-                        tracing::warn!("transfert : {e:#}");
-                        let avis = format!("Message non transféré : {e}");
-                        prevenir(&retour, &Refus { avis, ..Default::default() });
-                    }
-                }
-            })
-        }
-        // Le message a sa place avant que le canal ne rouvre : le suivant, tapé
-        // entre-temps, reste derrière.
-        Action::AuDirect { room_id, puis } => {
-            let suite: Vec<_> = puis.into_iter().map(|action| preparer(&service, &retour, action)).collect();
-            Box::pin(async move {
-                service.timeline_close(room_id.clone(), None).await;
-                match tokio::time::timeout(REOUVERTURE, service.clone().timeline_open(room_id, None)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => tracing::warn!("retour aux derniers messages : {e:#}"),
-                    Err(_) => tracing::warn!("retour aux derniers messages : trop long"),
-                }
-                // Le canal est rouvert : ce qui part s'y affiche.
-                for suivant in suite {
-                    match suivant {
-                        Ok(envoi) => envoi.await,
-                        // Un fichier joint.
-                        Err(action) => executer(&service, &retour, *action),
-                    }
-                }
-            })
-        }
+        Action::Repondre(reponse) => une_reponse(&service, retour, reponse),
+        Action::CreerUnSondage(creation) => un_sondage(service, retour, creation),
+        Action::Transferer { depuis, vers } => un_transfert(service, retour, depuis, vers),
+        Action::AuDirect { room_id, puis } => au_direct(service, retour, room_id, puis),
         autre => return Err(Box::new(autre)),
+    })
+}
+
+fn texte_simple(service: &Arc<MatrixService>, retour: UnboundedSender<Evenement>, ecrit: Brouillon) -> Envoi {
+    let auteur = compte(service);
+    let envoi = message(service, &ecrit.room_id, &ecrit.thread_root, &ecrit.texte, &ecrit.citees, None);
+    Box::pin(async move {
+        if let Err(e) = envoi.await {
+            non_envoye(&retour, &e, auteur, ecrit);
+        }
+    })
+}
+
+fn une_action(
+    service: Arc<MatrixService>,
+    retour: UnboundedSender<Evenement>,
+    room_id: String,
+    thread_root: Option<String>,
+    texte: String,
+) -> Envoi {
+    let auteur = compte(&service);
+    let envoi = service.send_emote(room_id.clone(), thread_root.clone(), texte.clone());
+    Box::pin(async move {
+        if let Err(e) = envoi.await {
+            let texte = format!("/me {texte}");
+            non_envoye(&retour, &e, auteur, Brouillon { room_id, thread_root, texte, citees: Vec::new() });
+        }
+    })
+}
+
+fn une_reponse(service: &Arc<MatrixService>, retour: UnboundedSender<Evenement>, reponse: ReponseCitee) -> Envoi {
+    let auteur = compte(service);
+    let cite = Some(reponse.cite.event_id.clone());
+    let envoi = message(service, &reponse.room_id, &reponse.thread_root, &reponse.texte, &reponse.citees, cite);
+    Box::pin(async move {
+        if let Err(e) = envoi.await {
+            tracing::warn!("réponse : {e:#}");
+            let avis = format!("Réponse non envoyée : {e}");
+            prevenir(&retour, &Refus { avis, reponse: Some(reponse), auteur, ..Default::default() });
+        }
+    })
+}
+
+fn un_sondage(service: Arc<MatrixService>, retour: UnboundedSender<Evenement>, creation: Creation) -> Envoi {
+    let (question, reponses, max) = creation.a_envoyer();
+    let envoi = service.poll_create(creation.room_id, question, reponses, creation.visibles, max);
+    Box::pin(async move {
+        let refus = envoi.await.err().map(|e| {
+            tracing::warn!("sondage : {e:#}");
+            format!("Sondage non envoyé : {e}")
+        });
+        let _ = retour.send(Evenement { nom: sondages::CREE.to_owned(), json: refus.unwrap_or_default() });
+    })
+}
+
+fn un_transfert(
+    service: Arc<MatrixService>,
+    retour: UnboundedSender<Evenement>,
+    Depuis { room_id, thread_root, event_id }: Depuis,
+    vers: Destination,
+) -> Envoi {
+    let ou = vers.ou();
+    let envoi = service.forward_message(room_id, thread_root, event_id, vers.room_id);
+    Box::pin(async move {
+        match envoi.await {
+            Ok(()) => informer(&retour, &format!("Message transféré {ou}.")),
+            Err(e) => {
+                tracing::warn!("transfert : {e:#}");
+                let avis = format!("Message non transféré : {e}");
+                prevenir(&retour, &Refus { avis, ..Default::default() });
+            }
+        }
+    })
+}
+
+/// Le message a sa place avant que le canal ne rouvre : le suivant, tapé
+/// entre-temps, reste derrière.
+fn au_direct(
+    service: Arc<MatrixService>,
+    retour: UnboundedSender<Evenement>,
+    room_id: String,
+    puis: Vec<Action>,
+) -> Envoi {
+    let suite: Vec<_> = puis.into_iter().map(|action| preparer(&service, &retour, action)).collect();
+    Box::pin(async move {
+        service.timeline_close(room_id.clone(), None).await;
+        match tokio::time::timeout(REOUVERTURE, service.clone().timeline_open(room_id, None)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => tracing::warn!("retour aux derniers messages : {e:#}"),
+            Err(_) => tracing::warn!("retour aux derniers messages : trop long"),
+        }
+        // Le canal est rouvert : ce qui part s'y affiche.
+        for suivant in suite {
+            match suivant {
+                Ok(envoi) => envoi.await,
+                // Un fichier joint.
+                Err(action) => executer(&service, &retour, *action),
+            }
+        }
     })
 }
 
@@ -271,6 +306,23 @@ mod tests {
         }
         let rendu = (1..=5).map(|n| format!("message {n}")).collect::<Vec<_>>().join("\n\n");
         assert_eq!(appli.brouillons[&("!a".to_owned(), None)].texte, rendu);
+    }
+
+    /// Confier un message demande peu de pile, même sans optimisation : la TUI le
+    /// fait sur son fil principal, et un débordement l'arrête net.
+    #[test]
+    fn peu_de_pile() {
+        let confier = || {
+            let moteur = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            moteur.block_on(async {
+                let (hote, _recus) = crate::hote::Hote::essai(std::env::temp_dir());
+                let retour = hote.emetteur();
+                let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
+                let puis = vec![message("!a", "bonjour")];
+                executer(&service, &retour, Action::AuDirect { room_id: "!a".into(), puis });
+            });
+        };
+        std::thread::Builder::new().stack_size(1 << 20).spawn(confier).unwrap().join().unwrap();
     }
 
     /// Une attente courte ne se dit pas. Longue, elle se compte par conversation,

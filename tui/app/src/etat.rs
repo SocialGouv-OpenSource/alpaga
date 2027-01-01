@@ -2576,7 +2576,15 @@ pub(crate) fn prevenir(retour: &UnboundedSender<Evenement>, refus: &Refus) {
 /// ou par [`AVIS`].
 pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, action: Action) {
     // Un message prend sa place ici, avant sa tâche : deux tâches peuvent s'inverser (#1627).
-    let Some(action) = envois::lancer(service, retour, action) else { return };
+    if let Some(action) = envois::lancer(service, retour, action) {
+        confier(service, retour, action);
+    }
+}
+
+/// Les actions qui ne sont pas des messages. À part d'[`executer`] : sans
+/// optimisation, cette fonction prend une grande pile, qui s'ajouterait à celle
+/// des envois.
+fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, action: Action) {
     let service = service.clone();
     match action {
         Action::Suite(actions) => {
