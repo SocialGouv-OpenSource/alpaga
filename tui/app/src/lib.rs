@@ -4,6 +4,7 @@
 
 pub mod adresses;
 pub mod alertes;
+pub mod brouillons;
 pub mod canaux;
 pub mod citations;
 pub mod citer;
@@ -11,6 +12,7 @@ pub mod copier;
 pub mod creer;
 pub mod curseur;
 pub mod depart;
+pub mod endroit;
 pub mod envois;
 pub mod epingles;
 pub mod etat;
