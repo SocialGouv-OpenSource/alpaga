@@ -55,7 +55,7 @@ export interface Quiet {
  * ensemble : une heure de « Ne pas déranger » prise à 17 h 30 mène au lendemain si la plage finit à 18 h.
  */
 export function quietAt(manual: DoNotDisturb | null, hours: NotifyHours | null | undefined, now: number): Quiet | null {
-  const asked = manual !== null && (manual.until === null || now < manual.until);
+  const asked = !!manual && (manual.until === null || now < manual.until);
   if (asked && manual.until === null) return { until: null, scheduled: false };
   const start = asked ? (manual.until ?? now) : now;
   const until = silentUntil(hours, start) ?? start;

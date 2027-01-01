@@ -4901,14 +4901,13 @@ function loadNotifyHours() {
   const target = backend;
   return Promise.resolve()
     .then(() => target.notificationPrefs())
-    .then(
-      (prefs) => {
-        if (target !== backend) return;
-        notifyHours = (prefs.enabled && prefs.hours) || null;
-        refreshQuiet();
-      },
-      (e) => console.warn("heures des notifications indisponibles\u00a0:", errorText(e)),
-    );
+    .then((prefs) => {
+      if (target !== backend) return;
+      notifyHours = (prefs.enabled && prefs.hours) || null;
+      refreshQuiet();
+    })
+    // Une réponse illisible compte aussi comme un échec : le menu n’annonce rien.
+    .catch((e) => console.warn("heures des notifications indisponibles\u00a0:", errorText(e)));
 }
 
 function loadDoNotDisturb() {
