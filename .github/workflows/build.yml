@@ -149,7 +149,7 @@ jobs:
       - name: Adresse des rapports d'erreur
         shell: bash
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
 
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
@@ -228,7 +228,7 @@ jobs:
           persist-credentials: false
       - name: Adresse des rapports d'erreur
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
@@ -257,7 +257,7 @@ jobs:
           persist-credentials: false
       - name: Adresse des rapports d'erreur
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
@@ -283,7 +283,7 @@ jobs:
           persist-credentials: false
       - name: Adresse des rapports d'erreur
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
@@ -312,7 +312,7 @@ jobs:
           persist-credentials: false
       - name: Adresse des rapports d'erreur
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
@@ -582,7 +582,7 @@ jobs:
 
       - name: Adresse des rapports d'erreur
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
 
       # bundle.targets vaut « all » : sans --bundles, Tauri ferait aussi un .rpm.
@@ -751,7 +751,7 @@ jobs:
 
       - name: Adresse des rapports d'erreur
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_TELEPHONE || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
 
       # Avec ALPAGA_ANDROID_KEYSTORE et son mot de passe, Gradle signe l'APK
@@ -879,7 +879,7 @@ jobs:
 
       - name: Adresse des rapports d'erreur
         env:
-          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_TELEPHONE || '' }}
+          ADRESSE: ${{ format('https://essai0fictif{0}sentry.fabrique.social.gouv.fr/0', '@') }}
         run: outils/adresse-rapports.sh poser
 
       # Tauri importe le certificat dans un trousseau temporaire et installe le profil : signature
