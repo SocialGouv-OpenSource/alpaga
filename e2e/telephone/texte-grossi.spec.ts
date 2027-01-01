@@ -208,3 +208,52 @@ test("vérification de la session : chaque bouton prend la hauteur de son texte 
   await agrandir(page, browserName);
   expect(await debordements(page, ".welcome-form .btn")).toEqual([]);
 });
+
+test("en-tête d'un fil : « Suivre » et « Ne plus suivre » ne recouvrent pas le titre (#1789)", async ({
+  page,
+  depart,
+  browserName,
+}) => {
+  // 125 % : sous le seuil du « grand texte » (130 %), là où seule la place qui reste décide.
+  const echelles = browserName === "chromium" ? [1, 1.25, 2] : [2];
+  if (browserName === "chromium") await pontAndroid(page, 1);
+  for (const largeur of [320, 412]) {
+    await page.setViewportSize({ width: largeur, height: 740 });
+    await ouvrirDemo(page, depart);
+    await page.getByRole("region", { name: "Canaux" }).getByRole("button", { name: /^équipe-produit(,|$)/ }).tap();
+    await page.getByRole("region", { name: "#équipe-produit" }).getByRole("button", { name: /^\d+ réponses?/ }).first().tap();
+    const fil = page.getByRole("complementary", { name: "Fil de discussion" });
+    await expect(fil.getByRole("button", { name: "Ne plus suivre ce fil" })).toBeVisible();
+    await immobile(page);
+    for (const echelle of echelles) {
+      if (browserName === "chromium") {
+        const avant = await taille(page, ".rhs-title");
+        await changerPolice(page, echelle);
+        if (echelle > 1) await expect.poll(() => taille(page, ".rhs-title")).toBeGreaterThan(avant);
+      }
+      if (echelle === 2) await agrandir(page, browserName);
+      for (const nom of ["Ne plus suivre ce fil", "Suivre ce fil"]) {
+        const bouton = fil.getByRole("button", { name: nom, exact: true });
+        await expect(bouton).toBeVisible();
+        const ou = `${nom}, ${largeur} px, ${echelle * 100} %`;
+        // Le texte du titre lui-même : sa boîte, elle, peut être plus étroite que ses mots.
+        const touche = await fil.locator(".rhs-head").evaluate((tete) => {
+          const texte = document.createRange();
+          texte.selectNodeContents(tete.querySelector(".rhs-title")!);
+          const bouton = tete.querySelector(".m-rhs-action")!.getBoundingClientRect();
+          return [...texte.getClientRects()].some(
+            (mot) => mot.right > bouton.left && mot.left < bouton.right && mot.bottom > bouton.top && mot.top < bouton.bottom,
+          );
+        });
+        expect(touche, ou).toBe(false);
+        expect(await debordements(page, ".rhs-title, .m-rhs-action"), ou).toEqual([]);
+        // Le nom du canal se lit en entier avec un grand texte.
+        if (echelle === 2)
+          expect(await fil.locator(".rhs-sub").evaluate((el) => el.scrollWidth > el.clientWidth), ou).toBe(false);
+        await bouton.tap();
+      }
+      // « Suivre » touché en dernier : le fil est suivi de nouveau pour la taille suivante.
+    }
+    if (browserName === "chromium") await changerPolice(page, 1);
+  }
+});

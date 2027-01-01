@@ -36,7 +36,8 @@ impl Appli {
         if self.on_rejoint() {
             return None;
         }
-        self.attendu = Some(Attendu { room_id: suite.clone(), entre: false, depuis: Some(room_id.to_owned()) });
+        self.attendu =
+            Some(Attendu { room_id: suite.clone(), entre: false, depuis: Some(room_id.to_owned()), dans: None });
         Some(Action::Rejoindre { room_id: suite, via: Vec::new() })
     }
 

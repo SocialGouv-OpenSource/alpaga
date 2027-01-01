@@ -522,6 +522,21 @@ html.keyboard .m-tabbar {
   flex: none;
   margin-top: 2px;
 }
+/* Une information, pas une alerte : les rapports d’erreur (#1695). Les boutons sous la phrase. */
+.m-banner.m-banner-info {
+  flex-wrap: wrap;
+  border-color: var(--accent-line);
+  background: var(--primary-soft);
+  color: var(--text);
+}
+.m-banner-info .grow {
+  flex: 1 1 calc(100% - 40px);
+}
+.m-banner-info .btn-link {
+  min-height: 44px;
+  margin-left: 28px;
+  color: var(--link);
+}
 /* Zone du bandeau de synchronisation (#572) : vide, elle ne prend pas de place. */
 .m-sync {
   flex: none;
@@ -929,6 +944,46 @@ html.mobile .rhs-head > .icon-btn::before {
 html.mobile .rhs-head > .icon-btn:hover,
 html.mobile .rhs-head > .icon-btn:active {
   background: var(--side-hover);
+}
+/* « Suivre » ou « Ne plus suivre », dans l’en-tête du fil (#1789). */
+.m-rhs-action {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  /* La pastille se voit sur 34 px ; le doigt en a 44. */
+  border: 5px solid transparent;
+  border-inline-width: 0;
+  border-radius: 22px;
+  background: var(--side-hover) padding-box;
+  color: var(--side-strong);
+  font-size: 15px;
+  font-weight: 600;
+}
+/* Le titre garde la place de son plus long mot ; s’il n’en reste pas assez, le bouton passe
+   dessous, quelle que soit la taille du texte du téléphone. */
+html.mobile .rhs-head:has(.m-rhs-action) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+html.mobile .rhs-head:has(.m-rhs-action) > .grow {
+  flex: 1 0 min-content;
+  /* Le nom du canal ne compte pas dans cette place : long, il est coupé comme avant. */
+  max-width: calc(100% - 52px);
+}
+html.mobile .rhs-head:has(.m-rhs-action) .rhs-sub {
+  width: 0;
+  min-width: 100%;
+}
+html.mobile[data-text-scale="large"] .rhs-head:has(.m-rhs-action) .rhs-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-rhs-action {
+  max-width: 100%;
+  margin-left: auto;
+}
+.m-rhs-action:active {
+  opacity: 0.7;
 }
 html.mobile .m-panel-tab .rhs-head {
   padding-left: max(16px, var(--sal));

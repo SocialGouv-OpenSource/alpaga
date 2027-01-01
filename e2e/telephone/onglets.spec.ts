@@ -41,6 +41,53 @@ test("onglet Fils : les fils aux nouvelles réponses en tête, marqués « Nouve
   await expect(fils.locator(".m-card.fresh")).toContainText("Sophie Martin, Luc Petit");
 });
 
+test("« Suivre ce fil » le met dans l'onglet Fils sans y écrire ; « Ne plus suivre ce fil » l'en retire (#1789)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("region", { name: "Canaux" }).getByRole("button", { name: /^incidents-prod/ }).tap();
+  const canal = page.getByRole("region", { name: "#incidents-prod" });
+  await canal.getByRole("button", { name: /^\d+ réponses?/ }).first().tap();
+  const suivre = fil(page).getByRole("button", { name: "Suivre ce fil", exact: true });
+  const nePlusSuivre = fil(page).getByRole("button", { name: "Ne plus suivre ce fil" });
+  await expect(suivre).toHaveText("Suivre");
+  // Un même bouton, qui change de nom : au moins 44 px de haut et de large, dans les deux états.
+  const assezGrand = async (bouton: typeof suivre) => {
+    const boite = await bouton.boundingBox();
+    expect(Math.min(boite?.width ?? 0, boite?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  };
+  await assezGrand(suivre);
+  await suivre.tap();
+  await expect(nePlusSuivre).toHaveText("Ne plus suivre");
+  await expect(page.locator(".toast")).toContainText("dans l’onglet « Fils »");
+  await assezGrand(nePlusSuivre);
+
+  await page.goBack();
+  await page.goBack();
+  await onglets(page).getByRole("button", { name: /^Fils/ }).tap();
+  const fils = page.getByRole("region", { name: "Fils de discussion" });
+  const suivi = fils.getByRole("button", { name: /^#incidents-prod/ });
+  await expect(suivi).toBeVisible();
+
+  // Par la feuille du message qui a lancé le fil, en tête du fil ; une réponse ne la propose pas.
+  await suivi.tap();
+  const actions = async (rang: number) => {
+    await fil(page).locator(".msg[data-event-id]").nth(rang).getByRole("button", { name: "Plus d’actions" }).focus();
+    await page.keyboard.press("Enter");
+    return page.getByRole("dialog", { name: "Actions du message" });
+  };
+  const reponse = await actions(1);
+  await expect(reponse.getByRole("button", { name: "Copier le lien" })).toBeVisible();
+  await expect(reponse.getByRole("button", { name: /suivre ce fil/i })).toHaveCount(0);
+  await reponse.getByRole("button", { name: "Annuler" }).tap();
+  await (await actions(0)).getByRole("button", { name: "Ne plus suivre ce fil" }).tap();
+  await expect(suivre).toBeVisible();
+  await page.goBack();
+  await expect(fils.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(suivi).toHaveCount(0);
+});
+
 test("onglet Fils : il suit l'équipe choisie sur l'accueil, et le bouton des équipes signale un fil qui attend ailleurs (#1643)", async ({
   page,
   depart,

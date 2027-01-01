@@ -22,8 +22,9 @@ use alpaga_moteur::{
     storage::{StoredSession, random_hex},
 };
 use alpaga_tui::{
+    brouillons::{brouillons_ecrits, garder_brouillon},
     canaux::{AUTRES, Canal},
-    etat::{Appli, Session, Zone, executer},
+    etat::{Appli, Brouillon, Session, Zone, executer},
     hote::{Evenement, Hote},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -41,7 +42,11 @@ use matrix_sdk::{
                 upgrade_room::v3::Request as Remplacer,
             },
         },
-        events::{Mentions, receipt::ReceiptThread, room::message::RoomMessageEventContent},
+        events::{
+            Mentions,
+            receipt::ReceiptThread,
+            room::{join_rules::JoinRule, message::RoomMessageEventContent},
+        },
         serde::Raw,
     },
 };
@@ -901,6 +906,21 @@ async fn reel_liste_notifications_et_brouillon() {
     tui.ctrl('u');
     tui.touche(KeyCode::Esc);
 
+    // Gardé pendant la frappe, puis effacé à l'envoi (#1821) : même si la seconde
+    // écriture passe la première, rien ne revient. Et la fermeture les attend.
+    let ecrire = |texte: &str| {
+        let brouillon = Brouillon { room_id: id.clone(), texte: texte.into(), ..Default::default() };
+        garder_brouillon(tui.service.clone(), brouillon)
+    };
+    let garde = async || tui.service.clone().draft_load(id.clone(), None).await.unwrap().map(|b| b.text);
+    tokio::spawn(ecrire("pendant la frappe"));
+    brouillons_ecrits().await;
+    assert_eq!(garde().await.as_deref(), Some("pendant la frappe"));
+    let (texte, efface) = (ecrire("en retard"), ecrire(""));
+    efface.await;
+    texte.await;
+    assert_eq!(garde().await, None);
+
     // Une mention de bob : le terminal sonne, le titre la compte.
     let mention = RoomMessageEventContent::text_plain("Alice, tu peux relire ?")
         .add_mentions(Mentions::with_user_ids([alice.as_str().try_into().unwrap()]));
@@ -1087,9 +1107,10 @@ async fn reel_epingler() {
     tui.aller_sur(AUTRES, &id);
     tui.touche(KeyCode::Enter);
     tui.envoyer("Ordre du jour");
-    // Chaque envoi est une tâche à part : le second attend que le premier soit à l'écran.
-    tui.attendre("premier message", |a| ecran(a).contains("Ordre du jour")).await;
-    tui.envoyer("Autre chose");
+    let ordre = chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Ordre du jour").await;
+    // Le second est de bob : quand il arrive, la synchronisation a déjà rapporté le
+    // premier. Jusque-là, le SDK peut l'afficher un instant sous un autre envoi d'alice.
+    salon.send(RoomMessageEventContent::text_plain("Autre chose")).await.expect("message de bob");
     tui.choisir("Autre chose").await;
     tui.choisir("Ordre du jour").await;
     tui.attendre("droit d'épingler", |a| ecran(a).contains("p : épingler")).await;
@@ -1102,7 +1123,6 @@ async fn reel_epingler() {
             e["type"] == "m.room.pinned_events" && e["content"]["pinned"].as_array().is_some_and(|l| l.len() == voulu)
         }
     };
-    let ordre = chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Ordre du jour").await;
     let epingles = chez_bob(&bob, &salon, "épinglé", etat(1)).await;
     assert_eq!(epingles["content"]["pinned"][0], ordre["event_id"]);
 
@@ -1249,4 +1269,49 @@ async fn reel_ordre_des_messages() {
         recus.iter().filter_map(|e| corps(&serde_json::from_str(e.raw().json().get()).ok()?)).collect();
     ordre.reverse();
     assert_eq!(ordre, (1..=7).map(|n| format!("suite {n}")).collect::<Vec<_>>());
+}
+
+/// Créer un canal dans une équipe dont alice est administratrice (#1808) : il s'y
+/// range, s'ouvre, et le serveur a bien reçu les choix de la fenêtre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_creer_un_canal() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Atelier"));
+    demande.creation_content = Some(Raw::new(&json!({"type": "m.space"})).unwrap().cast_unchecked());
+    let equipe = alice.create_room(demande).await.expect("équipe d'alice").room_id().to_string();
+    tui.attendre("équipe d'alice", |a| {
+        a.salons.teams.iter().any(|e| e.id == equipe && e.can_add_channels == Some(true))
+    })
+    .await;
+
+    tui.appli.equipe = Some(equipe.clone());
+    tui.touche(KeyCode::Char('N'));
+    let titre = nom("Créé");
+    tui.taper(&titre);
+    tui.touche(KeyCode::Enter);
+    tui.taper("Le suivi");
+    // L'accès et les externes gardent leur premier choix : toute l'équipe, sans externes.
+    for _ in 0..3 {
+        tui.touche(KeyCode::Down);
+    }
+    tui.touche(KeyCode::Enter);
+    tui.attendre("canal créé et ouvert", |a| {
+        a.zone == Zone::Canal || a.nouveau_canal.as_ref().is_some_and(|n| n.erreur.is_some())
+    })
+    .await;
+    assert_eq!(tui.appli.nouveau_canal, None, "refusé");
+    assert_eq!(tui.appli.equipe.as_deref(), Some(equipe.as_str()));
+    let id = tui.appli.canal_ouvert.as_ref().unwrap().room_id.clone();
+    assert!(tui.canal(&id).team_ids.contains(&equipe));
+
+    synchroniser(&alice).await;
+    let salon = alice.get_room(&RoomId::parse(&id).unwrap()).expect("canal chez le serveur");
+    assert_eq!((salon.name(), salon.topic().as_deref()), (Some(titre), Some("Le suivi")));
+    assert!(salon.latest_encryption_state().await.unwrap().is_encrypted());
+    assert!(matches!(salon.join_rule(), Some(JoinRule::Restricted(_))), "{:?}", salon.join_rule());
+    tui.envoyer("Premier message");
+    tui.attendre("message envoyé", |a| ecran(a).contains("Premier message")).await;
 }
