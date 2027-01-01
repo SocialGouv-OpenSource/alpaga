@@ -937,6 +937,29 @@ html.mobile .rhs-head > .icon-btn:active {
   font-size: 15px;
   font-weight: 600;
 }
+/* Le titre garde la place de son plus long mot ; s’il n’en reste pas assez, le bouton passe
+   dessous, quelle que soit la taille du texte du téléphone. */
+html.mobile .rhs-head:has(.m-rhs-action) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+html.mobile .rhs-head:has(.m-rhs-action) > .grow {
+  flex: 1 0 min-content;
+  /* Le nom du canal ne compte pas dans cette place : long, il est coupé comme avant. */
+  max-width: calc(100% - 52px);
+}
+html.mobile .rhs-head:has(.m-rhs-action) .rhs-sub {
+  width: 0;
+  min-width: 100%;
+}
+html.mobile[data-text-scale="large"] .rhs-head:has(.m-rhs-action) .rhs-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-rhs-action {
+  max-width: 100%;
+  margin-left: auto;
+}
 .m-rhs-action:active {
   opacity: 0.7;
 }
