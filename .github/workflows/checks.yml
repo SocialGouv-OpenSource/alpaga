@@ -864,20 +864,30 @@ jobs:
       - name: npm run test:navigateurs (WebKit)
         env:
           ALPAGA_SANS_SESSION: ${{ runner.environment == 'self-hosted' && '1' || '' }}
-        run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit
+        # LOT : « 1/2 » ou « 2/2 » chez GitHub. Vide sur le Mac de l'utilisateur : toute la suite.
+        run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit ${LOT:+--shard="$LOT"}
 
   # Le même, chez GitHub : si le Mac de l'utilisateur n'est pas choisi, ou si sa veille y renonce.
-  # Il annule alors la copie restée sur ce Mac.
+  # En deux lots (#1924) : entière, la suite y prend de 19 à plus de 25 minutes, sa limite. Le
+  # premier lot annule la copie restée sur le Mac de l'utilisateur ; le second a son propre groupe,
+  # sinon les deux s'annuleraient.
   navigateurs-mac:
-    name: Navigateurs sur macOS
+    name: Navigateurs sur macOS (${{ matrix.lot }})
     needs: [changements, choix-mac, veille-mac]
     if: >-
       ${{ !cancelled() && (needs.choix-mac.outputs.local != 'oui' || needs.veille-mac.outputs.navigateurs == 'oui') && (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && needs.changements.outputs.interface != 'false')) }}
+    strategy:
+      # Dans la file, le premier lot en échec arrête l'autre ; à la demande, tous les échecs se voient.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        lot: ["1/2", "2/2"]
     concurrency:
-      group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}
+      group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}${{ matrix.lot != '1/2' && '-lot-2' || '' }}
       cancel-in-progress: true
     runs-on: macos-26-intel
+    env:
+      LOT: ${{ matrix.lot }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 30
