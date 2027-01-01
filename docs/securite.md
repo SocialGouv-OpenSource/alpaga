@@ -12,6 +12,15 @@ Deux défenses s'y opposent :
 1. **Le rendu des messages.** Aucun HTML reçu n'est injecté dans la page : il est converti en éléments React d'une liste blanche (revue : #36).
 2. **La CSP.** Elle n'autorise que les scripts de l'app, et la page ne peut rien envoyer sur le réseau.
 
+## Rapports d'erreur, éteints (#1690)
+
+Une sortie réseau de plus, vers un serveur Sentry de l'administration, éteinte dans toute version publiée. Ce qui la borne, dans `src-tauri/src/rapports.rs` et `rapports/envoi.rs` :
+
+- **Deux conditions** : l'adresse du serveur donnée à la construction, et l'accord de l'agent. Sans l'une, aucun rapport n'est écrit et rien n'est envoyé.
+- **Le moteur seul envoie.** La CSP ne change pas. La page ne donne au moteur que le type et la place d'une erreur ; un champ de plus fait tout refuser.
+- **Une liste fermée de champs**, sans texte libre, relue aussi au retour du disque.
+- **HTTPS** avec les certificats du système, sans redirection, 20 envois par jour au plus.
+
 ## Configuration Tauri (revue du 2026-12-13, #39)
 
 ### Permissions de la page
