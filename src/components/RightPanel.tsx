@@ -51,7 +51,16 @@ import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, SearchKind, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
 import {
-  IconAlert, IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconTrash, IconUserPlus } from "./icons";
+  IconAlert,
+  IconClose,
+  IconDownload,
+  IconExpand,
+  IconFile,
+  IconImage,
+  IconMore,
+  IconTrash,
+  IconUserPlus,
+} from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
