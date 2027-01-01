@@ -2,7 +2,7 @@
 
 Ce document sert à corriger un bug sans connaître tout le code : où chercher, ce qui est sensible, quel essai lancer, et les pièges déjà rencontrés. Il complète [`architecture.md`](architecture.md), qui explique comment l’app est construite, et [`securite.md`](securite.md).
 
-Quand un fichier ou un essai change de nom, corrigez cette carte dans la même PR.
+Quand un fichier ou un essai change de nom, corrigez cette carte dans la même PR. Les nouveaux fichiers et les nouveaux essais y sont rangés en une fois, après chaque version : pour un essai plus récent, cherchez le numéro du ticket dans `e2e/`, `src/` et `src-tauri/src/`.
 
 ## Trouver le bon fichier
 
