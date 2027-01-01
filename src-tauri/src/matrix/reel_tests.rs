@@ -8,7 +8,9 @@
 //!   sessions : ces essais donnent des clés de signature à leur compte, ce
 //!   qui changerait le démarrage du moteur pour les essais d'alice ;
 //! - émile, pour le profil qu'une version laisse à la suivante (#910), et pour
-//!   la bannière d'un message laissé non lu (#575).
+//!   la bannière d'un message laissé non lu (#575) ;
+//! - des comptes neufs, créés par l'essai lui-même (`nouveau_compte`), pour un
+//!   salon chiffré hors de Tchap (#1704).
 //!
 //! Ce que seul un vrai serveur montre (#845) : le chiffrement de bout en bout
 //! (échange des clés, message chiffré dans les deux sens) et les vraies
@@ -35,7 +37,10 @@ use std::{
 use matrix_sdk::{
     Client, Room, RoomState,
     config::SyncSettings,
-    encryption::verification::{Verification, VerificationRequestState},
+    encryption::{
+        identities::Device,
+        verification::{Verification, VerificationRequest, VerificationRequestState},
+    },
     ruma::{
         EventId, OwnedEventId, OwnedTransactionId, RoomId, RoomVersionId,
         api::client::{
@@ -125,15 +130,36 @@ async fn connecter(bench: Bench, serveur: &Serveur, compte: &str) -> Bench {
 
 /// Bob : un client Matrix ordinaire, sans base sur le disque.
 async fn bob(serveur: &Serveur) -> Client {
+    autre_client(serveur, &serveur.bob, "Essai de bout en bout").await
+}
+
+/// Un appareil d'un compte, ailleurs que dans Alpaga : un client Matrix
+/// ordinaire, sans base sur le disque, que personne n'a vérifié.
+async fn autre_client(serveur: &Serveur, compte: &str, appareil: &str) -> Client {
     let client = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
     client
         .matrix_auth()
-        .login_username(&serveur.bob, &serveur.mot_de_passe)
-        .initial_device_display_name("Essai de bout en bout")
+        .login_username(compte, &serveur.mot_de_passe)
+        .initial_device_display_name(appareil)
         .send()
         .await
-        .expect("connexion de bob");
+        .expect("connexion d'un autre client");
     client
+}
+
+/// Un compte neuf sur le Synapse de l'essai, avec le mot de passe des autres :
+/// ce qu'un essai donne à son compte (identité, sauvegarde des clés) ne change
+/// rien pour les autres essais.
+fn nouveau_compte(serveur: &Serveur, prenom: &str) -> String {
+    let nom = std::env::var("ALPAGA_ESSAI_CONTENEUR").unwrap_or_else(|_| "alpaga-synapse-essai".to_owned());
+    let compte = format!("{prenom}-{}", random_hex(4).unwrap());
+    let status = std::process::Command::new("docker")
+        .args(["exec", &nom, "register_new_matrix_user", "-c", "/data/homeserver.yaml", "--no-admin"])
+        .args(["-u", &compte, "-p", &serveur.mot_de_passe, "http://localhost:8008"])
+        .status()
+        .expect("docker");
+    assert!(status.success(), "compte {compte} pas créé");
+    compte
 }
 
 /// Attend que la liste des salons du moteur soit comme `pret` le veut.
@@ -449,6 +475,143 @@ async fn reel_autre_serveur_par_mot_de_passe() {
     bench.reopen_app();
     bench.service.clone().restore().await;
     salons_quand(&bench, "salon retrouvé à la relance", |salons| channel(salons, &id).is_some()).await;
+    bench.service.clone().logout().await.expect("déconnexion");
+}
+
+/// La connexion par « Autre serveur » à un compte qui a déjà, comme ceux
+/// d'Element, une identité, une clé de récupération et une sauvegarde des clés.
+/// Au retour, le moteur demande à vérifier la session.
+async fn autre_serveur_a_verifier(serveur: &Serveur, compte: &str, ancien: &Client) -> Bench {
+    let bench = Bench::new();
+    bench
+        .service
+        .clone()
+        .login_password(serveur.adresse.clone(), compte.to_owned(), serveur.mot_de_passe.clone())
+        .await
+        .expect("connexion par « Autre serveur »");
+    session_quand(&bench, ancien, "le moteur demande à vérifier la session", |etat| etat["kind"] == "needsRecovery")
+        .await;
+    bench
+}
+
+/// Le parcours de tous les jours dans un salon chiffré hors de Tchap (#1704) :
+/// la connexion par « Autre serveur », la clé de récupération créée par un autre
+/// client, l'historique relu, puis des messages dans les deux sens. Jo a deux
+/// appareils, dont un que personne n'a vérifié : il lit ce qu'Alpaga écrit, et
+/// Alpaga lit ce qu'il écrit. Après une relance, rien n'est à refaire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_autre_serveur_salon_chiffre_avec_la_cle_de_recuperation() {
+    const AVANT: &str = "Message d'avant Alpaga";
+    let serveur = serveur();
+    let compte = nouveau_compte(&serveur, "camille");
+    let ancien = ancien_appareil(&serveur, &compte).await;
+    let cle = ancien.encryption().recovery().enable().await.expect("récupération activée par l'autre client");
+    let jo = nouveau_compte(&serveur, "jo");
+    let jo_verifie = ancien_appareil(&serveur, &jo).await;
+    let (salon, _) = salon_avec_historique(&jo_verifie, &ancien, AVANT).await;
+    let (salon_id, id) = (salon.room_id().to_owned(), salon.room_id().to_string());
+    // Un second appareil de jo, que son identité n'a pas signé.
+    let jo_non_verifie = autre_client(&serveur, &jo, "Appareil non vérifié (essai)").await;
+    chez_bob(&jo_non_verifie, "salon vu par l'appareil non vérifié", async || jo_non_verifie.get_room(&salon_id)).await;
+    let appareil = jo_non_verifie.device_id().unwrap().to_owned();
+    let vu = chez_bob(&jo_verifie, "appareil non vérifié, vu par l'autre", async || {
+        jo_verifie.encryption().get_device(jo_verifie.user_id().unwrap(), &appareil).await.unwrap()
+    })
+    .await;
+    assert!(!vu.is_cross_signed_by_owner(), "le second appareil de jo est signé : l'essai ne prouve plus rien");
+
+    // La connexion, puis la clé de récupération.
+    let mut bench = autre_serveur_a_verifier(&serveur, &compte, &ancien).await;
+    bench.service.recover(cle).await.expect("clé de récupération acceptée");
+    let etat = session(&bench);
+    assert_eq!((&etat["kind"], &etat["verified"]), (&json!("ready"), &json!(true)), "{etat}");
+    assert_eq!(etat["otherServer"], true, "{etat}");
+    // Pour les autres appareils aussi, la session est vérifiée.
+    let alpaga = bench.service.client().await.unwrap().device_id().unwrap().to_owned();
+    chez_bob(&ancien, "session d'Alpaga signée, vue par l'ancien appareil", async || {
+        let appareil = ancien.encryption().get_device(ancien.user_id().unwrap(), &alpaga).await.unwrap()?;
+        appareil.is_cross_signed_by_owner().then_some(())
+    })
+    .await;
+
+    // L'historique d'avant cette session.
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("salon ouvert");
+    assert_eq!(message_affiche(&bench, &id, AVANT).await.1, "text", "l'historique est resté illisible");
+
+    // Ce qu'Alpaga écrit part chiffré, et chaque appareil le lit.
+    let ecrire = async |bench: &Bench, texte: &str| {
+        let envoi = bench.service.clone().send_message(id.clone(), None, texte.to_owned(), None, Vec::new(), None);
+        envoi.await.expect("message envoyé par le moteur");
+        let message = EventId::parse(message_affiche(bench, &id, texte).await.0).unwrap();
+        assert_eq!(
+            type_sur_le_serveur(&jo_verifie, &salon, &message).await,
+            "m.room.encrypted",
+            "« {texte} » en clair"
+        );
+        for (client, qui) in [
+            (&jo_verifie, "l'appareil vérifié de jo"),
+            (&jo_non_verifie, "l'appareil non vérifié de jo"),
+            (&ancien, "l'ancien appareil"),
+        ] {
+            assert_eq!(dechiffre_par(client, qui, &salon_id, &message).await, texte, "{qui}");
+        }
+    };
+    ecrire(&bench, "Bonjour, depuis Alpaga").await;
+
+    // Ce que chacun écrit, Alpaga le lit : l'appareil non vérifié compris.
+    let envoyer = async |client: &Client, texte: &str| {
+        let salon = client.get_room(&salon_id).expect("salon de l'autre client");
+        salon.send(RoomMessageEventContent::text_plain(texte)).await.expect("message d'un autre client");
+    };
+    for (client, texte) in [
+        (&jo_verifie, "Réponse d'un appareil vérifié"),
+        (&jo_non_verifie, "Réponse d'un appareil non vérifié"),
+        (&ancien, "Écrit de mon autre appareil"),
+    ] {
+        envoyer(client, texte).await;
+        assert_eq!(message_affiche(&bench, &id, texte).await.1, "text", "« {texte} » est resté illisible");
+    }
+
+    // Le lendemain : l'app relancée ne redemande rien, et lit ce qui est arrivé entre-temps.
+    const FERMEE: &str = "Écrit pendant qu'Alpaga était fermée";
+    bench.close_app().await;
+    envoyer(&jo_non_verifie, FERMEE).await;
+    bench.reopen_app();
+    bench.service.clone().restore().await;
+    let etat = session_quand(&bench, &ancien, "session vérifiée retrouvée à la relance", |etat| {
+        etat["kind"] == "ready" && etat["verified"] == true && etat["keysMissing"] == false
+    })
+    .await;
+    assert_eq!(etat["otherServer"], true, "{etat}");
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("salon rouvert");
+    assert_eq!(message_affiche(&bench, &id, FERMEE).await.1, "text", "« {FERMEE} » est resté illisible");
+    ecrire(&bench, "Bonjour, après la relance").await;
+    bench.service.clone().logout().await.expect("déconnexion");
+}
+
+/// Le même compte sans taper sa clé (#1704) : la session d'Alpaga est vérifiée
+/// par emojis avec l'autre client, qui lui envoie de quoi ouvrir la sauvegarde
+/// des clés. L'historique se lit alors sans clé de récupération.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_autre_serveur_salon_chiffre_verifie_par_emojis() {
+    const AVANT: &str = "Message d'avant la vérification";
+    let serveur = serveur();
+    let compte = nouveau_compte(&serveur, "camille");
+    let ancien = ancien_appareil(&serveur, &compte).await;
+    ancien.encryption().recovery().enable().await.expect("récupération activée par l'autre client");
+    let bob = bob(&serveur).await;
+    let (salon, _) = salon_avec_historique(&bob, &ancien, AVANT).await;
+    let id = salon.room_id().to_string();
+
+    let bench = autre_serveur_a_verifier(&serveur, &compte, &ancien).await;
+    verifier_par_emojis(&bench, &ancien).await;
+    bench.service.clone().timeline_open(id.clone(), None).await.expect("salon ouvert");
+    // L'autre client répond aux demandes de clés en se synchronisant.
+    let (_, genre) = chez_bob(&ancien, "historique lu par Alpaga", async || deja_affiche(&bench, &id, AVANT)).await;
+    assert_eq!(genre, "text", "l'historique est resté illisible");
+    session_quand(&bench, &ancien, "sauvegarde des clés ouverte", |etat| etat["keysMissing"] == false).await;
     bench.service.clone().logout().await.expect("déconnexion");
 }
 
@@ -914,14 +1077,7 @@ async fn reel_quitter_un_canal_ne_quitte_que_lui() {
 async fn message_affiche(bench: &Bench, salon: &str, texte: &str) -> (String, String) {
     let limite = Instant::now() + PATIENCE;
     loop {
-        let trouve = bench.emitted("timeline").iter().rev().find_map(|maj| {
-            if maj["roomId"] != salon {
-                return None;
-            }
-            let message = maj["items"].as_array()?.iter().find(|m| m["body"] == texte && m["eventId"].is_string())?;
-            Some((message["eventId"].as_str()?.to_owned(), message["kind"].as_str()?.to_owned()))
-        });
-        if let Some(trouve) = trouve {
+        if let Some(trouve) = deja_affiche(bench, salon, texte) {
             return trouve;
         }
         let genres: Vec<Value> = bench
@@ -935,6 +1091,28 @@ async fn message_affiche(bench: &Bench, salon: &str, texte: &str) -> (String, St
         assert!(Instant::now() < limite, "« {texte} » jamais affiché par le moteur ; messages du salon : {genres:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// Le même, sans attendre : rien si l'interface ne l'a pas encore reçu.
+fn deja_affiche(bench: &Bench, salon: &str, texte: &str) -> Option<(String, String)> {
+    bench.emitted("timeline").iter().rev().find_map(|maj| {
+        if maj["roomId"] != salon {
+            return None;
+        }
+        let message = maj["items"].as_array()?.iter().find(|m| m["body"] == texte && m["eventId"].is_string())?;
+        Some((message["eventId"].as_str()?.to_owned(), message["kind"].as_str()?.to_owned()))
+    })
+}
+
+/// Le texte d'un message chiffré, une fois qu'un autre client l'a déchiffré.
+async fn dechiffre_par(client: &Client, qui: &str, salon: &RoomId, message: &EventId) -> String {
+    chez_bob(client, &format!("message déchiffré par {qui}"), async || {
+        let event = client.get_room(salon)?.event(message, None).await.ok()?;
+        let clair: Value = serde_json::from_str(event.raw().json().get()).ok()?;
+        (event.encryption_info().is_some() && clair["type"] == "m.room.message")
+            .then(|| clair["content"]["body"].as_str().unwrap_or_default().to_owned())
+    })
+    .await
 }
 
 /// L'événement tel que le serveur le garde, sans déchiffrement : son type.
@@ -1010,14 +1188,7 @@ async fn reel_salon_chiffre_messages_dans_les_deux_sens() {
     // Sur le serveur, rien de lisible.
     assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "le message d'alice est en clair");
     // Bob, lui, le déchiffre.
-    let lu = chez_bob(&bob, "message d'alice déchiffré par bob", async || {
-        let event = salon.event(&envoye, None).await.ok()?;
-        let clair: Value = serde_json::from_str(event.raw().json().get()).ok()?;
-        (event.encryption_info().is_some() && clair["type"] == "m.room.message")
-            .then(|| clair["content"]["body"].as_str().unwrap_or_default().to_owned())
-    })
-    .await;
-    assert_eq!(lu, D_ALICE);
+    assert_eq!(dechiffre_par(&bob, "bob", salon.room_id(), &envoye).await, D_ALICE);
 
     // De bob vers alice : le moteur l'affiche en clair, pas « message illisible ».
     const DE_BOB: &str = "Bonjour alice, réponse chiffrée de bob";
@@ -1133,14 +1304,7 @@ async fn reel_regle_d_acces_posee_puis_absente() {
 /// client Matrix simple, qui donne au compte ses clés de signature. Le serveur
 /// redemande le mot de passe pour les publier.
 async fn ancien_appareil(serveur: &Serveur, compte: &str) -> Client {
-    let client = Client::builder().homeserver_url(&serveur.adresse).build().await.unwrap();
-    client
-        .matrix_auth()
-        .login_username(compte, &serveur.mot_de_passe)
-        .initial_device_display_name("Ancien appareil (essai)")
-        .send()
-        .await
-        .expect("connexion de l'ancien appareil");
+    let client = autre_client(serveur, compte, "Ancien appareil (essai)").await;
     // Ses propres clés d'appareil d'abord.
     client.sync_once(SyncSettings::default().timeout(Duration::from_secs(1))).await.expect("première synchronisation");
     if let Err(e) = client.encryption().bootstrap_cross_signing(None).await {
@@ -1177,6 +1341,34 @@ async fn session_quand(bench: &Bench, autre: &Client, quoi: &str, pret: impl Fn(
     }
 }
 
+/// Un salon chiffré créé par `hote`, où `ancien` est entré, et un message de
+/// `hote` : l'ancien appareil le déchiffre, puis sauvegarde sa clé si son compte
+/// a une sauvegarde. Une session ouverte ensuite n'a jamais reçu cette clé.
+async fn salon_avec_historique(hote: &Client, ancien: &Client, texte: &str) -> (Room, OwnedEventId) {
+    let compte = ancien.user_id().unwrap().to_owned();
+    // Son créateur publie d'abord les clés de son appareil.
+    hote.sync_once(SyncSettings::default().timeout(Duration::from_secs(1))).await.expect("première synchronisation");
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Historique {}", random_hex(4).unwrap()));
+    demande.invite = vec![compte.clone()];
+    demande.initial_state = vec![
+        InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults()).to_raw_any(),
+    ];
+    let salon = hote.create_room(demande).await.expect("salon chiffré créé");
+    chez_bob(ancien, "invitation reçue par l'ancien appareil", async || ancien.get_room(salon.room_id())).await;
+    ancien.join_room_by_id(salon.room_id()).await.expect("l'ancien appareil rejoint le salon");
+    chez_bob(hote, "entrée dans le salon, vue par son créateur", async || {
+        let membre = salon.get_member_no_sync(&compte).await.ok().flatten()?;
+        (*membre.membership() == matrix_sdk::ruma::events::room::member::MembershipState::Join).then_some(())
+    })
+    .await;
+    let message = salon.send(RoomMessageEventContent::text_plain(texte)).await.expect("message envoyé");
+    let message = message.response.event_id;
+    assert_eq!(dechiffre_par(ancien, "l'ancien appareil", salon.room_id(), &message).await, texte);
+    ancien.encryption().backups().wait_for_steady_state().await.expect("clés sauvegardées par l'ancien appareil");
+    (salon, message)
+}
+
 /// Une session neuve relit l'historique chiffré avec la clé de récupération
 /// (#845). Carole a un ancien appareil, qui active la récupération et reçoit
 /// un message chiffré de bob. Elle se connecte ensuite dans Alpaga : le moteur
@@ -1187,45 +1379,14 @@ async fn session_quand(bench: &Bench, autre: &Client, quoi: &str, pret: impl Fn(
 async fn reel_session_neuve_relit_l_historique_avec_la_cle_de_recuperation() {
     let serveur = serveur();
     let ancien = ancien_appareil(&serveur, &serveur.carole).await;
-    let carole = ancien.user_id().unwrap().to_owned();
     let cle = ancien.encryption().recovery().enable().await.expect("récupération activée sur l'ancien appareil");
     let bob = bob(&serveur).await;
-    bob.sync_once(SyncSettings::default().timeout(Duration::from_secs(1)))
-        .await
-        .expect("première synchronisation de bob");
 
-    // Un salon chiffré de bob, où carole entre par son ancien appareil.
-    let mut demande = NewRoom::new();
-    demande.name = Some(format!("Historique {}", random_hex(4).unwrap()));
-    demande.invite = vec![carole.clone()];
-    demande.initial_state = vec![
-        InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::with_recommended_defaults()).to_raw_any(),
-    ];
-    let salon = bob.create_room(demande).await.expect("salon chiffré créé par bob");
-    let id = salon.room_id().to_string();
-    chez_bob(&ancien, "invitation reçue par carole", async || ancien.get_room(salon.room_id())).await;
-    ancien.join_room_by_id(salon.room_id()).await.expect("carole rejoint le salon");
-    chez_bob(&bob, "carole dans le salon, vue par bob", async || {
-        let membre = salon.get_member_no_sync(&carole).await.ok().flatten()?;
-        (*membre.membership() == matrix_sdk::ruma::events::room::member::MembershipState::Join).then_some(())
-    })
-    .await;
-
-    // Le message d'avant la nouvelle session : l'ancien appareil le déchiffre, et sauvegarde sa clé.
+    // Un salon chiffré de bob, où carole entre par son ancien appareil, et le
+    // message d'avant la nouvelle session.
     const AVANT: &str = "Message d'avant la nouvelle session";
-    let message =
-        salon.send(RoomMessageEventContent::text_plain(AVANT)).await.expect("message de bob").response.event_id;
-    let salon_de_carole = chez_bob(&ancien, "salon rejoint par carole", async || {
-        ancien.get_room(salon.room_id()).filter(|salon| salon.state() == RoomState::Joined)
-    })
-    .await;
-    chez_bob(&ancien, "message déchiffré par l'ancien appareil", async || {
-        let event = salon_de_carole.event(&message, None).await.ok()?;
-        let clair: Value = serde_json::from_str(event.raw().json().get()).ok()?;
-        (clair["type"] == "m.room.message").then_some(())
-    })
-    .await;
-    ancien.encryption().backups().wait_for_steady_state().await.expect("clés sauvegardées par l'ancien appareil");
+    let (salon, message) = salon_avec_historique(&bob, &ancien, AVANT).await;
+    let id = salon.room_id().to_string();
 
     // La nouvelle session, dans Alpaga : le moteur demande la clé de récupération.
     let bench = alpaga_de(&serveur, &serveur.carole).await;
@@ -1253,7 +1414,15 @@ async fn reel_session_neuve_relit_l_historique_avec_la_cle_de_recuperation() {
 async fn reel_verification_par_emojis_entre_deux_sessions() {
     let serveur = serveur();
     let ancien = ancien_appareil(&serveur, &serveur.david).await;
-    let david = ancien.user_id().unwrap().to_owned();
+    let bench = alpaga_de(&serveur, &serveur.david).await;
+    verifier_par_emojis(&bench, &ancien).await;
+}
+
+/// Alpaga demande la vérification à l'ancien appareil du compte, qui l'accepte ;
+/// au retour, la session d'Alpaga est vérifiée.
+async fn verifier_par_emojis(bench: &Bench, ancien: &Client) {
+    let compte = ancien.user_id().unwrap().to_owned();
+    connaitre_alpaga(bench, ancien).await;
     // L'ancien appareil note la demande de vérification qu'il reçoit.
     let recue = Arc::new(Mutex::new(None::<OwnedTransactionId>));
     ancien.add_event_handler({
@@ -1266,8 +1435,21 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
         }
     });
 
-    let bench = alpaga_de(&serveur, &serveur.david).await;
-    let etat = session_quand(&bench, &ancien, "session du moteur ouverte, pas encore vérifiée", |etat| {
+    // Alpaga demande ; l'ancien appareil accepte.
+    bench.service.clone().verification_start().await.expect("demande de vérification envoyée par le moteur");
+    let demande = chez_bob(ancien, "demande reçue par l'ancien appareil", async || {
+        let id = recue.lock().unwrap().clone()?;
+        ancien.encryption().get_verification_request(&compte, id.as_str()).await
+    })
+    .await;
+    demande.accept().await.expect("demande acceptée par l'ancien appareil");
+    comparer_les_emojis(bench, ancien, &demande).await;
+}
+
+/// La session d'Alpaga, ouverte et pas encore vérifiée, est connue de l'ancien appareil.
+async fn connaitre_alpaga(bench: &Bench, ancien: &Client) -> Device {
+    let compte = ancien.user_id().unwrap().to_owned();
+    let etat = session_quand(bench, ancien, "session du moteur ouverte, pas encore vérifiée", |etat| {
         etat["kind"] == "ready" || etat["kind"] == "needsRecovery"
     })
     .await;
@@ -1276,28 +1458,22 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
     // Un appareil écarte la demande d'une session qu'il ne connaît pas encore
     // (#1138) : l'ancien apprend d'abord celle d'Alpaga, comme un Tchap ouvert.
     let alpaga = bench.service.client().await.unwrap().device_id().unwrap().to_owned();
-    chez_bob(&ancien, "session d'Alpaga connue de l'ancien appareil", async || {
-        ancien.encryption().get_device(&david, &alpaga).await.unwrap()
+    chez_bob(ancien, "session d'Alpaga connue de l'ancien appareil", async || {
+        ancien.encryption().get_device(&compte, &alpaga).await.unwrap()
     })
-    .await;
+    .await
+}
 
-    // Alpaga demande ; l'ancien appareil accepte.
-    bench.service.clone().verification_start().await.expect("demande de vérification envoyée par le moteur");
-    let demande = chez_bob(&ancien, "demande reçue par l'ancien appareil", async || {
-        let id = recue.lock().unwrap().clone()?;
-        ancien.encryption().get_verification_request(&david, id.as_str()).await
-    })
-    .await;
-    demande.accept().await.expect("demande acceptée par l'ancien appareil");
-
+/// La demande est acceptée : la comparaison va jusqu'à une session d'Alpaga vérifiée.
+async fn comparer_les_emojis(bench: &Bench, ancien: &Client, demande: &VerificationRequest) {
     // Le moteur lance la comparaison ; l'ancien appareil la suit.
-    let comparaison = chez_bob(&ancien, "comparaison d'emojis lancée", async || match demande.state() {
+    let comparaison = chez_bob(ancien, "comparaison d'emojis lancée", async || match demande.state() {
         VerificationRequestState::Transitioned { verification: Verification::SasV1(sas) } => Some(sas),
         _ => None,
     })
     .await;
     comparaison.accept().await.expect("comparaison acceptée par l'ancien appareil");
-    let attendus: Vec<String> = chez_bob(&ancien, "emojis de l'ancien appareil", async || comparaison.emoji())
+    let attendus: Vec<String> = chez_bob(ancien, "emojis de l'ancien appareil", async || comparaison.emoji())
         .await
         .iter()
         .map(|emoji| emoji.symbol.to_owned())
@@ -1323,7 +1499,7 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
     // Chacun confirme : la session d'Alpaga est vérifiée.
     comparaison.confirm().await.expect("confirmation de l'ancien appareil");
     bench.service.verification_confirm().await.expect("confirmation du moteur");
-    let etat = session_quand(&bench, &ancien, "session du moteur vérifiée", |etat| {
+    let etat = session_quand(bench, ancien, "session du moteur vérifiée", |etat| {
         etat["kind"] == "ready" && etat["verified"] == true
     })
     .await;
@@ -1331,7 +1507,7 @@ async fn reel_verification_par_emojis_entre_deux_sessions() {
     let etapes = bench.emitted("verification");
     assert!(etapes.iter().any(|etape| etape["stage"] == "done"), "{etapes:?}");
     assert!(!etapes.iter().any(|etape| etape["stage"] == "cancelled"), "{etapes:?}");
-    chez_bob(&ancien, "comparaison finie sur l'ancien appareil", async || comparaison.is_done().then_some(())).await;
+    chez_bob(ancien, "comparaison finie sur l'ancien appareil", async || comparaison.is_done().then_some(())).await;
 }
 
 /// Le dossier du profil qu'une version laisse à la suivante (#910), donné par
@@ -1489,4 +1665,34 @@ async fn profil_precedent_relu() {
     assert_eq!(genre, "text");
     let envoye = EventId::parse(&envoye).unwrap();
     assert_eq!(type_sur_le_serveur(&bob, &salon, &envoye).await, "m.room.encrypted", "le message d'émile est en clair");
+}
+
+/// La vérification part de l'autre appareil (#1725) : Alpaga montre la demande, l'accepte, et
+/// la session est vérifiée. Une seconde, dans la session vérifiée, se retire quand l'autre
+/// appareil l'annule.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_verification_demandee_par_l_autre_appareil() {
+    let serveur = serveur();
+    let compte = nouveau_compte(&serveur, "camille");
+    let ancien = ancien_appareil(&serveur, &compte).await;
+    ancien.encryption().recovery().enable().await.expect("récupération activée par l'autre client");
+    let bench = autre_serveur_a_verifier(&serveur, &compte, &ancien).await;
+    let etapes = |etape: &str| bench.emitted("verification").iter().filter(|e| e["stage"] == etape).count();
+
+    let alpaga = connaitre_alpaga(&bench, &ancien).await;
+    let demande = alpaga.request_verification().await.expect("demande de l'ancien appareil");
+    chez_bob(&ancien, "demande montrée par Alpaga", async || (etapes("received") == 1).then_some(())).await;
+    assert_eq!(bench.emitted("verification")[0]["device"], "Ancien appareil (essai)");
+    bench.service.verification_accept().expect("demande acceptée dans Alpaga");
+    comparer_les_emojis(&bench, &ancien, &demande).await;
+
+    // La première, finie, est oubliée : le SDK n'en veut qu'une à la fois.
+    ancien.sync_once(SyncSettings::default().timeout(Duration::from_secs(1))).await.expect("synchronisation");
+    let seconde = alpaga.request_verification().await.expect("seconde demande de l'ancien appareil");
+    chez_bob(&ancien, "seconde demande montrée", async || (etapes("received") == 2).then_some(())).await;
+    seconde.cancel().await.expect("annulée par l'ancien appareil");
+    chez_bob(&ancien, "seconde demande retirée", async || (etapes("cancelled") == 1).then_some(())).await;
+    bench.service.verification_accept().expect_err("la demande retirée ne s'accepte plus");
+    bench.service.clone().logout().await.expect("déconnexion");
 }

@@ -566,7 +566,7 @@ impl Aller {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListeFils {
     pub fils: Vec<FilSuivi>,
-    /// Le fil choisi au clavier.
+    /// Le fil choisi au clavier, parmi ceux de l'équipe ouverte (#1650).
     pub choisi: usize,
     /// Le moteur parcourt encore les salons : la liste peut s'allonger.
     pub en_cours: bool,
@@ -915,7 +915,6 @@ impl Appli {
                         // Non lus d'abord ; sinon l'ordre du moteur, le plus récent d'abord.
                         fils.sort_by_key(|f| !f.unread);
                         liste.fils = fils;
-                        liste.choisi = liste.choisi.min(liste.fils.len().saturating_sub(1));
                         liste.en_cours = recus.loading;
                         liste.recue = true;
                     }
@@ -1739,38 +1738,6 @@ impl Appli {
         }
     }
 
-    /// La vue « Fils » : ↑ ↓ choisissent, Entrée ouvre le fil dans son canal.
-    fn touche_fils(&mut self, cle: KeyEvent) -> Option<Action> {
-        let liste = self.fils.as_mut()?;
-        match cle.code {
-            KeyCode::Esc => {
-                self.fils = None;
-                None
-            }
-            KeyCode::Up => {
-                liste.choisi = liste.choisi.saturating_sub(1);
-                None
-            }
-            KeyCode::Down => {
-                if liste.choisi + 1 < liste.fils.len() {
-                    liste.choisi += 1;
-                }
-                None
-            }
-            KeyCode::Enter => {
-                let fil = liste.fils.get(liste.choisi)?;
-                let resultat = Resultat {
-                    room_id: fil.room_id.clone(),
-                    thread_root: Some(fil.root.event_id.clone()?),
-                    ..Default::default()
-                };
-                self.fils = None;
-                self.ouvrir_resultat(resultat)
-            }
-            _ => None,
-        }
-    }
-
     /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil, sur le
     /// message trouvé (#1215). La liste passe à une équipe qui montre ce canal.
     pub(crate) fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
@@ -2325,7 +2292,7 @@ impl Appli {
         self.canal = Some(canaux[la].id.clone());
     }
 
-    fn changer_d_equipe(&mut self, pas: isize) {
+    pub(crate) fn changer_d_equipe(&mut self, pas: isize) {
         let equipes = self.salons.equipes();
         if equipes.is_empty() {
             return;
@@ -3021,7 +2988,10 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_focus(room_id, event_id).await {
                     tracing::warn!("message trouvé : {e:#}");
-                    prevenir(&retour, &Refus { avis: format!("Message introuvable : {e}"), ..Default::default() });
+                    prevenir(
+                        &retour,
+                        &Refus { avis: format!("Impossible d’aller à ce message : {e}"), ..Default::default() },
+                    );
                 }
             });
         }
@@ -3171,7 +3141,7 @@ mod tests {
             Session::Syncing { user_id: "@agent:serveur".into() }
         );
         assert_eq!(
-            recu(SessionState::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }),
+            recu(SessionState::NeedsRecovery { user_id: "@agent:serveur".into(), error: None, other_server: false }),
             Session::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }
         );
         assert_eq!(
@@ -3569,6 +3539,8 @@ mod tests {
         assert_eq!(liste.fils.iter().map(|f| f.root.body.as_str()).collect::<Vec<_>>(), ["Pas lu", "Lu"]);
         assert!(liste.en_cours && liste.recue);
 
+        // Le fil de l'autre équipe s'ouvre depuis cette équipe (#1650).
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), None);
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
             Some(Action::Suite(vec![

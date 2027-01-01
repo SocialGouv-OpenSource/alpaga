@@ -75,17 +75,20 @@ export async function annonce(page: Page): Promise<string> {
 /**
  * L'élément est entièrement à l'écran, de gauche à droite : dans la fenêtre, et, pour un
  * onglet qui défile, ni sous le chat collé à gauche, ni sous les boutons de défilement.
+ * Tout se lit en une fois, donc dans une seule mise en page. C'est l'état de l'instant : après un
+ * `focus()`, WebKit ne fait défiler qu'à la tâche suivante, et il faut l'attendre (`expect.poll`).
  */
 export async function aLEcran(page: Page, cible: Locator): Promise<boolean> {
-  const boite = await cible.boundingBox();
-  if (!boite) return false;
-  const chat = page.locator("#coque-onglet-chat");
-  const estChat = (await cible.getAttribute("id")) === "coque-onglet-chat";
-  const gauche = estChat ? 0 : ((await chat.boundingBox()) ?? { x: 0, width: 0 });
-  const debut = typeof gauche === "number" ? 0 : gauche.x + gauche.width - 1;
-  const boutons = await page.locator(".coque-defilement").boundingBox();
-  const fin = boutons ? boutons.x : (page.viewportSize()?.width ?? 0);
-  return boite.x >= debut && boite.x + boite.width <= fin + 0.5;
+  return cible.evaluate((el, largeur) => {
+    // Un élément sans boîte n'est nulle part : `getBoundingClientRect` le dirait en 0.
+    const boite = (de: Element) => (de.getClientRects().length ? de.getBoundingClientRect() : null);
+    const ici = boite(el);
+    if (!ici) return false;
+    const chat = document.querySelector("#coque-onglet-chat")!;
+    const debut = el === chat ? 0 : (boite(chat)?.right ?? 0) - 1;
+    const fin = boite(document.querySelector(".coque-defilement")!)?.left ?? largeur;
+    return ici.left >= debut && ici.right <= fin + 0.5;
+  }, page.viewportSize()?.width ?? 0);
 }
 
 /** Le nom dit de l'élément qui a le focus. */

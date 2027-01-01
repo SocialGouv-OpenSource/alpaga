@@ -474,9 +474,36 @@ async fn vrai_iterion_laisse_passer_un_points_qui_n_est_pas_un_tableau() {
     }
 }
 
-/// Le témoin du précédent : un champ que le schéma type (`nothing`, un
-/// booléen) rendu sous un autre type est redemandé au modèle, avec l'erreur
-/// de validation. La même réponse fautive arrête les corrections dès le
+/// La règle de DeepSeek : un modèle qui raisonne refuse un outil imposé (400),
+/// et il raisonne tant que la demande ne dit pas le contraire. iterion renvoie
+/// deux fois la même demande, puis Alpaga le relance sans raisonnement
+/// (`workflow::launch`), et la synthèse arrive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "lance le vrai iterion (environ 160 Mo à télécharger)"]
+async fn vrai_iterion_finit_sans_raisonnement_chez_un_service_qui_refuse_l_outil_impose() {
+    let dir = Dir::new();
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(|request: &Request| {
+            let asked: Value = serde_json::from_slice(&request.body).unwrap();
+            if asked["reasoning_effort"] == "none" {
+                return stream(request, &digest());
+            }
+            let said = json!({ "error": { "message": "Thinking mode does not support this tool_choice" } });
+            ResponseTemplate::new(400).set_body_json(said)
+        })
+        .mount(&server)
+        .await;
+    let asked = asking(&dir, &server, &batch("Bonjour."), &recipe::nonce().unwrap()).await;
+    let outcome = launch(asked, Handle::new(), LIMIT).await.unwrap();
+    assert!(matches!(outcome, Outcome::Finished(_)), "issue inattendue : {outcome:?}");
+    let efforts: Vec<Value> = bodies(&server).await.iter().map(|body| body["reasoning_effort"].clone()).collect();
+    assert_eq!(efforts, [Value::Null, Value::Null, json!("none")]);
+}
+
+/// Un champ que le schéma type (`nothing`, un booléen) rendu sous un autre type
+/// est redemandé au modèle, avec l'erreur de validation. La même réponse fautive arrête les corrections dès le
 /// premier tour ; une réponse qui change mais reste fautive en reçoit deux
 /// (le budget par défaut d'iterion). Puis le nœud échoue (`SCHEMA_VALIDATION`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -36,7 +36,7 @@ function Vue({ mine }: { mine: boolean }) {
 }
 const texte = async (mine: boolean) => {
   await act(async () => root.render(<Vue mine={mine} />));
-  return document.body.firstElementChild!.innerHTML.replaceAll("&nbsp;", " ");
+  return document.body.firstElementChild!.innerHTML.replace(/&nbsp;/g, " ");
 };
 
 it("deux équipes : le nom de l’équipe ouverte, et où trouver les autres fils", async () => {

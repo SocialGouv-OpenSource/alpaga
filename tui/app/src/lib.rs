@@ -10,6 +10,7 @@ pub mod depart;
 pub mod epingles;
 pub mod etat;
 pub mod fichiers;
+pub mod fils;
 pub mod gardes;
 pub mod hote;
 pub mod inviter;

@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -149,6 +149,13 @@ impl Host for FakeHost {
     }
 }
 
+/// Limite du fil guetteur de fermeture (#1604) : au-delà, un banc dont la
+/// fermeture ne finit pas nomme l'étape bloquée et arrête le processus en
+/// échec, au lieu de laisser la suite se figer. L'essai le plus long prend
+/// 13 s ; 3 min laissent une large marge. L'essai de la garde la raccourcit,
+/// dans son propre processus.
+static GARDE_FERMETURE_MS: AtomicU64 = AtomicU64::new(180_000);
+
 /// Un service neuf, ce que voit son faux hôte, et son dossier de données.
 pub(super) struct Bench {
     pub(super) service: Arc<MatrixService>,
@@ -157,6 +164,10 @@ pub(super) struct Bench {
     root: PathBuf,
     /// Dossier donné par l'essai (`Bench::sur`) : il reste après lui.
     kept: bool,
+    /// Garde contre le figeage de la fermeture (#1604) : en se détruisant à la
+    /// toute fin du Drop, ce `Sender` réveille le fil guetteur. `None` pour les
+    /// bancs gardés et les essais `reel_`.
+    guetteur: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Bench {
@@ -165,7 +176,15 @@ impl Bench {
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
-        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: false }
+        let mut bench = Self {
+            service: Arc::new(MatrixService::with_host(Box::new(host), None)),
+            seen,
+            root,
+            kept: false,
+            guetteur: None,
+        };
+        bench.arme_guetteur();
+        bench
     }
 
     /// Un service avec les notifications de l'app, sur le bureau d'un essai :
@@ -177,6 +196,9 @@ impl Bench {
         let host = FakeHost { root: bench.root.clone(), seen: bench.seen.clone() };
         let alerts = Arc::new(Alerts::for_test(desk.clone()));
         bench.service = Arc::new(MatrixService::with_host(Box::new(host), Some(alerts)));
+        // Le service a changé : le guetteur de `new` suivait l'ancien. On le
+        // réarme sur le nouveau (l'ancien `Sender` se détruit, son fil sort).
+        bench.arme_guetteur();
         (bench, desk)
     }
 
@@ -186,7 +208,55 @@ impl Bench {
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
-        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: true }
+        // Banc gardé : pas de guetteur, il ne se ferme pas à la fin de l'essai.
+        Self {
+            service: Arc::new(MatrixService::with_host(Box::new(host), None)),
+            seen,
+            root,
+            kept: true,
+            guetteur: None,
+        }
+    }
+
+    /// Un fil système surveille la fermeture du banc (#1604). À la toute fin du
+    /// Drop, le `Sender` gardé dans `guetteur` se détruit et le réveille (canal
+    /// fermé) ; sans nouvelle avant la limite, c'est que la fermeture ne finit
+    /// pas. Il écrit alors l'essai, l'étape bloquée et depuis quand sur la vraie
+    /// sortie d'erreur, puis arrête le processus en échec. Un fil système, et
+    /// non `tokio::time::timeout` : si le seul fil du runtime est bloqué, une
+    /// limite tokio ne se déclencherait jamais. L'essai de fermeture capturé
+    /// suit le fil guetteur ; un `eprintln!` serait perdu à l'arrêt du processus.
+    fn arme_guetteur(&mut self) {
+        let essai = std::thread::current().name().unwrap_or("?").to_owned();
+        // Pas de guetteur pour un banc gardé (il ne se ferme pas) ni un essai
+        // reel_ (plus long) : même relancé, il n'en reçoit pas.
+        if self.kept || essai.contains("reel_") {
+            return;
+        }
+        let (fin, recu) = std::sync::mpsc::channel::<()>();
+        let etape = self.service.fermeture_etape.clone();
+        std::thread::spawn(move || {
+            let limite = Duration::from_millis(GARDE_FERMETURE_MS.load(Ordering::Relaxed));
+            // Timeout = figé. Canal fermé (fin du Drop) ou valeur reçue = sain.
+            if !matches!(recu.recv_timeout(limite), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                return;
+            }
+            let (bloquee, depuis) = *etape.lock().unwrap();
+            // Le compte part de la création du banc : « inactif » veut dire que
+            // c'est le corps de l'essai, pas la fermeture, qui ne finit pas.
+            let message = format!(
+                "\nGARDE DE FERMETURE (#1604) : l'essai {essai} n'a pas rendu son banc en {} s ; \
+                 dernière étape de fermeture « {bloquee} » il y a {} s. Arrêt du processus.\n",
+                limite.as_secs(),
+                depuis.elapsed().as_secs(),
+            );
+            use std::io::Write;
+            let mut err = std::io::stderr();
+            let _ = err.write_all(message.as_bytes());
+            let _ = err.flush();
+            std::process::exit(101);
+        });
+        self.guetteur = Some(fin);
     }
 
     /// Range une session « dans le trousseau », telle quelle.
@@ -204,6 +274,9 @@ impl Bench {
     pub(super) fn reopen_app(&mut self) {
         let host = FakeHost { root: self.root.clone(), seen: self.seen.clone() };
         self.service = Arc::new(MatrixService::with_host(Box::new(host), None));
+        // Service remplacé : le guetteur doit suivre le nouveau, sinon il lirait
+        // l'étape de l'ancien et dirait « fini » sur une fin figée (#1604).
+        self.arme_guetteur();
     }
 
     /// « Installe » un faux iterion (#1021) : la synthèse du banc le lance.
@@ -603,6 +676,43 @@ async fn faux_serveur_budget_epuise_fille() {
     }
 }
 
+/// La garde de fermeture (#1604) arrête le processus elle-même, en nommant
+/// l'essai et l'étape bloquée, quand une fermeture ne finit pas — au lieu de
+/// laisser la suite se figer. Lancée dans un processus à part, avec une limite
+/// courte, pour qu'elle parle avant le délai du parent.
+#[test]
+fn la_garde_de_fermeture_arrete_un_banc_fige() {
+    let fin = fille("banc_dont_la_fermeture_ne_finit_pas_fille");
+    let texte = fin.texte();
+    assert!(!fin.tuee, "la garde aurait dû arrêter le processus, pas le délai du parent :\n{texte}");
+    assert!(!fin.a_passe(), "l'essai fille aurait dû échouer :\n{texte}");
+    assert!(texte.contains("GARDE DE FERMETURE"), "la garde n'a pas écrit son diagnostic :\n{texte}");
+    // Le chemin complet prouve aussi que le nom du fil est bon, dont dépend
+    // l'exception reel_ ; libtest l'écrit déjà de son côté.
+    assert!(
+        texte.contains("l'essai matrix::session_tests::banc_dont_la_fermeture_ne_finit_pas_fille"),
+        "le diagnostic ne nomme pas l'essai par son chemin complet :\n{texte}"
+    );
+    // « blocage d'essai » vient du service d'après reopen_app : le prouver, c'est
+    // prouver que le guetteur suit bien le service relancé, pas l'ancien.
+    assert!(texte.contains("blocage d'essai"), "le diagnostic ne nomme pas l'étape bloquée :\n{texte}");
+}
+
+/// L'essai fille de la garde. Ignoré : il ne tourne qu'à sa demande, et sa
+/// fermeture ne finit jamais. Il raccourcit la limite du guetteur, dans son
+/// propre processus, relance l'app (service remplacé), puis force le blocage de
+/// la fermeture : la garde doit nommer le service relancé, pas l'ancien.
+#[tokio::test]
+#[ignore]
+async fn banc_dont_la_fermeture_ne_finit_pas_fille() {
+    GARDE_FERMETURE_MS.store(1_000, Ordering::Relaxed);
+    let mut bench = Bench::new();
+    bench.reopen_app();
+    bench.service.bloquer_la_fermeture();
+    drop(bench);
+    unreachable!("la garde aurait dû arrêter le processus");
+}
+
 /// Une attente que rien ne tiendra. Montée sans garde, elle vit jusqu'au
 /// serveur, qui la vérifie en se détruisant.
 async fn attente_jamais_tenue(server: &FauxServeur) {
@@ -891,7 +1001,7 @@ async fn trousseau_illisible() {
     let bench = Bench::new();
     bench.store_session("https://matrix.exemple.invalid", "base-actuelle");
     bench.add_store("base-actuelle");
-    bench.seen.locked.store(true, Ordering::Relaxed);
+    bench.lock_keyring();
 
     bench.service.clone().restore().await;
     match bench.service.session_state() {
@@ -1058,6 +1168,41 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
 
     service.clone().logout().await.unwrap();
     assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
+}
+
+/// Sur Tchap, sans verdict de l'antivirus, rien ne se télécharge : le proxy ne
+/// répond pas, et le clic qui suffit hors Tchap (#1724) est refusé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_jointe_refusee_sans_verdict_sur_tchap() {
+    let server = mock_server().await;
+    server.mock_versions().ok().mount().await;
+    Mock::given(path_regex(r"/media_proxy/.*/example\.org/"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"/media/(download|thumbnail)/example\.org/"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
+        .expect(0)
+        .named("fichier téléchargé sans verdict")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let service = &bench.service;
+    service.antivirus.remember_file("$photo:example.org", "mxc://example.org/photo", "photo.png", true);
+    service.antivirus.remember_playable("$vocal:example.org", "mxc://example.org/vocal", "vocal.ogg");
+
+    for id in ["$photo:example.org", "$vocal:example.org"] {
+        assert!(service.media_scan(id.to_owned()).await.is_err(), "verdict rendu sans antivirus : {id}");
+        assert!(service.media_accept(id.to_owned()).is_err(), "clic accepté sur Tchap : {id}");
+        assert!(service.media_save(id.to_owned()).await.is_err(), "enregistré sans verdict : {id}");
+    }
+    assert!(service.message_image("$photo:example.org", false).await.is_err());
+    assert!(service.message_image("$photo:example.org", true).await.is_err());
+    assert!(service.media_play("$vocal:example.org".to_owned()).await.is_err());
 }
 
 /// Une pièce jointe saine s'enregistre dans Téléchargements, sans écraser un

@@ -30,6 +30,23 @@ fn daily(at: &str) -> DigestSchedule {
     DigestSchedule::Daily { at: at.to_owned() }
 }
 
+/// [`super::due`] là où le décalage local ne change pas : ce qu'appellent les essais à
+/// décalage fixe.
+fn due(schedule: &DigestSchedule, after: u64, now: u64, offset: i32) -> bool {
+    super::due(schedule, after, now, &|_| Ok(offset)).unwrap()
+}
+
+/// Un fuseau d'essai : l'heure locale y avance de `before` minutes sur l'heure UTC jusqu'à
+/// l'instant `switch`, de `after` à compter de là, et n'en bouge plus.
+fn zone(switch: u64, before: i32, after: i32) -> impl Fn(i128) -> Result<i32> {
+    move |at| Ok(if at < i128::from(switch) { before } else { after })
+}
+
+/// Un décalage que rien ne dit.
+fn unreadable(_: i128) -> Result<i32> {
+    anyhow::bail!("fuseau illisible")
+}
+
 #[test]
 fn a_la_main_rien_n_est_jamais_du() {
     let after = utc(0, 7, 0);
@@ -142,6 +159,75 @@ fn une_horloge_reculee_ne_rend_rien_du() {
     assert!(!due(&every(2), u64::MAX, 0, 0), "dernière exécution à la borne du compteur");
 }
 
+/// Au changement d'heure, à la reprise de 4 h locales : chaque échéance se lit avec le
+/// décalage de son instant, pas avec celui de la reprise (#1601). Les jours 1 et 2 sont la
+/// veille et le jour du changement, qui tombe à 1 h UTC — comme en Europe.
+#[test]
+fn au_passage_a_l_heure_d_ete_l_echeance_de_la_veille_manquee_est_due() {
+    // 29 mars : samedi 8 h 30, lue avec l'heure d'été, paraissait déjà passée à la reprise.
+    let summer = zone(utc(2, 1, 0), 60, 120);
+    assert!(super::due(&daily("08:30"), local(1, 8, 29, 60), local(2, 4, 0, 120), &summer).unwrap());
+}
+
+#[test]
+fn au_passage_a_l_heure_d_ete_l_echeance_du_jour_manquee_est_due() {
+    // Dimanche 1 h 30 : lue avec l'heure d'été, elle paraissait passée dans la nuit.
+    let summer = zone(utc(2, 1, 0), 60, 120);
+    assert!(super::due(&daily("01:30"), local(2, 1, 29, 60), local(2, 4, 0, 120), &summer).unwrap());
+}
+
+#[test]
+fn au_retour_a_l_heure_d_hiver_l_echeance_de_la_veille_servie_n_est_pas_due() {
+    // 25 octobre : samedi 8 h 30, lue avec l'heure d'hiver, paraissait encore à venir.
+    let winter = zone(utc(2, 1, 0), 120, 60);
+    assert!(!super::due(&daily("08:30"), local(1, 8, 31, 120), local(2, 4, 0, 60), &winter).unwrap());
+}
+
+#[test]
+fn au_retour_a_l_heure_d_hiver_l_echeance_du_jour_servie_n_est_pas_due() {
+    // Dimanche 1 h 30 : lue avec l'heure d'hiver, elle paraissait repoussée d'une heure.
+    let winter = zone(utc(2, 1, 0), 120, 60);
+    assert!(!super::due(&daily("01:30"), local(2, 1, 31, 120), local(2, 4, 0, 60), &winter).unwrap());
+}
+
+#[test]
+fn au_passage_a_l_heure_d_ete_l_echeance_rattrapee_attend_celle_du_jour() {
+    let summer = zone(utc(2, 1, 0), 60, 120);
+    // Rattrapée à 4 h 01 : plus rien avant 8 h 30, à l'heure d'été.
+    let after = local(2, 4, 1, 120);
+    assert!(!super::due(&daily("08:30"), after, local(2, 8, 29, 120), &summer).unwrap());
+    assert!(super::due(&daily("08:30"), after, local(2, 8, 30, 120), &summer).unwrap());
+}
+
+/// Une heure locale qui n'existe pas tombe à l'instant du changement : servie là, elle attend.
+#[test]
+fn une_heure_sans_existence_tombe_a_l_instant_du_changement() {
+    let summer = zone(utc(2, 1, 0), 60, 120);
+    // 2 h 30 n'existe pas le 29 mars : à 2 h, il est 3 h.
+    let change = utc(2, 1, 0);
+    assert!(super::due(&daily("02:30"), change - 1, change, &summer).unwrap());
+    assert!(!super::due(&daily("02:30"), change, change, &summer).unwrap());
+}
+
+/// Une heure locale qui existe deux fois tombe à sa première fois.
+#[test]
+fn une_heure_qui_existe_deux_fois_tombe_a_sa_premiere_fois() {
+    let winter = zone(utc(2, 1, 0), 120, 60);
+    // 25 octobre, 2 h 30 : la première fois à 0 h 30 UTC, la seconde à 1 h 30.
+    assert!(super::due(&daily("02:30"), utc(2, 0, 29), utc(2, 0, 30), &winter).unwrap());
+    assert!(!super::due(&daily("02:30"), utc(2, 0, 30), utc(2, 1, 30), &winter).unwrap());
+}
+
+#[test]
+fn un_decalage_illisible_est_une_erreur_hors_du_rythme_quotidien() {
+    let (after, now) = (utc(0, 7, 0), utc(0, 9, 0));
+    assert!(super::due(&daily("08:30"), after, now, &unreadable).is_err());
+    // Ni à la main, ni aux heures écoulées, ni pour une heure refusée : le décalage ne se lit pas.
+    assert!(!super::due(&DigestSchedule::Manual, after, now, &unreadable).unwrap());
+    assert!(super::due(&every(2), after, now, &unreadable).unwrap());
+    assert!(!super::due(&daily("8h30"), after, now, &unreadable).unwrap());
+}
+
 #[test]
 fn une_heure_illisible_n_est_jamais_due() {
     // Deux jours sans exécution : toute heure lisible a une échéance manquée.
@@ -226,15 +312,17 @@ mod poste {
     /// Ce que l'essai relancé écrit devant les décalages qu'il a lus.
     const SAID: &str = "decalages-lus=";
     /// Le 15 janvier et le 15 juillet 2026 à midi UTC : là où l'heure d'été existe, leurs décalages diffèrent.
-    const WINTER: u64 = 1_768_478_400_000;
-    const SUMMER: u64 = 1_784_116_800_000;
+    const WINTER: i128 = 1_768_478_400_000;
+    const SUMMER: i128 = 1_784_116_800_000;
+    /// La veille de 1970 : un instant avant l'origine du compteur se lit comme un autre.
+    const BEFORE_1970: i128 = -86_400_000;
     /// Deux fuseaux qui ne sont pas celui de la CI, avec leurs décalages à ces deux instants :
     /// l'un retarde sur l'heure UTC et passe à l'heure d'été, l'autre avance de cinq heures et demie.
     const ZONES: [(&str, [i32; 2]); 2] = [("America/New_York", [-300, -240]), ("Asia/Kolkata", [330, 330])];
 
     /// Le décalage que `date` donne à `instant`, sous le fuseau `zone`, ou sous celui du poste.
-    fn said_by_date(instant: u64, zone: Option<&str>) -> i32 {
-        let seconds = (instant / 1000).to_string();
+    fn said_by_date(instant: i128, zone: Option<&str>) -> i32 {
+        let seconds = instant.div_euclid(1000).to_string();
         let mut date = Command::new("date");
         #[cfg(target_os = "linux")]
         date.arg("-d").arg(format!("@{seconds}"));
@@ -298,7 +386,7 @@ mod poste {
             return;
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("une horloge après 1970").as_millis();
-        let instants = [u64::try_from(now).expect("des millisecondes sur 64 bits"), WINTER, SUMMER];
+        let instants = [i128::try_from(now).expect("des millisecondes sur 128 bits"), WINTER, SUMMER, BEFORE_1970];
         // Sous le fuseau du poste : en UTC, celui de la CI, tout vaut zéro.
         let read: Vec<i32> =
             instants.iter().map(|&instant| local_offset_minutes(instant).expect("le décalage")).collect();
@@ -307,8 +395,8 @@ mod poste {
         // Sous deux fuseaux fixes, où un décalage nul ou de signe inversé se voit.
         for (zone, known) in ZONES {
             let said: Vec<i32> = instants.iter().map(|&instant| said_by_date(instant, Some(zone))).collect();
-            assert_eq!(said[1..], known, "témoin : date connaît le fuseau {zone}");
-            let given: Vec<String> = instants.iter().map(u64::to_string).collect();
+            assert_eq!(said[1..3], known, "témoin : date connaît le fuseau {zone}");
+            let given: Vec<String> = instants.iter().map(i128::to_string).collect();
             let read = relaunched("le_decalage_local_est_celui_que_donne_date", zone, (RELAUNCHED, &given.join(",")));
             assert_eq!(read, said, "sous le fuseau {zone}");
         }
@@ -341,6 +429,6 @@ mod poste {
             super::super::offset_at(std::ffi::c_long::MAX).expect_err("un instant hors du calendrier est refusé");
         assert!(error.to_string().contains("ne sait pas dater"), "{error:#}");
         // Témoin : l'instant le plus lointain que `local_offset_minutes` peut donner se date.
-        local_offset_minutes(u64::MAX).expect("le dernier instant du compteur se date");
+        local_offset_minutes(i128::from(u64::MAX)).expect("le dernier instant du compteur se date");
     }
 }

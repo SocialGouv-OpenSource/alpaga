@@ -10,6 +10,8 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# La page d'appel construite (vite.config.appel.ts), jointe à l'app sur Mac
+/dist-appel/
 *.local
 
 # Editor directories and files
