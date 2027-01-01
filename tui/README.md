@@ -157,6 +157,9 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 | Entrée | ouvrir son fil |
 | `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
 | `a` | répondre en citant le message ; Échap retire la citation |
+| `o` | ouvrir son lien dans le navigateur ; s'il en a plusieurs, ou si l'adresse n'est pas écrite dans le message, une fenêtre montre d'abord les adresses |
+| `c` | copier son texte |
+| `l` | copier le lien vers ce message, à coller dans un document |
 | `t` | transférer le message : taper le nom du canal ou de la personne, Entrée, puis `o` pour confirmer |
 | `e` | modifier son propre message |
 | Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
@@ -167,6 +170,8 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 | `g` | enregistrer le message |
 | `r` | se le faire rappeler plus tard |
 | Échap | ne plus choisir de message |
+
+Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par le système. Sous Linux, ou à travers SSH, c'est votre terminal qui copie (séquence OSC 52) : certains la refusent sans le dire, et tmux demande `set -g set-clipboard on`.
 
 ### Partout
 

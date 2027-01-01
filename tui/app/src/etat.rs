@@ -20,16 +20,18 @@ use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
+    adresses::Adresses,
     alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
+    copier::Copie,
     depart::Depart,
     envois,
     epingles::{self, EpinglesConnus, VueEpingles},
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
-    hote::Evenement,
+    hote::{self, Evenement},
     inviter::{self, Inviter},
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
@@ -198,6 +200,8 @@ pub enum Action {
         room_id: String,
         event_id: String,
     },
+    /// Ouvre ce lien d'un message dans le navigateur (#1765).
+    OuvrirLeLien(Url),
     /// Canal ouvert autour d'un message : charge les suivants.
     Avancer {
         room_id: String,
@@ -746,6 +750,9 @@ pub struct Appli {
     pub(crate) attendu: Option<Attendu>,
     /// « Voter », sur un sondage choisi (#948).
     pub vote: Option<Vote>,
+    /// Le choix d'un lien à ouvrir, et ce qui part au presse-papiers (#1765).
+    pub(crate) adresses: Option<Adresses>,
+    pub copie: Option<Copie>,
     /// « Créer un sondage », ouvert par Ctrl+P (#1075).
     pub creation: Option<Creation>,
     /// « Clore ce sondage ? » (#1075).
@@ -858,6 +865,8 @@ impl Appli {
             attendu: None,
             alertes: None,
             vote: None,
+            adresses: None,
+            copie: None,
             creation: None,
             cloture: None,
             signal: Signal::default(),
@@ -1102,6 +1111,8 @@ impl Appli {
                         self.attendu = None;
                         self.alertes = None;
                         self.vote = None;
+                        self.adresses = None;
+                        self.copie = None;
                         self.creation = None;
                         self.cloture = None;
                         self.signal.fin();
@@ -1344,6 +1355,9 @@ impl Appli {
         }
         if ouverte && self.rappel.is_some() {
             return self.touche_rappel(cle);
+        }
+        if ouverte && self.adresses.is_some() {
+            return self.touche_adresses(cle);
         }
         if ouverte && self.vote.is_some() {
             return self.touche_vote(cle);
@@ -2171,6 +2185,16 @@ impl Appli {
                 self.proposer_la_cloture();
                 None
             }
+            // Ouvrir son lien, copier son texte ou le lien vers lui (#1765).
+            KeyCode::Char('o') if !ctrl && self.en_main().is_some_and(Message::a_un_lien) => self.ouvrir_un_lien(),
+            KeyCode::Char('c') if !ctrl && self.en_main().is_some_and(Message::copiable) => {
+                self.copier_le_texte();
+                None
+            }
+            KeyCode::Char('l') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.copier_le_lien(&room_id);
+                None
+            }
             KeyCode::Char('a') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
                 self.citer();
                 None
@@ -2424,6 +2448,7 @@ impl Appli {
             || self.vue_epingles.is_some()
             || self.rappel.is_some()
             || self.vote.is_some()
+            || self.adresses.is_some()
             || self.cloture.is_some()
         {
             return None;
@@ -3043,6 +3068,12 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                     );
                 }
             });
+        }
+        Action::OuvrirLeLien(url) => {
+            if let Err(e) = hote::ouvrir(url.as_str()) {
+                tracing::warn!("lien : {e:#}");
+                prevenir(retour, &Refus { avis: format!("Lien non ouvert : {e}"), ..Default::default() });
+            }
         }
         Action::Avancer { room_id } => {
             tokio::spawn(async move {

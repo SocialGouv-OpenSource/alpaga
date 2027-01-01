@@ -198,6 +198,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::sondages::dessiner_la_creation(frame, creation);
     } else if let Some(cloture) = &appli.cloture {
         crate::sondages::dessiner_la_cloture(frame, cloture);
+    } else if let Some(adresses) = &appli.adresses {
+        crate::adresses::dessiner(frame, adresses);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
     } else if let Some(inviter) = &appli.inviter {
@@ -873,6 +875,12 @@ fn aide_du_message(appli: &Appli) -> String {
     if message.transferable() {
         touches.push("t : transférer");
     }
+    if message.a_un_lien() {
+        touches.push("o : ouvrir le lien");
+    }
+    if message.copiable() {
+        touches.push("c : copier");
+    }
     if let Some(epingler) = appli.epinglage() {
         touches.push(if epingler { "p : épingler" } else { "p : retirer des épinglés" });
     }
@@ -893,7 +901,7 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
     }
     if message.gardable() {
-        touches.extend(["g : enregistrer", "r : rappel"]);
+        touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
     }
     touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
     touches.join("   ")
