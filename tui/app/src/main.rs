@@ -4,7 +4,7 @@ use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
-    copier,
+    copier, endroit,
     etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote, Reglage},
     liens, panne, vue,
@@ -123,6 +123,8 @@ async fn boucle(
     appli.silence = Reglage::Silence.lire(&donnees);
     appli.signal.actif = Reglage::SignalerLaSaisie.lire(&donnees);
     let (mut silence, mut signaler) = (appli.silence, appli.signal.actif);
+    let mut garde = endroit::lire(&donnees);
+    appli.endroit = garde.clone();
     let mut titre = String::new();
     let mut touches = EventStream::new();
     while !appli.quitter {
@@ -180,6 +182,11 @@ async fn boucle(
         if signaler != appli.signal.actif {
             signaler = appli.signal.actif;
             Reglage::SignalerLaSaisie.garder(&donnees, signaler);
+        }
+        appli.noter_l_endroit(Instant::now(), appli.quitter);
+        if garde != appli.endroit {
+            garde = appli.endroit.clone();
+            endroit::garder(&donnees, garde.as_ref());
         }
     }
     // Le brouillon affiché survit à la fermeture (#940).
