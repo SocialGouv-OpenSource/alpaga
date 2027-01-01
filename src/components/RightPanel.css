@@ -40,6 +40,18 @@ html:not(.mobile) .rhs-sub {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* « dans #canal » et « Voir dans le canal » (#1673) : le bouton passe dessous quand la place manque. */
+html:not(.mobile) .rhs-sub-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 10px;
+}
+.rhs-action {
+  min-height: 24px;
+  font-size: 12px;
+  text-align: start;
+}
 .rhs .msg {
   padding: 8px 16px;
 }

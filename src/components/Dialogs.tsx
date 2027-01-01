@@ -144,6 +144,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { usePeople } from "./usePeople";
@@ -281,6 +282,10 @@ export function QuickSwitcher() {
   const scoped = useMemo(() => channels.find((c) => c.id === scope) ?? null, [channels, scope]);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  // Le résultat choisi n’est dit qu’après une touche. Dit dès l’ouverture, c’est lui, et non le
+  // champ, que Windows donne pour actif : le Narrateur reste en mode balayage et garde les
+  // lettres et les flèches pour lui (#1744).
+  const [told, setTold] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const text = query.trim();
@@ -436,11 +441,16 @@ export function QuickSwitcher() {
                   : "Canal, personne, équipe ou mot à chercher…"
             }
             role="combobox"
+            aria-autocomplete="list"
             aria-expanded="true"
             aria-controls="switch-list"
-            aria-activedescendant={items[index] ? `switch-${index}` : undefined}
-            onChange={(e) => setQuery(e.target.value)}
+            aria-activedescendant={told && items[index] ? `switch-${index}` : undefined}
+            onChange={(e) => {
+              setTold(true);
+              setQuery(e.target.value);
+            }}
             onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") setTold(true);
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setIndex((i) => Math.min(i + 1, items.length - 1));
@@ -2552,7 +2562,29 @@ function IgnoredPeople() {
   );
 }
 
+/**
+ * La fenêtre ouverte. Si elle ne s’affiche pas, une autre le dit à sa place et se ferme comme elle
+ * (#1694) : sans cela elle emporterait l’app, et reviendrait à chaque « Réessayer ».
+ */
 export function Modals() {
+  const modal = useStore((s) => s.modal);
+  return (
+    <Protection
+      subject="Cette fenêtre"
+      watch={modal}
+      close={{ label: "Fermer", run: closeModal }}
+      frame={(content) => (
+        <Overlay label="Fenêtre en erreur">
+          <div className="dialog">{content}</div>
+        </Overlay>
+      )}
+    >
+      <OpenModal />
+    </Protection>
+  );
+}
+
+function OpenModal() {
   const modal = useStore((s) => s.modal);
   if (modal === "switcher") return <QuickSwitcher />;
   if (modal === "browse") return <BrowseDialog />;
@@ -3929,6 +3961,8 @@ export function ChannelPicker({
   const teams = useStore((s) => s.teams);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  // Comme dans « Aller à… » : la destination choisie n’est dite qu’après une touche (#1744).
+  const [told, setTold] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -3969,11 +4003,16 @@ export function ChannelPicker({
           title={label}
           placeholder={placeholder}
           role="combobox"
+          aria-autocomplete="list"
           aria-expanded="true"
           aria-controls={`${id}-list`}
-          aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
-          onChange={(e) => setQuery(e.target.value)}
+          aria-activedescendant={told && options[index] ? `${id}-${index}` : undefined}
+          onChange={(e) => {
+            setTold(true);
+            setQuery(e.target.value);
+          }}
           onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") setTold(true);
             if (e.key === "ArrowDown") {
               e.preventDefault();
               setIndex((i) => Math.min(i + 1, options.length - 1));

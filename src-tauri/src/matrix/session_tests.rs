@@ -452,6 +452,17 @@ impl Drop for Bench {
     }
 }
 
+/// Le lancement de l'app sur une base locale abîmée, dans ce dossier de données, et l'état où
+/// elle arrive : ce que les rapports d'erreur relèvent (`rapports/preuve_tests.rs`, #1699).
+pub(crate) async fn resume_unreadable_store(root: PathBuf, stored: StoredSession) -> SessionState {
+    let bench = Bench::sur(root);
+    bench.add_store(&stored.store_id);
+    fs::write(bench.stores_dir().join(&stored.store_id).join("matrix-sdk-state.sqlite3"), "pas une base").unwrap();
+    bench.set_stored(stored);
+    bench.service.clone().restore().await;
+    bench.service.session_state()
+}
+
 /// Utilisateur des sessions du faux serveur.
 pub(super) fn user_id() -> String {
     mock_session_meta().user_id.to_string()
