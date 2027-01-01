@@ -16,6 +16,7 @@ import type {
   DigestSource,
   DigestState,
   DoNotDisturb,
+  DirectDraft,
   Draft,
   Engine,
   MediaVerdict,
@@ -850,6 +851,8 @@ function seedReplies(): Record<string, Message[]> {
 
 /** Brouillons de la démo, dans l’onglet du navigateur. */
 const DEMO_DRAFTS_KEY = "alpaga.demo.drafts";
+/** Ceux des conversations directes pas encore créées (#1655), à part comme dans le moteur. */
+const DEMO_DIRECT_KEY = "alpaga.demo.directDrafts";
 
 /**
  * Brouillons de la démo (#317). Dans un navigateur, ils durent le temps de l’onglet
@@ -872,6 +875,29 @@ function demoDrafts() {
       kept = draft?.text.trim() ? { ...others, [key(roomId, threadRoot)]: draft } : others;
       try {
         tab?.setItem(DEMO_DRAFTS_KEY, JSON.stringify(kept));
+      } catch {
+        // Stockage de l’onglet indisponible : ils restent en mémoire.
+      }
+    },
+  };
+}
+
+/** Premiers messages commencés de la démo (#1655), gardés comme les autres brouillons. */
+function demoDirectDrafts() {
+  const tab = !isTauri() && typeof sessionStorage !== "undefined" ? sessionStorage : null;
+  let kept: DirectDraft[] = [];
+  try {
+    kept = JSON.parse(tab?.getItem(DEMO_DIRECT_KEY) ?? "[]") as DirectDraft[];
+  } catch {
+    // Illisibles : la démo repart sans.
+  }
+  return {
+    list: () => kept,
+    save: (person: Person, text: string | null) => {
+      kept = kept.filter((draft) => draft.person.userId !== person.userId);
+      if (text?.trim()) kept = [...kept, { person, text }];
+      try {
+        tab?.setItem(DEMO_DIRECT_KEY, JSON.stringify(kept));
       } catch {
         // Stockage de l’onglet indisponible : ils restent en mémoire.
       }
@@ -1310,6 +1336,7 @@ export function createDemoBackend(): Backend {
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
+  const directDrafts = demoDirectDrafts();
   let notificationPrefs: NotificationPrefs = {
     enabled: true,
     sound: true,
@@ -2246,6 +2273,8 @@ export function createDemoBackend(): Backend {
     },
     draftLoad: async (roomId, threadRoot) => drafts.load(roomId, threadRoot),
     draftSave: async (roomId, threadRoot, draft) => drafts.save(roomId, threadRoot, draft),
+    directDrafts: async () => directDrafts.list(),
+    directDraftSave: async (person, text) => directDrafts.save(person, text),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
         .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")
