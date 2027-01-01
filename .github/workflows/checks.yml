@@ -13,6 +13,10 @@
 #   le Linux déjà validé dans la file (même arbre) et ne garde que les jobs Mac, sauf quand les
 #   dépendances changent : le moteur, Windows et Android refont alors leur cache. Le contrôle
 #   exigé s'appelle « npm run verifier » dans les trois cas.
+# - Sur un brouillon (#1807), rien de lourd : « Fichiers changés » répond qu'il n'y a rien à essayer.
+#   Tout part à la sortie du brouillon, ou avec l'étiquette `verifier-brouillon`. Les jobs de
+#   GitHub sont comptés, et une PR prête attendait derrière des brouillons. La synthèse porte
+#   alors un autre nom : la vérification exigée n'est verte que si elle a essayé quelque chose.
 # - Dans la file aussi, une partie ne tourne que si l'entrée touche ce qu'elle vérifie : le reste
 #   est l'arbre de l'entrée précédente, déjà essayé. Une PR de version (version.yml), qui ne
 #   change que les numéros et le CHANGELOG (outils/version-seule.sh), ne lance que « iPhone
@@ -55,8 +59,10 @@ name: Vérifications
 
 on:
   pull_request:
-    # Les types par défaut, plus la sortie du brouillon, qui lance les jobs macOS (#357).
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Les types par défaut, plus la sortie du brouillon et l'étiquette qui le fait essayer (#1807).
+    # Une autre étiquette relance aussi les vérifications : sauter ses jobs rendrait verte, sans
+    # essai, la vérification exigée.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   push:
     branches: [main]
   # La file de fusion (#634) : GitHub y refait les vérifications sur main plus la PR (et les PR
@@ -91,9 +97,9 @@ jobs:
   # la différence ne se lit pas, tout est lancé.
   changements:
     name: Fichiers changés
-    # Aussi sur un brouillon, où l'équipe itère : seules les parties utiles de npm run verifier
-    # y tournent. « Code de Windows » saute les brouillons par sa propre condition, et les jobs
-    # macOS ne tournent pas sur les PR. Sur main aussi, pour « Android (Kotlin) » seulement : le
+    # Sur un brouillon aussi, pour répondre « false » partout (#1807) : sauter ce job lancerait tout,
+    # car les autres ne regardent que cette réponse. Les jobs macOS ne tournent pas sur les PR.
+    # Sur main aussi, pour « Android (Kotlin) » seulement : le
     # commit de fusion d'une PR a main pour premier parent, et leur différence est la PR. Il en va
     # de même dans la file de fusion : le commit de chaque entrée a pour premier parent celui de
     # l'entrée précédente, ou main.
@@ -103,6 +109,7 @@ jobs:
       contents: read # la copie du dépôt
     timeout-minutes: 5
     outputs:
+      brouillon: ${{ steps.liste.outputs.brouillon }}
       moteur: ${{ steps.liste.outputs.moteur }}
       interface: ${{ steps.liste.outputs.interface }}
       android: ${{ steps.liste.outputs.android }}
@@ -120,7 +127,14 @@ jobs:
 
       - name: Fichiers changés par la PR
         id: liste
+        env:
+          BROUILLON: ${{ github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'verifier-brouillon') }}
         run: |
+          if [ "$BROUILLON" = true ]; then
+            echo "PR en brouillon, sans l'étiquette verifier-brouillon : aucun essai."
+            printf '%s\n' brouillon=true version=false moteur=false interface=false android=false iphone=false aspect=false tui=false >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if ! fichiers=$(git diff --name-only HEAD^1 HEAD); then
             echo "::warning::Fichiers changés illisibles : tous les jobs sont lancés."
             printf 'moteur=true\ninterface=true\nandroid=true\niphone=true\naspect=true\ntui=true\n' >> "$GITHUB_OUTPUT"
@@ -424,7 +438,7 @@ jobs:
   # Le code réservé à Windows (`cfg(windows)` : notifications, et les dépendances du bureau sous
   # Windows, comme le gestionnaire d'identifiants du trousseau) ne se compile ni sous Linux ni
   # sur Mac : clippy le vérifie ici, sur un runner Windows (#374). Rien n'est construit ni signé.
-  # Sur une PR, seulement hors brouillon, et si elle touche le moteur. Les runners Windows ne
+  # Pas sur une PR : dans la file, si l'entrée touche le moteur. Les runners Windows ne
   # manquent pas l'après-midi : du 12 au 14/12, chaque job Windows a eu le sien en 2 à 5 s.
   windows:
     name: Code de Windows (clippy)
@@ -742,8 +756,10 @@ jobs:
 
   # Synthèse, sous le nom du job d'avant (règles de fusion, vérifications obligatoires) :
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
+  # Sur un brouillon non essayé, un autre nom (#1807) : sinon la PR serait « prête à fusionner » dès
+  # sa sortie du brouillon, avant que ses vérifications partent.
   verifier:
-    name: npm run verifier
+    name: ${{ needs.changements.outputs.brouillon == 'true' && 'Brouillon, rien essayé' || 'npm run verifier' }}
     needs: [changements, moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, veille-mac, glisser-mac, tui]
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
@@ -752,6 +768,7 @@ jobs:
     steps:
       - name: Résultat des parties
         env:
+          BROUILLON: ${{ needs.changements.outputs.brouillon }}
           CHANGEMENTS: ${{ needs.changements.result }}
           MOTEUR: ${{ needs.moteur.result }}
           NAVIGATEURS: ${{ needs.navigateurs.result }}
@@ -764,6 +781,11 @@ jobs:
           GLISSER_MAC: ${{ needs.glisser-mac.result }}
           TUI: ${{ needs.tui.result }}
         run: |
+          if [ "$BROUILLON" = true ]; then
+            message="Rien n'a été essayé : la PR est en brouillon. Les vérifications partent à la sortie du brouillon, ou quand on pose l'étiquette verifier-brouillon."
+            echo "::notice title=Brouillon, rien essayé::$message"
+            echo "**$message**" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "Fichiers changés (dont numéros d'ADR) : $CHANGEMENTS ; moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; les deux sur le Mac de l'utilisateur : $VEILLE_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
           for resultat in "$CHANGEMENTS" "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$VEILLE_MAC" "$GLISSER_MAC" "$TUI"; do
             case "$resultat" in
