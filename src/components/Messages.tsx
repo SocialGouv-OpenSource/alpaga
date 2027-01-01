@@ -1,6 +1,17 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { arrivedBelow, lastSeen, type Seen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
 import { jumboEmoji } from "../lib/emoji";
@@ -555,9 +566,24 @@ interface ItemProps {
   threadRoot: string | null;
   avatarSize: number;
   onOpenThread?: (m: Message) => void;
+  /** Depuis quand date la dernière réponse du fil : « il y a 5 min ». */
+  threadSince?: string;
 }
 
-export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
+/**
+ * Une ligne de la conversation. Refaite seulement si ses entrées changent (#1489) : `m` garde son
+ * objet tant que le message est le même (`keepUnchanged`). Ce qui dépend d’autre chose, de l’heure
+ * qu’il est par exemple, se lit donc par `useStore` ou arrive en entrée, comme `threadSince`.
+ */
+export const MessageItem = memo(function MessageItem({
+  m,
+  grouped,
+  roomId,
+  threadRoot,
+  avatarSize,
+  onOpenThread,
+  threadSince,
+}: ItemProps) {
   // Réponses non lues dans le fil de ce message (accusés de lecture du fil).
   const threadUnread = useStore(
     (s) => !threadRoot && !!m.eventId && !!channelById(s, roomId)?.unreadThreads.includes(m.eventId),
@@ -627,7 +653,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         <span className="thread-count">{plural(m.thread.count, "réponse", "réponses")}</span>
         {threadUnread && <span className="card-new">Nouvelles réponses</span>}
         <span className="thread-last">
-          {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
+          {threadSince ? `Dernière réponse ${threadSince}` : ""}
           {m.thread.latestSender ? sentence` · ${m.thread.latestSender}` : ""}
         </span>
       </button>
@@ -822,7 +848,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
       )}
     </div>
   );
-}
+});
 
 interface ListProps {
   roomId: string;
@@ -846,6 +872,10 @@ function NewMessagesLine() {
 
 export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
   const jumps = !threadRoot && !IS_MOBILE;
+  // La même fonction d’un rendu à l’autre : une nouvelle referait toutes les lignes.
+  const latestOpen = useRef(onOpenThread);
+  latestOpen.current = onOpenThread;
+  const openStable = useCallback((m: Message) => latestOpen.current?.(m), []);
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
@@ -885,7 +915,8 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
                         roomId={roomId}
                         threadRoot={threadRoot}
                         avatarSize={avatarSize}
-                        onOpenThread={onOpenThread}
+                        onOpenThread={onOpenThread && openStable}
+                        threadSince={row.m.thread?.latestTs ? formatRelative(row.m.thread.latestTs) : undefined}
                       />
                     )}
                   </div>
