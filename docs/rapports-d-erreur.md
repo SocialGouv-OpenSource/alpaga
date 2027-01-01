@@ -34,7 +34,7 @@ Texte d’un message, nom, adresse e-mail, identifiant Matrix, nom de salon ou d
 - **Hébergement** : le serveur Sentry de la Fabrique des ministères sociaux, jamais le service américain. Le lieu exact de la machine reste à confirmer.
 - **Qui lit** : l’équipe `alpaga` de Sentry et les propriétaires de l’organisation (voir [sentry.md](sentry.md)).
 - **Durée sur le serveur** : pas encore réglée. Elle vaut pour tout le serveur ; 30 jours sont à demander à l’équipe qui le tient.
-- **Sur le poste** : un rapport en attente s’efface une fois parti, ou après 30 jours. Le dernier parti reste, sous « Ce qui part », dans la fenêtre « Rapports d’erreur ». Couper l’envoi efface tout ; seul un envoi déjà en route va au bout, 30 secondes au plus. 20 envois par jour au plus.
+- **Sur le poste** : un rapport en attente s’efface une fois parti, ou après 30 jours. Le dernier parti reste, sous « Voir le dernier rapport envoyé », dans la fenêtre « Rapports d’erreur ». Couper l’envoi efface tout ; seul un envoi déjà en route va au bout, 30 secondes au plus. 20 envois par jour au plus.
 
 ## Le choix par défaut proposé
 
