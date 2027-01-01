@@ -27,7 +27,10 @@ use matrix_sdk::{
     serde_helpers::{extract_relation, extract_thread_root},
 };
 
-use super::{Client, EventId, HashMap, Raw, Room, StdMutex, UserId, threads::mentions_user};
+use super::{
+    Client, EventId, HashMap, Raw, Room, StdMutex, UserId,
+    threads::{mentions_user, reply_ts},
+};
 
 /// Relations remontées au plus, comme Synapse (`get_thread_id`).
 const MAX_DEPTH: usize = 4;
@@ -226,6 +229,19 @@ pub(super) async fn unread_thread_mentions(thread: &ThreadEventCache, root: &Eve
         .filter(|event| highlights(event) && in_thread(&events, root, event.raw()))
         .count();
     u64::try_from(mentions).unwrap_or(u64::MAX)
+}
+
+/// Heure de la dernière réponse non lue d'un fil encore en place (#1740). Ni une
+/// réaction ni une modification : elles n'ajoutent rien à lire au fil.
+pub(super) async fn latest_unread_reply(thread: &ThreadEventCache, root: &EventId) -> Option<u64> {
+    let (events, read) = thread_events(thread).await?;
+    after(&events, read.as_deref())
+        .iter()
+        .filter(|event| !is_redacted(event.raw()))
+        .filter(|event| extract_thread_root(event.raw()).is_some_and(|thread| thread == root))
+        .filter_map(reply_ts)
+        .max()
+        .map(|ts| u64::from(ts.0))
 }
 
 /// Une réponse non lue d'un autre, ou sa modification, mentionne

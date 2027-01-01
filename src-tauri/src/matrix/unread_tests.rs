@@ -222,12 +222,12 @@ async fn non_lus_de_la_conversation_principale_hors_fils() {
     assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unreadCount"], json!(0));
 }
 
-/// Constat de #1740 : une réponse dans un fil, seule nouveauté d'un canal. Le
-/// moteur la voit (`unreadThreads`) et le serveur la compte, mais la rangée du
-/// canal ne dit rien : ni gras, ni nombre, ni mention (#502). Un message
-/// ordinaire, lui, rend bien son canal non lu.
+/// Une réponse dans un fil, seule nouveauté d'un canal (#1740) : le canal reste
+/// lu, sans nombre ni mention (#502), et le moteur donne l'heure de la réponse,
+/// d'où l'interface tire sa marque. Une deuxième réponse dans ce fil déjà non lu
+/// avance cette heure. Un message ordinaire, lui, rend son canal non lu.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn une_reponse_de_fil_seule_ne_signale_rien_sur_son_canal() {
+async fn une_reponse_de_fil_seule_donne_son_heure_et_laisse_le_canal_lu() {
     const THREAD_ONLY: &str = "!fil-seul:localhost";
     const PLAIN: &str = "!message:localhost";
     let server = mock_server().await;
@@ -266,6 +266,25 @@ async fn une_reponse_de_fil_seule_ne_signale_rien_sur_son_canal() {
     };
     assert_eq!(signals(THREAD_ONLY), (json!(false), json!(0), json!(0)));
     assert_eq!(signals(PLAIN), (json!(true), json!(1), json!(0)));
+    assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unreadThreadTs"], json!({ "$racine": 3 }));
+    assert_eq!(channel(&rooms, PLAIN).unwrap()["unreadThreadTs"], json!({}));
+
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s2",
+            "rooms": { "join": {
+                THREAD_ONLY: room(vec![reply("$reponse-2", 7, "$racine")], 2, vec![], vec![]),
+            } },
+        }),
+    )
+    .await;
+    let rooms = rooms_when(&bench, "l'heure de la deuxième réponse", |rooms| {
+        channel(rooms, THREAD_ONLY).is_some_and(|room| room["unreadThreadTs"] == json!({ "$racine": 7 }))
+    })
+    .await;
+    assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unread"], json!(false));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

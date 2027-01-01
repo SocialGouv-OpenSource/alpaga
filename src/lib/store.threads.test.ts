@@ -31,7 +31,8 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, knownThreads, unreadThreadCount } = await import("./store");
+const { enterDemo, getState, hasOtherReplies, knownThreads, markCurrentRead, openChannel, setChannelUnread, setState, unreadIn, unreadThreadCount } =
+  await import("./store");
 
 const channel = (over: Partial<Channel> = {}): Channel => ({
   id: ROOM,
@@ -138,10 +139,9 @@ describe("fils connus par les canaux ouverts (#517)", () => {
     expect(shown("all")).toEqual([]);
   });
 
-  // Constat de #1740 : le moteur laisse le canal « lu » quand seul un fil attend (#502), et la
-  // pastille de « Fils de discussion » ne compte que « Mes fils » (#515). Un fil où l'on n'a pas
-  // participé n'est donc signalé nulle part tant qu'on n'ouvre pas son canal.
-  it("une réponse dans un fil où l'on n'a pas participé n'est comptée nulle part", () => {
+  // Le canal reste « lu » quand seul un fil attend (#502) : la pastille ne compte que « Mes fils »
+  // (#515). Ce que la liste des canaux en dit : voir plus bas (#1740).
+  it("une réponse dans un fil où l'on n'a pas participé n'entre pas dans la pastille de « Fils de discussion »", () => {
     const update = (unreadThreads: string[]) =>
       events?.rooms({ teams: [], channels: [channel({ unreadThreads })], sections: [], sectionOrder: [] });
 
@@ -155,6 +155,103 @@ describe("fils connus par les canaux ouverts (#517)", () => {
 
     // Le même état pour un fil lancé par soi : la pastille compte.
     update(["$racine-autre", "$racine-moi"]);
+    expect(unreadThreadCount(getState())).toBe(1);
+  });
+});
+
+describe("canal marqué pour les réponses d'un fil où l'on n'a pas participé (#1740)", () => {
+  const AUTRE = "!autre:exemple.org";
+  const FIL = "$fil-autre";
+  let focus = true;
+
+  /** Le moteur donne l'heure de la dernière réponse non lue du fil, dans un canal que l'on ne regarde pas. */
+  const reponse = (ts: number, over: Partial<Channel> = {}) =>
+    events?.rooms({
+      teams: [],
+      channels: [
+        channel(),
+        channel({ id: AUTRE, name: "autre", order: 1, unreadThreads: [FIL], unreadThreadTs: { [FIL]: ts }, ...over }),
+      ],
+      sections: [],
+      sectionOrder: [],
+    });
+  const canal = () => getState().channels.find((c) => c.id === AUTRE)!;
+  const marque = () => hasOtherReplies(getState(), canal());
+
+  beforeEach(async () => {
+    focus = true;
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("document", { hasFocus: () => focus });
+    channels = [channel()];
+    const started = enterDemo();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await started;
+    await openChannel(ROOM, true);
+  });
+
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("marqué, sans devenir non lu ; ouvrir le canal efface la marque, pas le fil à lire", async () => {
+    reponse(1_000);
+    expect(marque()).toBe(true);
+    expect(canal()).toMatchObject({ unread: false, mentions: 0 });
+    expect(unreadThreadCount(getState())).toBe(0);
+
+    await openChannel(AUTRE, true);
+    expect(marque()).toBe(false);
+    expect(canal().unreadThreads).toEqual([FIL]);
+
+    // On quitte le canal : la marque ne revient pas pour la même réponse, mais pour la suivante.
+    await openChannel(ROOM, true);
+    reponse(1_000);
+    expect(marque()).toBe(false);
+    reponse(2_000);
+    expect(marque()).toBe(true);
+  });
+
+  it("réponse arrivée dans le canal ouvert : vue s'il est sous les yeux, sinon au retour sur la fenêtre", async () => {
+    await openChannel(AUTRE, true);
+    reponse(1_000);
+    expect(marque()).toBe(false);
+    focus = false;
+    reponse(2_000);
+    expect(marque()).toBe(true);
+    focus = true;
+    markCurrentRead();
+    expect(marque()).toBe(false);
+  });
+
+  it("« Marquer comme lu » l'efface, et « Tout marquer comme lu » compte le canal", async () => {
+    reponse(1_000, { section: "s" });
+    expect(unreadIn(getState(), "s").map((c) => c.id)).toEqual([AUTRE]);
+    await setChannelUnread(AUTRE, false);
+    expect(marque()).toBe(false);
+    expect(unreadIn(getState(), "s")).toEqual([]);
+  });
+
+  it("rien en sourdine, ni pour une invitation, ni sans réponse datée", () => {
+    reponse(1_000, { notify: "mute" });
+    expect(marque()).toBe(false);
+    reponse(1_000, { invited: true });
+    expect(marque()).toBe(false);
+    reponse(1_000, { unreadThreadTs: {} });
+    expect(marque()).toBe(false);
+  });
+
+  it("rien pour un de nos fils, que « Fils de discussion » compte ; ni avant de savoir lesquels sont les nôtres", () => {
+    setState({ participatedKnown: false });
+    reponse(1_000);
+    expect(marque()).toBe(false);
+    setState({ participatedKnown: true });
+    expect(marque()).toBe(true);
+    const racine = message(FIL, 100, { thread: thread(2, 1_000) });
+    events?.participatedThreads({ items: [{ roomId: AUTRE, root: racine, unread: true }], loading: false });
+    expect(marque()).toBe(false);
     expect(unreadThreadCount(getState())).toBe(1);
   });
 });
