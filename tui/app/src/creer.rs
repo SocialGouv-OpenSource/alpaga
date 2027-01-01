@@ -26,6 +26,9 @@ const NOM_MAX: usize = 100;
 /// Ce qui est demandé au moteur.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Demande {
+    /// La fenêtre d'où elle part : la réponse y revient, pas dans une autre
+    /// ouverte depuis.
+    pub numero: u64,
     /// L'équipe où ranger le canal ; `None` : hors équipe.
     pub equipe: Option<String>,
     pub nom: String,
@@ -39,6 +42,7 @@ pub struct Demande {
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 struct Issue {
+    numero: u64,
     nom: String,
     equipe: Option<String>,
     room_id: Option<String>,
@@ -129,8 +133,14 @@ impl Appli {
     pub(crate) fn proposer_un_canal(&mut self) {
         let affichee = self.salons.teams.iter().find(|e| Some(&e.id) == self.equipe.as_ref());
         let permise = affichee.filter(|e| e.can_add_channels != Some(false));
+        self.fenetres_de_canal += 1;
         self.nouveau_canal = Some(NouveauCanal {
-            demande: Demande { equipe: permise.map(|e| e.id.clone()), ouvert: permise.is_some(), ..Default::default() },
+            demande: Demande {
+                numero: self.fenetres_de_canal,
+                equipe: permise.map(|e| e.id.clone()),
+                ouvert: permise.is_some(),
+                ..Default::default()
+            },
             nom_de_l_equipe: permise.map(|e| e.name.clone()),
             interdite: affichee.filter(|_| permise.is_none()).map(|e| e.name.clone()),
             tchap: !self.autre_serveur,
@@ -173,7 +183,7 @@ impl Appli {
     /// devant la fenêtre. Refusé : elle garde ce qui est écrit.
     pub(crate) fn canal_cree(&mut self, json: &str) -> Option<Action> {
         let Ok(issue) = serde_json::from_str::<Issue>(json) else { return None };
-        let attendue = self.nouveau_canal.as_mut().filter(|n| n.en_cours);
+        let attendue = self.nouveau_canal.as_mut().filter(|n| n.en_cours && n.demande.numero == issue.numero);
         let nom = extrait(&issue.nom, 40);
         if let Some(refus) = issue.refus {
             match attendue {
@@ -214,7 +224,8 @@ pub(crate) fn creer(service: Arc<MatrixService>, retour: UnboundedSender<Eveneme
             tracing::warn!("création d'un canal : {e:#}");
             e.to_string()
         });
-        let issue = Issue { nom: demande.nom, equipe: demande.equipe, room_id: issue.ok(), refus };
+        let issue =
+            Issue { numero: demande.numero, nom: demande.nom, equipe: demande.equipe, room_id: issue.ok(), refus };
         let json = serde_json::to_string(&issue).unwrap_or_default();
         let _ = retour.send(Evenement { nom: CREE.to_owned(), json });
     });
@@ -322,6 +333,7 @@ mod tests {
             assert!(vu.contains(attendu), "« {attendu} » absent : {vu}");
         }
         let mut demande = Demande {
+            numero: 1,
             equipe: Some("!e".into()),
             nom: "Projet Atlas".into(),
             objet: "Le suivi".into(),
@@ -333,13 +345,19 @@ mod tests {
         assert_eq!(appli.touche(KeyCode::Enter.into()), None, "un seul départ");
 
         // Refusé : rien n'est perdu, et l'on recommence, sur invitation cette fois.
-        assert_eq!(appli.recevoir(CREE, r#"{"nom": "Projet Atlas", "refus": "le serveur a refusé"}"#), None);
+        assert_eq!(
+            appli.recevoir(CREE, r#"{"numero": 1, "nom": "Projet Atlas", "refus": "le serveur a refusé"}"#),
+            None
+        );
         assert!(ecran(&appli).contains("le serveur a refusé") && ecran(&appli).contains("Nom : Projet Atlas"));
         demande.ouvert = false;
         let changer = [KeyCode::Up, KeyCode::Up, KeyCode::Char(' '), KeyCode::Down, KeyCode::Down, KeyCode::Enter];
         assert_eq!(touches(&mut appli, &changer), Some(Action::CreerUnCanal(demande)));
 
-        assert_eq!(appli.recevoir(CREE, r#"{"nom": "Projet Atlas", "equipe": "!e", "room_id": "!c"}"#), None);
+        assert_eq!(
+            appli.recevoir(CREE, r#"{"numero": 1, "nom": "Projet Atlas", "equipe": "!e", "room_id": "!c"}"#),
+            None
+        );
         assert!(appli.nouveau_canal.is_none() && appli.info.as_ref().unwrap().contains("Projet Atlas"));
         let canal = |equipes: &str| {
             salons(true, &format!(r#"{{"id": "!c", "name": "Projet Atlas", "kind": "team", "teamIds": [{equipes}]}}"#))
@@ -363,13 +381,40 @@ mod tests {
         // Le choix des externes se fait, et son caractère définitif se lit.
         assert!(ecran(&appli).contains("Définitif"));
         let partir = [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Enter];
-        let demande = Demande { nom: "Entraide".into(), externes: true, ..Default::default() };
+        let demande = Demande { numero: 1, nom: "Entraide".into(), externes: true, ..Default::default() };
         assert_eq!(touches(&mut appli, &partir), Some(Action::CreerUnCanal(demande)));
 
         // Fenêtre fermée avant la réponse : le canal créé se dit, sans s'ouvrir.
         appli.touche(KeyCode::Esc.into());
-        appli.recevoir(CREE, r#"{"nom": "Entraide", "room_id": "!c"}"#);
+        appli.recevoir(CREE, r#"{"numero": 1, "nom": "Entraide", "room_id": "!c"}"#);
         assert!(appli.info.as_ref().unwrap().contains("Entraide") && appli.attendu.is_none());
+    }
+
+    /// La fenêtre fermée pendant une création, puis une autre : la réponse de la
+    /// première ne se prend pas pour celle de la seconde.
+    #[test]
+    fn deux_creations_qui_se_suivent() {
+        let mut appli = liste(true);
+        let partir = [KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter];
+        for (numero, nom) in [(1, "Premier"), (2, "Second")] {
+            appli.touche(KeyCode::Char('N').into());
+            appli.coller(nom);
+            let Some(Action::CreerUnCanal(demande)) = touches(&mut appli, &partir) else { panic!("{nom}") };
+            assert_eq!(demande.numero, numero);
+            if numero == 1 {
+                appli.touche(KeyCode::Esc.into());
+            }
+        }
+        appli.recevoir(CREE, r#"{"numero": 1, "nom": "Premier", "refus": "le serveur a refusé"}"#);
+        let fenetre = appli.nouveau_canal.as_ref().unwrap();
+        assert!(fenetre.en_cours && fenetre.erreur.is_none(), "le second attend toujours");
+        assert!(ecran(&appli).contains("Canal « Premier » : le serveur a refusé"));
+        appli.recevoir(CREE, r#"{"numero": 1, "nom": "Premier", "equipe": "!e", "room_id": "!a"}"#);
+        assert!(appli.nouveau_canal.is_some() && appli.attendu.is_none());
+
+        appli.recevoir(CREE, r#"{"numero": 2, "nom": "Second", "equipe": "!e", "room_id": "!b"}"#);
+        assert!(appli.nouveau_canal.is_none());
+        assert_eq!(appli.attendu.as_ref().unwrap().room_id, "!b");
     }
 
     /// Hors de Tchap, pas de règle des externes ; un nom invisible ne part pas.
