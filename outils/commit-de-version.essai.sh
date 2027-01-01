@@ -51,6 +51,19 @@ essayer "les deux fichiers dans deux commits" 1 "" "$retour" "$reste"
 
 faux=$(commit "0.4.36/x")
 essayer "un numéro mal écrit" 1 "" "$reste" "$faux"
+essayer "un numéro mal écrit avant la poussée" 1 "" "$faux" "$(commit 0.4.36)"
+
+# Un seul numéro mal écrit, que l'assemblage des deux pouvait cacher (#1866).
+for cas in 'retour à la ligne|0.4.37 0.4.37\nx|0.4.38' 'espace|0.4.37 0.4.37|0.4.37' 'retour à la ligne à la fin|0.4.37\n|0.4.37' \
+  'seconde ligne|0.4.37|0.4.37\nx' 'vide||0.4.37' 'tiret seul|0.4.37-|0.4.37-'; do
+  IFS='|' read -r nom tauri paquet <<< "$cas"
+  git reset -q --hard "$reste"
+  essayer "mal écrit : $nom" 1 "" "$reste" "$(commit "$tauri" "$paquet")"
+  grep -q "mal écrit à" "$tmp/erreur" || { echo "RATÉ  $nom : le message ne dit pas que le numéro est mal écrit"; rate=1; }
+done
+git reset -q --hard "$reste"
+essai=$(commit 0.4.37-essai.1)
+essayer "un numéro d'essai" 0 "$essai 0.4.37-essai.1" "$reste" "$essai"
 
 essayer "AVANT inconnu (main créée)" 1 "" 0000000000000000000000000000000000000000 "$cinq"
 essayer "AVANT après TETE" 1 "" "$cinq" "$un"
