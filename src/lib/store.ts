@@ -273,6 +273,9 @@ export interface Editing {
 export interface Mentionable {
   people: Member[];
   canMentionRoom: boolean;
+  /** Pour inviter une personne citée qui n’y est pas (#1824), aux règles de la fenêtre « Inviter ». */
+  canInvite: boolean;
+  externalAllowed: boolean;
   loadedAt: number;
   /** `membersVersion` au chargement : une invitation, une arrivée, un départ ou un rôle changé le rend périmé. */
   version: number;
@@ -4559,6 +4562,8 @@ export async function loadMentionable(roomId: string) {
     const entry: Mentionable = {
       people: members.members,
       canMentionRoom: members.canMentionRoom,
+      canInvite: members.canInvite,
+      externalAllowed: members.externalAllowed,
       loadedAt: Date.now(),
       version,
     };
