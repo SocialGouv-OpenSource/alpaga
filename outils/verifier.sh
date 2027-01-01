@@ -135,6 +135,12 @@ if partie tui; then
   # cette machine, où l'essai écoute ; il refuse toute autre adresse que 127.0.0.1. Avant les autres
   # essais : ils recompilent le moteur sans elle, et la suite s'en sert.
   etape "TUI : rapports d'erreur, avec une adresse fictive de cette machine"
+  # « cargo test » réussit aussi quand aucun essai ne porte le nom demandé.
+  if ! grep -qsx 'mod preuve;' tui/app/src/rapports.rs ||
+    ! grep -qs 'fn une_panique_de_la_tui_n_envoie_rien_de_personnel' tui/app/src/rapports/preuve.rs; then
+    echo "La preuve des rapports d'erreur n'est plus dans « rapports:: » : cette étape ne la lancerait plus." >&2
+    exit 1
+  fi
   ALPAGA_RAPPORTS_ADRESSE=http://clepublique@127.0.0.1:14317/7 \
     cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui --lib rapports::
 

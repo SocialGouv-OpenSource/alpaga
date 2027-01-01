@@ -7,7 +7,9 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 cd "$d"
 git init -q
-mkdir -p outils bin tui node_modules/{vitest,@playwright/test,.bin}
+mkdir -p outils bin tui/app/src/rapports node_modules/{vitest,@playwright/test,.bin}
+echo 'mod preuve;' > tui/app/src/rapports.rs
+echo 'async fn une_panique_de_la_tui_n_envoie_rien_de_personnel() {' > tui/app/src/rapports/preuve.rs
 cp "$ici/verifier.sh" outils/
 
 # Un seul relevé, que Playwright et tsc passent par npx ou par node_modules/.bin (#1383).
@@ -95,13 +97,10 @@ cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui" tui
 essai "échec des rapports d'erreur de la TUI avant ses autres essais" 23 "$rapports" "$tui
 cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
 $rapports" tui
-# « cargo test » réussit aussi quand aucun essai ne porte le nom demandé.
-if ! grep -qx 'mod preuve;' "$ici/../tui/app/src/rapports.rs" ||
-  ! grep -q 'fn une_panique_de_la_tui_n_envoie_rien_de_personnel' "$ici/../tui/app/src/rapports/preuve.rs"; then
-  echo "ÉCHEC  la preuve des rapports d'erreur n'est plus dans « rapports:: » : verifier.sh ne la lance plus"
-  exit 1
-fi
-echo "ok  la preuve des rapports d'erreur est bien celle que verifier.sh lance"
+mv tui/app/src/rapports/preuve.rs preuve.rs
+essai "preuve des rapports d'erreur disparue" 1 "" "$tui
+cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings" tui
+mv preuve.rs tui/app/src/rapports/preuve.rs
 essai "échec du format de la TUI avant clippy" 1 "cargo fmt --manifest-path tui/Cargo.toml --all --check" "$tui" tui
 essai "outils seuls" 0 "" "verifier-adr.sh
 deux.essai.sh
