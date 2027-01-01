@@ -145,6 +145,7 @@ Ce qu’il fait :
 - connexion à Tchap par le navigateur ;
 - canaux par équipe, avec les non-lus et les mentions ;
 - lecture des canaux et des fils, envoi de messages et réponse en citant ;
+- ouvrir le lien d’un message, copier son texte ou le lien vers lui ;
 - recherche et mentions, qui ouvrent le canal sur le message trouvé ;
 - clé de récupération, ou vérification par emojis.
 

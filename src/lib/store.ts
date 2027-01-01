@@ -502,6 +502,10 @@ export interface State {
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
+  /** Cette recherche a fini au moins une fois : on sait quels fils sont les nôtres (#1740). */
+  participatedKnown: boolean;
+  /** Réponses de fil déjà vues dans la liste des canaux (#1740), sur cet appareil. */
+  threadReplies: ThreadReplies;
   /** Fils affichés : ceux où l’on a participé (par défaut) ou tous ceux connus. */
   threadsFilter: ThreadsFilter;
   /** Raccourcis comme « :) » transformés en emoji pendant la saisie (#258). */
@@ -585,6 +589,7 @@ const CENTERED_KEY = "alpaga.conversationCentree";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
+const THREAD_REPLIES_KEY = "alpaga.reponsesVues";
 
 function load<T>(key: string, fallback: T): T {
   try {
@@ -774,6 +779,8 @@ function placeToReopen(s: State): Place | null {
   return place;
 }
 
+const NO_THREAD_REPLIES: ThreadReplies = { since: 0, rooms: {} };
+
 let state: State = {
   mode: backend.mode,
   session: { kind: "loading" },
@@ -849,6 +856,8 @@ let state: State = {
   seenThreads: {},
   participated: [],
   participatedLoading: false,
+  participatedKnown: false,
+  threadReplies: NO_THREAD_REPLIES,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
   emoticons: load<boolean>(EMOTICONS_KEY, true) !== false,
   linkPreviews: load<boolean>(LINK_PREVIEWS_KEY, true) !== false,
@@ -1057,6 +1066,61 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
  * appareil : les compter ferait monter la pastille à chaque canal visité (#515).
  */
 export const unreadThreadCount = (s: State) => knownThreads(s, "mine").filter((t) => t.fresh).length;
+
+/**
+ * Jusqu’où les réponses des fils ont été vues, canal par canal (#1740) : l’heure de la plus
+ * récente à la dernière visite. `since` vaut pour un canal jamais visité : la première
+ * utilisation sur cet appareil. Sans elle, chaque fil ancien jamais ouvert marquerait son canal.
+ */
+export interface ThreadReplies {
+  since: number;
+  rooms: Record<string, number>;
+}
+
+/** Lues à l’ouverture de la session. La démo ne garde rien. */
+function loadThreadReplies() {
+  if (backend.mode !== "tauri") return;
+  const kept = load<Partial<ThreadReplies> | null>(THREAD_REPLIES_KEY, null);
+  if (typeof kept?.since === "number" && kept.rooms && typeof kept.rooms === "object") {
+    setState({ threadReplies: { since: kept.since, rooms: kept.rooms } });
+    return;
+  }
+  const threadReplies = { since: Date.now(), rooms: {} };
+  persist(THREAD_REPLIES_KEY, threadReplies);
+  setState({ threadReplies });
+}
+
+const repliesSeenUntil = ({ threadReplies }: State, roomId: string) =>
+  Math.max(threadReplies.since, threadReplies.rooms[roomId] ?? 0);
+
+/** Fil lancé par soi, ou où l’on a répondu : « Fils de discussion » le compte déjà (#515). */
+const isMyThread = (s: State, roomId: string, root: string) =>
+  s.participated.some((p) => p.root.eventId === root) ||
+  !!s.seenThreads[root]?.root.own ||
+  !!s.timelines[tlKey(roomId, root)]?.items.some((m) => m.own);
+
+/**
+ * Le canal a de nouvelles réponses dans un fil où l’on n’a pas participé (#1740) : rien
+ * d’autre ne les signale, sa rangée porte un point discret. Il ne devient pas non lu (#502).
+ * Rien en sourdine, ni avant de savoir quels fils sont les nôtres.
+ */
+export function hasOtherReplies(s: State, c: Channel): boolean {
+  if (!c.unreadThreads.length || c.invited || c.notify === "mute" || !s.participatedKnown) return false;
+  const seen = repliesSeenUntil(s, c.id);
+  return c.unreadThreads.some((root) => (c.unreadThreadTs?.[root] ?? 0) > seen && !isMyThread(s, c.id, root));
+}
+
+/** Canal ouvert, ou marqué comme lu : sa marque s’efface ; ses fils restent à lire (#1740). */
+function seeThreadReplies(roomId: string) {
+  const latest = Math.max(0, ...Object.values(channelById(state, roomId)?.unreadThreadTs ?? {}));
+  if (latest <= repliesSeenUntil(state, roomId)) return;
+  // Un canal quitté n’a plus rien à garder.
+  const here = new Set([...state.channels, ...state.replaced].map((c) => c.id));
+  const kept = Object.entries(state.threadReplies.rooms).filter(([id]) => here.has(id));
+  const threadReplies = { ...state.threadReplies, rooms: { ...Object.fromEntries(kept), [roomId]: latest } };
+  setState({ threadReplies });
+  if (backend.mode === "tauri") persist(THREAD_REPLIES_KEY, threadReplies);
+}
 
 /** Réponses non lues d’après la liste du serveur, sauf si le fil a été lu ici depuis. */
 function serverUnread(s: State, p: ParticipatedThread): boolean {
@@ -1289,7 +1353,7 @@ export async function refreshParticipated() {
   try {
     onParticipated(await backend.threadsParticipated());
   } catch {
-    setState({ participatedLoading: false });
+    setState({ participatedLoading: false, participatedKnown: true });
   }
 }
 
@@ -1298,6 +1362,7 @@ function onParticipated(update: ParticipatedUpdate) {
   setState((s) => ({
     participated: update.loading && !update.items.length ? s.participated : update.items,
     participatedLoading: update.loading,
+    participatedKnown: s.participatedKnown || !update.loading,
   }));
 }
 
@@ -1367,6 +1432,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadMentionLog();
   if (session.kind === "ready") loadReminders();
   if (session.kind === "ready") loadDigest();
+  if (session.kind === "ready") loadThreadReplies();
   if (session.kind === "ready") void loadDoNotDisturb();
   if (session.kind === "ready") maybeWelcome();
   // Canal rouvert pendant l’écran de chargement (#1483) : c’est maintenant qu’on le voit.
@@ -1380,6 +1446,7 @@ export function onSession(session: SessionState) {
       forget(COLLAPSED_KEY);
       forget(LAST_PLACE_KEY);
       forget(LEGACY_SAVED_KEY);
+      forget(THREAD_REPLIES_KEY);
     }
     setState(emptyAccount());
   }
@@ -1467,6 +1534,8 @@ function emptyAccount(): Partial<State> {
     seenThreads: {},
     participated: [],
     participatedLoading: false,
+    participatedKnown: false,
+    threadReplies: NO_THREAD_REPLIES,
     threadsRead: {},
     search: NO_FILTERS,
     searchIndex: { kind: "none" },
@@ -1537,6 +1606,9 @@ function onRooms(update: RoomsUpdate) {
   void restoreDirectDrafts();
   followThreads(update);
   markOpenThreadRead();
+  // Réponse de fil arrivée dans le canal que l’on regarde (#1740).
+  if (state.view === "channel" && state.channelId && state.channelId !== heldUnread && onScreen())
+    seeThreadReplies(state.channelId);
   // Rejoint par son adresse (/join #canal:serveur, #742) : on le reconnaît à ses adresses.
   const pending = pendingOpen;
   const joined = pending && listed.find((c) => (c.id === pending.id || c.aliases.includes(pending.id)) && !c.invited);
@@ -1579,6 +1651,7 @@ export async function setChannelUnread(roomId: string, unread: boolean, hold = t
   } else {
     if (heldUnread === roomId) heldUnread = null;
     forgetUnreadFrom(roomId);
+    seeThreadReplies(roomId);
   }
   const before = channelById(state, roomId);
   if (hold && before && !(roomId in state.unreadHeld))
@@ -1621,10 +1694,11 @@ export async function markUnreadFrom(roomId: string, m: Message) {
 /**
  * Canaux non lus que « Tout marquer comme lu » vise (#606). Une équipe : ses canaux, sans
  * les messages directs, qui s’affichent dans toutes les équipes. Une section : ce qu’elle
- * montre dans l’équipe ouverte, messages directs compris, puisqu’on les y a rangés.
+ * montre dans l’équipe ouverte, messages directs compris, puisqu’on les y a rangés. Un canal
+ * marqué pour les réponses d’un fil en est : sa marque s’efface avec les autres (#1740).
  */
 export function unreadIn(s: State, scope: string): Channel[] {
-  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0);
+  const unread = (c: Channel) => !c.invited && (c.unread || c.mentions > 0 || hasOtherReplies(s, c));
   if (s.teams.some((t) => t.id === scope))
     return s.channels.filter((c) => unread(c) && !isDirect(c) && c.teamIds.includes(scope));
   return s.channels.filter((c) => unread(c) && !c.favourite && c.section === scope && inTeam(c, s.teamId));
@@ -1688,6 +1762,7 @@ export function markCurrentRead() {
   if (current && !current.invited && (current.unread || current.mentions) && s.view === "channel") {
     markReadSoon(current.id);
   }
+  if (current && s.view === "channel" && !chatCovered && current.id !== heldUnread) seeThreadReplies(current.id);
   markOpenThreadRead();
   markDigestSeen();
 }
@@ -3222,6 +3297,7 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   // Ouvert d’office alors que personne ne le voit (#1483) : il sera lu au retour sur la fenêtre
   // (`markCurrentRead`).
   if (!byUser && !onScreen()) return;
+  seeThreadReplies(roomId);
   if ((channel.unread || channel.mentions) && roomId !== heldUnread) void backend.markRead(roomId).catch(() => {});
 }
 
@@ -4594,7 +4670,7 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   }
   // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
   if (state.channelId !== roomId) return;
-  showMessage(eventId);
+  showMessage(eventId, threadRoot !== null);
 }
 
 // ---------------------------------------------------------------- aller à une date (#968)
@@ -4647,11 +4723,17 @@ function unfold(message: HTMLElement) {
   message.querySelector<HTMLButtonElement>('.msg-more[aria-expanded="false"]')?.click();
 }
 
-/** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
-function showMessage(eventId: string) {
+/**
+ * Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à
+ * venir. Celui qui a lancé un fil ouvert est deux fois à l’écran, dans le canal et en tête du
+ * panneau : `inThread` dit lequel on veut. Sans cela, celui du panneau serait pris pour l’autre
+ * tant que le canal se charge (#1673).
+ */
+function showMessage(eventId: string, inThread = false) {
   let tries = 0;
   const look = () => {
-    const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
+    const wanted = `.msg[data-event-id="${CSS.escape(eventId)}"]`;
+    const el = document.querySelector<HTMLElement>(inThread ? `.rhs ${wanted}` : `${wanted}:not(.rhs *)`);
     if (el) {
       unfold(el);
       el.scrollIntoView({ block: "center" });
