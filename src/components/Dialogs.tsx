@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
+import { isNarrow } from "../lib/drawer";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
@@ -147,6 +148,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { SideWidthSetting } from "./PanelResizer";
 import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
@@ -1392,6 +1394,7 @@ export function AppearanceDialog() {
               </label>
             </fieldset>
           )}
+          {!IS_MOBILE && !isNarrow() && <SideWidthSetting />}
           {!IS_MOBILE && (
             <label className={`choice${foldImages ? " on" : ""}`}>
               <input type="checkbox" checked={foldImages} onChange={(e) => setFoldImages(e.target.checked)} />

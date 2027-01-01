@@ -87,7 +87,9 @@
 
 /* Barre latérale */
 .side {
-  width: 264px;
+  position: relative;
+  /* Largeur choisie (#1677, PanelResizer.tsx) ; sans elle, celle du départ. */
+  width: var(--side-width, 264px);
   flex: none;
   background: var(--side);
   border-left: 1px solid var(--side-line);
