@@ -8,13 +8,17 @@
 # échangée d'un coup avec l'app en place, pendant que celle-ci tourne. Puis l'ancienne se ferme,
 # et `open -n -g` lance la nouvelle, comme la relance de Tauri.
 #
+# À la fin, la version candidate se relance d'elle-même (#1901), comme elle le fera après la mise à
+# jour suivante : le code qui relance est celui de la version en place (#1899).
+#
 # Ce que l'essai ne joue pas : la recherche, le téléchargement et la signature de la mise à jour ;
-# la relance par l'app elle-même ; le trousseau, sans session ici. Quand la signature change
+# une session ouverte sur un vrai serveur ; le trousseau, sans session ici. Quand la signature change
 # d'identité (de la 0.4.17, ad hoc, à la 0.4.18, Developer ID), macOS demande une fois l'accès au
 # trousseau : c'est prévu (`storage.rs`), et seule la recette le montre.
 #
 # Usage : outils/essai-mise-a-jour-mac.sh dossier-de-sortie Alpaga-N-1.dmg Alpaga-N.app.tar.gz X.Y.Z
 #         X.Y.Z : la version attendue après la mise à jour.
+#         EXIGER_RELANCE=oui : échouer si la version candidate ne connaît pas l'essai de la relance.
 set -uo pipefail
 
 [ "$#" -eq 4 ] && [ -f "$2" ] && [ -f "$3" ] || { echo "Usage : $0 dossier-de-sortie Alpaga-N-1.dmg Alpaga-N.app.tar.gz X.Y.Z" >&2; exit 2; }
@@ -149,5 +153,38 @@ if grep -aq ALPAGA_ESSAI_DEMARRAGE "$binaire"; then
   echo "Mode d'essai : code $code, $(cat "$resultat" 2>/dev/null || echo 'aucun fichier')"
   [ "$code" -eq 0 ] && jq -e --arg v "$apres" '.pret == true and .version == $v' "$resultat" >/dev/null 2>&1 ||
     echec "la démo ne s'est pas affichée en $apres"
+fi
+
+# La relance par l'app elle-même (#1901, `essai_relance.rs`). Trois fois : le blocage du #1899 ne
+# venait pas à chaque fois. Le délai est sous les 15 s du secours de l'app (`updates.rs`), qui
+# cacherait sinon une sortie figée.
+DELAI_RELANCE=10
+if grep -aq ALPAGA_ESSAI_RELANCE "$binaire"; then
+  for tour in 1 2 3; do
+    echo "=== La $apres se relance d'elle-même, $tour sur 3"
+    signal="$SORTIE/relance-$tour.signal"
+    journal="$SORTIE/relance-$tour.log"
+    open -n --env RUST_LOG=info --env ALPAGA_ESSAI_RELANCE="$signal" --stdout "$journal" --stderr "$journal" "$APP" ||
+      echec "open a refusé la $apres"
+    attendre_fenetre "La $apres" "$binaire" ""
+    ancien=$PID
+    nouveau=""
+    debut=$SECONDS
+    touch "$signal"
+    while [ $((SECONDS - debut)) -le "$DELAI_RELANCE" ]; do
+      nouveau=$(pgrep -f "^$binaire" | grep -vx "$ancien" | head -1)
+      [ -z "$nouveau" ] || break
+      sleep 0.2
+    done
+    [ -n "$nouveau" ] || echec "la $apres ne s'est pas relancée en $DELAI_RELANCE s : après une mise à jour, l'agent resterait devant une app figée (#1899)"
+    echo "Nouvelle app (pid $nouveau) $((SECONDS - debut)) s après la demande."
+    attendre_fenetre "L'app relancée" "$binaire" "$ancien"
+    kill -0 "$ancien" 2>/dev/null && echec "l'ancienne app (pid $ancien) est encore là après la relance"
+    fermer "$PID"
+  done
+elif [ "${EXIGER_RELANCE:-}" = oui ]; then
+  echec "la $apres ne connaît pas ALPAGA_ESSAI_RELANCE : sa relance n'est pas essayée"
+else
+  echo "La $apres, d'avant le #1901, ne connaît pas l'essai de la relance : rien d'essayé."
 fi
 echo "OK : $avant → $apres"
