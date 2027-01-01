@@ -3554,11 +3554,12 @@ impl MatrixService {
         }
         // Abonnement au salon ouvert, comme dans Element X : la
         // synchronisation y envoie plus de messages récents et l'état
-        // affiché à l'écran, dont la liste des messages épinglés. Le salon
-        // d'un fil resté ouvert à côté d'un autre canal garde le sien (#1841).
+        // affiché à l'écran, dont la liste des messages épinglés. Les autres
+        // salons ouverts gardent le leur : un fil reste à côté d'un autre canal (#1841).
         if thread_root.is_none() || !active.timelines.contains_key(&room_id) {
-            let shown = Self::rooms_to_follow(active, room.room_id());
-            let shown: Vec<&RoomId> = shown.iter().map(|id| &**id).collect();
+            let open = left_rooms::open_rooms(active);
+            let others = open.iter().map(|id| &**id).filter(|id| *id != room.room_id());
+            let shown: Vec<&RoomId> = std::iter::once(room.room_id()).chain(others).collect();
             active.sync.room_list_service().set_room_subscriptions(&shown).await;
         }
         if thread_root.is_none() {
@@ -3732,13 +3733,6 @@ impl MatrixService {
                 }
             }
         }
-    }
-
-    /// Les salons à suivre de près quand `opened` s'ouvre : lui, et ceux des fils ouverts.
-    fn rooms_to_follow(active: &Active, opened: &RoomId) -> Vec<OwnedRoomId> {
-        let threads = active.timelines.iter().filter(|(key, _)| key.contains('|'));
-        let others = threads.map(|(_, handle)| handle.timeline.room().room_id()).filter(|id| *id != opened);
-        std::iter::once(opened).chain(others).map(ToOwned::to_owned).collect()
     }
 
     /// Le salon a une timeline ouverte, ou en train de s'ouvrir (#1549) : le canal, autour d'un

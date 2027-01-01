@@ -38,8 +38,20 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { closeRhs, enterDemo, getState, goToMessage, leaveChannel, messagePerson, onSession, openChannel, openThread, toggleRhs } =
-  await import("./store");
+const {
+  closeRhs,
+  enterDemo,
+  getState,
+  goToMessage,
+  leaveChannel,
+  markCurrentRead,
+  messagePerson,
+  onSession,
+  openChannel,
+  openThread,
+  setChatCovered,
+  toggleRhs,
+} = await import("./store");
 
 const channel = (id: string, over: Partial<Channel> = {}): Channel =>
   ({ id, name: id === A ? "projet" : "annonces", teamIds: [], kind: "team", unreadThreads: [], aliases: [], order: 0, section: null, ...over }) as Channel;
@@ -112,6 +124,21 @@ describe("le fil ouvert à droite reste (#1841)", () => {
     reponse(A, ROOT);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(calls.filter((c) => c.startsWith("lu"))).toEqual([]);
+  });
+
+  it("chat recouvert par un onglet : rien n'est lu, et tout l'est au retour", async () => {
+    await openChannel(B, true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    calls.length = 0;
+    setChatCovered(true);
+    reponse(A, ROOT);
+    list([channel(A, { unreadThreads: [ROOT] }), channel(B)]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls.filter((c) => c.startsWith("lu"))).toEqual([]);
+    setChatCovered(false);
+    markCurrentRead();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls.filter((c) => c.startsWith("lu"))).toEqual([`lu ${A} ${ROOT}`]);
   });
 
   it("ses droits sont relus quand ils changent", async () => {

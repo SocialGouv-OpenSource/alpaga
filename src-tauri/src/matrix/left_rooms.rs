@@ -151,7 +151,7 @@ impl MatrixService {
 }
 
 /// Les salons des canaux et des fils ouverts.
-fn open_rooms(active: &Active) -> Vec<OwnedRoomId> {
+pub(super) fn open_rooms(active: &Active) -> Vec<OwnedRoomId> {
     active.timelines.values().map(|handle| handle.timeline.room().room_id().to_owned()).collect()
 }
 
@@ -354,6 +354,10 @@ mod tests {
         followed(&both).await;
         bench.service.timeline_close(ROOM.into(), root()).await;
         followed(&[ELSEWHERE]).await;
+        // Dans l'autre sens : un fil qui finit de s'ouvrir après un changement de canal ne
+        // retire pas le sien au canal affiché.
+        open(ROOM, root()).await;
+        followed(&both).await;
     }
 
     /// Refusée juste avant la fermeture (#1169) : la base garde l'invitation, et
