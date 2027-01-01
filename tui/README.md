@@ -150,6 +150,10 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
+### Un message venu d'un appareil non vérifié
+
+« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
+
 ### Si la connexion est coupée
 
 Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de l'écran : les nouveaux messages n'arrivent plus. Elle dit si c'est votre appareil qui n'a pas de réseau, ou le serveur Tchap qui ne répond pas, et s'en va au retour. Alpaga réessaie de lui-même. Après une veille ou un changement de réseau, « mise à jour des messages… » s'affiche le temps de rattraper.
