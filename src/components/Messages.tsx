@@ -31,6 +31,7 @@ import {
 import { focusIsLost } from "../lib/focus";
 import { RichBody, type MessageLink } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
+import { reducedMotion } from "../lib/motion";
 import {
   channelById,
   askDelete,
@@ -88,6 +89,7 @@ import {
   IconTrash,
   IconUnread,
 } from "./icons";
+import { useReaderFall } from "./readerFall";
 import { QuickReactions, ReactButton, ReactionChip } from "./Reactions";
 import { LinkCards } from "./Suite";
 import { usePersonCard } from "./PersonCard";
@@ -341,10 +343,12 @@ function ReplyQuote({ reply, roomId, threadRoot }: { reply: ReplyTo; roomId: str
   );
 }
 
+/** Pastilles « Lu par » montrées. Sur téléphone, une seule et « +N » : la place gardée à droite du texte reste petite. */
+const SHOWN_READERS = IS_MOBILE ? 1 : 3;
+
 /** Personnes arrêtées sur ce message : trois pastilles, les autres comptées. */
 function Readers({ m }: { m: Message }) {
-  // Sur téléphone, un seul avatar et « +N » : la place gardée à droite du texte reste petite.
-  const shown = m.readers.slice(0, IS_MOBILE ? 1 : 3);
+  const shown = m.readers.slice(0, SHOWN_READERS);
   const more = m.readersCount - shown.length;
   const unnamed = m.readersCount - m.readers.length;
   // Une infobulle ne peut pas isoler un nom : on y retire ce qui force le sens d’écriture (#333).
@@ -857,14 +861,16 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
   const latestOpen = useRef(onOpenThread);
   latestOpen.current = onOpenThread;
   const openStable = useCallback((m: Message) => latestOpen.current?.(m), []);
+  const firstDay = useRef<HTMLDivElement>(null);
+  useReaderFall(firstDay, `${roomId} ${threadRoot ?? ""}`, items, SHOWN_READERS);
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
     <>
-      {byDay(buildRows(items, after)).map(({ key, day, rows }) => (
+      {byDay(buildRows(items, after)).map(({ key, day, rows }, i) => (
         // Un bloc par jour : son séparateur reste collé en haut de la liste le temps de ses
         // messages, puis le jour suivant le pousse (#954).
-        <div key={key} className="day-group">
+        <div key={key} ref={i === 0 ? firstDay : undefined} className="day-group">
           {day && (
             // Dans un canal, au bureau, un clic sur le jour mène au choix d’une date (#968), comme
             // dans Element. Il reste un séparateur (RGAA 9.3, #954) : à la souris seulement, comme
@@ -1028,7 +1034,7 @@ export function useArrivedBelow(items: Message[]) {
 
 /** Bonne vitesse pour ramener la conversation en bas : sans glissement si le système le demande. */
 export const scrollBehavior = (): ScrollBehavior =>
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  reducedMotion() ? "auto" : "smooth";
 
 /**
  * Canal ouvert sur un ancien message (#614) : les nouveaux messages n’y arrivent pas. Ce bouton,
