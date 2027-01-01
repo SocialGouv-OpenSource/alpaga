@@ -723,7 +723,7 @@ jobs:
   # La syntaxe des réglages du projet de l'iPhone se vérifie sous Linux, sans Mac (#455) :
   # Info.plist et droits, options d'export, project.yml de XcodeGen, catalogues d'images, écran
   # de lancement (outils/verifier-iphone.py). Une fusion sans conflit peut y casser une balise,
-  # que seul le build sur Mac aurait vue. Sur une PR, brouillons compris, et sur main, seulement
+  # que seul le build sur Mac aurait vue. Sur une PR prête et sur main, seulement
   # si ces réglages changent ; à la demande, toujours.
   iphone-reglages:
     name: iPhone (réglages)
