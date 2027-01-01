@@ -88,7 +88,7 @@ import type {
   Draft,
   ErrorReports,
   EngineProgress,
-  FoundMessage,
+  FoundMessages,
   MacNeeds,
   Member,
   MemberRole,
@@ -505,7 +505,7 @@ export interface State {
    * Derniers résultats de l’index de l’appareil (#672), pour les mots et le canal de `key`
    * (`indexKey`) : `searchHits` les ajoute aux messages chargés.
    */
-  indexHits: { key: string; hits: FoundMessage[] } | null;
+  indexHits: ({ key: string } & FoundMessages) | null;
   /**
    * Fichiers des canaux (#671), gardés pour la séance : rouvrir le panneau est immédiat.
    * `loading` : une page d’historique est en train de remonter.
@@ -3636,9 +3636,10 @@ export function askIndex(text: string, roomId: string | null, files = false) {
     return;
   }
   indexTimer = window.setTimeout(() => {
-    backend.searchMessages(text, roomId, files).then(
-      (hits) => {
-        if (turn === indexTurn) setState({ indexHits: { key, hits } });
+    // Un accent collé à part de sa lettre (nom copié depuis un Mac) : d’un seul tenant, comme tapé.
+    backend.searchMessages(text.normalize("NFC"), roomId, files).then(
+      (found) => {
+        if (turn === indexTurn) setState({ indexHits: { key, ...found } });
       },
       // Index indisponible : la recherche garde les messages chargés.
       () => {},

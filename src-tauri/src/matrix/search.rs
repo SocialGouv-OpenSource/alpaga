@@ -19,6 +19,9 @@
 //! accents, et avec les accents les plus courants du français
 //! ([`accent_variants`]) ; l'interface vérifie ensuite chaque résultat comme
 //! elle le fait pour les messages chargés, sans accents ni majuscules.
+//! Un accent écrit à part de sa lettre, comme dans bien des noms de fichiers
+//! venus d'un Mac, coupe le mot dans l'index (« re », « union ») : la requête
+//! cherche aussi ces morceaux à la suite ([`split_at_accents`]).
 
 // Hors du bureau, seules la commande et la requête servent.
 #![cfg_attr(not(desktop), allow(dead_code))]
@@ -72,7 +75,7 @@ pub fn search_index_state() -> IndexState {
 const MAX_RESULTS: usize = 100;
 /// Messages relus au plus pour une recherche de fichiers : l'index ne sait pas
 /// lesquels en ont un, et un mot courant ferait relire tout l'historique.
-const MAX_READ: usize = 2_000;
+const MAX_READ: usize = if cfg!(test) { 40 } else { 2_000 };
 /// Variantes accentuées d'un mot, au plus : au-delà, la requête grossit pour rien.
 const MAX_VARIANTS: usize = 48;
 
@@ -86,6 +89,15 @@ pub struct FoundMessage {
     pub attachment: Option<Attachment>,
 }
 
+/// Ce que rend une recherche. `partial` : elle s'est arrêtée à l'une des deux
+/// limites avant la fin de l'index ; la page le dit, au lieu de laisser croire
+/// que le reste n'existe pas.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Found {
+    pub hits: Vec<FoundMessage>,
+    pub partial: bool,
+}
+
 /// Cherche dans l'index de l'appareil, dans un salon ou partout. `files` : seulement
 /// les fichiers, par leur nom ou leur légende (#1829). Rien hors du bureau.
 #[cfg(not(sans_tauri))]
@@ -95,24 +107,19 @@ pub async fn search_messages(
     text: String,
     room_id: Option<String>,
     files: bool,
-) -> Result<Vec<FoundMessage>, String> {
+) -> Result<Found, String> {
     service.inner().clone().search_messages(text, room_id, files).await.map_err(crate::fail)
 }
 
 impl MatrixService {
-    pub async fn search_messages(
-        self: Arc<Self>,
-        text: String,
-        room_id: Option<String>,
-        files: bool,
-    ) -> Result<Vec<FoundMessage>> {
-        let Some(query) = tantivy_query(&text) else { return Ok(Vec::new()) };
+    pub async fn search_messages(self: Arc<Self>, text: String, room_id: Option<String>, files: bool) -> Result<Found> {
+        let Some(query) = tantivy_query(&text) else { return Ok(Found::default()) };
         #[cfg(desktop)]
         let found = desktop::search(&self, &query, room_id.as_deref(), files).await;
         #[cfg(not(desktop))]
-        let found: Result<Vec<FoundMessage>> = {
+        let found: Result<Found> = {
             let _ = (&self, &query, room_id, files);
-            Ok(Vec::new())
+            Ok(Found::default())
         };
         found
     }
@@ -134,7 +141,9 @@ pub(super) fn tantivy_query(text: &str) -> Option<String> {
                 clauses.push(if plain == exact {
                     format!("+\"{exact}\"")
                 } else {
-                    format!("+(\"{exact}\" \"{plain}\")")
+                    let split = words.iter().map(|w| split_at_accents(w)).collect::<Vec<_>>().join(" ");
+                    let split = if split == plain { String::new() } else { format!(" \"{split}\"") };
+                    format!("+(\"{exact}\" \"{plain}\"{split})")
                 });
             }
         } else {
@@ -146,7 +155,16 @@ pub(super) fn tantivy_query(text: &str) -> Option<String> {
         if word.chars().count() < 2 {
             continue;
         }
-        let forms = accent_variants(&word);
+        let mut forms = accent_variants(&word);
+        let mut split = Vec::new();
+        for form in &forms {
+            let pieces = split_at_accents(form);
+            // Un accent sur la dernière lettre ne coupe rien : la forme sans accents suffit.
+            if pieces.contains(' ') && !split.contains(&pieces) {
+                split.push(pieces);
+            }
+        }
+        forms.extend(split.iter().map(|pieces| format!("\"{pieces}\"")));
         clauses.push(format!("+({})", forms.join(" ")));
     }
     (!clauses.is_empty()).then(|| clauses.join(" "))
@@ -165,6 +183,23 @@ fn words(text: &str) -> Vec<String> {
 /// Sans accents : « réunion » devient « reunion ».
 fn fold(word: &str) -> String {
     word.chars().map(|c| base(c).unwrap_or(c)).collect()
+}
+
+/// Le mot tel que l'index le coupe quand ses accents sont écrits à part de leurs
+/// lettres (« e » puis l'accent seul, qui n'est pas une lettre) : « réunion »
+/// devient « re union », et « comité », « comite ».
+fn split_at_accents(word: &str) -> String {
+    let mut pieces = String::new();
+    for c in word.chars() {
+        match base(c) {
+            Some(plain) => {
+                pieces.push(plain);
+                pieces.push(' ');
+            }
+            None => pieces.push(c),
+        }
+    }
+    pieces.trim_end().to_owned()
 }
 
 /// La lettre sans accent, pour les lettres accentuées du français.
@@ -251,7 +286,7 @@ mod desktop {
     use serde_json::Value;
     use sha2::{Digest, Sha256};
 
-    use super::{Arc, FoundMessage, IndexState, MAX_READ, MAX_RESULTS, MatrixService, Result, SavedMessage};
+    use super::{Arc, Found, FoundMessage, IndexState, MAX_READ, MAX_RESULTS, MatrixService, Result, SavedMessage};
     use crate::{
         matrix::{attachment_of, sync_loops::Synchro, threads},
         model::Attachment,
@@ -408,15 +443,11 @@ mod desktop {
         crate::matrix::startup::step("index de recherche à jour", "");
     }
 
-    pub async fn search(
-        service: &MatrixService,
-        query: &str,
-        room_id: Option<&str>,
-        files: bool,
-    ) -> Result<Vec<FoundMessage>> {
+    pub async fn search(service: &MatrixService, query: &str, room_id: Option<&str>, files: bool) -> Result<Found> {
         let client = service.client().await?;
         let mut found = Vec::new();
         let mut read = 0;
+        let mut partial = false;
         let lost = AtomicUsize::new(0);
         match room_id {
             Some(room_id) => {
@@ -424,6 +455,10 @@ mod desktop {
                 let mut pages = Box::pin(room.search_messages(query.to_owned()));
                 while let Some(page) = pages.next().await {
                     let page = page.context("recherche dans l'index")?.events;
+                    if full(found.len(), read, files) {
+                        partial = !page.is_empty();
+                        break;
+                    }
                     let ids: Vec<_> = page.into_iter().map(|(_, event_id)| (room.clone(), event_id)).collect();
                     read += ids.len();
                     for (room, event) in load_page(ids, &lost).await {
@@ -431,15 +466,16 @@ mod desktop {
                             found.push(hit);
                         }
                     }
-                    if found.len() >= MAX_RESULTS || (files && read >= MAX_READ) {
-                        break;
-                    }
                 }
             }
             None => {
                 let mut pages = Box::pin(client.search_messages(query.to_owned()).build());
                 while let Some(page) = pages.next().await {
                     let page = page.context("recherche dans l'index")?;
+                    if full(found.len(), read, files) {
+                        partial = !page.is_empty();
+                        break;
+                    }
                     let ids: Vec<_> = page
                         .into_iter()
                         .filter_map(|(room_id, _, event_id)| Some((client.get_room(&room_id)?, event_id)))
@@ -450,14 +486,18 @@ mod desktop {
                             found.push(hit);
                         }
                     }
-                    if found.len() >= MAX_RESULTS || (files && read >= MAX_READ) {
-                        break;
-                    }
                 }
             }
         }
+        partial |= found.len() > MAX_RESULTS;
         found.truncate(MAX_RESULTS);
-        Ok(found)
+        Ok(Found { hits: found, partial })
+    }
+
+    /// Assez de résultats, ou assez de messages relus : la page suivante, s'il
+    /// y en a une, n'est pas lue.
+    fn full(found: usize, read: usize, files: bool) -> bool {
+        found >= MAX_RESULTS || (files && read >= MAX_READ)
     }
 
     /// Chargements simultanés des messages absents du cache d'événements.
@@ -591,7 +631,17 @@ mod tests {
     #[test]
     fn une_expression_entre_guillemets_reste_d_un_seul_tenant() {
         assert_eq!(tantivy_query("\"compte rendu\"").unwrap(), "+\"compte rendu\"");
-        assert_eq!(tantivy_query("\"Écrit là\"").unwrap(), "+(\"écrit là\" \"ecrit la\")");
+        assert_eq!(tantivy_query("\"Écrit là\"").unwrap(), "+(\"écrit là\" \"ecrit la\" \"e crit la\")");
+    }
+
+    /// « e » puis l'accent seul coupe le mot dans l'index : ses morceaux, à la
+    /// suite. Pas pour un accent final, que la forme sans accents trouve déjà.
+    #[test]
+    fn un_accent_ecrit_a_part_se_cherche_en_morceaux() {
+        assert!(tantivy_query("réunion").unwrap().contains(" \"re union\""));
+        assert!(tantivy_query("reunion").unwrap().contains(" \"re union\""));
+        assert_eq!(split_at_accents("comité"), "comite");
+        assert!(!tantivy_query("lundi").unwrap().contains("\"lundi\""));
     }
 
     #[test]

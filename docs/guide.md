@@ -128,7 +128,7 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 **Aller à ou rechercher.** Appuyez sur Ctrl K (⌘ K sur Mac) et tapez quelques lettres :
 - Alpaga propose les canaux, les équipes et les personnes, puis les trois messages les plus récents qui contiennent ce texte ;
 - Ctrl Entrée (⌘ Entrée) ouvre tous les messages trouvés dans le panneau de recherche, avec ses filtres : Mentions de moi, Dans (un canal), De (une personne) et Date ;
-- dans ce panneau, « Fichiers » cherche un fichier par un mot de son nom ou de sa légende, dans tous vos canaux, avec les mêmes filtres. Un clic mène au message qui le porte ;
+- dans ce panneau, « Fichiers » cherche un fichier par un mot de son nom ou de sa légende, dans tous vos canaux, avec les mêmes filtres. Un clic mène au message qui le porte. Si trop de messages contiennent le mot cherché, Alpaga s’arrête avant la fin et le dit : ajoutez un mot, ou choisissez un canal avec « Dans » ;
 - Ctrl F (⌘ F) cherche dans le canal ouvert ;
 - « Mentions » ouvre le même panneau, filtré sur les messages qui vous citent.
 

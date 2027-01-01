@@ -257,12 +257,30 @@ export function searchHits(s: State, f: SearchFilters, limit = HIT_LIMIT, now = 
 }
 
 /**
+ * L’index s’est arrêté avant la fin (#1829) : trop de messages contiennent ces mots, et ce qui est
+ * montré n’est pas tout. Les autres filtres (« De », « Date », ceux qu’on tape) trient après lui :
+ * seuls un mot de plus ou le canal de « Dans » le font aller plus loin.
+ */
+export function stoppedShort(s: Pick<State, "indexHits">, f: SearchFilters, n: number): boolean {
+  const asked = s.indexHits?.key === indexKey(queryText(f.text), f.room, f.files);
+  // À la limite d’affichage, le nombre dit déjà « les plus récents ».
+  return hasQuery(f) && asked && !!s.indexHits?.partial && n < HIT_LIMIT;
+}
+
+/** Ce que l’on peut faire quand la recherche s’est arrêtée avant la fin. */
+export function stoppedLabel(f: SearchFilters): string {
+  const advice = f.room ? "Ajoutez un mot." : "Ajoutez un mot, ou choisissez un canal avec « Dans ».";
+  return `La recherche s’est arrêtée avant la fin : trop de messages contiennent ce texte, et seuls les plus récents ont été lus. ${advice}`;
+}
+
+/**
  * Nombre de messages (ou de fichiers) trouvés, sous le titre du panneau et dit au lecteur d’écran. Des
  * messages, pas des résultats : le téléphone montre aussi les canaux et les personnes.
  */
-export function countLabel(f: SearchFilters, n: number): string {
+export function countLabel(f: SearchFilters, n: number, partial = false): string {
   if (!hasQuery(f)) return "Tapez au moins deux caractères";
   const [one, many] = f.files ? ["fichier", "fichiers"] : ["message", "messages"];
+  if (partial) return `${n === 0 ? `Aucun ${one}` : plural(n, one, many)} · recherche incomplète`;
   if (n === 0) return `Aucun ${one}`;
   if (n >= HIT_LIMIT) return `Les ${HIT_LIMIT} ${many} les plus récents`;
   return plural(n, one, many);

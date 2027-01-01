@@ -15,6 +15,8 @@ import {
   shownText,
   since,
   snippet,
+  stoppedLabel,
+  stoppedShort,
 } from "./search";
 import { indexKey, NO_FILTERS, type State } from "./store";
 import type { Message } from "./types";
@@ -190,6 +192,7 @@ describe("Index de l’appareil (#672)", () => {
       indexHits: {
         key: indexKey(queryText(text), null),
         hits: [saved("$7", NOW - 60 * DAY, "Ancienne migration"), saved("$2", NOW - DAY, "La MIGRATION avance", "!a:exemple.fr")],
+        partial: false,
       },
     }) as State;
   const found = (s: State, f: Partial<typeof NO_FILTERS>) =>
@@ -234,6 +237,7 @@ describe("fichiers (#1829)", () => {
           attachment: file("Budget-2025.pdf"),
         },
       ],
+      partial: false,
     },
   } as unknown as State;
   const found = (f: Partial<typeof NO_FILTERS>) => searchHits(withFiles, { ...NO_FILTERS, ...f }, 100, NOW).map((h) => h.m.eventId);
@@ -258,6 +262,28 @@ describe("fichiers (#1829)", () => {
     expect(shown).toEqual(["Tableau budget.xlsx · Version de Sophie", "budget.ods", "Budget-2025.pdf · Pour lundi"]);
     const f = { ...NO_FILTERS, text: "budget", files: true };
     expect([countLabel(f, 0), countLabel(f, 1), countLabel(f, 100)]).toEqual(["Aucun fichier", "1 fichier", "Les 100 fichiers les plus récents"]);
+  });
+});
+
+describe("recherche arrêtée avant la fin (#1829)", () => {
+  const f = { ...NO_FILTERS, text: "projet", files: true };
+  const answer = (partial: boolean, text = "projet") =>
+    ({ indexHits: { key: indexKey(text, null, true), hits: [], partial } }) as Pick<State, "indexHits">;
+
+  it("se dit pour ces mots seulement, et pas quand le nombre dit déjà « les plus récents »", () => {
+    expect(stoppedShort(answer(true), f, 0)).toBe(true);
+    expect(stoppedShort(answer(true), f, 3)).toBe(true);
+    expect(stoppedShort(answer(true), f, 100)).toBe(false);
+    expect(stoppedShort(answer(false), f, 0)).toBe(false);
+    expect(stoppedShort(answer(true, "budget"), f, 0)).toBe(false);
+    expect(stoppedShort({ indexHits: null }, f, 0)).toBe(false);
+  });
+
+  it("le nombre le dit aussi, et le conseil ne propose que ce qui aide", () => {
+    expect(countLabel(f, 0, true)).toBe("Aucun fichier · recherche incomplète");
+    expect(countLabel(f, 3, true)).toBe("3 fichiers · recherche incomplète");
+    expect(stoppedLabel(f)).toContain("Ajoutez un mot, ou choisissez un canal avec « Dans ».");
+    expect(stoppedLabel({ ...f, room: "!a:exemple.fr" })).not.toContain("canal");
   });
 });
 

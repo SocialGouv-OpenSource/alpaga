@@ -2081,7 +2081,7 @@ export function createDemoBackend(): Backend {
     // La démo garde tout son historique chargé : ses mentions s’y trouvent déjà.
     mentionsList: async () => [],
     // Pas d’index dans la démo : la recherche porte sur ses messages, tous chargés.
-    searchMessages: async () => [],
+    searchMessages: async () => ({ hits: [], partial: false }),
     searchIndexState: async () => ({ kind: "none" }),
     // Rappels (#661), en mémoire : la démo n’en montre pas la bannière.
     remindersList: async () => [...reminders],

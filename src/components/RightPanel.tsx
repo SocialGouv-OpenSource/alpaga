@@ -7,7 +7,7 @@ import { focusBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
 import { formatSize, UNSCANNED } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
-import { countLabel, hasQuery, mentionsOnly, queryText, searchHits, shownText } from "../lib/search";
+import { countLabel, hasQuery, mentionsOnly, queryText, searchHits, shownText, stoppedLabel, stoppedShort } from "../lib/search";
 import {
   channelById,
   channelTitle,
@@ -50,7 +50,8 @@ import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
 import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, SearchKind, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
-import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconTrash, IconUserPlus } from "./icons";
+import {
+  IconAlert, IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconTrash, IconUserPlus } from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
@@ -360,7 +361,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   const pure = mentionsOnly(filters);
   const unreadRooms = pure ? channels.filter((c) => c.mentions > 0) : [];
   const unreadId = useId();
-  const count = countLabel(filters, hits.length);
+  const partial = stoppedShort({ indexHits }, filters, hits.length);
+  const count = countLabel(filters, hits.length, partial);
   // Annoncé quand la frappe se pose, pas à chaque lettre : le lecteur d'écran ne
   // coupe pas la saisie, et ne dit que le dernier nombre (#174).
   const spoken = useSettled(count, JSON.stringify(filters), 1000);
@@ -425,6 +427,12 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
             </div>
           </div>
         )}
+        {partial && (
+          <div className="note" style={{ margin: "12px 16px" }}>
+            <IconAlert size={16} />
+            <span>{stoppedLabel(filters)}</span>
+          </div>
+        )}
         {hits.length > 0 && (
           <div role="list" aria-label={filters.files ? "Fichiers trouvés" : "Messages trouvés"}>
             {hits.map((h) => (
@@ -445,6 +453,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
         )}
         {hasQuery(filters) &&
           hits.length === 0 &&
+          // La note le dit déjà, et « ne correspond » serait faux.
+          !partial &&
           unreadRooms.length === 0 &&
           (pure ? (
             <EmptyState pose="lunettes">
