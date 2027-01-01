@@ -59,6 +59,8 @@ pub struct Canal {
     pub topic: String,
     /// L'autre personne d'une conversation privée.
     pub peer: Option<String>,
+    /// Les adresses publiques du canal, la principale d'abord.
+    pub aliases: Vec<String>,
     /// Qui invite dans une équipe, si l'invitation le dit.
     pub inviter: Option<String>,
     pub unread: bool,
