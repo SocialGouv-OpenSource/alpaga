@@ -21,7 +21,7 @@ Une liste fermée, fixée par le type `Report` de `src-tauri/src/rapports.rs` :
 | Architecture | `arm64`, `x64` ou autre |
 | Date et heure | sans les minutes ni les secondes |
 
-Le format du serveur ajoute un identifiant tiré au hasard pour chaque rapport, le niveau (`fatal` ou `error`), `platform: other`, une empreinte qui range les rapports (le type, le fichier et la ligne, déjà listés), la clé publique du projet et l’en-tête `Alpaga/<version>`. Le serveur voit l’adresse IP du poste, comme tout serveur : il est réglé pour ne pas la garder.
+Le format du serveur ajoute un identifiant tiré au hasard pour chaque rapport, le niveau (`fatal` ou `error`), `platform: other`, une empreinte qui range les rapports (le type, le fichier, la ligne et, pour une erreur de la page, la colonne, déjà listés), la clé publique du projet et l’en-tête `Alpaga/<version>`. Le serveur voit l’adresse IP du poste, comme tout serveur : il est réglé pour ne pas la garder.
 
 ## Ce qui ne part jamais
 

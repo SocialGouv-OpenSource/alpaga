@@ -300,6 +300,8 @@ fn allowed(path: &str, value: &Value) -> bool {
         ".exception.values[0].stacktrace.frames[0].lineno" => value.is_u64(),
         ".exception.values[0].stacktrace.frames[0].colno" => value.as_u64().is_some_and(|column| column < 1000),
         ".fingerprint[0]" | ".fingerprint[1]" | ".fingerprint[2]" => value.is_string(),
+        // La colonne déjà donnée dans `colno`, pour une erreur de la page (#1694).
+        ".fingerprint[3]" => text.parse::<u32>().is_ok_and(|column| column.to_string() == text),
         _ => false,
     }
 }
@@ -374,7 +376,11 @@ fn judge(request: &[u8], host: &str) -> (String, String) {
     if let Some(file) = frame["filename"].as_str() {
         let line = frame["lineno"].as_u64().unwrap();
         assert!(public_place(file, line), "{file}:{line} n'est pas une place du code livré");
-        assert_eq!(parsed["fingerprint"], json!([kind, file, line.to_string()]));
+        let mut fingerprint = vec![kind.to_owned(), file.to_owned(), line.to_string()];
+        if kind.starts_with("page.") {
+            fingerprint.push(frame["colno"].as_u64().unwrap().to_string());
+        }
+        assert_eq!(parsed["fingerprint"], json!(fingerprint));
     } else {
         assert_eq!(parsed["fingerprint"], json!([kind]));
     }
@@ -456,6 +462,7 @@ fn un_champ_de_plus_se_voit() {
         (".transaction", json!("x")),
         (".culprit", json!("x")),
         (".fingerprint[3]", json!("x")),
+        (".fingerprint[4]", json!("1")),
         (".release", json!("alpaga@camille")),
         (".contexts.os.version", json!("1.2.3 temoin")),
         (".exception.values[0].type", json!("ErreurDeCamille")),
