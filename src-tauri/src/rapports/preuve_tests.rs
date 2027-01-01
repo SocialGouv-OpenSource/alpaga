@@ -58,7 +58,7 @@ async fn provoke(kind: Kind, data: &Path) {
     match kind {
         Kind::Panic => {
             let named = std::thread::Builder::new().name("fil-temoin".into());
-            let thread = named.spawn(|| Err::<(), _>(SECRET).expect(SECRET)).unwrap();
+            let thread = named.spawn(|| panic!("{SECRET}")).unwrap();
             assert!(thread.join().is_err());
         }
         // La vraie reprise d'une session, sur une base abîmée. Le dossier, le compte et le
