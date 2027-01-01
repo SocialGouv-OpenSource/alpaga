@@ -13,6 +13,11 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.34 — 1 janvier 2027
+
+- Sur ordinateur, une flèche sous chaque image la replie, et « Replier les images », dans « Apparence », les replie toutes. <!-- #1780 -->
+- « Fils de discussion » ne montre plus que les fils de l'équipe ouverte et de vos conversations privées ; un point signale les fils qui attendent dans une autre équipe. <!-- #1783 -->
+
 ## 0.4.33 — 1er janvier 2027
 
 - **Fils de discussion.** « Mes fils » se remplit sans que vous ayez à ouvrir vos canaux un à un : Alpaga y cherche parmi les 100 fils les plus récents de chaque canal.
