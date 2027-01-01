@@ -97,9 +97,14 @@ test("sans glisser : « Élargir » et « Rétrécir », dans « Apparence » (W
   await elargir.click();
   await expect(reglage.getByRole("status")).toHaveText("328 pixels");
   expect(await largeur(page.locator("#canaux"))).toBe(328);
-  for (let i = 0; i < 2; i++) await retrecir.click();
+  // Au clavier, jusqu'à la borne : le bouton devient inactif sans perdre le focus. Un clic ne le dirait
+  // pas : sur Mac, WebKit ne donne pas le focus à un bouton cliqué.
+  await retrecir.focus();
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Enter");
   await expect(reglage.getByRole("status")).toHaveText("224 pixels");
   await expect(retrecir).toHaveAttribute("aria-disabled", "true");
+  // Un vrai `disabled` garderait le focus sous Chromium, sans plus rien recevoir du clavier.
+  await expect(retrecir).toHaveJSProperty("disabled", false);
   await expect(retrecir).toBeFocused();
   await expect(elargir).not.toHaveAttribute("aria-disabled", /.*/);
 });
