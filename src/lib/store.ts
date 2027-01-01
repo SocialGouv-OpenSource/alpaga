@@ -1024,14 +1024,14 @@ export interface ThreadEntry {
 }
 
 /**
- * Fils de discussion : ceux où l’utilisateur a participé, dans tous les salons
+ * Fils de discussion, toutes équipes confondues : ceux où l’utilisateur a participé
  * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
  * consultés sur cet appareil sont à jour en direct ; la liste du serveur
  * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
  * récent au plus ancien. Un fil déjà vu dans un canal reste dans la liste
  * quand sa racine n’est plus parmi les messages chargés (#517).
  */
-export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+function threadsEverywhere(s: State, filter: ThreadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
   const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
   const joined = new Set([...s.channels, ...s.replaced].map((c) => c.id));
@@ -1071,6 +1071,46 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
   const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
   const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
   return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
+}
+
+/**
+ * Le canal qui dit de quelle équipe est un fil. Un canal remplacé (#1139) suit sa nouvelle
+ * version : lui-même peut n’être dans aucune équipe, et ses fils ne se verraient plus nulle part.
+ */
+function threadChannel(s: State, roomId: string): Channel | undefined {
+  const old = s.replaced.find((c) => c.id === roomId);
+  return s.channels.find((c) => c.id === (old?.replacedBy ?? roomId)) ?? old;
+}
+
+/** Les fils de l’équipe ouverte et des conversations privées, comme la liste des canaux (#1643). */
+export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+  return threadsEverywhere(s, filter).filter((t) => {
+    const c = threadChannel(s, t.roomId);
+    return !!c && inTeam(c, s.teamId);
+  });
+}
+
+/**
+ * Les autres équipes où un de « Mes fils » attend (#1643) : leur point s’allume dans la colonne
+ * des équipes. Un canal en sourdine n’allume rien (#378), ni un fil que l’équipe ouverte montre déjà.
+ */
+export function teamsWithUnreadThreads(s: State): Set<string> {
+  const found = new Set<string>();
+  for (const t of threadsEverywhere(s, "mine")) {
+    const c = t.fresh ? threadChannel(s, t.roomId) : undefined;
+    if (!c || c.notify === "mute" || inTeam(c, s.teamId)) continue;
+    for (const id of c.teamIds.length ? c.teamIds : [OTHER_TEAM]) found.add(id);
+  }
+  return found;
+}
+
+/**
+ * L’équipe ouverte, à dire dans « Fils de discussion » (#1643). `null` quand il n’y en a qu’une :
+ * la liste montre alors tous les fils, et l’écran n’a rien à préciser.
+ */
+export function threadsTeam(s: State): RailTeam | null {
+  const rail = railTeams(s.teams, s.channels);
+  return rail.length > 1 ? (rail.find((t) => t.id === s.teamId) ?? null) : null;
 }
 
 /**

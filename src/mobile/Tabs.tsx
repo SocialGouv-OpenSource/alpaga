@@ -3,8 +3,9 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { IconAlert, IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconPen, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
-import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
+import { Avatar, ChannelIcon, channelName, EmptyState, isolated, sentence } from "../components/ui";
 import { usePeople } from "../components/usePeople";
+import { noThreads, useThreads, useThreadsPlace } from "../components/useThreads";
 import { fold, formatRelative, plainPreview, plural } from "../lib/format";
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
 import { nameScore } from "../lib/search";
@@ -32,29 +33,22 @@ import type { Person } from "../lib/types";
 import { IconNext } from "./icons";
 
 export function ThreadsTab() {
-  const timelines = useStore((s) => s.timelines);
-  const channels = useStore((s) => s.channels);
-  const participated = useStore((s) => s.participated);
-  const threadsRead = useStore((s) => s.threadsRead);
-  const threadsFilter = useStore((s) => s.threadsFilter);
-  const threads = useMemo(
-    () => knownThreads(getState()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead, threadsFilter],
-  );
+  const threads = useThreads(knownThreads);
+  const place = useThreadsPlace();
   return (
     <section className="m-screen" aria-label="Fils de discussion">
       <header className="m-head">
         <div className="m-head-text">
           <h1 className="m-head-title">Fils de discussion</h1>
-          <span className="m-head-sub ellipsis">
-            Les fils où vous avez participé, dans tous vos canaux
+          {/* Le nom de l’équipe passe à la ligne plutôt que d’être coupé : il n’est écrit qu’ici. */}
+          <span className={place ? "m-head-sub" : "m-head-sub ellipsis"}>
+            {place ? sentence`Vos fils ${place}` : "Les fils où vous avez participé, dans tous vos canaux"}
           </span>
         </div>
       </header>
       <div className="m-scroll m-cards">
         {threads.length === 0 && (
-          <EmptyState pose="casque">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</EmptyState>
+          <EmptyState pose="casque">{noThreads(place, true)}</EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
