@@ -389,7 +389,7 @@ pub(super) fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, St
 }
 
 /// Heure de la dernière réponse d'un fil, jointe à sa racine par le serveur.
-/// Pas `TimelineEvent::timestamp` : pour une réponse jointe, matrix-sdk 0.20
+/// Pas `TimelineEvent::timestamp` : pour une réponse jointe, matrix-sdk 0.21
 /// la plafonne à l'heure de la racine, toujours plus ancienne (#293). On la
 /// relit dans l'événement, plafonnée à l'heure actuelle contre les heures
 /// venues du futur.
