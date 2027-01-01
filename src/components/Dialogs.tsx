@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { isNarrow } from "../lib/drawer";
-import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
+import { backToComposer, focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
@@ -19,6 +19,7 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  confirmRoomNotice,
   answerTeamInvite,
   confirmReport,
   createChannel,
@@ -98,6 +99,7 @@ import {
   startVisio,
   shareLink,
   teamLabel,
+  tlKey,
   type UpdateStatus,
   useStore,
 } from "../lib/store";
@@ -157,6 +159,7 @@ import { SideWidthSetting } from "./PanelResizer";
 import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
+import { useListField } from "./useListField";
 import { usePeople } from "./usePeople";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
@@ -367,6 +370,12 @@ export function QuickSwitcher() {
     // L’annuaire répond après tout le reste : en dernier, il ne déplace rien (#1582).
     ...people.directory.map((p) => ({ kind: "person" as const, p, from: "directory" as const })),
   ];
+  const listField = useListField({
+    list: "switch-list",
+    chosen: told && items[index] ? `switch-${index}` : undefined,
+    index,
+    count: items.length,
+  });
   const lookingUp = !permalink && !scoped && text.length >= 2;
   const firstMessage = items.findIndex((x) => x.kind === "message");
   const firstKnown = items.findIndex((x) => x.kind === "person" && x.from === "known");
@@ -450,11 +459,7 @@ export function QuickSwitcher() {
                   ? "Canal, personne, équipe ou lien Tchap…"
                   : "Canal, personne, équipe ou mot à chercher…"
             }
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded="true"
-            aria-controls="switch-list"
-            aria-activedescendant={told && items[index] ? `switch-${index}` : undefined}
+            {...listField}
             onChange={(e) => {
               setTold(true);
               setQuery(e.target.value);
@@ -2733,6 +2738,7 @@ function OpenModal() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "notify-room") return <NotifyRoomDialog />;
   if (modal === "poll-create") return <PollCreateDialog />;
   if (modal === "shortcuts") return <ShortcutsDialog />;
   if (modal === "welcome") return <WelcomeDialog />;
@@ -3705,6 +3711,48 @@ export function DeleteMessageDialog() {
   );
 }
 
+/** « @room » dans un grand canal (#1827) : rien ne part sans cette confirmation. */
+export function NotifyRoomDialog() {
+  const notice = useStore((s) => s.roomNotice);
+  const channel = useStore((s) => [...s.channels, ...s.replaced].find((c) => c.id === s.roomNotice?.roomId));
+  const id = useId();
+  if (!notice || !channel) return null;
+  const edit = notice.body === null;
+
+  const confirm = () => {
+    confirmRoomNotice();
+    // La zone d’une modification sur place a disparu avec elle.
+    if (edit) backToComposer(tlKey(notice.roomId, notice.threadRoot));
+  };
+
+  return (
+    <Overlay label="Prévenir tout le canal" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>
+              {sentence`Prévenir les ${String(notice.count)} membres de ${channelName(channel)} ?`}
+            </h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Avec « @room », {edit ? "cette modification" : "ce message"} envoie une notification à tout le canal.
+          </p>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-primary" onClick={confirm}>
+            {edit ? "Enregistrer" : "Envoyer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 /** Ce qu’est une version dans l’historique : la plus récente, une étape, ou le message d’origine. */
 const versionLabel = (version: MessageVersion, first: boolean) =>
   version.original ? "Message d’origine" : first ? "Version actuelle" : "Modification";
@@ -4261,6 +4309,12 @@ export function ChannelPicker({
       .sort(byRecency)
       .slice(0, 50);
   }, [channels, query]);
+  const listField = useListField({
+    list: `${id}-list`,
+    chosen: told && options[index] ? `${id}-${index}` : undefined,
+    index,
+    count: options.length,
+  });
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
@@ -4290,11 +4344,7 @@ export function ChannelPicker({
           // la reprend, au survol (RGAA 11.1.3, #1471).
           title={label}
           placeholder={placeholder}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded="true"
-          aria-controls={`${id}-list`}
-          aria-activedescendant={told && options[index] ? `${id}-${index}` : undefined}
+          {...listField}
           onChange={(e) => {
             setTold(true);
             setQuery(e.target.value);

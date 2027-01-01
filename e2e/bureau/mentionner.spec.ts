@@ -142,3 +142,65 @@ test("une personne invitée, pas encore entrée, se mentionne aussi ; « @room �
   const pastille = messages(page).last().locator("a.pill");
   await expect(pastille).toHaveAttribute("href", "https://matrix.to/#/@camille.roux:demo");
 });
+
+const confirmation = (page: Page) => page.getByRole("alertdialog", { name: /^Prévenir les 186 membres de #général\s\?$/ });
+
+test("« @room » dans un grand canal : rien ne part sans confirmation, et « Annuler » rend le texte (#1827)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).focus();
+  await page.keyboard.type("@room point à 10 h");
+  const avant = await messages(page).count();
+  await page.keyboard.press("Enter");
+  await expect(confirmation(page)).toBeVisible();
+  // Un second Entrée ne confirme pas par mégarde : le focus est sur « Annuler ».
+  await expect(confirmation(page).getByRole("button", { name: "Annuler" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirmation(page)).toBeHidden();
+  await expect(saisie(page)).toHaveValue("@room point à 10 h");
+  await expect(saisie(page)).toBeFocused();
+  expect(await messages(page).count()).toBe(avant);
+
+  await page.keyboard.press("Enter");
+  await confirmation(page).getByRole("button", { name: "Envoyer" }).click();
+  await expect(messages(page).last().locator(".md")).toHaveText("@room point à 10 h");
+  await expect(saisie(page)).toHaveValue("");
+  await expect(saisie(page)).toBeFocused();
+
+  // Modifié sans rien ajouter, il ne prévient pas de nouveau : pas de question.
+  await page.keyboard.press("ArrowUp");
+  const modification = page.getByRole("textbox", { name: "Modifier le message" });
+  await expect(modification).toBeFocused();
+  await modification.fill("@room point à 11 h");
+  await page.keyboard.press("Enter");
+  await expect(messages(page).last().locator(".md")).toContainText("@room point à 11 h");
+  await expect(confirmation(page)).toBeHidden();
+});
+
+test("« @room » ajouté en modifiant un message demande aussi, et garde la modification ouverte (#1827)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).fill("Point à 10 h");
+  await saisie(page).press("Enter");
+  await expect(messages(page).last().locator(".md")).toHaveText("Point à 10 h");
+  const modification = page.getByRole("textbox", { name: "Modifier le message" });
+  // Le message doit être parti pour se modifier.
+  await expect(async () => {
+    await saisie(page).press("ArrowUp");
+    await expect(modification).toBeFocused({ timeout: 500 });
+  }).toPass();
+  await modification.fill("@room point à 10 h");
+  await page.keyboard.press("Enter");
+  await expect(confirmation(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirmation(page)).toBeHidden();
+  await expect(modification).toHaveValue("@room point à 10 h");
+  await expect(modification).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await confirmation(page).getByRole("button", { name: "Enregistrer" }).click();
+  await expect(modification).toBeHidden();
+  await expect(messages(page).last().locator(".md")).toContainText("@room point à 10 h");
+  await expect(saisie(page)).toBeFocused();
+});
