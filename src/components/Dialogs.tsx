@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { isNarrow } from "../lib/drawer";
-import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
+import { backToComposer, focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
@@ -19,6 +19,7 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  confirmRoomNotice,
   answerTeamInvite,
   confirmReport,
   createChannel,
@@ -98,6 +99,7 @@ import {
   startVisio,
   shareLink,
   teamLabel,
+  tlKey,
   type UpdateStatus,
   useStore,
 } from "../lib/store";
@@ -2696,6 +2698,7 @@ function OpenModal() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "notify-room") return <NotifyRoomDialog />;
   if (modal === "poll-create") return <PollCreateDialog />;
   if (modal === "shortcuts") return <ShortcutsDialog />;
   if (modal === "welcome") return <WelcomeDialog />;
@@ -3661,6 +3664,48 @@ export function DeleteMessageDialog() {
           </button>
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Suppression…" : "Supprimer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** « @room » dans un grand canal (#1827) : rien ne part sans cette confirmation. */
+export function NotifyRoomDialog() {
+  const notice = useStore((s) => s.roomNotice);
+  const channel = useStore((s) => [...s.channels, ...s.replaced].find((c) => c.id === s.roomNotice?.roomId));
+  const id = useId();
+  if (!notice || !channel) return null;
+  const edit = notice.body === null;
+
+  const confirm = () => {
+    confirmRoomNotice();
+    // La zone d’une modification sur place a disparu avec elle.
+    if (edit) backToComposer(tlKey(notice.roomId, notice.threadRoot));
+  };
+
+  return (
+    <Overlay label="Prévenir tout le canal" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>
+              {sentence`Prévenir les ${String(notice.count)} membres de ${channelName(channel)} ?`}
+            </h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Avec « @room », {edit ? "cette modification" : "ce message"} envoie une notification à tout le canal.
+          </p>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-primary" onClick={confirm}>
+            {edit ? "Enregistrer" : "Envoyer"}
           </button>
         </div>
       </div>

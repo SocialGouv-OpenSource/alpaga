@@ -513,6 +513,10 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     visio: [() => store.openModal("visio", "r"), (s) => s.modalRoom],
     bookmark: [() => store.openModal("bookmark", "r"), (s) => s.modalRoom],
     "delete-message": [() => store.askDelete("r", null, message), (s) => s.deleting],
+    "notify-room": [
+      () => store.setState({ roomNotice: { roomId: "r", threadRoot: null, body: "@room", count: 20 }, modal: "notify-room" }),
+      (s) => s.roomNotice,
+    ],
     "poll-create": [() => store.openModal("poll-create", "r"), (s) => s.modalRoom],
     shortcuts: [() => store.openModal("shortcuts")],
     welcome: [() => store.openModal("welcome")],
