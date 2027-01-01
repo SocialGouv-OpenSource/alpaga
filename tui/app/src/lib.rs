@@ -7,6 +7,7 @@ pub mod canaux;
 pub mod citations;
 pub mod citer;
 pub mod depart;
+pub mod endroit;
 pub mod epingles;
 pub mod etat;
 pub mod fichiers;

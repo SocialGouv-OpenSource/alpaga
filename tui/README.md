@@ -74,7 +74,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `c` | donner la clé de récupération |
 | `d` | se déconnecter |
 | `?` | la liste de ces touches, et le numéro de version |
-| `q` | quitter |
+| `q` | quitter ; le lancement suivant revient à la même équipe, sur le même canal |
 
 ### Canal ou fil ouvert
 
@@ -168,7 +168,7 @@ Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui 
 |---|---|
 | Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
-| Ctrl+Q | quitter |
+| Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
 
 ## Où sont ses données
 
@@ -176,9 +176,10 @@ Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui 
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
+  - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
   - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
-- La déconnexion (`d`, puis `o`) efface la session et la base locale.
+- La déconnexion (`d`, puis `o`) efface la session, la base locale et `endroit.json`.
 
 ## Pour les développeurs
 
