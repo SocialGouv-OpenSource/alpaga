@@ -164,6 +164,26 @@ html:not(.mobile) .rhs-sub-line {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+/* Un message programmé (#1776) : son texte, où il en est, et ses trois gestes. */
+.scheduled {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.scheduled-fate {
+  font-size: 13px;
+  color: var(--muted);
+}
+.scheduled-fate.late {
+  color: var(--danger-text);
+}
+.scheduled-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .result mark {
   background: var(--mark);
   color: inherit;

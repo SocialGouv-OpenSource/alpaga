@@ -26,6 +26,7 @@ import {
   stopDoNotDisturb,
   openMentions,
   openPanel,
+  undecided,
   firstTeam,
   OTHER_TEAM,
   placeChannel,
@@ -78,6 +79,7 @@ import {
   IconMessage,
   IconMore,
   IconPen,
+  IconSend,
   IconPlus,
   IconSearch,
   IconSettings,
@@ -1269,6 +1271,7 @@ export function Sidebar() {
   // La Synthèse (#1022) n’a sa ligne qu’une fois activée.
   const digestOn = useStore((st) => st.digest.enabled);
   const freshDigests = useStore((st) => unreadDigests(st.digest));
+  const scheduled = useStore((st) => st.scheduled);
   const quick = [
     ...(digestOn
       ? [
@@ -1335,6 +1338,21 @@ export function Sidebar() {
       page: false,
       onClick: () => openPanel("reminders"),
     },
+    // Messages à envoyer plus tard (#1776) : seulement s’il y en a.
+    ...(scheduled.length
+      ? [
+          {
+            key: "scheduled",
+            label: "Programmés",
+            icon: <IconSend />,
+            count: undecided(scheduled),
+            unread: plural(undecided(scheduled), "à décider", "à décider"),
+            active: s.rhs?.kind === "scheduled",
+            page: false,
+            onClick: () => openPanel("scheduled"),
+          },
+        ]
+      : []),
   ];
 
   return (

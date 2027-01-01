@@ -8,12 +8,12 @@ use matrix_sdk::ruma::{
         room::message::{FormattedBody, RoomMessageEventContentWithoutRelation},
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::Result;
 
 /// Mentions d'un message, choisies dans la liste de la zone de saisie.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutgoingMentions {
     /// Texte brut du message, où chaque mention reste « @Prénom Nom ». Le

@@ -215,6 +215,9 @@ pub(crate) mod room_mentions;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
+pub(crate) mod scheduled;
+#[cfg(test)]
+mod scheduled_tests;
 pub(crate) mod search;
 #[cfg(all(test, desktop, not(sans_tauri)))]
 mod search_tests;
@@ -1254,6 +1257,8 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
+        // Messages à envoyer plus tard (#1776).
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().scheduled_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
         active.tasks.push(tauri::async_runtime::spawn(search::backfill(

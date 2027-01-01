@@ -108,6 +108,7 @@ import type {
   PinsUpdate,
   Placement,
   Reminder,
+  Scheduled,
   RoomFiles,
   RoomRights,
   RoomSettings,
@@ -141,6 +142,8 @@ export type Rhs =
   | { kind: "drafts" }
   /** Rappels à venir (#661). */
   | { kind: "reminders" }
+  /** Messages à envoyer plus tard (#1776). */
+  | { kind: "scheduled" }
   | { kind: "members"; scope: "channel" | "team" }
   /** Fichiers d’un canal (#671). */
   | { kind: "files"; roomId: string }
@@ -240,6 +243,8 @@ export type Modal =
   | "release-notes"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
   | "remind"
+  /** « Envoyer plus tard » (#1776) : l’heure du message de la zone de saisie `laterTarget`. */
+  | "send-later"
   /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
   | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
@@ -277,6 +282,8 @@ export interface RoomNotice {
   body: string | null;
   /** Membres prévenus. */
   count: number;
+  /** Heure choisie (ms), pour un message programmé (#1776). */
+  at?: number;
 }
 
 /**
@@ -464,6 +471,10 @@ export interface State {
   saved: SavedMessage[];
   /** Rappels à venir (#661), du plus proche au plus lointain. */
   reminders: Reminder[];
+  /** Messages à envoyer plus tard (#1776), du plus proche au plus lointain. */
+  scheduled: Scheduled[];
+  /** Zone de saisie dont on choisit l’heure d’envoi (#1776). */
+  laterTarget: { roomId: string; threadRoot: string | null } | null;
   /** Message dont on choisit l’heure du rappel (#661). */
   remindTarget: { roomId: string; threadRoot: string | null; m: Message } | null;
   /** La Synthèse (#1022), telle que le moteur la connaît. */
@@ -883,6 +894,8 @@ let state: State = {
   mentionLog: [],
   reminders: [],
   remindTarget: null,
+  scheduled: [],
+  laterTarget: null,
   digest: NO_DIGEST,
   digestError: null,
   digestUnreadable: null,
@@ -1689,7 +1702,10 @@ export function onSession(session: SessionState) {
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadMentionLog();
-  if (session.kind === "ready") loadReminders();
+  if (session.kind === "ready") {
+    loadReminders();
+    loadScheduled();
+  }
   if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") loadThreadReplies();
   if (session.kind === "ready") loadThreadFollows();
@@ -1786,6 +1802,8 @@ function emptyAccount(): Partial<State> {
     mentionLog: [],
     reminders: [],
     remindTarget: null,
+    scheduled: [],
+    laterTarget: null,
     digest: NO_DIGEST,
     digestError: null,
     digestUnreadable: null,
@@ -2163,6 +2181,7 @@ async function bind() {
     searchIndex: (searchIndex) => setState({ searchIndex }),
     reminders: (reminders) => setState({ reminders }),
     reminderDue: onReminderDue,
+    scheduledMessages: (scheduled) => setState({ scheduled }),
     notificationSound: onNotificationSound,
     digest: onDigestEvent,
     iterionProgress: onEngineProgress,
@@ -2383,6 +2402,127 @@ export async function openReminder(reminder: Reminder) {
   if (!reminder.threadRoot) await openChannel(reminder.roomId, true, true);
   // Même hors de ce qui est chargé, et avec le focus (#1466).
   await goToMessage(reminder.roomId, reminder.key, reminder.threadRoot);
+}
+
+// ---------------------------------------------------------------- envoyer plus tard (#1776)
+
+function loadScheduled() {
+  const target = backend;
+  Promise.resolve()
+    .then(() => target.scheduledList())
+    .then(
+      (scheduled) => {
+        if (target === backend) setState({ scheduled });
+      },
+      (e) => console.warn(`messages programmés indisponibles (${errorText(e)})`),
+    );
+}
+
+/** Ceux qui attendent une décision : l’heure manquée, un refus, ou un envoi interrompu. */
+export const undecided = (list: Scheduled[]) => list.filter((m) => m.fate !== "waiting" && m.fate !== "sending").length;
+
+/** Le texte de cette zone peut partir plus tard : ni vide, ni une commande, ni avec des fichiers joints. */
+export function canSendLater(s: State, key: string): boolean {
+  const parsed = parseCommand(s.drafts[key] ?? "");
+  return !(s.composerFiles[key] ?? []).length && parsed.kind !== "unknown" && !!writtenText(parsed)?.trim();
+}
+
+/** « Envoyer plus tard » : la fenêtre des heures, pour le texte de cette zone de saisie. */
+export function askSendLater(roomId: string, threadRoot: string | null) {
+  if (!canSendLater(state, tlKey(roomId, threadRoot))) return;
+  setState({ laterTarget: { roomId, threadRoot }, modal: "send-later" });
+}
+
+/**
+ * Programme le message de la zone choisie, à `at` (ms). La zone ne se vide qu’une fois le message
+ * rangé. « @room » dans un grand canal se confirme maintenant (#1827) : à l’heure dite, l’agent
+ * n’est peut-être pas là ; `confirmed` : c’est fait.
+ */
+export async function scheduleMessage(at: number, confirmed = false): Promise<void> {
+  const target = state.laterTarget;
+  if (!target) return;
+  const { roomId, threadRoot } = target;
+  const key = tlKey(roomId, threadRoot);
+  const typed = (state.drafts[key] ?? "").trim();
+  const text = writtenText(parseCommand(typed));
+  if (!text || (!confirmed && asksRoomNotice(roomId, threadRoot, text, typed, at))) return;
+  const author = account();
+  const channel = channelById(state, roomId);
+  const refs = state.mentionRefs[key] ?? [];
+  const { markdown, mentions } = withMentions(text, refs);
+  // Un second clic ne le programme pas deux fois.
+  setState({ laterTarget: null });
+  try {
+    const scheduled = await backend.scheduledAdd({
+      roomId,
+      roomName: channel ? channelTitle(channel) : "",
+      threadRoot,
+      text: typed,
+      html: draftHtml(typed, refs),
+      markdown,
+      mentions,
+      reply: state.replying[key] ?? null,
+      at,
+    });
+    if (account() !== author) return;
+    setDraft(key, "");
+    setMentionRefs(key, []);
+    cancelReply(key);
+    setState({ scheduled, modal: null });
+    notify(`Message programmé ${reminderWhen(at)}.`);
+  } catch (e) {
+    if (account() !== author) return;
+    setState({ laterTarget: target, ...(confirmed && { modal: "send-later" }) });
+    notify(`Message non programmé : ${errorText(e)}`);
+  }
+}
+
+export async function removeScheduled(key: string) {
+  try {
+    setState({ scheduled: await backend.scheduledRemove(key) });
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+export async function sendScheduledNow(key: string) {
+  const author = account();
+  try {
+    const scheduled = await backend.scheduledSendNow(key);
+    if (account() !== author) return;
+    setState({ scheduled });
+    if (!scheduled.some((m) => m.key === key)) announce("Message envoyé.");
+  } catch (e) {
+    notify(errorText(e));
+  }
+}
+
+/** Reprend un message programmé dans sa zone de saisie, avant ce qui y est déjà écrit. Faux si rien n’est repris. */
+export async function editScheduled(message: Scheduled): Promise<boolean> {
+  const { roomId, threadRoot } = message;
+  const author = account();
+  if (!channelById(state, roomId)) {
+    notify("Vous n’êtes plus dans ce canal.");
+    return false;
+  }
+  const key = tlKey(roomId, threadRoot);
+  await (threadRoot ? openThread(roomId, threadRoot) : openChannel(roomId, true, true));
+  restoreDraft(roomId, threadRoot);
+  // Le brouillon gardé d’abord : lu après, il serait écarté par le texte repris.
+  await draftPlaces.get(key)?.loaded;
+  if (account() !== author) return false;
+  try {
+    // Retiré avant d’être montré : il ne peut plus partir pendant qu’on le modifie.
+    setState({ scheduled: await backend.scheduledRemove(message.key) });
+  } catch (e) {
+    notify(errorText(e));
+    return false;
+  }
+  const { text, refs } = editableMentions(message.text, message.html);
+  giveBack(author, key, text, refs);
+  const quoted = message.reply;
+  if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
+  return true;
 }
 
 // ---------------------------------------------------------------- synthèse (#1022)
@@ -3746,7 +3886,7 @@ export function deleteDraft(key: string) {
   announce("Brouillon supprimé.");
 }
 
-export function openPanel(kind: "saved" | "drafts" | "reminders") {
+export function openPanel(kind: "saved" | "drafts" | "reminders" | "scheduled") {
   if (state.rhs?.kind === kind) return closeRhs();
   closeRhs();
   setState({ rhs: { kind } });
@@ -4142,10 +4282,10 @@ const saysRoom = (text: string) => !!withMentions(text, []).mentions?.room;
  * Sans le droit de le faire, le serveur ne prévient personne : rien à demander. Droit pas encore
  * lu : on demande, plutôt que de déranger deux cents personnes par erreur.
  */
-function asksRoomNotice(roomId: string, threadRoot: string | null, text: string, body: string | null): boolean {
+function asksRoomNotice(roomId: string, threadRoot: string | null, text: string, body: string | null, at?: number): boolean {
   const count = channelById(state, roomId)?.memberCount ?? 0;
   if (count < ROOM_NOTICE_MIN || !saysRoom(text) || state.mentionable[roomId]?.canMentionRoom === false) return false;
-  setState({ roomNotice: { roomId, threadRoot, body, count }, modal: "notify-room", modalRoom: roomId });
+  setState({ roomNotice: { roomId, threadRoot, body, count, at }, modal: "notify-room", modalRoom: roomId });
   return true;
 }
 
@@ -4154,8 +4294,9 @@ export function confirmRoomNotice() {
   const notice = state.roomNotice;
   setState({ roomNotice: null, modal: null, modalRoom: null });
   if (!notice) return;
-  const { roomId, threadRoot, body } = notice;
-  if (body === null) void saveEdit(tlKey(roomId, threadRoot), true);
+  const { roomId, threadRoot, body, at } = notice;
+  if (at) void scheduleMessage(at, true);
+  else if (body === null) void saveEdit(tlKey(roomId, threadRoot), true);
   else void send(roomId, threadRoot, body, true);
 }
 

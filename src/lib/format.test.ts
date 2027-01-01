@@ -13,6 +13,7 @@ import {
   formatTime,
   hasVisibleText,
   mapLink,
+  mondayAtNine,
   needsIsolation,
   quotePreview,
   spokenTime,
@@ -100,6 +101,14 @@ describe("ne pas déranger (#645)", () => {
   it("« jusqu’à demain 9 h » : le lendemain à 9 h, même tard le soir ou au changement de mois", () => {
     expect(tomorrowAtNine(at(20, 23, 50))).toBe(at(21, 9));
     expect(tomorrowAtNine(new Date(2026, 11, 31, 8, 0).getTime())).toBe(new Date(2027, 0, 1, 9, 0).getTime());
+  });
+
+  it("« lundi à 9 h » (#1776) : le prochain, jamais aujourd’hui", () => {
+    const lundi = (d: number) => new Date(2027, 0, d, 9, 0).getTime();
+    // Vendredi 1er, dimanche 3 et lundi 4 janvier 2027.
+    expect(mondayAtNine(new Date(2027, 0, 1, 15, 0).getTime())).toBe(lundi(4));
+    expect(mondayAtNine(new Date(2027, 0, 3, 23, 0).getTime())).toBe(lundi(4));
+    expect(mondayAtNine(new Date(2027, 0, 4, 8, 0).getTime())).toBe(lundi(11));
   });
 });
 
