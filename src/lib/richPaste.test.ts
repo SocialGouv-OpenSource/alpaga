@@ -3,6 +3,7 @@
 // donnent les logiciels, réduit à ce qui compte. Données fictives uniquement.
 
 import { describe, expect, it, vi } from "vitest";
+import collages from "./collages.json";
 import { parseMarkdown, type RichNode } from "./markdown";
 import { inFence, insertion, richPaste } from "./richPaste";
 
@@ -136,6 +137,10 @@ describe("un texte", () => {
   });
 });
 
+describe("exemples communs avec le moteur, qui en fait le HTML envoyé (unmarked.rs)", () => {
+  it.each(collages.exemples)("$cas", ({ html, markdown: expected }) => expect(markdown(html)).toBe(expected));
+});
+
 describe("à sa place dans le message", () => {
   const table = richPaste("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>")!;
   const words = richPaste("<b>mot</b>")!;
@@ -175,6 +180,27 @@ describe("ce qui vient de n'importe où", () => {
     );
   });
 
+  it("un texte qui se lit comme une autre adresse que la sienne ne fait pas de lien", () => {
+    const link = (label: string, href: string) => markdown(`<p><b>Vu</b> <a href="${href}">${label}</a></p>`);
+    for (const label of ["https://impots.exemple.fr", "www.impots.exemple.fr/a", "impots.exemple.fr", "voir https://impots.exemple.fr.", "https\u200b://impots.exemple.fr", "equipe@exemple.fr"])
+      expect(link(label, "https://autre.exemple.org/x"), label).toBe(`**Vu** ${label}`);
+    expect(link("equipe@exemple.fr", "mailto:autre@exemple.org")).toBe("**Vu** equipe@exemple.fr");
+    // Le même site, un nom de fichier ou des mots : le lien reste.
+    for (const label of ["https://exemple.fr/…", "exemple.fr", "rapport.pdf", "le plan"])
+      expect(link(label, "https://exemple.fr/long?a=1"), label).toBe(`**Vu** [${label}](https://exemple.fr/long?a=1)`);
+  });
+
+  it("ce qui ne se voit pas ne se colle pas", () => {
+    for (const hidden of ["style='display:none'", "style='visibility:hidden'", "style='font-size:0'", "style='font-size:0px'", "style='mso-hide:all'", "hidden"]) {
+      expect(markdown(`<p><b>Vu</b><span ${hidden}> secret</span></p>`), hidden).toBe("**Vu**");
+      expect(markdown(`<div ${hidden}><ul><li>secret</li></ul><h2>secret</h2><pre>secret</pre></div><p><b>Vu</b></p>`), hidden).toBe("**Vu**");
+      expect(shown(markdown(`<table><tr><td>a</td><td>b</td></tr><tr ${hidden}><td>secret</td><td>secret</td></tr><tr><td>c<i ${hidden}>secret</i></td><td>d</td></tr></table>`)!)!.flat().join(""), hidden).toBe("abcd");
+    }
+    // Un courriel met ses cellules en taille zéro, et leur contenu à la sienne.
+    expect(markdown("<table><tr><td style='font-size:0px'><div style='font-size:13px'><b>Bonjour</b></div></td></tr></table>")).toBe("**Bonjour**");
+    expect(markdown("<p style='font-size:0'><b style='font-size:120%'>secret</b><b style='font-size:1rem'>Vu</b></p>")).toBe("**Vu**");
+  });
+
   it("une personne citée redevient du texte : collée, elle ne serait pas prévenue", () => {
     expect(markdown('<p><b>Vu</b> par <a href="https://matrix.to/#/@alice:exemple.fr">Alice Martin</a></p>')).toBe("**Vu** par Alice Martin");
   });
@@ -182,6 +208,12 @@ describe("ce qui vient de n'importe où", () => {
   it("au-delà de ce qu'Alpaga met en forme, le texte brut convient ; en deçà, un texte piégé se lit", () => {
     expect(markdown(`<p><b>a</b>${"x".repeat(10_000)}</p>`)).toBeNull();
     expect(markdown("<b>x</b>".repeat(250_001))).toBeNull();
+    // Des insécables en nombre : elles comptent, et le texte ne se relit pas pour chacune (QUALITE, 12 s).
+    const started = performance.now();
+    expect(markdown(`<b>a${"\u00a0".repeat(160_000)}b</b>`)).toBeNull();
+    expect(markdown(`<b>a${"\u00a0".repeat(9_900)}b</b>`)).toContain("**a\u00a0");
+    expect(markdown(`<a href="https://exemple.fr/">a${"\u00a0".repeat(9_900)}b</a>`)).toContain("[a\u00a0");
+    expect(performance.now() - started).toBeLessThan(2_000);
     const trap = "<b>*_~`[</b><i>x</i>".repeat(400);
     const md = markdown(`<p>${trap}<a href="https://exemple.fr/">fin</a></p>`)!;
     expect(text(parseMarkdown(md)) === `${"*_~`[x".repeat(400)}fin`).toBe(true);

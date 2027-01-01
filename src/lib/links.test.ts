@@ -53,6 +53,13 @@ describe("firstLink (#16)", () => {
     expect(firstLink("« https://exemple.fr/page »")).toBe("https://exemple.fr/page");
   });
 
+  it("pas celui qu'un autre texte cache : sa page ne se lit pas toute seule (#1775)", () => {
+    expect(firstLink("[cliquez ici](https://exemple.fr/reinitialiser?jeton=abc123)")).toBeNull();
+    expect(firstLink("[cliquez ici](<https://exemple.fr/a>)")).toBeNull();
+    expect(firstLink("[ici](https://exemple.fr/a) ou https://exemple.fr/b")).toBe("https://exemple.fr/b");
+    expect(firstLink("[https://exemple.fr/c](https://exemple.fr/c?jeton=1)")).toBe("https://exemple.fr/c");
+  });
+
   it("rien sans lien web", () => {
     expect(firstLink("Rien ici, ni ftp://serveur ni mailto:a@b.fr")).toBeNull();
     expect(firstLink("")).toBeNull();

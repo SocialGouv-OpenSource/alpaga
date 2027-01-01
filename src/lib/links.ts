@@ -17,10 +17,15 @@ export function openExternal(url: string) {
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** Le premier lien web d’un texte, sans la ponctuation qui le suit : celui de l’aperçu (#16). */
+/**
+ * Le premier lien web d’un texte, sans la ponctuation qui le suit : celui de l’aperçu (#16).
+ * Une adresse derrière un autre texte, « [cliquez ici](https://…) », n’en est pas un : elle peut
+ * venir d’un collage (#1775), et lire sa page userait un lien à usage unique.
+ */
 export function firstLink(text: string): string | null {
-  const found = /https?:\/\/[^\s<>"]+/i.exec(text)?.[0];
-  return found ? trimEndOf(found, /[.,;:!?)\]}»”’'"]/) : null;
+  for (const { 0: found, index } of text.matchAll(/https?:\/\/[^\s<>"]+/gi))
+    if (!/\]\(<?$/.test(text.slice(Math.max(0, index - 3), index))) return trimEndOf(found.split("](")[0], /[.,;:!?)\]}»”’'"]/);
+  return null;
 }
 
 function parse(href: string): URL | null {

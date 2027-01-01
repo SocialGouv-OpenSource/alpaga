@@ -5,6 +5,7 @@
 // tourne et rien n’en est chargé, images comprises. Il n’en sort que du texte, où ce qui serait lu
 // comme du Markdown sans en être est échappé.
 
+import { textShowsDestination } from "./links";
 import { FENCE, MAX_MARKDOWN, parseMarkdown, SAFE_URL, type RichNode } from "./markdown";
 import { parsePermalink } from "./permalinks";
 
@@ -27,6 +28,9 @@ interface Style {
   strike?: boolean;
   code?: boolean;
   href?: string;
+  /** Écrit sans se voir : en taille zéro, ou invisible. Un élément dedans peut se voir de nouveau. */
+  tiny?: boolean;
+  unseen?: boolean;
 }
 interface Run extends Style {
   text: string;
@@ -47,6 +51,7 @@ const LINES = new Set([
   "div", "section", "article", "header", "footer", "main", "aside", "nav", "address", "figure", "figcaption",
   "dl", "dt", "dd", "li", "form", "fieldset", "details", "summary", "center", "caption", "tr",
 ]);
+const FILE = /^(?:docx?|docm|dotx|xlsx?|xlsm|pptx?|pdf|od[tsp]|rtf|txt|csv|zip|png|jpe?g|gif|svg|webp|html?|json|xml|md|msg|eml|ics|mp[34]|mov)$/i;
 const MONOSPACE = /mono|courier|consolas|menlo|monaco/i;
 
 const tagOf = (el: Element) => el.tagName.toLowerCase();
@@ -54,7 +59,7 @@ const styleOf = (el: Element) => (el as HTMLElement).style as CSSStyleDeclaratio
 
 /** Le style d’un passage : sa balise, puis ce que dit son attribut `style` (Google Docs, Word). */
 function styled(el: Element, around: Style): Style {
-  const own = { ...around };
+  const own = shownIn(el, around);
   const tag = tagOf(el);
   if (tag === "b" || tag === "strong") own.bold = true;
   if (tag === "i" || tag === "em") own.italic = true;
@@ -75,7 +80,23 @@ function linkOf(el: Element): string | undefined {
   return href.replace(/[\s()<>\\|]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
 }
 
-const hidden = (el: Element) => styleOf(el)?.display === "none";
+/** Masqué, avec tout ce qu’il contient. */
+const hidden = (el: Element) =>
+  styleOf(el)?.display === "none" || el.hasAttribute("hidden") || /mso-hide:\s*all/i.test(el.getAttribute("style") ?? "");
+
+/** Ce qui se voit dans cet élément : une taille zéro ou l’invisibilité passent à ce qu’il contient. */
+function shownIn(el: Element, around: Style): Style {
+  const own = { ...around };
+  const css = styleOf(el);
+  const size = css?.fontSize ?? "";
+  if (Number.parseFloat(size) === 0) own.tiny = true;
+  // « 120 % » de zéro reste zéro.
+  else if (size && !/^(?:inherit|unset|smaller|larger)$|%$|[^r]em$/.test(size)) own.tiny = false;
+  const visibility = css?.visibility;
+  if (visibility === "hidden" || visibility === "collapse") own.unseen = true;
+  else if (visibility === "visible") own.unseen = false;
+  return own;
+}
 
 // ------------------------------------------------------------------ texte
 
@@ -83,8 +104,8 @@ const hidden = (el: Element) => styleOf(el)?.display === "none";
 function escaped(text: string, inLabel: boolean): string {
   const tildes = (text.match(/~/g)?.length ?? 0) > 1;
   const brackets = inLabel || /\]\(|\]:/.test(text);
-  return text
-    .split(/(https?:\/\/[^\s<>]+)/i)
+  // Dans le texte d’un lien, une adresse n’est que du texte : ses crochets le fermeraient.
+  return (inLabel ? [text] : text.split(/(https?:\/\/[^\s<>]+)/i))
     .map((part, i) =>
       i % 2
         ? part
@@ -106,9 +127,16 @@ function escaped(text: string, inLabel: boolean): string {
     .join("");
 }
 
+/** Le blanc du début, le texte, le blanc de la fin. */
+function edges(text: string): [string, string, string] {
+  const start = text.trimStart();
+  const inside = start.trimEnd();
+  return [text.slice(0, text.length - start.length), inside, start.slice(inside.length)];
+}
+
 /** `text` entre deux marques, qui ne touchent jamais un blanc : sinon elles se liraient telles quelles. */
 function marked(text: string, mark: string): string {
-  const [, before, inside, after] = /^(\s*)([^]*?)(\s*)$/.exec(text)!;
+  const [before, inside, after] = edges(text);
   return inside ? `${before}${mark}${inside}${mark}${after}` : text;
 }
 
@@ -125,6 +153,19 @@ function grouped<T>(runs: Run[], key: (run: Run) => T): [T, Run[]][] {
 
 const sameStyle = (run: Run) => [!!run.bold, !!run.italic, !!run.strike, !!run.code, run.href].join(" ");
 const textOf = (runs: Run[]) => runs.map((run) => run.text).join("");
+
+/**
+ * Le texte du lien se lit-il comme une autre adresse que la sienne ? Collé, ce lien tromperait au
+ * nom de l’agent : il ne reste que son texte. Un nom de fichier, « rapport.pdf », n’en est pas une.
+ */
+function misleads(label: string, href: string): boolean {
+  // Un caractère invisible au milieu d’une adresse ne la cache pas.
+  const text = label.replace(/\p{Cf}/gu, "").trim();
+  const addresses = (text.match(/(?:https?:\/\/|www\.)[^\s<>"«»]+/gi) ?? []).map((found) => found.replace(/[.,;:!?)\]}”’']+$/, ""));
+  const host = /^(?:[\p{L}\p{N}-]+\.)+(\p{L}{2,})(?::\d+)?(?:[/?#]\S*)?$/u.exec(text);
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) || (host && !FILE.test(host[1]))) addresses.push(text);
+  return addresses.some((address) => !textShowsDestination(address, href));
+}
 
 /** `marks` : avec le gras, l’italique, le barré et le code ; les liens y sont toujours. */
 function written(runs: Run[], marks: boolean, inLabel = false): string {
@@ -145,8 +186,10 @@ function written(runs: Run[], marks: boolean, inLabel = false): string {
       if (!href || !shown.trim()) return text(part);
       const bare = (url: string) => url.replace(/^mailto:/i, "").replace(/\/$/, "");
       if (bare(shown.trim()) === bare(href)) return shown;
-      const [, before, label, after] = /^(\s*)([^]*?)(\s*)$/.exec(written(part, marks, true))!;
-      return `${before}[${label.replace(/\s*\n\s*/g, " ")}](${href})${after}`;
+      if (misleads(shown, href)) return text(part);
+      const [before, label, after] = edges(written(part, marks, true));
+      const line = label.split("\n").map((some) => some.trim()).filter(Boolean).join(" ");
+      return `${before}[${line}](${href})${after}`;
     })
     .join("");
 }
@@ -169,6 +212,16 @@ function inlineMarkdown(runs: Run[]): string {
 const lineStart = (line: string) =>
   line.replace(/^(\d{1,9})([.)])(?=\s|$)/, "$1\\$2").replace(/^(?=#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|={2,}\s*$|-{2,}\s*$)/, "\\");
 
+/** Le texte d’un bloc de code, sans ce qui ne s’y voit pas. */
+function seen(el: Element, around: Style): string {
+  const inner = (child: ChildNode) => {
+    if (child.nodeType === Node.TEXT_NODE) return around.tiny || around.unseen ? "" : (child.textContent ?? "");
+    if (child.nodeType !== Node.ELEMENT_NODE || hidden(child as Element)) return "";
+    return seen(child as Element, shownIn(child as Element, around));
+  };
+  return Array.from(el.childNodes, inner).join("");
+}
+
 // ------------------------------------------------------------------ blocs
 
 class Reader {
@@ -177,7 +230,7 @@ class Reader {
   private gap = false;
 
   add(text: string, style: Style) {
-    this.runs.push({ ...style, text });
+    if (!style.tiny && !style.unseen) this.runs.push({ ...style, text });
   }
 
   /** Clôt le paragraphe en cours ; `prefix` : les « # » d’un titre. */
@@ -206,8 +259,9 @@ class Reader {
     }
   }
 
-  element(el: Element, around: Style) {
+  element(el: Element, outside: Style) {
     if (hidden(el)) return;
+    const around = shownIn(el, outside);
     const tag = tagOf(el);
     const css = el.getAttribute("style") ?? "";
     if (tag === "br") return this.add("\n", {});
@@ -243,7 +297,7 @@ class Reader {
         return this.table(el as HTMLTableElement, around);
       case "pre": {
         this.flush();
-        const code = (el.textContent ?? "").replace(/\r\n?/g, "\n").replace(/^\n|\n$/g, "");
+        const code = seen(el, around).replace(/\r\n?/g, "\n").replace(/^\n|\n$/g, "");
         const fence = "`".repeat(Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
         if (code.trim()) this.push({ rich: true, kind: "pre", text: `${fence}\n${code}\n${fence}` });
         return;
@@ -387,7 +441,7 @@ function cellText(cell: Element, around: Style, head: boolean): string {
   const runs: Run[] = [];
   const walk = (el: Element, style: Style) => {
     for (const child of Array.from(el.childNodes)) {
-      if (child.nodeType === Node.TEXT_NODE) runs.push({ ...style, text: (child.textContent ?? "").replace(/[ \t\r\n\f]+/g, " ") });
+      if (child.nodeType === Node.TEXT_NODE && !style.tiny && !style.unseen) runs.push({ ...style, text: (child.textContent ?? "").replace(/[ \t\r\n\f]+/g, " ") });
       if (child.nodeType !== Node.ELEMENT_NODE || hidden(child as Element)) continue;
       const inner = child as Element;
       const tag = tagOf(inner);
@@ -397,7 +451,10 @@ function cellText(cell: Element, around: Style, head: boolean): string {
       if (block) runs.push({ text: " " });
     }
   };
-  walk(cell, styled(cell, around));
+  // La ligne et le corps du tableau peuvent être invisibles, pas seulement la cellule.
+  const row = cell.parentElement;
+  const outside = [row?.parentElement, row].reduce((style, el) => (el ? shownIn(el, style) : style), around);
+  walk(cell, styled(cell, outside));
   // L’en-tête est déjà en gras.
   if (head) for (const run of runs) run.bold = false;
   return inlineMarkdown(paragraphs(runs).flat()).trim().replace(/\|/g, "\\|");
@@ -418,8 +475,8 @@ export function richPaste(html: string): RichPaste | null {
   const { body } = new DOMParser().parseFromString(html, "text/html");
   if (isCode(body)) return null;
   body.querySelectorAll(SKIPPED.join()).forEach((el) => el.remove());
-  // Trop long, Alpaga n’afficherait pas la mise en forme (`parseMarkdown`).
-  if (squeezed(body.textContent ?? "").length > MAX_MARKDOWN) return null;
+  // Trop long, Alpaga n’afficherait pas la mise en forme (`parseMarkdown`). Les insécables comptent.
+  if ((body.textContent ?? "").replace(/[ \t\r\n\f]+/g, "").length > MAX_MARKDOWN) return null;
   const reader = new Reader();
   reader.children(body, {});
   reader.flush();
