@@ -40,8 +40,8 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::{Desk, Fact, Next, OVER, Progress, Queued, Route, ecran, relay, route, to_driver};
-use crate::matrix::appel::{appareils::Inbox, essais::mock_server, page::prepare};
+use super::{ARRIVAL_REQUEST, Desk, Fact, Next, OVER, Progress, Queued, Route, ecran, relay, route, to_driver};
+use crate::matrix::appel::{appareils::Inbox, arrivants::Arrivals, essais::mock_server, page::prepare};
 
 const ROOM: &str = "!salon:example.org";
 const OPENID: &str = "essai-openid";
@@ -153,6 +153,9 @@ impl Seat {
             let device = message["data"]["content"]["member"]["claimed_device_id"].as_str();
             println!("CLÉ p{page} {}", device.unwrap_or_default());
         }
+        if message["requestId"] == ARRIVAL_REQUEST {
+            println!("ADHÉSION p{page} {}", message["data"]["state"][0]["state_key"].as_str().unwrap());
+        }
         let mut progress = self.progress.lock().unwrap();
         progress.add_unread(&mut message);
         progress.driver_says(&message);
@@ -251,6 +254,29 @@ async fn obey(
             newcomer.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
             let user = newcomer.user_id().unwrap().to_string();
             waiting.lock().unwrap().spread(users, &joined(&user));
+        }
+        // La liste des membres que le serveur rend désormais : ceux des pages, et ce compte.
+        ["liste", name] => {
+            let user = format!("@{name}:example.org");
+            let members = users.iter().map(String::as_str).chain([GHOST, "@dave:example.org", &user]);
+            let chunk: Vec<Value> = members
+                .map(|user| {
+                    let mut event = joined(user);
+                    event["room_id"] = ROOM.into();
+                    event
+                })
+                .collect();
+            Mock::given(path_regex("/members$"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": chunk })))
+                .with_priority(1)
+                .mount(server.server())
+                .await;
+        }
+        // Une présence sans adhésion : la synchronisation ne l'a pas portée.
+        [way @ ("arrive-seul" | "part-seul"), name] => {
+            let user = format!("@{name}:example.org");
+            let device = name.to_uppercase();
+            waiting.lock().unwrap().spread(users, &member(&user, &device, way == "arrive-seul"));
         }
         ["illisible", on] => outsiders.unreadable.raised.store(on == "1", Ordering::SeqCst),
         ["panne", ms, page] => {
@@ -505,6 +531,7 @@ async fn banc_des_pages() {
         writeln!(stream, "{}", json!({ "ancre": prepared.url.fragment().unwrap() })).unwrap();
         // Avant le pilote : les clés qu'il donnera à la page, le moteur les aura reçues aussi.
         let keys = Inbox::new(prepared.room.clone());
+        let arrivals = Arrivals::new(prepared.room.clone(), prepared.widget_id.clone());
         let handle = Arc::new(prepared.handle);
         let seat = Seat {
             room: prepared.room.clone(),
@@ -517,7 +544,7 @@ async fn banc_des_pages() {
         tokio::spawn(to_driver(seat.clone(), queued));
         tokio::spawn({
             let seat = seat.clone();
-            relay(handle, keys, move |raw: &str| seat.deliver(page, raw))
+            relay(handle, keys, arrivals, move |raw: &str| seat.deliver(page, raw))
         });
         let widget_id = prepared.widget_id;
         std::thread::spawn(move || {
