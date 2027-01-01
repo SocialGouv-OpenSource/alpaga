@@ -222,6 +222,71 @@ async fn non_lus_de_la_conversation_principale_hors_fils() {
     assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unreadCount"], json!(0));
 }
 
+/// Une réponse dans un fil, seule nouveauté d'un canal (#1740) : le canal reste
+/// lu, sans nombre ni mention (#502), et le moteur donne l'heure de la réponse,
+/// d'où l'interface tire sa marque. Une deuxième réponse dans ce fil déjà non lu
+/// avance cette heure. Un message ordinaire, lui, rend son canal non lu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_reponse_de_fil_seule_donne_son_heure_et_laisse_le_canal_lu() {
+    const THREAD_ONLY: &str = "!fil-seul:localhost";
+    const PLAIN: &str = "!message:localhost";
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                THREAD_ONLY: room(
+                    vec![message(OTHER, "$racine", 2, "Racine"), reply("$reponse", 3, "$racine")],
+                    1,
+                    vec![read_up_to("$racine")],
+                    vec![],
+                ),
+                PLAIN: room(
+                    vec![message(OTHER, "$m1", 2, "Lu"), message(OTHER, "$m2", 3, "Nouveau")],
+                    1,
+                    vec![read_up_to("$m1")],
+                    vec![],
+                ),
+            } },
+        }),
+    )
+    .await;
+    let rooms = rooms_when(&bench, "le fil non lu et le message non lu", |rooms| {
+        channel(rooms, THREAD_ONLY).is_some_and(|room| room["unreadThreads"] == json!(["$racine"]))
+            && channel(rooms, PLAIN).is_some_and(|room| room["unreadCount"] == json!(1))
+    })
+    .await;
+
+    let signals = |id: &str| {
+        let room = channel(&rooms, id).unwrap();
+        (room["unread"].clone(), room["unreadCount"].clone(), room["mentions"].clone())
+    };
+    assert_eq!(signals(THREAD_ONLY), (json!(false), json!(0), json!(0)));
+    assert_eq!(signals(PLAIN), (json!(true), json!(1), json!(0)));
+    assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unreadThreadTs"], json!({ "$racine": 3 }));
+    assert_eq!(channel(&rooms, PLAIN).unwrap()["unreadThreadTs"], json!({}));
+
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s2",
+            "rooms": { "join": {
+                THREAD_ONLY: room(vec![reply("$reponse-2", 7, "$racine")], 2, vec![], vec![]),
+            } },
+        }),
+    )
+    .await;
+    let rooms = rooms_when(&bench, "l'heure de la deuxième réponse", |rooms| {
+        channel(rooms, THREAD_ONLY).is_some_and(|room| room["unreadThreadTs"] == json!({ "$racine": 7 }))
+    })
+    .await;
+    assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unread"], json!(false));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repere_de_lecture_a_l_ouverture_puis_avance_en_quittant() {
     const ROOM: &str = "!repere:localhost";

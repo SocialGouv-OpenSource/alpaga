@@ -91,6 +91,11 @@ export interface Channel {
   mentions: number;
   /** Fils qui ont des réponses non lues (identifiants des racines). */
   unreadThreads: string[];
+  /**
+   * Heure de la dernière réponse non lue de chacun de ces fils, par racine (#1740). Un fil
+   * gardé pour une modification seule n’y est pas. La démo ne la donne que sur demande.
+   */
+  unreadThreadTs?: Record<string, number>;
   favourite: boolean;
   lowPriority: boolean;
   /**
