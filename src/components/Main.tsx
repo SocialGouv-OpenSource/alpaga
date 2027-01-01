@@ -208,7 +208,7 @@ function ChannelHeader({ c }: { c: Channel }) {
       </div>
       {!c.invited && <VisioButton c={c} />}
       {!c.invited && <PinsButton roomId={c.id} />}
-      {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
+      {c.kind !== "dm" && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
     </header>
   );
 }

@@ -5461,6 +5461,63 @@ export async function createChannel(input: NewChannel): Promise<boolean> {
   }
 }
 
+const idsOf = (people: Person[]) => people.flatMap((p) => p.userId ?? []);
+
+/** La conversation déjà ouverte avec exactement ces personnes (#1777), remplacée ou non ; null sinon. */
+export async function groupWith(people: Person[]): Promise<Channel | null> {
+  const id = await backend.groupRoom(idsOf(people)).catch(() => null);
+  return (id && channelById(state, state.replaced.find((c) => c.id === id)?.replacedBy ?? id)) || null;
+}
+
+/**
+ * Écrire à plusieurs (#1777) : Tchap refuse une conversation directe à plus de deux. Un canal hors
+ * équipe, sur invitation et chiffré, avec ces personnes, rangé dans les messages directs du compte ;
+ * s’il y en a déjà un avec exactement elles, il s’ouvre. Elles s’invitent après sa création : une
+ * invitation refusée se dit, sans faire recommencer le reste. Rend faux si rien n’est créé.
+ */
+export async function createChannelWith(people: Person[], name: string): Promise<boolean> {
+  if (!backend.createChannel) return false;
+  const author = account();
+  const existing = await groupWith(people);
+  if (account() !== author) return true;
+  if (existing) {
+    await openChannel(existing.id, true);
+    return true;
+  }
+  let id: string;
+  try {
+    const external = people.some((p) => p.external);
+    id = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external });
+  } catch (e) {
+    notify(errorText(e));
+    return false;
+  }
+  if (account() !== author) return true;
+  pendingOpen = { id, exact: false };
+  // Il existe : un second essai en créerait un autre.
+  setState({ modal: null });
+  // Sans l’attendre : un serveur en peine le ferait durer, et personne ne serait invité.
+  const filing = backend.markGroup(id, idsOf(people)).then(
+    () => true,
+    () => false,
+  );
+  const missing: string[] = [];
+  let reason = "";
+  for (const person of people) {
+    const failure = await invitePerson(id, person);
+    if (account() !== author) return true;
+    if (failure === null) continue;
+    missing.push(person.name);
+    reason = failure;
+  }
+  if (missing.length)
+    notify(
+      `Le canal est créé, mais sans ${frenchList(missing)} : ${reason.replace(/\.$/, "")}. Réessayez depuis la liste des membres, par « Inviter ».`,
+    );
+  else if (!(await filing) && account() === author) notify(`Le canal est créé, mais n’a pas pu être rangé dans « Messages directs ».`);
+  return true;
+}
+
 // ---------------------------------------------------------------- sections
 
 /** Ordre des sections quand rien n’est enregistré : Canaux, puis Messages directs. */

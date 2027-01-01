@@ -324,6 +324,38 @@ html:not(.mobile) .switch-dest > .switch-team {
   overflow-y: auto;
   border-top: 1px solid var(--line-soft);
 }
+/* Le nom du canal et ses boutons restent à l’écran sous la liste (#1777). */
+.browse-list.short {
+  max-height: 200px;
+}
+.group-form {
+  padding-top: 14px;
+}
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.picked li {
+  max-width: 100%;
+}
+.picked button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--chip);
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .browse-row {
   display: flex;
   align-items: center;

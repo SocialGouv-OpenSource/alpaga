@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { doNotDisturbEnd, errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   channelById,
@@ -21,8 +21,10 @@ import {
   answerTeamInvite,
   confirmReport,
   createChannel,
+  createChannelWith,
   createPoll,
   goToDate,
+  groupWith,
   createSection,
   forwardTo,
   deleteSection,
@@ -101,7 +103,7 @@ import {
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
-import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
+import { DIRECTORY_PEOPLE, KNOWN_PEOPLE, namedAfter } from "../lib/people";
 import { PINS_WAIT_MS } from "../lib/pinned";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -3178,24 +3180,75 @@ function ReleaseNotesDialog({ onClose }: { onClose: () => void }) {
 /**
  * Nouveau message à une personne de l’annuaire Tchap. Comme dans Element, la
  * conversation à deux qui existe déjà s’ouvre ; sinon elle sera créée au
- * premier message.
+ * premier message. Avec plusieurs personnes (#1777), un canal sur invitation se crée : Tchap
+ * refuse une conversation directe à plus de deux. Celui qui existe déjà avec elles se rouvre.
  */
 export function NewMessageDialog() {
   const other = useStore(onOtherServer);
   const channels = useStore((s) => s.channels);
+  const me = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : ""));
   const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<Person[]>([]);
+  // Tant que l’agent n’y touche pas, le nom suit les personnes choisies.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
   const people = usePeople(query);
+  const several = picked.length > 1;
+  const name = typedName ?? namedAfter(picked.map((p) => p.name), me);
+  const [existing, setExisting] = useState<Channel | null>(null);
+  useEffect(() => {
+    setExisting(null);
+    if (picked.length < 2) return;
+    let current = true;
+    void groupWith(picked).then((c) => current && setExisting(c));
+    return () => void (current = false);
+  }, [picked]);
+  const outsiders = picked.filter((p) => p.external).map((p) => p.name);
+  const canPick = canCreateChannels();
+  const isPicked = (p: Person) => picked.some((x) => x.userId === p.userId);
   // Sans recherche : les conversations récentes.
   const recent = people.typing ? [] : people.directs.slice(0, 8);
   const open = new Set(channels.filter((c) => c.kind === "dm" && !c.invited).map((c) => c.peer));
-  const first = [...recent, ...people.known, ...people.directory].find((p) => p.userId);
+  const found = [...recent, ...people.known, ...people.directory].filter((p) => p.userId);
+
+  const choose = (next: Person[]) => {
+    setPicked(next);
+    announce(next.length ? plural(next.length, "personne choisie", "personnes choisies") : "Aucune personne choisie");
+  };
+  const add = (p: Person) => {
+    choose([...picked, p]);
+    // La recherche a servi : place à la personne suivante.
+    if (!query) return;
+    setQuery("");
+    field.current?.focus();
+  };
+  const remove = (p: Person) => choose(picked.filter((x) => x.userId !== p.userId));
+  const create = async () => {
+    if (busy || !several || !(existing || hasVisibleText(name))) return;
+    setBusy(true);
+    await createChannelWith(picked, name.trim());
+    setBusy(false);
+  };
+
   const row = (p: Person) => (
     <PersonRow
       key={personKey(p)}
       p={p}
       noAccount="Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail"
     >
-      {p.userId && (
+      {p.userId && canPick && (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={isPicked(p) ? `Retirer ${p.name}` : `Ajouter ${p.name}`}
+          disabled={busy}
+          onClick={() => (isPicked(p) ? remove(p) : add(p))}
+        >
+          {isPicked(p) ? "Retirer" : "Ajouter"}
+        </button>
+      )}
+      {p.userId && picked.length === 0 && (
         <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
           {open.has(p.userId) ? "Ouvrir" : "Écrire"}
         </button>
@@ -3206,12 +3259,18 @@ export function NewMessageDialog() {
   return (
     <Overlay label="Nouveau message" top={72}>
       <div className="dialog dialog-wide">
-        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne"} />
+        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne, ou plusieurs"} />
         <form
           style={{ padding: "0 20px 12px" }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (first) void messagePerson(first);
+            if (busy) return;
+            if (picked.length === 0) {
+              if (found[0]) void messagePerson(found[0]);
+              return;
+            }
+            const next = people.typing && found.find((p) => !isPicked(p));
+            if (next) add(next);
           }}
         >
           <label htmlFor="message-q" className="sr-only">
@@ -3219,6 +3278,7 @@ export function NewMessageDialog() {
           </label>
           <input
             id="message-q"
+            ref={field}
             className="field"
             type="search"
             value={query}
@@ -3232,21 +3292,116 @@ export function NewMessageDialog() {
           />
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
             {other
-              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur). La conversation est créée à l’envoi du premier message."
-              : "Cherchez un agent par son nom, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
+              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur)."
+              : "Cherchez un agent par son nom, ou saisissez son adresse e-mail."}
+            {!several && " La conversation est créée à l’envoi du premier message."}
           </p>
+          {picked.length > 0 && (
+            <ul className="picked" aria-label="Personnes choisies">
+              {picked.map((p) => (
+                <li key={personKey(p)}>
+                  <button
+                    type="button"
+                    aria-label={`Retirer ${p.name}`}
+                    title="Retirer"
+                    disabled={busy}
+                    onClick={() => {
+                      remove(p);
+                      // L’étiquette disparaît avec le focus : il revient au champ.
+                      field.current?.focus();
+                    }}
+                  >
+                    {isolated(p.name)}
+                    <IconClose size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </form>
-        <div className="browse-list">
+        <div className={`browse-list${several ? " short" : ""}`}>
           {recent.length > 0 && <div className="browse-label">Conversations récentes</div>}
           {recent.map(row)}
           <FoundPeople people={people}>{row}</FoundPeople>
         </div>
-        <div className="dialog-foot">
-          <span className="grow">Les conversations directes sont chiffrées.</span>
-          <button type="button" className="btn btn-secondary" onClick={closeModal}>
-            Fermer
-          </button>
-        </div>
+        {several ? (
+          <form
+            className="dialog-body group-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void create();
+            }}
+          >
+            {existing ? (
+              <div className="note">
+                <IconLock size={14} />
+                <span>
+                  Vous avez déjà une conversation avec exactement ces {picked.length} personnes : « {isolated(existing.name)} ».
+                </span>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="group-name" className="label">
+                    Nom du canal
+                  </label>
+                  <input
+                    id="group-name"
+                    required
+                    className="field"
+                    value={name}
+                    autoComplete="off"
+                    maxLength={100}
+                    onChange={(e) => setTypedName(e.target.value)}
+                    {...nameFieldError(name, "group-name-error")}
+                  />
+                  <InvisibleNameError id="group-name-error" name={name} />
+                </div>
+                <div className="note">
+                  <IconLock size={14} />
+                  <span>
+                    {other ? "Une conversation directe n’est qu’à deux." : "Dans Tchap, une conversation directe n’est qu’à deux."}{" "}
+                    Alpaga crée donc un canal chiffré, sur invitation, avec ces {picked.length} personnes. Il se range dans vos
+                    « Messages directs ».
+                  </span>
+                </div>
+                {outsiders.length > 0 && (
+                  <div className="note warn">
+                    <IconAlert />
+                    <span>
+                      Ce canal sera ouvert aux externes, pour {isolated(frenchList(outsiders))}. Ce choix est définitif : Tchap
+                      ne permet pas de le leur refermer ensuite.
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+            <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+              <button type="button" className="btn btn-secondary" onClick={closeModal}>
+                Annuler
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !(existing || hasVisibleText(name))}>
+                {existing ? "Ouvrir la conversation" : busy ? "Création…" : "Créer le canal"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="dialog-foot">
+            <span className="grow">
+              {picked.length === 1
+                ? "Ajoutez une autre personne pour écrire à plusieurs."
+                : "Les conversations directes sont chiffrées."}
+            </span>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Fermer
+            </button>
+            {picked.length === 1 && (
+              <button type="button" className="btn btn-primary" onClick={() => void messagePerson(picked[0])}>
+                {open.has(picked[0].userId) ? "Ouvrir" : "Écrire"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </Overlay>
   );

@@ -152,6 +152,8 @@ mod expired_calls_tests;
 mod files_tests;
 #[cfg(test)]
 mod formatting_tests;
+#[cfg(test)]
+mod group_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -3080,6 +3082,21 @@ impl MatrixService {
         Ok(find_direct(&client, &user).map(|room| room.room_id().to_string()))
     }
 
+    /// Conversation à plusieurs déjà ouverte avec exactement ces personnes (#1777), s'il y en a une.
+    pub async fn group_room(&self, user_ids: Vec<String>) -> Result<Option<String>> {
+        let client = self.client().await?;
+        Ok(find_group(&client, &user_ids.into_iter().collect()).map(|room| room.room_id().to_string()))
+    }
+
+    /// Range un canal dans les messages directs du compte, avec ces personnes (#1777). Tchap refuse
+    /// une conversation directe à plus de deux : pour les autres, il reste un canal sur invitation.
+    pub async fn mark_group(&self, room_id: String, user_ids: Vec<String>) -> Result<()> {
+        let users = user_ids.iter().map(UserId::parse).collect::<Result<Vec<_>, _>>();
+        let users = users.context("identifiant Tchap invalide")?;
+        let account = self.client().await?.account();
+        account.mark_as_dm(&RoomId::parse(&room_id)?, &users).await.context("rangement refusé")
+    }
+
     /// Premier message à une personne, comme Element : dans la conversation
     /// directe qui existe déjà, sinon dans une nouvelle, créée pour ce message
     /// (chiffrée, historique visible à partir de l'invitation ; le serveur Tchap
@@ -5053,6 +5070,23 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
     client
         .get_dm_rooms(user)
         .filter(|room| matches!(room.active_members_count(), 0 | 2))
+        .max_by_key(|room| room.recency_stamp())
+}
+
+/// Conversation à plusieurs avec exactement ces personnes (#1777) : notée directe avec elles toutes,
+/// et sans départ ni arrivée depuis. Effectifs inconnus et choix entre plusieurs : comme `find_direct`.
+fn find_group(client: &Client, users: &HashSet<String>) -> Option<Room> {
+    client
+        .joined_rooms()
+        .into_iter()
+        .filter(|room| {
+            let targets = room.direct_targets();
+            let count = room.active_members_count();
+            users.len() > 1
+                && targets.len() == users.len()
+                && targets.iter().all(|target| users.contains(target.as_str()))
+                && (count == 0 || count == users.len() as u64 + 1)
+        })
         .max_by_key(|room| room.recency_stamp())
 }
 
