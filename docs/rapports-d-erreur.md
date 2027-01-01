@@ -14,7 +14,7 @@ Une liste fermée, fixée par le type `Report` de `src-tauri/src/rapports.rs` :
 
 | Champ | Exemple ou forme |
 | --- | --- |
-| Type de l’erreur, un code écrit par nous | `panic`, `localStore`, `roomList`, `page.render.TypeError` |
+| Type de l’erreur, un code écrit par nous | `panic`, `localStore`, `roomList`, `webviewCrash` (Android : la page a planté), `page.render.TypeError` |
 | Place dans le code livré : fichier, ligne, colonne | `src-tauri/src/matrix.rs`, ou un paquet public avec sa version. Rien si la place n’est pas reconnue |
 | Version d’Alpaga | `0.4.32` |
 | Système et sa version | `macos 26.2.0`, sans nom de distribution sous Linux |

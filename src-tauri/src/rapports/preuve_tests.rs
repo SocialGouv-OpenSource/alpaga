@@ -49,7 +49,7 @@ fn kinds() -> Vec<Kind> {
     ];
     let origins = [PageOrigin::Error, PageOrigin::Rejection, PageOrigin::Render];
     let page = names.into_iter().zip(origins.into_iter().cycle()).map(|(name, origin)| Kind::Page { origin, name });
-    [Kind::Panic, Kind::LocalStore, Kind::RoomList].into_iter().chain(page).collect()
+    [Kind::Panic, Kind::LocalStore, Kind::RoomList, Kind::WebviewCrash].into_iter().chain(page).collect()
 }
 
 /// Provoque cette erreur, avec des valeurs marquées partout où l'app en aurait de vraies.
@@ -83,6 +83,9 @@ async fn provoke(kind: Kind, data: &Path) {
         // Le SDK n'échoue ici que si sa propre liste lui manque : l'appel est celui de
         // `rooms_task`, sans l'erreur, qu'il ne reçoit pas.
         Kind::RoomList => record(Kind::RoomList),
+        // Android n'envoie au moteur qu'un signal, sans rien dedans : l'appel est celui de
+        // `MainActivity_pageCrashed` (`lib.rs`).
+        Kind::WebviewCrash => record(Kind::WebviewCrash),
         // Comme `report_page_error` la reçoit : du JSON écrit par la page.
         Kind::Page { origin, name } => {
             let name = if name == PageErrorName::Other { json!("ErreurDeCamilleTemoin") } else { json!(name) };
@@ -307,6 +310,7 @@ fn code(kind: Kind) -> String {
         Kind::Panic => "panic".into(),
         Kind::LocalStore => "localStore".into(),
         Kind::RoomList => "roomList".into(),
+        Kind::WebviewCrash => "webviewCrash".into(),
         Kind::Page { origin, name } => {
             let origin = match origin {
                 PageOrigin::Error => "error",

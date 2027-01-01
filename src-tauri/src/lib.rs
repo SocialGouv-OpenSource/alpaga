@@ -189,6 +189,18 @@ fn report_page_error(app: AppHandle, error: rapports::PageError) -> bool {
     })
 }
 
+/// Android : la page a planté (`MainActivity.onRenderProcessGone`, #1696). Le moteur, lui, n'a
+/// pas bougé : il relève un code, sans rien recevoir d'autre. Le nom est celui que JNI cherche.
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+extern "C" fn Java_fr_gouv_social_alpaga_MainActivity_pageCrashed(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) {
+    rapports::record(rapports::Kind::WebviewCrash);
+}
+
 /// Écran de secours, « Ouvrir quand même » (#1186, `launches.rs`) : la session
 /// s'ouvre comme au lancement. Un second appel ne fait rien.
 #[tauri::command]
