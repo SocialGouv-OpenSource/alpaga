@@ -57,6 +57,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `/` | rechercher dans les messages ; le canal s'ouvre sur le message trouvé |
 | `p` | parcourir les canaux de l'équipe, en rejoindre un |
 | `n` | nouvelle conversation directe |
+| `N` | nouveau canal, dans l'équipe affichée si vous pouvez y en ajouter un, sinon hors équipe : son nom, son objet, qui peut le rejoindre, et les externes |
 | `m` | les messages qui vous mentionnent |
 | `f` | les fils où vous participez, dans l'équipe ouverte et vos conversations privées ; Tab passe à l'équipe suivante, et le bas du cadre nomme les autres équipes où un fil attend |
 | `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
