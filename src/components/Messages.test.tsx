@@ -75,6 +75,14 @@ it("l’appareil non vérifié d’un auteur est dit sous le message, et lu avec
   const message = container.querySelector(".msg")!;
   const read = message.getAttribute("aria-labelledby")!.split(" ");
   expect(document.getElementById(read[read.length - 1])?.textContent).toBe(warning);
+  // En gris : beaucoup d’agents peuvent ne pas avoir vérifié leur appareil. Le rouge est pour
+  // l’appareil d’un autre compte que l’auteur affiché.
+  const red = () => container.querySelector(".msg-state.device")!.classList.contains("mismatched");
+  expect(red()).toBe(false);
+  await shown("text", "Bonjour", { deviceWarning: "unknownDevice" });
+  expect(red()).toBe(false);
+  await shown("text", "Bonjour", { deviceWarning: "mismatchedSender" });
+  expect(red()).toBe(true);
   // Vérifié depuis : plus rien, ni à l’écran ni pour le lecteur d’écran.
   expect(await shown("text", "Bonjour")).not.toContain("appareil");
   expect(message.getAttribute("aria-labelledby")!.split(" ")).toHaveLength(read.length - 1);

@@ -757,7 +757,7 @@ export const MessageItem = memo(function MessageItem({
             d’écran gardent l’état, sans place prise à l’écran. */}
         {m.sendState === "sending" && <span className="sr-only">Envoi…</span>}
         {m.deviceWarning && (
-          <div id={`${id}-device`} className="msg-state untrusted">
+          <div id={`${id}-device`} className={`msg-state device${m.deviceWarning === "mismatchedSender" ? " mismatched" : ""}`}>
             <IconAlert size={12} />
             {DEVICE_WARNINGS[m.deviceWarning]}
           </div>

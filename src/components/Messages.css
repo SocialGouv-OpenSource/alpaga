@@ -239,10 +239,11 @@
   color: var(--muted);
 }
 .msg-state.failed,
-.msg-state.untrusted {
+.msg-state.mismatched {
   color: var(--danger-text);
 }
-.msg-state.untrusted svg {
+/* L’appareil du message (#1730) : en gris, sauf s’il est à un autre compte que l’auteur. */
+.msg-state.device svg {
   margin-right: 4px;
   vertical-align: -2px;
 }
