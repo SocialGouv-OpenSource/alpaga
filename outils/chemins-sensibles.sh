@@ -25,7 +25,9 @@ LISTE=${LISTE:-outils/chemins-sensibles.txt}
 
 # Le plus grand tag de version par numéro (v1.0.10 après v1.0.9), où qu'il soit posé.
 dernier_tag() {
-  git for-each-ref --count=1 --sort=-v:refname --format='%(refname:short)' 'refs/tags/v[0-9]*'
+  # vX.Y.Z seulement : un tag d'essai (v0.4.31-essai.1) n'est pas une version.
+  git for-each-ref --sort=-v:refname --format='%(refname:short)' 'refs/tags/v[0-9]*' |
+    sed -nE '/^v[0-9]+\.[0-9]+\.[0-9]+$/{p;}' | sed -n 1p
 }
 
 if [ "${1:-}" = --dernier-tag ]; then

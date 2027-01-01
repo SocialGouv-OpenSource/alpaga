@@ -2,15 +2,18 @@
 // s'ouvre par un appui long, ou par le bouton « Plus d'actions » qui suit le texte, pour un
 // lecteur d'écran ou un clavier. Copier le texte, enregistrer, modifier, supprimer et
 // transférer n'y avaient aucun essai. Au téléphone, la modification se fait dans la zone de
-// saisie du bas, pas sur le message comme au bureau.
+// saisie du bas, pas sur le message comme au bureau. « Copier le lien » et « Marquer comme
+// non lu » (#958) y sont comme au bureau : le non lu seulement dans un canal, pas dans un fil.
 import type { Locator, Page } from "@playwright/test";
-import { appuiLong, expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, expect, guetter, ouvrirDemo, test } from "../outils";
 
 const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" });
 const onglets = (page: Page) => page.getByRole("navigation", { name: "Sections" });
 const feuille = (page: Page) => page.getByRole("dialog", { name: "Actions du message" });
+const fil = (page: Page) => page.getByRole("complementary", { name: "Fil de discussion" });
 const lignes = (canal: Locator) => canal.locator(".msg[data-id]");
 const message = (canal: Locator, texte: string) => lignes(canal).filter({ hasText: texte }).first();
+const rangee = (page: Page, nom: string) => ecranCanaux(page).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) });
 
 async function ouvrirCanal(page: Page, nom: string) {
   await ecranCanaux(page).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) }).tap();
@@ -89,6 +92,63 @@ test("appui long, « Copier le texte » : le message part au presse-papiers tel 
   else await expect(page.locator(".toast")).toHaveText("Texte copié.");
 });
 
+test("« Copier le lien » : le lien du message part au presse-papiers, pas celui du canal (#958)", async ({ page, depart }) => {
+  await noterLesCopies(page);
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const envoye = await envoyer(canal, "La décision est là.");
+  const id = await envoye.getAttribute("data-id");
+  expect(id).toBeTruthy();
+
+  await (await parAppuiLong(page, envoye)).getByRole("button", { name: "Copier le lien" }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await expect.poll(() => copies(page)).toHaveLength(1);
+  const [lien] = await copies(page);
+  // Le lien du canal, puis l'identifiant du message : c'est lui que Tchap ouvrira.
+  const forme = /^https:\/\/matrix\.to\/#\/([^/?]+)\/(\$[^/?]+)\?via=/.exec(lien);
+  expect(forme, `lien copié : ${lien}`).not.toBeNull();
+  expect(forme?.[2]).toBe(`$${id}`);
+  // Android 13 et plus confirme lui-même chaque copie : Alpaga n'ajoute pas la sienne.
+  const systemeConfirme = await page.evaluate(
+    () => Number(/Android (\d+)/.exec(navigator.userAgent)?.[1] ?? 0) >= 13,
+  );
+  if (systemeConfirme) await expect(page.locator(".toast")).toHaveCount(0);
+  else await expect(page.locator(".toast")).toHaveText("Lien du message copié : collé dans un document, il ouvre le message dans Tchap.");
+});
+
+test("« Marquer comme non lu » : le canal redevient non lu et c'est annoncé ; dans un fil, la feuille ne le propose pas (#958)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const cible = message(canal, "tu nous fais le point");
+
+  // Le canal, d'abord : l'action y est, et elle est annoncée aux lecteurs d'écran.
+  const annonces = await guetter(page.locator(".live-region"));
+  await (await parBouton(page, cible)).getByRole("button", { name: "Marquer comme non lu" }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await expect.poll(annonces).toContain("Canal marqué comme non lu à partir de ce message.");
+  // De retour dans la liste : le canal est non lu, les autres n'ont pas changé.
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await expect(rangee(page, "général")).toHaveAccessibleName("général, non lu");
+  await expect(rangee(page, "support-utilisateurs")).toHaveAccessibleName("support-utilisateurs, 2 non lus");
+
+  // Dans un fil, en revanche, la feuille ne propose pas de marquer le canal non lu ;
+  // « Copier le lien », lui, y reste.
+  await ouvrirCanal(page, "général");
+  await (await parBouton(page, cible)).getByRole("button", { name: "Répondre dans le fil" }).tap();
+  await expect(fil(page)).toBeVisible();
+  const reponse = fil(page).locator(".msg[data-id]").last();
+  await fil(page).getByRole("textbox", { name: "Répondre dans le fil" }).fill("Je m’inscris pour le séminaire.");
+  await fil(page).getByRole("button", { name: "Envoyer" }).tap();
+  await expect(reponse).toContainText("Je m’inscris pour le séminaire.");
+  const dansLeFil = await parAppuiLong(page, reponse);
+  await expect(dansLeFil.getByRole("button", { name: "Copier le lien" })).toBeVisible();
+  await expect(dansLeFil.getByRole("button", { name: "Marquer comme non lu" })).toHaveCount(0);
+});
+
 test("« Plus d'actions », « Enregistrer » : le message est marqué, compté dans l'onglet Compte, puis retiré de « Messages enregistrés » (#985)", async ({
   page,
   depart,
@@ -123,6 +183,74 @@ test("« Plus d'actions », « Enregistrer » : le message est marqué, compté 
   await enregistres.getByRole("button", { name: "Fermer le panneau" }).tap();
   await expect(enregistres).toBeHidden();
   await expect(compte.getByRole("button", { name: "Messages enregistrés", exact: true })).toBeVisible();
+});
+
+test("« Messages enregistrés » : toucher un message enregistré referme la vue et montre son canal (#1538)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const cible = message(canal, "tu nous fais le point");
+  await (await parBouton(page, cible)).getByRole("button", { name: "Enregistrer", exact: true }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await expect(cible).toContainText("Enregistré");
+
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await page.getByRole("region", { name: "Compte" }).getByRole("button", { name: "Messages enregistrés (1)" }).tap();
+  const enregistres = page.getByRole("complementary", { name: "Messages enregistrés" });
+
+  // Toucher le message : la vue s'efface, et le canal paraît, le message en vue. La vue restée
+  // par-dessus, le toucher semblait sans effet. Le canal se referme comme toujours.
+  await enregistres.getByRole("button", { name: /tu nous fais le point/ }).tap();
+  await expect(enregistres).toBeHidden();
+  await expect(canal).toBeVisible();
+  await expect(cible).toBeInViewport();
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(canal).toBeHidden();
+  await onglets(page).getByRole("button", { name: /^Compte/ }).tap();
+  await expect(page.getByRole("region", { name: "Compte" })).toBeVisible();
+});
+
+test("« Épingler au canal » : le message entre dans « Messages épinglés » et la feuille dit « Retirer des épinglés » ; sans le droit, ni l'un ni l'autre (#957)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const cible = message(canal, "tu nous fais le point");
+  const epingles = page.getByRole("complementary", { name: "Messages épinglés" });
+  /** Les options du canal, puis « Messages épinglés ». */
+  const voirLesEpingles = async () => {
+    await canal.getByRole("button", { name: /^#général/ }).tap();
+    await page.getByRole("dialog", { name: "Options du canal" }).getByRole("button", { name: "Messages épinglés" }).tap();
+    await expect(epingles).toBeVisible();
+  };
+
+  await (await parBouton(page, cible)).getByRole("button", { name: "Épingler au canal" }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await voirLesEpingles();
+  await expect(epingles.getByRole("listitem").filter({ hasText: "tu nous fais le point" })).toHaveCount(1);
+  await epingles.getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(epingles).toBeHidden();
+
+  // Épinglé : la feuille dit l'inverse, et le retire.
+  await (await parAppuiLong(page, cible)).getByRole("button", { name: "Retirer des épinglés" }).tap();
+  await expect(feuille(page)).toBeHidden();
+  await voirLesEpingles();
+  await expect(epingles).not.toContainText("tu nous fais le point");
+  await epingles.getByRole("button", { name: "Fermer le panneau" }).tap();
+  await expect(epingles).toBeHidden();
+
+  // Dans « annonces », où la démo ne donne pas le droit d'épingler : pas d'action.
+  await canal.getByRole("button", { name: "Retour aux canaux" }).tap();
+  const annonces = await ouvrirCanal(page, "annonces");
+  const sansDroit = await parAppuiLong(page, annonces.locator(".msg[data-id]").last());
+  await expect(sansDroit.getByRole("button", { name: "Copier le lien" })).toBeVisible();
+  await expect(sansDroit.getByRole("button", { name: "Épingler au canal" })).toHaveCount(0);
+  await expect(sansDroit.getByRole("button", { name: "Retirer des épinglés" })).toHaveCount(0);
 });
 
 test("« Répondre en citant » : le message cité n'a plus ses marques de mise en forme (#1130)", async ({ page, depart }) => {

@@ -217,6 +217,12 @@ async function load() {
 
 async function decide(token: string, confirm: boolean, key: string | null) {
   for (const node of body.querySelectorAll("button")) node.disabled = true;
+  // La décision est partie : fermer la fenêtre ne l'arrête plus.
+  body.querySelector(".confirm-hint")?.remove();
+  // Sans modèle choisi, le moteur demande ensuite au service les siens (#1670) : jusqu'à dix secondes.
+  if (confirm) {
+    status.textContent = "Enregistrement en cours\u00a0: il peut prendre quelques secondes. Fermer la fenêtre ne l’arrête pas.";
+  }
   try {
     await invoke("plugin:digest-confirm|decide", { token, confirm, key });
     await close();

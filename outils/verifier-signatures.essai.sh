@@ -3,6 +3,12 @@
 # Lancé par le workflow « Essais de la publication ».
 set -euo pipefail
 script=$(cd "$(dirname "$0")" && pwd)/verifier-signatures.sh
+# Même règle que l'essai des contenus interdits : sauté sur un poste sans l'outil, jamais dans la CI.
+if ! command -v minisign > /dev/null; then
+  if [ -n "${CI:-}" ]; then echo "minisign manque : l'essai ne peut pas tourner." >&2; exit 1; fi
+  echo "minisign n'est pas installé : essai des signatures sauté." >&2
+  exit 0
+fi
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
 cd "$D"

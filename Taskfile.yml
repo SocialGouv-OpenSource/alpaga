@@ -1,0 +1,94 @@
+# L'index des commandes du dépôt (docs/adr/0010-taskfile-en-index.md) : « task » les liste.
+# Chaque commande appelle un script de outils/ ou de package.json, que la CI et les postes sans
+# go-task lancent aussi : une étape s'ajoute au script, jamais ici. outils/taskfile.essai.sh le
+# vérifie. Les arguments se donnent après « -- » : task sensibles -- v0.4.11 v0.4.12.
+version: "3"
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list --sort none
+
+  dev:
+    desc: L'interface seule, dans un navigateur, en mode démo
+    cmds:
+      - npm run dev
+  app:
+    desc: L'app de bureau, en développement
+    cmds:
+      - npm run tauri dev
+
+  verifier:
+    desc: Tout vérifier avant une PR, comme npm run verifier (moteur, interface et navigateurs)
+    cmds:
+      - bash outils/verifier.sh {{.CLI_ARGS}}
+  verifier:moteur:
+    desc: Le moteur (format, clippy et essais)
+    cmds:
+      - bash outils/verifier.sh moteur
+  verifier:interface:
+    desc: L'interface (types, build et essais)
+    cmds:
+      - bash outils/verifier.sh interface
+  verifier:navigateurs:
+    desc: Les essais dans Chromium et WebKit
+    cmds:
+      - bash outils/verifier.sh navigateurs
+  verifier:tui:
+    desc: La TUI (format, clippy et essais)
+    cmds:
+      - bash outils/verifier.sh tui
+  verifier:outils:
+    desc: Les essais des scripts de outils/
+    cmds:
+      - bash outils/verifier.sh outils
+  verifier:adr:
+    desc: Les décisions d'architecture (numéros uniques, toutes dans la liste)
+    cmds:
+      - bash outils/verifier-adr.sh
+  verifier:titre:
+    desc: "Un titre de PR : task verifier:titre -- 'fix(tui): phrase (#123)'"
+    cmds:
+      - bash outils/titre-pr.sh {{.CLI_ARGS}}
+
+  couverture:
+    desc: La part du moteur que ses essais exercent (demande cargo-llvm-cov)
+    cmds:
+      - bash outils/couverture.sh
+
+  audit:rust:
+    desc: Les failles connues des dépendances Rust, app et TUI
+    cmds:
+      - bash outils/audit-cargo.sh src-tauri/Cargo.lock
+      - bash outils/audit-cargo.sh tui/Cargo.lock
+  audit:licences:
+    desc: Les licences des dépendances npm
+    cmds:
+      - bash outils/licences-npm.sh
+
+  sensibles:
+    desc: Les chemins sensibles changés depuis la dernière version
+    cmds:
+      - bash outils/chemins-sensibles.sh {{.CLI_ARGS}}
+  synapse:demarrer:
+    desc: "Un serveur Matrix jetable pour les essais (demande docker) : task synapse:demarrer -- fichier.env"
+    cmds:
+      - bash outils/synapse-essai.sh demarrer {{.CLI_ARGS}}
+  synapse:arreter:
+    desc: Arrêter ce serveur
+    cmds:
+      - bash outils/synapse-essai.sh arreter
+  crochet:
+    desc: Poser le contrôle « Contenu interdit » avant chaque commit, depuis main seulement
+    cmds:
+      - bash outils/crochet-contenu.sh installer
+
+  version:preparer:
+    desc: "Équipe principale : pousser la branche d'une version et ouvrir sa PR (-- --essai pour voir d'abord)"
+    cmds:
+      - bash outils/preparer-version.sh {{.CLI_ARGS}}
+  version:mesurer:
+    desc: Les délais et le coût d'une version, après sa publication
+    cmds:
+      - bash outils/mesurer-version.sh {{.CLI_ARGS}}

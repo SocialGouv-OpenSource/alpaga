@@ -425,11 +425,11 @@ test.describe("beaucoup d'onglets", () => {
     expect(await horsDeVue(page)).toEqual([]);
     await ouvrir(page, "cinq");
     expect(await horsDeVue(page)).toEqual([]);
-    // Les deux boutons d'un onglet viennent à l'écran avec lui.
+    // Les deux boutons d'un onglet viennent à l'écran avec lui, un instant après le focus.
     await onglet(page, "Studio").focus();
-    expect(await aLEcran(page, onglet(page, "Studio"))).toBe(true);
-    expect(await aLEcran(page, page.getByRole("button", { name: /^Fermer l’onglet Studio/ }))).toBe(true);
-    expect(await aLEcran(page, page.getByRole("button", { name: "Épingler l’onglet Studio", exact: true }))).toBe(true);
+    await expect.poll(() => aLEcran(page, onglet(page, "Studio"))).toBe(true);
+    await expect.poll(() => aLEcran(page, page.getByRole("button", { name: /^Fermer l’onglet Studio/ }))).toBe(true);
+    await expect.poll(() => aLEcran(page, page.getByRole("button", { name: "Épingler l’onglet Studio", exact: true }))).toBe(true);
   });
 });
 
