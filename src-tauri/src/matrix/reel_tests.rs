@@ -564,13 +564,15 @@ async fn reel_autre_serveur_salon_chiffre_avec_la_cle_de_recuperation() {
         let salon = client.get_room(&salon_id).expect("salon de l'autre client");
         salon.send(RoomMessageEventContent::text_plain(texte)).await.expect("message d'un autre client");
     };
-    for (client, texte) in [
-        (&jo_verifie, "Réponse d'un appareil vérifié"),
-        (&jo_non_verifie, "Réponse d'un appareil non vérifié"),
-        (&ancien, "Écrit de mon autre appareil"),
+    // Lui seul est signalé (#1730).
+    for (client, texte, signe) in [
+        (&jo_verifie, "Réponse d'un appareil vérifié", None),
+        (&jo_non_verifie, "Réponse d'un appareil non vérifié", Some("unsignedDevice")),
+        (&ancien, "Écrit de mon autre appareil", None),
     ] {
         envoyer(client, texte).await;
         assert_eq!(message_affiche(&bench, &id, texte).await.1, "text", "« {texte} » est resté illisible");
+        appareil_signale(&bench, &id, texte, signe).await;
     }
 
     // Le lendemain : l'app relancée ne redemande rien, et lit ce qui est arrivé entre-temps.
@@ -586,6 +588,10 @@ async fn reel_autre_serveur_salon_chiffre_avec_la_cle_de_recuperation() {
     assert_eq!(etat["otherServer"], true, "{etat}");
     bench.service.clone().timeline_open(id.clone(), None).await.expect("salon rouvert");
     assert_eq!(message_affiche(&bench, &id, FERMEE).await.1, "text", "« {FERMEE} » est resté illisible");
+    appareil_signale(&bench, &id, FERMEE, Some("unsignedDevice")).await;
+    // Jo vérifie enfin cet appareil : le signe part, sans rouvrir le salon.
+    vu.verify().await.expect("appareil signé par son propriétaire");
+    appareil_signale(&bench, &id, FERMEE, None).await;
     ecrire(&bench, "Bonjour, après la relance").await;
     bench.service.clone().logout().await.expect("déconnexion");
 }
@@ -1089,6 +1095,21 @@ async fn message_affiche(bench: &Bench, salon: &str, texte: &str) -> (String, St
             .map(|m| m["kind"].clone())
             .collect();
         assert!(Instant::now() < limite, "« {texte} » jamais affiché par le moteur ; messages du salon : {genres:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Attend que ce message porte ce signe sur l'appareil qui l'a chiffré, ou aucun.
+async fn appareil_signale(bench: &Bench, salon: &str, texte: &str, attendu: Option<&str>) {
+    let limite = Instant::now() + PATIENCE;
+    loop {
+        let message = bench.emitted("timeline").into_iter().rev().find(|maj| maj["roomId"] == salon).and_then(|maj| {
+            maj["items"].as_array()?.iter().find(|m| m["body"] == texte && m["eventId"].is_string()).cloned()
+        });
+        if message.as_ref().is_some_and(|message| message["deviceWarning"].as_str() == attendu) {
+            return;
+        }
+        assert!(Instant::now() < limite, "« {texte} », signe attendu {attendu:?} : {message:#?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }

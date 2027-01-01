@@ -19,6 +19,8 @@ name: TUI
 
 on:
   pull_request:
+    # Pas sur un brouillon (#1807) : à sa sortie, ou avec l'étiquette `verifier-brouillon` (checks.yml).
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "tui/**"
       - "src-tauri/src/**"
@@ -68,8 +70,8 @@ env:
 jobs:
   linux:
     name: TUI sous Linux
-    # La nuit, seul le Mac tourne.
-    if: github.event_name != 'schedule'
+    # La nuit, seul le Mac tourne. Un brouillon attend (voir `types`).
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'verifier-brouillon'))
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt

@@ -13,6 +13,8 @@ const engine = vi.hoisted(() => ({
   checks: [] as Array<{ resolve: (found: AvailableUpdate | null) => void; reject: (e: unknown) => void }>,
   /** Installations en attente : le moteur n'y répond que par un échec, sinon l'app redémarre. */
   installs: [] as Array<{ reject: (e: unknown) => void }>,
+  /** Premiers messages que le moteur n'a pas fini de ranger (#1655). */
+  directs: [] as Array<() => void>,
   /** L'écoute de l'avancement, tant que l'installation dure. */
   progress: null as ((p: { downloaded: number; total: number | null }) => void) | null,
   /** Ce que le moteur a reçu, dans l'ordre. */
@@ -55,6 +57,11 @@ vi.mock("./tauri", () => {
           savedMessages: async () => [],
           draftLoad: async () => null,
           draftSave: async (_room: string, _thread: string | null, draft: { text: string } | null) => void engine.calls.push(`brouillon:${draft?.text ?? ""}`),
+          directDraftSave: (_person: unknown, text: string | null) =>
+            new Promise<void>((done) => {
+              engine.calls.push(`premier message:${text ?? ""}`);
+              engine.directs.push(done);
+            }),
           ...updates,
         } as Record<string, unknown>,
         { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
@@ -65,7 +72,7 @@ vi.mock("./tauri", () => {
   };
 });
 
-const { UPDATE_INTERVAL, checkForUpdate, dismissUpdate, getState, installUpdate, loadUpdateMode, setDraft, setState, start, startUpdateChecks, updateNow } =
+const { UPDATE_INTERVAL, checkForUpdate, directKey, dismissUpdate, getState, installUpdate, loadUpdateMode, messagePerson, setDraft, setState, start, startUpdateChecks, updateNow } =
   await import("./store");
 
 const update = () => getState().update;
@@ -86,6 +93,7 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     vi.useFakeTimers();
     engine.checks.length = 0;
     engine.installs.length = 0;
+    engine.directs.length = 0;
     engine.calls.length = 0;
     engine.progress = null;
     engine.mode = "auto";
@@ -298,5 +306,26 @@ describe("mise à jour de l'app de bureau (#10)", () => {
     void installUpdate();
     await settle();
     expect(engine.calls).toEqual(["brouillon:Réponse commencée", "installation"]);
+  });
+
+  it("un premier message long à ranger ne retient pas les brouillons des canaux ; l'installation l'attend (#1655)", async () => {
+    await start();
+    await settle();
+    engine.calls.length = 0;
+    const lea = { userId: "@lea:exemple.fr", name: "Léa Exemple", avatar: null, email: null, external: false };
+    await messagePerson(lea);
+    setDraft(directKey(lea.userId), "Bonjour");
+    await vi.advanceTimersByTimeAsync(600);
+    setDraft(ROOM, "Dans le canal");
+    await vi.advanceTimersByTimeAsync(600);
+    expect(engine.calls).toEqual(["premier message:Bonjour", "brouillon:Dans le canal"]);
+
+    setState({ update: { kind: "available", version: "0.5.0", notes: null } });
+    void installUpdate();
+    await settle();
+    expect(engine.calls).not.toContain("installation");
+    engine.directs.forEach((done) => done());
+    await settle();
+    expect(engine.calls[engine.calls.length - 1]).toBe("installation");
   });
 });

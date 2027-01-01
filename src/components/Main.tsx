@@ -51,6 +51,7 @@ import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
 import { CallBanner } from "./CallBanner";
 import { Composer } from "./Composer";
+import { ErrorReportsNotice } from "./ErrorReports";
 import { ReplacedBanner } from "./ReplacedBanner";
 import {
   IconAlert,
@@ -107,6 +108,7 @@ function SessionBanner() {
     <>
       {sync}
       <UpdateBanner />
+      <ErrorReportsNotice />
       {unverified && !syncDown && (
         <div className="banner" role="status">
           <IconAlert />
@@ -205,7 +207,7 @@ function ChannelHeader({ c }: { c: Channel }) {
       </div>
       {!c.invited && <VisioButton c={c} />}
       {!c.invited && <PinsButton roomId={c.id} />}
-      {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
+      {c.kind !== "dm" && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
     </header>
   );
 }

@@ -1,7 +1,7 @@
 // Fenêtre « Notifications » du compte (#988), en mode démo : les trois réglages de
 // l'ordinateur, « Me prévenir des messages qui me concernent », « Jouer un son » et « Montrer
 // le texte des messages ». Les mots-clés de la même fenêtre ont leur essai (`mots-cles.spec.ts`),
-// la pastille de l'icône aussi (`pastille.spec.ts`).
+// la pastille de l'icône (`pastille.spec.ts`) et les heures (`heures-notifications.spec.ts`) aussi.
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -23,7 +23,9 @@ test("les trois réglages sont cochés au départ ; un choix est gardé quand la
   const prevenir = () => fenetre.getByRole("checkbox", { name: /^Me prévenir des messages qui me concernent/ });
   const son = () => fenetre.getByRole("checkbox", { name: /^Jouer un son/ });
   const texte = () => fenetre.getByRole("checkbox", { name: /^Montrer le texte des messages/ });
-  await expect(fenetre.getByRole("checkbox")).toHaveCount(3);
+  // Ces trois-là, et les heures choisies, éteintes au départ (#1813).
+  await expect(fenetre.getByRole("checkbox")).toHaveCount(4);
+  await expect(fenetre.getByRole("checkbox", { name: /^Me prévenir seulement à ces heures/ })).not.toBeChecked();
   await expect(prevenir()).toBeChecked();
   await expect(son()).toBeChecked();
   await expect(texte()).toBeChecked();
