@@ -13,6 +13,11 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.35 — 2 janvier 2027
+
+- Dans « Brouillons », « Enregistrés » et « Rappels », un nom long ne passe plus sous le bouton de droite. <!-- #1897 -->
+- Sur Mac, si Alpaga reste figé après « Installer et redémarrer », forcez-le à quitter, puis rouvrez-le : la nouvelle version est déjà installée. Cette version change la façon dont Alpaga se relance. La mise à jour qui l'installe peut encore se figer ; l'effet se verra à la suivante. <!-- #1900 -->
+
 ## 0.4.34 — 1er janvier 2027
 
 - **Fils de discussion.** Sur ordinateur, le fil ouvert à droite reste affiché quand vous changez de canal : il se ferme par sa croix, ou quand vous ouvrez un autre fil ou un autre panneau.
