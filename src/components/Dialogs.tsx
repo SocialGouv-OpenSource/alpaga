@@ -155,6 +155,7 @@ import { SideWidthSetting } from "./PanelResizer";
 import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
+import { useListField } from "./useListField";
 import { usePeople } from "./usePeople";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
@@ -365,6 +366,12 @@ export function QuickSwitcher() {
     // L’annuaire répond après tout le reste : en dernier, il ne déplace rien (#1582).
     ...people.directory.map((p) => ({ kind: "person" as const, p, from: "directory" as const })),
   ];
+  const listField = useListField({
+    list: "switch-list",
+    chosen: told && items[index] ? `switch-${index}` : undefined,
+    index,
+    count: items.length,
+  });
   const lookingUp = !permalink && !scoped && text.length >= 2;
   const firstMessage = items.findIndex((x) => x.kind === "message");
   const firstKnown = items.findIndex((x) => x.kind === "person" && x.from === "known");
@@ -448,11 +455,7 @@ export function QuickSwitcher() {
                   ? "Canal, personne, équipe ou lien Tchap…"
                   : "Canal, personne, équipe ou mot à chercher…"
             }
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded="true"
-            aria-controls="switch-list"
-            aria-activedescendant={told && items[index] ? `switch-${index}` : undefined}
+            {...listField}
             onChange={(e) => {
               setTold(true);
               setQuery(e.target.value);
@@ -4224,6 +4227,12 @@ export function ChannelPicker({
       .sort(byRecency)
       .slice(0, 50);
   }, [channels, query]);
+  const listField = useListField({
+    list: `${id}-list`,
+    chosen: told && options[index] ? `${id}-${index}` : undefined,
+    index,
+    count: options.length,
+  });
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
@@ -4253,11 +4262,7 @@ export function ChannelPicker({
           // la reprend, au survol (RGAA 11.1.3, #1471).
           title={label}
           placeholder={placeholder}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded="true"
-          aria-controls={`${id}-list`}
-          aria-activedescendant={told && options[index] ? `${id}-${index}` : undefined}
+          {...listField}
           onChange={(e) => {
             setTold(true);
             setQuery(e.target.value);
