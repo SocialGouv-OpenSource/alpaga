@@ -10,7 +10,7 @@
 #     gh workflow run essai-apple-silicon.yml -f version=v0.4.32
 #
 # GitHub manque souvent de ces machines : il abandonne alors le job au bout de 15 minutes, sans
-# l'avoir commencé. `echec` distingue les deux cas. Il vaut « oui » quand une étape a échoué : la
+# l'avoir commencé. Une machine peut aussi se perdre en route. `echec` distingue les cas. Il vaut « oui » quand une étape a échoué : la
 # version ne sort pas. Vide, sans réussite, l'essai n'a pas eu lieu : la version sort, avec un
 # avertissement qui dit de le refaire à la demande.
 #
@@ -43,7 +43,7 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: read # la copie du dépôt et les versions publiées
-    timeout-minutes: 15
+    timeout-minutes: 20
     outputs:
       echec: ${{ steps.echec.outputs.echec }}
     steps:
@@ -70,7 +70,10 @@ jobs:
           gh release download "$version" -p Alpaga-macOS.dmg -p Alpaga-macOS.app.tar.gz -D paquets
 
       # L'archive de la mise à jour n'existe que si le build avait la clé de signature (tag).
+      # Une app figée est un échec : la limite est celle de l'étape, plus courte que celle du job. Le
+      # job, lui, ne dépasse la sienne que si la machine s'est figée.
       - name: Lancer l'app du .dmg et celle de la mise à jour
+        timeout-minutes: 12
         env:
           ARCHITECTURE: arm64
         run: |
