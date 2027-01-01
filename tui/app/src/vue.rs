@@ -131,17 +131,21 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                 _ if !appli.propositions().is_empty() => {
                     "Entrée ou Tab : insérer   ↑ ↓ : choisir   Échap : fermer la liste"
                 }
-                _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
-                _ if appli.cite().is_some() => "Entrée : envoyer la réponse   Échap : ne plus citer ce message",
+                _ if appli.edition.is_some() => {
+                    "Entrée : enregistrer la modification   Ctrl+J : à la ligne   Échap : annuler"
+                }
+                _ if appli.cite().is_some() => {
+                    "Entrée : envoyer la réponse   Ctrl+J : à la ligne   Échap : ne plus citer"
+                }
                 _ if appli.en_main().is_some() => &aide_message,
                 _ if appli.brouillon.contains('\n') => {
-                    "Entrée : envoyer   Alt+Entrée : à la ligne   ↑ ↓ : changer de ligne   Ctrl+U : effacer   Échap : retour"
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : changer de ligne   Ctrl+U : effacer   Échap : retour"
                 }
                 Zone::Canal => {
-                    "Entrée : envoyer   Alt+Entrée : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
-                    "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
+                    "Entrée : répondre dans le fil   Ctrl+J : à la ligne   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
                 }
             }
         }
@@ -1139,6 +1143,43 @@ mod tests {
             assert!(vu.contains(effet), "« {effet} » absent");
         }
         assert!(vu.contains("Une touche pour fermer"));
+    }
+
+    /// Chaque saisie donne la touche qui va à la ligne partout (#1835) : le
+    /// Terminal du Mac, sans réglage, prend Alt+Entrée pour Entrée, qui envoie.
+    #[test]
+    fn aide_de_la_saisie() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut appli = Appli::new();
+        appli.recevoir("session", r#"{"kind": "ready", "userId": "@agent:exemple.fr", "displayName": "Agent"}"#);
+        appli.recevoir("rooms", r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}]}"#);
+        appli.touche(KeyCode::Enter.into());
+        let timeline =
+            r#"{"roomId": "!a", "items": [{"id": "m", "eventId": "$m", "kind": "text", "body": "x", "own": true}]}"#;
+        appli.recevoir("timeline", timeline);
+        let verifier = |appli: &Appli, entree: &str| {
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|frame| dessiner(frame, appli)).unwrap();
+            let vu: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+            assert!(vu.contains(&format!("Entrée : {entree}   Ctrl+J : à la ligne")) && !vu.contains("Alt+"), "{vu}");
+        };
+        verifier(&appli, "envoyer");
+        appli.coller("un\ndeux");
+        verifier(&appli, "envoyer");
+        appli.touche(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+
+        appli.touche(KeyCode::Up.into());
+        appli.touche(KeyCode::Char('a').into());
+        verifier(&appli, "envoyer la réponse");
+        appli.touche(KeyCode::Esc.into());
+        appli.touche(KeyCode::Up.into());
+        appli.touche(KeyCode::Char('e').into());
+        verifier(&appli, "enregistrer la modification");
+        appli.touche(KeyCode::Esc.into());
+        appli.touche(KeyCode::Up.into());
+        appli.touche(KeyCode::Enter.into());
+        assert_eq!(appli.zone, Zone::Fil);
+        verifier(&appli, "répondre dans le fil");
     }
 
     #[test]

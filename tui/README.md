@@ -81,7 +81,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Touche | Effet |
 |---|---|
 | Entrée | envoyer le message, ou répondre dans le fil |
-| Alt+Entrée, Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile |
+| Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile. Alt+Entrée aussi, sauf dans le Terminal du Mac : sans « Utiliser Option comme touche Méta », **elle y envoie le message** |
 | `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
 | `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
