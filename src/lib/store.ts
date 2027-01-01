@@ -65,6 +65,8 @@ import {
   setAutostart,
   startupProbe,
   startupProbeDone,
+  errorReports,
+  setErrorReports,
   updateCheck,
   updateInstall,
   updateMode,
@@ -83,6 +85,7 @@ import type {
   DirectDraft,
   DoNotDisturb,
   Draft,
+  ErrorReports,
   EngineProgress,
   MacNeeds,
   Member,
@@ -223,6 +226,8 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** Rapports d’erreur (#1695) : ce qui part, et le choix de l’agent. */
+  | "error-reports"
   /** Les notes de la version proposée (#1340). */
   | "release-notes"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
@@ -561,6 +566,10 @@ export interface State {
   updateDismissed: string | null;
   /** Cette installation se met-elle à jour seule (#918) ? « À propos » le dit quand ce n’est pas le cas. */
   updateMode: UpdateMode;
+  /** Rapports d’erreur de l’appareil (#1695) ; `null` tant que le moteur n’a pas répondu. */
+  errorReports: ErrorReports | null;
+  /** Ce que l’information a dit : « envoyés », « éteints », ou rien encore. */
+  errorReportsTold: string | null;
 }
 
 /** Où en est la mise à jour de l’app de bureau (#10). */
@@ -595,6 +604,8 @@ const FOLD_IMAGES_KEY = "alpaga.imagesRepliees";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
+/** Ce que l’information sur les rapports d’erreur a dit : « envoyés » ou « éteints » (#1695). */
+const REPORTS_TOLD_KEY = "alpaga.rapportsInfo";
 const THREAD_REPLIES_KEY = "alpaga.reponsesVues";
 
 function load<T>(key: string, fallback: T): T {
@@ -884,6 +895,8 @@ let state: State = {
   update: { kind: "idle" },
   updateDismissed: null,
   updateMode: "auto",
+  errorReports: null,
+  errorReportsTold: load<string | null>(REPORTS_TOLD_KEY, null),
 };
 
 const listeners = new Set<() => void>();
@@ -1189,6 +1202,43 @@ function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | n
 export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   setState({ threadsFilter });
   persist(THREADS_FILTER_KEY, threadsFilter);
+}
+
+/** Comme la mise à jour : les rapports sont ceux de l’appareil, même pendant la démo lancée dans l’app. */
+const reporter = (): Pick<Backend, "errorReports" | "setErrorReports"> =>
+  isTauri() && backend.mode === "demo" ? { errorReports, setErrorReports } : backend;
+
+const reportsState = (r: ErrorReports) => (r.on ? "envoyés" : "éteints");
+
+/** Où en sont les rapports d’erreur (#1695). Sans réponse du moteur, rien ne s’affiche. */
+export async function loadErrorReports() {
+  try {
+    setState({ errorReports: await reporter().errorReports() });
+  } catch (e) {
+    console.warn("rapports d’erreur indisponibles\u00a0:", errorText(e));
+  }
+}
+
+/** Accepte ou coupe les rapports. Un échec est rendu, après avoir relu ce que le moteur applique. */
+export async function sendErrorReports(send: boolean) {
+  try {
+    setState({ errorReports: await reporter().setErrorReports(send) });
+  } catch (e) {
+    await loadErrorReports();
+    throw e;
+  }
+}
+
+/** L’agent n’a pas choisi, et ne sait pas encore ce que fait cette version. */
+export const errorReportsToTell = ({ errorReports: r, errorReportsTold, session }: State): boolean =>
+  session.kind === "ready" && !!r?.available && r.choice === null && errorReportsTold !== reportsState(r);
+
+/** L’agent est informé de l’état en cours. */
+export function tellErrorReports() {
+  if (!state.errorReports?.available) return;
+  const errorReportsTold = reportsState(state.errorReports);
+  setState({ errorReportsTold });
+  persist(REPORTS_TOLD_KEY, errorReportsTold);
 }
 
 /** Diagnostic des notifications push (#681) : les abonnements du compte. */
@@ -3076,6 +3126,7 @@ export function announce(message: string) {
 
 export async function boot() {
   await bind();
+  void loadErrorReports();
   try {
     onSession(await backend.sessionState());
     const rooms = await backend.roomsSnapshot();

@@ -19,6 +19,7 @@ import type {
   DirectDraft,
   Draft,
   Engine,
+  ErrorReports,
   MediaVerdict,
   Member,
   MemberRole,
@@ -264,6 +265,34 @@ const UPDATE_BLOCKED =
  */
 const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
+/**
+ * `?rapports` dans l'adresse (essais, maquettes) : la démo se dit construite avec une adresse de
+ * serveur, pour voir l'information et la fenêtre des rapports d'erreur (#1695). Rien ne part sans
+ * accord ; avec `?rapports=actifs`, ils partent sauf refus, et un rapport est déjà parti ; avec
+ * `?rapports=disque-plein`, aucun choix ne s'enregistre.
+ */
+function demoReports(): ErrorReports {
+  const asked = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("rapports");
+  const on = asked === "actifs";
+  return { available: asked !== null, choice: null, on, last: on ? DEMO_REPORT : null };
+}
+/** De la forme que le moteur envoie (`rapports/envoi.rs`). Inventé. */
+const DEMO_EVENT = JSON.stringify({
+  event_id: "0123456789abcdef0123456789abcdef",
+  timestamp: 1798794000,
+  platform: "other",
+  level: "fatal",
+  release: "alpaga@9.9.0",
+  contexts: { os: { name: "macos", version: "26.2.0" }, device: { arch: "arm64" } },
+  exception: {
+    values: [{ type: "panic", stacktrace: { frames: [{ filename: "src-tauri/src/matrix.rs", lineno: 120, colno: 9 }] } }],
+  },
+  fingerprint: ["panic", "src-tauri/src/matrix.rs", "120"],
+});
+const DEMO_REPORT = `{"event_id":"0123456789abcdef0123456789abcdef"}
+{"length":${DEMO_EVENT.length},"type":"event"}
+${DEMO_EVENT}
+`;
 /** Ses notes (#1340), de la forme que `assembler-latest-json.sh` écrit. Inventées. */
 const DEMO_NOTES = `## 9.9.0 — 12 janvier 2027
 
@@ -1365,6 +1394,7 @@ export function createDemoBackend(): Backend {
   const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
+  let reports = demoReports();
   let reminders: Reminder[] = [];
   let digest = demoDigest(channels, messages, replies);
   /** Adresse pour laquelle une clé est confirmée (#1023) ; la clé elle-même n'existe nulle part dans la démo. */
@@ -2572,6 +2602,13 @@ export function createDemoBackend(): Backend {
     },
     // La démo n’a pas de serveur : aucun abonnement push.
     pushers: async () => [],
+    errorReports: async () => ({ ...reports }),
+    setErrorReports: async (send) => {
+      if (new URLSearchParams(location.search).get("rapports") === "disque-plein") throw new Error("disque plein");
+      // Couper efface aussi le dernier rapport parti, comme le moteur.
+      reports = { ...reports, choice: send, on: send, last: send ? reports.last : null };
+      return { ...reports };
+    },
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
     setDoNotDisturb: async (next) => {
       quiet = next;

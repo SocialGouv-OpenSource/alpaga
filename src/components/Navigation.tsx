@@ -51,6 +51,7 @@ import {
 import type { Channel, Placement, Section, Team, TeamInvite } from "../lib/types";
 import { mentionCount } from "../lib/unread";
 import {
+  IconAlert,
   IconArrowDown,
   IconArrowUp,
   IconAt,
@@ -149,6 +150,7 @@ function UserMenu() {
   const mode = useStore((s) => s.mode);
   const quiet = useStore((s) => s.doNotDisturb);
   const digestAvailable = useStore((s) => s.digest.available || s.digestUnreadable !== null);
+  const reports = useStore((s) => !!s.errorReports?.available);
   const { open, setOpen, ref } = useMenu();
 
   if (session.kind !== "ready") return null;
@@ -280,6 +282,21 @@ function UserMenu() {
             <IconContrast />
             Apparence
           </button>
+          {/* Rapports d’erreur (#1695) : rien tant que la version n’a pas où les envoyer. */}
+          {reports && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                openModal("error-reports");
+              }}
+            >
+              <IconAlert />
+              Rapports d’erreur
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

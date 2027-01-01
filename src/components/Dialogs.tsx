@@ -132,6 +132,7 @@ import { CasesOnglets } from "../coque/CasesOnglets";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import { DigestSetupDialog } from "./DigestSetup";
+import { ErrorReportsDialog } from "./ErrorReports";
 import {
   IconAlert,
   IconBellOff,
@@ -2627,6 +2628,7 @@ function OpenModal() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "error-reports") return <ErrorReportsDialog />;
   if (modal === "release-notes") return <ReleaseNotesDialog onClose={closeModal} />;
   if (modal === "remind") return <RemindDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;

@@ -53,6 +53,7 @@ import {
 import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
 import { Composer } from "./Composer";
+import { ErrorReportsNotice } from "./ErrorReports";
 import { ReplacedBanner } from "./ReplacedBanner";
 import {
   IconAlert,
@@ -110,6 +111,7 @@ function SessionBanner() {
     <>
       {sync}
       <UpdateBanner />
+      <ErrorReportsNotice />
       {unverified && !syncDown && (
         <div className="banner" role="status">
           <IconAlert />

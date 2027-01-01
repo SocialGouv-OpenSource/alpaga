@@ -16,6 +16,7 @@ import type {
   Draft,
   Engine,
   EngineProgress,
+  ErrorReports,
   MediaVerdict,
   Members,
   NotificationPrefs,
@@ -52,6 +53,9 @@ export const startupProbeDone = (channels: number, messages: number) =>
 
 // Mise à jour de l’app de bureau (#10) : dans le contrat `Backend` (#913), et gardée ici pour la
 // démo lancée dans l’app (voir `store.ts`).
+/** Rapports d’erreur (#1695) : hors de `Backend` aussi, pour la démo lancée dans l’app. */
+export const errorReports = () => invoke<ErrorReports>("error_reports");
+export const setErrorReports = (send: boolean) => invoke<ErrorReports>("set_error_reports", { send });
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
@@ -197,6 +201,8 @@ export function createTauriBackend(): Backend {
     updateRoomSettings: (roomId, name, topic) => invoke("update_room_settings", { roomId, name, topic }),
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
+    errorReports,
+    setErrorReports,
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     notificationSound: () => invoke<ArrayBuffer>("notification_sound"),
     notificationSoundFailed: (reason) => invoke("notification_sound_failed", { reason }),
