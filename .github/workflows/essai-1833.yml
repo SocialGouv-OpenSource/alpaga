@@ -1,0 +1,30 @@
+name: Essai 1833
+on:
+  push:
+    branches: [essai/devops-1833-etiquette]
+permissions: {}
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # deux branches jetables, effacées à la fin
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPOT: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: La poussée du 1er janvier
+        run: outils/commit-de-version.sh f93f6bdec88b43ff13ea2002521b77f7ccef0ec5 c54700f480933b0bab3d48b1f0487e2e4a0d2897
+      - name: Poser sur un commit d'avant la tête
+        run: |
+          poser() { gh api -X POST "repos/$DEPOT/git/refs" -f "ref=refs/heads/essai/devops-1833-$1" -f "sha=$2" --jq .ref || echo "REFUS $1"; }
+          poser memes-workflows 42a8177f78cf98644e5ba7df8b1b8bc84d741c62
+          poser autres-workflows 21535bd89166e7495598179747131db933528a3c
+      - name: Effacer
+        if: always()
+        run: for n in memes autres; do gh api -X DELETE "repos/$DEPOT/git/refs/heads/essai/devops-1833-$n-workflows" || true; done
