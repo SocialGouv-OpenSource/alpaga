@@ -78,17 +78,20 @@ it("rien à montrer, ou pas de réponse : le lien reste seul, et l'échec se red
 });
 
 it("supprimé sous les yeux, ou son auteur ignoré : la carte s'en va", async () => {
-  await show(LINK);
+  await act(() => store.openChannel("general", true));
+  const first = () => store.getState().timelines.general?.items[0];
+  await vi.waitFor(() => expect(first()?.eventId).toBeTruthy());
+  const message = first()!;
+  await show(LINK.replace("$vise", message.eventId!));
   expect(cards()).toHaveLength(1);
   await act(async () => store.setState({ ignoredUsers: ["@nh:demo"] }));
   expect(cards()).toEqual([]);
   await act(async () => store.setState({ ignoredUsers: [] }));
   expect(cards()).toHaveLength(1);
-  await act(() => store.openChannel("general", true));
-  await vi.waitFor(() => expect(store.getState().timelines.general?.items.length).toBeGreaterThan(0));
-  const { general } = store.getState().timelines;
-  const items = general.items.map((m, i) => (i ? m : { ...m, eventId: "$vise", kind: "redacted" as const }));
-  await act(async () => store.setState((s) => ({ timelines: { ...s.timelines, general: { ...general, items } } })));
+  // Supprimé par la démo, pas posé dans l'état : elle republie la conversation quand elle veut.
+  store.askDelete("general", null, message);
+  await act(async () => void (await store.confirmDelete()));
+  await act(() => vi.waitFor(() => expect(first()?.kind).toBe("redacted")));
   expect(cards()).toEqual([]);
 });
 
