@@ -170,6 +170,9 @@ describe("noms des rangées", () => {
     expect(channelRowLabel(channel({ unread: true, unreadCount: 2 }), false, false, 2)).toBe(
       "migration-tchap, appel de groupe en cours, 2 participants, 2 non lus",
     );
+    // Réponses dans un fil où l'on n'a pas participé (#1740) : dit là où la rangée porte leur point.
+    expect(channelRowLabel(channel(), false, false, 0, true)).toBe("migration-tchap, nouvelles réponses dans un fil");
+    expect(channelRowLabel(channel({ unread: true }), false, false, 0, true)).toBe("migration-tchap, non lu");
     expect(channelRowLabel(channel({ notify: "mute" }), false)).toBe("migration-tchap, notifications coupées");
     // En sourdine (#391) : ni nombre ni « non lu », seulement les mentions.
     expect(channelRowLabel(channel({ notify: "mute", unread: true, unreadCount: 3 }), false)).toBe(
