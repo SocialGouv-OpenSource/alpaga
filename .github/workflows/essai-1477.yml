@@ -1,0 +1,46 @@
+# Essai jetable (#1477), jamais fusionné : l'attestation échoue, la suite part quand même.
+name: Essai 1477, échec
+on:
+  push:
+    branches: [essai/devops-1477-echec]
+permissions: {}
+jobs:
+  echec:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # sans « attestations: write », exprès
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: outils
+      - run: mkdir publication && date > publication/essai.txt
+      - name: Attester l'origine des fichiers
+        id: attestation
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: publication/*
+      - name: Vérifier les attestations
+        id: verification
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION: ${{ steps.attestation.outputs.bundle-path }}
+        run: outils/verifier-provenance.sh "$ATTESTATION" build.yml publication/*
+      # Le délai : une étape muette, avec les mêmes réglages.
+      - name: Étape muette
+        id: muette
+        continue-on-error: true
+        timeout-minutes: 1
+        run: sleep 300
+      - name: Publier
+        env:
+          ETAPES: attestation=${{ steps.attestation.outcome }} verification=${{ steps.verification.outcome }} muette=${{ steps.muette.outcome }}
+        run: |
+          echo "publié : $ETAPES"
+          [ "$ETAPES" = "attestation=failure verification=success muette=failure" ]
