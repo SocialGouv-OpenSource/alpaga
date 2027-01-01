@@ -4,7 +4,7 @@
 // Les salons lus passent en retrait. Tout reste lisible, en clair comme en sombre. La démo
 // simule le nombre que donne le moteur (#366).
 import type { Locator, Page } from "@playwright/test";
-import { contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, contrastesFaibles, expect, ouvrirDemo, test } from "../outils";
 
 const LISTE = 'section[aria-label="Canaux"]';
 const ecranCanaux = (page: Page) => page.getByRole("region", { name: "Canaux" });
@@ -73,4 +73,35 @@ test("non lu sans nouveau message dans la conversation (réponse de fil) : un po
   const atlas = rangee(page, /^atlas-dev, non lu$/);
   await expect(atlas.locator(".m-unread-dot")).toBeVisible();
   await expect(atlas.locator(".badge")).toHaveCount(0);
+});
+
+test("réponse dans un fil où l'on n'a pas participé : un point discret, effacé par l'ouverture ou « Marquer comme lu » (#1786)", async ({
+  page,
+  depart,
+}) => {
+  // `?reponse-fil` : dans la démo, un fil de #café a une nouvelle réponse.
+  const adresse = `${depart}${depart.includes("?") ? "&" : "?"}reponse-fil`;
+  await ouvrirDemo(page, adresse);
+  const marquee = rangee(page, /^café, nouvelles réponses dans un fil$/);
+  const lue = rangee(page, /^café$/);
+  await expect(marquee.locator(".m-unread-dot")).toBeVisible();
+  // Ni gras ni nombre : le canal n'est pas non lu (#502).
+  await expect(marquee.locator(".badge")).toHaveCount(0);
+  expect((await style(marquee)).graisse).toBe("400");
+
+  // « Marquer comme lu », dans les options du canal : appui long sur sa rangée.
+  await appuiLong(page, marquee);
+  const options = page.getByRole("dialog", { name: "Options du canal" });
+  await expect(options).toBeVisible();
+  await page.mouse.up();
+  await options.getByRole("button", { name: "Marquer comme lu", exact: true }).tap();
+  await expect(lue).toBeVisible();
+  await expect(lue.locator(".m-unread-dot")).toHaveCount(0);
+
+  // Ouvrir le canal l'efface aussi.
+  await ouvrirDemo(page, adresse);
+  await marquee.tap();
+  await page.getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(lue).toBeVisible();
+  await expect(lue.locator(".m-unread-dot")).toHaveCount(0);
 });

@@ -1829,6 +1829,7 @@ mod tests {
             unread_count: u64::from(unread),
             mentions,
             unread_threads: Vec::new(),
+            unread_thread_ts: Default::default(),
             favourite: false,
             low_priority: false,
             notify,
