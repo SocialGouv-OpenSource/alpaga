@@ -16,7 +16,8 @@ git merge-base --is-ancestor "$avant" "$tete" 2>/dev/null ||
 # Un numéro bien écrit, ou rien. Jugé avant d'être joint à l'autre : une espace ou un retour à la
 # ligne dans l'un ferait lire autre chose que ce que le fichier contient (#1866).
 # \A et \z : pour jq, ^ et $ s'arrêtent à chaque ligne.
-numero() { jq -er '.version | select(type == "string" and test("\\A[0-9]+(\\.[0-9]+){2}(-[0-9A-Za-z.]+)?\\z"))'; }
+# -s et « length » : deux documents à la suite donneraient deux numéros, dont un seul serait lu.
+numero() { jq -ers 'select(length == 1) | .[0].version | select(type == "string" and test("\\A[0-9]+(\\.[0-9]+){2}(-[0-9A-Za-z.]+)?\\z"))'; }
 
 # « tauri.conf.json package.json » à ce commit.
 numeros() {

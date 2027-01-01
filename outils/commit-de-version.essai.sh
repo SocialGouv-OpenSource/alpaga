@@ -55,7 +55,8 @@ essayer "un numéro mal écrit avant la poussée" 1 "" "$faux" "$(commit 0.4.36)
 
 # Un seul numéro mal écrit, que l'assemblage des deux pouvait cacher (#1866).
 for cas in 'retour à la ligne|0.4.37 0.4.37\nx|0.4.38' 'espace|0.4.37 0.4.37|0.4.37' 'retour à la ligne à la fin|0.4.37\n|0.4.37' \
-  'seconde ligne|0.4.37|0.4.37\nx' 'vide||0.4.37' 'tiret seul|0.4.37-|0.4.37-'; do
+  'seconde ligne|0.4.37|0.4.37\nx' 'vide||0.4.37' 'tiret seul|0.4.37-|0.4.37-' \
+  'deux documents JSON|0.4.37|0.4.37"}{"version":"0.4.38'; do
   IFS='|' read -r nom tauri paquet <<< "$cas"
   git reset -q --hard "$reste"
   essayer "mal écrit : $nom" 1 "" "$reste" "$(commit "$tauri" "$paquet")"
