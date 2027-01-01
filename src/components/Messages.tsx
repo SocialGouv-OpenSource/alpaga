@@ -623,10 +623,13 @@ export const MessageItem = memo(function MessageItem({
   // La fenêtre « Supprimer le message ? » encore ouverte l’y rendra en se fermant.
   const row = useRef<HTMLDivElement>(null);
   const wasRedacted = useRef(redacted);
+  // Lu avant que le bouton parte : un focus qui n’était déjà nulle part, ou ailleurs, ne vient pas
+  // au message, et la liste ne défile pas jusqu’à lui.
+  const hadFocus = redacted && !wasRedacted.current && !!row.current?.contains(document.activeElement);
   useLayoutEffect(() => {
     if (redacted && !wasRedacted.current && row.current) {
       const { deleting } = getState();
-      if (focusIsLost()) {
+      if (hadFocus && focusIsLost()) {
         if (IS_MOBILE) row.current.tabIndex = -1;
         row.current.focus({ preventScroll: true });
       } else if (!IS_MOBILE && deleting?.eventId === m.eventId && deleting?.threadRoot === threadRoot) {
@@ -634,7 +637,7 @@ export const MessageItem = memo(function MessageItem({
       }
     }
     wasRedacted.current = redacted;
-  }, [redacted, m.eventId, threadRoot]);
+  }, [redacted, hadFocus, m.eventId, threadRoot]);
   const classes = [
     "msg",
     compact && "compact",

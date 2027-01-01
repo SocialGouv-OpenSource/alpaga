@@ -41,7 +41,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function shown(kind: "text" | "emote" | "notice", body: string, more: Partial<Message> = {}): Promise<string> {
+async function shown(kind: "text" | "emote" | "notice" | "redacted", body: string, more: Partial<Message> = {}): Promise<string> {
   const m = {
     id: `${kind}1`,
     eventId: `$${kind}1`,
@@ -87,6 +87,21 @@ it("l’appareil non vérifié d’un auteur est dit sous le message, et lu avec
   // Vérifié depuis : plus rien, ni à l’écran ni pour le lecteur d’écran.
   expect(await shown("text", "Bonjour")).not.toContain("appareil");
   expect(message.getAttribute("aria-labelledby")!.split(" ")).toHaveLength(read.length - 1);
+});
+
+it("supprimé alors que le focus n’est nulle part : il ne vient pas au message (#1917)", async () => {
+  await shown("text", "Un vieux message", { id: "vieux" });
+  expect(document.activeElement).toBe(document.body);
+  await shown("redacted", "Message supprimé", { id: "vieux" });
+  expect(container.textContent).toContain("Message supprimé");
+  expect(document.activeElement).toBe(document.body);
+});
+
+it("supprimé alors que le focus est sur un de ses boutons : il passe au message (#1917)", async () => {
+  await shown("text", "Un vieux message", { id: "vieux" });
+  container.querySelector<HTMLElement>('[aria-label="Plus d’actions"]')!.focus();
+  await shown("redacted", "Message supprimé", { id: "vieux" });
+  expect(document.activeElement?.getAttribute("data-id")).toBe("vieux");
 });
 
 // Le moteur peut retirer le texte avant que « Supprimer le message ? » se ferme. La démo fait
