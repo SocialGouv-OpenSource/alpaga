@@ -103,10 +103,9 @@ impl Form {
 ///
 /// **Il reste un détour dans ce dernier cas** : un cadre neuf, atteint par son rang
 /// (`window[0]`) avant d'avoir rien chargé. Il dure si la politique de contenu bloque l'adresse
-/// du cadre. Un essai le tient : `e2e/coque/micro.spec.ts`. Il ne mène à rien tant que l'app Mac
-/// n'a de texte d'explication que pour le micro (`NSMicrophoneUsageDescription`, dans
-/// `Info.plist`) : sans celui de la caméra, WebKit la refuse sans poser de question. Le jour où
-/// l'app Mac déclare la caméra, ce détour est à relire.
+/// du cadre. Un essai le tient : `e2e/coque/micro.spec.ts`. Depuis que l'app Mac déclare la caméra
+/// (`Info.plist`, pour les appels de groupe), ce détour peut faire poser par macOS la question de
+/// la caméra ; le filtre de la vue la refuse ensuite à la page. Pas essayé dans une vraie app.
 ///
 /// Que la page n'a plus de quoi demander l'écran ni la dictée est prouvé dans une vraie app, sur
 /// macOS 26.7.3 (`docs/securite.md`). Sans ces réglages, la page qui demande l'écran y ferme tout

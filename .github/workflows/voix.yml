@@ -15,6 +15,8 @@ name: Voix
 
 on:
   pull_request:
+    # Pas sur un brouillon (#1807) : à sa sortie, ou avec l'étiquette `verifier-brouillon` (checks.yml).
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - "src-tauri/src/parc/voix.rs"
       - "src-tauri/src/parc/voix/**"
@@ -35,6 +37,7 @@ concurrency:
 jobs:
   moteur:
     name: Voix (Linux, C++)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'verifier-brouillon')
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt

@@ -72,19 +72,21 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
 | `v` | vérifier cette session |
 | `c` | donner la clé de récupération |
+| `r` | les rapports d'erreur : ce qui part, accepter ou couper ; seulement dans une version qui peut en envoyer (voir « Rapports d'erreur ») |
 | `d` | se déconnecter |
 | `?` | la liste de ces touches, et le numéro de version |
-| `q` | quitter |
+| `q` | quitter ; le lancement suivant revient à la même équipe, sur le même canal |
 
 ### Canal ou fil ouvert
 
 | Touche | Effet |
 |---|---|
 | Entrée | envoyer le message, ou répondre dans le fil |
+| Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile. Alt+Entrée aussi, sauf dans le Terminal du Mac : sans « Utiliser Option comme touche Méta », **elle y envoie le message** |
 | `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
 | `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
-| ↑ ↓ | choisir un message |
+| ↑ ↓ | choisir un message ; dans un texte de plusieurs lignes, déplacer le curseur |
 | PgPréc | la page précédente ; les messages plus anciens se chargent s'il le faut |
 | PgSuiv | la page suivante, jusqu'aux derniers messages |
 | Ctrl+D | revenir de là aux derniers messages |
@@ -94,10 +96,10 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+O | les fichiers du canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
-| ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts |
+| ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts de la ligne, Ctrl+Début et Ctrl+Fin à ceux du texte |
 | Retour arrière, Suppr | effacer devant ou derrière le curseur ; Ctrl+W efface le mot d'avant |
 | Ctrl+U | effacer la saisie |
-| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour ; il se garde aussi pendant la frappe, toutes les deux secondes, si la TUI s'arrête d'un coup |
 
 Les messages d'un canal partent dans l'ordre où vous les écrivez, fils compris. Si l'un attend plus d'une demi-seconde, « Envoi en cours… » s'affiche au bord de la saisie. Un message refusé est annoncé en bas de l'écran, et son texte revient dans la saisie, devant ce que vous y avez écrit depuis.
 
@@ -181,7 +183,19 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
 |---|---|
 | Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
-| Ctrl+Q | quitter |
+| Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
+
+## Rapports d'erreur
+
+**Aujourd'hui, aucune version n'en envoie** : il faut l'adresse du serveur à la construction (`ALPAGA_RAPPORTS_ADRESSE`), et aucune ne la donne. La TUI n'en montre alors rien.
+
+Dans une version qui l'aurait :
+
+- rien n'est relevé tant que l'agent n'a pas accepté, par `r` dans la liste des canaux. La même fenêtre dit ce qui part, montre le dernier rapport envoyé (`v`) et coupe l'envoi ;
+- `alpaga-tui --sans-rapports` les éteint pour un lancement, sans changer ce choix ;
+- un plantage rend d'abord le terminal, puis écrit le rapport, qui part au lancement suivant.
+
+Le moteur relève, filtre et envoie : `src-tauri/src/rapports.rs`. `docs/sentry.md` dit où arrivent les rapports.
 
 ## Où sont ses données
 
@@ -189,9 +203,11 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
-  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
+  - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
+  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie` ;
+  - dans une version qui peut envoyer des rapports d'erreur : `rapports-choix.txt` (votre choix), `rapports/` (ceux qui attendent et le dernier parti) et `rapports-annonces` (l'information a été donnée).
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
-- La déconnexion (`d`, puis `o`) efface la session et la base locale.
+- La déconnexion (`d`, puis `o`) efface la session, la base locale et `endroit.json`.
 
 ## Pour les développeurs
 

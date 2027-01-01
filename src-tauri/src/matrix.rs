@@ -153,6 +153,8 @@ mod expired_calls_tests;
 mod files_tests;
 #[cfg(test)]
 mod formatting_tests;
+#[cfg(test)]
+mod group_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -166,6 +168,7 @@ mod known_people;
 mod known_people_tests;
 mod leaving;
 mod left_rooms;
+pub(crate) mod linked;
 mod memory;
 #[cfg(test)]
 mod messages_tests;
@@ -216,7 +219,7 @@ mod search_tests;
 mod sending;
 mod session_tasks;
 #[cfg(test)]
-mod session_tests;
+pub(crate) mod session_tests;
 mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
@@ -225,6 +228,7 @@ mod sync_loops;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+mod trust;
 mod turns;
 #[cfg(test)]
 mod turns_tests;
@@ -3040,6 +3044,21 @@ impl MatrixService {
         Ok(find_direct(&client, &user).map(|room| room.room_id().to_string()))
     }
 
+    /// Conversation à plusieurs déjà ouverte avec exactement ces personnes (#1777), s'il y en a une.
+    pub async fn group_room(&self, user_ids: Vec<String>) -> Result<Option<String>> {
+        let client = self.client().await?;
+        Ok(find_group(&client, &user_ids.into_iter().collect()).map(|room| room.room_id().to_string()))
+    }
+
+    /// Range un canal dans les messages directs du compte, avec ces personnes (#1777). Tchap refuse
+    /// une conversation directe à plus de deux : pour les autres, il reste un canal sur invitation.
+    pub async fn mark_group(&self, room_id: String, user_ids: Vec<String>) -> Result<()> {
+        let users = user_ids.iter().map(UserId::parse).collect::<Result<Vec<_>, _>>();
+        let users = users.context("identifiant Tchap invalide")?;
+        let account = self.client().await?.account();
+        account.mark_as_dm(&RoomId::parse(&room_id)?, &users).await.context("rangement refusé")
+    }
+
     /// Premier message à une personne, comme Element : dans la conversation
     /// directe qui existe déjà, sinon dans une nouvelle, créée pour ce message
     /// (chiffrée, historique visible à partir de l'invitation ; le serveur Tchap
@@ -3466,8 +3485,9 @@ impl MatrixService {
             let mut guard = self.active.lock().await;
             let active = guard.as_mut().context("non connecté")?;
             if let Some(handle) = active.timelines.get(&key) {
+                let device_key = trust::own_key(&handle.timeline.room().client()).await;
                 let items = handle.timeline.items().await;
-                self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
+                self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items, device_key.as_deref());
                 if thread_root.is_none()
                     && let Some(refresh) =
                         active.timelines.get(&Self::pins_key(&room_id)).and_then(|pins| pins.refresh.as_ref())
@@ -3512,11 +3532,17 @@ impl MatrixService {
             place.insert(TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
             self.spawn_in_session(self.clone().load_names(timeline, thread_root.clone()));
         }
+        // Abonnement au salon ouvert, comme dans Element X : la
+        // synchronisation y envoie plus de messages récents et l'état
+        // affiché à l'écran, dont la liste des messages épinglés. Les autres
+        // salons ouverts gardent le leur : un fil reste à côté d'un autre canal (#1841).
+        if thread_root.is_none() || !active.timelines.contains_key(&room_id) {
+            let open = left_rooms::open_rooms(active);
+            let others = open.iter().map(|id| &**id).filter(|id| *id != room.room_id());
+            let shown: Vec<&RoomId> = std::iter::once(room.room_id()).chain(others).collect();
+            active.sync.room_list_service().set_room_subscriptions(&shown).await;
+        }
         if thread_root.is_none() {
-            // Abonnement au salon ouvert, comme dans Element X : la
-            // synchronisation y envoie plus de messages récents et l'état
-            // affiché à l'écran, dont la liste des messages épinglés.
-            active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             self.spawn_in_session(self.clone().refresh_threads(room.clone()));
             self.spawn_in_session(self.clone().open_pins(room.clone()));
             if !self.on_other_server()
@@ -3586,7 +3612,8 @@ impl MatrixService {
             for handle in [main, pins].into_iter().flatten() {
                 handle.abort();
             }
-            if thread_root.is_none()
+            // Le canal ou l'un de ses fils reste ouvert : l'abonnement aussi (#1841).
+            if !Self::room_is_open(active, &room_id)
                 && let Ok(id) = RoomId::parse(&room_id)
             {
                 active.sync.room_list_service().remove_room_subscriptions(&[&id]);
@@ -3749,12 +3776,13 @@ impl MatrixService {
         let can_pin = room_levels(room)
             .await
             .is_some_and(|levels| levels.user_can_send_state(own, StateEventType::RoomPinnedEvents));
+        let device_key = trust::own_key(&room.client()).await;
         let messages = {
             let names = self.names.lock().unwrap();
             let avatars = self.avatars.lock().unwrap();
             let counts = self.thread_counts.lock().unwrap();
             let lost = self.replies_lost.lock().unwrap();
-            let known = Known { names: &names, avatars: &avatars, lost: &lost };
+            let known = Known { names: &names, avatars: &avatars, lost: &lost, device_key: device_key.as_deref() };
             items
                 .iter()
                 .filter_map(|item| {
@@ -3900,9 +3928,11 @@ impl MatrixService {
     }
 
     async fn timeline_task(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>) {
+        // La même pour toute la session.
+        let device_key = trust::own_key(&timeline.room().client()).await;
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
-        self.emit_timeline(&timeline, thread.as_deref(), &items);
+        self.emit_timeline(&timeline, thread.as_deref(), &items, device_key.as_deref());
         if thread.is_some() {
             // Un fil se charge jusqu'à sa racine (#490, #392). Le SDK n'en
             // donne qu'un morceau par appel : une page du serveur, ou un bloc
@@ -3952,7 +3982,7 @@ impl MatrixService {
                 diff.apply(&mut items);
             }
             let open = settle(&mut stream, &mut items).await;
-            self.emit_timeline(&timeline, thread.as_deref(), &items);
+            self.emit_timeline(&timeline, thread.as_deref(), &items, device_key.as_deref());
             if !open {
                 break;
             }
@@ -3964,6 +3994,7 @@ impl MatrixService {
         timeline: &Arc<Timeline>,
         thread: Option<&str>,
         items: &Vector<Arc<TimelineItem>>,
+        device_key: Option<&str>,
     ) {
         // Deux envois calculés en même temps, sur deux fils d'exécution, pouvaient
         // partir dans le désordre : le dernier reçu par la page restait alors sans
@@ -4018,7 +4049,7 @@ impl MatrixService {
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
-                let known = Known { names: &names, avatars: &avatars, lost: &lost };
+                let known = Known { names: &names, avatars: &avatars, lost: &lost, device_key };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
                 if after_read_marker {
                     after_read_marker = false;
@@ -4127,8 +4158,9 @@ impl MatrixService {
                 active.timelines.get(&Self::key(room_id, thread)).map(|handle| handle.timeline.clone())
             });
         if let Some(timeline) = timeline {
+            let device_key = trust::own_key(&timeline.room().client()).await;
             let items = timeline.items().await;
-            self.emit_timeline(&timeline, thread, &items);
+            self.emit_timeline(&timeline, thread, &items, device_key.as_deref());
         }
     }
 
@@ -4651,11 +4683,12 @@ impl MatrixService {
         let items = timeline.items().await;
         let room = timeline.room();
         let own = room.own_user_id();
+        let device_key = trust::own_key(&room.client()).await;
         let names = self.names.lock().unwrap();
         let avatars = self.avatars.lock().unwrap();
         let counts = self.thread_counts.lock().unwrap();
         let lost = self.replies_lost.lock().unwrap();
-        let known = Known { names: &names, avatars: &avatars, lost: &lost };
+        let known = Known { names: &names, avatars: &avatars, lost: &lost, device_key: device_key.as_deref() };
         let mut files = Vec::new();
         let mut searched_since = None;
         for item in items.iter() {
@@ -5006,6 +5039,23 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
     client
         .get_dm_rooms(user)
         .filter(|room| matches!(room.active_members_count(), 0 | 2))
+        .max_by_key(|room| room.recency_stamp())
+}
+
+/// Conversation à plusieurs avec exactement ces personnes (#1777) : notée directe avec elles toutes,
+/// et sans départ ni arrivée depuis. Effectifs inconnus et choix entre plusieurs : comme `find_direct`.
+fn find_group(client: &Client, users: &HashSet<String>) -> Option<Room> {
+    client
+        .joined_rooms()
+        .into_iter()
+        .filter(|room| {
+            let targets = room.direct_targets();
+            let count = room.active_members_count();
+            users.len() > 1
+                && targets.len() == users.len()
+                && targets.iter().all(|target| users.contains(target.as_str()))
+                && (count == 0 || count == users.len() as u64 + 1)
+        })
         .max_by_key(|room| room.recency_stamp())
 }
 
@@ -5423,6 +5473,8 @@ struct Known<'a> {
     avatars: &'a HashMap<String, String>,
     /// Réponses dont le message cité ne sera pas trouvé.
     lost: &'a HashSet<OwnedEventId>,
+    /// La clé de cet appareil : un message qu'il a chiffré n'est pas à signaler (#1730).
+    device_key: Option<&'a str>,
 }
 
 /// Traduit un élément de timeline du SDK en message pour l'interface.
@@ -5606,6 +5658,7 @@ fn map_event(
         reply_to,
         poll,
         location,
+        device_warning: trust::warning(event, known.device_key).filter(|_| kind != "redacted"),
     })
 }
 
@@ -5672,13 +5725,7 @@ const EXCERPT_CHARS: usize = 200;
 fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
     let TimelineItemContent::MsgLike(msg) = content else { return None };
     let text = match &msg.kind {
-        MsgLikeKind::Message(message) => match message.msgtype() {
-            MessageType::Image(_) => "Image",
-            MessageType::Video(_) => "Vidéo",
-            MessageType::Audio(_) => "Message audio",
-            MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked::unmarked(other)),
-        },
+        MsgLikeKind::Message(message) => return message_excerpt(message.msgtype()),
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
         MsgLikeKind::Sticker(_) => "Autocollant",
@@ -5686,6 +5733,17 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
         _ => return None,
     };
     excerpt(text)
+}
+
+/// Début d'un message, sur une ligne et sans ses marques, ou ce qu'il est.
+fn message_excerpt(msgtype: &MessageType) -> Option<String> {
+    match msgtype {
+        MessageType::Image(_) => excerpt("Image"),
+        MessageType::Video(_) => excerpt("Vidéo"),
+        MessageType::Audio(_) => excerpt("Message audio"),
+        MessageType::File(file) => excerpt(file.filename()),
+        other => excerpt(&unmarked::unmarked(other)),
+    }
 }
 
 /// Invitation en attente à un espace. La personne qui invite se lit dans

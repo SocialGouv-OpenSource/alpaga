@@ -7,7 +7,13 @@
 //! ajouté au modèle ne la gêne pas. Les essais sérialisent le vrai modèle pour
 //! vérifier qu'elle le lit toujours.
 
-use std::{cell::Cell, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use alpaga_moteur::{
     MatrixService,
@@ -22,11 +28,13 @@ use url::Url;
 use crate::{
     adresses::Adresses,
     alertes::{Alertes, MOTS},
+    brouillons::garder_brouillon,
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
     copier::Copie,
     depart::Depart,
+    endroit::{Endroit, Reprise},
     envois,
     epingles::{self, EpinglesConnus, VueEpingles},
     fichiers,
@@ -39,6 +47,7 @@ use crate::{
     page::{Attente, Haut},
     panne::{self, Panne},
     partages::{self, Connus, Partages},
+    rapports::{self, RAPPORTS, Rapports},
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
@@ -76,6 +85,9 @@ pub const POSITION: &str = "tui:position";
 
 /// L'avancée d'un envoi, donnée par le moteur.
 const AVANCEE: &str = "upload-progress";
+
+/// Le texte qui se tape se garde au plus tard après ce temps.
+const GARDER_LA_SAISIE: Duration = Duration::from_secs(2);
 
 /// L'événement de la TUI qui porte les réponses du moteur pour une
 /// conversation directe (#934) : personnes trouvées, conversation existante
@@ -314,6 +326,9 @@ pub enum Action {
     NePlusGarder(String),
     Rappeler(Garde),
     OublierLeRappel(String),
+    /// L'état des rapports d'erreur, puis le choix de l'agent (#1697).
+    LireLesRapports,
+    EnvoyerLesRapports(bool),
     /// Lit les mots-clés du compte (#933).
     LireLesMots,
     AjouterUnMot(String),
@@ -723,6 +738,8 @@ pub struct Appli {
     pub brouillon: String,
     /// Ce qui reste derrière le curseur, en octets (#1763) : voir `curseur.rs`.
     pub(crate) derriere: usize,
+    /// Les colonnes de la saisie, au dernier dessin.
+    pub(crate) largeur_de_saisie: Cell<usize>,
     /// Les personnes que le message en cours mentionne (#1118).
     pub citees: Vec<Citee>,
     /// La mention qui se tape, et les membres du canal (#1118).
@@ -731,6 +748,8 @@ pub struct Appli {
     /// Les brouillons des autres zones de saisie, tels que le moteur les garde
     /// (#940) ; vide pour un brouillon effacé.
     pub(crate) brouillons: HashMap<Lieu, Brouillon>,
+    /// Quand garder le texte affiché.
+    a_garder: Option<Instant>,
     /// Le message auquel répond chaque zone de saisie (#1216).
     pub(crate) cites: HashMap<Lieu, Cite>,
     /// La saisie modifie ce message au lieu d'en écrire un nouveau (#932).
@@ -788,6 +807,8 @@ pub struct Appli {
     pub echus: Vec<Garde>,
     /// La fenêtre « Notifications », ouverte par « a » (#933).
     pub alertes: Option<Alertes>,
+    /// Les rapports d'erreur, et leur fenêtre, ouverte par « r » (#1697).
+    pub rapports: Rapports,
     /// « Ne pas déranger » (#949) : une mention ne sonne pas.
     pub silence: bool,
     /// Le terminal a le focus ; faux tant qu'il ne l'a pas dit, tous ne le disent pas.
@@ -819,6 +840,9 @@ pub struct Appli {
     /// Une nouvelle conversation directe, ouverte par « n ».
     pub direct: Option<Direct>,
     pub quitter: bool,
+    /// Où l'on en est, à garder pour le prochain lancement (#1767).
+    pub endroit: Option<Endroit>,
+    pub(crate) reprise: Reprise,
 }
 
 impl Default for Appli {
@@ -852,10 +876,12 @@ impl Appli {
             fil_ouvert: None,
             brouillon: String::new(),
             derriere: 0,
+            largeur_de_saisie: Cell::new(usize::MAX),
             citees: Vec::new(),
             proposition: None,
             mentionnables: None,
             brouillons: HashMap::new(),
+            a_garder: None,
             cites: HashMap::new(),
             edition: None,
             suppression: None,
@@ -867,6 +893,7 @@ impl Appli {
             depart: None,
             attendu: None,
             alertes: None,
+            rapports: Rapports::default(),
             vote: None,
             adresses: None,
             copie: None,
@@ -902,6 +929,8 @@ impl Appli {
             mentions: None,
             direct: None,
             quitter: false,
+            endroit: None,
+            reprise: Reprise::default(),
         }
     }
 
@@ -990,7 +1019,7 @@ impl Appli {
                 }
                 Err(e) => tracing::warn!("liste des salons illisible : {e}"),
             }
-            return self.suivre_la_saisie(Self::ouvrir_l_attendu);
+            return self.suivre_la_saisie(|appli| appli.ouvrir_l_attendu().or_else(|| appli.reprendre()));
         }
         if nom == INFO {
             self.info = Some(json.to_owned());
@@ -1053,6 +1082,10 @@ impl Appli {
             self.ecrivent_recus(json);
             return None;
         }
+        if nom == RAPPORTS {
+            self.rapports_recus(json);
+            return None;
+        }
         if nom == MOTS {
             self.mots_recus(json);
             return None;
@@ -1113,6 +1146,7 @@ impl Appli {
                         self.depart = None;
                         self.attendu = None;
                         self.alertes = None;
+                        self.rapports.ouverte = false;
                         self.vote = None;
                         self.adresses = None;
                         self.copie = None;
@@ -1139,8 +1173,16 @@ impl Appli {
                         self.aller = None;
                         self.mentions = None;
                         self.direct = None;
+                        self.reprise = Reprise::default();
+                    }
+                    // La liste d'un compte ne sert pas au suivant (#1767).
+                    if matches!(session, Session::LoggedOut { kept: false, .. }) {
+                        self.salons = Salons::default();
+                        self.equipe = None;
+                        self.canal = None;
                     }
                     self.session = session;
+                    return self.suivre_la_saisie(Self::reprendre);
                 }
                 Err(e) => tracing::warn!("état de session illisible : {e}"),
             }
@@ -1193,6 +1235,8 @@ impl Appli {
 
     /// Une touche.
     pub fn touche(&mut self, cle: KeyEvent) -> Option<Action> {
+        // L'agent a la main : plus rien ne se rouvre tout seul (#1767).
+        self.reprise.faite |= matches!(self.session, Session::Ready { .. });
         self.suivre_la_saisie(|appli| {
             let action = appli.appliquer(cle)?;
             Some(appli.envoyer_au_direct(action))
@@ -1285,6 +1329,27 @@ impl Appli {
         let garde = self.brouillons.get(&(room_id.clone(), thread_root.clone()));
         let inchange = garde.map_or(texte.is_empty(), |g| g.texte == texte && g.citees == citees);
         (!inchange).then_some(Brouillon { room_id, thread_root, texte, citees })
+    }
+
+    /// Quand le texte affiché doit se garder, même si l'on tape encore.
+    pub fn echeance_du_brouillon(&self) -> Option<Instant> {
+        self.a_garder
+    }
+
+    /// Garde le texte qui se tape, sans attendre qu'on change de canal (#1821) :
+    /// un plantage ferme la TUI aussitôt, comme une fenêtre de terminal fermée.
+    /// À appeler à chaque tour de la boucle.
+    pub fn garder_la_saisie(&mut self, maintenant: Instant) -> Option<Action> {
+        let Some(brouillon) = self.brouillon_en_cours() else {
+            self.a_garder = None;
+            return None;
+        };
+        if maintenant < *self.a_garder.get_or_insert(maintenant + GARDER_LA_SAISIE) {
+            return None;
+        }
+        self.a_garder = None;
+        self.brouillons.insert((brouillon.room_id.clone(), brouillon.thread_root.clone()), brouillon.clone());
+        Some(Action::GarderBrouillon(brouillon))
     }
 
     /// Le brouillon du canal qu'on vient d'ouvrir, gardé par un lancement
@@ -1429,6 +1494,7 @@ impl Appli {
             Session::Ready { .. } if self.direct.is_some() => self.touche_direct(cle, ctrl),
             Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
+            Session::Ready { .. } if self.rapports.ouverte => self.touche_rapports(cle),
             Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
             Session::Ready { .. } if self.inviter.is_some() => self.touche_inviter(cle, ctrl),
             Session::Ready { .. } if self.membres.is_some() => self.touche_membres(cle, ctrl),
@@ -1447,6 +1513,7 @@ impl Appli {
                 }
                 KeyCode::Char('p') => self.parcourir(),
                 KeyCode::Char('a') => self.ouvrir_les_alertes(),
+                KeyCode::Char('r') => self.ouvrir_les_rapports(),
                 KeyCode::Char('l') => {
                     let room_id = self.canal_choisi()?.id.clone();
                     self.ouvrir_les_membres(room_id)
@@ -1671,6 +1738,7 @@ impl Appli {
         self.direct = None;
         self.parcours = None;
         self.alertes = None;
+        self.rapports.ouverte = false;
         self.gardes = None;
         self.membres = None;
         self.inviter = None;
@@ -1844,7 +1912,7 @@ impl Appli {
     }
 
     /// Met le curseur de la liste sur un canal, dans une équipe qui le montre.
-    fn montrer(&mut self, room_id: String) {
+    pub(crate) fn montrer(&mut self, room_id: String) {
         if !self.canaux().iter().any(|c| c.id == room_id)
             && let Some(canal) = self.salons.channels.iter().find(|c| c.id == room_id)
         {
@@ -1907,6 +1975,7 @@ impl Appli {
             && self.direct.is_none()
             && self.invitation.is_none()
             && self.alertes.is_none()
+            && !self.rapports.ouverte
             && self.gardes.is_none()
             && self.membres.is_none()
             && self.inviter.is_none()
@@ -2014,7 +2083,7 @@ impl Appli {
     }
 
     /// Ouvre le canal choisi dans la liste.
-    fn ouvrir_canal(&mut self) -> Option<Action> {
+    pub(crate) fn ouvrir_canal(&mut self) -> Option<Action> {
         let room_id = self.canal.clone()?;
         // Une invitation ne s'ouvre pas : elle se prend ou se refuse (#936).
         if let Some(canal) = self.salons.channels.iter().find(|c| c.id == room_id && c.invited) {
@@ -2053,8 +2122,8 @@ impl Appli {
             let vue = self.vue_active()?;
             (vue.room_id.clone(), vue.thread_root.clone())
         };
-        // La liste des mentions, si elle est affichée, prend ses touches (#1118).
-        if self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
+        // Puis la liste des mentions, si elle est affichée, prend ses touches (#1118).
+        if self.touche_a_la_ligne(cle, ctrl) || self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
             return None;
         }
         match cle.code {
@@ -2354,7 +2423,7 @@ impl Appli {
 
     /// Après une nouvelle liste ou un changement d'équipe : une équipe qui
     /// existe, un canal qu'elle montre.
-    fn recaler(&mut self) {
+    pub(crate) fn recaler(&mut self) {
         let equipes = self.salons.equipes();
         if !self.equipe.as_ref().is_some_and(|id| equipes.iter().any(|e| &e.id == id)) {
             let premiere = equipes.iter().find(|e| e.id != crate::canaux::AUTRES).or(equipes.first());
@@ -2470,7 +2539,8 @@ impl Appli {
             return None;
         }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
-            self.ecrire_au_curseur(texte);
+            // Un terminal colle ses retours à la ligne en « \r ».
+            self.ecrire_au_curseur(&texte.replace("\r\n", "\n").replace('\r', "\n"));
             return None;
         }
         if !matches!(self.session, Session::LoggingIn { .. }) {
@@ -2492,21 +2562,6 @@ impl Appli {
                 None
             }
         }
-    }
-}
-
-/// Range un brouillon dans la base locale de la TUI, chiffrée (#940). Attendu à
-/// la fermeture, où une tâche à part n'aurait pas le temps de finir.
-pub async fn garder_brouillon(service: Arc<MatrixService>, brouillon: Brouillon) {
-    let Brouillon { room_id, thread_root, texte, citees } = brouillon;
-    let garde = async {
-        // `Draft` du moteur ; un texte vide l'efface.
-        let brouillon =
-            serde_json::from_value(serde_json::json!({ "text": texte, "html": citations::en_html(&texte, &citees) }))?;
-        service.draft_save(room_id, thread_root, Some(brouillon)).await
-    };
-    if let Err(e) = garde.await {
-        tracing::warn!("brouillon non gardé : {e:#}");
     }
 }
 
@@ -2956,6 +3011,16 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
             tokio::spawn(async move {
                 rendre_les_gardes(&retour, gardes::RAPPELS, service.reminder_remove(cle).await, "Rappel non retiré")
             });
+        }
+        Action::LireLesRapports => {
+            let _ = retour.send(Evenement { nom: RAPPORTS.to_owned(), json: rapports::lire() });
+        }
+        Action::EnvoyerLesRapports(envoyer) => {
+            if let Err(avis) = rapports::choisir(envoyer) {
+                prevenir(retour, &Refus { avis, ..Default::default() });
+            }
+            // Relu même après un refus : couper vaut tout de suite, écrit ou non.
+            let _ = retour.send(Evenement { nom: RAPPORTS.to_owned(), json: rapports::lire() });
         }
         Action::LireLesMots => {
             let retour = retour.clone();
@@ -4300,4 +4365,47 @@ mod tests {
         appli.touche(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(appli.quitter);
     }
+
+    /// Un plantage ferme la TUI sans rien demander : le texte se garde pendant
+    /// la frappe, au plus toutes les deux secondes, et seulement s'il a changé.
+    #[test]
+    fn texte_garde_pendant_la_frappe() {
+        let mut appli = Appli::new();
+        appli.recevoir("session", r#"{"kind": "ready", "userId": "@agent:exemple.fr", "displayName": "Agent"}"#);
+        appli.recevoir("rooms", r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}]}"#);
+        appli.touche(touche(KeyCode::Enter));
+        let garde = |texte: &str| {
+            Some(Action::GarderBrouillon(Brouillon { room_id: "!a".into(), texte: texte.into(), ..Default::default() }))
+        };
+        let debut = Instant::now();
+        let a = |ms| debut + Duration::from_millis(ms);
+        assert_eq!((appli.garder_la_saisie(a(0)), appli.echeance_du_brouillon()), (None, None), "rien d'écrit");
+
+        appli.coller("Bon");
+        assert_eq!(appli.garder_la_saisie(a(0)), None);
+        assert_eq!(appli.echeance_du_brouillon(), Some(a(2000)));
+        // Taper encore ne repousse pas l'échéance.
+        appli.coller("jour");
+        assert_eq!(appli.garder_la_saisie(a(1900)), None);
+        assert_eq!(appli.garder_la_saisie(a(2000)), garde("Bonjour"));
+        assert_eq!((appli.garder_la_saisie(a(9000)), appli.echeance_du_brouillon()), (None, None), "déjà gardé");
+
+        // Envoyé : ce qui était gardé s'efface.
+        let Some(Action::Suite(suite)) = appli.touche(touche(KeyCode::Enter)) else { panic!("envoi attendu") };
+        assert_eq!(suite.first(), garde("").as_ref());
+
+        // Effacé, ou session perdue avant l'échéance : elle ne reste pas.
+        for perdre in [r#"{"kind": "ready", "userId": "@agent:exemple.fr", "displayName": "Agent"}"#, PERDUE] {
+            appli.coller("encore");
+            appli.garder_la_saisie(a(10_000));
+            assert!(appli.echeance_du_brouillon().is_some());
+            appli.recevoir("session", perdre);
+            if perdre != PERDUE {
+                appli.touche(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+            }
+            assert_eq!((appli.garder_la_saisie(a(20_000)), appli.echeance_du_brouillon()), (None, None));
+        }
+    }
+
+    const PERDUE: &str = r#"{"kind": "loggedOut", "error": "trousseau", "kept": true}"#;
 }

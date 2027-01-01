@@ -14,6 +14,7 @@ import { readSettings } from "./settings";
 /** Ce que l'app demande à la page, et ce que la page dit à l'app (`appel/page.rs`). */
 const HANGUP = "fr.gouv.social.alpaga.raccroche";
 const FACT = "fr.gouv.social.alpaga.";
+const DISCARDED = "fr.gouv.social.alpaga.cle_ecartee";
 
 async function start(): Promise<void> {
   const settings = readSettings(location.hash);
@@ -61,6 +62,17 @@ async function start(): Promise<void> {
     settings,
     service,
     knows: (other) => keys.knows(other),
+    discarded: (user, device) => keys.discarded(user, device),
+    // Le nom posé sur le salon, et non celui que la bibliothèque compose en anglais sans lui.
+    room: () => room.currentState.getStateEvents("m.room.name", "")?.getContent<{ name?: string }>().name,
+  });
+  // Le moteur dit quelle clé il n'a pas laissée passer, pour que la vignette le dise.
+  widget.on(`action:${DISCARDED}`, (request: CustomEvent<{ data?: { user?: unknown; device?: unknown; motif?: unknown } }>) => {
+    request.preventDefault();
+    const { user, device, motif } = request.detail.data ?? {};
+    if (typeof user === "string" && typeof device === "string") keys.discard(user, device, motif);
+    void widget.transport.reply(request.detail as never, {});
+    render();
   });
   // L'app demande de raccrocher : elle ferme l'onglet quand on lui a répondu.
   widget.on(`action:${HANGUP}`, (request: CustomEvent) => {
