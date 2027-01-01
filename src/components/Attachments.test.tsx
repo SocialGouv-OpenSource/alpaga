@@ -60,10 +60,17 @@ async function show(m: Message, otherServer: boolean) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   engine.calls = [];
   forgetVerdicts();
 });
-afterEach(async () => act(async () => root.unmount()));
+// Un message déjà montré se réécrit 100 ms plus tard (`notify`) : arrêté ici, il ne part pas après la
+// fin du fichier, la fenêtre de jsdom déjà démontée (« window is not defined », #1787).
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
 
 describe("hors Tchap", () => {
   beforeEach(() => {

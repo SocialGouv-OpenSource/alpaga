@@ -1,33 +1,11 @@
 // Image en grand (#781) : ← et →, ou deux boutons, passent aux images voisines du canal
 // sans refermer la vue ; + − et 0, ou deux boutons, zooment ; l'auteur et la date s'affichent.
 // Zoomée, l'image défile avec les quatre flèches (#882). Chaque cran de zoom annonce son
-// niveau (#883).
+// niveau (#883). L'image tient en entier dans la scène, et le bandeau laisse leur place aux
+// boutons de la fenêtre du Mac (#1738).
 import type { Locator } from "@playwright/test";
+import { joindreImages } from "../images";
 import { expect, guetter, ouvrirDemo, test } from "../outils";
-
-/** Joint des images PNG faites à la volée, d'une couleur chacune, par le champ du trombone. */
-async function joindreImages(zone: Locator, noms: string[]) {
-  await zone.locator('input[type="file"]').evaluate(async (champ: HTMLInputElement, liste) => {
-    const transfert = new DataTransfer();
-    for (const [i, nom] of liste.entries()) {
-      const toile = document.createElement("canvas");
-      toile.width = 320;
-      toile.height = 200;
-      const dessin = toile.getContext("2d");
-      if (!dessin) throw new Error("pas de toile");
-      dessin.fillStyle = i ? "#3060c0" : "#c03030";
-      dessin.fillRect(0, 0, 320, 200);
-      const png = await new Promise<Blob>((ok) => toile.toBlob((b) => ok(b as Blob), "image/png"));
-      transfert.items.add(new File([png], nom, { type: "image/png" }));
-    }
-    champ.files = transfert.files;
-    champ.dispatchEvent(new Event("change", { bubbles: true }));
-  }, noms);
-  // Les fichiers n'entrent dans la zone de saisie qu'après leur lecture (`attachFiles`). Une
-  // Entrée pressée avant ne trouve rien à envoyer, et l'essai attendait 30 s une image jamais
-  // partie (#1034) : on attend donc de les y voir.
-  for (const nom of noms) await expect(zone.getByRole("button", { name: `Retirer ${nom}` })).toBeVisible();
-}
 
 test("passer d'une image à l'autre et zoomer, sans refermer la vue", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
@@ -157,4 +135,52 @@ test("chaque cran de zoom annonce le niveau (#883)", async ({ page, depart }) =>
 
   await page.keyboard.press("Escape");
   await expect(vue).toHaveCount(0);
+});
+
+for (const [forme, nom, largeur, hauteur] of [
+  ["haute", "haute.png", 1170, 2532],
+  ["large", "large.png", 3200, 900],
+] as const) {
+  test(`une image plus ${forme} que la fenêtre se voit en entier (#1738)`, async ({ page, depart }) => {
+    await ouvrirDemo(page, depart);
+    const zone = page.getByRole("main");
+    await joindreImages(zone, [nom], { largeur, hauteur });
+    await zone.getByRole("textbox", { name: /^Message dans / }).press("Enter");
+    await zone.getByRole("button", { name: `Ouvrir ${nom}` }).click();
+    const vue = page.getByRole("dialog", { name: nom });
+    // L'image entière a remplacé la vignette, de même taille dans la démo : mesurée avant, la
+    // vignette pouvait disparaître sous la mesure.
+    const image = vue.locator(".viewer-stage img");
+    await expect(image).toHaveCount(1);
+    await expect.poll(() => image.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(largeur);
+
+    const cadre = await image.boundingBox();
+    const scene = await vue.locator(".viewer-stage").boundingBox();
+    if (!cadre || !scene) throw new Error("image ou scène invisible");
+    expect(cadre.x).toBeGreaterThanOrEqual(scene.x);
+    expect(cadre.y).toBeGreaterThanOrEqual(scene.y);
+    expect(cadre.x + cadre.width).toBeLessThanOrEqual(scene.x + scene.width);
+    expect(cadre.y + cadre.height).toBeLessThanOrEqual(scene.y + scene.height);
+    // Réduite, pas écrasée : elle garde ses proportions.
+    expect(cadre.width / cadre.height).toBeCloseTo(largeur / hauteur, 1);
+  });
+}
+
+test("Mac : le bandeau commence après les boutons de la fenêtre (#1738)", async ({ page, depart }) => {
+  test.skip(!depart.includes("mac"), "Ailleurs que sur Mac, la fenêtre garde sa barre de titre.");
+  await ouvrirDemo(page, depart);
+  const zone = page.getByRole("main");
+  await joindreImages(zone, ["bleu.png"]);
+  await zone.getByRole("textbox", { name: /^Message dans / }).press("Enter");
+  // La visionneuse couvre les boutons dessinés par `?mac` ; macOS, lui, pose les vrais dessus.
+  const feux = await page.locator(".topbar-lights").boundingBox();
+  await zone.getByRole("button", { name: "Ouvrir bleu.png" }).click();
+  const bandeau = page.getByRole("dialog", { name: "bleu.png" }).locator(".viewer-bar");
+  const avatar = await bandeau.locator("> *").first().boundingBox();
+  const auteur = await bandeau.locator(".viewer-who").boundingBox();
+  if (!feux || !avatar || !auteur) throw new Error("bandeau ou boutons invisibles");
+  expect(avatar.x).toBeGreaterThanOrEqual(feux.x + feux.width);
+  expect(auteur.x).toBeGreaterThanOrEqual(feux.x + feux.width);
+  // À leur hauteur, à 2 px près.
+  expect(Math.abs(avatar.y + avatar.height / 2 - (feux.y + feux.height / 2))).toBeLessThanOrEqual(2);
 });

@@ -4,7 +4,7 @@
 // lien ; la salle arrive, il n'en bouge pas — jamais vers « Fermer ».
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Message } from "../lib/types";
 
 window.matchMedia ??= ((media: string) => ({
@@ -32,13 +32,20 @@ const epingles = (items: Message[]) =>
 const champ = () => document.getElementById("visio-link");
 
 beforeEach(async () => {
+  vi.useFakeTimers();
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   document.body.innerHTML = "<div></div>";
   root = createRoot(document.body.firstElementChild!);
   setState({ modalRoom: CANAL, pins: {} });
   await act(async () => root.render(<VisioDialog />));
 });
-afterEach(() => act(async () => root.unmount()));
+// Une phrase déjà dite se réécrit 100 ms plus tard (`announce`) : arrêtée ici, elle ne part pas après
+// la fin du fichier, la fenêtre de jsdom déjà démontée (« window is not defined », #1787).
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
 
 it("ouverte avant les épinglés : rien ne propose de lancer, le focus est au champ du lien et y reste", async () => {
   expect(bouton("Lancer une réunion Visio")).toBeUndefined();

@@ -18,6 +18,8 @@ import {
   getState,
   inTeam,
   knownThreads,
+  teamsWithUnreadThreads,
+  threadsTeam,
   unreadThreadCount,
   loadedMessages,
   notifyLevels,
@@ -176,6 +178,7 @@ describe("fils et « Mes fils »", () => {
   // $r2 : fil lancé par soi ; $r3 : fil où l'on a répondu, avec des réponses
   // non lues ; $r5 : fil d'un autre, sans participation.
   const base = state({
+    teamId: OTHER_TEAM,
     channels: [channel({ id: room, unreadThreads: ["$r3"] })],
     timelines: {
       [room]: timeline([
@@ -222,6 +225,97 @@ describe("fils et « Mes fils »", () => {
     expect(knownThreads(others, "all").filter((t) => t.fresh).map((t) => t.root.eventId)).toEqual(["$r5", "$r3"]);
     expect(unreadThreadCount(state({ ...others, threadsFilter: "mine" }))).toBe(1);
     expect(unreadThreadCount(state({ ...others, threadsFilter: "all" }))).toBe(1);
+  });
+});
+
+describe("fils de l’équipe ouverte (#1643)", () => {
+  const [projets, reseau] = [team("!projets:exemple.org", "Projets"), team("!reseau:exemple.org", "Réseau")];
+  const [suivi, cables, seul, bob] = ["!suivi:exemple.org", "!cables:exemple.org", "!seul:exemple.org", "!bob:exemple.org"];
+  // Un fil lancé par soi, avec des réponses non lues, dans chaque canal ; et, dans deux équipes,
+  // un fil d'un autre, sans participation.
+  const rooms = [
+    channel({ id: suivi, teamIds: [projets.id], unreadThreads: ["$suivi", "$suivi-autre"] }),
+    channel({ id: cables, teamIds: [reseau.id], unreadThreads: ["$cables", "$cables-autre"] }),
+    channel({ id: bob, kind: "dm", peer: "@bob:exemple.org", unreadThreads: ["$bob"] }),
+  ];
+  const mine = (eventId: string, ts: number) => message({ eventId, ts, own: true, thread: thread(1, ts) });
+  const other = (eventId: string, ts: number) => message({ eventId, ts, thread: thread(1, ts) });
+  const two = state({
+    teams: [projets, reseau],
+    teamId: projets.id,
+    channels: rooms,
+    replaced: [],
+    timelines: {
+      [suivi]: timeline([mine("$suivi", 100), other("$suivi-autre", 90)]),
+      [cables]: timeline([mine("$cables", 200), other("$cables-autre", 190)]),
+      [bob]: timeline([mine("$bob", 300)]),
+    },
+    participated: [],
+    seenThreads: {},
+    threadsRead: {},
+  });
+  const ids = (s: State, filter: "mine" | "all") => knownThreads(s, filter).map((t) => t.root.eventId);
+  const there = (s: State) => [...teamsWithUnreadThreads(s)].sort();
+
+  it("« Mes fils » et « Tous les fils » : l’équipe ouverte et les conversations privées, rien d’une autre équipe", () => {
+    expect(ids(two, "mine")).toEqual(["$bob", "$suivi"]);
+    expect(ids(two, "all")).toEqual(["$bob", "$suivi", "$suivi-autre"]);
+    const next = state({ ...two, teamId: reseau.id });
+    expect(ids(next, "mine")).toEqual(["$bob", "$cables"]);
+    expect(ids(next, "all")).toEqual(["$bob", "$cables", "$cables-autre"]);
+  });
+
+  it("la liste du serveur suit la même règle", () => {
+    const root = { ...mine("$serveur", 400), own: false };
+    const s = state({ ...two, participated: [{ roomId: cables, root, unread: true }] });
+    expect(ids(s, "mine")).not.toContain("$serveur");
+    expect(ids(state({ ...s, teamId: reseau.id }), "mine")).toContain("$serveur");
+  });
+
+  it("la pastille compte ce que « Mes fils » montre ; le point va aux autres équipes seulement", () => {
+    expect(unreadThreadCount(two)).toBe(2);
+    expect(there(two)).toEqual([reseau.id]);
+    expect(there(state({ ...two, teamId: reseau.id }))).toEqual([projets.id]);
+  });
+
+  it("n’allume aucun point : un fil lu, un fil où l’on n’a pas participé, un canal en sourdine, un canal des deux équipes", () => {
+    const cable = (over: Partial<Channel>) => state({ ...two, channels: [rooms[0], channel({ ...rooms[1], ...over }), rooms[2]] });
+    expect(there(cable({ unreadThreads: [] }))).toEqual([]);
+    expect(there(cable({ unreadThreads: ["$cables-autre"] }))).toEqual([]);
+    expect(there(cable({ notify: "mute" }))).toEqual([]);
+    expect(there(cable({ teamIds: [projets.id, reseau.id] }))).toEqual([]);
+  });
+
+  it("les canaux sans équipe ont leur place, « Autres canaux », et son point", () => {
+    const s = state({
+      ...two,
+      channels: [...rooms, channel({ id: seul, unreadThreads: ["$seul"] })],
+      timelines: { ...two.timelines, [seul]: timeline([mine("$seul", 50)]) },
+    });
+    expect(ids(s, "mine")).not.toContain("$seul");
+    expect(there(s)).toEqual([reseau.id, OTHER_TEAM].sort());
+    expect(ids(state({ ...s, teamId: OTHER_TEAM }), "mine")).toEqual(["$bob", "$seul"]);
+  });
+
+  it("les fils d’un canal remplacé suivent sa nouvelle version, même s’il n’était dans aucune équipe (#1139)", () => {
+    const s = state({
+      ...two,
+      replaced: [channel({ id: seul, replacedBy: suivi })],
+      timelines: { ...two.timelines, [seul]: timeline([mine("$ancien", 50)]) },
+    });
+    expect(ids(s, "mine")).toEqual(["$bob", "$suivi", "$ancien"]);
+    expect(ids(state({ ...s, teamId: reseau.id }), "mine")).not.toContain("$ancien");
+  });
+
+  it("l’écran dit l’équipe dès qu’il y en a deux ; avec une seule, tous les fils y sont et rien n’est à dire", () => {
+    expect(threadsTeam(two)?.name).toBe("Projets");
+    const one = state({ ...two, teams: [projets], channels: [rooms[0], rooms[2]] });
+    expect(threadsTeam(one)).toBeNull();
+    expect(there(one)).toEqual([]);
+    // Sans aucune équipe, « Mes canaux » est seule : même règle.
+    const none = state({ ...two, teams: [], teamId: OTHER_TEAM, channels: [channel({ ...rooms[0], teamIds: [] })] });
+    expect(threadsTeam(none)).toBeNull();
+    expect(ids(none, "mine")).toEqual(["$suivi"]);
   });
 });
 

@@ -16,6 +16,7 @@ import type {
   DigestSource,
   DigestState,
   DoNotDisturb,
+  DirectDraft,
   Draft,
   Engine,
   MediaVerdict,
@@ -199,6 +200,12 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
  * marquée non lue à la main, sans message à lire, pour voir son point (#491).
  */
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
+
+/**
+ * `?reponse-fil` dans l'adresse (essais, maquettes) : #café a une nouvelle réponse dans un fil où
+ * l'on n'a pas participé, pour voir son point (#1740).
+ */
+const THREAD_REPLY = typeof location !== "undefined" && new URLSearchParams(location.search).has("reponse-fil");
 
 /**
  * `?envoi-lent` dans l'adresse (essais, maquettes) : un message met deux secondes à entrer dans
@@ -445,7 +452,7 @@ function joinedChannels(): Channel[] {
     channel({ id: "veille", name: "veille-numérique", kind: "invite", topic: "Lectures et veille partagées, hors de tout espace", memberCount: 6 }),
     channel({ id: "dm-ml", peer: "@ml:demo", name: "Marie Lefèvre", kind: "dm", favourite: true, unread: true, mentions: 1, order: 1 }),
     channel({ id: "dm-kb", peer: "@kb:demo", name: "Karim Benali", kind: "dm", order: 2 }),
-    channel({ id: "dm-grp", name: "Sophie Martin, Luc Petit", kind: "group", memberCount: 3, order: 3 }),
+    channel({ id: "dm-grp", name: "Sophie Martin, Luc Petit", kind: "group", memberCount: 3, order: 3, unreadThreads: ["$e1"] }),
     channel({ id: "dm-nh", peer: "@nh:demo", name: "Nadia Haddad", kind: "dm", order: 4 }),
   ];
 }
@@ -795,6 +802,8 @@ function seedMessages(): Record<string, Message[]> {
       },
     ],
     "dm-ml": [message("d1", "ml", "10:20", "Tu as cinq minutes pour un point sur la migration ?")],
+    // Un fil dans une conversation privée : il se voit depuis toutes les équipes (#1643).
+    "dm-grp": [message("e1", "sm", "09:30", "Je termine le compte rendu de l’atelier. Qui veut le parcourir ?")],
     // Deux positions partagées depuis Tchap (#782, #892) : celle d’un téléphone, avec sa
     // précision, puis un lieu choisi sur la carte, sans précision.
     "dm-nh": [
@@ -830,6 +839,10 @@ function seedReplies(): Record<string, Message[]> {
       message("x1r1", "me", "09:55", "Je regarde après le point de 10 h."),
       message("x1r2", "lp", "11:20", "Merci pour la relecture, les deux remarques sont corrigées."),
     ],
+    $e1: [
+      message("e1r1", "me", "09:36", "Moi, envoyez-le quand il est prêt."),
+      message("e1r2", "lp", "10:50", "Lu, rien à redire de mon côté."),
+    ],
     $f2: [
       message("f2r1", "tg", "10:52", "Oui, avec VoiceOver : les sections sont bien annoncées."),
       message("f2r2", "me", "10:55", "Parfait, merci !"),
@@ -844,6 +857,8 @@ function seedReplies(): Record<string, Message[]> {
 
 /** Brouillons de la démo, dans l’onglet du navigateur. */
 const DEMO_DRAFTS_KEY = "alpaga.demo.drafts";
+/** Ceux des conversations directes pas encore créées (#1655), à part comme dans le moteur. */
+const DEMO_DIRECT_KEY = "alpaga.demo.directDrafts";
 
 /**
  * Brouillons de la démo (#317). Dans un navigateur, ils durent le temps de l’onglet
@@ -866,6 +881,29 @@ function demoDrafts() {
       kept = draft?.text.trim() ? { ...others, [key(roomId, threadRoot)]: draft } : others;
       try {
         tab?.setItem(DEMO_DRAFTS_KEY, JSON.stringify(kept));
+      } catch {
+        // Stockage de l’onglet indisponible : ils restent en mémoire.
+      }
+    },
+  };
+}
+
+/** Premiers messages commencés de la démo (#1655), gardés comme les autres brouillons. */
+function demoDirectDrafts() {
+  const tab = !isTauri() && typeof sessionStorage !== "undefined" ? sessionStorage : null;
+  let kept: DirectDraft[] = [];
+  try {
+    kept = JSON.parse(tab?.getItem(DEMO_DIRECT_KEY) ?? "[]") as DirectDraft[];
+  } catch {
+    // Illisibles : la démo repart sans.
+  }
+  return {
+    list: () => kept,
+    save: (person: Person, text: string | null) => {
+      kept = kept.filter((draft) => draft.person.userId !== person.userId);
+      if (text?.trim()) kept = [...kept, { person, text }];
+      try {
+        tab?.setItem(DEMO_DIRECT_KEY, JSON.stringify(kept));
       } catch {
         // Stockage de l’onglet indisponible : ils restent en mémoire.
       }
@@ -1274,6 +1312,8 @@ export function createDemoBackend(): Backend {
   const upgrade = REPLACED ? replacedChannels() : null;
   if (upgrade) channels.push(upgrade[0]);
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
+  const cafe = channels.find((c) => c.id === "cafe");
+  if (THREAD_REPLY && cafe) Object.assign(cafe, { unreadThreads: ["$fil-cafe"], unreadThreadTs: { "$fil-cafe": Date.now() } });
   const browseOnly = browseOnlyChannels();
   if (upgrade) browseOnly.push(upgrade[1]);
   /** Personnes ignorées par le compte de démo (#783). */
@@ -1302,6 +1342,7 @@ export function createDemoBackend(): Backend {
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
   const drafts = demoDrafts();
+  const directDrafts = demoDirectDrafts();
   let notificationPrefs: NotificationPrefs = {
     enabled: true,
     sound: true,
@@ -2238,6 +2279,8 @@ export function createDemoBackend(): Backend {
     },
     draftLoad: async (roomId, threadRoot) => drafts.load(roomId, threadRoot),
     draftSave: async (roomId, threadRoot, draft) => drafts.save(roomId, threadRoot, draft),
+    directDrafts: async () => directDrafts.list(),
+    directDraftSave: async (person, text) => directDrafts.save(person, text),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
         .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")

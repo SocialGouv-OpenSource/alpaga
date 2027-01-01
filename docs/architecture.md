@@ -93,7 +93,7 @@ L’interface appelle le moteur par `invoke` ; chaque commande est une fonction 
 | Pièces jointes | `media_scan`, `media_image`, `media_save`, `media_reveal`, `media_upload_limit`, `media_send` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
 | Messages enregistrés | `saved_list`, `saved_add`, `saved_remove`, `saved_import` |
-| Brouillons | `draft_load`, `draft_save` |
+| Brouillons | `draft_load`, `draft_save`, `direct_drafts`, `direct_draft_save` |
 | Synthèse | `digest_state`, `digest_configure`, `digest_request_key`, `digest_disable`, `digest_seen`, `digest_room_include`, `digest_room_dismiss`, puis, pour une exécution (#1021), `digest_run_now`, `digest_preview`, `digest_models` (`matrix/digest.rs`) ; aucune ne reçoit de clé. Les trois dernières n’agissent que sur le bureau : sur le téléphone, elles rendent un refus. Dans la seule fenêtre de confirmation de l’adresse, `plugin:digest-confirm\|pending` et `plugin:digest-confirm\|decide` (`digest_confirm.rs`) |
 | Épinglés (visio, signets) | `pin_link`, `set_pinned` |
 | Fils | `threads_participated`, `threads_refresh` |
