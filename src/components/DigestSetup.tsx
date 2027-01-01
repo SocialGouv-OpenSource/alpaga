@@ -15,6 +15,7 @@ import {
   DEFAULT_DAILY,
   draftChanged,
   draftModel,
+  engineRefusal,
   keyBlocker,
   megabytes,
   offeredChannels,
@@ -469,6 +470,7 @@ function EngineBlock() {
   const status = useRef<HTMLParagraphElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const { state, download } = engine;
+  const refusal = engineRefusal(state);
   const installed = !!state?.installed;
   const downloading = !!download;
   const failed = !!state?.supported && !installed && !downloading && engine.error !== null;
@@ -499,11 +501,9 @@ function EngineBlock() {
     <div ref={box} style={held === null ? undefined : { minHeight: held }}>
       <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Moteur de synthèse (iterion)</h3>
       {!state && engine.error === null && <p style={{ margin: 0 }}>Recherche du moteur de synthèse (iterion)…</p>}
-      {state && !state.supported && (
+      {refusal !== null && (
         <div className="note warn">
-          <span>
-            {"Ce système n’a pas de moteur de synthèse (iterion)\u00a0: la Synthèse ne peut pas y être activée."}
-          </span>
+          <span>{refusal}</span>
         </div>
       )}
       {state?.supported && !installed && !failed && (

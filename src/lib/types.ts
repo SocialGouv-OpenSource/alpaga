@@ -855,6 +855,8 @@ export interface Engine {
   /** Taille du téléchargement, en octets. */
   size: number;
   installed: boolean;
+  /** Pourquoi ce système, qui a un moteur, ne peut pas le lancer ; `supported` est alors faux. */
+  refusal?: string;
 }
 
 /** Avancée du téléchargement du moteur de synthèse, en octets. */

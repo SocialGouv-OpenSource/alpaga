@@ -352,14 +352,21 @@ export const scheduleBlocker = (draft: DigestDraft): string | null =>
     ? "Choisissez l’heure de la synthèse."
     : null;
 
-const NO_SUPPORT = "Ce système n’a pas de moteur de synthèse (iterion)\u00a0: la Synthèse ne peut pas y être activée.";
+/** Pourquoi la Synthèse ne peut pas être activée ici, d’après le moteur ; `null` : elle le peut. */
+export function engineRefusal(engine: Engine | null): string | null {
+  if (!engine || engine.supported) return null;
+  return engine.refusal
+    ? `${engine.refusal} La Synthèse ne peut pas être activée sur ce système.`
+    : "Ce système n’a pas de moteur de synthèse (iterion)\u00a0: la Synthèse ne peut pas y être activée.";
+}
+
 const NOT_INSTALLED =
   "Le moteur de synthèse (iterion) n’est pas encore téléchargé\u00a0: attendez la fin de son téléchargement, ou relancez-le à l’étape 2.";
 
 /** Ce qui empêche de quitter cette étape de l’assistant, ou d’activer à la dernière ; `null` : rien. */
 export function stepBlocker(step: number, draft: DigestDraft, engine: DigestEngine, digest: DigestState): string | null {
   if (step === 0) return draft.consent ? null : "Cochez la case pour continuer.";
-  if (step === 1) return engine.state && !engine.state.supported ? NO_SUPPORT : serviceBlocker(draft, digest);
+  if (step === 1) return engineRefusal(engine.state) ?? serviceBlocker(draft, digest);
   if (step === 2) return scopeBlocker(draft);
   if (step === 4) return briefBlocker(draft);
   if (step === 5) {

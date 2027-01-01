@@ -2112,6 +2112,18 @@ describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné
     expect(document.activeElement).toBe(field("Adresse du service"));
   });
 
+  it("un système qui ne sait pas confiner le moteur (#1316) : l'assistant dit pourquoi à l'étape du service, et rien ne se télécharge", async () => {
+    await start(OFFERED, { supported: false, version: "1.0.0", size: 0, installed: false, refusal: "Il faut un système plus récent." });
+    await click(consentBox());
+    await click(button("Suivant"));
+    await flush();
+    const why = "Il faut un système plus récent. La Synthèse ne peut pas être activée sur ce système.";
+    expect(document.querySelector(".note.warn")?.textContent).toBe(why);
+    expect(engineStatus()).toBeNull();
+    expect(button("Suivant").disabled).toBe(true);
+    expect(engine.installs).toHaveLength(0);
+  });
+
   it("réglages, la Synthèse activée, son moteur à télécharger de nouveau : il part seul à l'ouverture", async () => {
     await start(ENABLED, ABSENT);
     expect(engine.installs).toHaveLength(1);

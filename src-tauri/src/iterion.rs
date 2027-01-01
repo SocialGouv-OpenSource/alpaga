@@ -17,8 +17,9 @@
 //! (`iterion/desktop/workflow.rs`), s'y ajoutent l'adresse du service de
 //! modèles et sa clé, qu'iterion ne reçoit que par cet environnement, et un
 //! dossier de travail où il écrit en clair ce qu'il lit, effacé après chaque
-//! lancement. Rien ne le confine pour autant : il tourne avec les droits de
-//! l'agent. Ce qui protège, c'est que seul le binaire épinglé tourne.
+//! lancement. Sous Linux, il tourne dans un bac du système
+//! (`iterion/desktop/confine.rs`). Sous Windows et sur Mac, rien ne le confine
+//! encore : ce qui protège, c'est que seul le binaire épinglé tourne.
 //!
 //! Bureau seulement : ni iOS ni Android ne lancent un second programme.
 
@@ -56,11 +57,14 @@ pub struct Engine {
     /// Octets à télécharger ; zéro sans moteur pour ce système.
     pub size: u64,
     pub installed: bool,
+    /// Pourquoi ce système, qui a un moteur, ne peut pas le lancer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<&'static str>,
 }
 
 impl Engine {
     fn unsupported() -> Self {
-        Self { supported: false, version: pin::VERSION, size: 0, installed: false }
+        Self { supported: false, version: pin::VERSION, size: 0, installed: false, refusal: None }
     }
 }
 
@@ -77,11 +81,7 @@ struct Progress {
 pub async fn iterion_state(app: AppHandle) -> Result<Engine, String> {
     // Il ne sert qu'à la synthèse : éteinte, il n'est pas proposé.
     #[cfg(desktop)]
-    let state = if crate::matrix::digest::AVAILABLE {
-        desktop::root(&app).map(|root| desktop::state(&root, desktop::current()))
-    } else {
-        Ok(Engine::unsupported())
-    };
+    let state = if crate::matrix::digest::AVAILABLE { desktop::state_for(&app) } else { Ok(Engine::unsupported()) };
     #[cfg(mobile)]
     let state: anyhow::Result<Engine> = {
         let _ = &app;
@@ -135,6 +135,11 @@ mod desktop {
     /// Lancer un workflow dans un dossier de travail, et lire son issue (#1021).
     pub(crate) mod workflow;
 
+    /// Lancer iterion dans le bac de processus du système (ADR 0003). Seul Linux
+    /// en a un pour l'instant ; Windows (#1310) et Mac (#1315) le lancent sans.
+    #[cfg_attr(not(target_os = "linux"), path = "unconfined.rs")]
+    mod confine;
+
     /// Les versions publiées d'iterion.
     const RELEASES: &str = "https://github.com/iterion-cloud/iterion/releases/download";
     /// En-tête du téléchargement : il dit qui lit, sans rien du compte.
@@ -161,20 +166,11 @@ mod desktop {
     /// Événement de l'interface : avancement du téléchargement.
     const PROGRESS: &str = "iterion-progress";
     /// Ce qu'iterion reçoit de l'environnement d'Alpaga : de quoi trouver le
-    /// système, ses certificats et le mandataire du poste. Rien d'autre ne
-    /// passe, pas même `PATH` : il lui sert à lancer `git` dans son dossier.
-    const PASSED: &[&str] = &[
-        "SYSTEMROOT",
-        "WINDIR",
-        "TEMP",
-        "TMP",
-        "HTTPS_PROXY",
-        "HTTP_PROXY",
-        "NO_PROXY",
-        "ALL_PROXY",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-    ];
+    /// système et ses certificats. Rien d'autre ne passe. Ni `PATH`, qui lui sert
+    /// à lancer `git` dans son dossier ; ni le mandataire du poste, qu'il ne suit
+    /// pas pour joindre un service de modèles, et dont l'adresse peut porter un
+    /// mot de passe.
+    const PASSED: &[&str] = &["SYSTEMROOT", "WINDIR", "TEMP", "TMP", "SSL_CERT_FILE", "SSL_CERT_DIR"];
 
     /// Un téléchargement à la fois : le second appel attend, puis trouve le moteur déjà là.
     static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -210,12 +206,23 @@ mod desktop {
         root.join(ENGINES).join(version_dir()).join(asset.name)
     }
 
+    /// Le moteur de ce poste, tel que l'interface le montre.
+    pub fn state_for(app: &AppHandle) -> Result<Engine> {
+        Ok(offered(&root(app)?, current(), confine::refusal()))
+    }
+
+    /// Un système qui ne sait pas confiner iterion n'a pas de moteur, même
+    /// installé : la page dit pourquoi, et ne télécharge rien.
+    fn offered(root: &Path, asset: Option<&Asset>, refusal: Option<&'static str>) -> Engine {
+        if refusal.is_some() { Engine { refusal, ..Engine::unsupported() } } else { state(root, asset) }
+    }
+
     /// Installé : un fichier de la bonne taille est là. Son empreinte est lue
     /// à l'installation, pas ici : la calculer prend une demi-seconde.
-    pub fn state(root: &Path, asset: Option<&Asset>) -> Engine {
+    fn state(root: &Path, asset: Option<&Asset>) -> Engine {
         let Some(asset) = asset else { return Engine::unsupported() };
         let installed = fs::metadata(binary(root, asset)).is_ok_and(|file| file.is_file() && file.len() == asset.size);
-        Engine { supported: true, version: VERSION, size: asset.size, installed }
+        Engine { supported: true, version: VERSION, size: asset.size, installed, refusal: None }
     }
 
     /// Le moteur de ce poste, installé, vérifié, et qui répond.
@@ -233,13 +240,23 @@ mod desktop {
                 let _ = handle.emit(PROGRESS, Progress { downloaded, total });
             }
         };
-        ready(&root, asset, &source, progress).await?;
+        ready(&root, asset, &source, confine::refusal(), progress).await?;
         tracing::info!("iterion {VERSION} prêt");
         Ok(state(&root, Some(asset)))
     }
 
     /// Le binaire de `asset` installé tel qu'épinglé, et qui répond sur ce poste.
-    async fn ready(root: &Path, asset: &Asset, source: &Source, progress: impl FnMut(u64, u64)) -> Result<PathBuf> {
+    /// Avec un `refusal` du système, rien n'est téléchargé.
+    async fn ready(
+        root: &Path,
+        asset: &Asset,
+        source: &Source,
+        refusal: Option<&'static str>,
+        progress: impl FnMut(u64, u64),
+    ) -> Result<PathBuf> {
+        if let Some(refusal) = refusal {
+            bail!(refusal);
+        }
         let path = install(root, asset, source, progress).await?;
         answers(&path).await?;
         Ok(path)
@@ -524,7 +541,8 @@ mod desktop {
         let dir = binary.parent().context("dossier d'iterion")?;
         let mut command = command(binary, dir)?;
         command.arg("--version");
-        tauri::async_runtime::spawn_blocking(move || run(command, CHECK_TIMEOUT))
+        let bounds = confine::Bounds::version(binary);
+        tauri::async_runtime::spawn_blocking(move || run(command, &bounds, CHECK_TIMEOUT))
             .await
             .context("lancement d'iterion")?
     }
@@ -595,15 +613,27 @@ mod desktop {
         .collect()
     }
 
-    /// Lance la commande et attend sa fin, `limit` au plus, puis la fermeture
+    /// Lance la commande dans les bornes `bounds` et attend sa fin
+    /// ([`finish`]). Bloquant.
+    fn run(mut command: Command, bounds: &confine::Bounds, limit: Duration) -> Result<Output> {
+        watched(&mut command);
+        finish(confine::spawn(command, bounds)?, limit)
+    }
+
+    /// De quoi suivre et arrêter ce que `command` lancera : ses sorties dans
+    /// des tuyaux et, sur Mac et Linux, son propre groupe de processus, pour
+    /// l'arrêter avec ses descendants.
+    fn watched(command: &mut Command) {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+    }
+
+    /// Attend la fin de `child` ([`watched`]), `limit` au plus, puis la fermeture
     /// de ses sorties, `LINGER` au plus : au-delà, iterion est arrêté, avec
     /// ceux de ses descendants restés dans son groupe de processus (sous
     /// Windows, iterion seul). Bloquant.
-    fn run(mut command: Command, limit: Duration) -> Result<Output> {
-        // Mac et Linux : son propre groupe de processus, pour l'arrêter avec ses descendants.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("lancement d'iterion")?;
+    fn finish(mut child: std::process::Child, limit: Duration) -> Result<Output> {
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         let started = Instant::now();
@@ -724,6 +754,12 @@ mod desktop {
         };
 
         use super::*;
+
+        /// [`super::run`] hors du bac : ces essais portent sur l'attente et l'arrêt.
+        fn run(mut command: Command, limit: Duration) -> Result<Output> {
+            watched(&mut command);
+            finish(command.spawn().context("lancement d'iterion")?, limit)
+        }
 
         /// SHA-384 de « abc », le vecteur d'essai de FIPS 180.
         const ABC: &str =
@@ -969,11 +1005,31 @@ mod desktop {
             assert_eq!(left, ["autre-moteur".to_owned(), "iterion-fichier".to_owned(), version_dir()]);
         }
 
+        /// Un système qui ne sait pas confiner iterion : le moteur, même là, n'est
+        /// pas proposé, la page reçoit la raison, et rien n'est demandé au réseau.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn sans_bac_possible_rien_n_est_telecharge_et_la_raison_est_dite() {
+            let dir = Dir::new("sans-bac");
+            let (_server, source) = serving(b"abc", 200, 0).await;
+            let refused = ready(&dir.0, &ESSAI, &source, Some("pas de bac"), |_, _| {}).await.unwrap_err();
+            assert_eq!(refused.to_string(), "pas de bac");
+            assert_eq!(files(&dir.0), Vec::<String>::new());
+            let place = binary(&dir.0, &ESSAI);
+            fs::create_dir_all(place.parent().unwrap()).unwrap();
+            fs::write(&place, b"abc").unwrap();
+            assert!(offered(&dir.0, Some(&ESSAI), None).installed);
+            let refused = offered(&dir.0, Some(&ESSAI), Some("pas de bac"));
+            assert_eq!(refused, Engine { refusal: Some("pas de bac"), ..Engine::unsupported() });
+            // La page ne reçoit le champ qu'avec une raison.
+            assert_eq!(serde_json::to_value(&refused).unwrap()["refusal"], "pas de bac");
+            assert!(serde_json::to_value(Engine::unsupported()).unwrap().get("refusal").is_none());
+        }
+
         #[test]
         fn l_etat_dit_installe_a_la_bonne_taille_seulement() {
             let dir = Dir::new("etat");
-            assert_eq!(state(&dir.0, None), Engine { supported: false, version: VERSION, size: 0, installed: false });
-            let absent = Engine { supported: true, version: VERSION, size: 3, installed: false };
+            assert_eq!(state(&dir.0, None), Engine::unsupported());
+            let absent = Engine { supported: true, version: VERSION, size: 3, installed: false, refusal: None };
             assert_eq!(state(&dir.0, Some(&ESSAI)), absent);
             let place = binary(&dir.0, &ESSAI);
             fs::create_dir_all(place.parent().unwrap()).unwrap();
@@ -1010,7 +1066,7 @@ mod desktop {
                 .into_iter()
                 .map(|(name, _)| name.to_string_lossy().into_owned())
                 .collect();
-            assert_eq!(names, ["SystemRoot", "https_proxy", "SSL_CERT_FILE"]);
+            assert_eq!(names, ["SystemRoot", "SSL_CERT_FILE"]);
         }
 
         #[test]
@@ -1486,13 +1542,30 @@ mod desktop {
             let dir = Dir::new("ne-se-lance-pas");
             // Trois octets conformes à l'épinglage de l'essai, mais qui ne sont pas un programme.
             let (_server, source) = serving(b"abc", 200, 1).await;
-            let refused = ready(&dir.0, &ESSAI, &source, |_, _| {}).await.unwrap_err();
+            let refused = ready(&dir.0, &ESSAI, &source, None, |_, _| {}).await.unwrap_err();
             // Linux et Windows refusent de lancer un fichier qui n'est pas un programme. Le Mac le
             // confie à /bin/sh, qui ne le comprend pas : c'est sa réponse qui est refusée.
             let expected =
                 if cfg!(target_os = "macos") { "ne répond pas comme la version" } else { "lancement d'iterion" };
             assert!(format!("{refused:#}").contains(expected), "{refused:#}");
             assert_eq!(files(&dir.0), [".env", "iterion-essai"]);
+        }
+
+        /// `--version` se demande aussi dans le bac : un faux iterion répond, sans
+        /// pouvoir écrire hors de son dossier.
+        #[cfg(target_os = "linux")]
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn la_version_se_demande_dans_le_bac() {
+            let (inside, outside) = (Dir::new("bac-dedans"), Dir::new("bac-dehors"));
+            let trace = outside.0.join("trace");
+            let script = format!("echo x > '{}'\necho répond\n", trace.display());
+            let engine = workflow::tests::fake_engine(&inside.0, &script);
+            assert!(Command::new(&engine).output().unwrap().status.success());
+            fs::remove_file(&trace).expect("témoin : hors du bac, la trace s'écrit");
+
+            let output = version(&engine).await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "répond\n");
+            assert!(!trace.exists(), "iterion a écrit hors de son dossier");
         }
 
         /// Le vrai chemin : GitHub, le binaire épinglé de ce poste, puis son
@@ -1506,7 +1579,7 @@ mod desktop {
             // iterion dit sur sa sortie d'erreur chaque adresse de mandataire qu'il trouve dans un `.env`.
             fs::write(dir.0.join(".env"), "HTTPS_PROXY=http://mandataire.invalid:1\n").unwrap();
             let asset = current().expect("un binaire épinglé pour ce poste");
-            let installed = ready(&dir.0, asset, &github().unwrap(), |_, _| {}).await.unwrap();
+            let installed = ready(&dir.0, asset, &github().unwrap(), None, |_, _| {}).await.unwrap();
             assert!(state(&dir.0, Some(asset)).installed);
             // Le témoin : lancée sans la barrière, à la même profondeur, cette version
             // d'iterion lit bien ce `.env` et le dit. Sans lui, l'essai ne prouverait rien.
