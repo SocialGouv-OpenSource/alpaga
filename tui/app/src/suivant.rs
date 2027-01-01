@@ -173,6 +173,27 @@ mod tests {
         assert_eq!(ouvert(&appli), Some("!beta"), "depuis la liste, le dernier ouvert");
     }
 
+    /// « Se déconnecter ? » se referme quand un canal s'ouvre, par Ctrl+G comme
+    /// par Ctrl+K : le « o » qui suit s'écrit dans le message.
+    #[test]
+    fn la_question_de_deconnexion_se_referme() {
+        for par_son_nom in [false, true] {
+            let mut appli = appli(&["!beta"]);
+            appli.touche(KeyCode::Char('d').into());
+            assert!(appli.confirmer_deconnexion);
+            if par_son_nom {
+                appli.touche(ctrl('k'));
+                appli.coller("beta");
+                appli.touche(KeyCode::Enter.into());
+            } else {
+                appli.touche(ctrl('g'));
+            }
+            assert_eq!(ouvert(&appli), Some("!beta"));
+            assert_ne!(appli.touche(KeyCode::Char('o').into()), Some(Action::Deconnexion));
+            assert_eq!(appli.brouillon, "o");
+        }
+    }
+
     /// Une modification commencée ne se perd pas sur une touche.
     #[test]
     fn une_modification_en_cours() {

@@ -1770,6 +1770,8 @@ impl Appli {
 
     /// Referme tout ce qui est ouvert par-dessus la liste et les canaux.
     pub(crate) fn fermer_les_fenetres(&mut self) {
+        // Sinon un « o » écrit ensuite dans un message déconnecterait.
+        self.confirmer_deconnexion = false;
         self.aller = None;
         self.recherche = None;
         self.fils = None;
