@@ -13,18 +13,19 @@ de description à la version publiée.
 
 ## À venir
 
-## 0.4.33 — 1 janvier 2027
+## 0.4.33 — 1er janvier 2027
 
-- Dans un canal dont vous avez remonté l’historique, les nouveaux messages s’affichent plus vite. <!-- #1496 -->
-- « Mes fils » se remplit sans que vous ayez à ouvrir vos canaux un à un : Alpaga y cherche parmi les 100 fils les plus récents de chaque canal. <!-- #1751 -->
-- Dans la version terminal, vos messages arrivent dans l'ordre où vous les envoyez, et un message refusé revient dans la saisie. <!-- #1755 -->
-- Dans la version terminal, « Fils » ne montre que les fils de l'équipe ouverte et de vos conversations privées ; avec Tab, vous passez à l'équipe suivante. <!-- #1757 -->
-- Sous Windows, avec le Narrateur, vous pouvez de nouveau taper dans « Aller à ou rechercher » (Ctrl K). <!-- #1758 -->
-- Dans la version terminal, vous pouvez corriger un mot au milieu de votre message, avec les flèches gauche et droite. <!-- #1769 -->
-- Sur ordinateur, un petit point signale un canal où un fil auquel vous n'avez pas participé a reçu de nouvelles réponses. <!-- #1770 -->
-- Dans la version terminal, une phrase vous prévient quand la connexion est coupée et que les nouveaux messages n'arrivent plus. <!-- #1771 -->
-- Dans la version terminal, choisissez un message, puis « o » ouvre son lien, « c » copie son texte et « l » copie le lien vers ce message. <!-- #1778 -->
-- Si une partie d’Alpaga rencontre une erreur, le reste continue de fonctionner, et « Réessayer » la réaffiche. <!-- #1782 -->
+- **Fils de discussion.** « Mes fils » se remplit sans que vous ayez à ouvrir vos canaux un à un : Alpaga y cherche parmi les 100 fils les plus récents de chaque canal.
+  - Sur ordinateur comme au téléphone, un petit point signale un canal où un fil auquel vous n’avez pas participé a reçu de nouvelles réponses.
+- **Images.** Une image ouverte en grand se voit en entier, même plus haute que la fenêtre, sur ordinateur comme au téléphone. Sur Mac, les boutons de la fenêtre ne recouvrent plus le nom du fichier.
+- **Recherche.** Sous Windows, avec le Narrateur, vous pouvez de nouveau taper dans « Aller à ou rechercher » (Ctrl K).
+- **Longs canaux.** Dans un canal dont vous avez remonté l’historique, les nouveaux messages s’affichent plus vite.
+- **En cas d’erreur.** Si une partie d’Alpaga rencontre une erreur, le reste continue de fonctionner, et « Réessayer » la réaffiche.
+- **Version terminal.** Choisissez un message, puis « o » ouvre son lien, « c » copie son texte et « l » copie le lien vers ce message.
+  - Vous pouvez corriger un mot au milieu de votre message, avec les flèches gauche et droite.
+  - « Fils » ne montre que les fils de l’équipe ouverte et de vos conversations privées ; avec Tab, vous passez à l’équipe suivante.
+  - Vos messages arrivent dans l’ordre où vous les envoyez, et un message refusé revient dans la saisie.
+  - Une phrase vous prévient quand la connexion est coupée et que les nouveaux messages n’arrivent plus.
 
 ## 0.4.32 — 31 décembre 2026
 
