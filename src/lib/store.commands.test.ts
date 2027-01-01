@@ -591,13 +591,12 @@ describe("commandes « / » (#742)", () => {
   describe("« @room » dans un grand canal (#1827)", () => {
     /** Le canal ouvert, à `memberCount` membres, avec ou sans le droit de prévenir tout le monde. */
     const grand = (memberCount: number, canMentionRoom?: boolean) =>
-      store.setState((s) => ({
-        channels: s.channels.map((c) => (c.id === ROOM ? { ...c, memberCount } : c)),
-        mentionable:
-          canMentionRoom === undefined
-            ? {}
-            : { [ROOM]: { people: [], canMentionRoom, loadedAt: Date.now(), version: s.membersVersion } },
-      }));
+      store.setState((s) => {
+        const mentionable: typeof s.mentionable = {};
+        if (canMentionRoom !== undefined)
+          mentionable[ROOM] = { people: [], canMentionRoom, loadedAt: Date.now(), version: s.membersVersion };
+        return { channels: s.channels.map((c) => (c.id === ROOM ? { ...c, memberCount } : c)), mentionable };
+      });
     const demande = () => getState().modal === "notify-room";
 
     it("demande avant d’envoyer ; « Annuler » laisse le texte, « Envoyer » l’envoie une fois", async () => {
