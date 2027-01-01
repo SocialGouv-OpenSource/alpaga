@@ -162,6 +162,13 @@ const ARRIVALS = typeof location !== "undefined" && new URLSearchParams(location
 const ARRIVAL_EVERY = 4000;
 
 /**
+ * `?lectures` dans l'adresse (essais, maquettes) : peu après chaque message qu'on envoie dans un
+ * canal, tous ceux qui s'étaient arrêtés plus haut le lisent (#1683).
+ */
+const READING_ON = typeof location !== "undefined" && new URLSearchParams(location.search).has("lectures");
+const READ_AFTER = 800;
+
+/**
  * `?refus-notifications` dans l'adresse (essais, maquettes) : Tchap refuse le réglage des
  * notifications d'un canal, pour voir l'erreur de la fenêtre « Notifications de … » (#500).
  */
@@ -1535,6 +1542,16 @@ export function createDemoBackend(): Backend {
   };
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
+  /** Tous ceux qui s'étaient arrêtés plus haut lisent jusqu'au dernier message. */
+  const readUpTo = (roomId: string) => {
+    const list = messages[roomId] ?? [];
+    const readers = list.flatMap((m) => m.readers);
+    messages[roomId] = list.map((m, i) => {
+      const here = i === list.length - 1 ? readers : [];
+      return { ...m, readers: here, readersCount: here.length };
+    });
+    emitTimeline(roomId, null);
+  };
 
   if (PASSING_CALL) {
     [1, 2, 0].forEach((participants, i) =>
@@ -1900,6 +1917,7 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+      if (READING_ON && !threadRoot) window.setTimeout(() => readUpTo(roomId), READ_AFTER);
     },
     sendEmote: async (roomId, threadRoot, body) => {
       const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body), kind: "emote", ts: Date.now() };
