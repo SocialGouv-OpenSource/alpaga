@@ -1170,6 +1170,41 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
     assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
 }
 
+/// Sur Tchap, sans verdict de l'antivirus, rien ne se télécharge : le proxy ne
+/// répond pas, et le clic qui suffit hors Tchap (#1724) est refusé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_jointe_refusee_sans_verdict_sur_tchap() {
+    let server = mock_server().await;
+    server.mock_versions().ok().mount().await;
+    Mock::given(path_regex(r"/media_proxy/.*/example\.org/"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"/media/(download|thumbnail)/example\.org/"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
+        .expect(0)
+        .named("fichier téléchargé sans verdict")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let service = &bench.service;
+    service.antivirus.remember_file("$photo:example.org", "mxc://example.org/photo", "photo.png", true);
+    service.antivirus.remember_playable("$vocal:example.org", "mxc://example.org/vocal", "vocal.ogg");
+
+    for id in ["$photo:example.org", "$vocal:example.org"] {
+        assert!(service.media_scan(id.to_owned()).await.is_err(), "verdict rendu sans antivirus : {id}");
+        assert!(service.media_accept(id.to_owned()).is_err(), "clic accepté sur Tchap : {id}");
+        assert!(service.media_save(id.to_owned()).await.is_err(), "enregistré sans verdict : {id}");
+    }
+    assert!(service.message_image("$photo:example.org", false).await.is_err());
+    assert!(service.message_image("$photo:example.org", true).await.is_err());
+    assert!(service.media_play("$vocal:example.org".to_owned()).await.is_err());
+}
+
 /// Une pièce jointe saine s'enregistre dans Téléchargements, sans écraser un
 /// fichier existant ; une pièce jointe refusée, jamais. « Afficher dans le
 /// dossier » ne connaît que les fichiers enregistrés pendant la session.
