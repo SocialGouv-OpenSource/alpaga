@@ -638,6 +638,17 @@ export interface OutgoingFile {
 export type SendOutcome = "sent" | "uncleaned";
 
 /** Une version d’un message (#965) : son texte d’origine, ou celui d’une modification. */
+/** Le message visé par un lien (#1814) : ce que montre sa carte. */
+export interface LinkedMessage {
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  /** Début du texte, sur une ligne et sans marques, ou ce qu’est le message (« Image »). */
+  excerpt: string;
+  ts: number;
+  threadRoot: string | null;
+}
+
 export interface MessageVersion {
   eventId: string;
   ts: number;
@@ -981,6 +992,11 @@ export interface Backend {
   reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
   /** Les versions d’un message modifié (#965), de la plus récente à celle d’origine. Lues sur le serveur. */
   messageVersions(roomId: string, eventId: string): Promise<MessageVersion[]>;
+  /**
+   * Le message visé par un lien (#1814) ; rien s’il n’y a rien à montrer (canal pas rejoint, message
+   * supprimé, illisible ou d’une personne ignorée). Refusé si le serveur n’a pas répondu.
+   */
+  linkedMessage(roomId: string, eventId: string): Promise<LinkedMessage | null>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   /** Crée un sondage dans le canal (#637), au format de Tchap. */

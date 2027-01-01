@@ -29,7 +29,7 @@ import {
   stripReplyFallback,
 } from "../lib/format";
 import { focusIsLost } from "../lib/focus";
-import { RichBody, type MessageLink } from "../lib/markdown";
+import { RichBody, type MessageLink, type MessageTarget } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import {
   channelById,
@@ -65,6 +65,7 @@ import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
+import { LinkedMessages } from "./LinkedMessages";
 import { LinkPreviews } from "./LinkPreviews";
 import { PollCard } from "./Polls";
 import {
@@ -118,9 +119,11 @@ const FILE_LABEL: Record<string, string> = { image: "Image", file: "Fichier", vi
 const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 
 function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string; threadRoot: string | null }) {
-  // Sous le texte : les cartes de la Suite numérique, puis les aperçus joints par l’expéditeur (#16).
-  const after = (links: MessageLink[]) => (
+  // Sous le texte : les messages visés par ses liens (#1814), les cartes de la Suite numérique, puis
+  // les aperçus joints par l’expéditeur (#16).
+  const after = (links: MessageLink[], targets: MessageTarget[]) => (
     <>
+      <LinkedMessages targets={targets} />
       {cards(links)}
       <LinkPreviews eventId={m.eventId} previews={m.linkPreviews} />
     </>

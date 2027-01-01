@@ -1956,6 +1956,14 @@ export function createDemoBackend(): Backend {
       if (VERSIONS_REFUSED) throw new Error("Tchap ne répond pas.");
       return demoVersions[eventId] ?? [{ eventId, ts: target.ts, body: target.body, original: true }];
     },
+    linkedMessage: async (roomId, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target || target.kind === "redacted") return null;
+      const { sender, senderName, senderAvatar, ts } = target;
+      const excerpt = quotePreview(target.body).split(/\s+/).join(" ").slice(0, 200);
+      const threadRoot = Object.keys(replies).find((root) => replies[root].includes(target)) ?? null;
+      return { sender, senderName, senderAvatar, excerpt, ts, threadRoot };
+    },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
       const source = findMessage(roomId, eventId);

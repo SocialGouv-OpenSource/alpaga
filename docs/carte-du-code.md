@@ -175,7 +175,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Message vocal | essais de `capture.rs` et `uploads.rs` | `VoiceRecorder.test.ts` | `bureau/message-vocal.spec.ts` |
 | Lecteur des sons et des vidéos (`MediaPlayer.tsx`) | | `format.test.ts` | `bureau/lecture-media.spec.ts`, `telephone/lecteur.spec.ts`, `telephone/media-illisible.spec.ts` |
 | Aller à une date | les essais de `dates.rs` | `commands.test.ts` | `bureau/aller-a-une-date.spec.ts` |
-| Carte du message visé par un lien (#1814) | les essais de `linked.rs` | | |
+| Carte du message visé par un lien (#1814) | les essais de `linked.rs` | `components/LinkedMessages.test.tsx` | `commun/lien-vers-un-message.spec.ts` |
 | Sondages | `polls_tests.rs` | | `telephone/sondage.spec.ts` |
 | Rappels | `reminders_tests.rs` | | `bureau/parcours.spec.ts`, `telephone/rappels.spec.ts` |
 | Aller au message depuis une couche du téléphone : enregistrés, rappels, épinglés (#1538) | | `store.layers.test.ts` (l’interface d’un téléphone, les épinglés compris) ; le panneau qui reste au bureau, dans `store.timelines.test.ts` | `telephone/actions-message.spec.ts`, `telephone/rappels.spec.ts` |
