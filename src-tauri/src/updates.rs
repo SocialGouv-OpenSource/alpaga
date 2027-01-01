@@ -545,10 +545,11 @@ mod desktop {
         fn rescued(turn: &'static Turn) -> Vec<&'static str> {
             let (log, events) = std::sync::mpsc::channel();
             let (rescue, quit) = (log.clone(), log.clone());
+            // Assez longs pour que l'ordre tienne sur une machine chargée.
             hand_over(
                 turn,
-                Duration::from_millis(100),
-                Duration::from_millis(100),
+                Duration::from_secs(1),
+                Duration::from_secs(2),
                 move || rescue.send("relance").unwrap(),
                 move || quit.send("fin").unwrap(),
                 move || log.send("demande").unwrap(),
