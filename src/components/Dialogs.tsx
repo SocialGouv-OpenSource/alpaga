@@ -4106,6 +4106,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
       [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
       [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
+      [[key("⌘ ⇧ V", "Ctrl Maj V")], "Coller sans mise en forme"],
       [["@"], "Mentionner quelqu’un"],
       [[":pou"], "Proposer des emojis, ici 👍"],
     ],

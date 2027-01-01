@@ -29,6 +29,7 @@ import { focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
+import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
   addMention,
   attachFiles,
@@ -161,6 +162,8 @@ export function Composer({
   const typedCode = useRef<{ start: number; query: string; erased: boolean } | null>(null);
   /** Changement en cours par `retype` : onChange ne le retransforme pas. */
   const retyping = useRef(false);
+  /** ⌘⇧V, Ctrl Maj V vient d’être tapé : le collage qui suit reste brut (#1775). */
+  const pastePlain = useRef(false);
 
   // Fichiers joints (#146) : dans un canal ou un fil, pas pendant une modification.
   const canAttach = Boolean(roomId) && !inPlace && !editing;
@@ -331,6 +334,20 @@ export function Composer({
     setValue(el.value);
     setCursor(caret);
     typedCode.current = null;
+  };
+
+  /**
+   * Un tableau ou un texte mis en forme, collé, devient du Markdown (#1775). Le texte brut entre
+   * d’abord, puis le Markdown le remplace : une annulation rend le texte brut, une seconde l’enlève.
+   */
+  const pasteRich = (el: HTMLTextAreaElement, html: string, text: string) => {
+    const { selectionStart: from, selectionEnd: to, value: before } = el;
+    const rich = inFence(before.slice(0, from)) ? null : richPaste(html);
+    if (!rich) return false;
+    if (text) retype(el, from, to, text);
+    retype(el, from, text ? from + text.length : to, insertion(rich, before.slice(0, from), before.slice(to)));
+    if (live && !editing) noteTyping(live, el.value);
+    return true;
   };
 
   /** Le blanc qui vient d’être tapé suit-il un raccourci ? Celui-ci devient son emoji. */
@@ -581,6 +598,7 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+    pastePlain.current = e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v";
     if (suggesting) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -863,9 +881,21 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
+            const data = e.clipboardData;
+            const html = data.getData("text/html");
+            const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
+            const bare = pastePlain.current;
+            pastePlain.current = false;
+            // Un tableur met aussi une image de ses cellules dans le presse-papiers : le texte suffit.
+            const cells = !!text.trim() && /<table[\s>]/i.test(html);
             // Une image collée (⌘V) se joint au message.
-            const pasted = [...(e.clipboardData?.files ?? [])];
-            if (!canAttach || !pasted.length) return;
+            const pasted = cells ? [] : [...data.files];
+            if (!pasted.length) {
+              // ⌘⇧V, Ctrl Maj V : le texte brut, que le navigateur colle lui-même.
+              if (html && !bare && pasteRich(e.currentTarget, html, text)) e.preventDefault();
+              return;
+            }
+            if (!canAttach) return;
             e.preventDefault();
             void attachFiles(draftKey, pasted);
           }}
