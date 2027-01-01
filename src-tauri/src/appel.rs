@@ -898,11 +898,11 @@ pub async fn join(
     // Avant que la page ne lise le salon : un arrivant doit y être connu.
     // Raccrochée ou déconnectée pendant l'attente : la personne n'est plus dans cet appel,
     // aucun onglet ne s'ouvre.
-    if !service.call_follow(&widget_id, &prepared.room, || held(&widget_id)).await {
+    let Some(session_over) = service.call_follow(&widget_id, &prepared.room, || held(&widget_id)).await else {
         take(&widget_id);
         tracing::info!("appel : non ouvert : quitté pendant son ouverture");
         return Err("L’appel a été quitté pendant son ouverture.".into());
-    }
+    };
 
     let opening = Opening {
         integration: &CALL_TAB,
@@ -941,14 +941,25 @@ pub async fn join(
     // De la page au pilote : une demande à la fois, une entrée attendant le serveur.
     let tab = Tab { app: app.clone(), widget_id: widget_id.clone() };
     let from_page = tauri::async_runtime::spawn(to_driver(tab, inbox));
+    // Toute fin de session raccroche. Posée en dernier : finie avant, elle est déjà dite.
+    let session = tauri::async_runtime::spawn({
+        let (app, widget_id) = (app.clone(), widget_id.clone());
+        async move {
+            // Rien ne s'envoie sur ce canal : il se ferme avec la session.
+            let _ = session_over.await;
+            tracing::info!("appel : session finie, on raccroche");
+            finish(&app, &widget_id);
+        }
+    });
     let mut guard = CALL.lock().unwrap();
     match guard.as_mut().filter(|call| call.widget_id == widget_id) {
-        Some(call) => call.tasks = vec![to_page, driver, from_page],
+        Some(call) => call.tasks = vec![to_page, driver, from_page, session],
         // Onglet déjà refermé.
         None => {
             to_page.abort();
             driver.abort();
             from_page.abort();
+            session.abort();
             // Raccroché entre l'attente et l'ouverture : l'onglet ne reste pas sans appel.
             if guard.is_none() {
                 drop(guard);
@@ -1532,8 +1543,9 @@ async fn close(app: AppHandle, call: Call) {
     tracing::info!("appel : fin (présences à retirer par le moteur : {})", call.progress.seats.len());
     coque::close(&app, CALL_TAB.key);
     let service = app.state::<Arc<MatrixService>>().inner().clone();
-    service.call_unfollow(&call.widget_id).await;
     end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, LEAVE_DELAY).await;
+    // En dernier : une session qui finit tient son verrou, les tâches ne l'attendent pas.
+    service.call_unfollow(&call.widget_id).await;
 }
 
 type Tasks = Vec<tauri::async_runtime::JoinHandle<()>>;

@@ -20,7 +20,9 @@ use matrix_sdk::{
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use super::SessionOver;
 use crate::matrix::{
+    SessionState,
     messages_tests::{ROOM, session_with_room},
     rooms_tests::sync,
     session_tests::{Bench, FauxServeur, mock_server, sans_reponse_commune, user_id},
@@ -38,6 +40,10 @@ struct Fake {
     arrived: Arc<AtomicBool>,
     /// La prochaine demande trouve sa position oubliée.
     forgets: Arc<AtomicBool>,
+    /// Le serveur refuse le jeton : session fermée ailleurs, ou compte désactivé.
+    revoked: Arc<AtomicBool>,
+    /// Le serveur ne répond plus qu'en panne.
+    down: Arc<AtomicBool>,
 }
 
 fn event(kind: &str, id: &str, sender: &str, content: Value) -> Value {
@@ -64,9 +70,18 @@ async fn fake() -> (Fake, Bench) {
     sans_reponse_commune(&server).await;
     let (arrived, forgets) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let (now, forgotten) = (arrived.clone(), forgets.clone());
+    let (revoked, down) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (refused, failing) = (revoked.clone(), down.clone());
     Mock::given(method("POST"))
         .and(path(SLIDING_SYNC))
         .respond_with(move |request: &Request| {
+            if refused.load(Ordering::SeqCst) {
+                let error = json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "" });
+                return ResponseTemplate::new(401).set_body_json(error);
+            }
+            if failing.load(Ordering::SeqCst) {
+                return ResponseTemplate::new(503);
+            }
             let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
             if body["conn_id"] == "room-list" && forgotten.swap(false, Ordering::SeqCst) {
                 let error = json!({ "errcode": "M_UNKNOWN_POS", "error": "" });
@@ -85,7 +100,7 @@ async fn fake() -> (Fake, Bench) {
         .mount(server.server())
         .await;
     let bench = session_with_room(&server).await;
-    let fake = Fake { server, arrived, forgets };
+    let fake = Fake { server, arrived, forgets, revoked, down };
     // La préparation a ouvert le canal : chaque essai part d'un canal que l'on ne regarde pas.
     bench.service.timeline_close(ROOM.into(), None).await;
     follows(&fake, &[]).await;
@@ -223,7 +238,7 @@ async fn slow_members(fake: &Fake, delay: Duration) {
 }
 
 /// Entre dans l'appel à part, et n'en revient qu'une fois les membres demandés.
-async fn entering(fake: &Fake, bench: &Bench, held: &Arc<AtomicBool>) -> tokio::task::JoinHandle<bool> {
+async fn entering(fake: &Fake, bench: &Bench, held: &Arc<AtomicBool>) -> tokio::task::JoinHandle<Option<SessionOver>> {
     let asked = async || {
         let requests = fake.server.server().received_requests().await.unwrap_or_default();
         requests.iter().filter(|request| request.url.path().ends_with("/members")).count()
@@ -248,7 +263,7 @@ async fn raccrocher_pendant_l_ouverture_n_ouvre_rien_et_ne_garde_rien() {
     // Raccrocher : l'appel est retiré, puis son abonnement.
     held.store(false, Ordering::SeqCst);
     bench.service.call_unfollow("w").await;
-    assert!(!entry.await.unwrap());
+    assert!(entry.await.unwrap().is_none());
     follows(&fake, &[]).await;
 }
 
@@ -257,7 +272,7 @@ async fn raccrocher_pendant_l_ouverture_n_ouvre_rien_et_ne_garde_rien() {
 async fn un_appel_deja_retire_ne_garde_pas_l_abonnement() {
     let (fake, bench) = fake().await;
     let room = room(&bench, ROOM).await;
-    assert!(!bench.service.call_follow("w", &room, || false).await);
+    assert!(bench.service.call_follow("w", &room, || false).await.is_none());
     follows(&fake, &[]).await;
 }
 
@@ -268,7 +283,7 @@ async fn une_fin_de_session_pendant_l_ouverture_n_ouvre_rien() {
     let held = Arc::new(AtomicBool::new(true));
     let entry = entering(&fake, &bench, &held).await;
     bench.service.clone().logout().await.unwrap();
-    assert!(!entry.await.unwrap());
+    assert!(entry.await.unwrap().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -278,6 +293,49 @@ async fn un_serveur_lent_a_donner_les_membres_ne_retient_pas_l_entree() {
     let held = Arc::new(AtomicBool::new(true));
     let entry = entering(&fake, &bench, &held).await;
     let entered = tokio::time::timeout(Duration::from_secs(9), entry).await;
-    assert!(entered.expect("l'entrée attend encore les membres").unwrap());
+    assert!(entered.expect("l'entrée attend encore les membres").unwrap().is_some());
     follows(&fake, &[ROOM]).await;
+}
+
+/// Entre dans l'appel, et rend ce qui dit la fin de la session.
+async fn followed(bench: &Bench) -> SessionOver {
+    let room = room(bench, ROOM).await;
+    bench.service.call_follow("w", &room, || true).await.unwrap()
+}
+
+async fn told(over: SessionOver) {
+    let told = tokio::time::timeout(Duration::from_secs(15), over).await;
+    assert!(told.expect("l'appel n'apprend pas la fin de la session").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn la_deconnexion_dit_la_fin_de_session_a_l_appel() {
+    let (_fake, bench) = fake().await;
+    let over = followed(&bench).await;
+    bench.service.clone().logout().await.unwrap();
+    told(over).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn un_jeton_refuse_par_le_serveur_dit_la_fin_de_session_a_l_appel() {
+    let (fake, bench) = fake().await;
+    let over = followed(&bench).await;
+    fake.revoked.store(true, Ordering::SeqCst);
+    told(over).await;
+    // L'appel l'apprend avant que la fin de session soit achevée.
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !matches!(bench.service.session_state(), SessionState::LoggedOut { .. }) {
+        assert!(Instant::now() < deadline, "pas revenu à la connexion");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn une_panne_du_serveur_ne_met_pas_fin_a_l_appel() {
+    let (fake, bench) = fake().await;
+    let mut over = followed(&bench).await;
+    fake.down.store(true, Ordering::SeqCst);
+    assert!(tokio::time::timeout(Duration::from_secs(3), &mut over).await.is_err());
+    fake.down.store(false, Ordering::SeqCst);
+    assert!(tokio::time::timeout(Duration::from_secs(1), &mut over).await.is_err());
 }
