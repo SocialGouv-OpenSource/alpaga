@@ -7,12 +7,14 @@ import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "..
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
 import { openExternal } from "../lib/links";
+import { DOWN_BANNER } from "../lib/panne";
 import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
   announce,
   channelById,
   channelTitle,
+  chooseDigestModel,
   copyChannelLink,
   declineInvite,
   directKey,
@@ -35,6 +37,8 @@ import {
   openModal,
   openThread,
   railTeams,
+  openDigestSetup,
+  requestDigestKey,
   runDigest,
   send,
   sendFirstMessage,
@@ -87,7 +91,7 @@ function SessionBanner() {
         <div className="banner">
           <IconAlert />
           <span style={{ flex: 1 }}>
-            Connexion au serveur Tchap perdue : les nouveaux messages n’arrivent plus. Alpaga réessaie de lui-même.
+            {DOWN_BANNER[syncDown]}
           </span>
         </div>
       )}
@@ -362,7 +366,9 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
   const markedFrom = useStore((s) => s.unreadFrom[c.id] ?? null);
   const readMarker = markedFrom ?? timeline?.readMarker ?? null;
   const { from, more } = newMessagesLine({
-    items: timeline?.items ?? [],
+    // Un canal rouvert montre d’abord des messages gardés, sans les nouveaux : le repère se
+    // cherche dans la réponse du moteur (#1489).
+    items: timeline && !timeline.loading ? timeline.items : [],
     atStart: timeline?.atStart ?? false,
     readMarker,
     unread: markedFrom ? Number.MAX_SAFE_INTEGER : unread,
@@ -615,6 +621,10 @@ function DigestView() {
         >
           Actualiser
         </button>
+        {/* Une icône : avec « Actualiser », un second libellé sortirait d’une fenêtre de 320 px. */}
+        <button type="button" className="icon-btn icon-btn-lg" aria-label="Réglages" title="Réglages" onClick={openDigestSetup}>
+          <IconSettings />
+        </button>
       </header>
       <SessionBanner />
       {/* L’échec, dit tout de suite ; les synthèses déjà écrites restent dessous. */}
@@ -624,6 +634,18 @@ function DigestView() {
             <IconAlert />
             {/* Le texte vient du service du modèle : sans espace, il est coupé où il faut. */}
             <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{status.text}</span>
+            {/* La clé se saisit dans la fenêtre de confirmation, que le moteur ouvre. */}
+            {status.needsKey && (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={() => void requestDigestKey()}>
+                {digest.pendingAddress !== null ? "Rouvrir la fenêtre de confirmation" : "Saisir la clé…"}
+              </button>
+            )}
+            {/* Le modèle se choisit dans les réglages, qui demandent aussitôt la liste au service. */}
+            {status.needsModel && (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={chooseDigestModel}>
+                Choisir un modèle…
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -643,8 +665,18 @@ function DigestView() {
  * courant (`day`) : la carte n’est redessinée que pour une autre synthèse (`id`, `ts`), un autre
  * « Nouvelle » ou un autre jour, pas à chaque état reçu du moteur.
  */
-const DigestCard = memo(
-  function DigestCard({ entry, fresh }: { entry: DigestEntry; fresh: boolean; day: string }) {
+export const DigestCard = memo(
+  function DigestCard({
+    entry,
+    fresh,
+    still = false,
+  }: {
+    entry: DigestEntry;
+    fresh: boolean;
+    day: string;
+    /** Synthèse d’essai (#1023) : ses sources se lisent sans s’ouvrir. */
+    still?: boolean;
+  }) {
     const titleId = `synthese-${useId()}`;
     return (
       // Focalisable sans être un arrêt du clavier : « ↓ N nouvelles synthèses » y mène le focus.
@@ -660,7 +692,7 @@ const DigestCard = memo(
         </h2>
         <div className="card-meta">
           {coverage(entry)}, {period(entry)}
-          {entry.truncated && " · des messages ont été laissés de côté, faute de place"}
+          {entry.truncated && " · des messages sont restés hors de la synthèse"}
         </div>
         {groupItems(entry.items).map((group) => (
           <div key={group.importance}>
@@ -691,6 +723,7 @@ const DigestCard = memo(
                           ts={source.ts}
                           body={clip(source.excerpt, EXCERPT_MAX)}
                           onOpen={() => void goToMessage(source.roomId, source.eventId, source.threadRoot)}
+                          still={still}
                         />
                       ))}
                     </div>
@@ -705,6 +738,7 @@ const DigestCard = memo(
   },
   (before, after) =>
     before.fresh === after.fresh &&
+    before.still === after.still &&
     before.day === after.day &&
     before.entry.id === after.entry.id &&
     before.entry.ts === after.entry.ts,
@@ -979,11 +1013,28 @@ export function Main() {
           ) : (
             <>
               <div className="spinner" style={{ margin: "0 auto 16px" }} />
-              <p>Chargement de vos salons…</p>
+              <ChargementSalons />
             </>
           )}
         </div>
       )}
     </main>
   );
+}
+
+/**
+ * « Chargement de vos salons… », au lancement, tant que la liste n’est pas arrivée (RGAA 7.5,
+ * #1474). La phrase est dite par la région `status` de l’app, déjà en place (`announce`) : une
+ * région montée en même temps que son texte n’est pas toujours lue, et l’élément visible n’en
+ * porte pas, pour ne pas risquer de la dire deux fois. Même remède que #1462.
+ *
+ * Dite seulement si l’attente dure : un lancement qui n’attend pas (la démo, des salons déjà
+ * là) reste silencieux.
+ */
+function ChargementSalons() {
+  useEffect(() => {
+    const dit = window.setTimeout(() => announce("Chargement de vos salons…"), 500);
+    return () => window.clearTimeout(dit);
+  }, []);
+  return <p>Chargement de vos salons…</p>;
 }

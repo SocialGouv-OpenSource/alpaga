@@ -6,7 +6,7 @@ import { Main } from "./components/Main";
 import { Sidebar, stepChannel, TeamRail } from "./components/Navigation";
 import { RightPanel } from "./components/RightPanel";
 import { RescueScreen } from "./components/Rescue";
-import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "./components/Welcome";
+import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, SyncingScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
 import { focusComposer } from "./lib/focus";
@@ -14,6 +14,7 @@ import { stepHistory, useChannelHistory } from "./lib/history";
 import { useHoverBarEscape } from "./lib/hoverbar";
 import {
   closeModal,
+  digestAsksBeforeLeaving,
   closeRhs,
   getState,
   mainLabel,
@@ -46,6 +47,7 @@ function useShortcuts() {
       if ((IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && e.key === "/") {
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "shortcuts") closeModal();
         else openModal("shortcuts");
         return;
@@ -53,6 +55,7 @@ function useShortcuts() {
       // Windows et Linux : « Réglages » à Ctrl+, comme ⌘, dans le menu du Mac (#636).
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "," && !IS_MAC) {
         e.preventDefault();
+        if (digestAsksBeforeLeaving()) return;
         openModal("appearance");
         return;
       }
@@ -94,6 +97,7 @@ function useShortcuts() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
       } else if (e.metaKey !== e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
@@ -101,6 +105,7 @@ function useShortcuts() {
         // ensemble, ⌃⌘F, sont le plein écran du Mac (#1219).
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "switcher") closeModal();
         else openModal("switcher", s.view === "channel" ? s.channelId : null);
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
@@ -165,7 +170,7 @@ export default function App() {
     case "loggingIn":
       return <WaitingBrowser homeserver={session.homeserver} url={session.url} />;
     case "syncing":
-      return <LoadingScreen text="Synchronisation de vos salons…" />;
+      return <SyncingScreen />;
     case "rescue":
       return <RescueScreen />;
     case "needsRecovery":

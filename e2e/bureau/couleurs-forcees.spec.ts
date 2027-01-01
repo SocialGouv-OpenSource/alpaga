@@ -65,6 +65,20 @@ for (const theme of ["light", "dark"] as const) {
       await expect(option).toHaveCSS("outline-color", choix);
     });
 
+    test("modèle désigné au clavier dans les réglages de la Synthèse", async ({ page, depart }) => {
+      await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}synthese`);
+      const choix = await couleurDuChoix(page);
+      await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Synthèse/ }).click();
+      await page.getByRole("main", { name: "Synthèse" }).getByRole("button", { name: "Réglages" }).click();
+      const fenetre = page.getByRole("dialog", { name: "Synthèse…" });
+      await fenetre.getByRole("button", { name: "Vérifier" }).click();
+      await fenetre.getByRole("combobox", { name: "Modèle" }).press("ArrowDown");
+      const option = fenetre.getByRole("option", { selected: true });
+      await expect(option).toBeVisible();
+      await expect(option).toHaveCSS("outline-style", "solid");
+      await expect(option).toHaveCSS("outline-color", choix);
+    });
+
     test("texte masqué : il reste masqué jusqu'au clic", async ({ page, depart }) => {
       await ouvrirDemo(page, depart);
       await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^migration-tchap(,|$)/ }).click();

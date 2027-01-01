@@ -157,7 +157,7 @@ mod tests {
     use super::*;
     use crate::matrix::{
         rooms_tests::{joined as joined_room, open_session, state, sync},
-        session_tests::{Bench, quiet_sliding_sync, user_id},
+        session_tests::{Bench, user_id},
     };
     use crate::model::RoomsUpdate;
 
@@ -292,7 +292,6 @@ mod tests {
         const NEW: &str = "!nouveau:localhost";
         let server = mock_server().await;
         server.mock_versions().ok().mount().await;
-        quiet_sliding_sync(&server).await;
         let bench = Bench::new();
         bench.store_session(&server.uri(), "base");
         bench.add_store("base");

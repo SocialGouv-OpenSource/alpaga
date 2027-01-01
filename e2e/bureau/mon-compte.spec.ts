@@ -180,6 +180,10 @@ test("identifiant et signature mail : copiés, et la copie est confirmée (#945)
   // L'aperçu de la signature : un lien vers soi sur Tchap, qui ne s'ouvre pas et n'arrête pas Tab.
   const lien = `https://matrix.to/#/${identifiant}`;
   const apercu = compte.getByLabel("Aperçu de la signature");
+  // Le conteneur est un groupe qui porte son nom, et son tableau n'est là que pour la
+  // mise en page : le lecteur d'écran ne l'annonce pas comme un tableau de données (#1473).
+  await expect(apercu).toHaveRole("group");
+  await expect(apercu.locator("table")).toHaveAttribute("role", "presentation");
   const liens = apercu.getByRole("link");
   await expect(liens.filter({ hasText: "Me contacter sur Tchap" })).toHaveAttribute("href", lien);
   expect(await liens.evaluateAll((tous) => tous.map((a) => (a as HTMLAnchorElement).tabIndex))).toEqual([-1, -1]);
@@ -203,6 +207,8 @@ test("identifiant et signature mail : copiés, et la copie est confirmée (#945)
     });
     // Devant le deux-points, une espace insécable.
     expect(copie.texte).toBe(`Me contacter sur Tchap\u00a0: ${lien}`);
+    // Le tableau de mise en page garde son rôle dans la copie (RGAA 5.3).
+    expect(copie.html).toContain('<table role="presentation"');
     expect(copie.html).toContain(`<a href="${lien}"`);
     expect(copie.html).toContain("Me contacter sur Tchap");
   }

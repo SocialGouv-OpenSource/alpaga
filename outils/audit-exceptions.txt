@@ -1,0 +1,15 @@
+# Exceptions de l'audit des failles Rust (cargo audit, `.github/workflows/audit.yml`).
+#
+# Une ligne par paquet, une version exacte à la fois :
+#   <avis> | <paquet>@<version> | <date de révision, AAAA-MM-JJ> | <motif>
+#
+# Une exception ne vaut que pour cet avis et cette version : la même faille dans une autre version
+# fait échouer l'audit. Elle vaut jusqu'à sa date comprise ; le lendemain, l'audit échoue de
+# nouveau et rouvre un ticket. On relit alors le motif, puis on corrige ou on repousse la date.
+#
+# Sur une PR, c'est la liste de main qui compte : une PR ne s'accorde pas d'exception à elle-même.
+# Mode d'emploi : docs/securite.md, « Failles connues des dépendances ».
+
+RUSTSEC-2026-0724 | zbus@4.4.0 | 2027-01-31 | Jamais compilé : cargo l'inscrit au Cargo.lock pour une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
+RUSTSEC-2026-0740 | zbus@4.4.0 | 2027-01-31 | Jamais compilé : cargo l'inscrit au Cargo.lock pour une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
+RUSTSEC-2026-0741 | zvariant@4.2.0 | 2027-01-31 | Jamais compilé : même chaîne que zbus@4.4.0, une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.

@@ -24,7 +24,7 @@ pub(crate) fn is_direction_control(c: char) -> bool {
 /// Caractère de mise en forme invisible (catégorie Unicode Cf, Unicode 16) :
 /// sens d'écriture, espaces sans chasse, marques. Les navigateurs les retirent
 /// aussi des noms de fichiers téléchargés.
-pub(crate) fn is_format(c: char) -> bool {
+pub fn is_format(c: char) -> bool {
     matches!(
         c as u32,
         0x00AD
@@ -53,7 +53,7 @@ pub(crate) fn is_format(c: char) -> bool {
 
 /// Séparateur de ligne ou de paragraphe (U+2028, U+2029) : il couperait un nom
 /// en deux lignes.
-pub(crate) fn is_line_separator(c: char) -> bool {
+pub fn is_line_separator(c: char) -> bool {
     matches!(c, '\u{2028}' | '\u{2029}')
 }
 

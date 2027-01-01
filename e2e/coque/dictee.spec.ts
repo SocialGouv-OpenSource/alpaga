@@ -5,7 +5,7 @@
 // noms existent.
 
 import { type Page } from "@playwright/test";
-import { expect, test } from "./outils";
+import { expect, pageMuette, test } from "./outils";
 
 /** L'option et le script, tels que l'app les passe à WebView2. */
 async function verrous(page: Page) {
@@ -36,7 +36,7 @@ for (const [quoi, verrou, type] of [
     const { option, script } = await verrous(page);
     const navigateur = await playwright.chromium.launch({ args: verrou === "option" ? [option] : [] });
     try {
-      const vierge = await navigateur.newPage();
+      const vierge = await pageMuette(navigateur);
       if (verrou === "script") await vierge.addInitScript(script);
       // Une page chargée après le script, comme dans l'app.
       await vierge.goto("data:text/html,<p>page");

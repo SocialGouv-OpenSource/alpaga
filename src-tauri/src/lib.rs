@@ -6,6 +6,11 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+// Rejoindre un appel de groupe (#1161). Éteint : absent du registre de la coque et des
+// commandes. À retirer avec l'interface.
+#[cfg(desktop)]
+#[allow(dead_code)]
+mod appel;
 mod autofill;
 mod autostart;
 mod autre_serveur;
@@ -82,7 +87,7 @@ async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
 }
 
 /// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
-/// fichier du poste le demande.
+/// fichier du poste le demande, ou dans une version d'essai.
 #[tauri::command]
 fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
     autre_serveur::current(&app)
@@ -119,6 +124,12 @@ fn skip_recovery(service: Service<'_>) {
 #[tauri::command]
 async fn verification_start(service: Service<'_>) -> Result<(), String> {
     service.inner().clone().verification_start().await.map_err(fail)
+}
+
+/// « Accepter » une demande partie d'un autre appareil (#1725).
+#[tauri::command]
+fn verification_accept(service: Service<'_>) -> Result<(), String> {
+    service.verification_accept().map_err(fail)
 }
 
 #[tauri::command]
@@ -200,7 +211,12 @@ async fn link_preview(url: String) -> Result<Option<matrix::opengraph::PagePrevi
 }
 
 #[tauri::command]
-async fn logout(service: Service<'_>) -> Result<(), String> {
+async fn logout(app: tauri::AppHandle, service: Service<'_>) -> Result<(), String> {
+    // Tant qu'il y a une session : la page d'appel ne se ferme qu'après la déconnexion.
+    #[cfg(desktop)]
+    appel::hang_up(&app).await;
+    #[cfg(not(desktop))]
+    let _ = app;
     service.inner().clone().logout().await.map_err(fail)
 }
 
@@ -240,7 +256,11 @@ fn microphone_done(app: AppHandle) {
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
 #[tauri::command]
 async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String) -> Result<(), String> {
-    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(fail)
+    // Le détail, en anglais, va au journal ; l'agent lit la raison.
+    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(|e| {
+        tracing::warn!("aller au message : {e:#}");
+        e.to_string()
+    })
 }
 
 /// Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms).
@@ -360,6 +380,13 @@ async fn toggle_reaction(
 #[tauri::command]
 async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
     service.inner().clone().media_scan(event_id).await.map_err(fail)
+}
+
+/// Hors Tchap (#1724) : la personne a cliqué pour avoir la pièce jointe d'un
+/// message, que nul antivirus n'a analysée. Refusé sur Tchap.
+#[tauri::command]
+fn media_accept(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
+    service.media_accept(event_id).map_err(fail)
 }
 
 /// Image entière d'un message, après le feu vert de l'antivirus, pour la
@@ -573,6 +600,18 @@ async fn members(service: Service<'_>, room_id: String) -> Result<Members, Strin
 #[tauri::command]
 async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>, String> {
     service.search_people(term).await.map_err(fail)
+}
+
+/// Membres des canaux donnés, d'après la base locale (#1582) : aucune requête.
+#[tauri::command]
+async fn known_people(service: Service<'_>, room_ids: Vec<String>) -> Result<Vec<Person>, String> {
+    service.known_people(room_ids).await.map_err(fail)
+}
+
+/// Personnes ignorées d'après la base locale (#1582) : aucune requête.
+#[tauri::command]
+async fn known_ignored(service: Service<'_>) -> Result<Vec<String>, String> {
+    service.known_ignored().await.map_err(fail)
 }
 
 #[tauri::command]
@@ -815,6 +854,11 @@ fn main_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // Alpaga reste caché dans la barre des menus.
     #[cfg(desktop)]
     let builder = builder.visible(false);
+    // Windows : créée avec le focus, la page le prend même dans une fenêtre
+    // cachée (`MoveFocus`, wry), et ce que la personne tape ailleurs se perd
+    // (#1380). `show_main` le lui donne quand la fenêtre s'ouvre.
+    #[cfg(windows)]
+    let builder = builder.focused(!autostart::at_login());
     let _window = builder.build()?;
     #[cfg(desktop)]
     if !autostart::at_login() {
@@ -990,6 +1034,12 @@ fn engine_threads() {
     }
 }
 
+/// Ce que le journal garde, sans `RUST_LOG`. La réindexation des messages de l'appareil (#1068) :
+/// ses durées, sans identifiant. Rien du pilote de widget : ses erreurs citent ce que la page
+/// d'appel lui a écrit (#1161).
+const JOURNAL_PAR_DEFAUT: &str =
+    "alpaga_lib=info,matrix_sdk=warn,matrix_sdk::widget=off,matrix_sdk::event_cache::search_backfill=info";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
@@ -1004,12 +1054,8 @@ pub fn run() {
     // Essai de démarrage (#816, #817) : sa durée part d'ici.
     essai_demarrage::marker();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(
-            // La réindexation des messages de l'appareil (#1068) : ses durées, sans identifiant.
-            "alpaga_lib=info,matrix_sdk=warn,matrix_sdk::event_cache::search_backfill=info",
-        )
-    });
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(JOURNAL_PAR_DEFAUT));
     // iPhone : la sortie standard va dans le journal du système.
     #[cfg(target_os = "ios")]
     tracing_subscriber::fmt().with_env_filter(filter).init();
@@ -1196,6 +1242,7 @@ pub fn run() {
             recover,
             skip_recovery,
             verification_start,
+            verification_accept,
             verification_confirm,
             verification_mismatch,
             verification_cancel,
@@ -1222,6 +1269,7 @@ pub fn run() {
             poll_end,
             toggle_reaction,
             media_scan,
+            media_accept,
             media_image,
             media_play,
             media_save,
@@ -1251,6 +1299,8 @@ pub fn run() {
             remove_notify_keyword,
             members,
             search_people,
+            known_people,
+            known_ignored,
             person_email,
             invite,
             open_to_externals,

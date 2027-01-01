@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -51,21 +51,6 @@ use crate::{
 /// sur l'événement qu'elle guette, en quelques millisecondes d'habitude, en
 /// quelques secondes sur une machine saturée (#405).
 pub(super) const PATIENCE: Duration = Duration::from_secs(120);
-
-/// La synchronisation glissante de l'app, à laquelle le faux serveur répond sans
-/// rien de neuf. Refusée deux fois, elle ferait vider le cache d'événements au
-/// bout de 5 s (`sending.rs`), et l'essai perdrait ses messages.
-pub(super) async fn quiet_sliding_sync(server: &MatrixMockServer) {
-    Mock::given(method("POST"))
-        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
-                .set_delay(Duration::from_millis(300)),
-        )
-        .mount(server.server())
-        .await;
-}
 
 /// Ce que le faux hôte a vu passer.
 #[derive(Default)]
@@ -164,6 +149,13 @@ impl Host for FakeHost {
     }
 }
 
+/// Limite du fil guetteur de fermeture (#1604) : au-delà, un banc dont la
+/// fermeture ne finit pas nomme l'étape bloquée et arrête le processus en
+/// échec, au lieu de laisser la suite se figer. L'essai le plus long prend
+/// 13 s ; 3 min laissent une large marge. L'essai de la garde la raccourcit,
+/// dans son propre processus.
+static GARDE_FERMETURE_MS: AtomicU64 = AtomicU64::new(180_000);
+
 /// Un service neuf, ce que voit son faux hôte, et son dossier de données.
 pub(super) struct Bench {
     pub(super) service: Arc<MatrixService>,
@@ -172,6 +164,10 @@ pub(super) struct Bench {
     root: PathBuf,
     /// Dossier donné par l'essai (`Bench::sur`) : il reste après lui.
     kept: bool,
+    /// Garde contre le figeage de la fermeture (#1604) : en se détruisant à la
+    /// toute fin du Drop, ce `Sender` réveille le fil guetteur. `None` pour les
+    /// bancs gardés et les essais `reel_`.
+    guetteur: Option<std::sync::mpsc::Sender<()>>,
 }
 
 impl Bench {
@@ -180,7 +176,15 @@ impl Bench {
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
-        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: false }
+        let mut bench = Self {
+            service: Arc::new(MatrixService::with_host(Box::new(host), None)),
+            seen,
+            root,
+            kept: false,
+            guetteur: None,
+        };
+        bench.arme_guetteur();
+        bench
     }
 
     /// Un service avec les notifications de l'app, sur le bureau d'un essai :
@@ -192,6 +196,9 @@ impl Bench {
         let host = FakeHost { root: bench.root.clone(), seen: bench.seen.clone() };
         let alerts = Arc::new(Alerts::for_test(desk.clone()));
         bench.service = Arc::new(MatrixService::with_host(Box::new(host), Some(alerts)));
+        // Le service a changé : le guetteur de `new` suivait l'ancien. On le
+        // réarme sur le nouveau (l'ancien `Sender` se détruit, son fil sort).
+        bench.arme_guetteur();
         (bench, desk)
     }
 
@@ -201,7 +208,55 @@ impl Bench {
         fs::create_dir_all(root.join("stores")).unwrap();
         let seen = Arc::new(Seen::default());
         let host = FakeHost { root: root.clone(), seen: seen.clone() };
-        Self { service: Arc::new(MatrixService::with_host(Box::new(host), None)), seen, root, kept: true }
+        // Banc gardé : pas de guetteur, il ne se ferme pas à la fin de l'essai.
+        Self {
+            service: Arc::new(MatrixService::with_host(Box::new(host), None)),
+            seen,
+            root,
+            kept: true,
+            guetteur: None,
+        }
+    }
+
+    /// Un fil système surveille la fermeture du banc (#1604). À la toute fin du
+    /// Drop, le `Sender` gardé dans `guetteur` se détruit et le réveille (canal
+    /// fermé) ; sans nouvelle avant la limite, c'est que la fermeture ne finit
+    /// pas. Il écrit alors l'essai, l'étape bloquée et depuis quand sur la vraie
+    /// sortie d'erreur, puis arrête le processus en échec. Un fil système, et
+    /// non `tokio::time::timeout` : si le seul fil du runtime est bloqué, une
+    /// limite tokio ne se déclencherait jamais. L'essai de fermeture capturé
+    /// suit le fil guetteur ; un `eprintln!` serait perdu à l'arrêt du processus.
+    fn arme_guetteur(&mut self) {
+        let essai = std::thread::current().name().unwrap_or("?").to_owned();
+        // Pas de guetteur pour un banc gardé (il ne se ferme pas) ni un essai
+        // reel_ (plus long) : même relancé, il n'en reçoit pas.
+        if self.kept || essai.contains("reel_") {
+            return;
+        }
+        let (fin, recu) = std::sync::mpsc::channel::<()>();
+        let etape = self.service.fermeture_etape.clone();
+        std::thread::spawn(move || {
+            let limite = Duration::from_millis(GARDE_FERMETURE_MS.load(Ordering::Relaxed));
+            // Timeout = figé. Canal fermé (fin du Drop) ou valeur reçue = sain.
+            if !matches!(recu.recv_timeout(limite), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                return;
+            }
+            let (bloquee, depuis) = *etape.lock().unwrap();
+            // Le compte part de la création du banc : « inactif » veut dire que
+            // c'est le corps de l'essai, pas la fermeture, qui ne finit pas.
+            let message = format!(
+                "\nGARDE DE FERMETURE (#1604) : l'essai {essai} n'a pas rendu son banc en {} s ; \
+                 dernière étape de fermeture « {bloquee} » il y a {} s. Arrêt du processus.\n",
+                limite.as_secs(),
+                depuis.elapsed().as_secs(),
+            );
+            use std::io::Write;
+            let mut err = std::io::stderr();
+            let _ = err.write_all(message.as_bytes());
+            let _ = err.flush();
+            std::process::exit(101);
+        });
+        self.guetteur = Some(fin);
     }
 
     /// Range une session « dans le trousseau », telle quelle.
@@ -219,6 +274,9 @@ impl Bench {
     pub(super) fn reopen_app(&mut self) {
         let host = FakeHost { root: self.root.clone(), seen: self.seen.clone() };
         self.service = Arc::new(MatrixService::with_host(Box::new(host), None));
+        // Service remplacé : le guetteur doit suivre le nouveau, sinon il lirait
+        // l'étape de l'ancien et dirait « fini » sur une fin figée (#1604).
+        self.arme_guetteur();
     }
 
     /// « Installe » un faux iterion (#1021) : la synthèse du banc le lance.
@@ -409,7 +467,7 @@ pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
 }
 
 /// Un faux serveur Matrix pour un essai, qui **ne reprend pas** le serveur d'un
-/// essai fini.
+/// essai fini, et qui répond à la synchronisation glissante de l'app.
 ///
 /// `MatrixMockServer::new` tire un serveur du lot partagé de wiremock : il
 /// reprend donc, à coup sûr, le port d'un essai déjà terminé. Si l'app de cet
@@ -420,10 +478,96 @@ pub(super) fn open_for(state: &SessionState, user: &str) -> bool {
 /// ouvre un serveur neuf ; le système peut encore redonner un port tout juste
 /// libéré, mais rarement, et jamais le serveur encore interrogé.
 ///
+/// La synchronisation glissante de l'app y reçoit une réponse sans rien de neuf.
+/// Refusée deux fois, elle ferait vider le cache d'événements au bout de 5 s
+/// (`sending.rs`), et l'essai perdrait ses messages (#1125, #1126, #1298,
+/// #1425). Posée une fois ici, la réponse vaut pour tous les essais.
+///
+/// Elle est montée en premier, à la priorité par défaut de wiremock : à priorité
+/// égale, le premier monté gagne, et aucun essai ne peut s'en plaindre par une
+/// priorité. Une priorité différente est interdite ici : wiremock 0.6.5 retrie
+/// ses mocks à chaque requête, mais les désigne par leur position
+/// d'enregistrement ; le premier décalage fait tomber la chute d'une garde
+/// scopée sur un autre mock, la réponse commune la première. Un essai qui veut
+/// autre chose sur cette adresse remet le serveur à zéro (`sans_reponse_commune`)
+/// et monte le sien, visible chez lui.
+///
+/// Même règle pour tout mock scopé d'un essai (`mount_as_scoped`) : tant que sa
+/// garde vit, son serveur ne porte aucune réponse moins prioritaire qu'elle, et
+/// on n'en monte aucune plus prioritaire. Une garde désactive « sa » position
+/// d'enregistrement : une réponse moins prioritaire, montée avant elle, passe au
+/// tri derrière elle et prend sa place ; une réponse plus prioritaire, montée
+/// après elle, la décale d'un rang. Une réponse prioritaire montée avant la garde
+/// la laisse en place : c'est le cas des aides partagées (`unread_tests::sync`,
+/// `rooms_tests::sync`) appelées après une réponse en priorité 1.
+///
 /// Tous les essais passent par ici : la garde `aucun_serveur_du_lot_partage`
 /// échoue si l'un rappelle `MatrixMockServer::new` directement.
-pub(crate) async fn mock_server() -> MatrixMockServer {
-    MatrixMockServer::from_server(MockServer::builder().start().await)
+pub(crate) async fn mock_server() -> FauxServeur {
+    let server = MatrixMockServer::from_server(MockServer::builder().start().await);
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "pos": "1", "lists": {}, "rooms": {}, "extensions": {} }))
+                .set_delay(Duration::from_millis(300)),
+        )
+        .mount(server.server())
+        .await;
+    FauxServeur(Some(server))
+}
+
+/// Retire la réponse commune à la synchronisation glissante, et tout ce que le
+/// faux serveur portait : l'essai monte ensuite ce qu'il veut sur cette
+/// adresse. À appeler juste après `mock_server()`, avant tout autre mock.
+pub(crate) async fn sans_reponse_commune(server: &FauxServeur) {
+    server.server().reset().await;
+}
+
+/// Un faux serveur d'essai, détruit hors du budget de coopération de tokio
+/// (#1427).
+///
+/// À la fin d'un essai, le serveur est libéré dans le dernier sondage de
+/// l'essai, sur un fil de runtime. Le `Drop` de wiremock y appelle
+/// `futures::executor::block_on(verify)` : `verify` prend deux fois le verrou
+/// de l'état du serveur, et chaque prise demande une unité du budget de
+/// coopération du fil. S'il en reste une, la seconde prise échoue ; s'il n'en
+/// reste aucune, la première. `poll_proceed` rend alors `Pending` en
+/// réveillant aussitôt : c'est le signal d'un rendement au runtime. Mais la
+/// boucle de `futures` n'est pas celle de tokio, elle ne renouvelle jamais ce
+/// budget, et elle resonde sans fin : l'essai ne se termine plus. Sur un fil
+/// neuf, ce budget est sans contrainte.
+pub(crate) struct FauxServeur(Option<MatrixMockServer>);
+
+impl std::ops::Deref for FauxServeur {
+    type Target = MatrixMockServer;
+
+    fn deref(&self) -> &MatrixMockServer {
+        self.0.as_ref().expect("le faux serveur n'est libéré qu'à la destruction")
+    }
+}
+
+impl std::ops::DerefMut for FauxServeur {
+    fn deref_mut(&mut self) -> &mut MatrixMockServer {
+        self.0.as_mut().expect("le faux serveur n'est libéré qu'à la destruction")
+    }
+}
+
+impl Drop for FauxServeur {
+    fn drop(&mut self) {
+        let Some(serveur) = self.0.take() else { return };
+        // En se détruisant, le serveur vérifie ses attentes (`.expect`) : l'une
+        // qui n'est pas tenue panique. Lancée dans le fil neuf, cette panique
+        // est rendue à l'essai telle quelle — sinon toute attente non tenue
+        // deviendrait muette. Si l'essai panique déjà, elle n'est pas relancée :
+        // deux paniques arrêteraient le processus, et le message d'origine
+        // serait perdu.
+        match std::thread::spawn(move || drop(serveur)).join() {
+            Ok(()) => {}
+            Err(panique) if !std::thread::panicking() => std::panic::resume_unwind(panique),
+            Err(_) => {}
+        }
+    }
 }
 
 /// Garde des essais instables : aucun essai ne doit tirer un serveur du lot
@@ -456,6 +600,182 @@ fn aucun_serveur_du_lot_partage() {
     );
 }
 
+/// Ce que devient un essai fille : sa sortie, et s'il a fallu le tuer.
+struct FinFille {
+    sortie: std::process::Output,
+    tuee: bool,
+}
+
+impl FinFille {
+    /// Ses sorties standard et d'erreur, bout à bout.
+    fn texte(&self) -> String {
+        format!("{}{}", String::from_utf8_lossy(&self.sortie.stdout), String::from_utf8_lossy(&self.sortie.stderr))
+    }
+
+    /// Elle s'est terminée normalement, et un essai a passé : zéro essai trouvé
+    /// ne prouve rien.
+    fn a_passe(&self) -> bool {
+        self.sortie.status.success() && String::from_utf8_lossy(&self.sortie.stdout).contains("1 passed")
+    }
+}
+
+/// Lance l'essai fille `nom` de ce fichier dans un processus à part, et attend
+/// sa fin au plus `PATIENCE`. Ce qui ne finit pas est tué : un blocage devient
+/// un échec, jamais une suite arrêtée. Les filles sont ignorées : elles ne
+/// tournent qu'ici.
+fn fille(nom: &str) -> FinFille {
+    // Le nom que libtest donne à l'essai : sans celui de la caisse.
+    let exact = format!("matrix::session_tests::{nom}");
+    let mut processus = std::process::Command::new(std::env::current_exe().expect("chemin de l'essai"))
+        .args(["--exact", &exact, "--ignored", "--nocapture", "--test-threads=1"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("essai fille lancé");
+    let debut = Instant::now();
+    let tuee = loop {
+        if processus.try_wait().expect("fille interrogée").is_some() {
+            break false;
+        }
+        if debut.elapsed() >= PATIENCE {
+            processus.kill().expect("fille tuée");
+            break true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    FinFille { sortie: processus.wait_with_output().expect("sortie de la fille lue"), tuee }
+}
+
+/// Preuve de #1427 : le faux serveur se détruit même quand le fil de l'essai
+/// n'a plus de budget de coopération. L'essai fille épuise ce budget avant de
+/// libérer son serveur ; sans la parade, cette destruction ne finit jamais, et
+/// rien ne peut l'observer depuis son propre fil.
+#[test]
+fn faux_serveur_detruit_meme_budget_epuise() {
+    let fin = fille("faux_serveur_budget_epuise_fille");
+    assert!(!fin.tuee, "la destruction du faux serveur ne finit pas (#1427)");
+    assert!(fin.a_passe(), "l'essai fille n'a pas passé :\n{}", fin.texte());
+}
+
+/// L'essai fille de la preuve de #1427. Ignoré : il ne tourne qu'à sa demande.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn faux_serveur_budget_epuise_fille() {
+    // Le budget d'un sondage vaut 128 unités, et une prise de verrou en coûte
+    // une. Juste après un rendement, le sondage est neuf : 128 prises y laissent
+    // zéro unité, 127 en laissent une. L'une des deux met le fil dans le cas
+    // qui bloquait, selon ce que coûte le rendement dans cette version de tokio.
+    for prises in [128, 127] {
+        let server = mock_server().await;
+        tokio::task::yield_now().await;
+        let mutex = tokio::sync::Mutex::new(0usize);
+        for _ in 0..prises {
+            *mutex.lock().await += 1;
+        }
+        drop(server);
+    }
+}
+
+/// La garde de fermeture (#1604) arrête le processus elle-même, en nommant
+/// l'essai et l'étape bloquée, quand une fermeture ne finit pas — au lieu de
+/// laisser la suite se figer. Lancée dans un processus à part, avec une limite
+/// courte, pour qu'elle parle avant le délai du parent.
+#[test]
+fn la_garde_de_fermeture_arrete_un_banc_fige() {
+    let fin = fille("banc_dont_la_fermeture_ne_finit_pas_fille");
+    let texte = fin.texte();
+    assert!(!fin.tuee, "la garde aurait dû arrêter le processus, pas le délai du parent :\n{texte}");
+    assert!(!fin.a_passe(), "l'essai fille aurait dû échouer :\n{texte}");
+    assert!(texte.contains("GARDE DE FERMETURE"), "la garde n'a pas écrit son diagnostic :\n{texte}");
+    // Le chemin complet prouve aussi que le nom du fil est bon, dont dépend
+    // l'exception reel_ ; libtest l'écrit déjà de son côté.
+    assert!(
+        texte.contains("l'essai matrix::session_tests::banc_dont_la_fermeture_ne_finit_pas_fille"),
+        "le diagnostic ne nomme pas l'essai par son chemin complet :\n{texte}"
+    );
+    // « blocage d'essai » vient du service d'après reopen_app : le prouver, c'est
+    // prouver que le guetteur suit bien le service relancé, pas l'ancien.
+    assert!(texte.contains("blocage d'essai"), "le diagnostic ne nomme pas l'étape bloquée :\n{texte}");
+}
+
+/// L'essai fille de la garde. Ignoré : il ne tourne qu'à sa demande, et sa
+/// fermeture ne finit jamais. Il raccourcit la limite du guetteur, dans son
+/// propre processus, relance l'app (service remplacé), puis force le blocage de
+/// la fermeture : la garde doit nommer le service relancé, pas l'ancien.
+#[tokio::test]
+#[ignore]
+async fn banc_dont_la_fermeture_ne_finit_pas_fille() {
+    GARDE_FERMETURE_MS.store(1_000, Ordering::Relaxed);
+    let mut bench = Bench::new();
+    bench.reopen_app();
+    bench.service.bloquer_la_fermeture();
+    drop(bench);
+    unreachable!("la garde aurait dû arrêter le processus");
+}
+
+/// Une attente que rien ne tiendra. Montée sans garde, elle vit jusqu'au
+/// serveur, qui la vérifie en se détruisant.
+async fn attente_jamais_tenue(server: &FauxServeur) {
+    Mock::given(path("/jamais-demande"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(server.server())
+        .await;
+}
+
+/// Preuve que l'enveloppe ne rend aucune attente muette : une attente non
+/// tenue panique dans le `Drop` du serveur, sur le fil neuf, et l'essai doit
+/// échouer, avec le message de wiremock. La relance de la panique retirée du
+/// `Drop`, cette garde échoue.
+#[test]
+fn attente_non_tenue_fait_echouer_l_essai() {
+    let fin = fille("attente_non_tenue_fille");
+    let texte = fin.texte();
+    assert!(!fin.tuee, "la fille ne finit pas :\n{texte}");
+    assert!(
+        !fin.sortie.status.success() && texte.contains("Verifications failed"),
+        "une attente non tenue n'a pas fait échouer l'essai :\n{texte}"
+    );
+}
+
+/// L'essai fille de la preuve des attentes. Ignoré : il ne tourne qu'à sa
+/// demande.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn attente_non_tenue_fille() {
+    let server = mock_server().await;
+    attente_jamais_tenue(&server).await;
+}
+
+/// Preuve qu'il n'y a pas de double panique : l'essai panique alors qu'une
+/// attente n'est pas tenue. L'enveloppe ne relance rien pendant que l'essai
+/// se déroule : le processus s'arrête sur la panique d'origine (code 101), non
+/// sur un arrêt brutal, et c'est son message qui reste. La garde du `Drop`
+/// retirée (relance même en panique), celle-ci échoue : le processus est tué
+/// par un signal.
+#[test]
+fn pas_de_double_panique_a_la_destruction() {
+    let fin = fille("panique_et_attente_non_tenue_fille");
+    let texte = fin.texte();
+    assert!(!fin.tuee, "la fille ne finit pas :\n{texte}");
+    assert_eq!(
+        fin.sortie.status.code(),
+        Some(101),
+        "la fille ne s'est pas arrêtée sur la panique d'origine :\n{texte}"
+    );
+    assert!(texte.contains("panique d'origine de l'essai"), "le message d'origine est absent :\n{texte}");
+}
+
+/// L'essai fille de la preuve de la double panique. Ignoré : il ne tourne qu'à
+/// sa demande.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn panique_et_attente_non_tenue_fille() {
+    let server = mock_server().await;
+    attente_jamais_tenue(&server).await;
+    panic!("panique d'origine de l'essai");
+}
+
 /// Preuve de #1428 : libérer un banc arrête ses tâches de fond, avant
 /// d'effacer son dossier. Elles tournent sur le runtime global de Tauri, qui
 /// survit à l'essai : sans cet arrêt, l'app d'un essai fini continue
@@ -467,7 +787,6 @@ fn aucun_serveur_du_lot_partage() {
 async fn liberer_le_banc_arrete_les_taches_de_fond() {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
-    quiet_sliding_sync(&server).await;
     let bench = Bench::new();
     bench.store_session(&server.uri(), "base-actuelle");
     bench.add_store("base-actuelle");
@@ -492,7 +811,6 @@ async fn liberer_le_banc_arrete_les_taches_de_fond() {
 async fn le_banc_garde_continue_de_marcher_apres_sa_liberation() {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
-    quiet_sliding_sync(&server).await;
     let root = std::env::temp_dir().join(format!("alpaga-essai-{}", random_hex(8).unwrap()));
     let bench = Bench::sur(root.clone());
     bench.store_session(&server.uri(), "base-actuelle");
@@ -683,7 +1001,7 @@ async fn trousseau_illisible() {
     let bench = Bench::new();
     bench.store_session("https://matrix.exemple.invalid", "base-actuelle");
     bench.add_store("base-actuelle");
-    bench.seen.locked.store(true, Ordering::Relaxed);
+    bench.lock_keyring();
 
     bench.service.clone().restore().await;
     match bench.service.session_state() {
@@ -737,6 +1055,8 @@ async fn reprise_impossible_base_illisible() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn jeton_refuse_par_le_serveur() {
     let server = mock_server().await;
+    // Le refus vient du fourre-tout ci-dessous, sur cette adresse aussi.
+    sans_reponse_commune(&server).await;
     server.mock_versions().ok().mount().await;
     // Fin de session décidée par le serveur : pas de déconnexion à lui demander.
     server.mock_logout().ok().never().named("déconnexion").mount().await;
@@ -848,6 +1168,41 @@ async fn piece_jointe_analysee_avant_tout_telechargement() {
 
     service.clone().logout().await.unwrap();
     assert!(service.media_scan("$sain:example.org".to_owned()).await.is_err(), "pièce jointe oubliée");
+}
+
+/// Sur Tchap, sans verdict de l'antivirus, rien ne se télécharge : le proxy ne
+/// répond pas, et le clic qui suffit hors Tchap (#1724) est refusé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn piece_jointe_refusee_sans_verdict_sur_tchap() {
+    let server = mock_server().await;
+    server.mock_versions().ok().mount().await;
+    Mock::given(path_regex(r"/media_proxy/.*/example\.org/"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(server.server())
+        .await;
+    Mock::given(path_regex(r"/media/(download|thumbnail)/example\.org/"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"EICAR".to_vec()))
+        .expect(0)
+        .named("fichier téléchargé sans verdict")
+        .mount(server.server())
+        .await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.add_store("base-actuelle");
+    bench.service.clone().restore().await;
+    assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
+    let service = &bench.service;
+    service.antivirus.remember_file("$photo:example.org", "mxc://example.org/photo", "photo.png", true);
+    service.antivirus.remember_playable("$vocal:example.org", "mxc://example.org/vocal", "vocal.ogg");
+
+    for id in ["$photo:example.org", "$vocal:example.org"] {
+        assert!(service.media_scan(id.to_owned()).await.is_err(), "verdict rendu sans antivirus : {id}");
+        assert!(service.media_accept(id.to_owned()).is_err(), "clic accepté sur Tchap : {id}");
+        assert!(service.media_save(id.to_owned()).await.is_err(), "enregistré sans verdict : {id}");
+    }
+    assert!(service.message_image("$photo:example.org", false).await.is_err());
+    assert!(service.message_image("$photo:example.org", true).await.is_err());
+    assert!(service.media_play("$vocal:example.org".to_owned()).await.is_err());
 }
 
 /// Une pièce jointe saine s'enregistre dans Téléchargements, sans écraser un

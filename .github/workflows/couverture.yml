@@ -18,6 +18,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/couverture.yml
+      - outils/couverture.sh
 
 # Aucun droit par défaut : le job demande les siens.
 permissions: {}
@@ -44,9 +45,8 @@ jobs:
           persist-credentials: false
 
       # llvm-tools : les outils de LLVM dont cargo-llvm-cov tire ses rapports.
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           components: llvm-tools-preview
 
       - name: Bibliothèques système de Tauri
@@ -58,18 +58,9 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
-      - name: Essais du moteur, mesurés
-        working-directory: src-tauri
-        run: cargo llvm-cov --no-report --locked
-
-      - name: Rapports
-        working-directory: src-tauri
-        run: |
-          ignorer='_tests\.rs$'
-          cargo llvm-cov report --ignore-filename-regex "$ignorer" --html
-          cargo llvm-cov report --ignore-filename-regex "$ignorer" --json --summary-only \
-            --output-path target/llvm-cov/resume.json
-          cargo llvm-cov report --ignore-filename-regex "$ignorer" > target/llvm-cov/fichiers.txt
+      # Le même script qu'en local (« task couverture »).
+      - name: Essais du moteur, mesurés, et rapports
+        run: outils/couverture.sh
 
       - name: Chiffre dans le résumé du lancement
         working-directory: src-tauri

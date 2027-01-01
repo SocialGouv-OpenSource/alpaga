@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { openExternal, SITE, TCHAP_WEB } from "../lib/links";
+import { blockedLine } from "../lib/releaseNotes";
 import { checkForUpdate, getState, loadUpdateMode, openAnyway, updateNow, useStore, type UpdateStatus } from "../lib/store";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { Card, ErrorBox } from "./Welcome";
@@ -20,6 +21,8 @@ function progress(update: UpdateStatus): string | null {
       return "Recherche d’une mise à jour…";
     case "available":
       return `Alpaga ${update.version} est disponible.`;
+    case "blocked":
+      return blockedLine(update);
     case "installing":
       return `Installation d’Alpaga ${update.version}… Alpaga redémarrera de lui-même.`;
     case "current":
@@ -49,8 +52,8 @@ export function RescueScreen() {
   const bySite = IS_MOBILE || mode === "manual";
   // Sans mise à jour automatique, rien n’est cherché : ne pas en conclure qu’Alpaga est à jour (#918).
   const line = !IS_MOBILE && mode === "auto" ? progress(update) : null;
-  // Déjà à jour : le bouton utile est « Ouvrir quand même ». L’ordre, lui, ne change pas.
-  const openFirst = IS_IPHONE || line === UP_TO_DATE;
+  // Rien à installer : le bouton utile est « Ouvrir quand même ». L’ordre, lui, ne change pas.
+  const openFirst = IS_IPHONE || line === UP_TO_DATE || (line !== null && update.kind === "blocked");
   const updating = update.kind === "checking" || update.kind === "installing";
 
   const open = async () => {

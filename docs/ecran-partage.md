@@ -43,7 +43,7 @@ Tous les noms et toutes les valeurs des exemples sont inventés.
 - **Après plusieurs ouvertures mal finies**, Alpaga pose une question et attend. Tant que personne n'y répond, la salle voit cette question, pas le mur. « Ouvrir quand même » le fait revenir.
 - **Sans cette clé**, Alpaga revient fenêtre fermée. Il faut ouvrir sa fenêtre depuis son icône, dans la barre des tâches, puis trois clics : l'onglet épinglé, « Ouvrir le PARC », « Plein écran ». L'onglet s'ouvre depuis l'écran de connexion, sans passer par le mode démo.
 
-**Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite.
+**Les produits se relisent seuls** toutes les cinq minutes, tant que la page est à l'écran. Après un échec, l'attente s'allonge, jusqu'à trente minutes. Le mur garde alors la dernière lecture, avec sa date. « Actualiser » relit tout de suite. Sur un Mac au trousseau verrouillé, la page ne relit plus d'elle-même, pour ne pas refaire la demande du système. Si la fenêtre du système est affichée, c'est à elle qu'il faut répondre : dans notre essai, rouvrir le trousseau autrement ne l'a pas fermée. Au bout d'une minute sans réponse, la page affiche « la réponse n'est pas venue ». Sans cette fenêtre, déverrouillez le trousseau, puis choisissez « Actualiser ».
 
 ## Les fichiers
 
@@ -155,6 +155,8 @@ La voix a besoin d'un modèle, posé à la main sur le PC. Le fichier dit où il
 Le son ne quitte pas le PC. L'écoute se coupe après trois minutes sans ordre compris, et quand la session se verrouille.
 
 Trente secondes avant cette coupure, la page prévient, une fois, et montre le bouton « Continuer l'écoute ». Un ordre compris, un nom que la page fait relire ou ce bouton font repartir les trois minutes. Une conversation à côté du micro, non. Au bout de trente minutes, l'écoute se coupe dans tous les cas.
+
+L'aide ouverte porte les deux mêmes boutons, « Micro ouvert, couper » et « Continuer l'écoute », avant ses exemples : ils s'atteignent au clavier sans la fermer.
 
 #### Prévenir les personnes de la salle
 

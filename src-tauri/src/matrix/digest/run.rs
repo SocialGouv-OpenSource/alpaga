@@ -27,20 +27,19 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
-use futures_util::{StreamExt, stream};
-use matrix_sdk::{Client, Room};
+use matrix_sdk::{Client, ruma::OwnedRoomId};
 use serde_json::Value;
 
 use super::{
     super::{Active, Arc, MatrixService, reminders::now_ms, saved::SavedStore},
-    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestExclusion, DigestItem, DigestRun, DigestSchedule,
-    DigestScope, DigestState, ENTRIES_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY, check_model, check_schedule,
-    checked, checked_url,
+    AVAILABLE, CONFIG_KEY, DigestConfig, DigestEntry, DigestExclusion, DigestItem, DigestModel, DigestModels,
+    DigestRun, DigestSchedule, DigestScope, DigestState, ENTRIES_KEY, LAST_RUN_KEY, RECENT_SINCE_KEY, SINCE_KEY,
+    after_writes, check_model, check_schedule, checked, checked_url, choice,
     collect::{collect, rooms_in_scope},
-    kept,
+    kept, lacks_model,
     model::{Batch, Cursors, Progress, RUN_DIR, Refused, Summary},
     output::{NO_TITLE, validated},
-    recipe, schedule, secret,
+    recipe, require, schedule, secret,
 };
 use crate::iterion::workflow::{self, Handle, Label, Launch, Outcome, Service};
 
@@ -54,13 +53,13 @@ const QUIT_PATIENCE: Duration = Duration::from_secs(2);
 const KEPT_ENTRIES: usize = 50;
 /// Titres des dernières synthèses redonnés au modèle.
 const RECENT_TITLES: usize = 10;
-/// Règles d'accès relues sur le serveur en même temps, avant la collecte.
-const RULE_READS: usize = 8;
-/// Délai de relecture de la règle d'accès d'un canal : au-delà, le canal n'est
-/// pas lu. Il borne aussi les relances du SDK, qui insiste 15 min sur une
-/// erreur 5xx, et donc l'âge de la règle d'un canal à sa lecture.
+/// Délai de relecture de la règle d'accès d'un canal, juste avant sa lecture :
+/// au-delà, la règle est inconnue et le canal n'est pas lu. Il borne aussi les
+/// relances du SDK, qui insiste 15 min sur une erreur 5xx. Une fois la règle
+/// relue, le délai de lecture du canal (`ROOM_TIMEOUT`, `collect.rs`) borne
+/// son âge quand la lecture finit.
 const RULE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Noms de modèles rendus à la page, au plus : les premiers, dans l'ordre du service.
+/// Noms de modèles rendus à la page, au plus.
 const MODELS: usize = 1_000;
 /// Intervalle entre deux regards sur le rythme.
 #[cfg(not(test))]
@@ -71,6 +70,11 @@ const TICK: Duration = Duration::from_secs(3600);
 
 const KEY_REFUSED: &str = "Le service refuse la clé.";
 const SATURATED: &str = "Le service est saturé\u{a0}: réessayez plus tard.";
+const REJECTED: &str = "Le service refuse la demande (code 400)\u{a0}: essayez un autre modèle, ou demandez à la personne qui gère ce service.";
+/// Un lot que le modèle ne peut pas lire en entier.
+const TOO_LONG: &str =
+    "Les messages à résumer sont trop longs pour ce modèle\u{a0}: choisissez un autre modèle, ou moins de canaux.";
+const NO_BUDGET: &str = "Le budget de la clé est épuisé\u{a0}: demandez à la personne qui gère ce service.";
 const TIMED_OUT: &str = "La synthèse n'a pas fini à temps\u{a0}: arrêtée.";
 const STOPPED: &str = "La synthèse a été arrêtée.";
 /// Une faute de l'appareil : dossier de travail, lancement, lecture de la base.
@@ -83,8 +87,13 @@ const NO_ENGINE: &str = "Le moteur de synthèse n'est pas installé.";
 /// Aucune clé confirmée pour l'adresse demandée : la clé ne se saisit que
 /// dans la fenêtre de confirmation, jamais dans la page.
 const NO_CONFIRMED_KEY: &str = "Aucune clé n'est confirmée pour cette adresse\u{a0}: confirmez l'adresse et saisissez la clé dans la fenêtre de confirmation.";
+/// Le service n'a pas de DeepSeek, ou n'a pas répondu, quand la clé a été confirmée.
+const NO_MODEL: &str = "Aucun modèle n'est choisi\u{a0}: choisissez-en un dans les réglages de la Synthèse.";
 const BUSY: &str = "Une synthèse est déjà en cours.";
 const DISABLED: &str = "La synthèse n'est pas activée.";
+/// Une liste des modèles arrêtée par « Désactiver et effacer » ou la déconnexion.
+const ERASED: &str =
+    "La liste des modèles est arrêtée\u{a0}: la synthèse est en cours d'effacement, ou la session a pris fin.";
 /// Un rythme rangé que les réglages refuseraient.
 const BAD_SCHEDULE: &str = "Le rythme de la synthèse est illisible\u{a0}: enregistrez de nouveau ses réglages.";
 /// Un mot qu'iterion ne donne pas.
@@ -226,6 +235,7 @@ impl MatrixService {
     /// `last_run`. Une erreur : pas de session, synthèse désactivée, exécution
     /// déjà en cours, exécution arrêtée.
     pub async fn digest_run_now(self: Arc<Self>) -> Result<DigestState> {
+        require(AVAILABLE)?;
         self.digest_run().await
     }
 
@@ -239,6 +249,9 @@ impl MatrixService {
     pub async fn digest_preview(self: Arc<Self>, config: DigestConfig) -> Result<Option<DigestEntry>> {
         let client = self.client().await?;
         let mut config = checked(AVAILABLE, config)?;
+        if config.service.model.is_empty() {
+            return Err(anyhow!(NO_MODEL));
+        }
         match config.scope {
             DigestScope::Selected { ref rooms } => self.check_admitted(&client, rooms).await?,
             DigestScope::All { rooms, dismissed } => {
@@ -279,13 +292,83 @@ impl MatrixService {
     }
 
     /// Les modèles que le service de `base_url` annonce, parmi ceux que les
-    /// réglages acceptent. La clé rangée sert, si elle a été confirmée pour
-    /// cette adresse ; la page n'en donne jamais. Ce n'est pas une exécution :
+    /// réglages acceptent, et celui à préférer à `current`, le modèle choisi
+    /// (vide : aucun). La clé rangée sert, si elle a été confirmée pour cette
+    /// adresse ; la page n'en donne jamais. Ce n'est pas une exécution :
     /// aucune place n'est prise.
-    pub async fn digest_models(self: Arc<Self>, base_url: String) -> Result<Vec<String>> {
+    pub async fn digest_models(self: Arc<Self>, base_url: String, current: String) -> Result<DigestModels> {
+        require(AVAILABLE)?;
         let base_url = checked_url(&base_url)?;
+        // Abonné avant de lire la clé : un effacement qui passe ensuite arrête la liste.
+        let erased = self.digest_erasures.subscribe();
         let service = self.digest_service(&base_url).await?;
-        models_of(&service).await
+        let models = until_erased(erased, models_of(&service, &current)).await?;
+        let suggested = choice::suggested(&models, &current);
+        Ok(DigestModels { models, suggested })
+    }
+
+    /// Le modèle de réglages qui n'en ont pas, la clé `key` de `base_url` à
+    /// peine confirmée et rangée : le DeepSeek le plus récent du service, s'il
+    /// répond et en a un à retenir ; le journal dit lequel des deux manque.
+    /// Rien ne se range si, entre-temps, les réglages ont changé d'adresse ou
+    /// reçu un modèle, ou si cette clé n'est plus celle qui est rangée.
+    /// Annonce l'état dans tous les cas. `failed` : ce qui a échoué en rangeant
+    /// la décision, rendu ensuite. L'appelant ne tient ni la base ni la session.
+    pub(super) async fn digest_first_model(
+        self: &Arc<Self>,
+        erased: tokio::sync::watch::Receiver<u64>,
+        base_url: &str,
+        key: &str,
+        failed: Option<anyhow::Error>,
+    ) -> Result<DigestState> {
+        let service = self.digest_candidate(base_url.to_owned(), key.to_owned());
+        let model = match until_erased(erased, models_of(&service, "")).await {
+            Ok(models) => {
+                let model = choice::suggested(&models, "");
+                if model.is_none() {
+                    tracing::info!(
+                        "synthèse : modèle à choisir dans les réglages : aucun DeepSeek à retenir parmi {}",
+                        models.len()
+                    );
+                }
+                model
+            }
+            Err(e) => {
+                // Une phrase fixe : ni l'adresse, ni la clé, ni la réponse du service.
+                tracing::warn!("synthèse : modèle à choisir dans les réglages : {e}");
+                None
+            }
+        };
+        let client = self.client().await?;
+        let store = self.saved_store().await?;
+        if let Some(model) = model {
+            let written = async {
+                let config = kept(&store).await?.config.filter(|config| lacks_model(config, base_url));
+                if let Some(mut config) = config
+                    && secret::holds(&store, base_url, key).await?
+                {
+                    config.service.model = model;
+                    store.write_value(CONFIG_KEY, &config).await?;
+                }
+                anyhow::Ok(())
+            }
+            .await;
+            if written.is_err() {
+                // La décision, elle, est rangée : la page dit que le modèle manque. Sans la cause : une
+                // valeur illisible de la base peut y être citée.
+                tracing::warn!("synthèse : modèle à choisir dans les réglages : celui du service ne s'est pas rangé");
+            }
+        }
+        after_writes(self.changed(&client, &store).await, failed)
+    }
+
+    /// Le service d'une adresse et d'une clé que l'agent confirme.
+    fn digest_candidate(&self, base_url: String, key: String) -> Service {
+        #[cfg(test)]
+        if let Some(local) = self.digest_stand_in.lock().unwrap().clone() {
+            return Service::local(local, key);
+        }
+        Service::new(base_url, key)
     }
 
     /// Sortie de l'app : iterion, s'il tourne, est arrêté. Il tient la clé du
@@ -323,7 +406,7 @@ impl MatrixService {
         }
         // La présence des réglages suffit : rien n'est déchiffré ici.
         let enabled = match client.state_store().get_custom_value(CONFIG_KEY).await {
-            Ok(stored) => stored.is_some(),
+            Ok(stored) => AVAILABLE && stored.is_some(),
             Err(e) => {
                 tracing::warn!("synthèse : réglages non lus à l'ouverture de la session, rythme non lancé : {e}");
                 false
@@ -487,6 +570,9 @@ impl MatrixService {
             .await
             .map_err(Failure::unread)?
             .ok_or_else(|| Failure::new(NO_CONFIRMED_KEY))?;
+        if config.service.model.is_empty() {
+            return Err(Failure::new(NO_MODEL));
+        }
         let progress: Option<Progress> = store
             .read_value(LAST_RUN_KEY)
             .await
@@ -513,10 +599,19 @@ impl MatrixService {
         // Gardé pour juger la sortie : le lancement prend le sien.
         let witness = service.clone();
         let settings = settings_print(&config).map_err(Failure::caused(NOT_LAUNCHED))?;
-        let (rooms, excluded) = self.digest_readable(&ticket.client, &config.scope).await;
+        let client = &ticket.client;
         // La clé du service ne part pas au modèle, même collée dans un message, un nom, la
         // consigne ou un titre déjà écrit : la collecte la retire des messages et des noms.
-        let batch = collect(rooms, &cursors, now_ms(), &witness).await.map_err(Failure::caused(NO_ROOM_READ))?;
+        let batch = collect(
+            rooms_in_scope(client, &config.scope),
+            |room_id| self.digest_judge(client, room_id),
+            &cursors,
+            now_ms(),
+            &witness,
+        )
+        .await
+        .map_err(Failure::caused(NO_ROOM_READ))?;
+        let excluded = log_excluded(&batch.excluded);
         let brief = witness.redacted(&config.brief);
         let mut titles = 0;
         let recent: Vec<String> = recent
@@ -646,48 +741,35 @@ impl MatrixService {
         secret::service(&store, base_url).await?.ok_or_else(|| anyhow!(NO_CONFIRMED_KEY))
     }
 
-    /// Les canaux des réglages que la synthèse peut lire à cet instant, dans
-    /// l'ordre de leur identifiant, et le nombre des exclus. Chacun passe juste
-    /// avant la collecte par [`MatrixService::digest_read_exclusion`], qui
-    /// relit sa règle d'accès sur le serveur : un canal exclu, ou dont la
-    /// règle n'a pas pu être relue en `RULE_TIMEOUT`, n'est pas lu. Le journal
-    /// donne le nombre des exclus par raison, sans identifiant.
-    async fn digest_readable(&self, client: &Client, scope: &DigestScope) -> (Vec<Room>, u32) {
-        let judged: Vec<(Room, Option<DigestExclusion>)> = stream::iter(rooms_in_scope(client, scope))
-            .map(|room| async move {
-                let why = tokio::time::timeout(RULE_TIMEOUT, self.digest_read_exclusion(client, room.room_id()))
-                    .await
-                    .unwrap_or_else(|_| {
-                        tracing::warn!(room_id = %room.room_id(), "synthèse : règle d'accès pas relue en {RULE_TIMEOUT:?}");
-                        Some(DigestExclusion::UnknownRule)
-                    });
-                (room, why)
-            })
-            .buffered(RULE_READS)
-            .collect()
-            .await;
-        let mut readable = Vec::new();
-        let mut excluded: HashMap<DigestExclusion, u32> = HashMap::new();
-        for (room, why) in judged {
-            match why {
-                None => readable.push(room),
-                Some(why) => *excluded.entry(why).or_default() += 1,
-            }
-        }
-        let count = |why| excluded.get(&why).copied().unwrap_or(0);
-        let total: u32 = excluded.values().sum();
-        if total > 0 {
-            tracing::info!(
-                direct = count(DigestExclusion::Direct),
-                external = count(DigestExclusion::External),
-                space = count(DigestExclusion::Space),
-                unknown_rule = count(DigestExclusion::UnknownRule),
-                not_joined = count(DigestExclusion::NotJoined),
-                "synthèse : canaux exclus au moment de lire : {total}"
-            );
-        }
-        (readable, total)
+    /// Ce qui empêche la synthèse de lire `room_id` à cet instant, juste avant
+    /// sa lecture : sa règle d'accès relue sur le serveur
+    /// ([`MatrixService::digest_read_exclusion`]). Une règle qui n'a pas pu
+    /// être relue en `RULE_TIMEOUT` est inconnue, et le canal n'est pas lu.
+    async fn digest_judge(&self, client: &Client, room_id: OwnedRoomId) -> Option<DigestExclusion> {
+        tokio::time::timeout(RULE_TIMEOUT, self.digest_read_exclusion(client, &room_id)).await.unwrap_or_else(|_| {
+            // Le canal est exclu : le journal le compte, sans dire lequel.
+            tracing::warn!("synthèse : règle d'accès pas relue en {RULE_TIMEOUT:?}");
+            Some(DigestExclusion::UnknownRule)
+        })
     }
+}
+
+/// Journalise le nombre des canaux exclus au moment de les lire, par raison,
+/// sans identifiant, et le rend.
+fn log_excluded(excluded: &HashMap<DigestExclusion, u32>) -> u32 {
+    let count = |why| excluded.get(&why).copied().unwrap_or(0);
+    let total: u32 = excluded.values().sum();
+    if total > 0 {
+        tracing::info!(
+            direct = count(DigestExclusion::Direct),
+            external = count(DigestExclusion::External),
+            space = count(DigestExclusion::Space),
+            unknown_rule = count(DigestExclusion::UnknownRule),
+            not_joined = count(DigestExclusion::NotJoined),
+            "synthèse : canaux exclus au moment de lire : {total}"
+        );
+    }
+    total
 }
 
 /// Écrit dans la base ce que le verdict demande. La synthèse s'ajoute
@@ -783,9 +865,12 @@ fn finished(outcome: Outcome) -> Result<Value, Failure> {
         Outcome::Finished(output) => return Ok(output),
         Outcome::KeyRefused => Failure::new(KEY_REFUSED),
         Outcome::Saturated => Failure::new(SATURATED),
-        Outcome::Failed { status, code } => {
-            Failure(format!("La synthèse a échoué (statut {}, code {}).", word(&status), word(&code)))
-        }
+        Outcome::Rejected => Failure::new(REJECTED),
+        Outcome::Failed { status, code } => match code.as_ref().map(Label::as_str) {
+            Some("CONTEXT_LENGTH_EXCEEDED") => Failure::new(TOO_LONG),
+            Some("USAGE_LIMIT_BLOCKED") => Failure::new(NO_BUDGET),
+            _ => Failure(format!("La synthèse a échoué (statut {}, code {}).", word(&status), word(&code))),
+        },
         Outcome::Stopped => Failure::new(STOPPED),
         Outcome::TimedOut => Failure::new(TIMED_OUT),
     };
@@ -870,14 +955,44 @@ fn drafted(summary: Summary, batch: &Batch, now: u64) -> Result<DigestEntry> {
     })
 }
 
-/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent :
-/// les `MODELS` premiers, et le journal dit la coupe sans aucun nom.
-async fn models_of(service: &Service) -> Result<Vec<String>> {
+/// `listing`, une demande qui tient la clé du service, arrêtée par
+/// « Désactiver et effacer » ou la déconnexion (`digest_erasures`). Le signal
+/// est regardé avant la demande : une fois là, elle n'avance plus d'un pas.
+/// Abandonnée, une demande qui se connecte encore ne part pas ; une demande
+/// déjà partie l'était avant l'effacement.
+async fn until_erased<T>(
+    mut erased: tokio::sync::watch::Receiver<u64>,
+    listing: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        _ = erased.changed() => Err(anyhow!(ERASED)),
+        listed = listing => listed,
+    }
+}
+
+/// Les modèles que `service` annonce, parmi ceux que les réglages acceptent, et
+/// ce qu'il en dit ([`choice::offered`]) : `MODELS` au plus, d'abord `current`,
+/// le modèle choisi, et ceux qu'Alpaga peut retenir ; le journal dit la coupe
+/// sans aucun nom. Un service qui ne décrit pas ses modèles les laisse tous
+/// proposés.
+async fn models_of(service: &Service, current: &str) -> Result<Vec<DigestModel>> {
     let client = workflow::models_client(workflow::MODELS_LIMIT)?;
-    let listed = workflow::models(&client, service).await?;
-    let mut models: Vec<String> = listed.into_iter().filter(|model| check_model(model).is_ok()).collect();
+    let described = async {
+        Ok(workflow::described(&client, service).await.unwrap_or_else(|_| {
+            tracing::info!("synthèse : le service ne décrit pas ses modèles, tous sont proposés");
+            Vec::new()
+        }))
+    };
+    // Une liste refusée n'attend pas la description.
+    let (listed, described) = tokio::try_join!(workflow::models(&client, service), described)?;
+    let ids = listed.into_iter().filter(|model| check_model(model).is_ok()).collect();
+    let mut models = choice::offered(ids, &described);
     if models.len() > MODELS {
         tracing::warn!("synthèse : liste des modèles coupée, {} noms de modèles rendus, {MODELS} gardés", models.len());
+        // Le tri garde l'ordre du service : la coupe n'emporte ni le modèle à retenir, ni celui qui
+        // est choisi, dont la page dirait que le service ne le propose pas.
+        models.sort_by_key(|model| model.id != current && !choice::eligible(&model.id));
         models.truncate(MODELS);
     }
     Ok(models)
@@ -885,7 +1000,7 @@ async fn models_of(service: &Service) -> Result<Vec<String>> {
 
 /// Le rythme demande une exécution à `now` (ms), à l'heure locale du poste.
 fn due_locally(schedule: &DigestSchedule, after: u64, now: u64) -> Result<bool> {
-    Ok(schedule::due(schedule, after, now, schedule::local_offset_minutes(now)?))
+    schedule::due(schedule, after, now, &schedule::local_offset_minutes)
 }
 
 /// Sur le banc d'essai et de faux iterion : une exécution entière, ses

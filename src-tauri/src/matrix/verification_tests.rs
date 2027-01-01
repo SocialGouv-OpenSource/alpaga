@@ -8,10 +8,10 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use crate::matrix::session_tests::mock_server;
+use crate::matrix::session_tests::{FauxServeur, mock_server};
 use matrix_sdk::{
     Client,
     reqwest::{self, StatusCode},
@@ -26,7 +26,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, PATIENCE, quiet_sliding_sync, user_id};
+use super::session_tests::{Bench, PATIENCE, user_id};
 
 /// L'autre appareil du compte.
 const OTHER: &str = "ANCIEN";
@@ -34,7 +34,7 @@ const OTHER: &str = "ANCIEN";
 /// Un faux serveur qui tient les clés de chiffrement des appareils, et l'autre
 /// appareil du compte. Il a les clés de signature du compte, et s'est signé
 /// avec, seulement si `signed`.
-async fn server_with_other_device(signed: bool) -> (MatrixMockServer, Client) {
+async fn server_with_other_device(signed: bool) -> (FauxServeur, Client) {
     let server = mock_server().await;
     server.mock_versions().ok().mount().await;
     // L'appareil d'Alpaga, que le faux serveur ne connaît pas : ses clés sont
@@ -48,7 +48,6 @@ async fn server_with_other_device(signed: bool) -> (MatrixMockServer, Client) {
         .await;
     server.mock_crypto_endpoints_preset().await;
     server.mock_room_keys_version().none().mount().await;
-    quiet_sliding_sync(&server).await;
     Mock::given(method("PUT"))
         .and(path_regex("/sendToDevice/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
@@ -273,4 +272,139 @@ async fn double_envoi() {
     // La demande gardée est bien suivie : « Annuler » l'annule sur l'autre appareil.
     bench.service.verification_cancel().await;
     assert_eq!(sent(&server).await, ["request", "cancel"]);
+}
+
+// ------------------------------------------- demande partie d'un autre appareil (#1725)
+
+/// Ce que contient une demande envoyée par `device`.
+fn request_from(device: &str) -> Value {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    json!({ "from_device": device, "methods": ["m.sas.v1"], "timestamp": now, "transaction_id": FLOW })
+}
+
+const FLOW: &str = "demande";
+
+/// Alpaga reçoit un message de vérification, dans une réponse de synchronisation.
+async fn receive(server: &MatrixMockServer, bench: &Bench, sender: &str, kind: &str, content: Value) {
+    let event = json!({ "type": format!("m.key.verification.{kind}"), "sender": sender, "content": content });
+    let client = bench.service.client().await.unwrap();
+    server
+        .mock_sync()
+        .ok_and_run(&client, |builder| {
+            builder.add_to_device_event(event);
+        })
+        .await;
+}
+
+/// Une session qui connaît déjà les appareils de `user`.
+async fn session_knowing(server: &MatrixMockServer, user: &str, device: &str) -> Bench {
+    let bench = open_session(server).await;
+    let user = UserId::parse(user).unwrap();
+    let encryption = bench.service.client().await.unwrap().encryption();
+    encryption.request_user_identity(&user).await.unwrap();
+    assert!(encryption.get_device(&user, device.into()).await.unwrap().is_some(), "{device} n'est pas connu");
+    bench
+}
+
+async fn until(what: &str, reached: impl AsyncFn() -> bool) {
+    tokio::time::timeout(PATIENCE, async {
+        while !reached().await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("jamais vu : {what}"));
+}
+
+/// Elle se montre, sous le nom de l'appareil ; acceptée, la comparaison commence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demande_recue_et_acceptee() {
+    let (server, _other) = server_with_other_device(true).await;
+    let bench = session_knowing(&server, &user_id(), OTHER).await;
+    receive(&server, &bench, &user_id(), "request", request_from(OTHER)).await;
+    until("la demande", async || !stages(&bench).is_empty()).await;
+    assert_eq!(bench.emitted("verification"), [json!({ "stage": "received", "device": OTHER })]);
+    assert!(sent(&server).await.is_empty(), "une réponse est partie avant celle de l'agent");
+
+    bench.service.verification_accept().expect("demande acceptée");
+    until("la comparaison", async || sent(&server).await.len() >= 2).await;
+    assert_eq!(sent(&server).await[..2], ["ready", "start"]);
+    assert_eq!(stages(&bench)[..2], ["received", "accepted"]);
+}
+
+/// Acceptée sur un autre appareil : elle se retire, et ne peut plus être acceptée ici.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demande_recue_puis_retiree() {
+    let (server, _other) = server_with_other_device(true).await;
+    let bench = session_knowing(&server, &user_id(), OTHER).await;
+    receive(&server, &bench, &user_id(), "request", request_from(OTHER)).await;
+    until("la demande", async || !stages(&bench).is_empty()).await;
+
+    let cancel = json!({ "transaction_id": FLOW, "code": "m.accepted", "reason": "acceptée ailleurs" });
+    receive(&server, &bench, &user_id(), "cancel", cancel).await;
+    until("la fin", async || stages(&bench).len() >= 2).await;
+    assert_eq!(stages(&bench), ["received", "cancelled"]);
+    bench.service.verification_accept().expect_err("demande retirée");
+    assert!(sent(&server).await.is_empty(), "une réponse est partie : {:?}", sent(&server).await);
+}
+
+/// « Refuser » le dit à l'autre appareil.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demande_recue_et_refusee() {
+    let (server, _other) = server_with_other_device(true).await;
+    let bench = session_knowing(&server, &user_id(), OTHER).await;
+    receive(&server, &bench, &user_id(), "request", request_from(OTHER)).await;
+    until("la demande", async || !stages(&bench).is_empty()).await;
+    bench.service.verification_cancel().await;
+    assert_eq!(sent(&server).await, ["cancel"]);
+    assert_eq!(stages(&bench), ["received"], "un refus n'a rien à dire de plus");
+}
+
+/// Celle d'un autre compte est ignorée : le SDK la garde, l'agent ne voit rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demande_d_un_autre_compte() {
+    const STRANGER: &str = "@autre:localhost";
+    let (server, _other) = server_with_other_device(true).await;
+    let stranger = UserId::parse(STRANGER).unwrap();
+    let theirs = server.client_builder_for_crypto_end_to_end(&stranger, &owned_device_id!("AUTRE")).build().await;
+    server.mock_sync().ok_and_run(&theirs, |_| {}).await;
+
+    let bench = session_knowing(&server, STRANGER, "AUTRE").await;
+    receive(&server, &bench, STRANGER, "request", request_from("AUTRE")).await;
+    let encryption = bench.service.client().await.unwrap().encryption();
+    assert!(encryption.get_verification_request(&stranger, FLOW).await.is_some(), "la demande n'est pas arrivée");
+
+    // La nôtre, arrivée après, est la seule montrée.
+    encryption.request_user_identity(&UserId::parse(user_id()).unwrap()).await.unwrap();
+    receive(&server, &bench, &user_id(), "request", request_from(OTHER)).await;
+    until("notre demande", async || !stages(&bench).is_empty()).await;
+    assert_eq!(bench.emitted("verification"), [json!({ "stage": "received", "device": OTHER })]);
+}
+
+/// Une vérification commence ici, sa demande pas encore partie : celle qui arrive ne la
+/// remplace pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demande_recue_pendant_une_autre() {
+    let (server, _other) = server_with_other_device(true).await;
+    let bench = session_knowing(&server, &user_id(), OTHER).await;
+    let ours = bench.service.end_verification(true).await;
+    receive(&server, &bench, &user_id(), "request", request_from(OTHER)).await;
+    until("le refus", async || !sent(&server).await.is_empty()).await;
+    assert_eq!(sent(&server).await, ["cancel"]);
+    assert!(stages(&bench).is_empty(), "elle s'affiche : {:?}", stages(&bench));
+    assert_eq!(bench.service.verifying.lock().unwrap().attempt, ours);
+}
+
+/// Ni cet appareil ni l'autre ne sont vérifiés : comparer des emojis n'y changerait rien.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn demande_d_un_appareil_non_verifie() {
+    let (server, _other) = server_with_other_device(false).await;
+    let bench = session_knowing(&server, &user_id(), OTHER).await;
+    receive(&server, &bench, &user_id(), "request", request_from(OTHER)).await;
+    until("la demande écartée", async || {
+        let verifying = bench.service.verifying.lock().unwrap();
+        verifying.attempt == 1 && !verifying.taken
+    })
+    .await;
+    assert!(stages(&bench).is_empty(), "elle s'affiche : {:?}", stages(&bench));
 }

@@ -338,6 +338,8 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     const fenetre = page.getByRole("dialog", { name: "Aller à ou rechercher" });
     await expect(fenetre).toBeVisible();
     await expect(fenetre.getByRole("combobox")).toBeFocused();
+    // La liste des résultats porte un nom (RGAA 7.1, #1472), comme celle de « Transférer ».
+    await expect(fenetre.getByRole("listbox", { name: "Résultats" })).toBeVisible();
     expect(await sansNom(fenetre)).toEqual([]);
     await focusGarde(page, fenetre, suivant, precedent);
     await page.keyboard.press("Escape");
@@ -346,16 +348,20 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
   });
 
   // Fenêtres ouvertes depuis un menu : le focus revient au bouton du menu.
-  const PAR_UN_MENU: [string, (page: Page) => Locator][] = [
+  // Le troisième terme : le drapeau de démo sans lequel l'entrée n'existe pas.
+  const PAR_UN_MENU: [string, (page: Page) => Locator, string?][] = [
     ["Notifications", (page) => page.getByRole("button", { name: "Mon compte", exact: true })],
     ["Apparence", (page) => page.getByRole("button", { name: "Mon compte", exact: true })],
     ["Inviter des personnes", (page) => page.getByRole("main").getByRole("button", { name: "#général", exact: true })],
+    // Synthèse (#1023) : l'assistant d'activation, puis les réglages une fois la fonction activée.
+    ["Synthèse…", (page) => page.getByRole("button", { name: "Mon compte", exact: true }), "synthese-assistant"],
+    ["Synthèse…", (page) => page.getByRole("button", { name: "Mon compte", exact: true }), "synthese"],
   ];
   // « Notifications de #canal » (#500) a ses essais : `notifications-canal.spec.ts`.
 
-  for (const [nom, ouvreur] of PAR_UN_MENU) {
-    test(`« ${nom} », depuis un menu`, async ({ page, depart, suivant, precedent }) => {
-      await ouvrirDemo(page, depart);
+  for (const [nom, ouvreur, drapeau] of PAR_UN_MENU) {
+    test(`« ${nom} », depuis un menu${drapeau ? `, démo ?${drapeau}` : ""}`, async ({ page, depart, suivant, precedent }) => {
+      await ouvrirDemo(page, drapeau ? `${depart}${depart.includes("?") ? "&" : "?"}${drapeau}` : depart);
       const bouton = ouvreur(page);
       await ouvrirAuClavier(page, bouton, suivant, precedent);
       await page.getByRole("menuitem", { name: nom, exact: true }).focus();

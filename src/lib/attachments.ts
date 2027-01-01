@@ -73,6 +73,9 @@ export function playableType(mimetype: string | null): string {
   return /^(audio|video)\/[\w.+-]+$/.test(type) || type === "application/ogg" ? type : "";
 }
 
+/** Hors Tchap (#1724) : écrit sur chaque pièce jointe, avant comme après le clic. */
+export const UNSCANNED = "Fichier non analysé par un antivirus";
+
 const verdicts = new Map<string, MediaVerdict>();
 const pending = new Map<string, Promise<MediaVerdict>>();
 
@@ -85,14 +88,19 @@ export function scanAttachment(eventId: string, scan: (eventId: string) => Promi
   if (!request) {
     request = scan(eventId)
       .then((verdict) => {
-        verdicts.set(eventId, verdict);
-        return verdict;
+        // Le clic de la personne (#1724) a pu passer pendant la demande : il reste.
+        const kept = verdicts.get(eventId) === "accepted" ? "accepted" : verdict;
+        verdicts.set(eventId, kept);
+        return kept;
       })
       .finally(() => pending.delete(eventId));
     pending.set(eventId, request);
   }
   return request;
 }
+
+/** Hors Tchap (#1724) : la personne a demandé cette pièce jointe, que personne n’a analysée. */
+export const markAccepted = (eventId: string) => void verdicts.set(eventId, "accepted");
 
 /** Déconnexion : rien ne reste d’un compte à l’autre. */
 export function forgetVerdicts() {

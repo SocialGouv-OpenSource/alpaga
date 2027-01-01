@@ -61,6 +61,8 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `f` | les fils où vous participez |
 | `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
 | `l` | les membres du canal ; Entrée écrit à la personne choisie |
+| `i` | inviter quelqu'un dans le canal |
+| `o` | les fichiers du canal |
 | `u` | marquer le canal comme non lu, ou comme lu |
 | `+` | mettre le canal en favori, ou l'en retirer |
 | `-` | mettre le canal en basse priorité, ou l'en retirer |
@@ -88,10 +90,59 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+D | revenir de là aux derniers messages |
 | Ctrl+F | joindre un fichier : son chemin se tape (Tab complète), se colle ou se glisse |
 | Ctrl+P | créer un sondage, dans un canal |
-| Ctrl+L | les membres du canal |
+| Ctrl+L | les membres du canal ; de là, Tab invite quelqu'un |
+| Ctrl+O | les fichiers du canal |
+| Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+
+### Inviter quelqu'un
+
+`i` dans la liste, ou Ctrl+L puis Tab dans un canal, ouvre « Inviter ». Les personnes que vous connaissez sont proposées tout de suite, dans le même ordre que dans l'app : celles de vos conversations privées, les plus récentes d'abord, puis les membres des canaux de l'équipe ouverte. L'annuaire de Tchap vient dessous, quand vous le demandez.
+
+| Touche | Effet |
+|---|---|
+| un nom, une adresse e-mail | filtrer les personnes connues |
+| Tab | chercher ce texte dans l'annuaire |
+| ↑ ↓ | choisir une personne |
+| Entrée | l'inviter ; `o` confirme, toute autre touche annule. Si personne de connu ne répond, Entrée cherche dans l'annuaire |
+| Échap | fermer |
+
+Sur chaque ligne, un mot dit si la personne est déjà membre, déjà invitée, externe, ou si le canal est fermé aux externes. Une personne sans compte Tchap reçoit l'invitation par e-mail. Sur Tchap, seuls les modérateurs et les administrateurs d'un canal peuvent y inviter, sauf réglage contraire. Ouvrir un canal aux externes, un choix définitif, se fait dans l'app.
+
+### Fichiers du canal
+
+`o` dans la liste, ou Ctrl+O dans un canal, montre ses fichiers, fils compris, les plus récents d'abord.
+
+| Touche | Effet |
+|---|---|
+| ↑ ↓ | choisir un fichier |
+| Entrée | aller au message qui le porte |
+| `s` | télécharger le fichier dans Téléchargements ; un fichier du même nom n'est jamais remplacé, le nouveau s'appelle « rapport (1).pdf » |
+| `p` | chercher plus loin dans le passé |
+| Échap | fermer |
+
+Alpaga cherche dans l'historique lu par votre appareil, car le serveur ne lit pas les canaux chiffrés. En haut, une phrase dit jusqu'à quelle date il a cherché.
+
+L'antivirus de Tchap passe avant tout téléchargement. Sous chaque fichier, une ligne dit s'il est bloqué, pas encore analysé, ou si l'analyse a échoué ; sans rien d'écrit, il est sain. Un fichier bloqué ne se télécharge pas.
+
+### Messages épinglés
+
+Ctrl+E, dans un canal, montre ses messages épinglés, les plus récents d'abord. Leur nombre est dans le titre du canal, et « épinglé » suit le nom de l'auteur dans la conversation.
+
+| Touche | Effet |
+|---|---|
+| ↑ ↓ | choisir un message |
+| Entrée | aller au message |
+| `p` | le retirer des épinglés, si vous en avez le droit ; il reste dans le canal |
+| Échap | fermer |
+
+Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage contraire. Tous les membres voient les messages épinglés.
+
+### Qui a lu
+
+Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
 ### Message choisi avec ↑ ↓, saisie vide
 
@@ -103,6 +154,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `t` | transférer le message : taper le nom du canal ou de la personne, Entrée, puis `o` pour confirmer |
 | `e` | modifier son propre message |
 | Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| `p` | épingler le message au canal, ou le retirer des épinglés, si vous en avez le droit |
 | `v` | voter à un sondage |
 | `c` | clore son propre sondage, après confirmation |
 | `s` | télécharger la pièce jointe dans Téléchargements |

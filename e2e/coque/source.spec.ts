@@ -4,7 +4,7 @@
 
 import { type Page } from "@playwright/test";
 import { contraste, expect, test } from "./outils";
-import { DEMO, commander, champ, devant, dicter, etat, lus, messages, moteurDe, ouvrirParc, panneau, recharger, rendre, simulerLeMicro, tuile } from "./parc-page";
+import { DEMO, commander, champ, devant, dicter, etat, lus, messages, moteurDe, ouvrirParc, panneau, phrase, recharger, rendre, simulerLeMicro, tuile } from "./parc-page";
 
 const MOT = { genre: "actualiser", rang: 0, contenu: "" };
 const ERREUR = "le serveur est injoignable. Vérifiez votre connexion, puis réessayez";
@@ -321,6 +321,52 @@ test("une réponse en retard est prise, et un échec en retard ne compte pas deu
   expect(await demandes(page)).toBe(4);
 });
 
+/** Sur Mac, chaque lecture peut faire venir une demande du système : la page n'en refait plus seule. */
+const VERROU = "le trousseau de ce poste n’a pas répondu. Déverrouillez-le, puis choisissez «\u00a0Actualiser\u00a0»";
+const verrouille = lus(DEMO, { erreur: VERROU, suspendue: true });
+
+test("trousseau verrouillé sur Mac : la page ne relit plus d'elle-même, et « Actualiser » reprend", async ({ page }) => {
+  await ouvrirAvecHorloge(page, lus(DEMO));
+  await devant(page, true);
+  await page.clock.runFor(5 * MINUTE);
+  await rendre(page, verrouille);
+  await expect(etat(page)).toHaveText(`Produits non relus\u00a0: ${VERROU}.`);
+  await expect(page.locator("#echec")).toHaveText(`Produits non relus\u00a0: ${VERROU}.`);
+  await expect(page.locator("#mur .tuile")).toHaveCount(32);
+  await page.clock.runFor(60 * MINUTE);
+  expect(await demandes(page)).toBe(2);
+  // Ni en revenant devant elle.
+  await devant(page, false);
+  await page.clock.runFor(20 * MINUTE);
+  await devant(page, true);
+  await page.clock.runFor(30 * MINUTE);
+  expect(await demandes(page)).toBe(2);
+  // Demandée, une seule lecture ; encore verrouillé, la page le redit et s'arrête de nouveau.
+  await bouton(page).click();
+  expect(await demandes(page)).toBe(3);
+  await rendre(page, verrouille);
+  await expect(etat(page)).toHaveText(`Produits non relus\u00a0: ${VERROU}.`);
+  await page.clock.runFor(60 * MINUTE);
+  expect(await demandes(page)).toBe(3);
+  // Rouvert, tout reprend.
+  await bouton(page).click();
+  await rendre(page, lus(DEMO));
+  await expect(page.locator("#echec")).toBeHidden();
+  await page.clock.runFor(5 * MINUTE);
+  expect(await demandes(page)).toBe(5);
+});
+
+test("la demande du système refusée après une minute : la page ne relit plus d'elle-même non plus", async ({ page }) => {
+  await ouvrirAvecHorloge(page, lus(DEMO));
+  await devant(page, true);
+  await page.clock.runFor(6 * MINUTE);
+  await expect(page.locator("#echec")).toHaveText(PERDUE);
+  await rendre(page, verrouille);
+  await expect(page.locator("#echec")).toHaveText(`Produits non relus\u00a0: ${VERROU}.`);
+  await page.clock.runFor(60 * MINUTE);
+  expect(await demandes(page)).toBe(2);
+});
+
 test("hors champ, une réponse perdue se compte aussi : au retour, la page relit", async ({ page }) => {
   await ouvrirAvecHorloge(page);
   await devant(page, true);
@@ -437,7 +483,7 @@ test("une phrase attend son texte : les produits ne changent pas sous elle, mais
   await moteurDe(page)({ etat: "texte", rang: 1, texte: "Zoome sur Bigorneau." });
   await expect(tuiles).toHaveCount(DEMO.length + 1);
   await expect(panneau(page)).toHaveAccessibleName("Bigorneau");
-  await expect(etat(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
+  await expect(phrase(page)).toContainText("Entendu «\u00a0Zoome sur Bigorneau.\u00a0»");
   // Sans phrase en attente, micro ouvert ou non, le remplacement est immédiat.
   await rendre(page, lus(DEMO));
   await expect(tuiles).toHaveCount(DEMO.length);

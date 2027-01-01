@@ -22,12 +22,17 @@ test("⌘ / ouvre la liste des raccourcis, et la referme (#945)", async ({ page,
   await page.keyboard.press(raccourci);
   await expect(liste(page)).toBeVisible();
   await expect(liste(page)).toContainText(MAC ? "Sur Mac" : "Sous Windows et Linux");
-  await expect(liste(page).getByRole("heading", { level: 3 })).toHaveText(["Se déplacer", "Écrire", "Lire", "Alpaga"]);
+  await expect(liste(page).getByRole("heading", { level: 3 })).toHaveText(["Se déplacer", "Écrire", "Lire", "Image en grand", "Alpaga"]);
 
   // Les touches sont celles du système : ⌘ sur Mac, Ctrl ailleurs.
   expect(await touches(page, "Cette liste des raccourcis")).toEqual([MAC ? "⌘ /" : "Ctrl /"]);
   expect(await touches(page, "Canal ouvert avant, canal ouvert après")).toEqual(MAC ? ["⌘ [", "⌘ ]"] : ["Alt ←", "Alt →"]);
   expect(await touches(page, "Envoyer le message")).toEqual(["Entrée"]);
+  // L'image en grand y est (#884) : les voisines, le défilement une fois zoomée, le zoom, la taille d'origine.
+  expect(await touches(page, "Image précédente, suivante")).toEqual(["←", "→"]);
+  expect(await touches(page, "Zoomée, la faire défiler")).toEqual(["←", "→", "↑", "↓"]);
+  expect(await touches(page, "Zoomer, dézoomer")).toEqual(["+", "−"]);
+  expect(await touches(page, "Taille d’origine")).toEqual(["0"]);
   // Chaque raccourci a ses touches et ce qu'il fait.
   const lignes = liste(page).locator(".shortcut");
   expect(await lignes.count()).toBeGreaterThan(20);

@@ -100,10 +100,9 @@ html.mobile .attach-acts {
   flex-direction: column;
   line-height: 1.35;
 }
+/* Le nom entier, sur plusieurs lignes au besoin (#1485) : il ne se lit nulle part ailleurs. */
 .attachment-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-weight: 600;
   color: var(--text);
 }
@@ -136,19 +135,6 @@ html.mobile .attach-acts {
 }
 .attachment.blocked .attachment-meta {
   color: var(--error-text);
-}
-
-/* Son ou vidéo lu dans la conversation (#779) : les contrôles du navigateur, sous la carte. */
-.attachment-player {
-  display: block;
-  width: min(100%, 360px);
-  margin-top: 6px;
-}
-.attachment-player.video {
-  width: min(100%, 480px);
-  max-height: 360px;
-  border-radius: 10px;
-  background: #000;
 }
 
 /* ---------------------------------------------------------------- image en grand (#144) */

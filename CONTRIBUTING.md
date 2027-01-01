@@ -40,11 +40,18 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
 ## Une PR
 
 - Une branche courte depuis `main`, et une PR par ticket, fusionnée en quelques heures plutôt qu'en quelques jours. Un gros ticket se découpe en plusieurs PR.
+- Le titre d'une PR s'écrit `type(zone): phrase (#N)`, par exemple `fix(recherche): le focus revient dans le champ (#123)`. À la fusion, il devient le titre du commit dans `main` (`docs/adr/0009-titres-conventionnels-et-version.md`).
+  - **Type** : `feat` (nouvelle fonction), `fix` (correctif), `docs`, `test`, `refactor` (le code change, pas le comportement), `perf`, `build`, `ci`, `chore` (entretien) ou `revert` (retour arrière).
+  - **Zone** : la partie de l'app ou du dépôt, en minuscules et sans accent.
+  - **Phrase** : en français. **N** : le numéro du ticket.
+  - Une rupture prend un `!` avant les deux-points : `feat(stockage)!: …`. C'est une donnée gardée sur l'appareil qui ne se relit plus, un fichier de réglages posé à la main dont le format change, un système qui n'est plus pris en charge, ou un réglage à refaire.
+  - Le contrôle ne voit que la forme. Le type doit dire vrai : RELEASE choisit le numéro de version avec ce décompte, et relit les types à la PR de version.
+  - Une PR ouverte avant le 28/12/2026 au soir garde son titre.
 - La vérification « npm run verifier » doit être verte. La fusion passe par la file de fusion : `gh pr merge N --squash --auto`. La file refait les vérifications complètes (WebKit, Windows, Mac) sur le `main` à jour. Si elle sort la PR après un échec, il faut l'y remettre.
 - Les outils du dépôt, aux versions de la CI, s'installent avec devbox et se chargent avec direnv : `docs/preparer-son-poste.md`. C'est facultatif.
 - Pour trouver le fichier à toucher et l'essai à lancer : `docs/carte-du-code.md`. Une PR qui renomme un fichier ou un essai y corrige sa ligne.
 - La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`.
-- Deux vérifications signalent sans bloquer : « Contenu interdit » et « SonarCloud Code Analysis ». Une PR qui les rend rouges s'explique ou se corrige ; `docs/securite.md` dit ce qu'elles regardent.
+- Trois vérifications signalent sans bloquer : « Titre de la PR », « Contenu interdit » et « SonarCloud Code Analysis ». Une PR qui les rend rouges s'explique ou se corrige ; `docs/securite.md` dit ce que regardent les deux dernières.
 - Une décision qui engage plusieurs équipes, ou qui coûterait cher à défaire, s'écrit dans un ADR : `docs/adr/README.md` dit quand et comment.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
 - Personne ne pose une étiquette `v*` à la main, même pour un essai : seule la publication automatique le fait, à la fusion de la PR de version (`docs/adr/0011-etiquettes-de-version.md`).
