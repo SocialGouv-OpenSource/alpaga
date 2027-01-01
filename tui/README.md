@@ -82,7 +82,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Touche | Effet |
 |---|---|
 | Entrée | envoyer le message, ou répondre dans le fil |
-| Alt+Entrée, Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile |
+| Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile. Alt+Entrée aussi, sauf dans le Terminal du Mac : sans « Utiliser Option comme touche Méta », **elle y envoie le message** |
 | `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
 | `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
@@ -99,7 +99,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts de la ligne, Ctrl+Début et Ctrl+Fin à ceux du texte |
 | Retour arrière, Suppr | effacer devant ou derrière le curseur ; Ctrl+W efface le mot d'avant |
 | Ctrl+U | effacer la saisie |
-| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour ; il se garde aussi pendant la frappe, toutes les deux secondes, si la TUI s'arrête d'un coup |
 
 Les messages d'un canal partent dans l'ordre où vous les écrivez, fils compris. Si l'un attend plus d'une demi-seconde, « Envoi en cours… » s'affiche au bord de la saisie. Un message refusé est annoncé en bas de l'écran, et son texte revient dans la saisie, devant ce que vous y avez écrit depuis.
 
