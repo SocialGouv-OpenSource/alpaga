@@ -98,6 +98,9 @@ package.json ~ "(matrix-js-sdk|matrix-widget-api|livekit-client)"
 
 [Rapports d'erreur : ce qui part de chez l'agent]
 src-tauri/src/rapports.rs
+# L'adresse où ils partent, donnée à la construction.
+outils/adresse-rapports.sh
+.cargo/config.toml
 
 [Contenu reçu]
 # La copie de ruma-html : prise dans un dossier, elle n'a pas de version suivie dans Cargo.lock.

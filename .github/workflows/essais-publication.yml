@@ -23,6 +23,8 @@ on:
       - outils/apt-installer.sh
       - outils/construire-apk*
       - outils/copies-ruma*
+      - outils/adresse-rapports*
+      - .cargo/config.toml
       - outils/menage-caches*
       - outils/dependances-changees.sh
       # La veille lit les étapes de checks.yml, et la version de Rust se contrôle partout.
@@ -69,6 +71,7 @@ jobs:
           sparse-checkout: |
             outils
             .github
+            .cargo
 
       - name: Installer minisign
         run: outils/apt-installer.sh minisign
@@ -95,6 +98,13 @@ jobs:
       # Avec un faux npm : rien n'est construit.
       - name: APK, refus de téléchargement et vrais échecs, cas fabriqués
         run: outils/construire-apk.essai.sh
+
+      # Pour l'essai suivant, qui compile un petit binaire.
+      - uses: ./.github/actions/rust
+
+      # Des adresses fictives : ce qui est refusé, et ce que cargo en met dans un petit binaire.
+      - name: Adresse des rapports d'erreur, cas fabriqués
+        run: outils/adresse-rapports.essai.sh
 
       # Dans un petit dépôt fabriqué, sans réseau.
       - name: Copies de ruma, cas fabriqués

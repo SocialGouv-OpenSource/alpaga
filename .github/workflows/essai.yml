@@ -96,9 +96,19 @@ jobs:
             exit 1
           fi
 
-      # Sans aucun secret dans l'environnement : la compilation exécute le code des dépendances.
+      # Le projet « alpaga-essai » (#1698, docs/sentry.md). Éteints tant que ce secret n'existe pas.
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ secrets.RAPPORTS_ADRESSE_ESSAI }}
+        run: outils/adresse-rapports.sh poser
+
+      # Sans aucun secret de signature : la compilation exécute le code des dépendances. Elle ne voit
+      # que l'adresse des rapports, que l'app publiée montre de toute façon.
       - name: Construire le binaire arm64
         run: npm run tauri build -- --no-bundle --target aarch64-apple-darwin --config src-tauri/tauri.essai.conf.json --config version-essai.json
+
+      - name: L'adresse des rapports est dans l'app
+        run: outils/adresse-rapports.sh verifier src-tauri/target/aarch64-apple-darwin/release/alpaga-essai
 
       - name: Signer et notariser l'app et le .dmg
         env:
@@ -201,8 +211,8 @@ jobs:
           DEPOT: ${{ github.repository }}
         run: outils/publier-essai.sh "$GITHUB_REF_NAME" publication/*
 
-  # Linux et Windows : environnement « versions » pour la seule clé de mise à jour, donnée à la
-  # seule étape qui empaquette et signe, après la compilation.
+  # Linux et Windows : environnement « versions » pour la clé de mise à jour, donnée à la seule
+  # étape qui empaquette et signe, après la compilation, et pour l'adresse des rapports d'erreur.
   linux:
     name: Linux
     needs: tag
@@ -245,8 +255,16 @@ jobs:
             exit 1
           fi
 
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ secrets.RAPPORTS_ADRESSE_ESSAI }}
+        run: outils/adresse-rapports.sh poser
+
       - name: Compiler
         run: npm run tauri build -- --no-bundle --config src-tauri/tauri.essai.conf.json --config version-essai.json
+
+      - name: L'adresse des rapports est dans l'app
+        run: outils/adresse-rapports.sh verifier src-tauri/target/release/alpaga-essai
 
       - name: Empaqueter et signer
         env:
@@ -333,9 +351,19 @@ jobs:
             exit 1
           fi
 
+      - name: Adresse des rapports d'erreur
+        shell: bash
+        env:
+          ADRESSE: ${{ secrets.RAPPORTS_ADRESSE_ESSAI }}
+        run: outils/adresse-rapports.sh poser
+
       - name: Compiler
         shell: bash
         run: npm run tauri build -- --no-bundle --config src-tauri/tauri.essai.conf.json --config version-essai.json
+
+      - name: L'adresse des rapports est dans l'app
+        shell: bash
+        run: outils/adresse-rapports.sh verifier src-tauri/target/release/alpaga-essai.exe
 
       - name: Empaqueter et signer
         shell: bash

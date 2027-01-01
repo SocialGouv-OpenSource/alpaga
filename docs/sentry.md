@@ -25,6 +25,31 @@ L'équipe `alpaga` de Sentry, et les propriétaires de l'organisation, qui voien
 
 L'adresse d'envoi d'un projet (son DSN) ne s'écrit ni dans le dépôt, ni dans un ticket, ni dans une PR.
 
+## Donner l'adresse à une version
+
+L'adresse entre dans l'app au moment de la construire. Sans elle, l'app est exactement la même qu'avant : rien n'est relevé, et aucun réglage ne se montre. `outils/adresse-rapports.sh` la pose et refuse une adresse mal écrite ou un autre serveur, sans jamais l'afficher. Après la compilation, il vérifie qu'elle est bien dans l'app.
+
+Quatre secrets, dans l'environnement GitHub « versions », que seuls les tags `v*` atteignent. Une PR ou un build à la demande n'a jamais d'adresse.
+
+| Secret | Adresse du projet | Versions |
+| --- | --- | --- |
+| `RAPPORTS_ADRESSE_ESSAI` | `alpaga-essai` | « Alpaga Essai » |
+| `RAPPORTS_ADRESSE_BUREAU` | `alpaga-bureau` | Mac, Windows, Linux |
+| `RAPPORTS_ADRESSE_TELEPHONE` | `alpaga-telephone` | Android, et l'iPhone quand la CI le construit |
+| `RAPPORTS_ADRESSE_TERMINAL` | `alpaga-terminal` | `alpaga-tui` |
+
+**Les créer est la décision du responsable du projet, et de lui seul** : la version suivante montre alors le réglage aux agents. Chacun se crée à part ; commencer par celui d'essai ne change rien pour les agents. L'adresse se copie dans Sentry, « Client Keys (DSN) », puis se colle quand la commande la demande :
+
+```bash
+gh secret set RAPPORTS_ADRESSE_ESSAI --env versions -R SocialGouv-OpenSource/alpaga
+```
+
+Pour éteindre : supprimer le secret. Les versions déjà installées gardent leur adresse ; pour elles, désactiver la clé dans Sentry.
+
+Une adresse d'envoi n'est pas secrète au sens strict : qui a l'app peut l'y lire, et elle ne permet que d'envoyer. Un secret plutôt qu'une variable, pour que GitHub la masque dans les journaux.
+
+**L'iPhone construit depuis un Mac** n'a pas d'adresse : ce Mac ne lit pas les secrets de GitHub. Il faudrait que le responsable la pose lui-même dans le dossier de construction, avec le même script, avant de construire.
+
 ## Ce qu'un rapport contient
 
 Une liste fermée : le type de l'erreur, sa place dans notre code, la version d'Alpaga, le système et sa version, l'architecture, l'heure.
@@ -58,6 +83,18 @@ La durée est d'un jour, pas d'une heure : un rapport porte l'heure de l'erreur,
 Pour une même erreur, un message toutes les trois heures au plus. Les trois cas ont été éprouvés le 30/12/2026 dans `alpaga-essai`.
 
 **Deux plantages d'un même fichier arrivent dans la même erreur**, même à deux lignes différentes : le second ne déclenche pas d'alerte « nouvelle ». Pour les distinguer, lire la ligne de chaque rapport.
+
+## Retrouver une erreur de la page dans le code
+
+Pour une erreur du moteur, le rapport nomme le fichier Rust et sa ligne. Pour une erreur de la page, il donne un fichier de l'app, réduit donc illisible. Ce script refait la page du même tag et traduit la place, en quelques secondes :
+
+```bash
+node outils/place-page.mjs v0.4.33 main-Dk3fA1b2.js 12 3456
+```
+
+Il répond, par exemple, `src/components/Navigation.tsx:1331:47`. La construction est reproductible : vérifié sur la 0.4.32, dont les dix fichiers de code portent le même nom que dans la version publiée. Rien n'est donc gardé ni envoyé au serveur à chaque version, ni cartes de la page, ni symboles du moteur : un rapport ne porte aucune adresse mémoire que des symboles traduiraient.
+
+Pour « Alpaga Essai », le rapport porte le numéro de `Cargo.toml`, sans `-essai.N` : chercher l'essai dont la page contient ce nom de fichier.
 
 ## Quoi faire d'une alerte
 
