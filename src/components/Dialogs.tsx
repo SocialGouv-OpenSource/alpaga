@@ -4538,6 +4538,8 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
 const gaveUpChannels = new Set<string>();
 /** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
 const RECHERCHE = "Recherche d’une salle Visio déjà associée…";
+/** Le temps de lire `RECHERCHE` : dit plus tôt, le résultat la couperait (#1870). */
+const RECHERCHE_LUE_MS = 2500;
 
 /**
  * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
@@ -4591,10 +4593,15 @@ export function VisioDialog() {
   // seulement quand la fenêtre a attendu. Le paragraphe visible n’est pas une région `status` :
   // montée avec son texte, elle n’est pas toujours lue, ou l’est deux fois (#1474).
   const waited = useRef(false);
+  /** Quand la recherche a été dite ; 0 : elle a fini avant. */
+  const searchSaidAt = useRef(0);
   useEffect(() => {
     if (!waiting) return;
     waited.current = true;
-    const dit = window.setTimeout(() => announce(RECHERCHE), 500);
+    const dit = window.setTimeout(() => {
+      searchSaidAt.current = Date.now();
+      announce(RECHERCHE);
+    }, 500);
     return () => window.clearTimeout(dit);
   }, [waiting]);
   // Un résultat se dit une fois : la salle qui arrive met fin à l’attente et se dit, lue ou pas ;
@@ -4604,8 +4611,16 @@ export function VisioDialog() {
   useEffect(() => {
     if (waiting || !waited.current || result === null || said.current === result) return;
     if (said.current !== null && !room) return;
-    said.current = result;
-    announce(result);
+    // Un autre résultat qui arrive pendant ce délai prend la place du premier ; la fenêtre fermée,
+    // rien ne se dit plus.
+    const dit = window.setTimeout(
+      () => {
+        said.current = result;
+        announce(result);
+      },
+      Math.max(0, searchSaidAt.current + RECHERCHE_LUE_MS - Date.now()),
+    );
+    return () => window.clearTimeout(dit);
   }, [result, waiting, room]);
   // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
   // de « Fermer », premier bouton de la fenêtre.
