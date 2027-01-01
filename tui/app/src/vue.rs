@@ -1184,6 +1184,25 @@ mod tests {
         verifier(&appli, "répondre dans le fil");
     }
 
+    /// Un extrait de code reçu garde son retrait à l'écran (#1840).
+    #[test]
+    fn tabulations_recues() {
+        let mut appli = Appli::new();
+        appli.recevoir("session", r#"{"kind": "ready", "userId": "@agent:exemple.fr", "displayName": "Agent"}"#);
+        appli.recevoir("rooms", r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}]}"#);
+        appli.touche(crossterm::event::KeyCode::Enter.into());
+        let code =
+            r#"{"roomId": "!a", "items": [{"id": "m", "kind": "text", "body": "un\tdeux\n\tfin\n  deux espaces"}]}"#;
+        appli.recevoir("timeline", code);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| dessiner(frame, &appli)).unwrap();
+        let ecran = terminal.backend().to_string();
+        // Le cadre, puis les deux colonnes de tout message.
+        for ligne in ["│  un    deux ", "│      fin ", "│    deux espaces "] {
+            assert!(ecran.contains(ligne), "{ligne:?} manque :\n{ecran}");
+        }
+    }
+
     #[test]
     fn lignes_repliees() {
         assert_eq!(repliees(&Line::from("abc def"), 10), 1);

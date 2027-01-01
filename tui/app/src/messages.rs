@@ -10,7 +10,7 @@ use ratatui::{
 };
 use serde::Deserialize;
 
-use crate::{lecteurs::Lecteur, sondages::Sondage, trouve::Autour};
+use crate::{curseur::TABULATION, lecteurs::Lecteur, sondages::Sondage, trouve::Autour};
 
 /// Les messages d'un canal (`thread_root` absent) ou d'un fil.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -162,35 +162,48 @@ pub fn heure(ts: u64, maintenant: DateTime<Local>) -> String {
 }
 
 /// Coupe un texte en lignes d'au plus `largeur` caractères, aux espaces si
-/// possible. Les retours à la ligne du message sont gardés.
+/// possible. Les retours à la ligne du message sont gardés, et le retrait de
+/// chaque ligne aussi, sur la moitié de la largeur au plus : ce qui suit une
+/// coupe le reprend. ratatui n'affiche pas les tabulations (#1840).
 pub fn couper(texte: &str, largeur: usize) -> Vec<String> {
     let largeur = largeur.max(8);
     let mut lignes = Vec::new();
     for paragraphe in texte.split('\n') {
-        let mut ligne = String::new();
-        for mot in paragraphe.split(' ') {
-            let mut mot = mot.to_owned();
-            // Un mot plus long que la ligne (un lien) est coupé où il faut.
-            while mot.chars().count() > largeur {
-                if !ligne.is_empty() {
-                    lignes.push(std::mem::take(&mut ligne));
-                }
-                let coupe: String = mot.chars().take(largeur).collect();
-                mot = mot.chars().skip(largeur).collect();
-                lignes.push(coupe);
-            }
-            let besoin =
-                if ligne.is_empty() { mot.chars().count() } else { ligne.chars().count() + 1 + mot.chars().count() };
-            if besoin > largeur && !ligne.is_empty() {
+        let paragraphe = paragraphe.replace('\t', TABULATION);
+        let mots = paragraphe.trim_start_matches(' ');
+        let retrait = " ".repeat((paragraphe.len() - mots.len()).min(largeur / 2));
+        for ligne in couper_un_paragraphe(mots, largeur - retrait.len()) {
+            lignes.push(if ligne.is_empty() { ligne } else { format!("{retrait}{ligne}") });
+        }
+    }
+    lignes
+}
+
+fn couper_un_paragraphe(paragraphe: &str, largeur: usize) -> Vec<String> {
+    let mut lignes = Vec::new();
+    let mut ligne = String::new();
+    for mot in paragraphe.split(' ') {
+        let mut mot = mot.to_owned();
+        // Un mot plus long que la ligne (un lien) est coupé où il faut.
+        while mot.chars().count() > largeur {
+            if !ligne.is_empty() {
                 lignes.push(std::mem::take(&mut ligne));
             }
-            if !ligne.is_empty() {
-                ligne.push(' ');
-            }
-            ligne.push_str(&mot);
+            let coupe: String = mot.chars().take(largeur).collect();
+            mot = mot.chars().skip(largeur).collect();
+            lignes.push(coupe);
         }
-        lignes.push(ligne);
+        let besoin =
+            if ligne.is_empty() { mot.chars().count() } else { ligne.chars().count() + 1 + mot.chars().count() };
+        if besoin > largeur && !ligne.is_empty() {
+            lignes.push(std::mem::take(&mut ligne));
+        }
+        if !ligne.is_empty() {
+            ligne.push(' ');
+        }
+        ligne.push_str(&mot);
     }
+    lignes.push(ligne);
     lignes
 }
 
@@ -417,6 +430,10 @@ mod tests {
     fn coupure() {
         assert_eq!(couper("a b c", 80), ["a b c"]);
         assert_eq!(couper("deux\nlignes", 80), ["deux", "lignes"]);
+        // Le retrait d'un extrait de code, en espaces ou en tabulations (#1840).
+        assert_eq!(couper("si\n\tun\tdeux\n  fin\n   ", 80), ["si", "    un    deux", "  fin", ""]);
+        assert_eq!(couper("    un deux trois", 12), ["    un deux", "    trois"]);
+        assert_eq!(couper("\t\t\tfin", 8), ["    fin"], "la moitié de la largeur, au plus");
         assert_eq!(
             couper("https://exemple.fr/un/lien/tres/long", 10),
             ["https://ex", "emple.fr/u", "n/lien/tre", "s/long"]
