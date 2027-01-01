@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
+import { isNarrow } from "../lib/drawer";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { doNotDisturbEnd, errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
@@ -143,6 +144,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { SideWidthSetting } from "./PanelResizer";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { usePeople } from "./usePeople";
@@ -1386,6 +1388,7 @@ export function AppearanceDialog() {
               </label>
             </fieldset>
           )}
+          {!IS_MOBILE && !isNarrow() && <SideWidthSetting />}
           <label className={`choice${nameColors ? " on" : ""}`}>
             <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
             <span>
