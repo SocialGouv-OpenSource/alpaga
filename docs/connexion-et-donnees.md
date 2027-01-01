@@ -4,7 +4,7 @@ Comment Alpaga se connecte à Tchap, où il garde la session, ce qu’il écrit 
 
 ## Connexion
 
-Avec Tchap, Alpaga utilise la connexion SSO de Matrix (`m.login.sso`) : le mot de passe ne se tape que sur la page du serveur, dans le navigateur, et Alpaga ne le voit jamais. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), permet de se connecter à un autre serveur Matrix : dans ce cas seulement, le mot de passe est tapé dans l’app et envoyé à ce serveur, en HTTPS (sauf sur cet ordinateur). Alpaga ne le garde pas et ne l’écrit pas au journal.
+Avec Tchap, Alpaga utilise la connexion SSO de Matrix (`m.login.sso`) : le mot de passe ne se tape que sur la page du serveur, dans le navigateur, et Alpaga ne le voit jamais. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), ou présente d’office dans la version d’essai « Alpaga Essai », permet de se connecter à un autre serveur Matrix : dans ce cas seulement, le mot de passe est tapé dans l’app et envoyé à ce serveur, en HTTPS (sauf sur cet ordinateur). Alpaga ne le garde pas et ne l’écrit pas au journal.
 
 La connexion à Tchap :
 
@@ -111,7 +111,7 @@ Les journaux du moteur ne contiennent ni jeton, ni clé, ni texte de message (vo
 À la connexion, le SDK crée les clés de l’appareil, rangées dans la base chiffrée. Pour que les autres appareils de l’agent lui confient les clés des nouveaux messages, la session doit ensuite être **vérifiée**. Alpaga ne crée pas d’identité de signature croisée (`auto_enable_cross_signing: false`) : il s’appuie sur celle que le compte Tchap a déjà.
 
 - **Par comparaison d’emojis**, avec un autre appareil connecté au compte (Tchap mobile ou web).
-- **Avec la clé de récupération** : elle débloque les secrets que le serveur garde chiffrés (signature croisée, sauvegarde des clés). La clé tapée passe au moteur, qui ne la garde pas.
+- **Avec la clé de récupération** : elle débloque les secrets que le serveur garde chiffrés (signature croisée, sauvegarde des clés). La clé tapée passe au moteur, qui ne la garde pas et n’en écrit rien au journal, même dans une erreur.
 
 Tant que la session n’est pas vérifiée et que le compte a une récupération, Alpaga affiche l’écran de récupération ; « Plus tard » le ferme jusqu’au prochain lancement d’Alpaga.
 

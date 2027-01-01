@@ -27,7 +27,10 @@ on:
       - "src-tauri/ruma-common/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
       - ".github/workflows/tui.yml"
+      - "outils/verifier.sh"
   push:
     branches: [main]
     paths:
@@ -38,7 +41,10 @@ on:
       - "src-tauri/ruma-common/**"
       - "src-tauri/build.rs"
       - "src-tauri/Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
       - ".github/workflows/tui.yml"
+      - "outils/verifier.sh"
   workflow_dispatch:
   # Appelé par checks.yml dans la file de fusion (#772).
   workflow_call:
@@ -74,10 +80,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
+      - uses: ./.github/actions/rust
 
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         id: cache
@@ -122,11 +125,9 @@ jobs:
           fi
           echo "Versions alignées."
 
-      - name: Copies de ruma, les mêmes que dans l'app et que dans le dépôt
-        run: outils/copies-ruma.sh
-
-      - name: Format
-        run: cargo fmt --manifest-path tui/Cargo.toml --all --check
+      # Le même script qu'en local (« task verifier:tui »).
+      - name: Copies de ruma, format, clippy et essais
+        run: outils/verifier.sh tui
 
       - name: Compilation
         run: cargo build --manifest-path tui/Cargo.toml --locked --workspace
@@ -140,13 +141,6 @@ jobs:
           fi
           echo "Bibliothèques liées :"
           ldd tui/target/debug/alpaga-tui
-
-      - name: clippy (TUI), avertissements refusés
-        run: cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
-
-      # Sur le faux serveur Matrix de matrix-sdk : jamais de compte réel.
-      - name: Essais
-        run: cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui
 
       # Les touches de la TUI contre un vrai serveur et le vrai chiffrement (#1074) : un Synapse
       # jetable, des comptes créés à chaque lancement (`tui/app/tests/synapse.rs`). Pas dans la
@@ -195,9 +189,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-apple-darwin
 
       # Le binaire optimisé, à télécharger (`gh run download <lancement> -n alpaga-tui-macos`).

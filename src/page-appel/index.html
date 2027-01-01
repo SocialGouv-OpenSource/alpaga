@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Appel</title>
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Appel</h1>
+      <p id="status" role="status">Chargement…</p>
+      <div class="actions">
+        <button id="join" type="button" hidden>Rejoindre</button>
+        <button id="microphone" type="button" hidden>Couper le micro</button>
+        <button id="camera" type="button" hidden>Couper la caméra</button>
+        <button id="sound" type="button" hidden>Activer le son</button>
+        <button id="leave" type="button" hidden>Quitter l’appel</button>
+      </div>
+      <p id="problem" role="alert"></p>
+      <ul id="participants" aria-label="Participants"></ul>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

@@ -317,6 +317,21 @@ async fn reel_messages_fichier_et_sondage() {
     assert_eq!(recu["content"]["info"]["mimetype"], "text/plain");
     assert!(recu["content"]["file"]["url"].is_string(), "fichier chiffré : {recu:#}");
 
+    // Le retrouver dans les fichiers du canal (#1587). Synapse n'a pas l'antivirus
+    // de Tchap : sans feu vert, la vue le dit et rien ne se télécharge.
+    tui.ctrl('o');
+    tui.attendre("fichier retrouvé", |a| {
+        let trouves = a.partages.as_ref().map(|p| &p.trouves).filter(|t| t.files.len() == 1);
+        trouves.is_some_and(|t| t.files[0].message.attachment.as_ref().is_some_and(|p| p.name == "note de réunion.txt"))
+            && ecran(a).contains("analyse antivirus impossible")
+    })
+    .await;
+    tui.touche(KeyCode::Char('s'));
+    tui.attendre("refus", |a| a.avis.as_deref().is_some_and(|avis| avis.starts_with("Fichier non enregistré"))).await;
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.message_choisi().map(|m| m.kind.as_str()), Some("file"));
+    tui.touche(KeyCode::Esc);
+
     // Créer un sondage (#1075), voter, puis changer d'avis.
     tui.ctrl('p');
     for ligne in ["Quel jour ?", "Lundi", "Mardi"] {
@@ -1047,4 +1062,148 @@ async fn reel_rejoindre_un_canal_de_l_equipe() {
         salon.join().await.expect("bob entre dans la conversation");
     }
     tui.attendre("conversation directe dans la liste", |a| canal(a, direct.as_str()).is_some_and(Canal::direct)).await;
+}
+
+/// Épingler un message (#1602), dans un canal chiffré d'alice : bob le voit
+/// épinglé ; elle le retrouve dans la liste, y va, puis le retire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_epingler() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Épingles"));
+    demande.invite = vec![bob.user_id().unwrap().to_owned()];
+    let chiffrement =
+        json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+    demande.initial_state = vec![Raw::new(&chiffrement).unwrap().cast_unchecked()];
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let salon = alice.create_room(demande).await.expect("canal d'alice").room_id().to_owned();
+    let id = salon.to_string();
+    let salon = bob.join_room_by_id(&salon).await.expect("bob entre");
+
+    tui.attendre("canal d'alice", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    tui.envoyer("Ordre du jour");
+    // Chaque envoi est une tâche à part : le second attend que le premier soit à l'écran.
+    tui.attendre("premier message", |a| ecran(a).contains("Ordre du jour")).await;
+    tui.envoyer("Autre chose");
+    tui.choisir("Autre chose").await;
+    tui.choisir("Ordre du jour").await;
+    tui.attendre("droit d'épingler", |a| ecran(a).contains("p : épingler")).await;
+    tui.touche(KeyCode::Char('p'));
+    tui.attendre("épinglé", |a| a.info.as_deref() == Some("Message épinglé.")).await;
+    tui.attendre("compte dans le titre", |a| ecran(a).contains("· 1 épinglé")).await;
+
+    let etat = |voulu: usize| {
+        move |e: &Value| {
+            e["type"] == "m.room.pinned_events" && e["content"]["pinned"].as_array().is_some_and(|l| l.len() == voulu)
+        }
+    };
+    let ordre = chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Ordre du jour").await;
+    let epingles = chez_bob(&bob, &salon, "épinglé", etat(1)).await;
+    assert_eq!(epingles["content"]["pinned"][0], ordre["event_id"]);
+
+    // La liste, puis le message ; la conversation repart de son dernier message.
+    tui.touche(KeyCode::Esc);
+    tui.ctrl('e');
+    tui.attendre("dans la liste", |a| {
+        let vu = ecran(a);
+        vu.contains("1 message épinglé.") && vu.contains("Ordre du jour") && !vu.contains("Autre chose")
+    })
+    .await;
+    tui.touche(KeyCode::Enter);
+    assert_eq!(tui.appli.message_choisi().map(|m| m.body.as_str()), Some("Ordre du jour"));
+
+    // Retiré depuis la liste ; il reste dans le canal.
+    tui.ctrl('e');
+    tui.touche(KeyCode::Char('p'));
+    tui.attendre("liste vide", |a| ecran(a).contains("Aucun message épinglé")).await;
+    chez_bob(&bob, &salon, "retiré", etat(0)).await;
+    tui.touche(KeyCode::Esc);
+    tui.attendre("toujours là", |a| ecran(a).contains("Ordre du jour") && !ecran(a).contains("· 1 épinglé")).await;
+}
+
+/// Inviter quelqu'un (#1625) dans un canal d'alice : bob, connu par un autre
+/// canal, est proposé sans rien demander à l'annuaire ; david se trouve par son
+/// identifiant. Les deux reçoivent l'invitation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_inviter() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    let david = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_D")).await;
+    let (id_de_bob, id_de_david) = (bob.user_id().unwrap().to_owned(), david.user_id().unwrap().to_owned());
+    synchroniser(&bob).await;
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Connu"));
+    demande.invite = vec![id_de_bob.clone()];
+    let connu = alice.create_room(demande).await.expect("canal partagé").room_id().to_owned();
+    let salon_connu = bob.join_room_by_id(&connu).await.expect("bob entre");
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Cible"));
+    let cible = alice.create_room(demande).await.expect("canal d'alice").room_id().to_owned();
+
+    // Un message de bob, lu par alice : la base locale le connaît.
+    salon_connu.send(RoomMessageEventContent::text_plain("Bonjour alice")).await.expect("message de bob");
+    let (connu, id) = (connu.to_string(), cible.to_string());
+    let ouvert = |a: &Appli, id: &str| canal(a, id).is_some_and(|c| !c.invited);
+    tui.attendre("les deux canaux", |a| ouvert(a, &connu) && ouvert(a, &id)).await;
+    tui.aller_sur(AUTRES, &connu);
+    tui.touche(KeyCode::Enter);
+    tui.attendre("message de bob", |a| ecran(a).contains("Bonjour alice")).await;
+    tui.touche(KeyCode::Esc);
+
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Char('i'));
+    tui.taper(id_de_bob.as_str());
+    let choisi = |a: &Appli, qui: &str| ecran(a).lines().any(|l| l.contains("› ") && l.contains(&format!("  {qui}")));
+    tui.attendre("bob connu", |a| {
+        let vu = ecran(a);
+        vu.contains("Personnes que vous connaissez") && !vu.contains("Annuaire Tchap") && choisi(a, id_de_bob.as_str())
+    })
+    .await;
+    // Les droits du canal arrivent à part : Entrée ne demande rien avant.
+    let demande = |a: &Appli| ecran(a).contains("Inviter cette personne ?");
+    let limite = Instant::now() + PATIENCE;
+    while !demande(&tui.appli) {
+        assert!(Instant::now() < limite, "droits jamais lus : {}", ecran(&tui.appli));
+        tui.touche(KeyCode::Enter);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while let Ok(Evenement { nom, json }) = tui.recus.try_recv() {
+            if let Some(action) = tui.appli.recevoir(&nom, &json) {
+                executer(&tui.service, &tui.retour, action);
+            }
+        }
+    }
+    tui.touche(KeyCode::Char('o'));
+    let envoyee = |a: &Appli| a.info.as_deref().is_some_and(|i| i.starts_with("Invitation envoyée à "));
+    tui.attendre("invitation de bob", envoyee).await;
+
+    // David, par l'annuaire.
+    for _ in 0..id_de_bob.as_str().chars().count() {
+        tui.touche(KeyCode::Backspace);
+    }
+    tui.taper(id_de_david.as_str());
+    tui.touche(KeyCode::Tab);
+    tui.attendre("david trouvé", |a| choisi(a, id_de_david.as_str())).await;
+    tui.touche(KeyCode::Enter);
+    assert!(demande(&tui.appli), "{}", ecran(&tui.appli));
+    tui.touche(KeyCode::Char('o'));
+    tui.attendre("invitation de david", envoyee).await;
+
+    for client in [&bob, &david] {
+        let limite = Instant::now() + PATIENCE;
+        while client.get_room(&cible).is_none_or(|r| r.state() != RoomState::Invited) {
+            assert!(Instant::now() < limite, "invitation jamais reçue");
+            synchroniser(client).await;
+        }
+    }
+    // Bob est maintenant parmi les invités du canal.
+    tui.touche(KeyCode::Esc);
+    tui.touche(KeyCode::Char('l'));
+    tui.attendre("bob invité", |a| ecran(a).contains("invitation en attente")).await;
 }

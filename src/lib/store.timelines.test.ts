@@ -21,8 +21,12 @@ let channels: Channel[] = [];
 const shownByEngine = new Map<string, number>();
 /** Ce que la page a demandé au moteur, dans l'ordre. */
 const asked: string[] = [];
+/** Messages cherchés à l'écran. */
+const looked: string[] = [];
 /** Le moteur refuse d'ouvrir un canal. */
 let refused = false;
+/** Le serveur est en panne quand le canal s’ouvre autour d’un message. */
+let down = false;
 
 const message = (roomId: string, i: number): Message => ({
   id: `${roomId}/${i}`,
@@ -83,9 +87,17 @@ vi.mock("./demo", () => ({
         // Le canal s'ouvre autour du message visé : dix avant, dix après.
         timelineFocus: async (roomId: string, eventId: string) => {
           asked.push("focus");
+          if (down) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            throw "le serveur ne répond pas. Réessayez dans un moment.";
+          }
           const at = Number(eventId.slice(eventId.lastIndexOf("/") + 1));
           const items = Array.from({ length: 21 }, (_, i) => message(roomId, at - 10 + i));
-          setTimeout(() => events?.timeline({ roomId, threadRoot: null, items, atStart: false, focus: { eventId, atEnd: false } }), 10);
+          setTimeout(() => {
+            // Fermé entre-temps, le canal ne s'ouvre pas autour du message (#1555).
+            if (!shownByEngine.has(roomId)) return;
+            events?.timeline({ roomId, threadRoot: null, items, atStart: false, focus: { eventId, atEnd: false } });
+          }, 10);
         },
         eventAt: async (roomId: string, day: number) => `$${roomId}/${day - 1_000}`,
       } as Record<string, unknown>,
@@ -93,7 +105,8 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, selectTeam } = await import("./store");
+const { enterDemo, getState, goToDate, goToMessage, loadOlder, openChannel, openPanel, openThread, selectTeam, setState } =
+  await import("./store");
 
 const channel = (id: string): Channel => ({
   id,
@@ -131,10 +144,12 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { hasFocus: () => true, querySelector: () => null });
+    vi.stubGlobal("document", { hasFocus: () => true, querySelector: (selector: string) => (looked.push(selector), null) });
     vi.stubGlobal("CSS", { escape: (text: string) => text });
     shownByEngine.clear();
+    looked.length = 0;
     refused = false;
+    down = false;
     channels = [LONG, ...others].map(channel);
     const started = enterDemo();
     await vi.advanceTimersByTimeAsync(2_000);
@@ -158,6 +173,46 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
       await loadOlder(roomId, null);
     }
   }
+
+  /** Le moteur dit qui écrit dans un canal ; la ligne « … écrit » du canal, telle que la page la tient. */
+  const write = (roomId: string, ...names: string[]) => events?.typing({ roomId, names });
+  const writers = (roomId: string) => getState().typing[roomId] ?? [];
+
+  it("rouvert : qui écrivait au départ n'y écrit plus, qui écrit maintenant s'affiche (#1614)", async () => {
+    await open(LONG);
+    write(LONG, "Alice");
+    expect(writers(LONG)).toEqual(["Alice"]);
+    await open(others[0]);
+    // Parti juste avant la fermeture, reçu après.
+    write(LONG, "Alice");
+    const reopening = openChannel(LONG, true);
+    expect(writers(LONG)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    await reopening;
+    expect(writers(LONG)).toEqual([]);
+    write(LONG, "Bob");
+    expect(writers(LONG)).toEqual(["Bob"]);
+  });
+
+  it("revenu aux messages récents : qui écrivait avant n'y écrit plus (#1614)", async () => {
+    await leaveLong();
+    await settle(goToMessage(LONG, `$${LONG}/100`));
+    const { backToLive } = await import("./store");
+    const returning = backToLive(LONG);
+    // Reçu pendant que le moteur ferme le canal.
+    write(LONG, "Alice");
+    await settle(returning);
+    expect(writers(LONG)).toEqual([]);
+  });
+
+  it("équipe sans canal, le moteur tient toujours le canal ouvert : la fin d'une saisie compte (#1614)", async () => {
+    await open(LONG);
+    write(LONG, "Alice");
+    selectTeam("equipe-vide");
+    write(LONG);
+    await open(LONG);
+    expect(writers(LONG)).toEqual([]);
+  });
 
   it("un canal raccourci se rouvre avec ses derniers messages, puis se remonte en entier", async () => {
     await open(LONG);
@@ -280,6 +335,14 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     expect(asked).toEqual(["open", "focus"]);
   });
 
+  it("au bureau, le panneau ouvert reste quand on va à un message ; c'est au téléphone seul qu'il se ferme (#1538)", async () => {
+    await open(LONG);
+    openPanel("saved");
+    await settle(goToMessage(LONG, `$${LONG}/${HISTORY - 3}`));
+    expect(getState().rhs?.kind).toBe("saved");
+    expect(getState().channelId).toBe(LONG);
+  });
+
   it("aller à un message récent : le canal reste au direct (#1501)", async () => {
     await leaveLong();
     await settle(goToMessage(LONG, `$${LONG}/${HISTORY - 3}`));
@@ -295,5 +358,58 @@ describe("fils raccourcis, puis rouverts (#703)", () => {
     await settle(going);
     expect(getState().channelId).toBe(others[1]);
     expect(asked).not.toContain("focus");
+  });
+
+  it("fil dont on quitte le canal avant qu'il s'ouvre : il ne s'affiche pas à côté du nouveau canal (#1555)", async () => {
+    await leaveLong();
+    const opening = openThread(LONG, `$${LONG}/100`);
+    void openChannel(others[1], true);
+    await settle(opening);
+    expect(getState().channelId).toBe(others[1]);
+    expect(getState().rhs).toBeNull();
+    // Un seul canal ouvert de plus, et pas de fil.
+    expect(asked).toEqual(["open", "open"]);
+  });
+
+  it("canal changé pendant la recherche d'une date : on reste où l'on est (#1555)", async () => {
+    await leaveLong();
+    const going = goToDate(LONG, 1_100);
+    void openChannel(others[1], true);
+    expect(await settle(going)).toBeNull();
+    expect(getState().channelId).toBe(others[1]);
+    expect(asked).toEqual(["open"]);
+  });
+
+  it.each([
+    ["un message", () => goToMessage(LONG, `$${LONG}/100`)],
+    ["une date", () => goToDate(LONG, 1_100)],
+  ])("canal quitté pendant qu'il s'ouvre autour d'%s : plus rien ne se cherche à l'écran (#1555)", async (_, go) => {
+    await open(LONG);
+    asked.length = 0;
+    const going = go();
+    while (!asked.includes("focus")) await Promise.resolve();
+    void openChannel(others[1], true);
+    await settle(going);
+    expect(getState().channelId).toBe(others[1]);
+    expect(looked).toEqual([]);
+  });
+
+  it.each([
+    ["un message", () => goToMessage(LONG, `$${LONG}/100`).then(() => getState().toast)],
+    ["une date", () => goToDate(LONG, 1_100)],
+  ])("serveur en panne en allant à %s : la raison se dit, et rien si l'on a quitté le canal (#1611)", async (_, go) => {
+    await open(LONG);
+    down = true;
+    const told = await settle(go());
+    expect(told).toMatch(/^Impossible d’aller à (ce message|cette date)\u00a0: le serveur ne répond pas\./);
+    expect(told).not.toContain("introuvable");
+    setState({ toast: null });
+
+    asked.length = 0;
+    const going = go();
+    while (!asked.includes("focus")) await Promise.resolve();
+    void openChannel(others[1], true);
+    expect(await settle(going)).toBeNull();
+    expect(getState().toast).toBeNull();
   });
 });

@@ -12,6 +12,15 @@ vi.hoisted(() => {
 const { createDemoBackend } = await import("./demo");
 
 describe("démo ?synthese (#1022)", () => {
+  it("aucune synthèse ne cite un message direct : le moteur ne les lit jamais", async () => {
+    const backend = createDemoBackend();
+    const direct = new Set((await backend.roomsSnapshot()).channels.filter((c) => c.kind === "dm").map((c) => c.id));
+    const cited = (await backend.digestState()).entries.flatMap((e) => e.items.flatMap((i) => i.sources.map((s) => s.roomId)));
+    expect(direct.size).toBeGreaterThan(0);
+    expect(cited.length).toBeGreaterThan(0);
+    expect(cited.filter((id) => direct.has(id))).toEqual([]);
+  });
+
   it("chaque source tombe dans la période de sa synthèse, dans un canal de la démo", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     const backend = createDemoBackend();

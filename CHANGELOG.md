@@ -13,6 +13,45 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.32 — 31 décembre 2026
+
+- **Vérifier un appareil.** Quand vous lancez une vérification depuis un autre de vos appareils, Alpaga vous la montre. Vous l’acceptez ou la refusez, puis vous comparez les emojis.
+- **Votre rôle dans un canal.** Si votre rôle change pendant que vous êtes dans un canal, Alpaga en tient compte tout de suite pour épingler, supprimer un message ou gérer les membres. Si le serveur refuse un changement dans « Membres », Alpaga vous le dit même si vous avez fermé le panneau.
+- **Réunion Visio.** La fenêtre vérifie d’abord si le canal a déjà une salle, avant de vous proposer d’en lancer une. Les lecteurs d’écran annoncent la recherche et son résultat.
+- **Téléphone.** Les actions d’un message proposent « Épingler au canal », et la feuille du canal a « Messages épinglés ».
+  - La feuille du canal propose aussi de rejoindre la réunion Visio du canal, ou d’en lancer une.
+  - L’onglet « Compte » a la liste de vos brouillons.
+  - Quand vous touchez un message dans « Messages enregistrés » ou « Rappels », son canal s’affiche directement.
+- **Linux.** Le composant qui relie Alpaga à votre bureau passe à sa version corrigée.
+
+## 0.4.30 — 28 décembre 2026
+
+- **Envoi des messages.** Vos messages arrivent dans l’ordre où vous les envoyez, même quand le premier contient un lien avec aperçu. Si un message est refusé, son texte revient sans effacer ce que vous avez commencé à écrire. Si un envoi prend du temps, « Envoi en cours… » s’affiche près de la zone de saisie.
+  - Si Alpaga se ferme pendant « Envoi en cours… », le texte de votre message vous attend au retour dans la zone de saisie.
+  - Un message envoyé avec « /msg » part toujours à la personne nommée, sans toucher à ce que vous prépariez dans sa conversation.
+- **Vitesse de lecture.** Un bouton permet d’écouter les messages vocaux et les sons plus vite, à 1,5× ou 2×.
+- **Pendant une panne.** Si le serveur ne répond pas quand vous allez à un message ou à une date, Alpaga vous le dit en moins d’une demi-minute, et vos autres canaux continuent de s’ouvrir.
+- **Non-lus.** Quitter un canal au moment où le message visé s’affiche n’empêche plus ses messages d’être marqués comme lus à votre visite suivante.
+- **Retour dans un canal.** « … écrit » n’affiche plus une personne qui a cessé d’écrire pendant votre absence.
+- **Après une déconnexion.** Le bandeau « Sortie de veille » ne reste plus affiché quand vous vous reconnectez.
+- **Téléphone.** Les actions d’un message proposent « Copier le lien » et « Marquer comme non lu ».
+  - « Ne pas déranger » est dans l’onglet « Compte ».
+- **Version terminal.** La touche « i », dans la liste des canaux, permet d’inviter quelqu’un dans un canal.
+
+## 0.4.29 — 28 décembre 2026
+
+- **Trouver une personne.** Les personnes que vous connaissez s’affichent en premier, sans attendre l’annuaire de Tchap. « Inviter des personnes » vous en propose avant même que vous tapiez un nom.
+- **Connexion et lancement.** À la première connexion, l’écran qui demande votre clé de récupération s’affiche directement. Quand le serveur Tchap ne répond pas, Alpaga s’ouvre en quelques secondes, avec votre nom et votre photo. Si le serveur ne répond pas quand vous saisissez votre clé de récupération, Alpaga vous le dit au lieu d’annoncer une clé incorrecte.
+- **Sons et vidéos.** Les sons et les messages vocaux ont un nouveau lecteur, plus lisible, qui s’utilise entièrement au clavier et permet partout de couper le son. Les vidéos ont le même, avec le plein écran sur ordinateur et sur iPhone.
+- **« Général » en tête.** Dans la liste des canaux, « Projet / Général » vient en tête des canaux du projet, juste après « Projet ».
+- **Serveur lent.** Vous pouvez ouvrir et changer de canal même quand le serveur tarde à répondre. Un canal ou un fil quitté pendant son chargement ne revient plus s’afficher. Un message qui n’a pas pu s’afficher à cause d’une coupure reste accessible, sans relancer Alpaga.
+- **Se déconnecter.** La déconnexion aboutit même quand le serveur Tchap ne répond pas : votre session s’efface de l’appareil en quelques secondes, et l’écran de connexion vous dit s’il reste quelque chose à faire.
+- **Bandeau de panne.** Il reste affiché jusqu’au vrai retour du serveur, sans disparaître puis revenir.
+- **Non-lus.** Après le choix « mentions seules », un message ordinaire ne fait plus revenir le point. Sur téléphone, un canal que vous avez marqué non lu redevient lu quand vous y revenez.
+- **Grand texte et fenêtre étroite.** Sur téléphone, avec un texte agrandi, les boutons se lisent en entier. Sur ordinateur, les sous-titres des volets et les thèmes de la fenêtre « Apparence » ne sont plus coupés, et la recherche d’un canal reste lisible dans une fenêtre très étroite.
+- **Mises à jour.** Alpaga ne propose plus une mise à jour que le macOS de votre poste ne peut pas ouvrir.
+- **Version terminal.** « Général » vient aussi en tête de son groupe. La touche « o » montre les fichiers d’un canal : vous pouvez en télécharger un ou aller à son message. Ctrl+E montre les messages épinglés d’un canal.
+
 ## 0.4.28 — 28 décembre 2026
 
 - **Serveur en panne.** Quand le serveur Tchap est en panne, Alpaga s’ouvre quand même : vous relisez les messages déjà reçus, et les nouveaux arrivent au retour du serveur. Si c’est votre appareil qui n’a plus de réseau, Alpaga vous le dit.

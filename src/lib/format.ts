@@ -135,6 +135,9 @@ const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** Un nom qu’on peut lire : il lui reste un caractère visible (#381, #437). */
 export const hasVisibleText = (name: string) => name.replace(INVISIBLE, "").length > 0;
 
+/** Un caractère invisible quelque part : ni un nom de modèle ni une clé n’en contiennent (`has_hidden` du moteur). */
+export const hasInvisible = (text: string) => text.replace(INVISIBLE, "").length !== text.length;
+
 /** « Julie, Karim et Sophie ». */
 export function frenchList(items: string[]): string {
   if (items.length < 2) return items.join("");
@@ -294,4 +297,20 @@ export function formatUncertainty(meters: number | null): string | null {
 /** Adresse de la position sur OpenStreetMap (#782), ouverte seulement au clic. */
 export function mapLink(latitude: number, longitude: number): string {
   return `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`;
+}
+
+/** Durée d’un son, en secondes : « 0:07 », « 2:15 ». */
+export function clock(seconds: number): string {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** La même, pour le lecteur d’écran : « 7 secondes », « 2 minutes 15 secondes ». */
+export function spokenTime(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const count = (n: number, unit: string) => `${n} ${unit}${n > 1 ? "s" : ""}`;
+  const minutes = Math.floor(whole / 60);
+  const rest = whole % 60;
+  if (!minutes) return count(rest, "seconde");
+  return rest ? `${count(minutes, "minute")} ${count(rest, "seconde")}` : count(minutes, "minute");
 }

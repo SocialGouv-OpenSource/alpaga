@@ -3,11 +3,34 @@
 import { useSyncExternalStore } from "react";
 import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
-import { attachmentName, forgetVerdicts } from "./attachments";
+import { attachmentName, forgetVerdicts, knownVerdict, markAccepted } from "./attachments";
 import { copyText } from "./clipboard";
 import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
-import { checkedDigest, latestDigest, NO_DIGEST } from "./digest";
+import { checkedDigest, lacksModel, latestDigest, NO_DIGEST } from "./digest";
+import { buildBrief } from "./digest-brief";
+import {
+  checkedModels,
+  chosenLater,
+  downloadPercent,
+  draftChanged,
+  draftConfig,
+  draftFromConfig,
+  draftModel,
+  keyBlocker,
+  keptRooms,
+  newDraft,
+  NO_ENGINE,
+  sameStored,
+  scopeBlocker,
+  shownRooms,
+  suggestionText,
+  trialBlocker,
+  trialInputs,
+  type DigestDraft,
+  type DigestEngine,
+  type DigestSetup,
+} from "./digest-setup";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
@@ -49,11 +72,16 @@ import { FALLBACK_UPLOAD_LIMIT, fileName, formatMib, PREVIEWABLE } from "./uploa
 import type {
   Account,
   Attachment,
+  AvailableUpdate,
   Backend,
   BrowseItem,
   Channel,
+  DigestConfig,
+  DigestConfigSent,
   DigestState,
   DoNotDisturb,
+  EngineProgress,
+  MacNeeds,
   Member,
   MemberRole,
   Members,
@@ -200,6 +228,8 @@ export type Modal =
   | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
   | "do-not-disturb"
+  /** Synthèse (#1023) : l’assistant d’activation, ou les réglages une fois activée (`digestSetup`). */
+  | "digest"
   /** Image en grand : l’image du message `viewing`. */
   | "viewer";
 
@@ -231,7 +261,15 @@ export interface Mentionable {
   people: Member[];
   canMentionRoom: boolean;
   loadedAt: number;
-  /** `membersVersion` au chargement : une invitation, une arrivée ou un départ le rend périmé. */
+  /** `membersVersion` au chargement : une invitation, une arrivée, un départ ou un rôle changé le rend périmé. */
+  version: number;
+}
+
+/** Membres connus des canaux d’une équipe (#1582), par ordre alphabétique. */
+export interface KnownTeam {
+  people: Person[];
+  loadedAt: number;
+  /** `membersVersion` au chargement, comme pour `Mentionable`. */
   version: number;
 }
 
@@ -300,10 +338,11 @@ export interface TimelineState {
   focus?: TimelineFocus | null;
 }
 
-/** Messages épinglés d’un canal et droit d’en épingler. */
+/** Messages épinglés d’un canal, droit d’en épingler, et si leur lecture est finie (#1382). */
 export interface PinsState {
   items: Message[];
   canPin: boolean;
+  complete: boolean;
 }
 
 export interface RailTeam {
@@ -336,6 +375,11 @@ export interface State {
   pins: Record<string, PinsState>;
   /** Qui écrit dans les canaux ouverts (#605) : noms des autres. */
   typing: Record<string, string[]>;
+  /**
+   * Messages partis de la zone de saisie et pas encore dans la conversation (#1631), par clé de
+   * timeline : leur nombre, une fois l’attente assez longue pour se voir.
+   */
+  sending: Record<string, number>;
   teamId: string;
   teamChosen: boolean;
   channelId: string | null;
@@ -361,6 +405,8 @@ export interface State {
   deleting: Deleting | null;
   /** Personnes ignorées par le compte (#783) : leurs identifiants. Lue à l’ouverture d’une fiche ou de « Mon compte ». */
   ignoredUsers: string[];
+  /** `ignoredUsers` a été lue, sur le serveur ou sur l’appareil : avant, elle est vide sans que l’on sache (#1582). */
+  ignoredKnown: boolean;
   /** La personne de la confirmation « Ignorer » (fenêtre `ignore-person`). */
   ignoring: { userId: string; name: string } | null;
   forwarding: Forwarding | null;
@@ -381,6 +427,8 @@ export interface State {
   mentionRefs: Record<string, MentionRef[]>;
   /** Membres mentionnables par canal, lus à la première « @ ». */
   mentionable: Record<string, Mentionable>;
+  /** Personnes connues par équipe, lues à l’ouverture d’une recherche de personnes (#1582). */
+  knownTeams: Record<string, KnownTeam>;
   saved: SavedMessage[];
   /** Rappels à venir (#661), du plus proche au plus lointain. */
   reminders: Reminder[];
@@ -390,12 +438,30 @@ export interface State {
   digest: DigestState;
   /** Échec du dernier « Actualiser » de la Synthèse, gardé à l’écran jusqu’à l’exécution suivante. */
   digestError: string | null;
+  /** `digest_state` a échoué (valeur illisible) : seul « Désactiver et effacer » reste possible. */
+  digestUnreadable: string | null;
+  /**
+   * Un « Activer », « Enregistrer » ou « Désactiver et effacer » attend le moteur : aucune autre de ces
+   * demandes ne part, même d’une fenêtre rouverte entre-temps, dont les boutons le montrent occupés.
+   */
+  digestPending: boolean;
+  /** La demande en vol (`digestPending`) est un « Désactiver et effacer ». */
+  digestErasing: boolean;
+  /**
+   * Assistant et réglages de la Synthèse (#1023) : la saisie, gardée le temps de la session pour
+   * l’assistant, et les réponses du moteur. Jamais la clé du service. `null` : rien de saisi.
+   */
+  digestSetup: DigestSetup | null;
+  /** Le moteur de synthèse (#1023) : son état, son téléchargement. */
+  digestEngine: DigestEngine;
   /** Mentions récentes (#629) : le journal de l’appareil, avec ce qui n’est pas chargé. */
   mentionLog: SavedMessage[];
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
-  /** Augmente à chaque invitation : le panneau « Membres » se recharge. */
+  /** Celle en cours vient d’un autre appareil (#1725) : elle a sa propre fenêtre. */
+  verificationReceived: boolean;
+  /** Augmente à chaque invitation, arrivée, départ ou rôle changé : « Membres » et les mentions se relisent. */
   membersVersion: number;
   toast: string | null;
   /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
@@ -491,6 +557,8 @@ export type UpdateStatus =
   | { kind: "checking" }
   | { kind: "current" }
   | { kind: "available"; version: string; notes: string | null }
+  /** Le macOS de ce Mac est trop ancien pour cette version (#1431) : rien à installer. */
+  | ({ kind: "blocked"; version: string } & MacNeeds)
   /** `percent` : inconnu tant que la taille de l’archive ne l’est pas. */
   | { kind: "installing"; version: string; percent: number | null }
   /** `version` : la mise à jour trouvée, qu’on peut réessayer d’installer. */
@@ -571,9 +639,22 @@ export function previewSrc(eventId: string, index: number): string | undefined {
 }
 /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message. */
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
+/**
+ * Hors Tchap (#1724), pas d’antivirus : le moteur ne télécharge une pièce jointe qu’après le clic
+ * de la personne. À n’appeler que depuis ce clic. Sur Tchap, rien à dire : l’antivirus décide.
+ */
+export async function acceptAttachment(eventId: string): Promise<void> {
+  if (!onOtherServer(state) || knownVerdict(eventId) === "accepted") return;
+  await backend.mediaAccept(eventId);
+  markAccepted(eventId);
+}
 /** Image entière d’un message, pour la copier. */
 export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
-export const mediaPlay = (eventId: string) => backend.mediaPlay(eventId);
+/** Son ou vidéo à lire, après « Écouter » ou « Regarder ». */
+export async function mediaPlay(eventId: string): Promise<ArrayBuffer> {
+  await acceptAttachment(eventId);
+  return backend.mediaPlay(eventId);
+}
 /** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
 export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
 export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
@@ -581,6 +662,7 @@ export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
 /** Enregistre la pièce jointe d’un message dans Téléchargements ; le toast dit sous quel nom. */
 export async function saveAttachment(eventId: string): Promise<void> {
   try {
+    await acceptAttachment(eventId);
     const name = await backend.mediaSave(eventId);
     setState({ downloaded: { ...state.downloaded, [eventId]: name } });
     notify(`Enregistré dans Téléchargements : ${name}`);
@@ -600,17 +682,25 @@ export async function revealAttachment(eventId: string): Promise<void> {
 
 /** Ouvre en grand l’image d’un message. */
 export function openViewer(message: Message) {
-  if (!message.eventId || !message.attachment) return;
-  setState({ viewing: { message, attachment: message.attachment }, modal: "viewer", modalRoom: null });
+  const { eventId, attachment } = message;
+  if (!eventId || !attachment) return;
+  const show = () => setState({ viewing: { message, attachment }, modal: "viewer", modalRoom: null });
+  // Hors Tchap (#1724), depuis la liste des fichiers : ce clic demande l’image.
+  if (!onOtherServer(state) || knownVerdict(eventId) === "accepted") return show();
+  void acceptAttachment(eventId).then(show, (e) => notify(errorText(e)));
 }
 
 /**
  * Image en grand (#781) : les images du fil ou du canal où est celle-ci, de la plus ancienne
- * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus.
+ * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus. Hors Tchap
+ * (#1724), seulement celles que la personne a demandées : passer à la suivante n’en télécharge pas.
  */
 export function viewerImages(s: State, eventId: string): Message[] {
+  const other = onOtherServer(s);
   for (const timeline of Object.values(s.timelines)) {
-    const images = timeline.items.filter((m) => m.kind === "image" && m.attachment && m.eventId);
+    const images = timeline.items.filter(
+      (m) => m.kind === "image" && m.attachment && m.eventId && (!other || knownVerdict(m.eventId) === "accepted"),
+    );
     if (images.some((m) => m.eventId === eventId)) return images;
   }
   return [];
@@ -694,6 +784,7 @@ let state: State = {
   unreadFrom: {},
   pins: {},
   typing: {},
+  sending: {},
   teamId: "",
   teamChosen: false,
   channelId: null,
@@ -711,6 +802,7 @@ let state: State = {
   replying: {},
   deleting: null,
   ignoredUsers: [],
+  ignoredKnown: false,
   ignoring: null,
   forwarding: null,
   reporting: null,
@@ -723,14 +815,21 @@ let state: State = {
   rights: {},
   mentionRefs: {},
   mentionable: {},
+  knownTeams: {},
   saved: [],
   mentionLog: [],
   reminders: [],
   remindTarget: null,
   digest: NO_DIGEST,
   digestError: null,
+  digestUnreadable: null,
+  digestPending: false,
+  digestErasing: false,
+  digestSetup: null,
+  digestEngine: NO_ENGINE,
   showRecovery: false,
   verification: null,
+  verificationReceived: false,
   membersVersion: 0,
   toast: null,
   syncDown: false,
@@ -800,10 +899,23 @@ export const tlKey = (roomId: string, threadRoot: string | null) => (threadRoot 
 // ------------------------------------------------------------------ dérivés
 
 const collator = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
-/** Salon « Général » d'un espace : toujours en tête, comme la place publique de Mattermost. */
-export const isGeneral = (c: Channel) => /^#?\s*general\b/.test(fold(c.name));
-export const byName = (a: Channel, b: Channel) =>
-  Number(isGeneral(b)) - Number(isGeneral(a)) || collator.compare(a.name, b.name);
+/** « Projet / Général » en ses parties, sans les espaces qui entourent « / ». */
+const nameParts = (c: Channel) => c.name.split("/").map((part) => part.trim()).filter(Boolean);
+/** « Général », avec ou sans accents, majuscules ou « # » devant. */
+const isGeneral = (part: string) => /^#?\s*general\b/.test(fold(part));
+/**
+ * Par nom, partie par partie (#1581) : un canal vient avant ceux qu'il contient, puis « Général »,
+ * comme la place publique de Mattermost, puis l'ordre alphabétique.
+ */
+export const byName = (a: Channel, b: Channel) => {
+  const left = nameParts(a);
+  const right = nameParts(b);
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const order = collator.compare(left[i], right[i]);
+    if (order) return Number(isGeneral(right[i])) - Number(isGeneral(left[i])) || order;
+  }
+  return left.length - right.length;
+};
 /** Place gelée d’un canal (#857) : hors de « Non lus », dedans, ou dedans parmi les mentionnés. */
 export type HeldPlace = boolean | "mention";
 const heldPlace = (c: Channel): HeldPlace => (c.mentions > 0 ? "mention" : c.unread);
@@ -1064,13 +1176,16 @@ export async function checkForUpdate(asked = false) {
     const found = await updater().updateCheck();
     // Un clic « Installer » pendant la recherche : l’installation garde la main.
     if (installing()) return;
-    setState({ update: found ? { kind: "available", ...found } : { kind: "current" } });
+    setState({ update: found ? foundUpdate(found) : { kind: "current" } });
   } catch (e) {
     // Écran de secours (#1186) : la recherche du lancement a pu répondre entre-temps. Son résultat reste.
     if (asked && checking())
       setState({ update: { kind: "failed", message: errorText(e), version: null } });
   }
 }
+
+const foundUpdate = ({ version, notes, needs }: AvailableUpdate): UpdateStatus =>
+  needs ? { kind: "blocked", version, ...needs } : { kind: "available", version, notes };
 
 const installing = () => state.update.kind === "installing";
 const checking = () => state.update.kind === "checking";
@@ -1225,13 +1340,23 @@ function resetThreads() {
 
 // ---------------------------------------------------------------- événements
 
+const NO_VERIFICATION = { verification: null, verificationReceived: false };
+
+/** La vérification en cours reste-t-elle affichée quand la session change d’état ? */
+function keepsVerification(s: State, next: SessionState): boolean {
+  if (next.kind === "needsRecovery" || (next.kind === "ready" && !next.verified)) return true;
+  // Demande reçue (#1725) : aussi dans une session déjà vérifiée, ou pas encore ouverte. Sa
+  // fenêtre dit la fin, sauf après l’écran « Vérifiez cette session », qui vient de la dire.
+  if (!s.verificationReceived || (next.kind !== "ready" && next.kind !== "syncing")) return false;
+  return !(s.session.kind === "needsRecovery" && s.verification?.stage === "done");
+}
+
 /** Changement d’état de la session, annoncé par le moteur (exportée pour les tests). */
 export function onSession(session: SessionState) {
   setState((s) => ({
     session,
     showRecovery: session.kind === "ready" && (!session.verified || session.keysMissing) ? s.showRecovery : false,
-    verification:
-      session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
+    ...(keepsVerification(s, session) ? {} : NO_VERIFICATION),
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadMentionLog();
@@ -1287,6 +1412,7 @@ function emptyAccount(): Partial<State> {
     unreadFrom: {},
     pins: {},
     typing: {},
+    sending: {},
     external: {},
     teamId: "",
     teamChosen: false,
@@ -1305,6 +1431,7 @@ function emptyAccount(): Partial<State> {
     replying: {},
     deleting: null,
     ignoredUsers: [],
+    ignoredKnown: false,
     ignoring: null,
     forwarding: null,
     reporting: null,
@@ -1317,14 +1444,20 @@ function emptyAccount(): Partial<State> {
     rights: {},
     mentionRefs: {},
     mentionable: {},
+    knownTeams: {},
     saved: [],
     mentionLog: [],
     reminders: [],
     remindTarget: null,
     digest: NO_DIGEST,
     digestError: null,
+    digestUnreadable: null,
+    digestPending: false,
+    digestErasing: false,
+    digestSetup: null,
+    digestEngine: NO_ENGINE,
     showRecovery: false,
-    verification: null,
+    ...NO_VERIFICATION,
     seenThreads: {},
     participated: [],
     participatedLoading: false,
@@ -1339,13 +1472,20 @@ function emptyAccount(): Partial<State> {
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
   forgetVerdicts();
+  knownFor = {};
+  knownLoading.clear();
   forgetComposerFiles();
   resetSaved();
   resetDrafts();
   resetThreads();
   onSyncStatus(true);
+  // Le moteur arrête la tâche qui aurait dit la fin de la reprise (#1613).
+  onSyncResuming(null);
   digestSession++;
   digestSeenAsked = 0;
+  digestQuestion = null;
+  digestSaving = null;
+  digestActivating = false;
   pendingOpen = null;
   placeUsed = false;
   window.clearTimeout(placeTimer);
@@ -1353,6 +1493,9 @@ function forgetAccount() {
   pendingPlaces.clear();
   pendingLayout = null;
   openInEngine.clear();
+  underway = new Map();
+  givenBack.clear();
+  startingWith = new Set();
   markTimers.forEach((timer) => window.clearTimeout(timer));
   markTimers.clear();
 }
@@ -1421,7 +1564,8 @@ export async function setChannelUnread(roomId: string, unread: boolean, hold = t
   if (unread) {
     if (roomId === state.channelId && state.view === "channel") heldUnread = roomId;
     // L'accusé de lecture prévu juste avant ne part plus, même si l'on quitte le canal avant
-    // son heure : la garde ci-dessus tombe en changeant de canal (#827).
+    // son heure : la garde ci-dessus tombe en changeant de canal, ou en revenant à la liste
+    // au téléphone (#827, #1535).
     const key = tlKey(roomId, null);
     window.clearTimeout(markTimers.get(key));
     markTimers.delete(key);
@@ -1635,10 +1779,20 @@ async function bind() {
     rooms: onRooms,
     timeline: onTimeline,
     pins: (update: PinsUpdate) =>
-      setState((s) => ({ pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin } } })),
+      setState((s) => ({
+        pins: { ...s.pins, [update.roomId]: { items: update.items, canPin: update.canPin, complete: update.complete } },
+      })),
+    // Un rôle donné ou retiré pendant la visite (#1681) : les droits du canal ouvert sont relus,
+    // et « Membres » comme les mentions avec eux. Caché par une équipe sans canal, il reste ouvert
+    // dans le moteur, et rien ne relirait les mentions au retour. Affiché après une ouverture
+    // refusée, il peut manquer à `openInEngine`.
+    rightsChanged: (roomId) => {
+      if (state.channelId !== roomId && !openInEngine.has(roomId)) return;
+      void loadRights(roomId);
+      setState((s) => ({ membersVersion: s.membersVersion + 1 }));
+    },
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
-    // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
-    verification: (update) => state.verification && setState({ verification: update }),
+    verification: onVerification,
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
@@ -1648,12 +1802,16 @@ async function bind() {
     reminderDue: onReminderDue,
     notificationSound: onNotificationSound,
     digest: onDigestEvent,
+    iterionProgress: onEngineProgress,
     notice: notify,
     uploadProgress: ({ id, percent }) => updateComposerFile(id, { percent }),
     syncStatus: onSyncStatus,
     syncResuming: onSyncResuming,
     menu: onMenu,
-    typing: ({ roomId, names }) => setState((s) => ({ typing: { ...s.typing, [roomId]: names } })),
+    // Reçu après la fermeture du canal, un nom y resterait jusqu’au retour (#1614).
+    typing: ({ roomId, names }) => {
+      if (openInEngine.has(roomId)) setState((s) => ({ typing: { ...s.typing, [roomId]: names } }));
+    },
   });
 }
 
@@ -1705,6 +1863,8 @@ export function onMenu(action: string) {
   const s = state;
   if (s.session.kind !== "ready") return;
   if ((action === "switcher" || action === "find" || action === "shortcuts") && Date.now() - shortcutAt < 500) return;
+  // La fenêtre de la Synthèse a une saisie à perdre (#1023) : elle pose sa question, rien ne s’ouvre.
+  if (digestAsksBeforeLeaving()) return;
   if (action === "about") openModal("about");
   else if (action === "welcome") openModal("welcome");
   else if (action === "shortcuts") {
@@ -1909,15 +2069,38 @@ function onDigestEvent(update: DigestState) {
 
 /** L’état de la Synthèse reçu du moteur, par son événement ou par une réponse. */
 function onDigest(digest: DigestState) {
+  const known = state.digest.enabled;
+  const lacked = modelMissing(state.digest);
+  const decided = state.digest.pendingAddress !== null && digest.pendingAddress === null;
   setState((s) => ({
     // Le repère de lecture ne recule pas : un état pris par le moteur avant de l’écrire peut arriver après.
     digest: digest.seen >= s.digest.seen ? digest : { ...digest, seen: s.digest.seen },
+    digestUnreadable: null,
     // Une exécution plus récente que l’échec affiché le remplace.
     digestError: digest.running || digest.lastRun?.ts !== s.digest.lastRun?.ts ? null : s.digestError,
     // Synthèse désactivée pendant qu’on la lit : la vue n’a plus lieu d’être.
     view: s.view === "digest" && !digest.enabled ? "channel" : s.view,
   }));
   markDigestSeen();
+  if (decided) {
+    // Une clé a pu être confirmée : ce qu’une autre a rendu, ou rendra, ne dit plus rien du service.
+    digestCheck++;
+    patchSetup(NO_CHECK);
+  }
+  digestActivated(digest);
+  // La Synthèse se découvre activée sous un assistant ouvert (un état illisible au lancement, puis lu) : il devient
+  // les réglages. Mené au bout, il remplacerait ce qui est rangé. Déjà connue activée, l’assistant resté ouvert
+  // garde ce qui y a été saisi depuis. Une demande partie de cette fenêtre rendra la suite.
+  const setup = state.digestSetup;
+  const learned = !known && digest.enabled && !!digest.config;
+  if (learned && state.modal === "digest" && setup?.kind === "setup" && !setup.saving) openDigestSetup();
+  if (known && !lacked && modelMissing(digest)) digestWithoutModel();
+  // Le modèle arrive après la clé, et un état a pu passer entre les deux : ce qui le disait manquant n’est plus vrai.
+  if (lacked && !modelMissing(digest)) {
+    if (state.digestSetup?.notice?.startsWith(MODEL_TO_CHOOSE)) patchSetup({ notice: unsavedNotice() });
+    // Seul, ou à la suite de « Réglages de la Synthèse enregistrés. ».
+    if (state.toast?.endsWith(MODEL_TO_CHOOSE)) setState({ toast: null });
+  }
 }
 
 /**
@@ -1925,7 +2108,7 @@ function onDigest(digest: DigestState) {
  * pour la Synthèse. La session peut passer par « à récupérer » et revenir : deux demandes
  * peuvent être en vol, et leurs réponses arriver dans le désordre.
  */
-function loadDigest() {
+function loadDigest(then?: () => void) {
   if (IS_MOBILE) return;
   const target = backend;
   const session = digestSession;
@@ -1937,13 +2120,27 @@ function loadDigest() {
     .then(
       (digest) => {
         if (target !== backend || session !== digestSession) return;
-        // La réponse d’une demande partie après, ou un événement reçu pendant la demande, est plus récent.
-        if (load < digestLoadApplied || events !== digestEvents) return;
-        digestLoadApplied = load;
-        onDigest(digest);
+        if (latest(load, events)) onDigest(digest);
+        then?.();
       },
-      (e) => console.warn("synthèse indisponible\u00a0:", errorText(e)),
+      (e) => {
+        console.warn("synthèse indisponible\u00a0:", errorText(e));
+        if (target === backend && session === digestSession && latest(load, events)) {
+          setState({ digestUnreadable: errorText(e) });
+        }
+      },
     );
+}
+
+/**
+ * La réponse, ou l’échec, de la demande `load` d’état de la Synthèse est-elle la plus récente ?
+ * La réponse d’une demande partie après, ou un événement reçu pendant la demande, l’est davantage.
+ * Oui : elle prend la place.
+ */
+function latest(load: number, events: number): boolean {
+  if (load < digestLoadApplied || events !== digestEvents) return false;
+  digestLoadApplied = load;
+  return true;
 }
 
 /** La vue « Synthèse », à la place du canal. L’ouvrir redemande même un repère refusé. */
@@ -2013,9 +2210,686 @@ export async function runDigest() {
   }
 }
 
+// ------------------------------------------------- synthèse : assistant et réglages (#1023)
+
+/** Change à chaque ouverture de la fenêtre : une réponse tardive n’agit pas sur une autre ouverture. */
+let digestWindow = 0;
+/**
+ * Change à chaque « Vérifier », et dès que l’adresse change : les modèles proposés ne valent que
+ * pour la saisie qui les a demandés.
+ */
+let digestCheck = 0;
+/**
+ * Change à chaque « Essayer », et dès que change une saisie dont l’essai dépend (adresse, modèle,
+ * canaux, consigne). À part de `digestCheck` : « Vérifier » n’annule pas un essai en cours.
+ */
+let digestTry = 0;
+
+/**
+ * La question de fermeture de la fenêtre de la Synthèse, posée par elle tant qu’elle est à
+ * l’écran : elle rend vrai quand elle a quelque chose à perdre, et pose alors sa question.
+ */
+let digestQuestion: (() => boolean) | null = null;
+
+export function setDigestQuestion(ask: (() => boolean) | null) {
+  digestQuestion = ask;
+}
+
+/**
+ * Avant d’ouvrir autre chose à la demande de l’agent (un raccourci global, une action du menu) :
+ * la fenêtre de la Synthèse, si elle a une saisie à perdre, pose sa question, et le geste
+ * s’arrête là. L’agent tranche, puis le refait. Rien d’autre ne consulte cette question : tout
+ * ce qui remplace une fenêtre remplace aussi celle-ci.
+ */
+export const digestAsksBeforeLeaving = (): boolean => state.modal === "digest" && !!digestQuestion && digestQuestion();
+
+/** « Fermer » d’une question de la fenêtre : l’agent a choisi de perdre ce qu’elle nommait. */
+export function closeDigestSetup() {
+  digestClosedByAgent = true;
+  closeModal();
+}
+
+/** L’agent vient de fermer la fenêtre en sachant ce qu’il perdait : il n’y a rien à lui redire. */
+let digestClosedByAgent = false;
+
+/**
+ * « Activer » ou « Enregistrer » en attente : ce qui est parti au clic (`sent`, d’après les
+ * réglages rangés `kept`), pour savoir ce qui a été saisi depuis ; `wizard` : une activation.
+ */
+let digestSaving: { sent: string; kept: DigestConfig | null; opening: number; wizard: boolean } | null = null;
+/** Le jeton de la dernière demande partie (`digestPending`) : seule elle lève l’attente, pas une demande d’un compte quitté. */
+let digestRequest = 0;
+
+/**
+ * Une demande répond, sa fenêtre changée entre-temps. Rouverte, la fenêtre repart de ce qui est rangé : aucune
+ * autre demande n’a pu partir d’elle (`digestPending`). Fermée, sa saisie n’a plus à revenir.
+ */
+function digestLeftBehind() {
+  if (state.modal === "digest") openDigestSetup();
+  else setState({ digestSetup: null });
+}
+/** Le brouillon de la fenêtre à l’écran, tel qu’à son ouverture ou à son dernier enregistrement accepté. */
+let digestOpenedWith = "";
+/**
+ * Ce que la fenêtre a perdu depuis la dernière demande partie. « Enregistrer » : dit à la fermeture, l’issue le
+ * redit au lieu de l’effacer. « Désactiver et effacer » : perdu pour de bon seulement si le moteur refuse, qui le dit.
+ */
+let digestLostWhileSaving: string | null = null;
+/** L’issue d’une demande, dite fenêtre fermée, suivie de ce que la fenêtre a perdu. */
+const withDigestLoss = (outcome: string) => (digestLostWhileSaving ? `${outcome} ${digestLostWhileSaving}` : outcome);
+/**
+ * L’assistant a enregistré les réglages, et la clé attend la fenêtre de confirmation : « Synthèse
+ * activée. » ne se dit qu’une fois la clé confirmée (`hasKey`), à l’état qui l’apporte.
+ */
+let digestActivating = false;
+
+/** Ce que l’écran dit tant que la fenêtre de confirmation attend l’agent. */
+export const DIGEST_KEY_WINDOW = "Confirmez l’adresse et saisissez la clé dans la fenêtre qui s’est ouverte.";
+
+/**
+ * La fenêtre de la Synthèse quitte l’écran, ou est rebâtie sur place (`rebuilt`) par une
+ * réponse du moteur. Si ce n’est pas l’agent qui l’a fermée en le sachant, elle dit ce qui se
+ * perd, par la même règle que sa question de fermeture : des changements non enregistrés, une
+ * fois la Synthèse activée. Pendant un enregistrement, ce qui est parti au clic est parti, et
+ * son issue sera dite : seul ce qui a été saisi depuis se perd.
+ */
+export function digestWindowGone(rebuilt = false) {
+  const told = digestClosedByAgent;
+  digestClosedByAgent = false;
+  const setup = state.digestSetup;
+  if (!setup) return;
+  const lost = told ? null : digestLoss(setup, rebuilt);
+  if (lost) digestLostWhileSaving = lost;
+  else if (!told && setup.saving && state.digestErasing) digestLostWhileSaving = digestLoss({ ...setup, saving: false }, rebuilt);
+  // Ce qui a fermé la fenêtre a pu dire autre chose juste avant (un fichier refusé, l’issue d’un
+  // enregistrement) : les deux se lisent, sans redire une phrase déjà affichée.
+  const shown = state.toast ?? toastAgain;
+  if (lost) notify(!shown || shown.endsWith(lost) ? (shown ?? lost) : `${shown} ${lost}`);
+}
+
+/** Ce qui a été saisi depuis le clic d’un enregistrement en vol. */
+const editedSince = (setup: DigestSetup, saving: NonNullable<typeof digestSaving>): boolean =>
+  JSON.stringify(draftConfig(setup.draft, saving.kept)) !== saving.sent;
+
+function digestLoss(setup: DigestSetup, rebuilt: boolean): string | null {
+  const wizard = setup.kind === "setup";
+  const subject = rebuilt
+    ? "La fenêtre de la Synthèse a été remise à jour"
+    : wizard
+      ? "L’assistant de la Synthèse s’est fermé"
+      : "Les réglages de la Synthèse se sont fermés";
+  const sinceClick = `${subject}\u00a0: ce que vous avez changé depuis le clic n’a pas été pris en compte.`;
+  if (setup.saving) {
+    // L’effacement en cours emporte tout : rien de ce qui a été saisi n’est à regretter, sauf s’il est refusé.
+    if (!digestSaving || digestSaving.opening !== setup.opening) return null;
+    return editedSince(setup, digestSaving) ? sinceClick : null;
+  }
+  const config = state.digest.enabled ? state.digest.config : null;
+  // L’assistant pas encore activé garde ses réponses dans la session : rien ne se perd.
+  if (wizard && !config) {
+    // Une activation partie d’une autre ouverture est en vol : acceptée, elle jettera ces réponses.
+    return digestSaving?.wizard && editedSince(setup, digestSaving) ? sinceClick : null;
+  }
+  const typed = trialInputs(setup.draft) !== digestOpenedWith;
+  if (!config || !typed || !draftChanged(setup.draft, config, state.digest)) return null;
+  return rebuilt
+    ? `${subject}\u00a0: ce que vous y aviez saisi depuis n’a pas été gardé.`
+    : `${subject}\u00a0: vos changements n’ont pas été enregistrés.`;
+}
+
+/**
+ * La fenêtre de la Synthèse est-elle encore celle d’où part une demande ? À relire après
+ * chaque attente : même moteur, même compte, même ouverture, et toujours à l’écran.
+ */
+function digestTicket(): () => boolean {
+  const target = backend;
+  const session = digestSession;
+  const opened = digestWindow;
+  return () =>
+    target === backend && session === digestSession && opened === digestWindow && state.modal === "digest" && !!state.digestSetup;
+}
+
+const patchSetup = (patch: Partial<DigestSetup>) =>
+  setState((s) => (s.digestSetup ? { digestSetup: { ...s.digestSetup, ...patch } } : {}));
+
+const NO_TRIAL: DigestSetup["trial"] = { kind: "idle" };
+/** Ce qu’une vérification a rendu, effacé avec la saisie qui l’a demandée. */
+const NO_CHECK = { models: null, modelsError: null, checking: false } as const;
+
+/**
+ * « Synthèse… » : l’assistant tant que la fonction n’est pas activée, ses réglages ensuite.
+ * L’assistant retrouve ce qui a été saisi depuis l’ouverture de la session ; les réglages
+ * repartent de ce que le moteur garde. Un canal que la synthèse ne lit plus (quitté, ou exclu
+ * par le moteur) sort des canaux cochés : le moteur le refuserait.
+ */
+export function openDigestSetup() {
+  const s = state;
+  if (!s.digest.available && s.digestUnreadable === null) return;
+  // Déjà à l’écran : elle est rebâtie sur place, et dit d’abord ce que cela fait perdre.
+  if (s.modal === "digest" && s.digestSetup) digestWindowGone(true);
+  const config = s.digest.enabled ? s.digest.config : null;
+  const kept = !config && s.digestSetup?.kind === "setup" ? s.digestSetup : null;
+  const draft = config ? draftFromConfig(config) : (kept?.draft ?? newDraft(s.channels, s.digest));
+  // Un canal quitté ou devenu illisible sort des cochés, et de « Tous » montré à l’étape des canaux.
+  const opened = {
+    ...draft,
+    rooms: keptRooms(draft.rooms, s.digest, !!config),
+    allRooms: keptRooms(draft.allRooms, s.digest, !!config),
+  };
+  digestWindow++;
+  digestCheck++;
+  digestTry++;
+  digestClosedByAgent = false;
+  digestOpenedWith = trialInputs(opened);
+  setState({
+    digestSetup: {
+      kind: config ? "settings" : "setup",
+      opening: digestWindow,
+      draft: opened,
+      ...NO_CHECK,
+      trial: NO_TRIAL,
+      saving: false,
+      error: null,
+      eraseError: null,
+      notice: null,
+      requesting: false,
+      requestError: null,
+    },
+    modal: "digest",
+    modalRoom: null,
+  });
+  loadEngine();
+}
+
+/**
+ * Une saisie de l’assistant ou des réglages. La consigne suit les réponses tant qu’elle n’a pas
+ * été modifiée à la main. Un résultat ne vaut que pour la saisie qui l’a produit : l’adresse
+ * changée efface les modèles proposés et celui qui y a été pris, et toute saisie dont l’essai
+ * dépend efface l’essai. Un modèle vidé alors que le moteur le choisira redevient « pas touché ».
+ * Changer d’étape n’est pas une saisie : le refus et l’avis montrés valent encore.
+ */
+export function editDigestDraft(patch: Partial<DigestDraft>) {
+  const setup = state.digestSetup;
+  if (!setup) return;
+  const draft = { ...setup.draft, ...patch };
+  // « Tous » choisi : les canaux que la fenêtre montre à cet instant ; elle les tient à jour ensuite.
+  if (draft.scope === "all" && setup.draft.scope !== "all" && !patch.allRooms) {
+    draft.allRooms = shownRooms(state.channels, state.digest);
+  }
+  if (patch.answers && !draft.briefEdited) draft.brief = buildBrief(draft.answers);
+  const typed = Object.keys(patch).some((key) => key !== "step");
+  const moved = draft.baseUrl !== setup.draft.baseUrl;
+  if (moved && setup.models?.models.some(({ id }) => id === draft.model?.trim())) draft.model = null;
+  if (draft.model?.trim() === "" && chosenLater({ ...draft, model: null }, state.digest)) draft.model = null;
+  const tried = moved || trialInputs(draft) !== trialInputs(setup.draft);
+  if (moved) digestCheck++;
+  if (tried) digestTry++;
+  patchSetup({
+    draft,
+    ...(typed ? { error: null, eraseError: null, notice: null } : {}),
+    ...(moved ? NO_CHECK : {}),
+    ...(tried ? { trial: NO_TRIAL } : {}),
+  });
+}
+
+/**
+ * « Tous » au passage : la fenêtre tient à jour les canaux qu’elle montre (`allRooms`). Ce n’est pas
+ * une saisie de l’agent : l’erreur et l’avis montrés restent ; l’essai, lui, ne vaut plus.
+ */
+export function showDigestRooms(allRooms: string[]) {
+  const setup = state.digestSetup;
+  if (!setup || setup.draft.scope !== "all") return;
+  if (allRooms.length === setup.draft.allRooms.length && allRooms.every((id, i) => id === setup.draft.allRooms[i])) return;
+  const draft = { ...setup.draft, allRooms };
+  const tried = trialInputs(draft) !== trialInputs(setup.draft);
+  if (tried) digestTry++;
+  patchSetup({ draft, ...(tried ? { trial: NO_TRIAL } : {}) });
+}
+
+/** « Reconstruire depuis mes réponses » : la consigne redevient celle des réponses, et les suit de nouveau. */
+export function rebuildDigestBrief() {
+  const setup = state.digestSetup;
+  if (setup) editDigestDraft({ brief: buildBrief(setup.draft.answers), briefEdited: false });
+}
+
+/** « Choisir un modèle… », depuis la vue « Synthèse » : les réglages, avec la liste du service demandée aussitôt. */
+export function chooseDigestModel() {
+  openDigestSetup();
+  void checkDigestService();
+}
+
+/**
+ * « Vérifier » : quels modèles le service propose-t-il à cette adresse ? Le moteur emploie la
+ * clé confirmée pour elle ; sans clé confirmée, ou pour une autre adresse, rien ne part. Il
+ * conseille aussi un DeepSeek plus récent que le modèle choisi : la fenêtre le propose, elle ne
+ * le prend pas.
+ */
+export async function checkDigestService() {
+  const setup = state.digestSetup;
+  if (!setup || setup.checking) return;
+  const baseUrl = setup.draft.baseUrl.trim();
+  if (keyBlocker(state.digest, baseUrl) !== null) return;
+  const model = draftModel(setup.draft, state.digest.config);
+  const target = backend;
+  const live = digestTicket();
+  const check = ++digestCheck;
+  patchSetup({ ...NO_CHECK, checking: true });
+  try {
+    const offer = checkedModels(await target.digestModels(baseUrl, model));
+    if (!live() || check !== digestCheck) return;
+    const count = offer.models.length;
+    if (count === 0) throw new Error("le service ne propose aucun modèle utilisable.");
+    patchSetup({ checking: false, models: offer });
+    announce(
+      `Service vérifié\u00a0: ${count > 1 ? `${count} modèles proposés` : "un modèle proposé"}.${offer.suggested ? ` ${suggestionText(offer.suggested)}` : ""}`,
+    );
+  } catch (e) {
+    if (!live() || check !== digestCheck) return;
+    patchSetup({ ...NO_CHECK, modelsError: errorText(e) });
+  }
+}
+
+/**
+ * « Essayer » : une synthèse des dernières 24 heures avec les réglages saisis, montrée sans être
+ * gardée. Le moteur emploie la clé confirmée ; sans elle, rien ne part.
+ */
+export async function tryDigest() {
+  const setup = state.digestSetup;
+  if (!setup || setup.trial.kind === "running") return;
+  const config = draftConfig(setup.draft, state.digest.config);
+  if (trialBlocker(setup.draft, state.digest) !== null) return;
+  // « Tous » sans canal montré : la liste vide, le moteur la lirait comme « les canaux admis à l’instant ».
+  const blocked = scopeBlocker(setup.draft, state.digest.config);
+  if (blocked !== null) return patchSetup({ trial: { kind: "error", text: blocked } });
+  const target = backend;
+  const live = digestTicket();
+  const attempt = ++digestTry;
+  // La saisie a changé depuis le clic, ou un essai plus récent est parti : cette réponse ne dit plus rien.
+  const current = () => live() && attempt === digestTry;
+  patchSetup({ trial: { kind: "running" } });
+  try {
+    const entry = await target.digestPreview(config);
+    if (!current()) return;
+    if (entry === null) return patchSetup({ trial: { kind: "empty" } });
+    // La synthèse d’essai passe le même contrôle que celles du moteur avant d’être dessinée.
+    const [checked] = checkedDigest({ ...NO_DIGEST, entries: [entry] }).entries;
+    patchSetup({ trial: { kind: "entry", entry: checked } });
+  } catch (e) {
+    if (current()) patchSetup({ trial: { kind: "error", text: errorText(e) } });
+  }
+}
+
+/**
+ * La clé vient d’être confirmée pour une Synthèse que l’assistant a enregistrée : elle est
+ * activée, et c’est dit maintenant. Les réglages encore à l’écran, sans rien de saisi depuis,
+ * laissent la place à la vue « Synthèse » ; avec une saisie, le message dit qu’elle reste à
+ * enregistrer. Sans modèle, elle n’écrit rien : c’est ce qui manque
+ * qui est dit (`digestWithoutModel`).
+ */
+function digestActivated(digest: DigestState) {
+  if (!digestActivating) return;
+  if (!digest.enabled) {
+    digestActivating = false;
+    return;
+  }
+  // Un état peut passer entre la clé et le modèle : « activée » se dit quand les deux sont là.
+  if (!digest.hasKey || lacksModel(digest)) return;
+  digestActivating = false;
+  const setup = state.digestSetup;
+  const shown = state.modal === "digest" && setup?.kind === "settings" && !setup.saving;
+  const changed = shown && !!digest.config && draftChanged(setup.draft, digest.config, digest);
+  if (shown && digest.config && !changed) {
+    setState({ digestSetup: null });
+    closeModal();
+    announce("Synthèse activée.");
+    showDigest();
+    return;
+  }
+  // Un modèle saisi et pas enregistré n’est pas celui qui sert : l’écran ne le laisse pas croire.
+  notify(changed ? "Synthèse activée. Ce que vous avez changé dans les réglages n’est pas encore enregistré." : "Synthèse activée.");
+}
+
+/** Ce que l’agent lit quand la clé est là, et qu’il ne manque que le modèle (#1670). */
+const MODEL_TO_CHOOSE =
+  "Aucun modèle n’est choisi\u00a0: choisissez-en un dans les réglages de la Synthèse. Rien ne s’écrit avant.";
+
+/** Il ne manque que le modèle, et rien ne le choisira : aucune clé n’attend sa fenêtre de confirmation. */
+const modelMissing = (digest: DigestState) => lacksModel(digest) && digest.pendingAddress === null;
+
+/**
+ * La clé est confirmée et aucun modèle n’est choisi : le service n’avait pas de DeepSeek, n’a pas
+ * répondu, ou ses réglages sont revenus sans modèle à l’adresse déjà confirmée. Les
+ * réglages à l’écran le disent et demandent la liste ; ailleurs, un message le dit. Pendant un
+ * enregistrement, `saveDigest` s’en charge.
+ */
+function digestWithoutModel() {
+  const setup = state.digestSetup;
+  if (setup?.saving) return;
+  if (state.modal !== "digest" || setup?.kind !== "settings") return notify(MODEL_TO_CHOOSE);
+  const unsaved = unsavedNotice();
+  patchSetup({ notice: unsaved ? `${MODEL_TO_CHOOSE} ${unsaved}` : MODEL_TO_CHOOSE });
+  void checkDigestService();
+}
+
+/**
+ * « Activer » ou « Enregistrer » : le moteur valide les réglages et les range. Son refus reste
+ * dans la fenêtre. Accepté, la fenêtre se ferme, et l’assistant laisse la place à la vue
+ * « Synthèse ». Une adresse qui n’est pas la confirmée attend la fenêtre de confirmation, que
+ * le moteur ouvre : l’assistant laisse alors la place aux réglages, qui le disent, et « Synthèse
+ * activée. » attend la clé. Ce qui arrive fenêtre fermée est toujours dit ; une saisie faite
+ * pendant l’attente garde la fenêtre ouverte, avec ce qui n’est pas enregistré.
+ */
+export async function saveDigest() {
+  const setup = state.digestSetup;
+  // Une autre demande attend le moteur (`digestPending`) : celle-ci ne part pas, sa réponse rebâtira la fenêtre.
+  if (!setup || setup.saving || state.digestPending) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = digestTicket();
+  const sameAccount = () => target === backend && session === digestSession;
+  const kept = state.digest.config;
+  // Même borne que l’essai : une liste « Tous » vide ne part pas.
+  const blocked = scopeBlocker(setup.draft, kept);
+  if (blocked !== null) return patchSetup({ error: blocked });
+  const sent = draftConfig(setup.draft, kept);
+  const wizard = setup.kind === "setup";
+  const saving = { sent: JSON.stringify(sent), kept, opening: setup.opening, wizard };
+  digestSaving = saving;
+  const request = ++digestRequest;
+  digestLostWhileSaving = null;
+  setState({ digestPending: true, digestErasing: false });
+  patchSetup({ saving: true, error: null, eraseError: null, notice: null });
+  try {
+    const digest = checkedDigest(await target.digestConfigure(sent));
+    // Les réglages sont rangés, fenêtre fermée ou non : l’état du moteur entre en mémoire pour ce compte.
+    if (!sameAccount()) return;
+    // L’activation attend la clé : « Synthèse activée. » se dira à l’état qui l’apporte.
+    const waiting = digest.enabled && !digest.hasKey;
+    if (wizard && waiting) digestActivating = true;
+    // Un événement reçu pendant la demande est plus récent que sa réponse.
+    if (events === digestEvents) onDigest(digest);
+    const keyWindow = digest.pendingAddress !== null ? ` ${DIGEST_KEY_WINDOW}` : "";
+    const done = wizard ? (waiting ? `Synthèse enregistrée.${keyWindow}` : "Synthèse activée.") : `Réglages de la Synthèse enregistrés.${keyWindow}`;
+    // De retour à l’adresse déjà confirmée : sa clé sert de nouveau, son modèle reste à choisir.
+    const modelless = modelMissing(state.digest);
+    if (!live()) {
+      digestLeftBehind();
+      // L’issue, suivie de ce que la fenêtre a dit perdre (retenu par digestWindowGone) : un seul message.
+      notify(withDigestLoss(modelless ? `${done} ${MODEL_TO_CHOOSE}` : done));
+      return;
+    }
+    const now = state.digestSetup;
+    if (now && JSON.stringify(draftConfig(now.draft, kept)) !== saving.sent) {
+      digestOpenedWith = trialInputs(setup.draft);
+      patchSetup({ saving: false, notice: SAVED_BEFORE_EDIT });
+      return;
+    }
+    if (wizard && waiting) {
+      // Les réglages prennent la place de l’assistant : ils disent où en est la clé, et la redemandent.
+      setState({ digestSetup: null });
+      openDigestSetup();
+      announce(done);
+      return;
+    }
+    if (modelless) {
+      // Les réglages restent : la liste des modèles, que cette adresse peut maintenant rendre, s’y demande.
+      setState({ digestSetup: null });
+      openDigestSetup();
+      announce(done);
+      digestWithoutModel();
+      return;
+    }
+    setState({ digestSetup: null });
+    closeModal();
+    if (wizard && state.digest.enabled) {
+      announce(done);
+      showDigest();
+    } else notify(done);
+  } catch (e) {
+    // Le moteur range et annonce, puis ouvre la fenêtre de confirmation : rangés malgré l’échec de
+    // celle-ci, les réglages ne sont pas refusés. La fenêtre devient les réglages, et dit comment la rouvrir.
+    if (sameAccount() && savedDespite(events, sent)) {
+      if (wizard) digestActivating = true;
+      const said = `Synthèse enregistrée, mais la fenêtre de confirmation ne s’est pas ouverte (${errorText(e)})\u00a0: «\u00a0Rouvrir la fenêtre de confirmation\u00a0» la rouvre.`;
+      if (!live()) {
+        digestLeftBehind();
+        // Comme une réussite fenêtre fermée : ce que la fenêtre a dit perdre en se fermant suit.
+        notify(withDigestLoss(said));
+        return;
+      }
+      // Comme une réussite : une saisie faite pendant la demande reste, et la fenêtre dit de l’enregistrer.
+      const now = state.digestSetup;
+      if (now && JSON.stringify(draftConfig(now.draft, kept)) !== saving.sent) {
+        digestOpenedWith = trialInputs(setup.draft);
+        patchSetup({ saving: false, notice: `${said} ${SAVED_BEFORE_EDIT}` });
+        announce(said);
+        return;
+      }
+      setState({ digestSetup: null });
+      openDigestSetup();
+      patchSetup({ notice: said });
+      announce(said);
+      return;
+    }
+    if (live()) patchSetup({ saving: false, error: errorText(e) });
+    else if (sameAccount()) {
+      const refused = `Synthèse\u00a0: réglages non enregistrés (${errorText(e)})`;
+      // L’assistant garde ses réponses dans la session : refusé, rien de ce qui y a été changé ne s’est perdu.
+      notify(wizard ? refused : withDigestLoss(refused));
+    }
+  } finally {
+    if (digestSaving === saving) digestSaving = null;
+    if (digestRequest === request) setState({ digestPending: false });
+  }
+}
+
+/**
+ * Les réglages envoyés sont-ils rangés malgré l’échec de la commande ? Un état reçu depuis le clic
+ * (`events`) les montre activés, l’adresse en attente de sa fenêtre, et TOUS les réglages envoyés,
+ * canaux et réponses compris : une écriture en panne annonce l’état d’avant, qui peut ne différer
+ * que par un canal. Jugé sur l’état que le moteur a annoncé, jamais sur le texte de l’erreur.
+ */
+function savedDespite(events: number, sent: DigestConfigSent): boolean {
+  const d = state.digest;
+  return events !== digestEvents && d.enabled && d.pendingAddress !== null && !!d.config && sameStored(sent, d.config);
+}
+
+const SAVED_BEFORE_EDIT =
+  "Les réglages ont été enregistrés tels qu’ils étaient au clic. Ce que vous avez changé depuis ne l’est pas\u00a0: enregistrez de nouveau.";
+
+/** Ce qui reste à enregistrer, si l’avis montré le dit : il survit à l’avis qui le précède. */
+const unsavedNotice = () => (state.digestSetup?.notice?.endsWith(SAVED_BEFORE_EDIT) ? SAVED_BEFORE_EDIT : null);
+
+/**
+ * « Saisir la clé… » ou « Changer la clé… » : le moteur ouvre la fenêtre de confirmation, où se
+ * saisit la clé de l’adresse des réglages. La clé ne passe jamais par la page. Depuis les
+ * réglages, un refus reste dans la fenêtre ; ailleurs (la vue « Synthèse »), il est dit.
+ */
+export async function requestDigestKey() {
+  const setup = state.digestSetup;
+  if (setup?.requesting) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = setup ? digestTicket() : () => false;
+  const sameAccount = () => target === backend && session === digestSession;
+  patchSetup({ requesting: true, requestError: null });
+  try {
+    const digest = checkedDigest(await target.digestRequestKey());
+    if (!sameAccount()) return;
+    if (events === digestEvents) onDigest(digest);
+    // Fenêtre fermée ou non : la demande est finie, une autre peut partir, de la vue comme des réglages.
+    // Elle s’est ouverte : l’avis qu’elle ne s’ouvrait pas tombe, ce qui reste à enregistrer reste dit.
+    patchSetup({ requesting: false, notice: unsavedNotice() });
+    announce(DIGEST_KEY_WINDOW);
+  } catch (e) {
+    if (!sameAccount()) return;
+    patchSetup({ requesting: false, ...(live() ? { requestError: errorText(e) } : {}) });
+    if (!live()) notify(`Synthèse\u00a0: la fenêtre de confirmation ne s’est pas ouverte (${errorText(e)})`);
+  }
+}
+
+/**
+ * « Tous » : un canal rejoint depuis est ajouté (`include`) ou écarté. Le moteur range le
+ * changement tout de suite, hors de « Enregistrer », et arrête une synthèse en cours. Son refus
+ * est dit dans la fenêtre, s’il est encore temps, sinon par un message.
+ */
+/**
+ * Ajouter ou écarter un canal rejoint depuis. `accepted` : rangé, fenêtre ouverte ; `refused` : le
+ * refus du moteur, à dire par la fenêtre, près des rangées ; `gone` : la fenêtre ou le compte ont
+ * changé, ce qu’il y avait à dire l’a été par un message.
+ */
+export type RoomChoice = { kind: "accepted" } | { kind: "refused"; text: string } | { kind: "gone" };
+
+export async function digestRoomChoice(roomId: string, include: boolean): Promise<RoomChoice> {
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = digestTicket();
+  const sameAccount = () => target === backend && session === digestSession;
+  try {
+    const reply = include ? target.digestRoomInclude(roomId) : target.digestRoomDismiss(roomId);
+    const digest = checkedDigest(await reply);
+    if (!sameAccount()) return { kind: "gone" };
+    // Les canaux lus ont changé : l’essai montré, ou en cours, ne vaut plus, dans la fenêtre
+    // ouverte au clic comme dans celle rouverte depuis (sa réponse sera laissée).
+    digestTry++;
+    patchSetup({ trial: NO_TRIAL });
+    if (events === digestEvents) onDigest(digest);
+    return live() ? { kind: "accepted" } : { kind: "gone" };
+  } catch (e) {
+    if (live()) return { kind: "refused", text: errorText(e) };
+    if (sameAccount()) notify(`Synthèse\u00a0: canal non ${include ? "ajouté" : "écarté"} (${errorText(e)})`);
+    return { kind: "gone" };
+  }
+}
+
+/** « Désactiver et effacer » : le moteur efface réglages, clé et synthèses. Son issue est dite, fenêtre fermée ou non. */
+export async function disableDigest() {
+  const setup = state.digestSetup;
+  if (!setup || setup.saving || state.digestPending) return;
+  const target = backend;
+  const session = digestSession;
+  const events = digestEvents;
+  const live = digestTicket();
+  const sameAccount = () => target === backend && session === digestSession;
+  const request = ++digestRequest;
+  digestLostWhileSaving = null;
+  setState({ digestPending: true, digestErasing: true });
+  patchSetup({ saving: true, error: null, eraseError: null, notice: null });
+  try {
+    const digest = checkedDigest(await target.digestDisable());
+    if (!sameAccount()) return;
+    if (events === digestEvents) onDigest(digest);
+    const done = "Synthèse désactivée\u00a0: réglages, clé et synthèses effacés.";
+    if (live()) {
+      setState({ digestSetup: null });
+      closeModal();
+      notify(done);
+      return;
+    }
+    // L’issue d’abord : ce que la fenêtre rebâtie dit perdre s’y ajoute, au lieu d’être effacé.
+    notify(done);
+    // Rouverte entre-temps, la fenêtre repart de ce qui reste : l’assistant, vide.
+    digestLeftBehind();
+  } catch (e) {
+    const failed = `Synthèse\u00a0: la désactivation a échoué (${errorText(e)})`;
+    // Un effacement en panne a pu désactiver la Synthèse : des réglages restés à l’écran la réactiveraient à
+    // « Enregistrer ». Et l’assistant n’affiche pas ce refus. La fenêtre à l’écran qui ne suit plus l’état, ou
+    // la sienne devenue un assistant (une vue illisible rendue lisible par l’annonce), repart de ce qui
+    // reste — rien d’autre n’en est parti (`digestPending`) —, et le refus est dit par un message.
+    const shown = sameAccount() && state.modal === "digest" ? state.digestSetup : null;
+    const settings = state.digest.enabled && !!state.digest.config;
+    const stale = !!shown && state.digestUnreadable === null && (shown.kind === "setup" ? settings || live() : !settings);
+    if (live() && !stale) patchSetup({ saving: false, eraseError: errorText(e) });
+    else if (sameAccount()) {
+      if (live()) patchSetup({ saving: false });
+      // Refusé sans rien effacer, les réglages restent : ce qui y avait été changé s’est perdu avec la fenêtre.
+      notify(settings ? withDigestLoss(failed) : failed);
+      if (stale) openDigestSetup();
+    }
+  } finally {
+    if (digestRequest === request) setState({ digestPending: false, digestErasing: false });
+  }
+}
+
+/** « Réessayer », quand le moteur n’a pas pu lire la Synthèse : lue, la fenêtre repart de son état. */
+export function retryDigest() {
+  loadDigest(() => {
+    if (state.modal === "digest") openDigestSetup();
+  });
+}
+
+/** L’état du moteur de synthèse, demandé à l’ouverture de la fenêtre. Un téléchargement en cours le dira lui-même. */
+function loadEngine() {
+  if (state.digestEngine.download) return;
+  const target = backend;
+  const session = digestSession;
+  // Un téléchargement lancé pendant la demande rendra son propre état, et sa propre erreur.
+  const current = () => target === backend && session === digestSession && !state.digestEngine.download;
+  Promise.resolve()
+    .then(() => target.iterionState())
+    .then(
+      (engine) => {
+        if (current()) setState({ digestEngine: { state: engine, download: null, error: null } });
+      },
+      (e) => {
+        // L’état d’avant ne vaut plus : sans lui, la fenêtre dit « introuvable », pas un téléchargement raté.
+        if (current()) setState({ digestEngine: { state: null, download: null, error: errorText(e) } });
+      },
+    );
+}
+
+/**
+ * Le téléchargement du moteur de synthèse (iterion), lancé par la fenêtre une fois l’accord donné,
+ * ou par « Réessayer ». Il ne tient pas à la fenêtre : il continue si elle se ferme. Un seul à la fois.
+ */
+export async function installEngine() {
+  if (state.digestEngine.download) return;
+  const target = backend;
+  const session = digestSession;
+  setState((s) => ({ digestEngine: { ...s.digestEngine, download: { percent: null }, error: null } }));
+  try {
+    const engine = await target.iterionInstall();
+    if (target !== backend || session !== digestSession) return;
+    setState({ digestEngine: { state: engine, download: null, error: null } });
+    if (engine.installed) announce("Moteur de synthèse (iterion) téléchargé.");
+  } catch (e) {
+    if (target !== backend || session !== digestSession) return;
+    setState((s) => ({ digestEngine: { ...s.digestEngine, download: null, error: errorText(e) } }));
+    // Le bloc du moteur le dit (role="alert") s’il est à l’écran : l’étape « Le service », ou les
+    // réglages. Ailleurs, rien ne le dirait avant « Activer » : un message, qui dit ce qui suit.
+    // Fenêtre fermée, sa réouverture relit l’état du moteur et relance le téléchargement.
+    const setup = state.digestSetup;
+    const open = state.modal === "digest" && !!setup;
+    if (!open || (setup.kind === "setup" && setup.draft.step !== 1)) {
+      // La réouverture ne relance que ce qui a l’accord : la Synthèse activée, ou l’assistant passé
+      // à l’étape du service accord donné. Sinon (première étape, Synthèse effacée), c’est en y passant.
+      const agreed = state.digest.enabled || (setup?.kind === "setup" && setup.draft.consent && setup.draft.step >= 1);
+      const next = open
+        ? "«\u00a0Réessayer\u00a0» est à l’étape «\u00a0Le service\u00a0»"
+        : agreed
+          ? "il reprendra à la prochaine ouverture de «\u00a0Synthèse…\u00a0»"
+          : "il reprendra à l’étape «\u00a0Le service\u00a0» de l’assistant";
+      notify(`Synthèse\u00a0: le téléchargement du moteur de synthèse (iterion) a échoué, ${next} (${errorText(e)})`);
+    }
+  }
+}
+
+/** L’avancée annoncée par le moteur. Hors d’un téléchargement lancé d’ici, elle est laissée. */
+function onEngineProgress({ downloaded, total }: EngineProgress) {
+  if (!state.digestEngine.download) return;
+  const percent = downloadPercent(downloaded, total);
+  if (percent === state.digestEngine.download.percent) return;
+  setState((s) => ({ digestEngine: { ...s.digestEngine, download: { percent } } }));
+}
+
 // ------------------------------------------------------------------ actions
 
 let toastTimer: number | undefined;
+/** Un message identique au précédent, vidé pour être réécrit un peu après : ce qui s’y ajoute d’ici là le reprend. */
+let toastAgain: string | null = null;
 /**
  * Message bref, dans la région `status`. Le même texte une seconde fois, avant que le
  * premier ne s’efface, ne changerait pas la région, et les lecteurs d’écran ne le reliraient
@@ -2023,8 +2897,10 @@ let toastTimer: number | undefined;
  */
 export function notify(message: string) {
   window.clearTimeout(toastTimer);
+  toastAgain = null;
   if (state.toast === message) {
     setState({ toast: null });
+    toastAgain = message;
     toastTimer = window.setTimeout(() => notify(message), 100);
     return;
   }
@@ -2123,17 +2999,19 @@ export const loginPassword = (address: string, user: string, password: string): 
   backend.loginPassword(address, user, password).then(() => null, errorText);
 
 /** La session est sur un serveur hors Tchap (#1179). */
-export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.session.otherServer;
+export const onOtherServer = ({ session }: State) =>
+  (session.kind === "ready" || session.kind === "needsRecovery") && !!session.otherServer;
 
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
-export async function recover(key: string): Promise<boolean> {
+/** La phrase à afficher si la clé n’a pas suffi, rien sinon (#1610). */
+export async function recover(key: string): Promise<string | null> {
   try {
     await backend.recover(key);
     setState({ showRecovery: false });
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (e) {
+    return errorText(e);
   }
 }
 
@@ -2157,14 +3035,31 @@ export async function updateNow() {
   if (found()) await installUpdate();
 }
 
+/** Étape d’une vérification, annoncée par le moteur (exportée pour les tests). */
+export function onVerification(update: VerificationUpdate) {
+  // Demande d’un autre appareil (#1725) : elle s’affiche d’elle-même.
+  if (update.stage === "received") return setState({ verification: update, verificationReceived: true });
+  // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
+  if (!state.verification) return;
+  // Annulée, expirée ou acceptée ailleurs avant toute réponse ici : il n’y a rien à dire.
+  if (state.verification.stage === "received" && update.stage === "cancelled") return setState(NO_VERIFICATION);
+  setState({ verification: update });
+}
+
 /** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
 const verificationFailed = (e: unknown) =>
   state.verification && setState({ verification: { stage: "cancelled", reason: errorText(e) } });
 
 /** Demande à un autre appareil (Tchap sur le téléphone…) de vérifier cette session. */
 export function startVerification() {
-  setState({ verification: { stage: "requested" } });
+  setState({ verification: { stage: "requested" }, verificationReceived: false });
   backend.verificationStart().catch(verificationFailed);
+}
+
+/** « Accepter » la demande d’un autre appareil (#1725). « Refuser » : `cancelVerification`. */
+export function acceptVerification() {
+  setState({ verification: { stage: "accepted" } });
+  backend.verificationAccept().catch(verificationFailed);
 }
 
 /** « Ils correspondent ». */
@@ -2180,8 +3075,8 @@ export function rejectVerification() {
 /** Abandon : retour au choix de la méthode. */
 export function cancelVerification() {
   if (!state.verification) return;
-  const running = state.verification.stage !== "cancelled";
-  setState({ verification: null });
+  const running = state.verification.stage !== "cancelled" && state.verification.stage !== "done";
+  setState(NO_VERIFICATION);
   if (running) void backend.verificationCancel().catch(() => {});
 }
 
@@ -2223,8 +3118,19 @@ let visited: string[] = [];
  */
 const openInEngine = new Set<string>();
 
+/**
+ * Canal fermé dans le moteur : plus personne ne dira qui cesse d’y écrire (#1614). Au retour, la
+ * ligne « … écrit » repart de rien.
+ */
+function forgetWriters(roomId: string) {
+  if (!state.typing[roomId]) return;
+  const { [roomId]: _gone, ...typing } = state.typing;
+  setState({ typing });
+}
+
 function closeInEngine(roomId: string): Promise<void> {
   openInEngine.delete(roomId);
+  forgetWriters(roomId);
   return backend.timelineClose(roomId, null);
 }
 
@@ -2317,7 +3223,11 @@ export async function openThread(roomId: string, rootId: string) {
   if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
     void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   }
-  if (state.channelId !== roomId) await openChannel(roomId, true, true);
+  if (state.channelId !== roomId) {
+    await openChannel(roomId, true, true);
+    // Canal quitté avant de s’ouvrir : son fil ne s’affiche pas à côté du nouveau (#1555).
+    if (state.channelId !== roomId) return;
+  }
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
   const key = tlKey(roomId, rootId);
@@ -2437,6 +3347,9 @@ export function draftList(s: State): DraftEntry[] {
 
 /** Ouvre le canal (ou le fil) d’un brouillon : sa zone de saisie le reprend. */
 export function openDraft(entry: DraftEntry) {
+  // Au téléphone, la vue « Brouillons » est une couche : elle s’efface, pour que le canal
+  // ouvert paraisse avec son brouillon (#960). Au bureau, le panneau reste en place.
+  if (IS_MOBILE && state.rhs?.kind === "drafts") closeRhs();
   if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
   else void openChannel(entry.roomId, true, true);
 }
@@ -2559,6 +3472,9 @@ export function setDraft(key: string, value: string) {
  * de saisie reprend le sien à l’ouverture de son canal ou de son fil. Il est rangé
  * peu après la dernière frappe, tout de suite quand le texte est vidé (envoi), et
  * quand l’app quitte l’écran : le système peut alors l’arrêter sans prévenir.
+ *
+ * Un message envoyé y reste jusqu’à ce que le moteur l’ait pris (#1651) : il n’est avant cela
+ * ni dans la zone de saisie ni dans la file d’envoi, et l’arrêt de l’app le perdrait.
  */
 const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
@@ -2614,8 +3530,8 @@ function writeDraft(key: string) {
   draftTimers.delete(key);
   const place = draftPlaces.get(key);
   if (!place) return;
-  const text = state.drafts[key] ?? "";
-  const draft = text.trim() ? { text, html: draftHtml(text, state.mentionRefs[key] ?? []) } : null;
+  const { text, refs } = draftToKeep(key);
+  const draft = text.trim() ? { text, html: draftHtml(text, refs) } : null;
   const value = JSON.stringify(draft);
   if (draftsKept.get(key) === value) return;
   draftsKept.set(key, value);
@@ -2642,30 +3558,170 @@ function resetDrafts() {
   draftTimers.clear();
   draftPlaces.clear();
   draftsKept.clear();
+  untaken.clear();
   draftTurn++;
 }
 
 const setMentionRefs = (key: string, refs: MentionRef[]) =>
   setState((s) => ({ mentionRefs: { ...s.mentionRefs, [key]: refs } }));
 
+/** Le compte ouvert, ou null. */
+const account = () => (state.session.kind === "ready" ? state.session.userId : null);
+
+/**
+ * L’agent tape dans la zone de saisie de `key` quand son texte passe de `draft` à `next` : le
+ * curseur reste où il était, au lieu de sauter à la fin. Seul le texte après `from` s’est décalé.
+ * Le champ prend `next` tout de suite : React, qui l’affiche ensuite, n’y touche plus.
+ */
+function keepCaret(key: string, draft: string, next: string, from: number) {
+  const el = document.activeElement as HTMLTextAreaElement | null;
+  // Pas ce champ, ou un message en cours de modification à sa place, au téléphone.
+  if (!el?.matches?.(`.composer[data-draft="${CSS.escape(key)}"] textarea`) || el.value !== draft) return;
+  const moved = (at: number) => (at < from ? at : Math.max(from, next.length - (draft.length - at)));
+  const [start, end] = [moved(el.selectionStart), moved(el.selectionEnd)];
+  el.value = next;
+  el.setSelectionRange(start, end);
+}
+
+/** Textes refusés déjà revenus en tête d’une zone de saisie. */
+const givenBack = new Map<string, string>();
+
+/** Remet `text` dans `draft` : après `kept`, les textes déjà revenus, et devant ce qui s’est tapé depuis. */
+function putBack(kept: string, draft: string, text: string) {
+  // Retouché, continué ou envoyé depuis, un texte revenu ne compte plus : il est à l’agent.
+  const before = draft === kept || draft.startsWith(`${kept}\n\n`) ? kept : "";
+  const head = before ? `${before}\n\n${text}` : text;
+  const since = draft.slice(before.length).replace(/^\n+/, "");
+  return { from: before.length, head, next: since.trim() ? `${head}\n\n${since}` : head };
+}
+
+/**
+ * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
+ * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
+ * Plusieurs refus de suite reviennent dans l’ordre des messages.
+ */
+function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
+  if (account() !== author) return;
+  const draft = state.drafts[key] ?? "";
+  const { from, head, next } = putBack(givenBack.get(key) ?? "", draft, text);
+  keepCaret(key, draft, next, from);
+  setDraft(key, next);
+  setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+  givenBack.set(key, head);
+}
+
+/** Messages envoyés que le moteur n’a pas encore pris (#1651), par zone de saisie, dans leur ordre. */
+const untaken = new Map<string, { text: string; refs: MentionRef[] }[]>();
+
+/**
+ * Garde `text` dans le brouillon rangé, sans le montrer : à appeler avant de vider la zone de
+ * saisie. Rend de quoi l’en retirer, une fois le message pris ou refusé.
+ */
+function holdText(key: string, text: string, refs: MentionRef[]) {
+  const mine = { text, refs };
+  untaken.set(key, [...(untaken.get(key) ?? []), mine]);
+  return (taken: boolean) => {
+    const waiting = untaken.get(key) ?? [];
+    // La session a changé : ce brouillon n’est plus le nôtre.
+    if (!waiting.includes(mine)) return;
+    untaken.set(key, waiting.filter((other) => other !== mine));
+    // Refusé, il reste rangé : il revient dans la zone de saisie, qui le range à son tour.
+    if (taken) writeDraft(key);
+  };
+}
+
+/** Le brouillon à ranger : ce que montrerait la zone de saisie si les messages en attente étaient refusés. */
+function draftToKeep(key: string): { text: string; refs: MentionRef[] } {
+  let text = state.drafts[key] ?? "";
+  let refs = state.mentionRefs[key] ?? [];
+  let head = givenBack.get(key) ?? "";
+  for (const waiting of untaken.get(key) ?? []) {
+    ({ head, next: text } = putBack(head, text, waiting.text));
+    refs = [...waiting.refs, ...refs];
+  }
+  return { text, refs };
+}
+
+/** En deçà, l’attente d’un envoi ne se dit pas : le message est presque toujours déjà affiché. */
+export const SENDING_SHOWN = 500;
+/** Le lecteur d’écran ne le dit que plus tard : un aperçu un peu long ne le fait pas parler. */
+export const SENDING_SPOKEN = 2000;
+
+/**
+ * Envois en cours par clé de timeline, affichés ou non, et si cette attente a été annoncée.
+ * Remplacé au changement de compte.
+ */
+let underway = new Map<string, { count: number; spoken: boolean }>();
+
+/** La phrase de l’attente : sous la zone de saisie, et une fois au lecteur d’écran. */
+export const sendingText = (count: number) => (count > 1 ? `Envoi de ${count} messages…` : "Envoi en cours…");
+
+/**
+ * Suit un envoi jusqu’à ce que le moteur l’ait pris, ou refusé (#1631). Un message peut attendre
+ * celui d’avant plusieurs secondes : il n’est alors ni dans la zone de saisie ni dans la
+ * conversation, et la zone de saisie le dit.
+ */
+async function followed<T>(roomId: string, threadRoot: string | null, sent: Promise<T>): Promise<T> {
+  const key = tlKey(roomId, threadRoot);
+  const mine = underway;
+  const show = (now: number) =>
+    setState((s) => {
+      const { [key]: _before, ...rest } = s.sending;
+      return { sending: now > 0 ? { ...rest, [key]: now } : rest };
+    });
+  const wait = mine.get(key) ?? { count: 0, spoken: false };
+  mine.set(key, wait);
+  wait.count++;
+  if (state.sending[key]) show(wait.count);
+  const shown = window.setTimeout(() => {
+    if (mine === underway && !state.sending[key]) show(wait.count);
+  }, SENDING_SHOWN);
+  const spoken = window.setTimeout(() => {
+    if (mine !== underway || wait.spoken) return;
+    wait.spoken = true;
+    announce(sendingText(wait.count));
+  }, SENDING_SPOKEN);
+  try {
+    return await sent;
+  } finally {
+    window.clearTimeout(shown);
+    window.clearTimeout(spoken);
+    if (--wait.count === 0) mine.delete(key);
+    if (mine === underway && state.sending[key]) show(wait.count);
+  }
+}
+
+/** Le texte à envoyer comme un message : tel quel, ou celui de « /shrug » ; null pour une autre commande. */
+function writtenText(parsed: ReturnType<typeof parseCommand>): string | null {
+  if (parsed.kind === "text") return parsed.text;
+  if (parsed.kind !== "command" || parsed.command.name !== "shrug") return null;
+  return parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
+}
+
 export async function send(roomId: string, threadRoot: string | null, body: string) {
-  let text = body.trim();
+  const author = account();
+  // Ce qui se garde et revient en cas de refus : le texte tapé, avec son « / » ou son « // ».
+  const typed = body.trim();
+  let text = typed;
   const key = tlKey(roomId, threadRoot);
   const files = (state.composerFiles[key] ?? []).some((f) => f.state === "ready");
   if (!text && !files) return;
   // Commandes « / » (#742) : jamais envoyées comme texte par erreur.
   const parsed = parseCommand(text);
   if (parsed.kind === "unknown") return notify(unknownCommand(parsed.name));
-  if (parsed.kind === "text") text = parsed.text;
-  else if (parsed.command.name === "shrug") text = parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
-  else {
+  const written = writtenText(parsed);
+  if (written !== null) text = written;
+  else if (parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
+    // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
+    const release = holdText(key, body, refs);
     setDraft(key, "");
     setMentionRefs(key, []);
-    const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs);
+    // Une erreur imprévue vaut un refus : le texte gardé finit toujours par être retiré ou rendu.
+    const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs).catch(errorText);
+    release(failure === null);
     if (failure !== null) {
-      setDraft(key, body);
-      setMentionRefs(key, refs);
+      giveBack(author, key, body, refs);
       if (failure) notify(failure);
     }
     return;
@@ -2681,23 +3737,35 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
       const { [key]: _gone, ...rest } = s.removedPreviews;
       return { removedPreviews: rest };
     });
+  // Gardé dès maintenant : les fichiers joints, qui partent avant lui, peuvent prendre du temps.
+  const release = text ? holdText(key, typed, refs) : null;
   setDraft(key, "");
   setMentionRefs(key, []);
-  // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
-  if (files) await sendComposerFiles(key, roomId, threadRoot);
-  if (!text) return;
-  const { markdown, mentions } = withMentions(text, refs);
-  // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
-  const reply = state.replying[key];
-  if (reply) cancelReply(key);
+  let reply: Replying | undefined;
+  // Dès les fichiers : une erreur imprévue vaut un refus, et le texte gardé finit toujours par être rendu.
   try {
-    await backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null);
+    // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
+    if (files) await sendComposerFiles(key, roomId, threadRoot);
+    if (!text) return;
+    // Le compte a changé pendant l’envoi des fichiers : le texte n’est pas pour le suivant.
+    if (account() !== author) return;
+    const { markdown, mentions } = withMentions(text, refs);
+    // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
+    reply = state.replying[key];
+    if (reply) cancelReply(key);
+    await followed(
+      roomId,
+      threadRoot,
+      backend.sendMessage(roomId, threadRoot, markdown, mentions, previews, reply?.eventId ?? null),
+    );
+    release?.(true);
     // Réponse dans un fil : il fait désormais partie de « Mes fils ».
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
-    setDraft(key, text);
-    setMentionRefs(key, refs);
-    if (reply) setState((s) => ({ replying: { ...s.replying, [key]: reply } }));
+    release?.(false);
+    if (typed) giveBack(author, key, typed, refs);
+    const quoted = reply;
+    if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
@@ -2745,6 +3813,36 @@ async function joinCommand(arg: string): Promise<string | null> {
 }
 
 /**
+ * « /msg » : ouvre la conversation avec cette personne, et y envoie `rest`, et lui seul. Ce qui se
+ * prépare dans cette conversation (brouillon, fichiers joints, citation) reste en place (#1654).
+ */
+async function messageCommand(person: Person, rest: string, refs: MentionRef[]): Promise<string | null> {
+  const author = account();
+  const parsed = parseCommand(rest);
+  if (parsed.kind === "unknown") return unknownCommand(parsed.name);
+  const text = writtenText(parsed);
+  // Sa conversation se crée : on reste ici, où la commande revient.
+  if (rest && startingWith.has(person.userId ?? "")) return stillStarting(person);
+  const roomId = await messagePerson(person);
+  // Rien à envoyer, ou le compte a changé pendant l’ouverture.
+  if (!rest || account() !== author) return null;
+  // Pas encore de conversation : le premier message la crée.
+  if (!roomId) return text === null ? COMMANDS_NEED_CHANNEL : startConversation(person, text);
+  // Dans cette conversation-là, même si l’agent en a déjà ouvert une autre.
+  if (parsed.kind === "command" && text === null)
+    return runCommand(parsed.command.name, parsed.arg, roomId, null, refs);
+  if (!text) return null;
+  if (state.timelines[tlKey(roomId, null)]?.focus) void backToLive(roomId);
+  const { markdown, mentions } = withMentions(text, refs);
+  try {
+    await followed(roomId, null, backend.sendMessage(roomId, null, markdown, mentions, null, null));
+    return null;
+  } catch (e) {
+    return `Message non envoyé : ${errorText(e)}`;
+  }
+}
+
+/**
  * Exécute une commande de la zone de saisie. Rend le message à afficher si elle ne peut pas
  * se faire, le texte restant alors dans la zone ; une chaîne vide si l’erreur est déjà affichée.
  */
@@ -2760,7 +3858,7 @@ async function runCommand(
     case "me":
       if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
       try {
-        await backend.sendEmote(roomId, threadRoot, arg);
+        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, arg));
         return null;
       } catch (e) {
         return `Message non envoyé : ${errorText(e)}`;
@@ -2768,12 +3866,7 @@ async function runCommand(
     case "msg": {
       const target = personArg(arg, refs);
       if (!target) return "Nommez la personne après /msg : tapez « @ » puis choisissez-la dans la liste.";
-      await messagePerson(target.person);
-      if (target.rest) {
-        if (state.view === "direct") await sendFirstMessage(target.rest);
-        else if (state.channelId) await send(state.channelId, null, target.rest);
-      }
-      return null;
+      return messageCommand(target.person, target.rest, refs);
     }
     case "join":
       return joinCommand(arg);
@@ -3168,7 +4261,8 @@ const mentionableLoading = new Set<string>();
 
 /**
  * Membres d’un canal pour la liste des mentions : à la première « @ », puis après un changement
- * de membres (`membersVersion`), et au plus toutes les 5 minutes.
+ * de membres ou de rôle (`membersVersion`), et au plus toutes les 5 minutes. Un changement survenu
+ * pendant une lecture attend la suivante : celle-ci range l’ancienne version.
  */
 export async function loadMentionable(roomId: string) {
   const known = state.mentionable[roomId];
@@ -3417,6 +4511,10 @@ async function answered(roomId: string): Promise<boolean> {
  * centré sur lui, et « Aller aux messages récents » ramène au direct.
  */
 export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
+  // Au téléphone, « Enregistrés », « Rappels », « Épinglés » ou un fil ouvert sont des couches
+  // par-dessus le canal : on les referme, sinon le message s’ouvre dessous, sans rien montrer
+  // (#1538). Vers un fil, il prend leur place. Au bureau, le panneau reste ouvert.
+  if (IS_MOBILE && !threadRoot && state.rhs && state.rhs.kind !== "search") closeRhs();
   if (threadRoot) await openThread(roomId, threadRoot);
   else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!threadRoot && !(await answered(roomId))) return;
@@ -3427,10 +4525,13 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      notify(`Message introuvable : ${errorText(e)}`);
+      // Quitté entre-temps : l’échec ne regarde plus personne (#1611).
+      if (state.channelId === roomId) notify(`Impossible d’aller à ce message : ${errorText(e)}`);
       return;
     }
   }
+  // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
+  if (state.channelId !== roomId) return;
   showMessage(eventId);
 }
 
@@ -3443,12 +4544,16 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
  * le premier message montré à partir de ce jour en tient lieu. Rend l’erreur à afficher.
  */
 export async function goToDate(roomId: string, day: number): Promise<string | null> {
+  const from = state.channelId;
   let eventId: string;
   try {
     eventId = await backend.eventAt(roomId, day);
   } catch (e) {
-    return `Date introuvable : ${errorText(e)}`;
+    if (state.channelId !== from) return null;
+    return `Impossible d’aller à cette date : ${errorText(e)}`;
   }
+  // Un autre canal choisi pendant la recherche : on y reste (#1555).
+  if (state.channelId !== from) return null;
   if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!(await answered(roomId))) return null;
   const key = tlKey(roomId, null);
@@ -3458,11 +4563,13 @@ export async function goToDate(roomId: string, day: number): Promise<string | nu
     try {
       await backend.timelineFocus(roomId, eventId);
     } catch (e) {
-      return `Date introuvable : ${errorText(e)}`;
+      if (state.channelId !== roomId) return null;
+      return `Impossible d’aller à cette date : ${errorText(e)}`;
     }
   }
   // La timeline centrée arrive peu après : on l’attend jusqu’à 5 secondes.
   for (let tries = 0; tries < 100; tries++) {
+    if (state.channelId !== roomId) return null;
     const first = state.timelines[key]?.items.find((m) => m.eventId && m.ts >= day);
     if (first?.eventId) {
       showMessage(first.eventId);
@@ -3503,6 +4610,8 @@ export async function backToLive(roomId: string) {
   setTimeline(key, { focus: null, loading: true });
   try {
     await backend.timelineClose(roomId, null);
+    forgetWriters(roomId);
+    if (state.channelId !== roomId) return;
     await backend.timelineOpen(roomId, null);
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
@@ -3616,7 +4725,7 @@ function loadMentionLog() {
 
 let doNotDisturbEnd: number | undefined;
 
-/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. */
+/** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. Rend ce qui est en cours. */
 function showDoNotDisturb(quiet: DoNotDisturb | null) {
   window.clearTimeout(doNotDisturbEnd);
   setState({ doNotDisturb: quiet });
@@ -3625,6 +4734,7 @@ function showDoNotDisturb(quiet: DoNotDisturb | null) {
     const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
     doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
   }
+  return quiet;
 }
 
 function loadDoNotDisturb() {
@@ -3639,12 +4749,13 @@ function loadDoNotDisturb() {
     );
 }
 
-/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). */
-export async function startDoNotDisturb(until: number | null) {
+/** « Ne pas déranger » jusqu’à `until` (ms), ou sans fin (null). Rend ce qui est en cours, ou null si refusé. */
+export async function startDoNotDisturb(until: number | null): Promise<DoNotDisturb | null> {
   try {
-    showDoNotDisturb(await backend.setDoNotDisturb({ until }));
+    return showDoNotDisturb(await backend.setDoNotDisturb({ until }));
   } catch (e) {
     notify(errorText(e));
+    return null;
   }
 }
 
@@ -3868,7 +4979,7 @@ export async function leaveChannel(roomId: string): Promise<string | null> {
 /** Relit la liste du compte ; en cas d’échec, celle déjà connue reste. */
 export async function loadIgnoredUsers() {
   try {
-    setState({ ignoredUsers: await backend.ignoredUsers() });
+    setState({ ignoredUsers: await backend.ignoredUsers(), ignoredKnown: true });
   } catch (e) {
     console.warn("personnes ignorées illisibles :", errorText(e));
   }
@@ -3881,7 +4992,7 @@ export const askIgnore = (person: { userId: string; name: string }) =>
 /** Ignore une personne, ou cesse de l’ignorer. Rend le message d’erreur, ou null. */
 export async function setUserIgnored(userId: string, name: string, ignored: boolean): Promise<string | null> {
   try {
-    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored) });
+    setState({ ignoredUsers: await backend.setUserIgnored(userId, ignored), ignoredKnown: true });
   } catch (e) {
     return errorText(e);
   }
@@ -3893,6 +5004,55 @@ export const canCreateChannels = () => typeof backend.createChannel === "functio
 
 export const loadMembers = (roomId: string): Promise<Members> => backend.members(roomId);
 export const searchPeople = (term: string): Promise<Person[]> => backend.searchPeople(term);
+
+/** Change à la déconnexion et au changement de session : une lecture partie avant ne s’y range pas. */
+let knownFor = {};
+/** Équipes en cours de lecture. */
+const knownLoading = new Set<string>();
+
+/**
+ * Les personnes connues, à l’ouverture d’une recherche (#1582) : lues sur l’appareil, sans requête
+ * au serveur. Les membres des canaux de l’équipe ouverte sont gardés 5 minutes, sauf changement de
+ * membres ; l’ancienne liste sert en attendant la nouvelle.
+ */
+export async function loadKnownPeople() {
+  await Promise.all([loadKnownIgnored(), loadKnownTeam(state.teamId)]);
+}
+
+/** Les personnes ignorées, si aucune lecture ne les a encore données. */
+async function loadKnownIgnored() {
+  if (state.ignoredKnown) return;
+  const session = knownFor;
+  let ignored: string[] = [];
+  try {
+    ignored = await backend.knownIgnored();
+  } catch (e) {
+    // Sans cette liste, la recherche marche quand même.
+    console.warn("personnes ignorées illisibles sur l’appareil :", errorText(e));
+  }
+  if (session === knownFor && !state.ignoredKnown) setState({ ignoredUsers: ignored, ignoredKnown: true });
+}
+
+async function loadKnownTeam(teamId: string) {
+  const known = state.knownTeams[teamId];
+  const version = state.membersVersion;
+  const fresh = known && known.version === version && Date.now() - known.loadedAt < 5 * 60_000;
+  if (fresh || knownLoading.has(teamId)) return;
+  const session = knownFor;
+  const rooms = state.channels.filter((c) => !isDirect(c) && !c.invited && inTeam(c, teamId)).map((c) => c.id);
+  knownLoading.add(teamId);
+  try {
+    const found = await backend.knownPeople(rooms);
+    if (session !== knownFor) return;
+    const people = found.sort((a, b) => collator.compare(a.name, b.name));
+    setState((s) => ({ knownTeams: { ...s.knownTeams, [teamId]: { people, loadedAt: Date.now(), version } } }));
+  } catch (e) {
+    // Restent les conversations privées et l’annuaire.
+    console.warn("personnes connues illisibles :", errorText(e));
+  } finally {
+    if (session === knownFor) knownLoading.delete(teamId);
+  }
+}
 
 /** Invite une personne. Renvoie le message d’erreur, ou null si l’invitation est partie. */
 export async function invitePerson(roomId: string, person: Person): Promise<string | null> {
@@ -4398,11 +5558,11 @@ export const directKey = (userId: string) => `direct:${userId}`;
 /**
  * Écrire à une personne, comme dans Element : la conversation à deux qui
  * existe déjà s’ouvre ; sinon un brouillon, et la conversation ne sera créée
- * qu’au premier message.
+ * qu’au premier message. Rend la conversation ouverte, ou null pour ce brouillon.
  */
-export async function messagePerson(person: Person) {
+export async function messagePerson(person: Person): Promise<string | null> {
   const userId = person.userId;
-  if (!userId) return;
+  if (!userId) return null;
   let existing: string | null = null;
   try {
     existing = await backend.directRoom(userId);
@@ -4410,8 +5570,10 @@ export async function messagePerson(person: Person) {
     // Le premier message la retrouvera de toute façon.
   }
   if (existing && channelById(state, existing)) {
-    await openChannel(existing, true);
-    return;
+    // Remplacée par une nouvelle version : c’est elle qui s’ouvre.
+    const roomId = state.replaced.find((c) => c.id === existing)?.replacedBy ?? existing;
+    await openChannel(roomId, true);
+    return roomId;
   }
   const rhs = state.rhs;
   if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
@@ -4423,6 +5585,7 @@ export async function messagePerson(person: Person) {
     // Le panneau d’un canal (fil, membres) ne concerne pas ce brouillon.
     rhs: rhs?.kind === "thread" || rhs?.kind === "members" ? null : rhs,
   });
+  return null;
 }
 
 /** Adresses e-mail déjà demandées, pour la fiche d’une personne (#503). */
@@ -4439,37 +5602,59 @@ export function personEmail(userId: string): Promise<string | null> {
   return found;
 }
 
+/** Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel. */
+const COMMANDS_NEED_CHANNEL =
+  "Les commandes s’utilisent dans un canal. Pour envoyer ce texte tel quel, commencez-le par « // ».";
+
 /** Premier message : crée la conversation (ou retrouve celle qui existe), puis l’ouvre. */
 export async function sendFirstMessage(body: string) {
   const person = state.directDraft;
   const parsed = parseCommand(body);
-  // Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel.
   if (parsed.kind !== "text") {
-    notify(
-      parsed.kind === "unknown"
-        ? unknownCommand(parsed.name)
-        : `Les commandes s’utilisent dans un canal. Pour envoyer ce texte tel quel, commencez-le par « // ».`,
-    );
+    notify(parsed.kind === "unknown" ? unknownCommand(parsed.name) : COMMANDS_NEED_CHANNEL);
     return;
   }
   const text = parsed.text;
   if (!person?.userId || !text || state.directSending) return;
   const key = directKey(person.userId);
   setDraft(key, "");
+  const failure = await startConversation(person, text);
+  if (failure === null) return;
+  setDraft(key, text);
+  notify(failure);
+}
+
+/**
+ * Personnes dont la conversation se crée. `directSending` ne suffit pas : ouvrir un canal le remet
+ * à faux, et un second message partirait créer une autre conversation (#1654). Remplacé au
+ * changement de compte.
+ */
+let startingWith = new Set<string>();
+
+const stillStarting = (person: Person) =>
+  `La conversation avec ${person.name} s’ouvre : renvoyez le message dans un instant.`;
+
+/** Crée la conversation avec son premier message, puis l’ouvre. Rend l’erreur à afficher, ou null. */
+async function startConversation(person: Person, text: string): Promise<string | null> {
+  const { userId } = person;
+  if (!userId || !text) return null;
+  const starting = startingWith;
+  if (starting.has(userId)) return stillStarting(person);
+  starting.add(userId);
   // Jusqu’à l’ouverture de la conversation : un second message en créerait une autre.
   setState({ directSending: true });
   let roomId: string;
   try {
-    roomId = await backend.startDirect(person.userId, text);
+    roomId = await backend.startDirect(userId, text);
   } catch (e) {
-    setDraft(key, text);
     setState({ directSending: false });
-    notify(`Message non envoyé : ${errorText(e)}`);
-    return;
+    return `Message non envoyé : ${errorText(e)}`;
+  } finally {
+    starting.delete(userId);
   }
   if (channelById(state, roomId)?.invited === false) {
     void openChannel(roomId, true);
-    return;
+    return null;
   }
   pendingOpen = { id: roomId, exact: false };
   window.setTimeout(() => {
@@ -4477,6 +5662,7 @@ export async function sendFirstMessage(body: string) {
     setState({ directSending: false });
     notify("Message envoyé : la conversation apparaîtra dans Messages directs.");
   }, 20000);
+  return null;
 }
 
 // ------------------------------------------------------------------ mobile
@@ -4490,7 +5676,15 @@ export function setAutoOpen(value: boolean) {
 export function closeChannel() {
   const s = state;
   if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
-  if (s.channelId) void closeInEngine(s.channelId).catch(() => {});
+  const left = s.channelId;
+  if (left) {
+    void closeInEngine(left).catch(() => {});
+    // En sortir comme en changeant de canal (#1535) : la garde du « non lu » tombe, et la marque
+    // « non lu à partir d’ici » relue pendant cette visite aussi. La liste garde le canal non lu
+    // jusqu’au retour, qui le lit.
+    if (heldUnread === left) heldUnread = null;
+    if (unreadFromSeen.has(left)) forgetUnreadFrom(left);
+  }
   setState({ channelId: null });
 }
 
@@ -4531,12 +5725,26 @@ export async function setPinned(roomId: string, eventId: string, pinned: boolean
  * salle : il ne part que là, dans un message qui dit ce qu’il ouvre. Rend l’erreur, ou null.
  */
 export async function startVisio(roomId: string, threadRoot: string | null = null): Promise<string | null> {
+  const pose = await postVisioLink(roomId, threadRoot);
+  return "error" in pose ? pose.error : null;
+}
+
+/**
+ * « Lancer une réunion Visio » au téléphone (#961) : la salle et le lien de `startVisio`, rendus
+ * pour être ouverts dans le navigateur. Rend l’erreur sinon.
+ */
+export async function launchVisio(roomId: string): Promise<{ url: string } | { error: string }> {
+  return postVisioLink(roomId, null);
+}
+
+async function postVisioLink(roomId: string, threadRoot: string | null): Promise<{ url: string } | { error: string }> {
   const url = newVisioUrl();
   try {
-    await backend.sendMessage(roomId, threadRoot, `Réunion Visio : rejoignez la salle ${url}`);
-    return null;
+    const text = `Réunion Visio : rejoignez la salle ${url}`;
+    await followed(roomId, threadRoot, backend.sendMessage(roomId, threadRoot, text));
+    return { url };
   } catch (e) {
-    return `Lien de la réunion Visio non envoyé : ${errorText(e)}`;
+    return { error: `Lien de la réunion Visio non envoyé : ${errorText(e)}` };
   }
 }
 
@@ -4552,7 +5760,7 @@ export async function shareLink(roomId: string, url: string, title: string | nul
 }
 
 /** Les serveurs du lien d’un canal, pour un identifiant qui n’en porte pas (#850). */
-const linkServers = (roomId: string) =>
+export const linkServers = (roomId: string) =>
   roomServers(
     channelById(state, roomId),
     state.session.kind === "ready" ? state.session.userId : null,

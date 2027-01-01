@@ -22,9 +22,11 @@
 @import "./PersonCard.css";
 @import "./MentionMirror.css";
 @import "./EmojiPicker.css";
+@import "./MediaPlayer.css";
 @import "./Attachments.css";
 @import "./EmojiSuggestions.css";
 @import "./Uploads.css";
 @import "./VoiceRecorder.css";
 @import "./Polls.css";
+@import "./ModelField.css";
 @import "./CouleursForcees.css";

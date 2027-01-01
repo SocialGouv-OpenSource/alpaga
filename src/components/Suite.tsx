@@ -4,7 +4,8 @@
 
 import { useMemo, type ComponentType } from "react";
 import { openExternal } from "../lib/links";
-import { messageLinks, type MessageLink } from "../lib/markdown";
+import { pinnedLinks, type PinnedLink } from "../lib/pinned";
+import type { MessageLink } from "../lib/markdown";
 import { openModal, setPinned, useStore } from "../lib/store";
 import {
   serviceHome,
@@ -16,7 +17,7 @@ import {
   type SuiteLink,
   type SuiteService,
 } from "../lib/suite";
-import type { Channel, Message } from "../lib/types";
+import type { Channel } from "../lib/types";
 import {
   IconChevron,
   IconClose,
@@ -104,31 +105,15 @@ function LinkCard({ card }: { card: Card }) {
 
 // ------------------------------------------------- visio et signets du canal
 
-export interface PinnedLink extends MessageLink {
-  /** Message épinglé qui porte le lien. */
-  eventId: string;
-  suite: SuiteLink | null;
-}
 
-/** Liens des messages épinglés : la visio du canal (la plus récente) et les signets. */
-function pinnedLinks(items: Message[]): { visio: PinnedLink | null; bookmarks: PinnedLink[] } {
-  const all: PinnedLink[] = [];
-  for (const m of items) {
-    if (!m.eventId) continue;
-    for (const link of messageLinks(m.body, m.html)) {
-      if (!all.some((x) => x.href === link.href)) all.push({ ...link, eventId: m.eventId, suite: suiteLink(link.href) });
-    }
-  }
-  let visio: PinnedLink | null = null;
-  for (const link of all) if (link.suite?.room) visio = link;
-  return { visio, bookmarks: all.filter((link) => link !== visio) };
-}
-
-/** Visio et signets d’un canal ; `loaded` : ses épinglés sont arrivés (et le droit d’épingler est connu). */
+/**
+ * Visio et signets d’un canal ; `loaded` : ses épinglés sont arrivés (et le droit d’épingler est
+ * connu) ; `complete` : leur lecture est finie, chaque épinglé du canal est là (#1382).
+ */
 export function useChannelLinks(roomId: string | null) {
   const pins = useStore((s) => (roomId ? s.pins[roomId] : undefined));
   const links = useMemo(() => pinnedLinks(pins?.items ?? []), [pins]);
-  return { ...links, canPin: !!pins?.canPin, loaded: !!pins };
+  return { ...links, canPin: !!pins?.canPin, loaded: !!pins, complete: !!pins?.complete };
 }
 
 /**

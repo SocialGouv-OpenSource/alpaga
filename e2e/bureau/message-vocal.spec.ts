@@ -56,17 +56,21 @@ test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", 
   test.skip(await sansEnregistreur(page), "pas de MediaRecorder dans ce navigateur");
   const arreter = await demarrer(page);
   await expect(arreter).toBeFocused();
-  await expect(enregistreur(page)).toContainText(/Enregistrement 0:0[1-9]/);
+  // On attend 0:02, pas 0:01 (#1630) : sous charge, le micro de synthèse part parfois avec
+  // quelques dixièmes de retard, et un arrêt à 0:01 laissait un enregistrement de moins d'une
+  // seconde, lu « 0:00 / 0:00 ». La durée attendue plus bas ne change pas.
+  await expect(enregistreur(page)).toContainText(/Enregistrement 0:0[2-9]/);
   await arreter.click();
 
-  await expect(enregistreur(page).locator("audio")).toHaveAccessibleName("Réécouter le message vocal");
+  const lecteur = enregistreur(page).getByRole("group", { name: "Réécouter le message vocal" });
+  // La durée est connue, même pour le WebM de Chromium, qui ne la dit pas (#1484).
+  await expect(lecteur).toContainText(/0:00 \/ 0:0[1-9]/);
+  await expect(lecteur.getByRole("button", { name: "Lire" })).toBeVisible();
   const envoyer = enregistreur(page).getByRole("button", { name: "Envoyer" });
   await expect(envoyer).toBeFocused();
-  // Assez large pour que WebKit montre le bouton du son (#1484) ; « Jeter » et « Envoyer » côte à côte,
-  // aussi dans la plus petite fenêtre.
+  // « Jeter » et « Envoyer » côte à côte, aussi dans la plus petite fenêtre.
   for (const largeur of [1280, 960]) {
     await page.setViewportSize({ width: largeur, height: 720 });
-    await expect.poll(async () => (await enregistreur(page).locator("audio").boundingBox())?.width).toBeGreaterThanOrEqual(420);
     const jeter = await enregistreur(page).getByRole("button", { name: "Jeter" }).boundingBox();
     expect((await envoyer.boundingBox())?.y).toBe(jeter?.y);
   }
@@ -76,7 +80,11 @@ test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", 
 
   const dernier = page.getByRole("main").locator(".msg[data-id]").last();
   await expect(dernier).toContainText(/Message vocal\.(webm|ogg|m4a)/);
-  await expect(dernier.getByRole("button", { name: /^Écouter/ })).toBeVisible();
+  // Le WebM de Chromium ne dit pas sa durée : il se lance quand même, et la durée s'affiche (#1484).
+  await dernier.getByRole("button", { name: /^Écouter/ }).click();
+  const recu = dernier.getByRole("group", { name: /^Son Message vocal/ });
+  await expect(recu).toContainText(/ \/ 0:0[1-9]/);
+  await expect.poll(() => recu.locator("audio").evaluate((el: HTMLAudioElement) => el.played.length)).toBeGreaterThan(0);
 });
 
 test("jeter un enregistrement : rien ne part, la saisie reprend le focus (#964)", async ({ page, depart }) => {

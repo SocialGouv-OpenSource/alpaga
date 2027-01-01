@@ -3,6 +3,7 @@
 // refusé garde sa carte, en rouge, sans aperçu. L’image s’ouvre en grand et se
 // copie ; une pièce jointe saine s’enregistre dans Téléchargements (#144). Un son ou
 // une vidéo se lit dans la conversation (#779), depuis la mémoire de la page.
+// Hors Tchap (#1724), pas d’antivirus : la carte le dit, et rien ne vient avant un clic.
 import { useEffect, useRef, useState } from "react";
 import {
   attachmentName,
@@ -16,11 +17,14 @@ import {
   PLAY_LIMIT,
   playableType,
   scanAttachment,
+  UNSCANNED,
 } from "../lib/attachments";
 import { useDialogFocus } from "../lib/focus";
-import { formatDay, formatTime } from "../lib/format";
+import { errorText, formatDay, formatTime } from "../lib/format";
 import {
+  acceptAttachment,
   closeModal,
+  getState,
   mediaImage,
   mediaPlay,
   mediaScan,
@@ -36,7 +40,7 @@ import {
   type Viewing,
 } from "../lib/store";
 import { setDarkScreen } from "../lib/theme";
-import type { Attachment, Message } from "../lib/types";
+import type { Attachment, MediaVerdict, Message } from "../lib/types";
 import { canShare, KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { useViewerGestures } from "../mobile/zoom";
@@ -48,18 +52,24 @@ import {
   IconCopy,
   IconDownload,
   IconFile,
+  IconImage,
   IconMinus,
   IconPlay,
   IconPlus,
 } from "./icons";
+import { MediaPlayer } from "./MediaPlayer";
 import { PAN_STEP, useViewerZoom, ZOOM_STEP } from "./viewerZoom";
 import { Avatar } from "./ui";
 
 /** `local` : message pas encore parti, rien à analyser. */
-type Scan = "scanning" | "clean" | "blocked" | "error" | "local";
+type Scan = MediaVerdict | "scanning" | "error" | "local";
 
+/** En attendant le moteur : hors Tchap, personne n’analyse, et la carte le dit tout de suite. */
+const waiting = (): Scan => (onOtherServer(getState()) ? "unscanned" : "scanning");
+
+/** Le verdict, et de quoi le relire : après un échec, ou après le clic de la personne. */
 function useScan(eventId: string | null): [Scan, () => void] {
-  const [state, setState] = useState<Scan>(() => (eventId ? (knownVerdict(eventId) ?? "scanning") : "local"));
+  const [state, setState] = useState<Scan>(() => (eventId ? (knownVerdict(eventId) ?? waiting()) : "local"));
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!eventId) {
@@ -72,10 +82,11 @@ function useScan(eventId: string | null): [Scan, () => void] {
       return;
     }
     let live = true;
-    setState("scanning");
+    setState(waiting());
     scanAttachment(eventId, mediaScan).then(
       (verdict) => live && setState(verdict),
-      () => live && setState("error"),
+      // Hors Tchap, la carte reste telle quelle : c’est le clic qui dira l’échec.
+      () => live && setState(onOtherServer(getState()) ? "unscanned" : "error"),
     );
     return () => {
       live = false;
@@ -91,18 +102,14 @@ const Scanning = () => (
   </>
 );
 
-const Failed = ({ retry }: { retry: () => void }) =>
-  // Hors Tchap (#1179), pas d’antivirus, donc pas de téléchargement : réessayer n’y changerait rien.
-  useStore(onOtherServer) ? (
-    <>Non téléchargeable ici : ce serveur n’a pas d’antivirus</>
-  ) : (
-    <>
-      Analyse antivirus impossible ·{" "}
-      <button type="button" className="btn-link" onClick={retry}>
-        Réessayer
-      </button>
-    </>
-  );
+const Failed = ({ retry }: { retry: () => void }) => (
+  <>
+    Analyse antivirus impossible ·{" "}
+    <button type="button" className="btn-link" onClick={retry}>
+      Réessayer
+    </button>
+  </>
+);
 
 const Downloading = () => (
   <>
@@ -138,7 +145,20 @@ export function MessageAttachment({ m, attachment }: { m: Message; attachment: A
   const [scan, retry] = useScan(m.eventId);
   // Image illisible (format inconnu du navigateur…) : la carte du fichier.
   const [broken, setBroken] = useState(false);
-  if (m.kind === "image" && m.eventId && scan !== "blocked" && !broken) {
+  // Hors Tchap (#1724), l’image ne vient qu’après « Afficher », sur la carte du fichier.
+  const [asked, setAsked] = useState(false);
+  const eventId = m.eventId;
+  const show = async () => {
+    if (!eventId) return;
+    try {
+      await acceptAttachment(eventId);
+      setAsked(true);
+      retry();
+    } catch (e) {
+      notify(errorText(e));
+    }
+  };
+  if (m.kind === "image" && m.eventId && scan !== "blocked" && scan !== "unscanned" && !broken) {
     return (
       <MessageImage
         m={m}
@@ -146,12 +166,22 @@ export function MessageAttachment({ m, attachment }: { m: Message; attachment: A
         attachment={attachment}
         scan={scan}
         retry={retry}
+        focused={asked}
         onBroken={() => setBroken(true)}
       />
     );
   }
   const playable = m.kind === "audio" || m.kind === "video" ? m.kind : null;
-  return <FileCard eventId={m.eventId} attachment={attachment} scan={scan} retry={retry} playable={playable} />;
+  return (
+    <FileCard
+      eventId={m.eventId}
+      attachment={attachment}
+      scan={scan}
+      retry={retry}
+      playable={playable}
+      onShow={m.kind === "image" && scan === "unscanned" ? () => void show() : undefined}
+    />
+  );
 }
 
 /**
@@ -203,6 +233,7 @@ function MessageImage({
   attachment,
   scan,
   retry,
+  focused,
   onBroken,
 }: {
   m: Message;
@@ -210,11 +241,13 @@ function MessageImage({
   attachment: Attachment;
   scan: Scan;
   retry: () => void;
+  /** Le bouton « Afficher », qui avait le focus, vient de laisser sa place à l’image (RGAA 12.8). */
+  focused: boolean;
   onBroken: () => void;
 }) {
   const box = imageBox(attachment);
   const name = attachmentName(attachment.name);
-  const src = scan === "clean" ? mediaSrc(eventId) : undefined;
+  const src = scan === "clean" || scan === "accepted" ? mediaSrc(eventId) : undefined;
   const download = useDownload(eventId);
   // La place de l’image est gardée pendant l’analyse : rien ne saute à son arrivée.
   const size = { width: box.width, aspectRatio: `${box.width} / ${box.height}` };
@@ -226,6 +259,7 @@ function MessageImage({
           className="msg-image-frame msg-image-open"
           style={size}
           aria-label={`Ouvrir ${name}`}
+          autoFocus={focused}
           onClick={(e) => {
             // WebKit ne donne pas le focus au bouton cliqué : il doit lui revenir à la fermeture.
             e.currentTarget.focus();
@@ -250,6 +284,7 @@ function MessageImage({
           imageMeta(attachment)
         )}
       </span>
+      {scan === "accepted" && <span className="msg-image-meta">{UNSCANNED}</span>}
       {src && (
         <div className="attach-acts">
           <button
@@ -486,6 +521,7 @@ function FileCard({
   scan,
   retry,
   playable = null,
+  onShow,
 }: {
   eventId: string | null;
   attachment: Attachment;
@@ -493,28 +529,33 @@ function FileCard({
   retry: () => void;
   /** Son ou vidéo, à lire dans la conversation (#779). */
   playable?: "audio" | "video" | null;
+  /** Hors Tchap (#1724) : une image pas encore demandée. « Afficher » prend la place de « Télécharger ». */
+  onShow?: () => void;
 }) {
   const blocked = scan === "blocked";
+  const unscanned = scan === "unscanned" || scan === "accepted";
+  // Analysé et sain ; ou, hors Tchap, au choix de la personne : chaque bouton est son clic.
+  const available = scan === "clean" || unscanned;
   const download = useDownload(eventId);
   const { playback, play, unsupported } = usePlayback(eventId, attachment.mimetype);
   const name = attachmentName(attachment.name);
   const type = fileType(name);
   const canPlay =
     !!playable &&
-    scan === "clean" &&
+    available &&
     !!eventId &&
     (attachment.size === null || attachment.size <= PLAY_LIMIT) &&
     (playback.kind === "idle" || playback.kind === "loading");
   // Le bouton « Écouter » part une fois le son prêt : le focus suit (RGAA 12.8), vers le
   // lecteur, « Réessayer » ou « Télécharger ». Seulement après un clic de la personne.
   const asked = useRef(false);
-  const player = useRef<HTMLMediaElement | null>(null);
+  const playButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   const downloadButton = useRef<HTMLButtonElement>(null);
   const unsupportedNote = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!asked.current) return;
-    if (playback.kind === "ready") player.current?.focus();
+    if (playback.kind === "ready") playButton.current?.focus();
     else if (playback.kind === "failed") retryButton.current?.focus();
     // Au téléphone, le premier bouton pour garder le fichier ; sans lui (iPhone, #469), la
     // phrase qui le dit (#835).
@@ -567,7 +608,13 @@ function FileCard({
               fileMeta(attachment)
             )}
           </span>
+          {unscanned && <span className="attachment-meta">{UNSCANNED}</span>}
         </span>
+        {onShow && (
+          <button type="button" className="icon-btn" aria-label={`Afficher ${name}`} title="Afficher" onClick={onShow}>
+            <IconImage />
+          </button>
+        )}
         {canPlay && (
           <button
             type="button"
@@ -582,7 +629,7 @@ function FileCard({
           </button>
         )}
         {scan === "clean" && eventId && IS_MOBILE && <KeepButtons eventId={eventId} name={name} firstRef={downloadButton} />}
-        {scan === "clean" && !IS_MOBILE && (
+        {available && !onShow && !IS_MOBILE && (
           <button
             ref={downloadButton}
             type="button"
@@ -596,32 +643,16 @@ function FileCard({
           </button>
         )}
       </div>
-      {playback.kind === "ready" &&
-        (playable === "video" ? (
-          <video
-            ref={(el) => {
-              player.current = el;
-            }}
-            className="attachment-player video"
-            src={playback.url}
-            controls
-            autoPlay
-            aria-label={`Vidéo ${name}`}
-            onError={unsupported}
-          />
-        ) : (
-          <audio
-            ref={(el) => {
-              player.current = el;
-            }}
-            className="attachment-player"
-            src={playback.url}
-            controls
-            autoPlay
-            aria-label={`Son ${name}`}
-            onError={unsupported}
-          />
-        ))}
+      {playback.kind === "ready" && playable && (
+        <MediaPlayer
+          kind={playable}
+          playRef={playButton}
+          src={playback.url}
+          autoPlay
+          label={`${playable === "video" ? "Vidéo" : "Son"} ${name}`}
+          onError={unsupported}
+        />
+      )}
     </>
   );
 }

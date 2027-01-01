@@ -123,6 +123,42 @@ describe("équipes et canaux", () => {
     expect(sorted.map((c) => c.name)).toEqual(["Général", "alpha", "canal 2", "canal 10", "Éco", "zèbre"]);
   });
 
+  describe("tri des noms en plusieurs parties (#1581)", () => {
+    const sorted = (names: string[]) =>
+      names.map((name, i) => channel({ id: `!${i}:exemple.org`, name })).sort(byName).map((c) => c.name);
+
+    it("à chaque niveau : le canal parent, puis « Général », puis l'ordre alphabétique", () => {
+      const order = [
+        "Général",
+        "Achats",
+        "Projet",
+        "Projet / Général",
+        "Projet / Achats",
+        "Projet / Équipe",
+        "Projet / Équipe / Général",
+        "Projet / Équipe / Budget",
+        "Projet / Équipe - externes",
+        "Zone",
+      ];
+      expect(sorted([...order].reverse())).toEqual(order);
+      expect(sorted([6, 3, 9, 0, 8, 1, 5, 2, 7, 4].map((i) => order[i]))).toEqual(order);
+    });
+
+    it("avec ou sans espaces autour de « / », sans tenir compte des accents ni de la casse", () => {
+      expect(sorted(["projet/Budget", "Projet / achats", "PROJET/GÉNÉRAL", "Projet"])).toEqual([
+        "Projet",
+        "PROJET/GÉNÉRAL",
+        "Projet / achats",
+        "projet/Budget",
+      ]);
+      expect(sorted(["Projet / Achats", "Projet /general"])).toEqual(["Projet /general", "Projet / Achats"]);
+    });
+
+    it("« Généralités » n'est pas « Général »", () => {
+      expect(sorted(["Projet / Généralités", "Projet / Achats"])).toEqual(["Projet / Achats", "Projet / Généralités"]);
+    });
+  });
+
   it("titres et équipe affichée", () => {
     expect(channelTitle(inProjets)).toBe("#suivi");
     expect(channelTitle(dm)).toBe("Bob");

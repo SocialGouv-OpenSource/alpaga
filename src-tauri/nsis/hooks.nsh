@@ -15,6 +15,12 @@
 ;
 ; Hors mise a jour (installation a la main), rien ne change.
 
+; Le programme de l'app. « Alpaga Essai » a le sien (hooks-essai.nsh) : ces crochets sont inclus
+; avant que l'installateur de Tauri ne definisse MAINBINARYNAME.
+!ifndef ALPAGA_EXE
+  !define ALPAGA_EXE "alpaga.exe"
+!endif
+
 !macro NSIS_HOOK_PREINSTALL
   Push $0
   Push $1
@@ -42,7 +48,7 @@
         ; 0 : processus termine ; 258 (WAIT_TIMEOUT) : toujours la.
         System::Call 'kernel32::WaitForSingleObject(p r1, i 15000) i .r2'
         ${If} $2 != 0
-        ${AndIf} $3 == "$INSTDIR\alpaga.exe"
+        ${AndIf} $3 == "$INSTDIR\${ALPAGA_EXE}"
           System::Call 'kernel32::TerminateProcess(p r1, i 1) i .r2'
           System::Call 'kernel32::WaitForSingleObject(p r1, i 5000) i .r2'
         ${EndIf}
@@ -63,7 +69,7 @@ Function .onInstFailed
   ClearErrors
   ${GetOptions} $CMDLINE "/UPDATE" $0
   ${IfNot} ${Errors}
-  ${AndIf} ${FileExists} "$INSTDIR\alpaga.exe"
-    nsis_tauri_utils::RunAsUser "$INSTDIR\alpaga.exe" ""
+  ${AndIf} ${FileExists} "$INSTDIR\${ALPAGA_EXE}"
+    nsis_tauri_utils::RunAsUser "$INSTDIR\${ALPAGA_EXE}" ""
   ${EndIf}
 FunctionEnd

@@ -137,20 +137,6 @@ html.mobile .attach-acts {
   color: var(--error-text);
 }
 
-/* Son ou vidéo lu dans la conversation (#779) : les contrôles du navigateur, sous la carte. */
-/* 420 px : en dessous, WebKit (app Mac) cache le bouton du son et les sauts de 15 s (#1484). */
-.attachment-player {
-  display: block;
-  width: min(100%, 420px);
-  margin-top: 6px;
-}
-.attachment-player.video {
-  width: min(100%, 480px);
-  max-height: 360px;
-  border-radius: 10px;
-  background: #000;
-}
-
 /* ---------------------------------------------------------------- image en grand (#144) */
 /* Fond presque noir en clair comme en sombre (contraste du texte : 8,6:1). Au-dessus
    des fenêtres et des menus, sous le toast qui confirme la copie. */
