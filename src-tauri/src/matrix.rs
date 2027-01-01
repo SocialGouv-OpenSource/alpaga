@@ -5,7 +5,7 @@
 
 use std::{
     collections::{
-        HashMap, HashSet,
+        BTreeMap, HashMap, HashSet,
         hash_map::{DefaultHasher, Entry},
     },
     future::Future,
@@ -2493,8 +2493,8 @@ impl MatrixService {
     }
 
     /// Fils du salon qui ont des réponses non lues, chacun avec les mentions
-    /// qu'elles contiennent ; et le total de ces mentions.
-    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<(OwnedEventId, u64)>, u64) {
+    /// qu'elles contiennent et l'heure de la dernière ; et le total de ces mentions.
+    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<(OwnedEventId, u64, Option<u64>)>, u64) {
         let roots: Vec<OwnedEventId> = self
             .known_threads
             .lock()
@@ -2517,7 +2517,8 @@ impl MatrixService {
             // Une réponse déjà lue, modifiée pour mentionner l'utilisateur : le
             // fil redevient non lu, sinon rien ne mènerait à cette mention.
             if thread.num_unread_messages().await.unwrap_or(0) > 0 || thread_mentions > 0 {
-                unread.push((root, thread_mentions));
+                let latest = receipts::latest_unread_reply(&thread, &root).await;
+                unread.push((root, thread_mentions, latest));
             }
             mentions += thread_mentions;
         }
@@ -2667,8 +2668,12 @@ impl MatrixService {
             // sauf ceux où l'utilisateur est mentionné (#378). La sourdine
             // cache ces mentions au SDK : elles se lisent dans les réponses.
             let mut unread_threads = Vec::new();
-            for (root, mentions) in threads {
+            let mut unread_thread_ts = BTreeMap::new();
+            for (root, mentions, latest) in threads {
                 if !muted || mentions > 0 || self.muted_thread_mentions(client, room, &root).await {
+                    if let Some(latest) = latest {
+                        unread_thread_ts.insert(root.to_string(), latest);
+                    }
                     unread_threads.push(root.to_string());
                 }
             }
@@ -2721,6 +2726,7 @@ impl MatrixService {
                     (main_mentions + thread_mentions).max(counts.highlight_count)
                 },
                 unread_threads,
+                unread_thread_ts,
                 favourite: room.is_favourite(),
                 low_priority: room.is_low_priority(),
                 notify,
