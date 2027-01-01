@@ -596,7 +596,7 @@ pub(super) fn root_content(raw: &Raw<AnySyncTimelineEvent>) -> (&'static str, St
 /// la plafonne à l'heure de la racine, toujours plus ancienne (#293). On la
 /// relit dans l'événement, plafonnée à l'heure actuelle contre les heures
 /// venues du futur.
-fn reply_ts(latest: &TimelineEvent) -> Option<MilliSecondsSinceUnixEpoch> {
+pub(super) fn reply_ts(latest: &TimelineEvent) -> Option<MilliSecondsSinceUnixEpoch> {
     let ts: MilliSecondsSinceUnixEpoch = latest.raw().get_field("origin_server_ts").ok().flatten()?;
     Some(ts.min(MilliSecondsSinceUnixEpoch::now()))
 }

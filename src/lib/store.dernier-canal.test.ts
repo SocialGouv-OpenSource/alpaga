@@ -251,4 +251,32 @@ describe("dernier canal ouvert, au lancement (#1483)", () => {
       expect((await launch()).getState().channelId).toBe(GENERAL);
     }
   });
+
+  // Même lancement, autre chose gardée : jusqu'où les réponses des fils ont été vues.
+  it("la marque des réponses de fil (#1740) : rien pour les fils d'avant la première utilisation, et une réponse vue le reste", async () => {
+    const debut = Date.now();
+    const reponse = (ts: number) => {
+      engine.channels = everything().map((c) =>
+        c.id === AUTRE ? { ...c, unreadThreads: ["$fil"], unreadThreadTs: { $fil: ts } } : c,
+      );
+    };
+    const marque = (store: typeof import("./store")) =>
+      store.hasOtherReplies(store.getState(), store.getState().channels.find((c) => c.id === AUTRE)!);
+
+    reponse(debut - 1_000);
+    expect(marque(await launch())).toBe(false);
+    // Une réponse arrivée pendant que l'app était fermée.
+    reponse(debut + 30_000);
+    let store = await launch();
+    expect(marque(store)).toBe(true);
+    await store.openChannel(AUTRE, true);
+    expect(marque(store)).toBe(false);
+    await store.openChannel(GENERAL, true);
+    store = await launch();
+    expect(marque(store)).toBe(false);
+
+    // Déconnexion : rien n'en reste sur l'appareil.
+    store.onSession({ kind: "loggedOut", error: null, kept: false } as SessionState);
+    expect(stored.has("alpaga.reponsesVues")).toBe(false);
+  });
 });
