@@ -524,12 +524,13 @@ function DraftsPanel() {
           <div role="list">
             {list.map((d) => {
               const channel = channelById(getState(), d.roomId);
-              const name = channel ? channelTitle(channel) : "Canal";
+              const name = d.person ? d.person.name : channel ? channelTitle(channel) : "Canal";
               return (
                 <div key={d.key} role="listitem" style={{ position: "relative" }}>
                   <button type="button" className="result" onClick={() => openDraft(d)}>
                     <span className="result-where">
-                      {channel ? channelName(channel) : name}
+                      {channel ? channelName(channel) : isolated(name)}
+                      {d.person ? " · nouvelle conversation" : ""}
                       {d.threadRoot ? " · dans un fil" : ""}
                       {d.at ? ` · ${formatRelative(d.at)}` : ""}
                     </span>
