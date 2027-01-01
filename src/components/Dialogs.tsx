@@ -83,6 +83,7 @@ import {
   addReminder,
   setLinkPreviews,
   setCentered,
+  setFoldImages,
   setCompact,
   setNameColors,
   setSendWithModifier,
@@ -1289,6 +1290,7 @@ export function AppearanceDialog() {
   const unreadFirst = useStore((s) => s.unreadFirst);
   const compact = useStore((s) => s.compact);
   const centered = useStore((s) => s.centered);
+  const foldImages = useStore((s) => s.foldImages);
   const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
@@ -1390,6 +1392,17 @@ export function AppearanceDialog() {
             </fieldset>
           )}
           {!IS_MOBILE && !isNarrow() && <SideWidthSetting />}
+          {!IS_MOBILE && (
+            <label className={`choice${foldImages ? " on" : ""}`}>
+              <input type="checkbox" checked={foldImages} onChange={(e) => setFoldImages(e.target.checked)} />
+              <span>
+                <span className="choice-title">Replier les images</span>
+                <span className="choice-desc">
+                  Dans une conversation, une image ne montre que son nom et sa taille. La flèche à côté l’affiche.
+                </span>
+              </span>
+            </label>
+          )}
           <label className={`choice${nameColors ? " on" : ""}`}>
             <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
             <span>

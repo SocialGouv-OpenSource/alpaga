@@ -15,9 +15,12 @@ vi.hoisted(() => {
 
 const ROOM = "!canal:exemple.org";
 const ROOT = "$racine";
+const OTHER = "!autre:exemple.org";
 
 let events: BackendEvents | null = null;
 const focused: string[] = [];
+/** Le serveur ne rend pas le message, après le même délai. */
+let refused = false;
 
 const message = (eventId: string): Message => ({
   id: eventId,
@@ -83,7 +86,7 @@ vi.mock("./demo", () => ({
           return () => {};
         },
         sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
-        roomsSnapshot: async () => ({ teams: [], channels: [channel], sections: [], sectionOrder: [] }),
+        roomsSnapshot: async () => ({ teams: [], channels: [channel, { ...channel, id: OTHER, name: "autre", order: 1 }], sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
         savedMessages: async () => [],
         timelineOpen: async (roomId: string, threadRoot: string | null) => {
@@ -93,6 +96,10 @@ vi.mock("./demo", () => ({
         // Le canal s’ouvre autour du message, qui met un moment à venir.
         timelineFocus: async (roomId: string, eventId: string) => {
           focused.push(eventId);
+          if (refused) {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            throw new Error("message introuvable");
+          }
           setTimeout(() => {
             events?.timeline({ roomId, threadRoot: null, items: [message(eventId)], atStart: false, focus: { eventId, atEnd: false } });
             show("main");
@@ -103,7 +110,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, goToMessage, openThread } = await import("./store");
+const { enterDemo, getState, goToMessage, openChannel, openThread, setState } = await import("./store");
 
 async function settle<T>(running: Promise<T>, ms = 200) {
   await vi.advanceTimersByTimeAsync(ms);
@@ -116,6 +123,8 @@ describe("aller au message qui a lancé le fil ouvert (#1673)", () => {
     vi.stubGlobal("CSS", { escape: (text: string) => text.replace(/[^\w-]/g, "\\$&") });
     document.body.innerHTML = '<main class="main"></main><aside class="rhs"></aside>';
     focused.length = 0;
+    refused = false;
+    setState({ toast: null });
     await settle(enterDemo(), 2_000);
     await settle(openThread(ROOM, ROOT));
   });
@@ -146,5 +155,26 @@ describe("aller au message qui a lancé le fil ouvert (#1673)", () => {
     await settle(goToMessage(ROOM, ROOT, ROOT));
     expect(inPanel.classList.contains("found")).toBe(true);
     expect(inChannel.classList.contains("found")).toBe(false);
+  });
+
+  it("le serveur ne rend pas le message : c’est dit, et le fil reste ouvert, sans signaler celui du panneau (#1819)", async () => {
+    const inPanel = show("rhs");
+    refused = true;
+    await settle(goToMessage(ROOM, ROOT), 600);
+    expect(focused).toEqual([ROOT]);
+    expect(getState().toast).toMatch(/^Impossible d’aller à ce message\s: message introuvable$/);
+    expect(inPanel.classList.contains("found")).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+    expect(getState()).toMatchObject({ channelId: ROOM, rhs: { kind: "thread", roomId: ROOM, rootId: ROOT } });
+  });
+
+  it("canal quitté pendant l’attente : le refus ne se dit pas dans le nouveau (#1819)", async () => {
+    refused = true;
+    const going = goToMessage(ROOM, ROOT);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(focused).toEqual([ROOT]);
+    await settle(openChannel(OTHER, true));
+    await settle(going, 600);
+    expect(getState()).toMatchObject({ channelId: OTHER, toast: null });
   });
 });

@@ -79,7 +79,9 @@ import type {
   DigestConfig,
   DigestConfigSent,
   DigestState,
+  DirectDraft,
   DoNotDisturb,
+  Draft,
   EngineProgress,
   MacNeeds,
   Member,
@@ -388,6 +390,8 @@ export interface State {
   view: "channel" | "threads" | "direct" | "digest";
   /** Personne à qui écrire : la conversation sera créée au premier message, comme dans Element. */
   directDraft: Person | null;
+  /** Personnes des premiers messages commencés (#1655), par clé de brouillon (`directKey`). */
+  directPeople: Record<string, Person>;
   /** Premier message en cours d’envoi : un second attendrait la conversation. */
   directSending: boolean;
   rhs: Rhs;
@@ -525,6 +529,10 @@ export interface State {
    * pleine largeur, ou une colonne centrée aux lignes plus courtes. Bureau seulement.
    */
   centered: boolean;
+  /** « Replier les images » (#1774) : une image ne montre que son nom et sa taille, sur cet ordinateur. */
+  foldImages: boolean;
+  /** Images repliées ou rouvertes une par une (#1774), par événement : ce choix passe avant le réglage. */
+  imageFolds: Record<string, boolean>;
   /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
   nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
@@ -582,6 +590,7 @@ const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
 const CENTERED_KEY = "alpaga.conversationCentree";
+const FOLD_IMAGES_KEY = "alpaga.imagesRepliees";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
@@ -798,6 +807,7 @@ let state: State = {
   lastChannel: {},
   view: "channel",
   directDraft: null,
+  directPeople: {},
   directSending: false,
   rhs: null,
   modal: null,
@@ -861,6 +871,8 @@ let state: State = {
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
   centered: !IS_MOBILE && load<boolean>(CENTERED_KEY, false) === true,
+  foldImages: !IS_MOBILE && load<boolean>(FOLD_IMAGES_KEY, false) === true,
+  imageFolds: {},
   nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
@@ -1006,14 +1018,14 @@ export interface ThreadEntry {
 }
 
 /**
- * Fils de discussion : ceux où l’utilisateur a participé, dans tous les salons
+ * Fils de discussion, toutes équipes confondues : ceux où l’utilisateur a participé
  * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
  * consultés sur cet appareil sont à jour en direct ; la liste du serveur
  * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
  * récent au plus ancien. Un fil déjà vu dans un canal reste dans la liste
  * quand sa racine n’est plus parmi les messages chargés (#517).
  */
-export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+function threadsEverywhere(s: State, filter: ThreadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
   const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
   const joined = new Set([...s.channels, ...s.replaced].map((c) => c.id));
@@ -1053,6 +1065,46 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
   const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
   const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
   return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
+}
+
+/**
+ * Le canal qui dit de quelle équipe est un fil. Un canal remplacé (#1139) suit sa nouvelle
+ * version : lui-même peut n’être dans aucune équipe, et ses fils ne se verraient plus nulle part.
+ */
+function threadChannel(s: State, roomId: string): Channel | undefined {
+  const old = s.replaced.find((c) => c.id === roomId);
+  return s.channels.find((c) => c.id === (old?.replacedBy ?? roomId)) ?? old;
+}
+
+/** Les fils de l’équipe ouverte et des conversations privées, comme la liste des canaux (#1643). */
+export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+  return threadsEverywhere(s, filter).filter((t) => {
+    const c = threadChannel(s, t.roomId);
+    return !!c && inTeam(c, s.teamId);
+  });
+}
+
+/**
+ * Les autres équipes où un de « Mes fils » attend (#1643) : leur point s’allume dans la colonne
+ * des équipes. Un canal en sourdine n’allume rien (#378), ni un fil que l’équipe ouverte montre déjà.
+ */
+export function teamsWithUnreadThreads(s: State): Set<string> {
+  const found = new Set<string>();
+  for (const t of threadsEverywhere(s, "mine")) {
+    const c = t.fresh ? threadChannel(s, t.roomId) : undefined;
+    if (!c || c.notify === "mute" || inTeam(c, s.teamId)) continue;
+    for (const id of c.teamIds.length ? c.teamIds : [OTHER_TEAM]) found.add(id);
+  }
+  return found;
+}
+
+/**
+ * L’équipe ouverte, à dire dans « Fils de discussion » (#1643). `null` quand il n’y en a qu’une :
+ * la liste montre alors tous les fils, et l’écran n’a rien à préciser.
+ */
+export function threadsTeam(s: State): RailTeam | null {
+  const rail = railTeams(s.teams, s.channels);
+  return rail.length > 1 ? (rail.find((t) => t.id === s.teamId) ?? null) : null;
 }
 
 /**
@@ -1181,6 +1233,17 @@ export function setCompact(compact: boolean) {
 export function setCentered(centered: boolean) {
   setState({ centered });
   persist(CENTERED_KEY, centered);
+}
+
+/** « Replier les images » (#1774) : toutes, celles qu’on avait repliées ou rouvertes comprises. */
+export function setFoldImages(foldImages: boolean) {
+  setState({ foldImages, imageFolds: {} });
+  persist(FOLD_IMAGES_KEY, foldImages);
+}
+
+/** Replie ou rouvre une image (#1774), jusqu’à la fermeture d’Alpaga. */
+export function foldImage(eventId: string, folded: boolean) {
+  setState({ imageFolds: { ...state.imageFolds, [eventId]: folded } });
 }
 
 /** « Noms en couleur » (#1008), sur cet appareil. */
@@ -1487,6 +1550,7 @@ function emptyAccount(): Partial<State> {
     lastChannel: {},
     view: "channel",
     directDraft: null,
+    directPeople: {},
     directSending: false,
     rhs: null,
     modal: null,
@@ -1505,6 +1569,7 @@ function emptyAccount(): Partial<State> {
     versionsOf: null,
     viewing: null,
     downloaded: {},
+    imageFolds: {},
     composerFiles: {},
     uncleaned: null,
     uploadLimit: null,
@@ -1597,6 +1662,7 @@ function onRooms(update: RoomsUpdate) {
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
   const listed = [...update.channels, ...(update.replaced ?? [])];
   for (const c of listed) if (!c.invited) restoreDraft(c.id, null);
+  void restoreDirectDrafts();
   followThreads(update);
   markOpenThreadRead();
   // Réponse de fil arrivée dans le canal que l’on regarde (#1740).
@@ -3402,8 +3468,11 @@ export async function loadFiles(roomId: string, more: boolean) {
 /** Un brouillon de la vue « Brouillons » (#662). */
 export interface DraftEntry {
   key: string;
+  /** Vide pour une conversation pas encore créée : voir `person`. */
   roomId: string;
   threadRoot: string | null;
+  /** La personne d’une conversation directe pas encore créée (#1655). */
+  person?: Person;
   text: string;
   /** Dernière frappe, si elle a eu lieu pendant la session. */
   at: number | null;
@@ -3414,10 +3483,13 @@ export function draftList(s: State): DraftEntry[] {
   return Object.entries(s.drafts)
     .filter(([, text]) => text.trim())
     .map(([key, text]) => {
+      const at = s.draftTimes[key] ?? null;
+      const person = s.directPeople[key];
+      if (person) return { key, roomId: "", threadRoot: null, person, text, at };
       const [roomId, threadRoot = null] = key.split("|");
-      return { key, roomId, threadRoot, text, at: s.draftTimes[key] ?? null };
+      return { key, roomId, threadRoot, text, at };
     })
-    .filter(({ roomId }) => channelById(s, roomId)?.invited === false)
+    .filter(({ roomId, person }) => person || channelById(s, roomId)?.invited === false)
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 }
 
@@ -3426,7 +3498,8 @@ export function openDraft(entry: DraftEntry) {
   // Au téléphone, la vue « Brouillons » est une couche : elle s’efface, pour que le canal
   // ouvert paraisse avec son brouillon (#960). Au bureau, le panneau reste en place.
   if (IS_MOBILE && state.rhs?.kind === "drafts") closeRhs();
-  if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
+  if (entry.person) void messagePerson(entry.person);
+  else if (entry.threadRoot) void openThread(entry.roomId, entry.threadRoot);
   else void openChannel(entry.roomId, true, true);
 }
 
@@ -3553,8 +3626,11 @@ export function setDraft(key: string, value: string) {
  * ni dans la zone de saisie ni dans la file d’envoi, et l’arrêt de l’app le perdrait.
  */
 const DRAFT_DELAY = 500;
-/** Zones de saisie dont le brouillon est gardé, par clé de timeline : leur canal et leur fil. */
-const draftPlaces = new Map<string, { roomId: string; threadRoot: string | null; loaded: Promise<void> }>();
+/** Zones de saisie dont le brouillon est gardé, par clé de timeline : sa lecture, et où il se range. */
+const draftPlaces = new Map<
+  string,
+  { loaded: Promise<void>; save: (to: Backend, draft: Draft | null) => Promise<void> }
+>();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
@@ -3581,7 +3657,42 @@ function restoreDraft(roomId: string, threadRoot: string | null) {
       // Illisible : la zone de saisie part vide, et la prochaine frappe le remplace.
     },
   );
-  draftPlaces.set(key, { roomId, threadRoot, loaded });
+  draftPlaces.set(key, { loaded, save: (to, draft) => to.draftSave(roomId, threadRoot, draft) });
+}
+
+/** Conversation pas encore créée (#1655) : sans salon, son brouillon se range avec la personne. */
+function keepDirectDraft(person: Person, userId: string) {
+  const key = directKey(userId);
+  setState((s) => ({ directPeople: { ...s.directPeople, [key]: person } }));
+  draftPlaces.set(key, {
+    loaded: Promise.resolve(),
+    save: (to, draft) => to.directDraftSave(person, draft?.text ?? null),
+  });
+}
+
+/** Premiers messages commencés déjà demandés au moteur, pour cette session. */
+let directRead = false;
+
+/** Reprend les premiers messages commencés : une fois, après un redémarrage de la page. */
+async function restoreDirectDrafts() {
+  if (directRead) return;
+  directRead = true;
+  const turn = draftTurn;
+  try {
+    const list: DirectDraft[] = await backend.directDrafts();
+    if (turn !== draftTurn) return;
+    for (const { person, text } of list) {
+      if (!person.userId) continue;
+      const key = directKey(person.userId);
+      // Ce qui a été tapé entre-temps l’emporte.
+      if (state.drafts[key] !== undefined) continue;
+      draftsKept.set(key, JSON.stringify({ text, html: null }));
+      keepDirectDraft(person, person.userId);
+      setState((s) => ({ drafts: { ...s.drafts, [key]: text } }));
+    }
+  } catch {
+    // Illisibles : la prochaine frappe les remplace.
+  }
 }
 
 /** Ajoute un texte venu d’une autre app (#962) à la suite du brouillon du canal, sans en rien perdre. */
@@ -3613,7 +3724,7 @@ function writeDraft(key: string) {
   draftsKept.set(key, value);
   const target = backend;
   draftWrites = draftWrites
-    .then(() => target.draftSave(place.roomId, place.threadRoot, draft))
+    .then(() => place.save(target, draft))
     .catch(() => {
       // Pas rangé (session finie, salon quitté) : la prochaine frappe réessaiera.
       if (draftsKept.get(key) === value) draftsKept.delete(key);
@@ -3635,6 +3746,7 @@ function resetDrafts() {
   draftPlaces.clear();
   draftsKept.clear();
   untaken.clear();
+  directRead = false;
   draftTurn++;
 }
 
@@ -5655,8 +5767,17 @@ export async function messagePerson(person: Person): Promise<string | null> {
     // Remplacée par une nouvelle version : c’est elle qui s’ouvre.
     const roomId = state.replaced.find((c) => c.id === existing)?.replacedBy ?? existing;
     await openChannel(roomId, true);
+    // Créée entre-temps, d’un autre appareil par exemple : le message commencé l’y suit (#1655).
+    const started = state.drafts[directKey(userId)];
+    if (started?.trim()) {
+      await appendDraft(roomId, started);
+      // Rangé dans le canal avant d’être effacé d’ici : Alpaga peut se fermer entre les deux.
+      writeDraft(tlKey(roomId, null));
+      setDraft(directKey(userId), "");
+    }
     return roomId;
   }
+  keepDirectDraft(person, userId);
   const rhs = state.rhs;
   if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
   setState({
@@ -5699,10 +5820,14 @@ export async function sendFirstMessage(body: string) {
   const text = parsed.text;
   if (!person?.userId || !text || state.directSending) return;
   const key = directKey(person.userId);
+  const author = account();
+  // Gardé jusqu’à ce que la conversation existe : Alpaga peut se fermer avant (#1655).
+  const release = holdText(key, body, []);
   setDraft(key, "");
   const failure = await startConversation(person, text);
+  release(failure === null);
   if (failure === null) return;
-  setDraft(key, text);
+  giveBack(author, key, body, []);
   notify(failure);
 }
 
