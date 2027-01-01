@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "resources": { "../dist-appel": "page-appel" }
+  }
+}

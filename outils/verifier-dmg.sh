@@ -10,6 +10,10 @@
 # Le nom du titulaire du certificat n'est jamais affiché.
 #
 # Usage : outils/verifier-dmg.sh [--signature adhoc|developer-id|notarisee] chemin/du/fichier.dmg
+#
+# Pour une autre app que la version d'Alpaga (« Alpaga Essai », essai.yml), l'environnement peut
+# donner : NOM (nom de l'app, « Alpaga »), VERSION_ATTENDUE (celle de tauri.conf.json) et
+# ARCHS (« arm64 x86_64 »).
 set -euo pipefail
 
 erreur() { echo "Erreur : $*" >&2; exit 1; }
@@ -27,7 +31,9 @@ esac
 [ $# -eq 1 ] && [ -f "$1" ] || erreur "il faut un seul .dmg, et il doit exister : $*"
 DMG=$1
 RACINE=$(git rev-parse --show-toplevel)
-VERSION=$(node -p "require('$RACINE/src-tauri/tauri.conf.json').version")
+VERSION=${VERSION_ATTENDUE:-$(node -p "require('$RACINE/src-tauri/tauri.conf.json').version")}
+NOM=${NOM:-Alpaga}
+ARCHS=${ARCHS:-arm64 x86_64}
 MINIMUM=$(node -p "require('$RACINE/src-tauri/tauri.conf.json').bundle.macOS.minimumSystemVersion")
 # L'équipe Apple d'Alpaga, la même pour le Mac et pour l'iPhone.
 EQUIPE=$(node -p "require('$RACINE/src-tauri/tauri.ios.conf.json').bundle.iOS.developmentTeam")
@@ -51,8 +57,8 @@ gatekeeper() { # options de spctl --assess, objet évalué
   sortie=$(spctl --assess -vv "$@" 2>&1) && grep -q '^source=Notarized Developer ID$' <<<"$sortie"
 }
 
-app="$point/Alpaga.app"
-bin="$app/Contents/MacOS/alpaga"
+app="$point/$NOM.app"
+bin="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")"
 ok=1
 codesign --verify --deep --strict --all-architectures "$app" || ok=0
 # Sortie lue d'abord : avec pipefail, `codesign | grep -q` échoue au hasard (SIGPIPE).
@@ -82,7 +88,7 @@ version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/C
 minimum=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Contents/Info.plist")
 [ "$minimum" = "$MINIMUM" ] || { echo "macOS minimal de l'app : $minimum, attendu : $MINIMUM" >&2; ok=0; }
 # lipo -verify_arch n'accepte qu'une architecture à la fois.
-for arch in arm64 x86_64; do
+for arch in $ARCHS; do
   if lipo "$bin" -verify_arch "$arch"; then
     grep -q "minos ${MINIMUM//./\\.}\$" <<<"$(vtool -arch "$arch" -show-build "$bin")" || { echo "minimum macOS de $arch" >&2; ok=0; }
   else
@@ -96,5 +102,5 @@ case "$SIGNATURE" in
   developer-id) signee="Developer ID de l'équipe $EQUIPE, sans notarisation" ;;
   notarisee) signee="Developer ID de l'équipe $EQUIPE, notarisé" ;;
 esac
-echo "Vérifié : $DMG (version $VERSION, x86_64 et arm64, $signee, macOS $MINIMUM minimum)"
+echo "Vérifié : $DMG (version $VERSION, $ARCHS, $signee, macOS $MINIMUM minimum)"
 shasum -a 256 "$DMG"

@@ -154,7 +154,7 @@ impl MatrixService {
         let client = self.client().await?;
         if self.participated.start_pass() {
             let epoch = self.participated.epoch.load(Ordering::SeqCst);
-            tauri::async_runtime::spawn(self.clone().participated_pass(client, epoch));
+            self.spawn_in_session(self.clone().participated_pass(client, epoch));
         }
         let loading = self.participated.running.load(Ordering::SeqCst);
         Ok(ParticipatedUpdate { items: self.participated.items(), loading })

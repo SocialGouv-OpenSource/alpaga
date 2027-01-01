@@ -142,7 +142,10 @@ impl Subscriber for Watcher {
 
     fn clone_span(&self, id: &Id) -> Id {
         let copy = id.into_u64() + 1;
-        // Un départ, ou une reprise après une coupure : deux boucles neuves.
+        // Un départ, ou une reprise après une coupure : deux boucles neuves. Entre le retour du
+        // serveur et cette copie, l'état est encore celui d'avant la coupure. Un ordre d'arrêt
+        // donné là peut se perdre pour la liste des salons : `stop_sync` le redonne après
+        // 500 ms, et la boucle du chiffrement est alors partie.
         if matches!(copy, START | ENCRYPTION) {
             self.listening.send_replace(Listening { room_list: false, encryption: false });
         }
