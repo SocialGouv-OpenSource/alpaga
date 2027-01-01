@@ -382,10 +382,19 @@ export interface ParticipatedThread {
   unread: boolean;
 }
 
+/** Choix de suivre un fil, ou de ne plus le suivre ; il l’emporte sur la participation (#1773). */
+export interface ThreadFollow {
+  roomId: string;
+  rootId: string;
+  followed: boolean;
+}
+
 export interface ParticipatedUpdate {
   items: ParticipatedThread[];
   /** Recherche en cours dans les salons : la liste peut encore s’allonger. */
   loading: boolean;
+  /** Salons dont le serveur a refusé les fils : il peut en manquer. */
+  missing?: string[];
 }
 
 /** Messages épinglés d’un canal : la visio du canal et ses signets. */
@@ -600,6 +609,10 @@ export interface BackendEvents {
   openRoom(roomId: string): void;
   /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
   participatedThreads(update: ParticipatedUpdate): void;
+  /** Fils suivis ou non (#1773) : un choix a changé, ici ou sur un autre appareil du compte. */
+  threadFollows(list: ThreadFollow[]): void;
+  /** Suite de `threadsAll`. */
+  allThreads(update: ParticipatedUpdate): void;
   /** Messages enregistrés : la liste a changé sur un autre appareil du compte. */
   savedMessages(list: SavedMessage[]): void;
   /** Mentions récentes (#629) : le journal de l’appareil a changé. */
@@ -1230,6 +1243,15 @@ export interface Backend {
    * est déjà connu, puis la suite par l’événement `participatedThreads`.
    */
   threadsParticipated(): Promise<ParticipatedUpdate>;
+  /**
+   * Les 20 fils les plus récemment actifs de chacun de ces salons, avec ou sans
+   * l’utilisateur (#1644) : ce qui est déjà connu, puis la suite par l’événement `allThreads`.
+   */
+  threadsAll(roomIds: string[]): Promise<ParticipatedUpdate>;
+  /** Fils que l’utilisateur a choisi de suivre, ou de ne plus suivre (#1773). */
+  threadFollows(): Promise<ThreadFollow[]>;
+  /** Change ce choix sur tous les appareils du compte ; rend la liste. */
+  threadFollow(roomId: string, rootId: string, followed: boolean): Promise<ThreadFollow[]>;
   /** Redemande au serveur les fils d’un salon où l’utilisateur a participé. */
   threadsRefresh(roomId: string): Promise<void>;
   /** Brouillon de la zone de saisie du canal, ou de son fil `threadRoot` (#317). */

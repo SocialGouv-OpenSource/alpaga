@@ -239,6 +239,9 @@ impl MatrixService {
         if last != Some(100) {
             let _ = self.app.emit("upload-progress", Progress { id: &upload.id, percent: 100 });
         }
+        if let Some(root) = &upload.thread_root {
+            self.wrote_in_thread(&upload.room_id, root);
+        }
         Ok(SendOutcome::Sent)
     }
 }

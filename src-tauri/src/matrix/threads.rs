@@ -13,6 +13,14 @@
 //! peut être vide et avoir une suite. La première recherche d'un salon lit donc
 //! jusqu'à [`FIRST_PAGES`] pages (#1644) ; les suivantes n'en lisent qu'une. Un fil
 //! déjà connu qui n'est plus dans cette page reste dans « Mes fils » (#517).
+//!
+//! Un fil suivi sans y avoir écrit (`followed.rs`, #1773) n'est pas dans cette liste :
+//! il se cherche parmi les fils récents de tous, une page pour tout le salon. Sa racine
+//! n'est demandée à part que la première fois, s'il n'y est pas.
+//!
+//! « Tous les fils » demande de même les fils de tous (`all`), mais seulement quand on
+//! choisit cet affichage, pour les salons que l'interface nomme (ceux de l'équipe
+//! ouverte), et une page par salon (#1644).
 
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
@@ -32,7 +40,7 @@ use serde::Serialize;
 
 use super::{
     Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,
-    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name, receipts,
+    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name, followed, receipts,
 };
 use crate::model::{Message, ThreadInfo};
 
@@ -71,6 +79,17 @@ pub struct ParticipatedUpdate {
     pub items: Vec<ParticipatedThread>,
     /// Une passe est en cours : la liste peut encore s'allonger.
     pub loading: bool,
+    /// Salons dont le serveur a refusé les fils : il peut en manquer.
+    pub missing: Vec<String>,
+}
+
+/// Les deux listes demandées au serveur.
+#[derive(Clone, Copy, PartialEq)]
+enum List {
+    /// « Mes fils ».
+    Mine,
+    /// « Tous les fils » de l'équipe ouverte.
+    All,
 }
 
 struct RoomThreads {
@@ -83,6 +102,13 @@ struct RoomThreads {
     /// Dernière réponse de chaque fil (racine → réponse), telle que le serveur
     /// l'a jointe à la racine : de quoi redire si le fil est lu.
     latest: HashMap<String, TimelineEvent>,
+}
+
+impl RoomThreads {
+    /// Le salon a eu de l'activité depuis la demande, ou elle date.
+    fn stale(&self, room: &Room) -> bool {
+        self.stamp != room.recency_stamp().map(u64::from) || self.fetched.elapsed() > MAX_AGE
+    }
 }
 
 /// Ce qu'a donné la demande des fils d'un salon.
@@ -102,11 +128,16 @@ impl Fetched {
     }
 }
 
-/// Fils où l'utilisateur a participé, salon par salon (champ de `MatrixService`).
+/// Fils d'une des deux listes, salon par salon (champs de `MatrixService`).
 #[derive(Default)]
 pub(super) struct Participated {
     rooms: StdMutex<HashMap<String, RoomThreads>>,
+    /// Salons refusés à la dernière demande.
+    missing: StdMutex<HashSet<String>>,
     running: AtomicBool,
+    /// « Tous les fils » : numéro de la dernière demande. Une autre équipe ouverte
+    /// arrête la recherche de la précédente.
+    turn: AtomicU64,
     /// Fin de la dernière passe complète.
     last_pass: StdMutex<Option<Instant>>,
     /// Change à chaque déconnexion : le résultat d'une passe lancée avant est jeté.
@@ -118,6 +149,7 @@ impl Participated {
     pub(super) fn clear(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.rooms.lock().unwrap().clear();
+        self.missing.lock().unwrap().clear();
         *self.last_pass.lock().unwrap() = None;
         self.running.store(false, Ordering::SeqCst);
     }
@@ -134,6 +166,18 @@ impl Participated {
             self.rooms.lock().unwrap().values().flat_map(|room| room.threads.iter().cloned()).collect();
         items.sort_by_key(|thread| std::cmp::Reverse(activity(thread)));
         items
+    }
+
+    /// Le salon a été lu, et ce fil n'y était pas.
+    fn lacks(&self, room_id: &str, root: &str) -> bool {
+        let rooms = self.rooms.lock().unwrap();
+        rooms.get(room_id).is_some_and(|known| !known.threads.iter().any(|thread| thread.root.id == root))
+    }
+
+    fn update(&self) -> ParticipatedUpdate {
+        let mut missing: Vec<String> = self.missing.lock().unwrap().iter().cloned().collect();
+        missing.sort_unstable();
+        ParticipatedUpdate { items: self.items(), loading: self.running.load(Ordering::SeqCst), missing }
     }
 }
 
@@ -166,6 +210,15 @@ pub async fn threads_participated(service: tauri::State<'_, Arc<MatrixService>>)
 
 #[cfg(not(sans_tauri))]
 #[tauri::command]
+pub async fn threads_all(
+    service: tauri::State<'_, Arc<MatrixService>>,
+    room_ids: Vec<String>,
+) -> Result<ParticipatedUpdate, String> {
+    service.inner().clone().all_threads(room_ids).await.map_err(crate::fail)
+}
+
+#[cfg(not(sans_tauri))]
+#[tauri::command]
 pub async fn threads_refresh(service: tauri::State<'_, Arc<MatrixService>>, room_id: String) -> Result<(), String> {
     service.inner().clone().refresh_participated(room_id).await.map_err(crate::fail)
 }
@@ -180,8 +233,49 @@ impl MatrixService {
             let epoch = self.participated.epoch.load(Ordering::SeqCst);
             self.spawn_in_session(self.clone().participated_pass(client, epoch));
         }
-        let loading = self.participated.running.load(Ordering::SeqCst);
-        Ok(ParticipatedUpdate { items: self.participated.items(), loading })
+        Ok(self.participated.update())
+    }
+
+    /// « Tous les fils » de ces salons, tels que connus maintenant. Demande au serveur
+    /// ceux qui manquent : la suite arrive par l'événement `all-threads`.
+    pub async fn all_threads(self: Arc<Self>, room_ids: Vec<String>) -> Result<ParticipatedUpdate> {
+        let client = self.client().await?;
+        let lists = &self.team_threads;
+        let epoch = lists.epoch.load(Ordering::SeqCst);
+        let turn = lists.turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let due = self.rooms_to_search(List::All, &client, |room, known| {
+            room_ids.iter().any(|wanted| wanted == room.room_id().as_str())
+                && known.is_none_or(|known| known.stale(room) && known.fetched.elapsed() > MIN_INTERVAL)
+        });
+        // Rien à demander : la réponse le dit elle-même. Un événement « fini » pourrait
+        // arriver avant elle, et l'interface resterait sur « recherche en cours ».
+        lists.running.store(!due.is_empty(), Ordering::SeqCst);
+        if !due.is_empty() {
+            self.spawn_in_session(self.clone().all_pass(due, epoch, turn));
+        }
+        Ok(lists.update())
+    }
+
+    async fn all_pass(self: Arc<Self>, due: Vec<Room>, epoch: u64, turn: u64) {
+        let lists = &self.team_threads;
+        let current = || lists.epoch.load(Ordering::SeqCst) == epoch && lists.turn.load(Ordering::SeqCst) == turn;
+        let Some(refused) = self.search(List::All, due, epoch, &current).await else { return };
+        if self.search(List::All, refused, epoch, &current).await.is_some() && current() {
+            lists.running.store(false, Ordering::SeqCst);
+            self.emit_threads(List::All);
+        }
+    }
+
+    /// « Mes fils » a cherché dans ce salon sans y trouver ce fil (#1773).
+    pub(super) fn participated_lacks(&self, room_id: &str, root: &str) -> bool {
+        self.participated.lacks(room_id, root)
+    }
+
+    fn threads_of(&self, list: List) -> &Participated {
+        match list {
+            List::Mine => &self.participated,
+            List::All => &self.team_threads,
+        }
     }
 
     /// Redemande tout de suite les fils d'un salon (réponse envoyée, fil lu,
@@ -190,8 +284,8 @@ impl MatrixService {
         let client = self.client().await?;
         let room = client.get_room(&RoomId::parse(&room_id)?).context("salon inconnu")?;
         let epoch = self.participated.epoch.load(Ordering::SeqCst);
-        if self.fetch_participated(&room, epoch).await.changed() {
-            self.emit_participated();
+        if self.fetch_threads(List::Mine, &room, epoch).await.changed() {
+            self.emit_threads(List::Mine);
         }
         Ok(())
     }
@@ -200,45 +294,22 @@ impl MatrixService {
     /// les plus actifs d'abord. Avant de finir, elle prend les salons arrivés
     /// entre-temps, puis redemande une fois ceux que le serveur a refusés (#1644).
     async fn participated_pass(self: Arc<Self>, client: Client, epoch: u64) {
-        let mut due = self.rooms_to_search(&client, |room, known| {
-            known.is_none_or(|known| {
-                !known.searched
-                    || known.stamp != room.recency_stamp().map(u64::from)
-                    || known.fetched.elapsed() > MAX_AGE
-            })
+        let current = || self.participated.epoch.load(Ordering::SeqCst) == epoch;
+        let mut due = self.rooms_to_search(List::Mine, &client, |room, known| {
+            known.is_none_or(|known| !known.searched || known.stale(room))
         });
         let mut asked: HashSet<String> = HashSet::new();
         let mut refused: Vec<Room> = Vec::new();
         let mut retried = false;
-        let mut done = 0;
-        let mut changed = false;
         loop {
             asked.extend(due.iter().map(|room| room.room_id().to_string()));
-            let mut fetched = futures_util::stream::iter(due)
-                .map(|room| {
-                    let this = self.clone();
-                    async move {
-                        let fetched = this.fetch_participated(&room, epoch).await;
-                        (room, fetched)
-                    }
-                })
-                .buffer_unordered(PARALLEL);
-            while let Some((room, fetched)) = fetched.next().await {
-                if self.participated.epoch.load(Ordering::SeqCst) != epoch {
-                    return;
-                }
-                if matches!(fetched, Fetched::Failed { .. }) && !retried {
-                    refused.push(room);
-                }
-                changed |= fetched.changed();
-                done += 1;
-                if changed && done % EMIT_EVERY == 0 {
-                    self.emit_participated();
-                    changed = false;
-                }
+            match self.search(List::Mine, due, epoch, &current).await {
+                Some(rooms) => refused.extend(rooms),
+                None => return,
             }
-            due = self
-                .rooms_to_search(&client, |room, known| known.is_none() && !asked.contains(room.room_id().as_str()));
+            due = self.rooms_to_search(List::Mine, &client, |room, known| {
+                known.is_none() && !asked.contains(room.room_id().as_str())
+            });
             if due.is_empty() && !retried {
                 retried = true;
                 due = std::mem::take(&mut refused);
@@ -250,35 +321,82 @@ impl MatrixService {
         // Salons quittés depuis la passe précédente.
         let joined: HashSet<String> = client.joined_rooms().iter().map(|room| room.room_id().to_string()).collect();
         self.participated.rooms.lock().unwrap().retain(|room_id, _| joined.contains(room_id));
-        if self.participated.epoch.load(Ordering::SeqCst) == epoch {
+        self.participated.missing.lock().unwrap().retain(|room_id| joined.contains(room_id));
+        if current() {
             *self.participated.last_pass.lock().unwrap() = Some(Instant::now());
             self.participated.running.store(false, Ordering::SeqCst);
-            self.emit_participated();
+            self.emit_threads(List::Mine);
         }
+    }
+
+    /// Demande les fils de ces salons, quelques-uns à la fois, et rend ceux que le serveur
+    /// a refusés. `None` : la recherche n'a plus lieu d'être (`current`).
+    async fn search(
+        self: &Arc<Self>,
+        list: List,
+        rooms: Vec<Room>,
+        epoch: u64,
+        current: &(impl Fn() -> bool + Sync),
+    ) -> Option<Vec<Room>> {
+        let mut fetched = futures_util::stream::iter(rooms)
+            .map(|room| {
+                let this = self.clone();
+                async move {
+                    let fetched = this.fetch_threads(list, &room, epoch).await;
+                    (room, fetched)
+                }
+            })
+            .buffer_unordered(PARALLEL);
+        let mut refused = Vec::new();
+        let mut done = 0;
+        let mut changed = false;
+        while let Some((room, fetched)) = fetched.next().await {
+            if !current() {
+                return None;
+            }
+            if matches!(fetched, Fetched::Failed { .. }) {
+                refused.push(room);
+            }
+            changed |= fetched.changed();
+            done += 1;
+            if changed && done % EMIT_EVERY == 0 {
+                self.emit_threads(list);
+                changed = false;
+            }
+        }
+        Some(refused)
     }
 
     /// Salons rejoints que `wanted` retient, d'après ce qu'on sait déjà de leurs
     /// fils, les plus actifs d'abord.
-    fn rooms_to_search(&self, client: &Client, wanted: impl Fn(&Room, Option<&RoomThreads>) -> bool) -> Vec<Room> {
+    fn rooms_to_search(
+        &self,
+        list: List,
+        client: &Client,
+        wanted: impl Fn(&Room, Option<&RoomThreads>) -> bool,
+    ) -> Vec<Room> {
         let mut rooms = client.joined_rooms();
-        let known = self.participated.rooms.lock().unwrap();
+        let known = self.threads_of(list).rooms.lock().unwrap();
         rooms.retain(|room| !room.is_space() && wanted(room, known.get(room.room_id().as_str())));
         rooms.sort_by_key(|room| std::cmp::Reverse(room.recency_stamp()));
         rooms
     }
 
-    /// Fils du salon où l'utilisateur a participé, d'après le serveur.
-    async fn fetch_participated(&self, room: &Room, epoch: u64) -> Fetched {
+    /// Fils du salon pour cette liste, d'après le serveur.
+    async fn fetch_threads(&self, list: List, room: &Room, epoch: u64) -> Fetched {
+        let lists = self.threads_of(list);
         let stamp = room.recency_stamp().map(u64::from);
-        let searched =
-            self.participated.rooms.lock().unwrap().get(room.room_id().as_str()).is_some_and(|known| known.searched);
-        let pages = if searched { 1 } else { FIRST_PAGES };
+        let searched = lists.rooms.lock().unwrap().get(room.room_id().as_str()).is_some_and(|known| known.searched);
+        let (include, pages) = match list {
+            List::Mine => (IncludeThreads::Participated, if searched { 1 } else { FIRST_PAGES }),
+            List::All => (IncludeThreads::All, 1),
+        };
         let mut roots = Vec::new();
         let mut next = None;
         let mut failed = false;
         for page in 0..pages {
             let options = ListThreadsOptions {
-                include_threads: IncludeThreads::Participated,
+                include_threads: include.clone(),
                 limit: Some(PER_PAGE.into()),
                 from: next.take(),
             };
@@ -288,14 +406,15 @@ impl MatrixService {
                     next = listed.prev_batch_token;
                 }
                 Err(error) => {
-                    tracing::debug!(%error, room_id = %room.room_id(), page, "fils où l'on a participé");
+                    tracing::debug!(%error, room_id = %room.room_id(), page, "fils du salon");
                     failed = true;
                 }
             }
-            if self.participated.epoch.load(Ordering::SeqCst) != epoch {
+            if lists.epoch.load(Ordering::SeqCst) != epoch {
                 return Fetched::Same;
             }
             if failed && page == 0 {
+                lists.missing.lock().unwrap().insert(room.room_id().to_string());
                 return Fetched::Failed { changed: false };
             }
             if next.is_none() {
@@ -306,6 +425,46 @@ impl MatrixService {
         // Un fil qui reçoit une réponse entre deux pages peut être dans les deux.
         let mut listed = HashSet::new();
         roots.retain(|event| event.event_id().is_none_or(|id| listed.insert(id.to_owned())));
+        // Fils suivis sans y avoir écrit. Une seule page de tous les fils du salon les
+        // relit ensemble : une réponse de plus les y ramène. Un fil déjà connu, absent de
+        // cette page, n'a pas changé ; un fil encore inconnu se demande, lui, un à un.
+        let mut unchanged: HashSet<String> = HashSet::new();
+        let mut chosen = match list {
+            List::Mine => followed::followed_in(&room.client(), room.room_id()).await,
+            List::All => Vec::new(),
+        };
+        chosen.retain(|root| !listed.iter().any(|id| id.as_str() == root));
+        if !chosen.is_empty() {
+            let options =
+                ListThreadsOptions { include_threads: IncludeThreads::All, limit: Some(PER_PAGE.into()), from: None };
+            let mut recent = match room.list_threads(options).await {
+                Ok(listed) => listed.chunk,
+                Err(error) => {
+                    tracing::debug!(%error, room_id = %room.room_id(), "fils récents du salon");
+                    Vec::new()
+                }
+            };
+            let known: HashSet<String> = {
+                let rooms = lists.rooms.lock().unwrap();
+                let known = rooms.get(room.room_id().as_str());
+                known.map_or_else(HashSet::new, |known| known.threads.iter().map(|t| t.root.id.clone()).collect())
+            };
+            for root in chosen {
+                let Ok(id) = EventId::parse(&root) else { continue };
+                let found =
+                    recent.iter().position(|event| event.event_id().is_some_and(|found| found.as_str() == root));
+                if let Some(at) = found {
+                    roots.push(recent.swap_remove(at));
+                } else if known.contains(&root) {
+                    unchanged.insert(root);
+                } else {
+                    match room.event(&id, None).await {
+                        Ok(event) => roots.push(event),
+                        Err(error) => tracing::debug!(%error, room_id = %room.room_id(), "fil suivi"),
+                    }
+                }
+            }
+        }
         let mut threads = Vec::with_capacity(roots.len());
         let mut latest = HashMap::new();
         for event in &roots {
@@ -319,13 +478,17 @@ impl MatrixService {
         // Il reste d'autres pages : un fil connu, absent de celle-ci, n'a pas
         // disparu, d'autres fils du salon ont seulement eu des réponses plus
         // récentes. Il reste, avec son résumé (inchangé : une réponse de plus
-        // l'aurait ramené dans cette page) ; seul son état lu se redit.
-        if more {
+        // l'aurait ramené dans cette page) ; seul son état lu se redit. De même pour un
+        // fil suivi que le serveur n'a pas rendu cette fois.
+        if more || !unchanged.is_empty() {
             let kept: Vec<(ParticipatedThread, Option<TimelineEvent>)> = {
-                let rooms = self.participated.rooms.lock().unwrap();
+                let rooms = lists.rooms.lock().unwrap();
                 rooms.get(room.room_id().as_str()).map_or_else(Vec::new, |known| {
                     let listed = |id: &str| threads.iter().any(|thread| thread.root.id == id);
-                    let absent = known.threads.iter().filter(|thread| !listed(&thread.root.id));
+                    let absent = known
+                        .threads
+                        .iter()
+                        .filter(|thread| !listed(&thread.root.id) && (more || unchanged.contains(&thread.root.id)));
                     absent.map(|thread| (thread.clone(), known.latest.get(&thread.root.id).cloned())).collect()
                 })
             };
@@ -339,14 +502,20 @@ impl MatrixService {
                 threads.push(thread);
             }
         }
-        if self.participated.epoch.load(Ordering::SeqCst) != epoch {
+        if lists.epoch.load(Ordering::SeqCst) != epoch {
             return Fetched::Same;
         }
-        let mut rooms = self.participated.rooms.lock().unwrap();
+        let mut rooms = lists.rooms.lock().unwrap();
         let changed =
             rooms.get(room.room_id().as_str()).is_none_or(|known| fingerprint(&known.threads) != fingerprint(&threads));
         let known = RoomThreads { searched: searched || !failed, stamp, fetched: Instant::now(), threads, latest };
         rooms.insert(room.room_id().to_string(), known);
+        let mut missing = lists.missing.lock().unwrap();
+        if failed {
+            missing.insert(room.room_id().to_string());
+        } else {
+            missing.remove(room.room_id().as_str());
+        }
         match (failed, changed) {
             (true, changed) => Fetched::Failed { changed },
             (false, true) => Fetched::Changed,
@@ -431,9 +600,12 @@ impl MatrixService {
         (member_name.unwrap_or_else(|| fallback_name(user.as_str())), member_avatar.or(avatar))
     }
 
-    fn emit_participated(&self) {
-        let loading = self.participated.running.load(Ordering::SeqCst);
-        let _ = self.app.emit("participated-threads", ParticipatedUpdate { items: self.participated.items(), loading });
+    fn emit_threads(&self, list: List) {
+        let event = match list {
+            List::Mine => "participated-threads",
+            List::All => "all-threads",
+        };
+        let _ = self.app.emit(event, self.threads_of(list).update());
     }
 }
 

@@ -103,6 +103,7 @@ import type {
   PagePreview,
   ParticipatedThread,
   ParticipatedUpdate,
+  ThreadFollow,
   Person,
   PinsUpdate,
   Placement,
@@ -531,6 +532,14 @@ export interface State {
   participated: ParticipatedThread[];
   /** Recherche de ces fils en cours, salon par salon. */
   participatedLoading: boolean;
+  /** Salons où cette recherche a échoué. */
+  participatedMissing: string[];
+  /** « Tous les fils » : ceux que le serveur a donnés pour les équipes ouvertes (#1644). */
+  allThreads: ParticipatedThread[];
+  allThreadsLoading: boolean;
+  allThreadsMissing: string[];
+  /** Fils suivis (vrai) ou que l’on ne suit plus (faux), par leur racine, au choix de la personne (#1773). */
+  threadFollows: Record<string, boolean>;
   /** Cette recherche a fini au moins une fois : on sait quels fils sont les nôtres (#1740). */
   participatedKnown: boolean;
   /** Réponses de fil déjà vues dans la liste des canaux (#1740), sur cet appareil. */
@@ -899,6 +908,11 @@ let state: State = {
   seenThreads: {},
   participated: [],
   participatedLoading: false,
+  participatedMissing: [],
+  allThreads: [],
+  allThreadsLoading: false,
+  allThreadsMissing: [],
+  threadFollows: {},
   participatedKnown: false,
   threadReplies: NO_THREAD_REPLIES,
   threadsFilter: load<ThreadsFilter>(THREADS_FILTER_KEY, "mine") === "all" ? "all" : "mine",
@@ -1104,6 +1118,24 @@ function threadsEverywhere(s: State, filter: ThreadsFilter): ThreadEntry[] {
         : { roomId: p.roomId, root: p.root, fresh },
     );
   }
+  // Fils des autres, que « Tous les fils » a demandés au serveur : non lus d’après les seuls
+  // accusés de lecture suivis ici, comme ceux d’un canal ouvert.
+  for (const { roomId, root } of filter === "all" ? s.allThreads : []) {
+    const id = root.eventId;
+    if (!id || !joined.has(roomId)) continue;
+    const known = byRoot.get(id);
+    byRoot.set(
+      id,
+      known
+        ? { ...known, root: { ...known.root, thread: newerThread(known.root.thread, root.thread) } }
+        : { roomId, root, fresh: unread.has(id) },
+    );
+  }
+  // Le choix de suivre un fil, ou non, l’emporte sur la participation (#1773).
+  for (const [root, followed] of Object.entries(s.threadFollows)) {
+    if (followed) mine.add(root);
+    else mine.delete(root);
+  }
   const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
   const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
   return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
@@ -1191,13 +1223,20 @@ const isMyThread = (s: State, roomId: string, root: string) =>
 /**
  * Le canal a de nouvelles réponses dans un fil où l’on n’a pas participé (#1740) : rien
  * d’autre ne les signale, sa rangée porte un point discret. Il ne devient pas non lu (#502).
- * Rien en sourdine, ni avant de savoir quels fils sont les nôtres.
+ * Rien en sourdine, ni avant de savoir quels fils sont les nôtres. Rien non plus pour un fil
+ * suivi, que « Mes fils » compte, ni pour un fil que l’on ne suit plus (#1773).
  */
 export function hasOtherReplies(s: State, c: Channel): boolean {
   if (!c.unreadThreads.length || c.invited || c.notify === "mute" || !s.participatedKnown) return false;
   const seen = repliesSeenUntil(s, c.id);
-  return c.unreadThreads.some((root) => (c.unreadThreadTs?.[root] ?? 0) > seen && !isMyThread(s, c.id, root));
+  return c.unreadThreads.some(
+    (root) => (c.unreadThreadTs?.[root] ?? 0) > seen && !(root in s.threadFollows) && !isMyThread(s, c.id, root),
+  );
 }
+
+/** Ce fil est dans « Mes fils » : suivi, ou l’on y a participé sans avoir cessé de le suivre (#1773). */
+export const followsThread = (s: State, roomId: string, rootId: string) =>
+  s.threadFollows[rootId] ?? isMyThread(s, roomId, rootId);
 
 /** Canal ouvert, ou marqué comme lu : sa marque s’efface ; ses fils restent à lire (#1740). */
 function seeThreadReplies(roomId: string) {
@@ -1499,8 +1538,91 @@ function onParticipated(update: ParticipatedUpdate) {
   setState((s) => ({
     participated: update.loading && !update.items.length ? s.participated : update.items,
     participatedLoading: update.loading,
+    participatedMissing: update.missing ?? [],
     participatedKnown: s.participatedKnown || !update.loading,
   }));
+}
+
+/** Salons dont « Fils de discussion » montre les fils : l’équipe ouverte et les conversations privées. */
+export const threadRooms = (s: State) => s.channels.filter((c) => !c.invited && inTeam(c, s.teamId)).map((c) => c.id);
+
+/** « Tous les fils » : demande au serveur ceux de ces salons. Le moteur saute ceux qu’il vient de lire. */
+export async function searchAllThreads(roomIds: string[]) {
+  setState({ allThreadsLoading: true });
+  try {
+    onAllThreads(await backend.threadsAll(roomIds));
+  } catch {
+    // Rien n’a été cherché : la vue ne doit pas dire qu’il n’y a aucun fil.
+    setState({ allThreadsLoading: false, allThreadsMissing: roomIds });
+  }
+}
+
+function onAllThreads(update: ParticipatedUpdate) {
+  setState({ allThreads: update.items, allThreadsLoading: update.loading, allThreadsMissing: update.missing ?? [] });
+}
+
+/** Nombre de salons affichés où la recherche des fils a échoué, pour l’affichage choisi. */
+export function threadRoomsMissing(s: State, filter: ThreadsFilter): number {
+  const missing = new Set(filter === "all" ? [...s.participatedMissing, ...s.allThreadsMissing] : s.participatedMissing);
+  return threadRooms(s).filter((id) => missing.has(id)).length;
+}
+
+// ---------------------------------------------------------------- suivre un fil (#1773)
+
+/** Change à chaque fin de session : une réponse du moteur attendue avant est jetée. */
+let followTurn = 0;
+/** Choix confiés au moteur et pas encore finis. */
+let followsPending = 0;
+/** Un choix a échoué, ou la liste a changé pendant un envoi : elle est à relire. */
+let followsStale = false;
+
+const showFollows = (list: ThreadFollow[] | undefined) =>
+  setState({ threadFollows: Object.fromEntries((list ?? []).map((f) => [f.rootId, f.followed])) });
+
+/** Lit les choix du compte. Sans eux, « Mes fils » s’en tient aux fils où l’on a participé. */
+function loadThreadFollows() {
+  const turn = followTurn;
+  const target = backend;
+  followsStale = false;
+  Promise.resolve()
+    .then(() => target.threadFollows())
+    .then(
+      (list) => {
+        if (turn === followTurn && followsPending === 0) showFollows(list);
+      },
+      (e) => console.warn("fils suivis indisponibles\u00a0:", errorText(e)),
+    );
+}
+
+function onThreadFollows(list: ThreadFollow[]) {
+  if (followsPending > 0) followsStale = true;
+  else showFollows(list);
+}
+
+/** « Suivre ce fil » ou « Ne plus suivre ce fil », sur tous les appareils du compte. */
+export async function followThread(roomId: string, rootId: string, followed: boolean) {
+  const turn = followTurn;
+  followsPending += 1;
+  setState((s) => ({ threadFollows: { ...s.threadFollows, [rootId]: followed } }));
+  try {
+    const list = await backend.threadFollow(roomId, rootId, followed);
+    if (turn !== followTurn) return;
+    if (followsPending === 1) showFollows(list);
+    notify(
+      followed
+        ? `Vous suivez ce fil : ses réponses se voient dans ${IS_MOBILE ? "l’onglet « Fils »" : "« Mes fils »"}.`
+        : "Vous ne suivez plus ce fil. Une mention vous préviendra toujours.",
+    );
+  } catch (e) {
+    if (turn !== followTurn) return;
+    followsStale = true;
+    notify(`Votre choix n’a pas été enregistré : ${errorText(e)}`);
+  } finally {
+    if (turn === followTurn) {
+      followsPending -= 1;
+      if (followsPending === 0 && followsStale) loadThreadFollows();
+    }
+  }
 }
 
 const threadTimers = new Map<string, number>();
@@ -1570,6 +1692,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadReminders();
   if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") loadThreadReplies();
+  if (session.kind === "ready") loadThreadFollows();
   if (session.kind === "ready") void loadDoNotDisturb();
   if (session.kind === "ready") void loadNotifyHours();
   if (session.kind === "ready") maybeWelcome();
@@ -1675,6 +1798,11 @@ function emptyAccount(): Partial<State> {
     seenThreads: {},
     participated: [],
     participatedLoading: false,
+    participatedMissing: [],
+    allThreads: [],
+    allThreadsLoading: false,
+    allThreadsMissing: [],
+    threadFollows: {},
     participatedKnown: false,
     threadReplies: NO_THREAD_REPLIES,
     threadsRead: {},
@@ -1694,6 +1822,9 @@ function forgetAccount() {
   knownLoading.clear();
   forgetComposerFiles();
   resetSaved();
+  followTurn += 1;
+  followsPending = 0;
+  followsStale = false;
   resetDrafts();
   resetThreads();
   onSyncStatus(true);
@@ -2025,6 +2156,8 @@ async function bind() {
     verification: onVerification,
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
+    allThreads: onAllThreads,
+    threadFollows: onThreadFollows,
     savedMessages: onSavedMessages,
     recentMentions: (mentionLog) => setState({ mentionLog }),
     searchIndex: (searchIndex) => setState({ searchIndex }),
