@@ -620,6 +620,13 @@ html.keyboard .m-tabbar {
   border-radius: 50%;
   background: currentColor;
 }
+/* Réponses dans un fil où l’on n’a pas participé (#1786) : plus petit, sur une rangée en
+   retrait, centré comme le point d’un non-lu. */
+.m-unread-dot.replies {
+  width: 7px;
+  height: 7px;
+  margin-right: 1px;
+}
 .m-empty {
   display: flex;
   flex-direction: column;

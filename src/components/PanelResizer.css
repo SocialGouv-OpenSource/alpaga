@@ -17,8 +17,12 @@
 .rhs-resize {
   left: -5px;
 }
+/* Plus étroite, et 3 px seulement sur la conversation : au-delà, elle prend les clics du bord
+   des messages ; vers la liste, elle couvrirait sa barre de défilement. */
 .side-resize {
-  right: -5px;
+  right: -3px;
+  width: 7px;
+  padding: 0 2px;
 }
 :is(.rhs-resize, .side-resize):is(:hover, :active) {
   background-color: var(--accent-line);
@@ -27,6 +31,9 @@
   outline: none;
   padding: 0 2px;
   background-color: var(--focus);
+}
+.side-resize:focus-visible {
+  padding: 0 1px;
 }
 /* Pendant le glissement : le curseur reste celui de la poignée, et rien ne se sélectionne. */
 .panel-resizing,

@@ -15,9 +15,9 @@
 //! et tant que l'agent ne l'a pas accepté : aucun rapport n'est écrit.
 //!
 //! **Une panique** ferme l'app aussitôt (`panic = "abort"`) : le crochet écrit le
-//! rapport sur le disque, et il part au lancement suivant. L'envoi n'est pas encore
-//! là (#1693, seconde partie). Un arrêt par le système (mémoire, pile dépassée) ne
-//! passe pas par le crochet : il n'est pas relevé.
+//! rapport sur le disque, et il part au lancement suivant (`rapports/envoi.rs`). Un
+//! arrêt par le système (mémoire, pile dépassée) ne passe pas par le crochet : il n'est
+//! pas relevé.
 //!
 //! Ce module ne dépend pas de Tauri : la TUI le compile aussi (`moteur.rs`).
 
@@ -35,19 +35,23 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
+
+mod envoi;
 
 /// L'adresse du serveur, donnée à la construction. Sans elle, tout est éteint.
 const ADDRESS: Option<&str> = option_env!("ALPAGA_RAPPORTS_ADRESSE");
 
-/// Tant que l'agent n'a rien choisi. À changer seulement après l'avis sur les données
-/// personnelles (#1690), avec `docs/donnees-personnelles.md`.
+/// Tant que l'agent n'a rien choisi. Le responsable du projet décide seul de le changer
+/// (#1690), avec `docs/donnees-personnelles.md`.
 const WITHOUT_ANSWER: bool = false;
 
-/// Les rapports en attente, dans le dossier de données de l'app.
+/// Les rapports en attente et le dernier parti, dans le dossier de données de l'app.
 const DIR: &str = "rapports";
 /// Le choix de l'agent, à côté : « oui » ou « non ». Absent : il n'a pas choisi.
 const CHOICE: &str = "rapports-choix.txt";
-/// Rapports en attente, au plus. Au-delà, les suivants sont perdus.
+/// Rapports par jour, au plus : ceux partis aujourd'hui et ceux qui attendent. Au-delà,
+/// les suivants sont perdus.
 const LIMIT: usize = 20;
 /// Une heure, en secondes.
 const HOUR: u64 = 3600;
@@ -61,6 +65,7 @@ static REPORTS: OnceLock<Reports> = OnceLock::new();
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Report {
+    id: EventId,
     kind: Kind,
     /// Rien quand la place n'est pas dans le code que nous livrons.
     place: Option<Place>,
@@ -71,6 +76,29 @@ pub struct Report {
     /// L'heure, sans les minutes ni les secondes : elles ne servent pas au diagnostic, et
     /// rapprocheraient un rapport d'un moment précis. En secondes depuis 1970.
     at: u64,
+}
+
+/// L'identifiant que demande le serveur, tiré au hasard pour chaque rapport : il ne relie
+/// ni un poste, ni une personne. Il évite qu'un rapport renvoyé compte deux fois.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(try_from = "String")]
+struct EventId(String);
+
+impl EventId {
+    fn random() -> Option<Self> {
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).ok()?;
+        Some(Self(format!("{:032x}", u128::from_be_bytes(bytes))))
+    }
+}
+
+impl TryFrom<String> for EventId {
+    type Error = &'static str;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        let hexadecimal = id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if id.len() == 32 && hexadecimal { Ok(Self(id)) } else { Err("identifiant de rapport") }
+    }
 }
 
 /// Un numéro de version : majeur, mineur, correctif.
@@ -258,7 +286,7 @@ impl SourceFile {
 }
 
 /// Où en est l'envoi, pour l'écran des réglages.
-#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     /// Cette version a une adresse où envoyer. Sinon, il n'y a rien à montrer.
@@ -267,6 +295,8 @@ pub struct Status {
     choice: Option<bool>,
     /// Les erreurs sont relevées en ce moment.
     on: bool,
+    /// Le dernier rapport parti, tel que le serveur l'a reçu.
+    last: Option<String>,
 }
 
 /// Les erreurs déjà relevées.
@@ -281,6 +311,8 @@ struct Reports {
     /// Ce qui est déjà relevé depuis le lancement : une même erreur ne l'est qu'une
     /// fois. Le verrou couvre aussi le dossier des rapports.
     seen: Mutex<Seen>,
+    /// Un rapport de plus attend : la tâche d'envoi s'en occupe.
+    wake: Notify,
 }
 
 impl Reports {
@@ -291,6 +323,7 @@ impl Reports {
             system_version: system_version(),
             on: AtomicBool::new(on),
             seen: Mutex::default(),
+            wake: Notify::new(),
         };
         if !on {
             // Un effacement qui n'avait pas abouti.
@@ -305,11 +338,16 @@ impl Reports {
     fn record(&self, kind: Kind, place: Option<Place>) -> bool {
         let Some(mut seen) = self.lock() else { return false };
         // Lu sous le verrou : après « couper », plus rien ne s'écrit.
-        if !self.on.load(Ordering::SeqCst) || seen.contains(&(kind, place.clone())) || self.waiting() >= LIMIT {
+        if !self.on.load(Ordering::SeqCst)
+            || seen.contains(&(kind, place.clone()))
+            || self.waiting().len() + self.sent_today() >= LIMIT
+        {
             return false;
         }
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let Some(id) = EventId::random() else { return false };
+        let now = now();
         let report = Report {
+            id,
             kind,
             place: place.clone(),
             version: numbers(env!("CARGO_PKG_VERSION")).unwrap_or_default(),
@@ -326,7 +364,7 @@ impl Reports {
     }
 
     fn write(&self, name: &str, report: &Report) -> io::Result<()> {
-        let dir = self.data.join(DIR);
+        let dir = self.dir();
         let text = serde_json::to_vec(report)?;
         let mut folder = fs::DirBuilder::new();
         folder.recursive(true);
@@ -341,13 +379,18 @@ impl Reports {
         options.open(dir.join(name))?.write_all(&text)
     }
 
-    /// Le nombre de rapports en attente.
-    fn waiting(&self) -> usize {
-        fs::read_dir(self.data.join(DIR)).map_or(0, |files| files.count())
+    fn dir(&self) -> PathBuf {
+        self.data.join(DIR)
     }
 
-    /// Le choix de l'agent. Couper efface aussi les rapports en attente, et vaut tout de
-    /// suite, même si le choix ne s'écrit pas : l'erreur le dit alors à l'agent.
+    /// Les rapports en attente.
+    fn waiting(&self) -> Vec<PathBuf> {
+        let files = fs::read_dir(self.dir()).into_iter().flatten().flatten();
+        files.map(|file| file.path()).filter(|path| path.extension().is_some_and(|kind| kind == "json")).collect()
+    }
+
+    /// Le choix de l'agent. Couper efface aussi les rapports, partis ou en attente, et vaut
+    /// tout de suite, même si le choix ne s'écrit pas : l'erreur le dit alors à l'agent.
     fn choose(&self, send: bool) -> io::Result<()> {
         let _held = self.lock().ok_or(io::ErrorKind::WouldBlock)?;
         if send {
@@ -361,14 +404,19 @@ impl Reports {
     }
 
     fn clear(&self) -> io::Result<()> {
-        match fs::remove_dir_all(self.data.join(DIR)) {
+        match fs::remove_dir_all(self.dir()) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         }
     }
 
     fn status(&self) -> Status {
-        Status { available: true, choice: read_choice(&self.data), on: self.on.load(Ordering::SeqCst) }
+        Status {
+            available: true,
+            choice: read_choice(&self.data),
+            on: self.on.load(Ordering::SeqCst),
+            last: self.last(),
+        }
     }
 
     /// Le verrou, sans l'attendre plus que [`PATIENCE`].
@@ -406,9 +454,13 @@ pub fn start(data: &Path) {
 }
 
 fn install(address: Option<&str>, data: &Path) {
-    // Une variable vide au moment de construire vaut pas d'adresse.
-    if address.is_none_or(|address| address.trim().is_empty()) || REPORTS.set(Reports::open(data)).is_err() {
+    // Une adresse vide ou mal formée au moment de construire vaut pas d'adresse.
+    let Some(endpoint) = address.and_then(envoi::Endpoint::parse) else { return };
+    if REPORTS.set(Reports::open(data)).is_err() {
         return;
+    }
+    if let Some(reports) = REPORTS.get() {
+        envoi::spawn(reports, endpoint);
     }
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -424,15 +476,22 @@ fn install(address: Option<&str>, data: &Path) {
 /// arriver : ni une panne de réseau, ni un refus du serveur.
 #[track_caller]
 pub fn record(kind: Kind) {
-    if let Some(reports) = REPORTS.get() {
-        reports.record(kind, Place::of(Location::caller()));
+    if let Some(reports) = REPORTS.get()
+        && reports.record(kind, Place::of(Location::caller()))
+    {
+        reports.wake.notify_one();
     }
 }
 
 /// Relève une erreur de la page ; vrai si elle est gardée. `embedded` dit si l'app
 /// embarque ce fichier : un autre nom n'entre pas dans le rapport.
 pub fn record_page(error: PageError, embedded: impl FnOnce(&str) -> bool) -> bool {
-    REPORTS.get().is_some_and(|reports| reports.record_page(error, embedded))
+    let Some(reports) = REPORTS.get() else { return false };
+    let kept = reports.record_page(error, embedded);
+    if kept {
+        reports.wake.notify_one();
+    }
+    kept
 }
 
 impl Reports {
@@ -456,6 +515,10 @@ pub fn choose(send: bool) -> anyhow::Result<Status> {
         reports.choose(send)?;
     }
     Ok(status())
+}
+
+fn now() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
 /// « 26.2 », « 0.4.30 » ou « 24.04 » : trois nombres au plus, et rien de ce qui les suit.

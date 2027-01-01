@@ -276,3 +276,22 @@ test("Android : l'heure et les icônes des barres du système en clair tant que 
   // Puis foncées, comme le thème.
   await expect.poll(dernierReglage).toBe(false);
 });
+
+test("une image plus haute que l'écran se voit en entier (#1738)", async ({ page, depart }) => {
+  const dialog = await ouvrirImage(page, depart);
+  const image = dialog.locator(".viewer-stage img:not([hidden])");
+  // La démo n'a qu'une image large : une image haute prend sa place.
+  await image.evaluate(async (img: HTMLImageElement) => {
+    const toile = document.createElement("canvas");
+    toile.width = 600;
+    toile.height = 2400;
+    toile.getContext("2d")?.fillRect(0, 0, 600, 2400);
+    img.src = toile.toDataURL("image/png");
+    await img.decode();
+  });
+  const c = await cadre(dialog);
+  const s = await scene(dialog);
+  expect(c.y).toBeGreaterThanOrEqual(s.y);
+  expect(c.y + c.height).toBeLessThanOrEqual(s.y + s.height);
+  expect(c.width / c.height).toBeCloseTo(600 / 2400, 1);
+});
