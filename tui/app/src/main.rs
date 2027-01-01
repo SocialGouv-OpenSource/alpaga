@@ -4,9 +4,11 @@ use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
-    etat::{Appli, executer, garder_brouillon},
+    brouillons::{brouillons_ecrits, garder_brouillon},
+    copier, endroit,
+    etat::{Appli, executer},
     hote::{self, Evenement, Hote, Reglage},
-    liens, vue,
+    liens, panne, vue,
 };
 use anyhow::{Context, Result};
 use crossterm::{
@@ -122,6 +124,8 @@ async fn boucle(
     appli.silence = Reglage::Silence.lire(&donnees);
     appli.signal.actif = Reglage::SignalerLaSaisie.lire(&donnees);
     let (mut silence, mut signaler) = (appli.silence, appli.signal.actif);
+    let mut garde = endroit::lire(&donnees);
+    appli.endroit = garde.clone();
     let mut titre = String::new();
     let mut touches = EventStream::new();
     while !appli.quitter {
@@ -135,6 +139,9 @@ async fn boucle(
             let _ = execute!(io::stdout(), SetTitle(&titre));
         }
         let pause = appli.signal.echeance();
+        let panne = appli.panne.echeance();
+        let endroit = appli.echeance_de_l_endroit();
+        let brouillon = appli.echeance_du_brouillon();
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
@@ -154,10 +161,31 @@ async fn boucle(
             () = tokio::time::sleep_until(pause.unwrap_or_else(Instant::now).into()), if pause.is_some() => {
                 appli.saisie_en_pause(Instant::now())
             }
+            // Une coupure qui dure se dit, et sa cause se revoit (#1764).
+            () = tokio::time::sleep_until(panne.unwrap_or_else(Instant::now).into()), if panne.is_some() => {
+                appli.panne.avancer(Instant::now(), panne::sans_reseau);
+                None
+            }
+            // L'endroit rouvert et le texte qui se tape se gardent, plus bas (#1821).
+            () = tokio::time::sleep_until(endroit.unwrap_or_else(Instant::now).into()), if endroit.is_some() => None,
+            () = tokio::time::sleep_until(brouillon.unwrap_or_else(Instant::now).into()), if brouillon.is_some() => None,
             else => break,
         };
         if let Some(action) = action {
             executer(service, retour, action);
+        }
+        // En quittant, le brouillon s'écrit plus bas, et s'attend.
+        if !appli.quitter
+            && let Some(garder) = appli.garder_la_saisie(Instant::now())
+        {
+            executer(service, retour, garder);
+        }
+        // Ici, et pas dans une tâche : la séquence couperait un écran en cours (#1765).
+        if let Some(copie) = appli.copie.take() {
+            match copier::copier(&copie, &mut io::stdout()) {
+                Ok(dit) => appli.info = Some(dit),
+                Err(e) => appli.avis = Some(format!("Rien n’est copié : {e}")),
+            }
         }
         if silence != appli.silence {
             silence = appli.silence;
@@ -167,11 +195,20 @@ async fn boucle(
             signaler = appli.signal.actif;
             Reglage::SignalerLaSaisie.garder(&donnees, signaler);
         }
+        appli.noter_l_endroit(Instant::now(), appli.quitter);
+        if garde != appli.endroit {
+            garde = appli.endroit.clone();
+            endroit::garder(&donnees, garde.as_ref());
+        }
     }
     // Le brouillon affiché survit à la fermeture (#940).
-    if let Some(brouillon) = appli.brouillon_en_cours() {
-        let _ = tokio::time::timeout(Duration::from_secs(2), garder_brouillon(service.clone(), brouillon)).await;
-    }
+    let brouillons = async {
+        if let Some(brouillon) = appli.brouillon_en_cours() {
+            garder_brouillon(service.clone(), brouillon).await;
+        }
+        brouillons_ecrits().await;
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), brouillons).await;
     Ok(())
 }
 

@@ -73,10 +73,10 @@ Deux cas sortent de ce modèle :
   - la page choisit le moment où la fenêtre se rouvre : le temps de lecture repart à chaque retour au premier plan ;
   - le code injecté choisit les canaux envoyés à l’adresse confirmée, dans les limites du moteur : jamais un message direct (de `m.direct` ou sous la règle `direct`), jamais un salon ouvert aux externes, jamais un espace, jamais un salon dont la règle d’accès n’est pas connue. Avant chaque lecture, la règle d’accès se relit sur le serveur, et un échec de cette relecture écarte le canal ;
   - il peut demander un aperçu, par `digest_preview`, avec ses propres canaux : si iterion est installé, les messages des dernières 24 heures de ces canaux partent aussitôt vers l’adresse confirmée, avec la clé rangée, sans rien changer aux réglages rangés, que la synthèse soit activée ou non ;
-  - il peut faire demander par le moteur, par `digest_models`, la page `/v1/models` de l’adresse confirmée, et en lire le code HTTP ou mille identifiants au plus, de 200 caractères au plus. Une adresse du réseau du poste n’est pas refusée par la fenêtre.
+  - il peut faire demander par le moteur, par `digest_models`, les pages `/v1/models` et `/v1/model/info` de l’adresse confirmée, et en lire le code HTTP ou mille identifiants au plus, de 200 caractères au plus, chacun avec un vrai ou un faux. Des réglages rangés sans modèle font partir la même demande quand l’agent confirme la clé (#1670), vers l’adresse qu’il vient de confirmer. Une adresse du réseau du poste n’est pas refusée par la fenêtre.
 
   Ce que le moteur garantit aussi : la clé saisie par l’agent ne part jamais vers une autre adresse que la sienne, ne passe jamais par la page, et n’y revient jamais ; l’adresse est en `https`, sans identifiant, requête ni fragment ; aucun identifiant Matrix ne part avec les messages.
-- **À relire.** `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json` ; pour la synthèse, `digest_configure`, `digest_request_key`, `digest_decide`, `key_serves`, `exclusion`, `digest_read_exclusion`, `checked` et `checked_url` dans `src-tauri/src/matrix/digest.rs`, `src-tauri/src/digest_confirm.rs`, `src-tauri/capabilities/digest-confirm.json`, `src/confirmer-adresse.ts`, `digest_preview`, `digest_models`, `digest_judge` et `digest_service` dans `src-tauri/src/matrix/digest/run.rs`, `collect` dans `src-tauri/src/matrix/digest/collect.rs`, `service` dans `src-tauri/src/matrix/digest/secret.rs`, `Service::root` et `models` dans `src-tauri/src/iterion/desktop/workflow.rs`.
+- **À relire.** `src-tauri/tauri.conf.json`, `src-tauri/capabilities/default.json` ; pour la synthèse, `digest_configure`, `digest_request_key`, `digest_decide`, `decided`, `key_serves`, `exclusion`, `digest_read_exclusion`, `checked` et `checked_url` dans `src-tauri/src/matrix/digest.rs`, `src-tauri/src/digest_confirm.rs`, `src-tauri/capabilities/digest-confirm.json`, `src/confirmer-adresse.ts`, `digest_preview`, `digest_models`, `digest_first_model`, `digest_judge` et `digest_service` dans `src-tauri/src/matrix/digest/run.rs`, `collect` dans `src-tauri/src/matrix/digest/collect.rs`, `service` dans `src-tauri/src/matrix/digest/secret.rs`, `Service::root`, `models` et `described` dans `src-tauri/src/iterion/desktop/workflow.rs`.
 
 **A6. Un message piégé détourne la synthèse** (ordinateur, #1021). Dans un canal que la synthèse lit, un correspondant écrit un texte fait pour être pris par le modèle comme une consigne : annoncer une fausse urgence, glisser un lien, taire un sujet.
 - **Défense.**
@@ -203,6 +203,12 @@ Deux cas sortent de ce modèle :
   - Mac, Windows et téléphone : à l’écriture de #1021, le lancement d’un workflow n’y a été ni compilé ni lancé. Les essais qui lancent un faux iterion n’existent que pour Mac et Linux, et la CI ne lance les essais du moteur que sous Linux.
   - Ce que le vrai iterion fait de la clé, des messages et d’un `.env` du poste pendant une synthèse n’est gardé que par les essais `vrai_iterion_*`, lancés à la main après chaque épinglage. La CI ne les lance pas.
 - **À relire.** `src-tauri/src/iterion.rs` et ses essais, `src-tauri/src/iterion/pin.rs`, `outils/epingler-iterion.sh` ; pour une synthèse, `src-tauri/src/iterion/desktop/workflow.rs` et ses essais (`workflow_tests.rs`), et `src-tauri/src/matrix/digest/vrai_iterion_tests.rs`.
+
+### F. Les rapports d’erreur (éteints, #1690)
+
+**F1. Un rapport emporte une donnée personnelle.**
+- **Défense.** Le tri est dans le moteur, avant l’envoi : le type `Report` n’a aucun champ de texte libre, le message d’une panique ou d’une erreur de la page n’est jamais lu, et un chemin est réduit à sa partie dans le dépôt. Rien n’est relevé sans l’adresse du serveur à la construction et l’accord de l’agent. Le réglage du serveur n’est qu’un second filet.
+- **À relire.** `src-tauri/src/rapports.rs`, `src-tauri/src/rapports/envoi.rs` et leurs essais (`rapports_tests.rs`, `rapports/envoi_tests.rs`).
 
 ## Ce qui n’est pas encore couvert
 

@@ -13,6 +13,47 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.33 — 1er janvier 2027
+
+- **Fils de discussion.** « Mes fils » se remplit sans que vous ayez à ouvrir vos canaux un à un : Alpaga y cherche parmi les 100 fils les plus récents de chaque canal.
+  - Sur ordinateur comme au téléphone, un petit point signale un canal où un fil auquel vous n’avez pas participé a reçu de nouvelles réponses.
+  - Sur ordinateur, « Voir dans le canal », en haut d’un fil, ouvre le canal sur le message qui a lancé ce fil.
+- **Images.** Une image ouverte en grand se voit en entier, même plus haute que la fenêtre, sur ordinateur comme au téléphone. Sur Mac, les boutons de la fenêtre ne recouvrent plus le nom du fichier.
+- **Brouillons.** Le premier message d’une nouvelle conversation directe est gardé si Alpaga se ferme avant l’envoi : vous le retrouvez dans « Brouillons ».
+- **Recherche.** Sous Windows, avec le Narrateur, vous pouvez de nouveau taper dans « Aller à ou rechercher » (Ctrl K).
+- **Longs canaux.** Dans un canal dont vous avez remonté l’historique, les nouveaux messages s’affichent plus vite.
+- **En cas d’erreur.** Si une partie d’Alpaga rencontre une erreur, le reste continue de fonctionner, et « Réessayer » la réaffiche.
+- **Version terminal.** Choisissez un message, puis « o » ouvre son lien, « c » copie son texte et « l » copie le lien vers ce message.
+  - Vous pouvez corriger un mot au milieu de votre message, avec les flèches gauche et droite.
+  - « Fils » ne montre que les fils de l’équipe ouverte et de vos conversations privées ; avec Tab, vous passez à l’équipe suivante.
+  - Vos messages arrivent dans l’ordre où vous les envoyez, et un message refusé revient dans la saisie.
+  - Une phrase vous prévient quand la connexion est coupée et que les nouveaux messages n’arrivent plus.
+
+## 0.4.32 — 31 décembre 2026
+
+- **Vérifier un appareil.** Quand vous lancez une vérification depuis un autre de vos appareils, Alpaga vous la montre. Vous l’acceptez ou la refusez, puis vous comparez les emojis.
+- **Votre rôle dans un canal.** Si votre rôle change pendant que vous êtes dans un canal, Alpaga en tient compte tout de suite pour épingler, supprimer un message ou gérer les membres. Si le serveur refuse un changement dans « Membres », Alpaga vous le dit même si vous avez fermé le panneau.
+- **Réunion Visio.** La fenêtre vérifie d’abord si le canal a déjà une salle, avant de vous proposer d’en lancer une. Les lecteurs d’écran annoncent la recherche et son résultat.
+- **Téléphone.** Les actions d’un message proposent « Épingler au canal », et la feuille du canal a « Messages épinglés ».
+  - La feuille du canal propose aussi de rejoindre la réunion Visio du canal, ou d’en lancer une.
+  - L’onglet « Compte » a la liste de vos brouillons.
+  - Quand vous touchez un message dans « Messages enregistrés » ou « Rappels », son canal s’affiche directement.
+- **Linux.** Le composant qui relie Alpaga à votre bureau passe à sa version corrigée.
+
+## 0.4.30 — 28 décembre 2026
+
+- **Envoi des messages.** Vos messages arrivent dans l’ordre où vous les envoyez, même quand le premier contient un lien avec aperçu. Si un message est refusé, son texte revient sans effacer ce que vous avez commencé à écrire. Si un envoi prend du temps, « Envoi en cours… » s’affiche près de la zone de saisie.
+  - Si Alpaga se ferme pendant « Envoi en cours… », le texte de votre message vous attend au retour dans la zone de saisie.
+  - Un message envoyé avec « /msg » part toujours à la personne nommée, sans toucher à ce que vous prépariez dans sa conversation.
+- **Vitesse de lecture.** Un bouton permet d’écouter les messages vocaux et les sons plus vite, à 1,5× ou 2×.
+- **Pendant une panne.** Si le serveur ne répond pas quand vous allez à un message ou à une date, Alpaga vous le dit en moins d’une demi-minute, et vos autres canaux continuent de s’ouvrir.
+- **Non-lus.** Quitter un canal au moment où le message visé s’affiche n’empêche plus ses messages d’être marqués comme lus à votre visite suivante.
+- **Retour dans un canal.** « … écrit » n’affiche plus une personne qui a cessé d’écrire pendant votre absence.
+- **Après une déconnexion.** Le bandeau « Sortie de veille » ne reste plus affiché quand vous vous reconnectez.
+- **Téléphone.** Les actions d’un message proposent « Copier le lien » et « Marquer comme non lu ».
+  - « Ne pas déranger » est dans l’onglet « Compte ».
+- **Version terminal.** La touche « i », dans la liste des canaux, permet d’inviter quelqu’un dans un canal.
+
 ## 0.4.29 — 28 décembre 2026
 
 - **Trouver une personne.** Les personnes que vous connaissez s’affichent en premier, sans attendre l’annuaire de Tchap. « Inviter des personnes » vous en propose avant même que vous tapiez un nom.

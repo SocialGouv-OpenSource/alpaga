@@ -1,7 +1,7 @@
 // Feuilles d’actions (bas de l’écran) : message (appui long), qui a réagi (appui long sur
 // une réaction), canal, équipe, lien.
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { EmojiPicker } from "../components/EmojiPickerLazy";
 import {
   IconAlert,
@@ -18,17 +18,21 @@ import {
   IconFile,
   IconFolder,
   IconGrid,
+  IconLink,
   IconLogout,
   IconMessage,
   IconPen,
+  IconPin,
   IconPlus,
   IconQuoteReply,
   IconReply,
   IconSettings,
   IconSmile,
   IconTrash,
+  IconUnread,
   IconUserPlus,
   IconUsers,
+  IconVideo,
 } from "../components/icons";
 import { PersonDetails, usePersonEmail, type PersonRef } from "../components/PersonCard";
 import { Avatar, channelName } from "../components/ui";
@@ -36,6 +40,9 @@ import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview, stripReplyFallback } from "../lib/format";
+import { openExternal } from "../lib/links";
+import { PINS_WAIT_MS, pinnedLinks } from "../lib/pinned";
+import { messagePermalink } from "../lib/permalinks";
 import {
   channelById,
   askDelete,
@@ -52,8 +59,12 @@ import {
   canReply,
   channelTitle,
   getState,
+  hasOtherReplies,
   isDirect,
+  launchVisio,
+  linkServers,
   loadNotificationPrefs,
+  markUnreadFrom,
   notify,
   NOTIFY_CHOICES,
   NOTIFY_SCOPE,
@@ -64,6 +75,7 @@ import {
   openFiles,
   openMembers,
   openModal,
+  openPins,
   openChannel,
   openThread,
   placeChannel,
@@ -73,6 +85,7 @@ import {
   sectionOrderOf,
   setChannelUnread,
   setNotifyMode,
+  setPinned,
   setRoomMentionIgnored,
   startEdit,
   startReply,
@@ -90,9 +103,9 @@ import {
   toggleReaction,
   useQuickReactions,
 } from "../lib/reactions";
-import type { Channel, Message, NotificationPrefs, NotifyMode, Section } from "../lib/types";
+import { PINNABLE, type Channel, type Message, type NotificationPrefs, type NotifyMode, type Section } from "../lib/types";
 import { IconCamera, IconPhone, IconPhotos } from "./icons";
-import { closeSheet, useNav, type Sheet } from "./nav";
+import { closeSheet, openSheet, useNav, type Sheet } from "./nav";
 import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachment } from "./keep";
 import { LinkSheet } from "./LinkSheet";
 import { SYSTEM_COPY_FEEDBACK } from "./platform";
@@ -128,6 +141,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
   const saved = useStore((s) => (found ? s.saved.some((x) => x.key === savedKey(found.m)) : false));
   const deletable = useStore((s) => (found ? canDelete(s, sheet.roomId, found.m) : false));
+  const pinned = useStore((s) => (found ? !!found.m.eventId && !!s.pins[sheet.roomId]?.items.some((p) => p.eventId === found.m.eventId) : false));
+  const canPin = useStore((s) => (found ? !!s.pins[sheet.roomId]?.canPin && !!found.m.eventId && PINNABLE.has(found.m.kind) : false));
   const quick = useQuickReactions(6);
   /** Réagir avec n’importe quel emoji (#299) : le sélecteur prend la place des actions. */
   const [picking, setPicking] = useState(false);
@@ -241,6 +256,19 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           }
         />
       )}
+      {/* Le lien du message (#958), comme au bureau (#938) : collé dans un document, il ouvre le message dans Tchap. */}
+      {canAct && (
+        <Action
+          icon={<IconLink size={20} />}
+          label="Copier le lien"
+          onClick={() =>
+            copyText(messagePermalink(sheet.roomId, m.eventId as string, linkServers(sheet.roomId))).then(
+              () => SYSTEM_COPY_FEEDBACK || notify("Lien du message copié : collé dans un document, il ouvre le message dans Tchap."),
+              (e) => notify(errorText(e)),
+            )
+          }
+        />
+      )}
       {canForward(m) && (
         <Action icon={<IconForward size={20} />} label="Transférer…" onClick={() => askForward(sheet.roomId, threadRoot, m)} />
       )}
@@ -264,6 +292,22 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           icon={<IconHistory size={20} />}
           label="Historique des modifications"
           onClick={() => askVersions(sheet.roomId, m)}
+        />
+      )}
+      {/* « Marquer comme non lu » à partir de ce message (#741, #958), comme au bureau : dans le canal, pas dans un fil. */}
+      {canAct && !sheet.threadRoot && !m.sendState && (
+        <Action
+          icon={<IconUnread size={20} />}
+          label="Marquer comme non lu"
+          onClick={() => void markUnreadFrom(sheet.roomId, m)}
+        />
+      )}
+      {/* Épingler au canal (#957), comme au bureau (#780) : pour qui peut épingler ; le nom dit l’état. */}
+      {canPin && (
+        <Action
+          icon={<IconPin size={20} />}
+          label={pinned ? "Retirer des épinglés" : "Épingler au canal"}
+          onClick={() => void setPinned(sheet.roomId, m.eventId as string, !pinned)}
         />
       )}
       {/* Signaler à la modération de Tchap (#825), comme sur ordinateur (#784). */}
@@ -500,10 +544,24 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const [placing, setPlacing] = useState(false);
+  // La réunion Visio du canal (#961), comme le bouton de l’en-tête au bureau (#843) : sa salle si
+  // elle est associée, sinon en lancer une ; l’une ou l’autre s’ouvre dans le navigateur. Épinglés
+  // pas encore tous lus (#1382), et aucune salle connue : une salle est peut-être associée, on
+  // attend pour le savoir, cinq secondes au plus.
+  const pins = useStore((s) => s.pins[roomId]);
+  const salle = useMemo(() => pinnedLinks(pins?.items ?? []).visio?.href ?? null, [pins]);
+  const [waitedEnough, setWaitedEnough] = useState(false);
+  useEffect(() => {
+    if (salle || pins?.complete) return;
+    const timer = window.setTimeout(() => setWaitedEnough(true), PINS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [salle, pins?.complete]);
   // Les choix d’une feuille sont des boutons radio, dans un groupe nommé par son titre
   // (#387) : une feuille est une fenêtre, pas un menu, et VoiceOver et TalkBack pouvaient
   // taire l’état coché d’un menuitemradio hors de son menu.
   const titleId = useId();
+  // Un non-lu, une mention, ou le point des réponses de fil (#1786) : il y a de quoi marquer lu.
+  const toRead = useStore((s) => !!c && (c.unread || c.mentions > 0 || hasOtherReplies(s, c)));
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
@@ -538,6 +596,20 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   const members = () => (fromList ? void openChannel(c.id, true).then(() => openMembers("channel", false)) : openMembers("channel", false));
   // Fichiers du canal (#698) : le même panneau qu'au bureau, en couche.
   const files = () => (fromList ? void openChannel(c.id, true).then(() => openFiles(c.id)) : openFiles(c.id));
+  // Les messages épinglés du canal (#957) : le même panneau qu'au bureau, en couche.
+  const epingles = () => (fromList ? void openChannel(c.id, true).then(() => openPins(c.id)) : openPins(c.id));
+  // « Lancer » : la salle est tirée, son lien posé dans le canal, puis le navigateur l’ouvre (#961).
+  const lancer = async () => {
+    const issue = await launchVisio(c.id);
+    if ("error" in issue) notify(issue.error);
+    else openExternal(issue.url);
+  };
+  // Depuis la liste, le canal n’est pas ouvert et ses épinglés ne sont pas lus : il s’ouvre, et sa
+  // feuille se rouvre, qui sait alors quoi proposer.
+  const depuisLaListe = () => void openChannel(c.id, true).then(() => openSheet({ kind: "channel", roomId: c.id }));
+  // Les épinglés sont lus, ou ont tardé assez : sans salle, on peut en lancer une. Depuis la liste,
+  // rien ne se lit : le délai seul n'y suffit pas, le canal en a peut-être une.
+  const pret = !!pins?.complete || (waitedEnough && !fromList);
   return (
     <>
       <div className="m-sheet-title">{channelTitle(c)}</div>
@@ -558,7 +630,7 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
       )}
       {/* Comme au bureau (#498, #537) : le canal entier, comme dans Element et Tchap web. */}
       {!c.invited &&
-        (c.unread || c.mentions > 0 ? (
+        (toRead ? (
           <Action icon={<IconCheck size={20} />} label="Marquer comme lu" onClick={() => void setChannelUnread(c.id, false)} />
         ) : (
           <Action icon={<IconMessage size={20} />} label="Marquer comme non lu" onClick={() => void setChannelUnread(c.id, true)} />
@@ -568,6 +640,31 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
       )}
       {!c.invited && (
         <Action icon={<IconFile size={20} />} label={isDirect(c) ? "Fichiers partagés" : "Fichiers du canal"} onClick={files} />
+      )}
+      {!c.invited && (
+        <Action icon={<IconPin size={20} />} label="Messages épinglés" onClick={epingles} />
+      )}
+      {/* La réunion Visio du canal (#961), une ligne à sa place dès l'ouverture : une ligne qui
+          paraît après coup décale les autres sous le doigt. Sans salle connue, elle attend, inactive,
+          que les épinglés soient tous lus — en lancer une autre serait en créer une de trop — puis
+          dit « Lancer ». Inactive mais atteignable (#172) : VoiceOver et TalkBack disent qu'elle
+          cherche. Depuis la liste, rien ne se cherche tant que le canal n'est pas ouvert :
+          « Réunion Visio » l'ouvre. */}
+      {!c.invited && (
+        <>
+          {salle ? (
+            <Action icon={<IconVideo size={20} />} label="Rejoindre la réunion Visio" onClick={() => openExternal(salle)} />
+          ) : pret ? (
+            <Action icon={<IconVideo size={20} />} label="Lancer une réunion Visio" onClick={() => void lancer()} />
+          ) : fromList ? (
+            <Action icon={<IconVideo size={20} />} label="Réunion Visio" onClick={depuisLaListe} />
+          ) : (
+            <button type="button" className="m-sheet-item" aria-disabled="true">
+              <IconVideo size={20} />
+              <span className="m-sheet-label">Recherche d'une réunion Visio…</span>
+            </button>
+          )}
+        </>
       )}
       {!isDirect(c) && !c.invited && (
         <Action icon={<IconUserPlus size={20} />} label="Inviter des personnes" onClick={() => openModal("invite", c.id)} />

@@ -93,6 +93,11 @@ pub(super) fn outgoing(previews: &[OutgoingPreview], body: &str) -> Option<serde
     Some(extra)
 }
 
+#[cfg(not(test))]
+use super::opengraph::fetch_image;
+#[cfg(test)]
+use super::turns_tests::fetch_image;
+
 /// Délai pour télécharger et envoyer la vignette d'un aperçu (#16, lot 5) :
 /// au-delà, le message part sans elle.
 const IMAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -112,7 +117,7 @@ pub(super) async fn attach_images(
         let Some(url) = item.get("matched_url").and_then(Value::as_str).map(str::to_owned) else { continue };
         let Some(image) = previews.iter().find(|p| p.url == url).and_then(|p| p.image.clone()) else { continue };
         let upload = async {
-            let picture = super::opengraph::fetch_image(&image).await?;
+            let picture = fetch_image(&image).await?;
             let size = picture.bytes.len();
             let field = if encrypted {
                 let file = client.upload_encrypted_file(&mut std::io::Cursor::new(picture.bytes)).await?;

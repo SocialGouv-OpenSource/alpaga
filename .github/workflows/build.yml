@@ -145,7 +145,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: outils/preparer-mise-a-jour.sh
 
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
@@ -281,6 +281,10 @@ jobs:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - run: npm ci --ignore-scripts
+
+      # La page d'appel entre dans l'app comme ressource (`tauri.macos.conf.json`), et « tauri bundle »
+      # ne lance pas `beforeBuildCommand` : sans cette étape, le paquet de la 0.4.31 s'est arrêté.
+      - run: npm run build
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

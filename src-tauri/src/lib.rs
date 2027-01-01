@@ -6,6 +6,11 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
+// Rejoindre un appel de groupe (#1161). Éteint : absent du registre de la coque et des
+// commandes. À retirer avec l'interface.
+#[cfg(desktop)]
+#[allow(dead_code)]
+mod appel;
 mod autofill;
 mod autostart;
 mod autre_serveur;
@@ -34,6 +39,7 @@ mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod open_files;
 mod parc;
+mod rapports;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
@@ -82,7 +88,7 @@ async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
 }
 
 /// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
-/// fichier du poste le demande.
+/// fichier du poste le demande, ou dans une version d'essai.
 #[tauri::command]
 fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
     autre_serveur::current(&app)
@@ -121,6 +127,12 @@ async fn verification_start(service: Service<'_>) -> Result<(), String> {
     service.inner().clone().verification_start().await.map_err(fail)
 }
 
+/// « Accepter » une demande partie d'un autre appareil (#1725).
+#[tauri::command]
+fn verification_accept(service: Service<'_>) -> Result<(), String> {
+    service.verification_accept().map_err(fail)
+}
+
 #[tauri::command]
 async fn verification_confirm(service: Service<'_>) -> Result<(), String> {
     service.verification_confirm().await.map_err(fail)
@@ -153,6 +165,28 @@ fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
     // La fenêtre est-elle à l'écran ? Une page prête dans une fenêtre cachée n'est pas un démarrage réussi.
     let window = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false));
     essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
+}
+
+/// Rapports d'erreur (`rapports.rs`, #1693) : ce que montre l'écran des réglages.
+#[tauri::command(async)]
+fn error_reports() -> rapports::Status {
+    rapports::status()
+}
+
+/// L'agent accepte ou coupe les rapports d'erreur. Couper efface ceux qui attendent.
+#[tauri::command(async)]
+fn set_error_reports(send: bool) -> Result<rapports::Status, String> {
+    rapports::choose(send).map_err(fail)
+}
+
+/// Une erreur de la page : son type et sa place, jamais son message. Faux si elle n'est
+/// pas gardée (rapports éteints, déjà relevée, plafond atteint) : la page n'a rien à en faire.
+#[tauri::command(async)]
+fn report_page_error(app: AppHandle, error: rapports::PageError) -> bool {
+    rapports::record_page(error, |name| {
+        let path = format!("/assets/{name}");
+        app.asset_resolver().iter().any(|(asset, _)| asset == path)
+    })
 }
 
 /// Écran de secours, « Ouvrir quand même » (#1186, `launches.rs`) : la session
@@ -200,7 +234,12 @@ async fn link_preview(url: String) -> Result<Option<matrix::opengraph::PagePrevi
 }
 
 #[tauri::command]
-async fn logout(service: Service<'_>) -> Result<(), String> {
+async fn logout(app: tauri::AppHandle, service: Service<'_>) -> Result<(), String> {
+    // Tant qu'il y a une session : la page d'appel ne se ferme qu'après la déconnexion.
+    #[cfg(desktop)]
+    appel::hang_up(&app).await;
+    #[cfg(not(desktop))]
+    let _ = app;
     service.inner().clone().logout().await.map_err(fail)
 }
 
@@ -240,7 +279,11 @@ fn microphone_done(app: AppHandle) {
 /// Canal ouvert sur un message (#614) : résultat de recherche, lien ou citation.
 #[tauri::command]
 async fn timeline_focus(service: Service<'_>, room_id: String, event_id: String) -> Result<(), String> {
-    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(fail)
+    // Le détail, en anglais, va au journal ; l'agent lit la raison.
+    service.inner().clone().timeline_focus(room_id, event_id).await.map_err(|e| {
+        tracing::warn!("aller au message : {e:#}");
+        e.to_string()
+    })
 }
 
 /// Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms).
@@ -360,6 +403,13 @@ async fn toggle_reaction(
 #[tauri::command]
 async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
     service.inner().clone().media_scan(event_id).await.map_err(fail)
+}
+
+/// Hors Tchap (#1724) : la personne a cliqué pour avoir la pièce jointe d'un
+/// message, que nul antivirus n'a analysée. Refusé sur Tchap.
+#[tauri::command]
+fn media_accept(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
+    service.media_accept(event_id).map_err(fail)
 }
 
 /// Image entière d'un message, après le feu vert de l'antivirus, pour la
@@ -1007,6 +1057,12 @@ fn engine_threads() {
     }
 }
 
+/// Ce que le journal garde, sans `RUST_LOG`. La réindexation des messages de l'appareil (#1068) :
+/// ses durées, sans identifiant. Rien du pilote de widget : ses erreurs citent ce que la page
+/// d'appel lui a écrit (#1161).
+const JOURNAL_PAR_DEFAUT: &str =
+    "alpaga_lib=info,matrix_sdk=warn,matrix_sdk::widget=off,matrix_sdk::event_cache::search_backfill=info";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avant d'ouvrir quoi que ce soit : la limite des fichiers ouverts (#858).
@@ -1021,12 +1077,8 @@ pub fn run() {
     // Essai de démarrage (#816, #817) : sa durée part d'ici.
     essai_demarrage::marker();
     // Niveau par défaut des journaux, que la variable RUST_LOG remplace.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        tracing_subscriber::EnvFilter::new(
-            // La réindexation des messages de l'appareil (#1068) : ses durées, sans identifiant.
-            "alpaga_lib=info,matrix_sdk=warn,matrix_sdk::event_cache::search_backfill=info",
-        )
-    });
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(JOURNAL_PAR_DEFAUT));
     // iPhone : la sortie standard va dans le journal du système.
     #[cfg(target_os = "ios")]
     tracing_subscriber::fmt().with_env_filter(filter).init();
@@ -1077,6 +1129,10 @@ pub fn run() {
             let probing = essai_demarrage::marker().is_some();
             #[cfg(desktop)]
             logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
+            // Rapports d'erreur (#1693) : éteints sans adresse de serveur à la construction.
+            if !probing && let Ok(dir) = app.path().app_data_dir() {
+                rapports::start(&dir);
+            }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             open_files.log();
             // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
@@ -1213,12 +1269,16 @@ pub fn run() {
             recover,
             skip_recovery,
             verification_start,
+            verification_accept,
             verification_confirm,
             verification_mismatch,
             verification_cancel,
             logout,
             link_preview,
             quit,
+            error_reports,
+            set_error_reports,
+            report_page_error,
             startup_probe,
             startup_probe_done,
             timeline_open,
@@ -1239,6 +1299,7 @@ pub fn run() {
             poll_end,
             toggle_reaction,
             media_scan,
+            media_accept,
             media_image,
             media_play,
             media_save,
@@ -1309,6 +1370,8 @@ pub fn run() {
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
             matrix::drafts::draft_save,
+            matrix::drafts::direct_drafts,
+            matrix::drafts::direct_draft_save,
             matrix::digest::digest_state,
             matrix::digest::digest_configure,
             matrix::digest::digest_request_key,

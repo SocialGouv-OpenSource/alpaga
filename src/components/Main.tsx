@@ -1,6 +1,6 @@
 // Zone principale : un canal (en-tête, messages, saisie), la vue « Fils de discussion » ou la Synthèse.
 
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { callCount, callText } from "../lib/a11y";
 import { clip, coverage, digestStatus, digestTitle, EXCERPT_MAX, groupItems, latestDigest, period } from "../lib/digest";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
@@ -14,6 +14,7 @@ import {
   announce,
   channelById,
   channelTitle,
+  chooseDigestModel,
   copyChannelLink,
   declineInvite,
   directKey,
@@ -36,6 +37,8 @@ import {
   openModal,
   openThread,
   railTeams,
+  openDigestSetup,
+  requestDigestKey,
   runDigest,
   send,
   sendFirstMessage,
@@ -74,6 +77,7 @@ import { Result } from "./RightPanel";
 import { Bookmarks, VisioButton } from "./Suite";
 import { DropTarget } from "./Uploads";
 import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, MessageTime, sentence, useMenu } from "./ui";
+import { noThreads, useThreads, useThreadsPlace } from "./useThreads";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -413,16 +417,10 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
 }
 
 function ThreadsView() {
-  const timelines = useStore((s) => s.timelines);
-  const channels = useStore((s) => s.channels);
-  const participated = useStore((s) => s.participated);
-  const threadsRead = useStore((s) => s.threadsRead);
   const filter = useStore((s) => s.threadsFilter);
   const loading = useStore((s) => s.participatedLoading);
-  const threads = useMemo(
-    () => knownThreads(getState()),
-    [timelines, channels, participated, threadsRead, filter],
-  );
+  const threads = useThreads(knownThreads);
+  const place = useThreadsPlace();
   const mode = useStore((s) => s.mode);
   const mine = filter === "mine";
   return (
@@ -432,10 +430,11 @@ function ThreadsView() {
           <h1>Fils de discussion</h1>
           <div className="head-topic">
             {mine
-              ? "Les fils où vous avez participé, dans tous vos canaux"
+              ? sentence`Les fils où vous avez participé, ${place ?? "dans tous vos canaux"}`
               : mode === "demo"
-                ? "Les fils de toutes vos équipes"
+                ? sentence`Les fils ${place ?? "de toutes vos équipes"}`
                 : "Les fils des canaux consultés sur cet appareil et ceux où vous avez participé"}
+            {!mine && mode !== "demo" && place && <>, {place}</>}
             {loading && " · recherche en cours…"}
           </div>
         </div>
@@ -452,11 +451,7 @@ function ThreadsView() {
       <div className="cards">
         {threads.length === 0 && (
           <EmptyState pose={loading ? "ordinateur" : "casque"}>
-            {loading
-              ? "Recherche des fils dans vos canaux…"
-              : mine
-                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
-                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
+            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, mine)}
           </EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
@@ -618,6 +613,10 @@ function DigestView() {
         >
           Actualiser
         </button>
+        {/* Une icône : avec « Actualiser », un second libellé sortirait d’une fenêtre de 320 px. */}
+        <button type="button" className="icon-btn icon-btn-lg" aria-label="Réglages" title="Réglages" onClick={openDigestSetup}>
+          <IconSettings />
+        </button>
       </header>
       <SessionBanner />
       {/* L’échec, dit tout de suite ; les synthèses déjà écrites restent dessous. */}
@@ -627,6 +626,18 @@ function DigestView() {
             <IconAlert />
             {/* Le texte vient du service du modèle : sans espace, il est coupé où il faut. */}
             <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{status.text}</span>
+            {/* La clé se saisit dans la fenêtre de confirmation, que le moteur ouvre. */}
+            {status.needsKey && (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={() => void requestDigestKey()}>
+                {digest.pendingAddress !== null ? "Rouvrir la fenêtre de confirmation" : "Saisir la clé…"}
+              </button>
+            )}
+            {/* Le modèle se choisit dans les réglages, qui demandent aussitôt la liste au service. */}
+            {status.needsModel && (
+              <button type="button" className="btn btn-secondary btn-sm" style={{ flex: "none" }} onClick={chooseDigestModel}>
+                Choisir un modèle…
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -646,8 +657,18 @@ function DigestView() {
  * courant (`day`) : la carte n’est redessinée que pour une autre synthèse (`id`, `ts`), un autre
  * « Nouvelle » ou un autre jour, pas à chaque état reçu du moteur.
  */
-const DigestCard = memo(
-  function DigestCard({ entry, fresh }: { entry: DigestEntry; fresh: boolean; day: string }) {
+export const DigestCard = memo(
+  function DigestCard({
+    entry,
+    fresh,
+    still = false,
+  }: {
+    entry: DigestEntry;
+    fresh: boolean;
+    day: string;
+    /** Synthèse d’essai (#1023) : ses sources se lisent sans s’ouvrir. */
+    still?: boolean;
+  }) {
     const titleId = `synthese-${useId()}`;
     return (
       // Focalisable sans être un arrêt du clavier : « ↓ N nouvelles synthèses » y mène le focus.
@@ -663,7 +684,7 @@ const DigestCard = memo(
         </h2>
         <div className="card-meta">
           {coverage(entry)}, {period(entry)}
-          {entry.truncated && " · des messages ont été laissés de côté, faute de place"}
+          {entry.truncated && " · des messages sont restés hors de la synthèse"}
         </div>
         {groupItems(entry.items).map((group) => (
           <div key={group.importance}>
@@ -694,6 +715,7 @@ const DigestCard = memo(
                           ts={source.ts}
                           body={clip(source.excerpt, EXCERPT_MAX)}
                           onOpen={() => void goToMessage(source.roomId, source.eventId, source.threadRoot)}
+                          still={still}
                         />
                       ))}
                     </div>
@@ -708,6 +730,7 @@ const DigestCard = memo(
   },
   (before, after) =>
     before.fresh === after.fresh &&
+    before.still === after.still &&
     before.day === after.day &&
     before.entry.id === after.entry.id &&
     before.entry.ts === after.entry.ts,
@@ -913,7 +936,7 @@ function DirectDraftView({ person }: { person: Person }) {
  * Fenêtre très étroite ou zoomée (#160) : le bouton ☰ ouvre la colonne des
  * canaux en tiroir (drawer.ts). Caché au-delà de 600 px.
  */
-function DrawerToggle() {
+export function DrawerToggle() {
   const open = useDrawer();
   const ref = useRef<HTMLButtonElement>(null);
   const shown = useRef(false);

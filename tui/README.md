@@ -58,7 +58,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `p` | parcourir les canaux de l'équipe, en rejoindre un |
 | `n` | nouvelle conversation directe |
 | `m` | les messages qui vous mentionnent |
-| `f` | les fils où vous participez |
+| `f` | les fils où vous participez, dans l'équipe ouverte et vos conversations privées ; Tab passe à l'équipe suivante, et le bas du cadre nomme les autres équipes où un fil attend |
 | `g` | vos rappels et vos messages enregistrés ; Suppr (fn+⌫ sur Mac) en retire un |
 | `l` | les membres du canal ; Entrée écrit à la personne choisie |
 | `i` | inviter quelqu'un dans le canal |
@@ -74,17 +74,18 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `c` | donner la clé de récupération |
 | `d` | se déconnecter |
 | `?` | la liste de ces touches, et le numéro de version |
-| `q` | quitter |
+| `q` | quitter ; le lancement suivant revient à la même équipe, sur le même canal |
 
 ### Canal ou fil ouvert
 
 | Touche | Effet |
 |---|---|
 | Entrée | envoyer le message, ou répondre dans le fil |
+| Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile. Alt+Entrée aussi, sauf dans le Terminal du Mac : sans « Utiliser Option comme touche Méta », **elle y envoie le message** |
 | `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
 | `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
-| ↑ ↓ | choisir un message |
+| ↑ ↓ | choisir un message ; dans un texte de plusieurs lignes, déplacer le curseur |
 | PgPréc | la page précédente ; les messages plus anciens se chargent s'il le faut |
 | PgSuiv | la page suivante, jusqu'aux derniers messages |
 | Ctrl+D | revenir de là aux derniers messages |
@@ -94,8 +95,12 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+O | les fichiers du canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
+| ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts de la ligne, Ctrl+Début et Ctrl+Fin à ceux du texte |
+| Retour arrière, Suppr | effacer devant ou derrière le curseur ; Ctrl+W efface le mot d'avant |
 | Ctrl+U | effacer la saisie |
-| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
+| Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour ; il se garde aussi pendant la frappe, toutes les deux secondes, si la TUI s'arrête d'un coup |
+
+Les messages d'un canal partent dans l'ordre où vous les écrivez, fils compris. Si l'un attend plus d'une demi-seconde, « Envoi en cours… » s'affiche au bord de la saisie. Un message refusé est annoncé en bas de l'écran, et son texte revient dans la saisie, devant ce que vous y avez écrit depuis.
 
 ### Inviter quelqu'un
 
@@ -144,6 +149,10 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
+### Si la connexion est coupée
+
+Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de l'écran : les nouveaux messages n'arrivent plus. Elle dit si c'est votre appareil qui n'a pas de réseau, ou le serveur Tchap qui ne répond pas, et s'en va au retour. Alpaga réessaie de lui-même. Après une veille ou un changement de réseau, « mise à jour des messages… » s'affiche le temps de rattraper.
+
 ### Message choisi avec ↑ ↓, saisie vide
 
 | Touche | Effet |
@@ -151,6 +160,9 @@ Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui 
 | Entrée | ouvrir son fil |
 | `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
 | `a` | répondre en citant le message ; Échap retire la citation |
+| `o` | ouvrir son lien dans le navigateur ; s'il en a plusieurs, ou si l'adresse n'est pas écrite dans le message, une fenêtre montre d'abord les adresses |
+| `c` | copier son texte |
+| `l` | copier le lien vers ce message, à coller dans un document |
 | `t` | transférer le message : taper le nom du canal ou de la personne, Entrée, puis `o` pour confirmer |
 | `e` | modifier son propre message |
 | Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
@@ -162,13 +174,15 @@ Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui 
 | `r` | se le faire rappeler plus tard |
 | Échap | ne plus choisir de message |
 
+Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par le système. Sous Linux, ou à travers SSH, c'est votre terminal qui copie (séquence OSC 52) : certains la refusent sans le dire, et tmux demande `set -g set-clipboard on`.
+
 ### Partout
 
 | Touche | Effet |
 |---|---|
 | Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
-| Ctrl+Q | quitter |
+| Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
 
 ## Où sont ses données
 
@@ -176,9 +190,10 @@ Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui 
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
+  - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
   - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
-- La déconnexion (`d`, puis `o`) efface la session et la base locale.
+- La déconnexion (`d`, puis `o`) efface la session, la base locale et `endroit.json`.
 
 ## Pour les développeurs
 

@@ -35,19 +35,22 @@ test("fichier joint, texte à 200 % : le nom se parcourt en entier, « Envoyer �
   await immobile(page);
   // Sans clavier, puis clavier ouvert : l'app ne garde que la hauteur visible (`--app-h`).
   for (const hauteur of [667, 400]) {
-    await page.evaluate((h) => document.documentElement.style.setProperty("--app-h", `${h}px`), hauteur);
-    const cache = await page.locator(".composer-files").evaluate((zone) => {
+    // On pose --app-h et on mesure tout dans le même evaluate (#1632). Sinon l'app repose la
+    // variable (MobileApp.tsx, sur un « resize » ou un relevé tardif à l'ouverture du clavier)
+    // entre la pose et la mesure d'« Envoyer » faite à part : celle-ci retrouvait l'ancienne hauteur.
+    const mesure = await page.locator(".composer-files").evaluate((zone, h) => {
+      document.documentElement.style.setProperty("--app-h", `${h}px`);
       const texte = document.createRange();
       texte.selectNodeContents(zone.querySelector(".attachment-name")!);
       zone.scrollTop = 0;
       const haut = zone.getBoundingClientRect().top - texte.getBoundingClientRect().top;
       zone.scrollTop = zone.scrollHeight;
       const bas = texte.getBoundingClientRect().bottom - zone.getBoundingClientRect().bottom;
-      return { haut: Math.max(0, Math.round(haut)), bas: Math.max(0, Math.round(bas)) };
-    });
-    expect(cache, `hauteur ${hauteur}`).toEqual({ haut: 0, bas: 0 });
-    const envoyer = await page.getByRole("button", { name: "Envoyer", exact: true }).boundingBox();
-    expect(envoyer!.y + envoyer!.height, `« Envoyer », hauteur ${hauteur}`).toBeLessThanOrEqual(hauteur);
+      const envoyer = document.querySelector('button[aria-label="Envoyer"]')!.getBoundingClientRect();
+      return { haut: Math.max(0, Math.round(haut)), bas: Math.max(0, Math.round(bas)), basEnvoyer: envoyer.bottom };
+    }, hauteur);
+    expect({ haut: mesure.haut, bas: mesure.bas }, `hauteur ${hauteur}`).toEqual({ haut: 0, bas: 0 });
+    expect(mesure.basEnvoyer, `« Envoyer », hauteur ${hauteur}`).toBeLessThanOrEqual(hauteur);
   }
 });
 

@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
 import {
   channelById,
@@ -82,6 +82,7 @@ import {
   addReminder,
   setLinkPreviews,
   setCentered,
+  setFoldImages,
   setCompact,
   setNameColors,
   setSendWithModifier,
@@ -101,6 +102,7 @@ import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
+import { PINS_WAIT_MS } from "../lib/pinned";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
 import {
@@ -127,6 +129,7 @@ import type {
 import { CasesOnglets } from "../coque/CasesOnglets";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
+import { DigestSetupDialog } from "./DigestSetup";
 import {
   IconAlert,
   IconBellOff,
@@ -141,6 +144,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { usePeople } from "./usePeople";
@@ -156,7 +160,10 @@ interface OverlayProps {
   top?: number;
   /** Confirmation (role alertdialog) : identifiants du titre et du texte. */
   alert?: { title: string; text: string };
-  /** Fenêtre ouverte depuis une autre : Échap et un clic à côté y ramènent, au lieu de tout fermer. */
+  /**
+   * Échap et un clic à côté l’appellent au lieu de tout fermer : retour à la fenêtre d’où celle-ci
+   * s’est ouverte, ou question avant de perdre une saisie (Synthèse).
+   */
   onClose?: () => void;
 }
 
@@ -187,7 +194,15 @@ export function Overlay({ children, label, top = 80, alert, onClose }: OverlayPr
   );
 }
 
-function DialogHead({ title, sub, onClose = closeModal }: { title: string; sub: ReactNode; onClose?: () => void }) {
+export function DialogHead({
+  title,
+  sub,
+  onClose = closeModal,
+}: {
+  title: string;
+  sub: ReactNode;
+  onClose?: () => void;
+}) {
   return (
     <div className="dialog-head">
       <div className="dialog-head-text">
@@ -267,6 +282,10 @@ export function QuickSwitcher() {
   const scoped = useMemo(() => channels.find((c) => c.id === scope) ?? null, [channels, scope]);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  // Le résultat choisi n’est dit qu’après une touche. Dit dès l’ouverture, c’est lui, et non le
+  // champ, que Windows donne pour actif : le Narrateur reste en mode balayage et garde les
+  // lettres et les flèches pour lui (#1744).
+  const [told, setTold] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const text = query.trim();
@@ -422,11 +441,16 @@ export function QuickSwitcher() {
                   : "Canal, personne, équipe ou mot à chercher…"
             }
             role="combobox"
+            aria-autocomplete="list"
             aria-expanded="true"
             aria-controls="switch-list"
-            aria-activedescendant={items[index] ? `switch-${index}` : undefined}
-            onChange={(e) => setQuery(e.target.value)}
+            aria-activedescendant={told && items[index] ? `switch-${index}` : undefined}
+            onChange={(e) => {
+              setTold(true);
+              setQuery(e.target.value);
+            }}
             onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") setTold(true);
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setIndex((i) => Math.min(i + 1, items.length - 1));
@@ -1264,6 +1288,7 @@ export function AppearanceDialog() {
   const unreadFirst = useStore((s) => s.unreadFirst);
   const compact = useStore((s) => s.compact);
   const centered = useStore((s) => s.centered);
+  const foldImages = useStore((s) => s.foldImages);
   const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
@@ -1363,6 +1388,17 @@ export function AppearanceDialog() {
                 </span>
               </label>
             </fieldset>
+          )}
+          {!IS_MOBILE && (
+            <label className={`choice${foldImages ? " on" : ""}`}>
+              <input type="checkbox" checked={foldImages} onChange={(e) => setFoldImages(e.target.checked)} />
+              <span>
+                <span className="choice-title">Replier les images</span>
+                <span className="choice-desc">
+                  Dans une conversation, une image ne montre que son nom et sa taille. La flèche à côté l’affiche.
+                </span>
+              </span>
+            </label>
           )}
           <label className={`choice${nameColors ? " on" : ""}`}>
             <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
@@ -2538,7 +2574,29 @@ function IgnoredPeople() {
   );
 }
 
+/**
+ * La fenêtre ouverte. Si elle ne s’affiche pas, une autre le dit à sa place et se ferme comme elle
+ * (#1694) : sans cela elle emporterait l’app, et reviendrait à chaque « Réessayer ».
+ */
 export function Modals() {
+  const modal = useStore((s) => s.modal);
+  return (
+    <Protection
+      subject="Cette fenêtre"
+      watch={modal}
+      close={{ label: "Fermer", run: closeModal }}
+      frame={(content) => (
+        <Overlay label="Fenêtre en erreur">
+          <div className="dialog">{content}</div>
+        </Overlay>
+      )}
+    >
+      <OpenModal />
+    </Protection>
+  );
+}
+
+function OpenModal() {
   const modal = useStore((s) => s.modal);
   if (modal === "switcher") return <QuickSwitcher />;
   if (modal === "browse") return <BrowseDialog />;
@@ -2571,6 +2629,7 @@ export function Modals() {
   if (modal === "remind") return <RemindDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
+  if (modal === "digest") return <DigestSetupDialog />;
   if (modal === "viewer") return <ImageViewer />;
   return null;
 }
@@ -2606,7 +2665,10 @@ function DoNotDisturbDialog() {
                 className="btn btn-secondary"
                 autoFocus={i === 0}
                 onClick={() => {
-                  void startDoNotDisturb(choice.until());
+                  // Au téléphone (#959), l'heure de fin se dit : le bureau la montre dans le menu du compte.
+                  void startDoNotDisturb(choice.until()).then((quiet) => {
+                    if (quiet && IS_MOBILE) notify(`Ne pas déranger ${doNotDisturbEnd(quiet.until)}.`);
+                  });
                   closeModal();
                 }}
               >
@@ -3910,6 +3972,8 @@ export function ChannelPicker({
   const teams = useStore((s) => s.teams);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  // Comme dans « Aller à… » : la destination choisie n’est dite qu’après une touche (#1744).
+  const [told, setTold] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -3950,11 +4014,16 @@ export function ChannelPicker({
           title={label}
           placeholder={placeholder}
           role="combobox"
+          aria-autocomplete="list"
           aria-expanded="true"
           aria-controls={`${id}-list`}
-          aria-activedescendant={options[index] ? `${id}-${index}` : undefined}
-          onChange={(e) => setQuery(e.target.value)}
+          aria-activedescendant={told && options[index] ? `${id}-${index}` : undefined}
+          onChange={(e) => {
+            setTold(true);
+            setQuery(e.target.value);
+          }}
           onKeyDown={(e) => {
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") setTold(true);
             if (e.key === "ArrowDown") {
               e.preventDefault();
               setIndex((i) => Math.min(i + 1, options.length - 1));
@@ -4225,6 +4294,11 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
   );
 }
 
+/** Canaux dont les épinglés ont déjà tardé une fois pendant cette session : on ne les attend plus (#1382). */
+const gaveUpChannels = new Set<string>();
+/** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
+const RECHERCHE = "Recherche d’une salle Visio déjà associée…";
+
 /**
  * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
  * clic depuis l’en-tête. Le lien est envoyé dans le canal et épinglé : Tchap
@@ -4232,7 +4306,7 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
  */
 export function VisioDialog() {
   const { roomId, where, direct } = useModalChannel();
-  const { visio, canPin, loaded } = useChannelLinks(roomId);
+  const { visio, canPin, loaded, complete } = useChannelLinks(roomId);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -4241,6 +4315,64 @@ export function VisioDialog() {
   const url = visioUrl(input);
   const room = visio?.suite?.room ?? null;
   const title = direct ? "Réunion Visio de la conversation" : "Réunion Visio du canal";
+  // À l’ouverture, le focus va au bouton « Lancer » quand on sait qu’aucune salle n’est associée,
+  // et au champ sinon : salle connue, ou épinglés pas encore tous lus — un bouton qui se montrerait
+  // alors pourrait disparaître, et le focus avec lui (#1382).
+  const [launchAtOpen] = useState(() => complete && !room);
+  // Épinglés pas encore tous lus (#1382), et aucune salle connue : une salle est peut-être déjà
+  // associée, on ne propose pas d’en lancer une autre tant qu’on ne sait pas. Une salle qui
+  // arrive y met fin, sa lecture finie ou pas. Si rien n’arrive, lancer redevient possible au
+  // bout d’un temps, une fois par canal et par session.
+  const [gaveUpOn, setGaveUpOn] = useState<string | null>(null);
+  const waitedEnough = gaveUpOn === roomId || (!!roomId && gaveUpChannels.has(roomId));
+  useEffect(() => {
+    if (complete || room || !roomId || gaveUpChannels.has(roomId)) return;
+    const timer = window.setTimeout(() => {
+      gaveUpChannels.add(roomId);
+      setGaveUpOn(roomId);
+    }, PINS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [complete, room, roomId]);
+  // Une fois la lecture dite finie pour ce canal, la fenêtre n’attend plus : un message qui
+  // s’épingle ensuite la dit un instant inachevée, et « Lancer » qui a le focus ne doit pas
+  // disparaître pour rien (#1382).
+  const completeSeen = useRef(false);
+  if (complete) completeSeen.current = true;
+  const waiting = !!roomId && !complete && !room && !waitedEnough && !completeSeen.current;
+  // Ce qu’il y a à dire du résultat, une fois qu’on le connaît ou qu’on a cessé de l’attendre.
+  const result = room
+    ? `Salle ${room} déjà associée à ${direct ? "cette conversation" : "ce canal"}.`
+    : complete
+      ? "Vous pouvez lancer une réunion Visio."
+      : waitedEnough
+        ? `Les messages épinglés de ${direct ? "cette conversation" : "ce canal"} tardent à arriver. Vous pouvez lancer une réunion Visio.`
+        : null;
+  // Annonces (RGAA 7.5), par la région de l’app : la recherche si elle dure, puis son résultat,
+  // seulement quand la fenêtre a attendu. Le paragraphe visible n’est pas une région `status` :
+  // montée avec son texte, elle n’est pas toujours lue, ou l’est deux fois (#1474).
+  const waited = useRef(false);
+  useEffect(() => {
+    if (!waiting) return;
+    waited.current = true;
+    const dit = window.setTimeout(() => announce(RECHERCHE), 500);
+    return () => window.clearTimeout(dit);
+  }, [waiting]);
+  // Un résultat se dit une fois : la salle qui arrive met fin à l’attente et se dit, lue ou pas ;
+  // la lecture finie ensuite n’a rien de nouveau. Après une attente abandonnée, seule une salle
+  // qui arrive encore en est une.
+  const said = useRef<string | null>(null);
+  useEffect(() => {
+    if (waiting || !waited.current || result === null || said.current === result) return;
+    if (said.current !== null && !room) return;
+    said.current = result;
+    announce(result);
+  }, [result, waiting, room]);
+  // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
+  // de « Fermer », premier bouton de la fenêtre.
+  const join = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (room && focusIsLost()) join.current?.focus();
+  }, [room]);
 
   const finish = (failure: string | null) => {
     setBusy(false);
@@ -4285,7 +4417,12 @@ export function VisioDialog() {
                 <div className="link-card-title ellipsis">Salle {room}</div>
                 <div className="link-card-sub">Épinglée : chacun la rejoint depuis l’en-tête.</div>
               </div>
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => openExternal(visio.href)}>
+              <button
+                ref={join}
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => openExternal(visio.href)}
+              >
                 Rejoindre
               </button>
               {canPin && (
@@ -4295,7 +4432,8 @@ export function VisioDialog() {
               )}
             </div>
           )}
-          {!room && (
+          {waiting && <p style={{ margin: 0 }}>{RECHERCHE}</p>}
+          {!room && !waiting && (
             <div className="link-card">
               <div className="link-card-text">
                 <div className="link-card-title">Lancer une réunion Visio maintenant</div>
@@ -4306,7 +4444,7 @@ export function VisioDialog() {
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                autoFocus
+                autoFocus={launchAtOpen}
                 disabled={busy}
                 onClick={() => void launch()}
               >
@@ -4333,7 +4471,7 @@ export function VisioDialog() {
               id="visio-link"
               className="field"
               value={input}
-              autoFocus={!!room}
+              autoFocus={!launchAtOpen}
               autoComplete="off"
               spellCheck={false}
               placeholder="https://visio.numerique.gouv.fr/abc-defg-hij"

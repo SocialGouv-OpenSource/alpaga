@@ -2,18 +2,21 @@ import { useEffect } from "react";
 import { Announcer } from "./components/Announcer";
 import { LinkStatus } from "./components/LinkStatus";
 import { Modals } from "./components/Dialogs";
-import { Main } from "./components/Main";
+import { DrawerToggle, Main } from "./components/Main";
 import { Sidebar, stepChannel, TeamRail } from "./components/Navigation";
-import { RightPanel } from "./components/RightPanel";
+import { AppProtection, Protection } from "./components/Protection";
+import { panelKey, RightPanel } from "./components/RightPanel";
 import { RescueScreen } from "./components/Rescue";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, SyncingScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
-import { focusComposer } from "./lib/focus";
+import { focusChannelList, focusComposer } from "./lib/focus";
 import { stepHistory, useChannelHistory } from "./lib/history";
 import { useHoverBarEscape } from "./lib/hoverbar";
+import type { SessionState } from "./lib/types";
 import {
   closeModal,
+  digestAsksBeforeLeaving,
   closeRhs,
   getState,
   mainLabel,
@@ -46,6 +49,7 @@ function useShortcuts() {
       if ((IS_MAC ? e.metaKey : e.ctrlKey) && !e.altKey && e.key === "/") {
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "shortcuts") closeModal();
         else openModal("shortcuts");
         return;
@@ -53,6 +57,7 @@ function useShortcuts() {
       // Windows et Linux : « Réglages » à Ctrl+, comme ⌘, dans le menu du Mac (#636).
       if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "," && !IS_MAC) {
         e.preventDefault();
+        if (digestAsksBeforeLeaving()) return;
         openModal("appearance");
         return;
       }
@@ -94,6 +99,7 @@ function useShortcuts() {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "switcher") closeModal();
         else openModal("switcher");
       } else if (e.metaKey !== e.ctrlKey && !e.altKey && e.key.toLowerCase() === "f") {
@@ -101,6 +107,7 @@ function useShortcuts() {
         // ensemble, ⌃⌘F, sont le plein écran du Mac (#1219).
         e.preventDefault();
         noteShortcut();
+        if (digestAsksBeforeLeaving()) return;
         if (s.modal === "switcher") closeModal();
         else openModal("switcher", s.view === "channel" ? s.channelId : null);
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "m") {
@@ -143,9 +150,69 @@ function usePageTitle() {
   }, [screen]);
 }
 
+/** Les équipes et les canaux ; en panne, la conversation reste (#1694). */
+function ChannelsZone() {
+  return (
+    <Protection
+      subject="La liste des canaux"
+      focus={focusChannelList}
+      frame={(content) => (
+        <nav className="side" id="canaux" aria-label="Canaux">
+          {content}
+        </nav>
+      )}
+    >
+      <TeamRail />
+      <Sidebar />
+    </Protection>
+  );
+}
+
+/** Le milieu de la fenêtre. Ouvrir un autre canal remet la zone. */
+function MainZone() {
+  const view = useStore((s) => s.view);
+  const channelId = useStore((s) => s.channelId);
+  const drawer = useDrawer();
+  return (
+    <Protection
+      subject={view === "channel" ? "Cette conversation" : "Cette vue"}
+      level={1}
+      watch={`${view}:${channelId}`}
+      focus={focusComposer}
+      frame={(content) => (
+        <main className="main" inert={drawer}>
+          <DrawerToggle />
+          {content}
+        </main>
+      )}
+    >
+      <Main />
+    </Protection>
+  );
+}
+
+/** Le panneau de droite : en ouvrir un autre remet la zone, et il peut se fermer. */
+function PanelZone() {
+  const watch = useStore((s) => panelKey(s.rhs));
+  const drawer = useDrawer();
+  return (
+    <Protection
+      subject="Ce panneau"
+      watch={watch}
+      close={{ label: "Fermer le panneau", run: closeRhs }}
+      frame={(content) => (
+        <aside className="rhs" aria-label="Panneau en erreur" inert={drawer}>
+          {content}
+        </aside>
+      )}
+    >
+      <RightPanel />
+    </Protection>
+  );
+}
+
 export default function App() {
   const session = useStore((s) => s.session);
-  const drawer = useDrawer();
   useShortcuts();
   useChannelHistory();
   useHoverBarEscape();
@@ -157,6 +224,17 @@ export default function App() {
     void start().then((probing) => probing || startUpdateChecks());
   }, []);
 
+  // Sous les effets ci-dessus : « Réessayer » ne relance pas le démarrage.
+  return (
+    <AppProtection watch={session.kind}>
+      <Screen session={session} />
+    </AppProtection>
+  );
+}
+
+/** L’écran de la session : l’ouverture, la connexion, puis les conversations. */
+function Screen({ session }: { session: SessionState }) {
+  const drawer = useDrawer();
   switch (session.kind) {
     case "loading":
       return <LoadingScreen />;
@@ -173,12 +251,11 @@ export default function App() {
     case "ready":
       return (
         <div className={drawer ? "app drawer-open" : "app"}>
-          <TeamRail />
-          <Sidebar />
+          <ChannelsZone />
           {/* Fenêtre très étroite : un clic à côté du tiroir le referme. */}
           {drawer && <div className="side-scrim" onClick={() => closeDrawer()} />}
-          <Main />
-          <RightPanel />
+          <MainZone />
+          <PanelZone />
           <Modals />
           <RecoveryDialog />
           <Toast />

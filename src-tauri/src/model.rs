@@ -1,5 +1,7 @@
 //! Données envoyées à l'interface (sérialisées en JSON, champs en camelCase).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// État de la session, piloté par le moteur Matrix.
@@ -29,7 +31,8 @@ pub enum SessionState {
     /// Connecté, première synchronisation en cours.
     Syncing { user_id: String },
     /// Cette session doit être déverrouillée avec la clé de récupération.
-    NeedsRecovery { user_id: String, error: Option<String> },
+    /// `other_server` : comme pour `Ready`, l'écran ne parle pas de Tchap (#1726).
+    NeedsRecovery { user_id: String, error: Option<String>, other_server: bool },
     /// Prêt.
     /// `keys_missing` : le compte a une sauvegarde des clés que cet appareil
     /// ne sait pas ouvrir (#551) ; la clé de récupération y donne accès.
@@ -57,10 +60,13 @@ pub struct SasEmoji {
     pub description: String,
 }
 
-/// Étape de la vérification de cette session depuis un autre appareil.
+/// Étape d'une vérification entre cette session et un autre appareil du compte.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "stage", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum VerificationUpdate {
+    /// Demande reçue d'un autre appareil du compte (#1725) : à accepter ou refuser ici.
+    /// Le nom est celui que cet appareil se donne.
+    Received { device: String },
     /// Demande envoyée : à accepter sur un autre appareil.
     Requested,
     /// Demande acceptée : la comparaison se prépare.
@@ -160,6 +166,10 @@ pub struct Channel {
     pub mentions: u64,
     /// Fils qui ont des réponses non lues (racines).
     pub unread_threads: Vec<String>,
+    /// Heure de la dernière réponse non lue de chacun de ces fils, par racine :
+    /// l'interface marque un canal dont un fil a reçu une réponse depuis la
+    /// dernière visite (#1740). Un fil gardé pour une modification seule n'y est pas.
+    pub unread_thread_ts: BTreeMap<String, u64>,
     pub favourite: bool,
     pub low_priority: bool,
     /// Réglage des notifications propre au canal, rangé dans les règles de
@@ -499,6 +509,10 @@ pub struct PinsUpdate {
     /// L'utilisateur peut épingler et désépingler (droit d'envoyer
     /// `m.room.pinned_events` : les administrateurs, par défaut sur Tchap).
     pub can_pin: bool,
+    /// La lecture est finie : chaque message épinglé connu du salon est dans
+    /// `items`. Faux tant qu'il en manque un : le SDK charge la liste en tâche
+    /// de fond, et la première qu'il rend est vide (#1382).
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -591,7 +605,7 @@ pub struct Account {
 }
 
 /// Personne trouvée dans l'annuaire Tchap, ou par son adresse e-mail.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     /// Identifiant Matrix ; absent pour une adresse e-mail sans compte Tchap.

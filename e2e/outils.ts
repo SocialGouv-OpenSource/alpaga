@@ -27,7 +27,9 @@ export const test = base.extend<Options & Clavier>({
   // Tout `tap` attend d'abord l'écran immobile (#796), dès la première page de chaque essai,
   // et dit ensuite s'il a duré assez pour que l'app y voie un appui long (#889).
   page: async ({ page }, use) => {
-    await page.addInitScript(rendreMuet);
+    // Sur le contexte : une fenêtre ouverte par la page est muette aussi (#1633). Ses scripts
+    // passent avant ceux de la page.
+    await page.context().addInitScript(rendreMuet);
     await page.addInitScript(noterLesTouchers);
     tapImmobile(page);
     await use(page);
@@ -103,18 +105,24 @@ export function silence(secondes: number): string {
   return btoa(Array.from(octets, (o) => String.fromCharCode(o)).join(""));
 }
 
-/** Le texte de `element` est coupé : par des points de suspension, un cadre trop court, ou le bord de l'écran (#1485). */
+/**
+ * Le texte de `element` est coupé : par des points de suspension, un cadre trop court, ou le bord
+ * de l'écran (#1485). Un texte plus haut qu'une zone qui défile, ou hors de sa vue, ne l'est pas :
+ * il s'y parcourt (#1639). C'est alors cette zone qui doit tenir dans les cadres suivants.
+ */
 export const coupe = (element: Locator) =>
   element.evaluate((el) => {
     const texte = document.createRange();
     texte.selectNodeContents(el);
     const t = texte.getBoundingClientRect();
+    let { top: haut, bottom: bas } = t;
     if (t.left < -1 || t.right > innerWidth + 1) return true;
     for (let e: Element | null = el; e && e !== document.body; e = e.parentElement) {
       const cadre = e.getBoundingClientRect();
       const { overflowX, overflowY } = getComputedStyle(e);
       if (overflowX !== "visible" && (t.left < cadre.left - 1 || t.right > cadre.right + 1)) return true;
-      if (/hidden|clip/.test(overflowY) && (t.top < cadre.top - 1 || t.bottom > cadre.bottom + 1)) return true;
+      if (/hidden|clip/.test(overflowY) && (haut < cadre.top - 1 || bas > cadre.bottom + 1)) return true;
+      if (/auto|scroll/.test(overflowY)) ({ top: haut, bottom: bas } = cadre);
     }
     return false;
   });
@@ -229,12 +237,20 @@ function noterLesTouchers() {
  *   touché (des essais le lisent), et `.volume` garde la valeur voulue (d'autres
  *   la lisent) : seul le volume réel, celui qui sort, est forcé à zéro.
  * - Web Audio : ce qui est relié à la sortie (`AudioDestinationNode`) passe par un
- *   gain nul ; un oscillateur relié à un flux (faux micro) garde son signal.
+ *   gain nul ; un oscillateur relié à un flux (faux micro) garde son signal. Débrancher
+ *   de la sortie débranche de ce gain.
+ * - Synthèse vocale du navigateur : rien n'est lu, mais le début et la fin arrivent.
+ *   `cancel()` n'arrête pas cette fausse lecture, qui finit aussitôt.
  *
  * `e2e/coque/outils.ts` la reprend telle quelle : fonction autonome, sans
  * référence extérieure, car `addInitScript` la sérialise. `sans-son.spec.ts` la garde.
  */
 export function rendreMuet() {
+  // Une seule fois par fenêtre : posée deux fois, elle prendrait sa propre sourdine pour le volume réel.
+  const fenetre = window as unknown as { __muette?: true };
+  if (fenetre.__muette) return;
+  fenetre.__muette = true;
+
   // Web Audio : un gain nul devant les haut-parleurs. Le dernier gain posé est
   // exposé (`__gainVersSortie`) pour que l'essai de la garde le vérifie sans jouer.
   const noeud = window.AudioNode;
@@ -242,18 +258,39 @@ export function rendreMuet() {
   if (noeud && sortie) {
     const connecter = noeud.prototype.connect;
     const versNoeud = connecter as (this: AudioNode, cible: AudioNode, sortie?: number, entree?: number) => AudioNode;
+    // Le gain nul de chaque nœud relié à la sortie, pour l'en débrancher.
+    const gains = new WeakMap<AudioNode, GainNode>();
     noeud.prototype.connect = function (this: AudioNode, ...args: [AudioNode | AudioParam, number?, number?]) {
       const cible = args[0];
       if (cible instanceof sortie) {
-        const gain = cible.context.createGain();
-        gain.gain.value = 0;
-        versNoeud.call(gain, cible);
-        versNoeud.call(this, gain);
+        let gain = gains.get(this);
+        if (!gain) {
+          gain = cible.context.createGain();
+          gain.gain.value = 0;
+          versNoeud.call(gain, cible);
+          gains.set(this, gain);
+        }
+        versNoeud.call(this, gain, args[1] ?? 0);
         (window as unknown as { __gainVersSortie?: GainNode }).__gainVersSortie = gain;
         return cible;
       }
       return (connecter as (...a: [AudioNode | AudioParam, number?, number?]) => AudioNode).apply(this, args);
     } as typeof connecter;
+    // Jamais relié à la sortie : le navigateur refuse, comme il le ferait sans la sourdine.
+    const debrancher = noeud.prototype.disconnect as (this: AudioNode, ...args: unknown[]) => void;
+    noeud.prototype.disconnect = function (this: AudioNode, ...args: unknown[]) {
+      const gain = args[0] instanceof sortie ? gains.get(this) : undefined;
+      return debrancher.apply(this, gain ? [gain, ...args.slice(1)] : args);
+    } as typeof noeud.prototype.disconnect;
+  }
+
+  // Synthèse vocale : ni élément de la page ni Web Audio, elle sort par le système.
+  if (window.SpeechSynthesis) {
+    window.SpeechSynthesis.prototype.speak = function (utterance: SpeechSynthesisUtterance) {
+      setTimeout(() => {
+        for (const type of ["start", "end"]) utterance.dispatchEvent(new SpeechSynthesisEvent(type, { utterance }));
+      });
+    };
   }
 
   // <audio>/<video> et new Audio() : volume de sortie nul, `muted` et `.volume` intacts.

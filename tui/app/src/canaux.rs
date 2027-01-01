@@ -59,6 +59,8 @@ pub struct Canal {
     pub topic: String,
     /// L'autre personne d'une conversation privée.
     pub peer: Option<String>,
+    /// Les adresses publiques du canal, la principale d'abord.
+    pub aliases: Vec<String>,
     /// Qui invite dans une équipe, si l'invitation le dit.
     pub inviter: Option<String>,
     pub unread: bool,
@@ -96,7 +98,7 @@ impl Canal {
         self.kind == EQUIPE
     }
 
-    fn dans(&self, equipe: &str) -> bool {
+    pub(crate) fn dans(&self, equipe: &str) -> bool {
         self.direct()
             || self.est_une_equipe()
             || if equipe == AUTRES { self.team_ids.is_empty() } else { self.team_ids.iter().any(|t| t == equipe) }

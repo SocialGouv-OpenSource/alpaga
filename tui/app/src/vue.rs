@@ -47,8 +47,19 @@ fn sans_commande_de_sens(ecran: &mut Buffer) {
 fn ecran(frame: &mut Frame, appli: &Appli) {
     // Un avis se lit en entier : il prend les lignes qu'il lui faut, trois au plus.
     let bas = appli.avis.as_ref().map_or(1, |a| repliees(&Line::from(a.as_str()), frame.area().width).min(3));
-    let [titre, corps, aide] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(bas)]).areas(frame.area());
+    // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
+    let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
+    let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
+    let [titre, corps, coupure, aide] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(place),
+        Constraint::Length(bas),
+    ])
+    .areas(frame.area());
+    if let Some(panne) = panne {
+        frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
+    }
     let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
     entete.extend(crate::gardes::entete(appli));
     if appli.silence {
@@ -92,7 +103,9 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
             pret(frame, corps, appli, user_id, display_name, *verified);
             aide_message = aide_du_message(appli);
             match appli.zone {
-                _ if appli.fils.is_some() => "Entrée : ouvrir le fil   ↑ ↓ : choisir   Échap : fermer les fils",
+                _ if appli.fils.is_some() => {
+                    "Entrée : ouvrir le fil   ↑ ↓ : choisir   Tab : équipe   Échap : fermer les fils"
+                }
                 _ if appli.gardes.is_some() => {
                     if cfg!(target_os = "macos") {
                         "Entrée : ouvrir   fn+⌫ : retirer   ↑ ↓ : choisir   Échap : fermer"
@@ -118,14 +131,21 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                 _ if !appli.propositions().is_empty() => {
                     "Entrée ou Tab : insérer   ↑ ↓ : choisir   Échap : fermer la liste"
                 }
-                _ if appli.edition.is_some() => "Entrée : enregistrer la modification   Échap : annuler",
-                _ if appli.cite().is_some() => "Entrée : envoyer la réponse   Échap : ne plus citer ce message",
+                _ if appli.edition.is_some() => {
+                    "Entrée : enregistrer la modification   Ctrl+J : à la ligne   Échap : annuler"
+                }
+                _ if appli.cite().is_some() => {
+                    "Entrée : envoyer la réponse   Ctrl+J : à la ligne   Échap : ne plus citer"
+                }
                 _ if appli.en_main().is_some() => &aide_message,
+                _ if appli.brouillon.contains('\n') => {
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : changer de ligne   Ctrl+U : effacer   Échap : retour"
+                }
                 Zone::Canal => {
-                    "Entrée : envoyer   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
-                    "Entrée : répondre dans le fil   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
+                    "Entrée : répondre dans le fil   Ctrl+J : à la ligne   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
                 }
             }
         }
@@ -185,6 +205,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::sondages::dessiner_la_creation(frame, creation);
     } else if let Some(cloture) = &appli.cloture {
         crate::sondages::dessiner_la_cloture(frame, cloture);
+    } else if let Some(adresses) = &appli.adresses {
+        crate::adresses::dessiner(frame, adresses);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
     } else if let Some(inviter) = &appli.inviter {
@@ -606,24 +628,34 @@ pub(crate) fn nom_du_canal(appli: &Appli, room_id: &str) -> String {
     appli.salons.canal(room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal inconnu".to_owned())
 }
 
-/// La vue « Fils » (#930) : les fils où l'on participe, non lus d'abord.
+/// La vue « Fils » (#930) : les fils où l'on participe dans l'équipe ouverte
+/// (#1650), non lus d'abord.
 fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
-    if liste.fils.is_empty() {
+    let equipe = appli.equipe_des_fils().map(|e| format!(" : {}", e.name)).unwrap_or_default();
+    let ailleurs = appli.equipes_aux_fils_non_lus();
+    let bord = |titre: String| {
+        let bord = Block::default().borders(Borders::ALL).title(format!(" {titre} "));
+        if ailleurs.is_empty() {
+            return bord;
+        }
+        bord.title_bottom(Line::from(format!(" ● Non lus aussi : {} ", ailleurs.join(", ")).bold()))
+    };
+    let affiches = appli.fils_affiches();
+    if affiches.is_empty() {
         let etat = if !liste.recue || liste.en_cours {
-            "Recherche des fils où vous participez…"
+            "Recherche des fils où vous participez…".to_owned()
         } else {
-            "Aucun fil : vous n’avez répondu dans aucun fil, et aucun de vos messages n’en a."
+            appli.aucun_fil()
         };
         frame.render_widget(
-            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(cadre("Fils")),
+            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(bord(format!("Fils{equipe}"))),
             zone,
         );
         return;
     }
     let largeur = usize::from(zone.width.saturating_sub(6)).max(10);
     let maintenant = Local::now();
-    let elements: Vec<ListItem> = liste
-        .fils
+    let elements: Vec<ListItem> = affiches
         .iter()
         .map(|f| {
             let n = f.root.thread.as_ref().map_or(0, |t| t.count);
@@ -642,12 +674,12 @@ fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
             ])
         })
         .collect();
-    let titre = if liste.en_cours { "Fils (recherche en cours…)" } else { "Fils" };
+    let titre = format!("Fils{equipe}{}", if liste.en_cours { " (recherche en cours…)" } else { "" });
     let liste_w = List::new(elements)
-        .block(cadre(titre))
+        .block(bord(titre))
         .highlight_symbol("› ")
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    let mut choix = ListState::default().with_selected(Some(liste.choisi));
+    let mut choix = ListState::default().with_selected(Some(liste.choisi.min(affiches.len() - 1)));
     frame.render_stateful_widget(liste_w, zone, &mut choix);
 }
 
@@ -780,8 +812,17 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     frame.render_widget(bloc, zone);
     let bandeau = appli.bandeau_autour(vue).or_else(|| appli.bandeau(vue));
     let place = bandeau.as_ref().map_or(0, |l| repliees(l, interieur.width));
+    // La saisie grandit avec le texte (#1766), jusqu'à un tiers de l'écran, son bord compris.
+    let ecrite = actif.then(|| {
+        let largeur = usize::from(interieur.width);
+        appli.largeur_de_saisie.set(largeur);
+        let hauteur = usize::from(frame.area().height / 3).saturating_sub(1);
+        crate::curseur::saisie(&appli.brouillon, appli.curseur(), largeur, hauteur)
+    });
+    let rangees = ecrite.as_ref().map_or(1, |s| u16::try_from(s.rangees.len()).unwrap_or(1));
     let [annonce, haut, bas] =
-        Layout::vertical([Constraint::Length(place), Constraint::Min(1), Constraint::Length(2)]).areas(interieur);
+        Layout::vertical([Constraint::Length(place), Constraint::Min(1), Constraint::Length(rangees + 1)])
+            .areas(interieur);
     if let Some(bandeau) = bandeau {
         frame.render_widget(Paragraph::new(bandeau).wrap(Wrap { trim: false }), annonce);
     }
@@ -800,29 +841,24 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
         "Message".to_owned()
     };
     let mut saisie = Block::default().borders(Borders::TOP).title(format!(" {consigne} "));
-    if let Some(qui) = appli.qui_ecrit(&vue.room_id).filter(|_| vue.thread_root.is_none()) {
-        saisie = saisie.title(Line::from(format!(" {qui} ").italic()).right_aligned());
+    if let Some(texte) = appli.a_dire_sur_la_saisie(&vue.room_id, vue.thread_root.as_deref()) {
+        saisie = saisie.title(Line::from(format!(" {texte} ").italic()).right_aligned());
     }
     let zone_saisie = saisie.inner(bas);
     frame.render_widget(saisie, bas);
-    if actif {
-        // La fin du brouillon, s'il dépasse la largeur.
-        let place = usize::from(zone_saisie.width.saturating_sub(1)).max(1);
-        let total = appli.brouillon.chars().count();
-        let fin = appli.brouillon.char_indices().skip(total.saturating_sub(place));
+    if let Some(ecrite) = ecrite {
         // Une personne citée est en couleur : elle sera prévenue (#1118).
         let citees = appli.edition.as_ref().map_or(&appli.citees, |e| &e.citees);
         let places = crate::citations::places(&appli.brouillon, citees);
-        let visible: Vec<Span> = fin
-            .map(|(i, c)| {
-                // Sur une seule ligne : un retour à la ligne se montre par « ⏎ ».
-                let c = Span::raw(if c == '\n' { '⏎' } else { c }.to_string());
-                if places.iter().any(|p| p.contains(&i)) { c.cyan().bold() } else { c }
-            })
-            .collect();
-        let colonne = u16::try_from(visible.len()).unwrap_or(0);
-        frame.render_widget(Paragraph::new(Line::from(visible)), zone_saisie);
-        frame.set_cursor_position((zone_saisie.x + colonne, zone_saisie.y));
+        let montrer = |(i, signe)| {
+            let signe = Span::raw(signe);
+            if places.iter().any(|p| p.contains(&i)) { signe.cyan().bold() } else { signe }
+        };
+        let visible: Vec<Line> =
+            ecrite.rangees.into_iter().map(|r| r.into_iter().map(montrer).collect::<Line>()).collect();
+        let case = |n: usize| u16::try_from(n).unwrap_or(0);
+        frame.render_widget(Paragraph::new(visible), zone_saisie);
+        frame.set_cursor_position((zone_saisie.x + case(ecrite.colonne), zone_saisie.y + case(ecrite.rangee)));
         crate::mentionner::dessiner(frame, haut, appli);
     }
 }
@@ -850,6 +886,12 @@ fn aide_du_message(appli: &Appli) -> String {
     if message.transferable() {
         touches.push("t : transférer");
     }
+    if message.a_un_lien() {
+        touches.push("o : ouvrir le lien");
+    }
+    if message.copiable() {
+        touches.push("c : copier");
+    }
     if let Some(epingler) = appli.epinglage() {
         touches.push(if epingler { "p : épingler" } else { "p : retirer des épinglés" });
     }
@@ -870,7 +912,7 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
     }
     if message.gardable() {
-        touches.extend(["g : enregistrer", "r : rappel"]);
+        touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
     }
     touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
     touches.join("   ")
@@ -962,7 +1004,7 @@ mod tests {
         assert!(ecran(&appli).contains("e : modifier"), "{}", ecran(&appli));
         appli.touche(KeyEvent::from(KeyCode::Char('e')));
         let vu = ecran(&appli);
-        assert!(vu.contains("Modifier le message") && vu.contains("Bonjour⏎à tous"), "{vu}");
+        assert!(vu.contains("Modifier le message") && vu.matches("à tous").count() == 2, "{vu}");
         appli.touche(KeyEvent::from(KeyCode::Esc));
         appli.touche(KeyEvent::from(KeyCode::Delete));
         let vu = ecran(&appli);
@@ -1101,6 +1143,43 @@ mod tests {
             assert!(vu.contains(effet), "« {effet} » absent");
         }
         assert!(vu.contains("Une touche pour fermer"));
+    }
+
+    /// Chaque saisie donne la touche qui va à la ligne partout (#1835) : le
+    /// Terminal du Mac, sans réglage, prend Alt+Entrée pour Entrée, qui envoie.
+    #[test]
+    fn aide_de_la_saisie() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut appli = Appli::new();
+        appli.recevoir("session", r#"{"kind": "ready", "userId": "@agent:exemple.fr", "displayName": "Agent"}"#);
+        appli.recevoir("rooms", r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}]}"#);
+        appli.touche(KeyCode::Enter.into());
+        let timeline =
+            r#"{"roomId": "!a", "items": [{"id": "m", "eventId": "$m", "kind": "text", "body": "x", "own": true}]}"#;
+        appli.recevoir("timeline", timeline);
+        let verifier = |appli: &Appli, entree: &str| {
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|frame| dessiner(frame, appli)).unwrap();
+            let vu: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+            assert!(vu.contains(&format!("Entrée : {entree}   Ctrl+J : à la ligne")) && !vu.contains("Alt+"), "{vu}");
+        };
+        verifier(&appli, "envoyer");
+        appli.coller("un\ndeux");
+        verifier(&appli, "envoyer");
+        appli.touche(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+
+        appli.touche(KeyCode::Up.into());
+        appli.touche(KeyCode::Char('a').into());
+        verifier(&appli, "envoyer la réponse");
+        appli.touche(KeyCode::Esc.into());
+        appli.touche(KeyCode::Up.into());
+        appli.touche(KeyCode::Char('e').into());
+        verifier(&appli, "enregistrer la modification");
+        appli.touche(KeyCode::Esc.into());
+        appli.touche(KeyCode::Up.into());
+        appli.touche(KeyCode::Enter.into());
+        assert_eq!(appli.zone, Zone::Fil);
+        verifier(&appli, "répondre dans le fil");
     }
 
     #[test]

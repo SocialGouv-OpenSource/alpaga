@@ -1,0 +1,87 @@
+# Rapports d'erreur : le serveur Sentry
+
+Cette page dit où arrivent les rapports d'erreur d'Alpaga, qui les lit, et quoi faire d'une alerte.
+
+**Aujourd'hui, aucune version d'Alpaga n'envoie de rapport.** L'envoi se construit dans #1690. Il reste éteint pour les agents tant que le responsable du projet n'a pas décidé de l'allumer.
+
+## Où regarder
+
+Le serveur est celui de la Fabrique des ministères sociaux : <https://sentry.fabrique.social.gouv.fr>.
+
+| Projet | Apps |
+| --- | --- |
+| `alpaga-bureau` | Mac, Windows, Linux |
+| `alpaga-telephone` | iPhone, Android |
+| `alpaga-terminal` | `alpaga-tui` |
+| `alpaga-essai` | les versions d'essai de toutes les apps, et les rapports fabriqués |
+
+Les versions publiées ont un projet par famille d'app, pas par système ni par équipe : les apps d'une famille ont le même code, et une même erreur y ferait sinon plusieurs entrées. Le système se choisit avec le filtre `os.name`.
+
+Un rapport ne dit pas s'il vient d'une version d'essai : c'est l'adresse d'envoi, choisie à la construction, qui le range dans `alpaga-essai`. Les filtres d'environnement de Sentry ne servent donc pas. Les rapports de type « Essai… » dans les trois autres projets datent de l'installation.
+
+## Qui a accès
+
+L'équipe `alpaga` de Sentry, et les propriétaires de l'organisation, qui voient tous les projets. Un responsable du projet ajoute quelqu'un à l'équipe ; une demande d'accès d'un compte inconnu se refuse.
+
+L'adresse d'envoi d'un projet (son DSN) ne s'écrit ni dans le dépôt, ni dans un ticket, ni dans une PR.
+
+## Ce qu'un rapport contient
+
+Une liste fermée : le type de l'erreur, sa place dans notre code, la version d'Alpaga, le système et sa version, l'architecture, l'heure.
+
+Tout le reste est une anomalie, même s'il paraît anodin : un message d'erreur libre, un nom de fichier ou un dossier du poste, une adresse web, un identifiant. Voir « Une donnée personnelle est arrivée ».
+
+## Réglages du serveur
+
+Le tri se fait dans le moteur, avant l'envoi. Le serveur n'est qu'un second filet. Les quatre projets ont les mêmes réglages :
+
+- l'adresse IP n'est pas gardée. Vérifié le 30/12/2026 sur chacun, avec un rapport qui demandait au serveur de la noter ;
+- les adresses e-mail, les identifiants Matrix et le nom d'utilisateur contenu dans un chemin sont retirés des textes, des étiquettes et des chemins de fichiers ;
+- la personne (`user`) et le nom du poste (`server_name`) sont vidés.
+
+**Le champ `transaction` n'est pas nettoyé** par ce serveur, malgré la règle : le moteur ne doit jamais le remplir. Vérifié le 30/12/2026 avec un rapport fabriqué, aux identifiants fictifs.
+
+Un réglage modifié met quelques minutes à s'appliquer. L'essayer d'abord dans `alpaga-essai`, avec un rapport fabriqué, puis le reporter sur les autres projets.
+
+La durée de conservation ne se règle pas par projet : elle vaut pour tout le serveur. Les 30 jours voulus sont à demander à l'équipe qui le tient, avant l'allumage pour les agents.
+
+## Alertes
+
+Une alerte par projet, « Erreur nouvelle, revenue ou en hausse ». Elle écrit à l'équipe `alpaga` quand :
+
+- une erreur apparaît pour la première fois ;
+- une erreur marquée comme résolue revient ;
+- une même erreur dépasse 50 rapports en un jour. Ce seuil est à revoir après la première version qui envoie des rapports.
+
+La durée est d'un jour, pas d'une heure : un rapport porte l'heure de l'erreur, mais ne part qu'au lancement suivant de l'app. Sur une heure, une hausse arrivée en retard ne déclenche rien. Au-delà d'un jour, après un week-end par exemple, c'est le passage quotidien qui la voit.
+
+Pour une même erreur, un message toutes les trois heures au plus. Les trois cas ont été éprouvés le 30/12/2026 dans `alpaga-essai`.
+
+**Une erreur, c'est un type, un fichier et une ligne.** Le moteur le demande au serveur (`fingerprint`) : deux plantages d'un même fichier à deux lignes différentes font deux erreurs, et le second déclenche l'alerte « nouvelle ». En retour, un plantage déjà connu dont la ligne a bougé d'une version à l'autre arrive comme une erreur nouvelle : avant de créer un ticket, chercher le même type et le même fichier. De même pour une erreur de la page, dont le nom de fichier change à chaque construction.
+
+## Quoi faire d'une alerte
+
+1. **Lire les rapports**, pas seulement le dernier : le type, la place dans le code, les versions et les systèmes touchés, le nombre de rapports.
+2. **Regarder le projet.** Dans `alpaga-essai`, rien à faire si l'essai est attendu.
+3. **Chercher un ticket existant**, ouvert ou fermé, sur le même type d'erreur et la même place dans le code.
+4. **Sinon, créer le ticket**, un par défaut. Il est public : y écrire avec ses mots le type, la place dans le code, les versions, les systèmes et le nombre de rapports. Ne rien coller d'un rapport.
+5. **Prévenir tout de suite** l'équipe principale si l'app plante au lancement ou si beaucoup de postes sont touchés.
+6. **Une fois le correctif fusionné**, marquer l'erreur comme résolue dans la prochaine version. Si elle revient, Sentry prévient de nouveau.
+
+Un défaut de sécurité ne va pas dans un ticket public : `SECURITY.md` dit comment le signaler.
+
+## Une donnée personnelle est arrivée
+
+1. **Couper la réception** du projet : dans ses réglages, « Client Keys (DSN) », désactiver la clé. Les apps continuent de marcher ; leurs rapports sont refusés.
+2. **Prévenir en privé** un responsable du dépôt. Dire quel projet et quel champ, sans recopier la donnée.
+3. **Effacer** les rapports en cause : c'est le responsable du projet qui le décide.
+4. **Corriger le filtre du moteur**, avec un essai qui échoue sans la correction.
+5. **Rouvrir la réception avec une nouvelle clé**, donnée à la seule version corrigée. L'ancienne clé reste coupée : les versions fautives déjà installées continuent de s'en servir.
+
+## Le passage quotidien
+
+Une fois par jour, et le jour de chaque version publiée :
+
+- les erreurs nouvelles, et celles qui reviennent après un correctif ;
+- le nombre de rapports, comparé à la veille et à la version précédente ;
+- le contenu de quelques rapports, champ par champ : rien hors de la liste fermée.

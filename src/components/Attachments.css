@@ -63,6 +63,33 @@ html.mobile .attach-acts {
   font-size: 12px;
   color: var(--muted);
 }
+/* Sous l’image : la flèche qui la replie (#1774), puis son nom et sa taille. Une cible de
+   24 px, sans hauteur de plus que la ligne. */
+.msg-image-foot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.msg-image-fold {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -3px 0 -3px -6px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+.msg-image-fold:hover {
+  background: var(--hover);
+  color: var(--text-2);
+}
+.msg-image-fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
 
 /* Fichier : une carte avec le type, le nom et la taille. */
 .attachment {
@@ -156,6 +183,12 @@ html.mobile .attach-acts {
   gap: 10px;
   padding: max(10px, env(safe-area-inset-top)) 12px 10px;
 }
+/* Mac (#1738) : la visionneuse couvre la barre du haut, mais les boutons de la fenêtre restent
+   dessinés par-dessus. Le bandeau commence donc après eux (84 px, comme .topbar-lights), et
+   l’avatar se centre à leur hauteur. */
+.has-topbar .viewer-bar {
+  padding: 4px 12px 10px 84px;
+}
 .viewer-who {
   flex: 1;
   min-width: 0;
@@ -182,6 +215,9 @@ html.mobile .attach-acts {
   flex: 1;
   min-height: 0;
   display: grid;
+  /* Une case à la taille de la scène, jamais à celle de l’image (#1738) : sans elle, la rangée
+     grandit avec une image haute, et son max-height de 100 % ne la réduit plus. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 8px 24px 32px;
 }
