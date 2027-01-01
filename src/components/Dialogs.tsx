@@ -1793,7 +1793,7 @@ function HoursSetting({
 }) {
   const id = useId();
   const toggle = (day: number) => {
-    const days = hours.days.includes(day) ? hours.days.filter((d) => d !== day) : [...hours.days, day].sort();
+    const days = hours.days.includes(day) ? hours.days.filter((d) => d !== day) : [...hours.days, day].sort((a, b) => a - b);
     // Il en reste toujours un : pour ne plus rien recevoir, la première case coupe tout.
     if (days.length) onChange({ ...hours, days });
   };
