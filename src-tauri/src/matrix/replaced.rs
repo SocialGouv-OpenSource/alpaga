@@ -121,6 +121,7 @@ pub(super) fn set_aside(client: &Client, channels: &mut Vec<Channel>) -> Vec<Cha
                     unread_count: 0,
                     mentions: 0,
                     unread_threads: Vec::new(),
+                    unread_thread_ts: Default::default(),
                     ..channel.clone()
                 });
                 false
