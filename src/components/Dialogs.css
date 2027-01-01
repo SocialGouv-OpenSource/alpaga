@@ -94,6 +94,39 @@
   padding-bottom: 20px;
 }
 
+/* « Me prévenir seulement à ces heures » (#1813), sous sa case. */
+.notify-hours {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 40px;
+}
+.notify-hours fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.notify-hours fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.notify-hours .field-hint {
+  margin: 0;
+}
+.notify-hours-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.notify-hours-range .field {
+  width: auto;
+}
+
 /* Diagnostic des notifications push (#681) : replié, sous la mise à jour. */
 .about-pushers {
   align-self: stretch;

@@ -552,6 +552,18 @@ export interface NotificationPrefs {
    * renvoyé.
    */
   ownSound: boolean;
+  /** « Me prévenir seulement à ces heures » (#1813) ; absent : jamais réglé. */
+  hours?: NotifyHours | null;
+}
+
+/** Les jours et les heures où cet appareil prévient (#1813) ; en dehors, ni bannière ni son. */
+export interface NotifyHours {
+  enabled: boolean;
+  /** Du lundi (1) au dimanche (7) : le jour où la plage commence. */
+  days: number[];
+  /** « HH:MM », heure de l’appareil. Une fin avant le début, ou égale, est le lendemain. */
+  from: string;
+  to: string;
 }
 
 /** Un son choisi pour les bannières (#993) : son nom et son type. */

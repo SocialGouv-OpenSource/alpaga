@@ -5,7 +5,7 @@ import { IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo,
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
 import { usePeople } from "../components/usePeople";
-import { fold, formatRelative, plainPreview, plural } from "../lib/format";
+import { fold, formatRelative, plainPreview, plural, quietText } from "../lib/format";
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
 import { nameScore } from "../lib/search";
 import {
@@ -213,7 +213,8 @@ export function AccountTab() {
   const mode = useStore((s) => s.mode);
   const saved = useStore((s) => s.saved.length);
   const reminders = useStore((s) => s.reminders.length);
-  const quiet = useStore((s) => s.doNotDisturb);
+  const asked = useStore((s) => s.doNotDisturb !== null);
+  const quiet = useStore((s) => s.quiet);
   const drafts = useStore((s) => draftList(s).length);
   if (session.kind !== "ready") return null;
   return (
@@ -228,6 +229,7 @@ export function AccountTab() {
           <Avatar id={session.userId} name={session.displayName} size={64} avatar={session.avatar} />
           <div className="m-profile-name">{session.displayName}</div>
           <div className="m-profile-id">{mode === "demo" ? "Mode démo : données fictives" : session.userId}</div>
+          {quiet && <div className="m-profile-id">{quietText(quiet)}</div>}
         </div>
         <div className="m-group" role="list">
           <Item icon={<IconUser size={20} />} label="Mon compte" onClick={() => openModal("account")} />
@@ -238,8 +240,8 @@ export function AccountTab() {
           {/* « Ne pas déranger » (#645) : la durée au choix, puis l’arrêt, comme dans le menu du compte du bureau (#959). */}
           <Item
             icon={<IconBellOff size={20} />}
-            label={quiet ? "Arrêter «\u00a0Ne pas déranger\u00a0»" : "Ne pas déranger"}
-            onClick={() => (quiet ? void stopDoNotDisturb() : openModal("do-not-disturb"))}
+            label={asked ? "Arrêter «\u00a0Ne pas déranger\u00a0»" : "Ne pas déranger"}
+            onClick={() => (asked ? void stopDoNotDisturb() : openModal("do-not-disturb"))}
           />
           <Item icon={<IconContrast size={20} />} label="Apparence" onClick={() => openModal("appearance")} />
           <Item

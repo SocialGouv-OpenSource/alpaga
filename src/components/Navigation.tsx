@@ -5,7 +5,7 @@ import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { unreadDigests } from "../lib/digest";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
-import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
+import { colorFor, initials, plural, quietText } from "../lib/format";
 import {
   channelById,
   announce,
@@ -143,13 +143,14 @@ export function TeamRail() {
 function UserMenu() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
-  const quiet = useStore((s) => s.doNotDisturb);
+  const quiet = useStore((s) => s.quiet);
+  const asked = useStore((s) => s.doNotDisturb !== null);
   const digestAvailable = useStore((s) => s.digest.available || s.digestUnreadable !== null);
   const { open, setOpen, ref } = useMenu();
 
   if (session.kind !== "ready") return null;
-  // « Ne pas déranger » (#645) : une marque sur l’avatar, et l’heure de fin.
-  const quietLabel = quiet ? `Ne pas déranger ${doNotDisturbEnd(quiet.until)}` : null;
+  // « Ne pas déranger » (#645) ou hors des heures choisies (#1813) : une marque sur l’avatar, et l’heure de fin.
+  const quietLabel = quiet ? quietText(quiet) : null;
   const label = [
     "Mon compte",
     !session.verified && mode === "tauri" ? "session non vérifiée" : null,
@@ -222,7 +223,7 @@ function UserMenu() {
             <IconBell />
             Notifications
           </button>
-          {quiet ? (
+          {asked ? (
             <button
               type="button"
               role="menuitem"
