@@ -84,7 +84,7 @@ async fn login(service: Service<'_>, homeserver: String) -> Result<(), String> {
 }
 
 /// Ce que l'écran de connexion propose hors Tchap (#1179) : rien, sauf si le
-/// fichier du poste le demande.
+/// fichier du poste le demande, ou dans une version d'essai.
 #[tauri::command]
 fn other_server(app: AppHandle) -> Option<autre_serveur::OtherServer> {
     autre_serveur::current(&app)
@@ -121,6 +121,12 @@ fn skip_recovery(service: Service<'_>) {
 #[tauri::command]
 async fn verification_start(service: Service<'_>) -> Result<(), String> {
     service.inner().clone().verification_start().await.map_err(fail)
+}
+
+/// « Accepter » une demande partie d'un autre appareil (#1725).
+#[tauri::command]
+fn verification_accept(service: Service<'_>) -> Result<(), String> {
+    service.verification_accept().map_err(fail)
 }
 
 #[tauri::command]
@@ -371,6 +377,13 @@ async fn toggle_reaction(
 #[tauri::command]
 async fn media_scan(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
     service.inner().clone().media_scan(event_id).await.map_err(fail)
+}
+
+/// Hors Tchap (#1724) : la personne a cliqué pour avoir la pièce jointe d'un
+/// message, que nul antivirus n'a analysée. Refusé sur Tchap.
+#[tauri::command]
+fn media_accept(service: Service<'_>, event_id: String) -> Result<matrix::antivirus::Verdict, String> {
+    service.media_accept(event_id).map_err(fail)
 }
 
 /// Image entière d'un message, après le feu vert de l'antivirus, pour la
@@ -1232,6 +1245,7 @@ pub fn run() {
             recover,
             skip_recovery,
             verification_start,
+            verification_accept,
             verification_confirm,
             verification_mismatch,
             verification_cancel,
@@ -1258,6 +1272,7 @@ pub fn run() {
             poll_end,
             toggle_reaction,
             media_scan,
+            media_accept,
             media_image,
             media_play,
             media_save,

@@ -6,7 +6,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from "vitest";
 import type { Modal } from "../lib/store";
 import type { Backend, BackendEvents, Channel, DigestConfig, DigestEntry, DigestState, Engine } from "../lib/types";
 
@@ -157,9 +157,29 @@ function DigestWindowOnly() {
 
 let host: HTMLDivElement;
 let root: Root;
-/** Les minuteries lancées pendant l'essai : aucune ne déborde sur le suivant. */
+/**
+ * Les minuteries lancées pendant un essai, dans les deux `describe` comme dans ceux à venir :
+ * chacune est arrêtée à la fin de l'essai (#1743). Un message réécrit 100 ms plus tard
+ * (`notify`, `announce`) tomberait sinon dans l'essai suivant, ou après la fin du fichier, la
+ * fenêtre de jsdom déjà démontée (« window is not defined », sur la CI de #1736).
+ */
 let timers: number[] = [];
 let timerSpy: MockInstance;
+
+beforeEach(() => {
+  timers = [];
+  const real = window.setTimeout.bind(window);
+  timerSpy = vi.spyOn(window, "setTimeout").mockImplementation(((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
+    const id = real(handler, ms, ...rest);
+    timers.push(id);
+    return id;
+  }) as typeof window.setTimeout);
+});
+// Crochet du fichier : après ceux de chaque `describe` (démontage, déconnexion), il arrête aussi ce qu'ils lanceraient.
+afterEach(() => {
+  for (const id of timers) window.clearTimeout(id);
+  timerSpy.mockRestore();
+});
 
 const flush = () => act(async () => {});
 
@@ -237,22 +257,12 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
       list.length = 0;
     }
     engine.unreadable = 0;
-    timers = [];
-    const real = window.setTimeout.bind(window);
-    timerSpy = vi.spyOn(window, "setTimeout").mockImplementation(((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
-      const id = real(handler, ms, ...rest);
-      timers.push(id);
-      return id;
-    }) as typeof window.setTimeout);
   });
 
   afterEach(async () => {
     await act(async () => root.unmount());
     host.remove();
     await act(async () => engine.events?.session({ kind: "loggedOut", error: null }));
-    // Un message réécrit 100 ms plus tard (`notify`) tomberait dans l'essai suivant : tout s'arrête ici.
-    for (const id of timers) window.clearTimeout(id);
-    timerSpy.mockRestore();
   });
 
   // ------------------------------------------------------------------ aucune clé dans la page
@@ -2074,6 +2084,23 @@ describe("le moteur de synthèse (iterion) se télécharge seul, l'accord donné
     await flush();
     // Le même élément, qui dit maintenant la fin.
     expect(document.activeElement?.textContent).toBe("Le moteur de synthèse (iterion) est téléchargé (version 1.0.0).");
+  });
+
+  it("une annonce répétée laisse sa réécriture en attente : arrêtée avec l'essai, elle ne part ni dans le suivant, ni après le fichier", async () => {
+    await start(OFFERED);
+    const dit = "Moteur de synthèse (iterion) téléchargé.";
+    await act(async () => store.setState({ spoken: null }));
+    await act(async () => store.announce(dit));
+    expect(store.getState().spoken).toBe(dit);
+    // Répétée aussitôt : la phrase s'efface, pour être réécrite 100 ms plus tard.
+    await act(async () => store.announce(dit));
+    expect(store.getState().spoken).toBeNull();
+    // Cette réécriture attend encore à la fin de l'essai (#1743) : les crochets de fin l'arrêtent.
+    // `onTestFinished` vient après eux tous ; sans l'arrêt, elle serait partie entre-temps.
+    onTestFinished(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(store.getState().spoken).toBeNull();
+    });
   });
 
   it("l'agent ailleurs dans la fenêtre : un échec ne lui prend pas le focus", async () => {

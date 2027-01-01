@@ -39,7 +39,7 @@ use super::{
     kept, lacks_model,
     model::{Batch, Cursors, Progress, RUN_DIR, Refused, Summary},
     output::{NO_TITLE, validated},
-    recipe, schedule, secret,
+    recipe, require, schedule, secret,
 };
 use crate::iterion::workflow::{self, Handle, Label, Launch, Outcome, Service};
 
@@ -235,6 +235,7 @@ impl MatrixService {
     /// `last_run`. Une erreur : pas de session, synthèse désactivée, exécution
     /// déjà en cours, exécution arrêtée.
     pub async fn digest_run_now(self: Arc<Self>) -> Result<DigestState> {
+        require(AVAILABLE)?;
         self.digest_run().await
     }
 
@@ -296,6 +297,7 @@ impl MatrixService {
     /// adresse ; la page n'en donne jamais. Ce n'est pas une exécution :
     /// aucune place n'est prise.
     pub async fn digest_models(self: Arc<Self>, base_url: String, current: String) -> Result<DigestModels> {
+        require(AVAILABLE)?;
         let base_url = checked_url(&base_url)?;
         // Abonné avant de lire la clé : un effacement qui passe ensuite arrête la liste.
         let erased = self.digest_erasures.subscribe();
@@ -404,7 +406,7 @@ impl MatrixService {
         }
         // La présence des réglages suffit : rien n'est déchiffré ici.
         let enabled = match client.state_store().get_custom_value(CONFIG_KEY).await {
-            Ok(stored) => stored.is_some(),
+            Ok(stored) => AVAILABLE && stored.is_some(),
             Err(e) => {
                 tracing::warn!("synthèse : réglages non lus à l'ouverture de la session, rythme non lancé : {e}");
                 false
