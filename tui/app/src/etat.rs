@@ -35,6 +35,7 @@ use crate::{
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
     page::{Attente, Haut},
+    panne::{self, Panne},
     partages::{self, Connus, Partages},
     saisie::Signal,
     serveurs::SERVEURS,
@@ -751,6 +752,8 @@ pub struct Appli {
     pub cloture: Option<Cloture>,
     /// Signaler aux autres qu'on écrit : coupé par défaut (#1076).
     pub signal: Signal,
+    /// La synchronisation coupée, ou qui reprend (#1764).
+    pub panne: Panne,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
     /// Inviter dans un canal : « i », ou Tab parmi les membres (#1625).
@@ -858,6 +861,7 @@ impl Appli {
             creation: None,
             cloture: None,
             signal: Signal::default(),
+            panne: Panne::default(),
             membres: None,
             partages: None,
             fichiers_connus: Connus::default(),
@@ -1051,9 +1055,20 @@ impl Appli {
             }
             return self.suivre_la_saisie(Self::ouvrir_l_attendu);
         }
+        if nom == panne::STATUT {
+            self.panne.statut(json, Instant::now());
+            return None;
+        }
+        if nom == panne::REPRISE {
+            self.panne.reprise(json, Instant::now());
+            return None;
+        }
         if nom == "session" {
             match serde_json::from_str::<Session>(json) {
                 Ok(session) => {
+                    if matches!(session, Session::LoggedOut { .. } | Session::LoggingIn { .. }) {
+                        self.panne = Panne::default();
+                    }
                     if !matches!(session, Session::LoggingIn { .. }) {
                         self.saisie.clear();
                         self.erreur = None;

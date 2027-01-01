@@ -6,7 +6,7 @@ use alpaga_moteur::MatrixService;
 use alpaga_tui::{
     etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote, Reglage},
-    liens, vue,
+    liens, panne, vue,
 };
 use anyhow::{Context, Result};
 use crossterm::{
@@ -135,6 +135,7 @@ async fn boucle(
             let _ = execute!(io::stdout(), SetTitle(&titre));
         }
         let pause = appli.signal.echeance();
+        let panne = appli.panne.echeance();
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
@@ -153,6 +154,11 @@ async fn boucle(
             // Plus de frappe depuis un moment : on n'écrit plus (#1076).
             () = tokio::time::sleep_until(pause.unwrap_or_else(Instant::now).into()), if pause.is_some() => {
                 appli.saisie_en_pause(Instant::now())
+            }
+            // Une coupure qui dure se dit, et sa cause se revoit (#1764).
+            () = tokio::time::sleep_until(panne.unwrap_or_else(Instant::now).into()), if panne.is_some() => {
+                appli.panne.avancer(Instant::now(), panne::sans_reseau);
+                None
             }
             else => break,
         };
