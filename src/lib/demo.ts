@@ -1326,6 +1326,8 @@ export function createDemoBackend(): Backend {
     });
   }
   const replies = seedReplies();
+  /** Les personnes de chaque conversation à plusieurs (#1777), dans l’ordre de leurs identifiants. */
+  const groups: Record<string, string> = { "dm-grp": "@lp:demo @sm:demo" };
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
   // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
   // quand on quitte le canal.
@@ -2474,6 +2476,14 @@ export function createDemoBackend(): Backend {
       return id;
     },
     directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
+    groupRoom: async (userIds) => Object.keys(groups).find((id) => groups[id] === [...userIds].sort().join(" ")) ?? null,
+    markGroup: async (roomId, userIds) => {
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("salon introuvable");
+      c.kind = "group";
+      groups[roomId] = [...userIds].sort().join(" ");
+      later(emitRooms);
+    },
     // Comme Element : la conversation n’existe qu’au premier message.
     startDirect: async (userId, body) => {
       await pause(500);

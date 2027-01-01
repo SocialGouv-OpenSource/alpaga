@@ -555,6 +555,16 @@ async fn direct_room(service: Service<'_>, user_id: String) -> Result<Option<Str
 }
 
 #[tauri::command]
+async fn group_room(service: Service<'_>, user_ids: Vec<String>) -> Result<Option<String>, String> {
+    service.group_room(user_ids).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn mark_group(service: Service<'_>, room_id: String, user_ids: Vec<String>) -> Result<(), String> {
+    service.mark_group(room_id, user_ids).await.map_err(fail)
+}
+
+#[tauri::command]
 async fn start_direct(service: Service<'_>, user_id: String, body: String) -> Result<String, String> {
     service.inner().clone().start_direct(user_id, body).await.map_err(fail)
 }
@@ -1316,6 +1326,8 @@ pub fn run() {
             join,
             create_channel,
             direct_room,
+            group_room,
+            mark_group,
             start_direct,
             create_section,
             rename_section,

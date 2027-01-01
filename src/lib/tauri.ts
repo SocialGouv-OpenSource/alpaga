@@ -173,6 +173,8 @@ export function createTauriBackend(): Backend {
     typing: (roomId, typing) => invoke("typing", { roomId, typing }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
     directRoom: (userId) => invoke<string | null>("direct_room", { userId }),
+    groupRoom: (userIds) => invoke<string | null>("group_room", { userIds }),
+    markGroup: (roomId, userIds) => invoke("mark_group", { roomId, userIds }),
     startDirect: (userId, body) => invoke<string>("start_direct", { userId, body }),
     createSection: (name, teamId, roomIds) => invoke<string>("create_section", { name, teamId, roomIds }),
     renameSection: (id, name) => invoke("rename_section", { id, name }),

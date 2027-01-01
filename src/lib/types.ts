@@ -1146,6 +1146,10 @@ export interface Backend {
   createChannel?(input: NewChannel): Promise<string>;
   /** Conversation directe déjà ouverte avec cette personne (à deux), s’il y en a une. */
   directRoom(userId: string): Promise<string | null>;
+  /** Conversation à plusieurs déjà ouverte avec exactement ces personnes (#1777), s’il y en a une. */
+  groupRoom(userIds: string[]): Promise<string | null>;
+  /** Range un canal dans les messages directs du compte, avec ces personnes (#1777). */
+  markGroup(roomId: string, userIds: string[]): Promise<void>;
   /**
    * Premier message à une personne : dans la conversation directe existante,
    * sinon dans une nouvelle, créée pour ce message comme dans Element. Rend son identifiant.
