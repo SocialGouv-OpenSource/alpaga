@@ -4,9 +4,10 @@ use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
+    copier, endroit,
     etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote, Reglage},
-    liens, vue,
+    liens, panne, vue,
 };
 use anyhow::{Context, Result};
 use crossterm::{
@@ -122,6 +123,8 @@ async fn boucle(
     appli.silence = Reglage::Silence.lire(&donnees);
     appli.signal.actif = Reglage::SignalerLaSaisie.lire(&donnees);
     let (mut silence, mut signaler) = (appli.silence, appli.signal.actif);
+    let mut garde = endroit::lire(&donnees);
+    appli.endroit = garde.clone();
     let mut titre = String::new();
     let mut touches = EventStream::new();
     while !appli.quitter {
@@ -135,6 +138,7 @@ async fn boucle(
             let _ = execute!(io::stdout(), SetTitle(&titre));
         }
         let pause = appli.signal.echeance();
+        let panne = appli.panne.echeance();
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
@@ -154,10 +158,22 @@ async fn boucle(
             () = tokio::time::sleep_until(pause.unwrap_or_else(Instant::now).into()), if pause.is_some() => {
                 appli.saisie_en_pause(Instant::now())
             }
+            // Une coupure qui dure se dit, et sa cause se revoit (#1764).
+            () = tokio::time::sleep_until(panne.unwrap_or_else(Instant::now).into()), if panne.is_some() => {
+                appli.panne.avancer(Instant::now(), panne::sans_reseau);
+                None
+            }
             else => break,
         };
         if let Some(action) = action {
             executer(service, retour, action);
+        }
+        // Ici, et pas dans une tâche : la séquence couperait un écran en cours (#1765).
+        if let Some(copie) = appli.copie.take() {
+            match copier::copier(&copie, &mut io::stdout()) {
+                Ok(dit) => appli.info = Some(dit),
+                Err(e) => appli.avis = Some(format!("Rien n’est copié : {e}")),
+            }
         }
         if silence != appli.silence {
             silence = appli.silence;
@@ -166,6 +182,11 @@ async fn boucle(
         if signaler != appli.signal.actif {
             signaler = appli.signal.actif;
             Reglage::SignalerLaSaisie.garder(&donnees, signaler);
+        }
+        appli.noter_l_endroit(Instant::now(), appli.quitter);
+        if garde != appli.endroit {
+            garde = appli.endroit.clone();
+            endroit::garder(&donnees, garde.as_ref());
         }
     }
     // Le brouillon affiché survit à la fermeture (#940).
