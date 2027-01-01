@@ -102,6 +102,8 @@ pub enum Reglage {
     Silence,
     /// Signaler aux autres qu'on écrit (#1076).
     SignalerLaSaisie,
+    /// L'information sur les rapports d'erreur a été donnée (#1697).
+    RapportsAnnonces,
 }
 
 impl Reglage {
@@ -109,6 +111,7 @@ impl Reglage {
         dossier.join(match self {
             Self::Silence => "ne-pas-deranger",
             Self::SignalerLaSaisie => "signaler-la-saisie",
+            Self::RapportsAnnonces => "rapports-annonces",
         })
     }
 

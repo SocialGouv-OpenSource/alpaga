@@ -6,14 +6,13 @@ use alpaga_moteur::MatrixService;
 use alpaga_tui::{
     etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote, Reglage},
-    liens, vue,
+    liens,
+    rapports::{self, SANS_RAPPORTS},
+    vue,
 };
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{
-        DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange, Event, EventStream,
-        KeyEventKind,
-    },
+    event::{EnableBracketedPaste, EnableFocusChange, Event, EventStream, KeyEventKind},
     execute,
     style::Print,
     terminal::SetTitle,
@@ -33,6 +32,10 @@ Usage :
   alpaga-tui --version"
 );
 
+/// Ajouté à l'aide d'une version qui peut envoyer des rapports d'erreur (#1697).
+const AIDE_DES_RAPPORTS: &str =
+    "  alpaga-tui --sans-rapports  ne relève ni n'envoie aucun rapport d'erreur, pour ce lancement";
+
 /// Les fils ont une pile de 8 Mio, comme dans l'app (`engine_threads`).
 fn main() -> Result<()> {
     tokio::runtime::Builder::new_multi_thread().enable_all().thread_stack_size(8 << 20).build()?.block_on(lancer())
@@ -41,7 +44,8 @@ fn main() -> Result<()> {
 async fn lancer() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => ouvrir().await,
+        [] => ouvrir(true).await,
+        [SANS_RAPPORTS] => ouvrir(false).await,
         ["lien", lien] => {
             #[cfg(unix)]
             liens::envoyer(&hote::dossier_de_donnees()?, lien).await?;
@@ -60,12 +64,15 @@ async fn lancer() -> Result<()> {
         }
         _ => {
             println!("{AIDE}");
+            if rapports::CONSTRUITS {
+                println!("{AIDE_DES_RAPPORTS}");
+            }
             Ok(())
         }
     }
 }
 
-async fn ouvrir() -> Result<()> {
+async fn ouvrir(avec_rapports: bool) -> Result<()> {
     // Avant d'ouvrir quoi que ce soit : la limite douce des fichiers ouverts
     // (256 sur Mac) est trop basse pour la première connexion d'un compte
     // chargé (#858, `open_files.rs`).
@@ -73,6 +80,11 @@ async fn ouvrir() -> Result<()> {
     let fichiers_ouverts = alpaga_moteur::open_files::raise();
     let (hote, mut evenements) = Hote::systeme()?;
     journal(hote.dossier())?;
+    // Avant la base locale, dont un échec se relève ; éteint sans adresse de serveur.
+    if avec_rapports {
+        alpaga_moteur::rapports::start(hote.dossier());
+    }
+    rapports::rendre_la_fenetre_en_cas_de_panique();
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fichiers_ouverts.log();
     let dossier = hote.dossier().to_owned();
@@ -106,7 +118,7 @@ async fn ouvrir() -> Result<()> {
     // fenêtre est mis de côté (`CSI 22 t`), puis rendu (`CSI 23 t`).
     let _ = execute!(io::stdout(), EnableBracketedPaste, EnableFocusChange, Print("\x1b[22;0t"));
     let resultat = boucle(&mut terminal, &service, &retour, &mut evenements, donnees).await;
-    let _ = execute!(io::stdout(), Print("\x1b[23;0t"), DisableFocusChange, DisableBracketedPaste);
+    let _ = rapports::rendre_la_fenetre(&mut io::stdout());
     ratatui::restore();
     resultat
 }
@@ -122,6 +134,9 @@ async fn boucle(
     appli.silence = Reglage::Silence.lire(&donnees);
     appli.signal.actif = Reglage::SignalerLaSaisie.lire(&donnees);
     let (mut silence, mut signaler) = (appli.silence, appli.signal.actif);
+    appli.rapports_recus(&rapports::lire());
+    appli.rapports.annonces = Reglage::RapportsAnnonces.lire(&donnees);
+    let mut annonces = appli.rapports.annonces;
     let mut titre = String::new();
     let mut touches = EventStream::new();
     while !appli.quitter {
@@ -166,6 +181,11 @@ async fn boucle(
         if signaler != appli.signal.actif {
             signaler = appli.signal.actif;
             Reglage::SignalerLaSaisie.garder(&donnees, signaler);
+        }
+        appli.annoncer_les_rapports();
+        if annonces != appli.rapports.annonces {
+            annonces = appli.rapports.annonces;
+            Reglage::RapportsAnnonces.garder(&donnees, annonces);
         }
     }
     // Le brouillon affiché survit à la fermeture (#940).

@@ -35,6 +35,7 @@ use crate::{
     messages::{Message, Timeline},
     page::{Attente, Haut},
     partages::{self, Connus, Partages},
+    rapports::{self, RAPPORTS, Rapports},
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
@@ -298,6 +299,9 @@ pub enum Action {
     NePlusGarder(String),
     Rappeler(Garde),
     OublierLeRappel(String),
+    /// L'état des rapports d'erreur, puis le choix de l'agent (#1697).
+    LireLesRapports,
+    EnvoyerLesRapports(bool),
     /// Lit les mots-clés du compte (#933).
     LireLesMots,
     AjouterUnMot(String),
@@ -756,6 +760,8 @@ pub struct Appli {
     pub echus: Vec<Garde>,
     /// La fenêtre « Notifications », ouverte par « a » (#933).
     pub alertes: Option<Alertes>,
+    /// Les rapports d'erreur, et leur fenêtre, ouverte par « r » (#1697).
+    pub rapports: Rapports,
     /// « Ne pas déranger » (#949) : une mention ne sonne pas.
     pub silence: bool,
     /// Le terminal a le focus ; faux tant qu'il ne l'a pas dit, tous ne le disent pas.
@@ -834,6 +840,7 @@ impl Appli {
             depart: None,
             attendu: None,
             alertes: None,
+            rapports: Rapports::default(),
             vote: None,
             creation: None,
             cloture: None,
@@ -1013,6 +1020,10 @@ impl Appli {
             self.ecrivent_recus(json);
             return None;
         }
+        if nom == RAPPORTS {
+            self.rapports_recus(json);
+            return None;
+        }
         if nom == MOTS {
             self.mots_recus(json);
             return None;
@@ -1062,6 +1073,7 @@ impl Appli {
                         self.depart = None;
                         self.attendu = None;
                         self.alertes = None;
+                        self.rapports.ouverte = false;
                         self.vote = None;
                         self.creation = None;
                         self.cloture = None;
@@ -1352,6 +1364,7 @@ impl Appli {
             Session::Ready { .. } if self.direct.is_some() => self.touche_direct(cle, ctrl),
             Session::Ready { .. } if self.parcours.is_some() => self.touche_parcours(cle, ctrl),
             Session::Ready { .. } if self.alertes.is_some() => self.touche_alertes(cle, ctrl),
+            Session::Ready { .. } if self.rapports.ouverte => self.touche_rapports(cle),
             Session::Ready { .. } if self.gardes.is_some() => self.touche_gardes(cle),
             Session::Ready { .. } if self.inviter.is_some() => self.touche_inviter(cle, ctrl),
             Session::Ready { .. } if self.membres.is_some() => self.touche_membres(cle, ctrl),
@@ -1370,6 +1383,7 @@ impl Appli {
                 }
                 KeyCode::Char('p') => self.parcourir(),
                 KeyCode::Char('a') => self.ouvrir_les_alertes(),
+                KeyCode::Char('r') => self.ouvrir_les_rapports(),
                 KeyCode::Char('l') => {
                     let room_id = self.canal_choisi()?.id.clone();
                     self.ouvrir_les_membres(room_id)
@@ -1594,6 +1608,7 @@ impl Appli {
         self.direct = None;
         self.parcours = None;
         self.alertes = None;
+        self.rapports.ouverte = false;
         self.gardes = None;
         self.membres = None;
         self.inviter = None;
@@ -1862,6 +1877,7 @@ impl Appli {
             && self.direct.is_none()
             && self.invitation.is_none()
             && self.alertes.is_none()
+            && !self.rapports.ouverte
             && self.gardes.is_none()
             && self.membres.is_none()
             && self.inviter.is_none()
@@ -2907,6 +2923,16 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 rendre_les_gardes(&retour, gardes::RAPPELS, service.reminder_remove(cle).await, "Rappel non retiré")
             });
+        }
+        Action::LireLesRapports => {
+            let _ = retour.send(Evenement { nom: RAPPORTS.to_owned(), json: rapports::lire() });
+        }
+        Action::EnvoyerLesRapports(envoyer) => {
+            if let Err(avis) = rapports::choisir(envoyer) {
+                prevenir(retour, &Refus { avis, ..Default::default() });
+            }
+            // Relu même après un refus : couper vaut tout de suite, écrit ou non.
+            let _ = retour.send(Evenement { nom: RAPPORTS.to_owned(), json: rapports::lire() });
         }
         Action::LireLesMots => {
             let retour = retour.clone();

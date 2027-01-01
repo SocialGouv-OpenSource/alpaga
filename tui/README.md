@@ -72,6 +72,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
 | `v` | vérifier cette session |
 | `c` | donner la clé de récupération |
+| `r` | les rapports d'erreur : ce qui part, accepter ou couper ; seulement dans une version qui peut en envoyer (voir « Rapports d'erreur ») |
 | `d` | se déconnecter |
 | `?` | la liste de ces touches, et le numéro de version |
 | `q` | quitter |
@@ -170,13 +171,26 @@ Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui 
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
 | Ctrl+Q | quitter |
 
+## Rapports d'erreur
+
+**Aujourd'hui, aucune version n'en envoie** : il faut l'adresse du serveur à la construction (`ALPAGA_RAPPORTS_ADRESSE`), et aucune ne la donne. La TUI n'en montre alors rien.
+
+Dans une version qui l'aurait :
+
+- rien n'est relevé tant que l'agent n'a pas accepté, par `r` dans la liste des canaux. La même fenêtre dit ce qui part, montre le dernier rapport envoyé (`v`) et coupe l'envoi ;
+- `alpaga-tui --sans-rapports` les éteint pour un lancement, sans changer ce choix ;
+- un plantage rend d'abord le terminal, puis écrit le rapport, qui part au lancement suivant.
+
+Le moteur relève, filtre et envoie : `src-tauri/src/rapports.rs`. `docs/sentry.md` dit où arrivent les rapports.
+
 ## Où sont ses données
 
 - Le dossier `alpaga-tui` : `~/Library/Application Support/alpaga-tui` sur Mac, `~/.local/share/alpaga-tui` sous Linux. Il contient :
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
-  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
+  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie` ;
+  - dans une version qui peut envoyer des rapports d'erreur : `rapports-choix.txt` (votre choix), `rapports/` (ceux qui attendent et le dernier parti) et `rapports-annonces` (l'information a été donnée).
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
 - La déconnexion (`d`, puis `o`) efface la session et la base locale.
 

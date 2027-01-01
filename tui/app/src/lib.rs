@@ -20,6 +20,7 @@ pub mod mentionner;
 pub mod messages;
 pub mod page;
 pub mod partages;
+pub mod rapports;
 pub mod remplacement;
 pub mod saisie;
 pub mod sas;
