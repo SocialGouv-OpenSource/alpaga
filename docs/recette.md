@@ -62,7 +62,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 
 - [ ] La connexion ouvre la page de Tchap dans le navigateur, puis revient dans l’app.
 - [ ] Bureau : l’écran de connexion ne propose que les serveurs Tchap, sans « Autre serveur » (#1179).
-- [ ] Bureau, une plateforme, avec un serveur Matrix de test hors Tchap (#1179) : `{"actif": true}` dans le fichier `autre-serveur.json` du dossier de configuration de l’app fait apparaître « Autre serveur ». Un mauvais mot de passe est refusé avec une phrase claire. Le bon ouvre la session : lire et écrire dans un salon, recevoir une notification, relancer l’app. Une pièce jointe reçue dit qu’elle ne se télécharge pas ici. Le mot de passe n’est pas dans le journal.
+- [ ] Bureau, une plateforme, avec un serveur Matrix de test hors Tchap (#1179) : `{"actif": true}` dans le fichier `autre-serveur.json` du dossier de configuration de l’app fait apparaître « Autre serveur ». Sans ce fichier, l’écran de connexion ne le propose pas, sauf dans « Alpaga Essai ». Un mauvais mot de passe est refusé avec une phrase claire. Le bon ouvre la session : lire et écrire dans un salon, recevoir une notification, relancer l’app. Une image et un fichier reçus disent « Fichier non analysé par un antivirus » : l’image ne se montre qu’après « Afficher », le fichier ne s’enregistre qu’après « Télécharger ». Le mot de passe n’est pas dans le journal.
 - [ ] Une plateforme : annuler pendant l’attente du navigateur ramène à l’écran de connexion.
 - [ ] Vérification de la session : par comparaison d’emojis avec un autre appareil, ou avec la clé de récupération. Dans Tchap web, la liste des appareils connectés montre alors la session d’Alpaga vérifiée (#325).
 - [ ] Clé de récupération sans réseau (#1610) : sur l’écran « Vérifiez cette session », choisir la clé de récupération, couper le réseau, taper la clé et valider. Alpaga dit que le serveur ne répond pas, sans accuser la clé, qui reste dans le champ. Rétablir le réseau et valider de nouveau : la session est vérifiée. Avec une clé fausse, il dit « Clé de récupération incorrecte ». Même chose depuis un message illisible, dans l’app déjà ouverte : elle ne se ferme pas.
@@ -251,6 +251,8 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] iPhone, app en arrière-plan, sans l’avoir fermée d’un balayage vers le haut : un message direct reçu entre-temps est signalé au réveil suivant, choisi par iOS, de quelques minutes à plusieurs heures. Laisser le téléphone une demi-journée (#204).
 
 ### Synthèse
+
+- [ ] Bureau, version publiée : le menu du compte ne propose pas « Synthèse… », et la liste des canaux n’a pas de ligne « Synthèse ». Les lignes suivantes demandent une app construite avec la fonction Cargo `synthese` (`npm run tauri build -- --features synthese`).
 
 Sur ordinateur, avec l’adresse et la clé d’un service de modèles autorisé. Les essais de navigateur ne voient que la démo : ni le vrai moteur, ni le service, ni le téléchargement, ni la vraie fenêtre de confirmation (la démo la simule).
 

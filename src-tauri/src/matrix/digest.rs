@@ -89,8 +89,10 @@ const RECENT_SINCE_KEY: &[u8] = b"alpaga.digest.recent_since";
 const SINCE_KEY: &[u8] = b"alpaga.digest.since";
 /// Événement de l'interface : l'état de la synthèse a changé.
 const DIGEST_CHANGED: &str = "digest";
-/// La synthèse lance un programme à part, qui n'existe que sur le bureau.
-const AVAILABLE: bool = cfg!(desktop);
+/// La synthèse lance un programme à part, qui n'existe que sur le bureau. Une version
+/// publiée ne la propose pas tant que ce programme ne tourne pas isolé
+/// (docs/adr/0003) : il faut la fonction Cargo `synthese`. Les essais l'ont toujours.
+pub(crate) const AVAILABLE: bool = cfg!(all(desktop, any(test, feature = "synthese")));
 /// Le refus de la fenêtre de confirmation qui confirme sans clé.
 const NO_KEY: &str = "Saisissez la clé du service.";
 
@@ -1173,6 +1175,7 @@ fn key_serves(key_for: Option<&str>, config: Option<&DigestConfig>) -> bool {
 }
 
 /// Ce que la base garde de la synthèse. La clé du service n'y est pas.
+#[derive(Default)]
 struct Kept {
     config: Option<DigestConfig>,
     /// L'adresse confirmée pour laquelle une clé est rangée.
@@ -1202,7 +1205,11 @@ pub(super) fn after_writes(announced: Result<DigestState>, failed: Option<anyhow
 /// attente. De la dernière exécution, les repères des canaux ne se lisent pas
 /// ici. Une valeur
 /// illisible est une erreur qui la nomme, jamais une valeur par défaut.
+/// Synthèse éteinte : rien n'est lu, comme si rien n'avait été réglé.
 async fn kept(store: &SavedStore<'_>) -> Result<Kept> {
+    if !AVAILABLE {
+        return Ok(Kept::default());
+    }
     Ok(Kept {
         config: store.read_value(CONFIG_KEY).await.context("réglages de la synthèse illisibles")?,
         key_for: secret::bound(store).await?,
@@ -1219,9 +1226,7 @@ async fn kept(store: &SavedStore<'_>) -> Result<Kept> {
 /// Les réglages tels qu'ils sont rangés, ou le refus qui dit quoi corriger.
 /// Ce qui dépend de la session (canaux rejoints, admis) se vérifie ensuite.
 fn checked(available: bool, mut config: DigestConfig) -> Result<DigestConfig> {
-    if !available {
-        return Err(off_desktop());
-    }
+    require(available)?;
     config.service.base_url = checked_url(&config.service.base_url)?;
     // Vide, il est à choisir : l'appelant dit s'il l'accepte.
     if !config.service.model.is_empty() {
@@ -1247,6 +1252,11 @@ fn checked(available: bool, mut config: DigestConfig) -> Result<DigestConfig> {
     check_schedule(&config.schedule)?;
     check_answers(&config.answers)?;
     Ok(config)
+}
+
+/// Refuse ce qui ferait travailler une synthèse que cette app n'a pas.
+fn require(available: bool) -> Result<()> {
+    if available { Ok(()) } else { Err(off_desktop()) }
 }
 
 /// Le refus de la synthèse hors de l'app de bureau : celui de ses réglages,

@@ -92,6 +92,19 @@ async fn etat_selon_l_appareil_et_le_coffre() {
     }
 }
 
+/// L'écran qui demande la clé sait si le compte est hors de Tchap (#1726).
+#[tokio::test]
+async fn hors_tchap_l_ecran_de_la_cle_le_sait() {
+    for other_server in [false, true] {
+        let bench = Bench::new();
+        open_without_client(&bench);
+        bench.service.other_server.store(other_server, Ordering::Relaxed);
+        bench.service.apply_verification(VerificationState::Unverified, RecoveryState::Enabled);
+        let state = serde_json::to_value(bench.service.session_state()).unwrap();
+        assert_eq!((&state["kind"], &state["otherServer"]), (&json!("needsRecovery"), &json!(other_server)), "{state}");
+    }
+}
+
 /// « Plus tard » : la clé n'est plus demandée de la session, qui reste
 /// affichée non vérifiée jusqu'à une vérification faite ailleurs.
 #[tokio::test]

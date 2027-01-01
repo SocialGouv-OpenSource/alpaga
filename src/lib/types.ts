@@ -34,7 +34,8 @@ export type SessionState =
    * de la personne, sans ouvrir la session. Aucun autre champ : l’écran ne dépend de rien du compte.
    */
   | { kind: "rescue" }
-  | { kind: "needsRecovery"; userId: string; error?: string | null }
+  /** `otherServer` : comme pour `ready`, l’écran ne parle pas de Tchap (#1726). */
+  | { kind: "needsRecovery"; userId: string; error?: string | null; otherServer?: boolean }
   /**
    * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
    * même vérifié, il ne déchiffre pas l’ancien historique sans la clé de récupération.
@@ -277,8 +278,11 @@ export interface Attachment {
   height: number | null;
 }
 
-/** Verdict de l’antivirus de Tchap sur une pièce jointe. */
-export type MediaVerdict = "clean" | "blocked";
+/**
+ * Verdict de l’antivirus de Tchap sur une pièce jointe. Un serveur hors Tchap n’en a pas
+ * (#1724) : « unscanned » avant le clic de la personne, « accepted » après.
+ */
+export type MediaVerdict = "clean" | "blocked" | "unscanned" | "accepted";
 
 /** Personne dont le dernier accusé de lecture porte sur un message. */
 export interface Reader {
@@ -506,6 +510,8 @@ export interface SasEmoji {
 
 /** Étape de la vérification de cette session depuis un autre appareil. */
 export type VerificationUpdate =
+  /** Demande d’un autre appareil du compte (#1725), sous le nom qu’il se donne. */
+  | { stage: "received"; device: string }
   | { stage: "requested" }
   | { stage: "accepted" }
   | { stage: "emojis"; emojis: SasEmoji[] }
@@ -877,6 +883,8 @@ export interface Backend {
   previewSrc(eventId: string, index: number): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
+  /** Hors Tchap (#1724) : la personne a cliqué pour avoir cette pièce jointe, non analysée. Refusé sur Tchap. */
+  mediaAccept(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
   mediaImage(eventId: string): Promise<ArrayBuffer>;
   /** Son ou vidéo d’un message, après le feu vert de l’antivirus, à lire en mémoire (#779). */
@@ -914,6 +922,8 @@ export interface Backend {
   openAnyway(): Promise<void>;
   /** Vérification depuis un autre appareil, par comparaison d'emojis. */
   verificationStart(): Promise<void>;
+  /** « Accepter » une demande reçue d’un autre appareil (#1725). */
+  verificationAccept(): Promise<void>;
   verificationConfirm(): Promise<void>;
   verificationMismatch(): Promise<void>;
   verificationCancel(): Promise<void>;
