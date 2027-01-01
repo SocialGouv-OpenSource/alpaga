@@ -163,7 +163,7 @@ Dans un canal, « ↳ 2 réponses dans le fil » s'affiche sous le message qui a
 
 ### Un message venu d'un appareil non vérifié
 
-« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
+« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. La mention disparaît dès qu'il vérifie son appareil. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
 
 ### Si la connexion est coupée
 
