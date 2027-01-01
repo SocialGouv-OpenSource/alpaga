@@ -4546,15 +4546,19 @@ export function addMention(key: string, ref: MentionRef, editing: boolean) {
 
 const mentionableLoading = new Set<string>();
 
+/** Les membres lus pour les mentions sont à jour : aucun changement depuis, et moins de 5 minutes. */
+export function mentionableFresh(s: State, roomId: string): boolean {
+  const known = s.mentionable[roomId];
+  return !!known && known.version === s.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
+}
+
 /**
  * Membres d’un canal pour la liste des mentions : à la première « @ », puis après un changement
  * de membres ou de rôle (`membersVersion`), et au plus toutes les 5 minutes. Un changement survenu
  * pendant une lecture attend la suivante : celle-ci range l’ancienne version.
  */
 export async function loadMentionable(roomId: string) {
-  const known = state.mentionable[roomId];
-  const fresh = known && known.version === state.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
-  if (fresh || mentionableLoading.has(roomId)) return;
+  if (mentionableFresh(state, roomId) || mentionableLoading.has(roomId)) return;
   mentionableLoading.add(roomId);
   try {
     const version = state.membersVersion;
