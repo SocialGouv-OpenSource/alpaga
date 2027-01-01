@@ -1,0 +1,37 @@
+/* Rapports d’erreur (#1695, ErrorReports.tsx). Ordre dans la cascade : src/components/index.css. */
+.reports h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+.reports ul,
+.reports p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.reports ul {
+  padding-left: 20px;
+}
+.reports ul + p {
+  margin-top: 8px;
+}
+.reports-last summary {
+  padding: 4px 0;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--link);
+}
+/* Le rapport tel quel, en entier : il passe à la ligne au lieu de défiler. */
+.reports-last pre {
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--chip);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reports .dialog-foot {
+  padding: 4px 0 20px;
+}

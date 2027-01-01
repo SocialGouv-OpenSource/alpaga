@@ -204,6 +204,12 @@ Deux cas sortent de ce modèle :
   - Ce que le vrai iterion fait de la clé, des messages et d’un `.env` du poste pendant une synthèse n’est gardé que par les essais `vrai_iterion_*`, lancés à la main après chaque épinglage. La CI ne les lance pas.
 - **À relire.** `src-tauri/src/iterion.rs` et ses essais, `src-tauri/src/iterion/pin.rs`, `outils/epingler-iterion.sh` ; pour une synthèse, `src-tauri/src/iterion/desktop/workflow.rs` et ses essais (`workflow_tests.rs`), et `src-tauri/src/matrix/digest/vrai_iterion_tests.rs`.
 
+### F. Les rapports d’erreur (éteints, #1690)
+
+**F1. Un rapport emporte une donnée personnelle.**
+- **Défense.** Le tri est dans le moteur, avant l’envoi : le type `Report` n’a aucun champ de texte libre, le message d’une panique ou d’une erreur de la page n’est jamais lu, et un chemin est réduit à sa partie dans le dépôt. Rien n’est relevé sans l’adresse du serveur à la construction et l’accord de l’agent. Le réglage du serveur n’est qu’un second filet.
+- **À relire.** `src-tauri/src/rapports.rs`, `src-tauri/src/rapports/envoi.rs` et leurs essais (`rapports_tests.rs`, `rapports/envoi_tests.rs`).
+
 ## Ce qui n’est pas encore couvert
 
 - **La passerelle push**, qui n’est pas encore dans main. Sa revue est dans #41, et la limite de débit dans #169.

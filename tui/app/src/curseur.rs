@@ -1,10 +1,10 @@
 //! La saisie d'un message et son curseur (#1763). Les déplacements et les
 //! corrections vont par signe entier : une lettre accentuée, un emoji composé ou
-//! un drapeau comptent pour un.
+//! un drapeau comptent pour un. Ctrl+J et Alt+Entrée passent à la ligne (#1766).
 
 use std::ops::Range;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{style::Style, text::Span};
 
 use crate::etat::Appli;
@@ -26,31 +26,72 @@ fn signes(texte: &str) -> Vec<Range<usize>> {
     places
 }
 
-/// Un signe, tel qu'il s'affiche sur la seule ligne de la saisie.
-fn affiche(signe: &str) -> &str {
-    if signe == "\n" { "⏎" } else { signe }
+/// Un signe du texte : sa place en octets, et ses colonnes. Un retour à la ligne
+/// n'en prend pas.
+type Signe<'a> = (usize, &'a str, usize);
+
+fn mesurer(texte: &str) -> Vec<Signe<'_>> {
+    let mesure = |place: Range<usize>| {
+        let signe = &texte[place.clone()];
+        (place.start, signe, Span::raw(signe).width())
+    };
+    signes(texte).into_iter().map(mesure).collect()
 }
 
-/// La partie du texte que montre une saisie de `largeur` colonnes, et la colonne
-/// du curseur : le texte défile pour le garder à l'écran, avec un peu de ce qui suit.
-pub(crate) fn fenetre(texte: &str, curseur: usize, largeur: usize) -> (Vec<(usize, &str)>, usize) {
-    let signes: Vec<(usize, &str, usize)> = signes(texte)
-        .into_iter()
-        .map(|place| {
-            let signe = affiche(&texte[place.clone()]);
-            (place.start, signe, Span::raw(signe).width())
-        })
-        .collect();
-    let rang = signes.partition_point(|(debut, ..)| *debut < curseur);
-    // La dernière colonne reste au curseur.
+/// Les rangées du texte sur `largeur` colonnes, la dernière réservée au curseur :
+/// coupées aux retours à la ligne (#1766), sinon après une espace, sinon où il faut.
+fn couper(signes: &[Signe], largeur: usize) -> Vec<Range<usize>> {
     let place = largeur.saturating_sub(1).max(1);
-    let apres: usize = signes[rang..].iter().map(|(.., l)| l).sum();
-    let (mut premier, mut colonne) = (rang, 0);
-    while premier > 0 && colonne + signes[premier - 1].2 <= place - apres.min(place / 3) {
-        premier -= 1;
-        colonne += signes[premier].2;
+    let (mut rangees, mut debut, mut colonne, mut espace) = (Vec::new(), 0, 0, None);
+    for (i, (_, signe, large)) in signes.iter().enumerate() {
+        if *signe == "\n" {
+            rangees.push(debut..i);
+            (debut, colonne, espace) = (i + 1, 0, None);
+            continue;
+        }
+        if colonne + large > place && i > debut {
+            let coupe = espace.take().unwrap_or(i);
+            rangees.push(debut..coupe);
+            (debut, colonne) = (coupe, signes[coupe..i].iter().map(|(.., l)| l).sum());
+        }
+        colonne += large;
+        if *signe == " " {
+            espace = Some(i + 1);
+        }
     }
-    (signes[premier..].iter().map(|(debut, signe, _)| (*debut, *signe)).collect(), colonne)
+    rangees.push(debut..signes.len());
+    rangees
+}
+
+/// La rangée et la colonne du curseur.
+fn situer(signes: &[Signe], rangees: &[Range<usize>], curseur: usize) -> (usize, usize) {
+    let rang = signes.partition_point(|(debut, ..)| *debut < curseur);
+    let rangee = rangees.iter().rposition(|r| r.start <= rang).unwrap_or(0);
+    (rangee, signes[rangees[rangee].start..rang].iter().map(|(.., l)| l).sum())
+}
+
+/// Ce que montre la saisie : ses rangées, et la place du curseur parmi elles.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Saisie<'a> {
+    pub(crate) rangees: Vec<Vec<(usize, &'a str)>>,
+    pub(crate) rangee: usize,
+    pub(crate) colonne: usize,
+}
+
+/// Le texte sur `largeur` colonnes. Au-delà de `hauteur` rangées, il défile pour
+/// garder le curseur à l'écran, avec un peu de ce qui l'entoure.
+pub(crate) fn saisie(texte: &str, curseur: usize, largeur: usize, hauteur: usize) -> Saisie<'_> {
+    let signes = mesurer(texte);
+    let rangees = couper(&signes, largeur);
+    let (rangee, colonne) = situer(&signes, &rangees, curseur);
+    let hauteur = hauteur.max(1);
+    let premiere = rangee.saturating_sub(hauteur / 2).min(rangees.len().saturating_sub(hauteur));
+    let montrer = |r: &Range<usize>| signes[r.clone()].iter().map(|(debut, signe, _)| (*debut, *signe)).collect();
+    Saisie {
+        rangees: rangees.iter().skip(premiere).take(hauteur).map(montrer).collect(),
+        rangee: rangee - premiere,
+        colonne,
+    }
 }
 
 impl Appli {
@@ -79,18 +120,69 @@ impl Appli {
         self.placer_le_curseur(debut);
     }
 
+    /// Ctrl+J, partout. Alt+Entrée, sauf dans le Terminal du Mac sans réglage, où
+    /// elle vaut Entrée (#1835) ; Maj+Entrée dans les rares terminaux qui la
+    /// distinguent d'Entrée.
+    pub(crate) fn touche_a_la_ligne(&mut self, cle: KeyEvent, ctrl: bool) -> bool {
+        let oui = match cle.code {
+            KeyCode::Enter => cle.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT),
+            KeyCode::Char('j') => ctrl,
+            _ => false,
+        };
+        if oui {
+            self.ecrire_au_curseur("\n");
+        }
+        oui
+    }
+
+    /// ↑ et ↓ dans un texte de plusieurs rangées, telles que l'écran les montre ;
+    /// depuis la première ou la dernière, le curseur va au bout du texte. Faux sur
+    /// une seule rangée : ces touches choisissent alors un message.
+    fn changer_de_rangee(&mut self, haut: bool) -> bool {
+        let signes = mesurer(&self.brouillon);
+        let rangees = couper(&signes, self.largeur_de_saisie.get());
+        if rangees.len() < 2 {
+            return false;
+        }
+        let (rangee, colonne) = situer(&signes, &rangees, self.curseur());
+        let vers = if haut { rangee.checked_sub(1) } else { Some(rangee + 1) };
+        let place = match vers.and_then(|r| Some((r, rangees.get(r)?))) {
+            None if haut => 0,
+            None => self.brouillon.len(),
+            Some((r, cible)) => {
+                // Le bout d'une rangée coupée sans retour à la ligne est le début de la suivante.
+                let coupee = rangees.get(r + 1).is_some_and(|suivante| suivante.start == cible.end);
+                let fin = if coupee { cible.end - 1 } else { cible.end };
+                let (mut i, mut passees) = (cible.start, 0);
+                while i < fin && passees + signes[i].2 <= colonne {
+                    passees += signes[i].2;
+                    i += 1;
+                }
+                signes.get(i).map_or(self.brouillon.len(), |(debut, ..)| *debut)
+            }
+        };
+        self.placer_le_curseur(place);
+        true
+    }
+
     /// Les touches du curseur et des corrections ; faux si la touche n'en est pas une.
     pub(crate) fn touche_du_curseur(&mut self, cle: KeyEvent, ctrl: bool) -> bool {
         let curseur = self.curseur();
         let signes = signes(&self.brouillon);
         let avant = signes.iter().rfind(|s| s.start < curseur).map_or(0, |s| s.start);
         let apres = signes.iter().find(|s| s.end > curseur).map_or(curseur, |s| s.end);
+        // Début et Fin vont aux bouts de la ligne ; avec Ctrl, à ceux du texte.
+        let debut = self.brouillon[..curseur].rfind('\n').map_or(0, |i| i + 1);
+        let fin = self.brouillon[curseur..].find('\n').map_or(self.brouillon.len(), |i| curseur + i);
         match cle.code {
+            KeyCode::Up | KeyCode::Down => return self.changer_de_rangee(cle.code == KeyCode::Up),
             KeyCode::Left => self.placer_le_curseur(avant),
             KeyCode::Right => self.placer_le_curseur(apres),
-            KeyCode::Home => self.placer_le_curseur(0),
-            KeyCode::Char('a') if ctrl => self.placer_le_curseur(0),
-            KeyCode::End => self.placer_le_curseur(self.brouillon.len()),
+            KeyCode::Home if ctrl => self.placer_le_curseur(0),
+            KeyCode::End if ctrl => self.placer_le_curseur(self.brouillon.len()),
+            KeyCode::Home => self.placer_le_curseur(debut),
+            KeyCode::Char('a') if ctrl => self.placer_le_curseur(debut),
+            KeyCode::End => self.placer_le_curseur(fin),
             KeyCode::Backspace => self.retirer(avant..curseur),
             // Saisie vide, Suppr agit sur le message choisi.
             KeyCode::Delete if !self.brouillon.is_empty() => self.retirer(curseur..apres),
@@ -250,7 +342,7 @@ mod tests {
         touche(&mut appli, KeyCode::Left);
         appli.rendre_le_texte(refus("été"));
         assert_eq!(&appli.brouillon[appli.curseur()..], "s");
-        touche(&mut appli, KeyCode::Home);
+        appli.touche(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
         appli.rendre_le_texte(refus("deux"));
         assert_eq!((appli.brouillon.as_str(), appli.curseur()), ("été\n\ndeux\n\ntrois", 0));
     }
@@ -266,25 +358,101 @@ mod tests {
         assert_eq!((appli.brouillon.as_str(), appli.curseur()), ("bonjour", 7));
     }
 
-    #[test]
-    fn la_saisie_defile_avec_le_curseur() {
-        let vu = |curseur: usize| {
-            let (signes, colonne) = fenetre("0123456789abcdefghij", curseur, 10);
-            (signes.iter().map(|(_, s)| *s).collect::<String>().chars().take(10).collect::<String>(), colonne)
-        };
-        assert_eq!(vu(20), ("bcdefghij".into(), 9));
-        assert_eq!(vu(0), ("0123456789".into(), 0));
-        assert_eq!(vu(10), ("456789abcd".into(), 6));
-        // Un signe large prend deux colonnes, et un retour à la ligne se montre.
-        assert_eq!(fenetre("👍🏽\nb", 9, 10), (vec![(0, "👍🏽"), (8, "⏎"), (9, "b")], 3));
+    fn alt_entree(appli: &mut Appli) -> Option<Action> {
+        appli.touche(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT))
+    }
 
-        let mut appli = ouverte();
-        taper(&mut appli, &"mot ".repeat(60));
-        touche(&mut appli, KeyCode::Home);
-        taper(&mut appli, "Début ");
+    fn ecran(appli: &Appli) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-        terminal.draw(|frame| crate::vue::dessiner(frame, &appli)).unwrap();
-        let ecran: String = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
-        assert!(ecran.contains("Début mot mot"), "{ecran}");
+        terminal.draw(|frame| crate::vue::dessiner(frame, appli)).unwrap();
+        let cases: Vec<&str> = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
+        cases.chunks(80).map(|ligne| ligne.concat()).collect()
+    }
+
+    /// Trois lignes, la première corrigée, puis l'envoi (#1766).
+    #[test]
+    fn trois_lignes() {
+        let mut appli = ouverte();
+        taper(&mut appli, "A apporter :");
+        assert_eq!(alt_entree(&mut appli), None);
+        taper(&mut appli, "- le badge");
+        ctrl(&mut appli, 'j');
+        taper(&mut appli, "- le dossier");
+        let vu = ecran(&appli);
+        let debut = vu.iter().position(|l| l.contains("A apporter :")).expect("la première ligne");
+        assert!(vu[debut + 1].contains("- le badge") && vu[debut + 2].contains("- le dossier"), "{vu:#?}");
+
+        touche(&mut appli, KeyCode::Up);
+        touche(&mut appli, KeyCode::Up);
+        touche(&mut appli, KeyCode::Home);
+        touche(&mut appli, KeyCode::Delete);
+        taper(&mut appli, "À");
+        touche(&mut appli, KeyCode::End);
+        assert_eq!(&appli.brouillon[..appli.curseur()], "À apporter :");
+        let (texte, _) = envoye(touche(&mut appli, KeyCode::Enter));
+        assert_eq!(texte, "À apporter :\n- le badge\n- le dossier");
+    }
+
+    /// ↑ et ↓ gardent la colonne, vont aux bouts du texte, et choisissent encore un
+    /// message quand il n'y a qu'une ligne.
+    #[test]
+    fn monter_et_descendre() {
+        let mut appli = ouverte();
+        appli.coller("bonjour\r\nà\rtous");
+        assert_eq!(appli.brouillon, "bonjour\nà\ntous", "les retours d'un terminal");
+        ecran(&appli);
+        let devant = |appli: &Appli| appli.brouillon[..appli.curseur()].to_owned();
+        touche(&mut appli, KeyCode::Up);
+        assert_eq!(devant(&appli), "bonjour\nà");
+        touche(&mut appli, KeyCode::Up);
+        assert_eq!(devant(&appli), "b");
+        touche(&mut appli, KeyCode::Up);
+        assert_eq!(devant(&appli), "");
+        for _ in 0..3 {
+            touche(&mut appli, KeyCode::Down);
+        }
+        assert_eq!(devant(&appli), "bonjour\nà\ntous");
+
+        ctrl(&mut appli, 'u');
+        let message = json!({"id": "m", "eventId": "$m", "kind": "text", "senderName": "Camille", "body": "Bonjour"});
+        appli.recevoir("timeline", &json!({"roomId": "!s", "items": [message]}).to_string());
+        touche(&mut appli, KeyCode::Up);
+        assert_eq!(appli.canal_ouvert.as_ref().unwrap().choisi.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn les_rangees() {
+        let vu = |texte: &'static str, curseur: usize, hauteur: usize| {
+            let Saisie { rangees, rangee, colonne } = saisie(texte, curseur, 10, hauteur);
+            let rangees: Vec<String> = rangees.iter().map(|r| r.iter().map(|(_, s)| *s).collect()).collect();
+            (rangees.join("|"), rangee, colonne)
+        };
+        assert_eq!(vu("", 0, 3), (String::new(), 0, 0));
+        // Un mot ne se coupe que s'il est plus long que la rangée.
+        assert_eq!(vu("un mot entier", 13, 3), ("un mot |entier".into(), 1, 6));
+        assert_eq!(vu("0123456789ab", 9, 3), ("012345678|9ab".into(), 1, 0));
+        assert_eq!(vu("a\n\nb\n", 2, 9), ("a||b|".into(), 1, 0));
+        // Un signe large prend deux colonnes.
+        assert_eq!(vu("👍🏽a", 8, 3), ("👍🏽a".into(), 0, 2));
+        // Au-delà de la hauteur, le curseur reste à l'écran.
+        assert_eq!(vu("1\n2\n3\n4\n5", 9, 3), ("3|4|5".into(), 2, 1));
+        assert_eq!(vu("1\n2\n3\n4\n5", 4, 3), ("2|3|4".into(), 1, 0));
+        assert_eq!(vu("1\n2\n3\n4\n5", 0, 3), ("1|2|3".into(), 0, 0));
+    }
+
+    /// La saisie prend un tiers de l'écran au plus, puis défile.
+    #[test]
+    fn un_texte_plus_haut_que_la_saisie() {
+        let mut appli = ouverte();
+        appli.coller(&(1..=20).map(|i| format!("ligne {i:02}")).collect::<Vec<_>>().join("\n"));
+        let lignes = |appli: &Appli| -> Vec<String> {
+            let mots = ecran(appli).into_iter().filter_map(|l| Some(l.split("ligne ").nth(1)?[..2].to_owned()));
+            mots.filter(|n: &String| n.parse::<u8>().is_ok()).collect()
+        };
+        assert_eq!(lignes(&appli), ["14", "15", "16", "17", "18", "19", "20"]);
+        for _ in 0..20 {
+            touche(&mut appli, KeyCode::Up);
+        }
+        assert_eq!(lignes(&appli), ["01", "02", "03", "04", "05", "06", "07"]);
     }
 }

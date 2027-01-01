@@ -84,6 +84,8 @@ test("répondre dans un fil, puis le retrouver dans l'onglet Fils", async ({ pag
   await expect(fil(page).getByRole("heading", { level: 1, name: "Fil de discussion" })).toBeVisible();
   // Le fil recouvre le canal.
   await expect(general).toHaveAttribute("inert", "");
+  // « Voir dans le canal » (#1673) n'est proposé qu'au bureau, où les deux sont côte à côte (#1819).
+  await expect(fil(page).getByRole("button", { name: "Voir dans le canal" })).toHaveCount(0);
 
   await envoyer(page, fil(page), "Répondre dans le fil", "Je m’inscris pour le séminaire.");
   await expect(fil(page)).toContainText("Je m’inscris pour le séminaire.");

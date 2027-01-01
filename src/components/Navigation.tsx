@@ -5,7 +5,7 @@ import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { unreadDigests } from "../lib/digest";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
-import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
+import { colorFor, initials, plural, quietText } from "../lib/format";
 import {
   channelById,
   announce,
@@ -44,6 +44,7 @@ import {
   showDigest,
   showThreads,
   toggleSection,
+  teamsWithUnreadThreads,
   unreadThreadCount,
   useStore,
 } from "../lib/store";
@@ -51,6 +52,7 @@ import type { Channel, Placement, Section, Team, TeamInvite } from "../lib/types
 import { useSideWidth } from "../lib/sidewidth";
 import { mentionCount } from "../lib/unread";
 import {
+  IconAlert,
   IconArrowDown,
   IconArrowUp,
   IconAt,
@@ -88,6 +90,7 @@ import {
 import { SideResizer } from "./PanelResizer";
 import { SuiteMenu } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, isolated, useMenu } from "./ui";
+import { useThreads } from "./useThreads";
 
 /** Nombre d'une pastille : « 99+ » au-delà, pour qu'elle garde sa taille. */
 const capped = (count: number) => (count > 99 ? "99+" : count);
@@ -101,6 +104,7 @@ export function TeamRail() {
   const channels = useStore((s) => s.channels);
   const teamId = useStore((s) => s.teamId);
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
+  const waiting = useThreads(teamsWithUnreadThreads);
 
   return (
     <nav className="rail" aria-label="Équipes">
@@ -110,7 +114,8 @@ export function TeamRail() {
           const inside = channels.filter((c) => !isDirect(c) && inTeam(c, t.id));
           // Total des pastilles rouges de ses canaux (#491).
           const mentions = inside.reduce((n, c) => n + mentionCount(c), 0);
-          const unread = inside.some((c) => c.unread || c.invited);
+          // Ou un de « Mes fils » qui attend dans cette équipe, et qu’on ne voit pas d’ici (#1643).
+          const unread = inside.some((c) => c.unread || c.invited) || waiting.has(t.id);
           return (
             <div key={t.id} role="listitem">
               <button
@@ -145,13 +150,15 @@ export function TeamRail() {
 function UserMenu() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
-  const quiet = useStore((s) => s.doNotDisturb);
+  const quiet = useStore((s) => s.quiet);
+  const asked = useStore((s) => s.doNotDisturb !== null);
   const digestAvailable = useStore((s) => s.digest.available || s.digestUnreadable !== null);
+  const reports = useStore((s) => !!s.errorReports?.available);
   const { open, setOpen, ref } = useMenu();
 
   if (session.kind !== "ready") return null;
-  // « Ne pas déranger » (#645) : une marque sur l’avatar, et l’heure de fin.
-  const quietLabel = quiet ? `Ne pas déranger ${doNotDisturbEnd(quiet.until)}` : null;
+  // « Ne pas déranger » (#645) ou hors des heures choisies (#1813) : une marque sur l’avatar, et l’heure de fin.
+  const quietLabel = quiet ? quietText(quiet) : null;
   const label = [
     "Mon compte",
     !session.verified && mode === "tauri" ? "session non vérifiée" : null,
@@ -224,7 +231,7 @@ function UserMenu() {
             <IconBell />
             Notifications
           </button>
-          {quiet ? (
+          {asked ? (
             <button
               type="button"
               role="menuitem"
@@ -278,6 +285,21 @@ function UserMenu() {
             <IconContrast />
             Apparence
           </button>
+          {/* Rapports d’erreur (#1695) : rien tant que la version n’a pas où les envoyer. */}
+          {reports && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                openModal("error-reports");
+              }}
+            >
+              <IconAlert />
+              Rapports d’erreur
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -1178,9 +1200,6 @@ export function Sidebar() {
   const rhs = useStore((st) => st.rhs);
   const collapsed = useStore((st) => st.collapsed);
   const mentionsOpen = useStore((st) => st.rhs?.kind === "search" && st.search.mentions);
-  const timelines = useStore((st) => st.timelines);
-  const participated = useStore((st) => st.participated);
-  const threadsRead = useStore((st) => st.threadsRead);
   const customSections = useStore((st) => st.sections);
   const sectionOrder = useStore(sectionOrderOf);
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null);
@@ -1245,11 +1264,7 @@ export function Sidebar() {
   // Sections déplaçables affichées ici, dans l’ordre : « Monter » et « Descendre » s’y repèrent.
   const shown = sections.filter((x) => x.custom || x.id === "channels" || x.id === "dms").map((x) => x.id);
   const allMentions = channels.reduce((n, c) => n + c.mentions, 0);
-  const freshThreads = useMemo(
-    () => unreadThreadCount(getState()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead],
-  );
+  const freshThreads = useThreads(unreadThreadCount);
   const s = { channels, channelId, view, rhs, collapsed };
   // La Synthèse (#1022) n’a sa ligne qu’une fois activée.
   const digestOn = useStore((st) => st.digest.enabled);

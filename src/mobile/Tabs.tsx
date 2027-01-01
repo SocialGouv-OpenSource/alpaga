@@ -1,11 +1,12 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconPen, IconUser } from "../components/icons";
+import { IconAlert, IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconPen, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
-import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
+import { Avatar, ChannelIcon, channelName, EmptyState, isolated, sentence } from "../components/ui";
 import { usePeople } from "../components/usePeople";
-import { fold, formatRelative, plainPreview, plural } from "../lib/format";
+import { noThreads, useThreads, useThreadsPlace } from "../components/useThreads";
+import { fold, formatRelative, plainPreview, plural, quietText } from "../lib/format";
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
 import { nameScore } from "../lib/search";
 import {
@@ -32,29 +33,22 @@ import type { Person } from "../lib/types";
 import { IconNext } from "./icons";
 
 export function ThreadsTab() {
-  const timelines = useStore((s) => s.timelines);
-  const channels = useStore((s) => s.channels);
-  const participated = useStore((s) => s.participated);
-  const threadsRead = useStore((s) => s.threadsRead);
-  const threadsFilter = useStore((s) => s.threadsFilter);
-  const threads = useMemo(
-    () => knownThreads(getState()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead, threadsFilter],
-  );
+  const threads = useThreads(knownThreads);
+  const place = useThreadsPlace();
   return (
     <section className="m-screen" aria-label="Fils de discussion">
       <header className="m-head">
         <div className="m-head-text">
           <h1 className="m-head-title">Fils de discussion</h1>
-          <span className="m-head-sub ellipsis">
-            Les fils où vous avez participé, dans tous vos canaux
+          {/* Le nom de l’équipe passe à la ligne plutôt que d’être coupé : il n’est écrit qu’ici. */}
+          <span className={place ? "m-head-sub" : "m-head-sub ellipsis"}>
+            {place ? sentence`Vos fils ${place}` : "Les fils où vous avez participé, dans tous vos canaux"}
           </span>
         </div>
       </header>
       <div className="m-scroll m-cards">
         {threads.length === 0 && (
-          <EmptyState pose="casque">Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.</EmptyState>
+          <EmptyState pose="casque">{noThreads(place, true)}</EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
@@ -213,8 +207,10 @@ export function AccountTab() {
   const mode = useStore((s) => s.mode);
   const saved = useStore((s) => s.saved.length);
   const reminders = useStore((s) => s.reminders.length);
-  const quiet = useStore((s) => s.doNotDisturb);
+  const asked = useStore((s) => s.doNotDisturb !== null);
+  const quiet = useStore((s) => s.quiet);
   const drafts = useStore((s) => draftList(s).length);
+  const reports = useStore((s) => !!s.errorReports?.available);
   if (session.kind !== "ready") return null;
   return (
     <section className="m-screen" aria-label="Compte">
@@ -228,6 +224,7 @@ export function AccountTab() {
           <Avatar id={session.userId} name={session.displayName} size={64} avatar={session.avatar} />
           <div className="m-profile-name">{session.displayName}</div>
           <div className="m-profile-id">{mode === "demo" ? "Mode démo : données fictives" : session.userId}</div>
+          {quiet && <div className="m-profile-id">{quietText(quiet)}</div>}
         </div>
         <div className="m-group" role="list">
           <Item icon={<IconUser size={20} />} label="Mon compte" onClick={() => openModal("account")} />
@@ -238,8 +235,8 @@ export function AccountTab() {
           {/* « Ne pas déranger » (#645) : la durée au choix, puis l’arrêt, comme dans le menu du compte du bureau (#959). */}
           <Item
             icon={<IconBellOff size={20} />}
-            label={quiet ? "Arrêter «\u00a0Ne pas déranger\u00a0»" : "Ne pas déranger"}
-            onClick={() => (quiet ? void stopDoNotDisturb() : openModal("do-not-disturb"))}
+            label={asked ? "Arrêter «\u00a0Ne pas déranger\u00a0»" : "Ne pas déranger"}
+            onClick={() => (asked ? void stopDoNotDisturb() : openModal("do-not-disturb"))}
           />
           <Item icon={<IconContrast size={20} />} label="Apparence" onClick={() => openModal("appearance")} />
           <Item
@@ -261,6 +258,7 @@ export function AccountTab() {
           />
         </div>
         <div className="m-group" role="list">
+          {reports && <Item icon={<IconAlert size={20} />} label="Rapports d’erreur" onClick={() => openModal("error-reports")} />}
           <Item icon={<IconInfo size={20} />} label="À propos d’Alpaga" onClick={() => openModal("about")} />
         </div>
         <div className="m-group" role="list">

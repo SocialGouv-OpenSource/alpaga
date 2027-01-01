@@ -10,9 +10,13 @@ import { AppProtection } from "./components/Protection";
 import { SkipLinks } from "./components/SkipLinks";
 import { TopBar } from "./components/TopBar";
 import { isTauri } from "./lib/links";
+import { onCaughtError, watchPageErrors } from "./lib/pageErrors";
 import { initTheme } from "./lib/theme";
 import { IS_MOBILE } from "./mobile/platform";
 import { followSystemTextSize } from "./mobile/textsize";
+
+// Les erreurs de la page, avant tout affichage (#1694). Dans le navigateur, il n’y a pas de moteur.
+if (isTauri()) watchPageErrors();
 
 initTheme();
 
@@ -45,7 +49,7 @@ if (topBar) document.documentElement.classList.add("has-topbar");
 // La barre d’onglets de la fenêtre, à côté du chat ; rien si aucune intégration n’est allumée.
 monterOnglets();
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+ReactDOM.createRoot(document.getElementById("root") as HTMLElement, isTauri() ? { onCaughtError } : undefined).render(
   <React.StrictMode>
     <AppProtection>
       {!IS_MOBILE && <SkipLinks />}
