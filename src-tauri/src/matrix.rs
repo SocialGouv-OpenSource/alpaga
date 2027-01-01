@@ -869,7 +869,9 @@ impl MatrixService {
     async fn resume(self: Arc<Self>, stored: StoredSession) -> Result<()> {
         let dir = self.stores_root()?.join(&stored.store_id);
         let http = if stored.other_server { http::other_client()? } else { http::client()? };
-        let client = Self::build_client_with(http, &stored.homeserver, &dir, &stored.passphrase).await?;
+        let client = Self::build_client_with(http, &stored.homeserver, &dir, &stored.passphrase)
+            .await
+            .inspect_err(|_| crate::rapports::record(crate::rapports::Kind::LocalStore))?;
         startup::step("base locale ouverte", &startup::stores_label(&dir));
         client.restore_session(stored.session.clone()).await.context("restauration de la session")?;
         startup::step("session rouverte", "");
@@ -2260,6 +2262,7 @@ impl MatrixService {
             Ok(list) => list,
             Err(e) => {
                 tracing::error!("liste des salons indisponible : {e:#}");
+                crate::rapports::record(crate::rapports::Kind::RoomList);
                 return;
             }
         };
