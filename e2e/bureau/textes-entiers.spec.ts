@@ -33,15 +33,7 @@ for (const [largeur, hauteur] of [
   const taille = `${largeur} × ${hauteur}`;
   const entier = async (page: Page, texte: Locator, quoi: string) => {
     await page.setViewportSize({ width: largeur, height: hauteur });
-    // Le texte remis en vue à chaque mesure : le contenu de la fenêtre peut se poser après coup
-    // et redéfiler, et le nom repartirait sous un bord en overflow hidden sans jamais y revenir
-    // (#1559). Un texte vraiment coupé en largeur reste coupé même déroulé.
-    await expect
-      .poll(async () => {
-        await texte.scrollIntoViewIfNeeded();
-        return coupe(texte);
-      }, quoi)
-      .toBe(false);
+    await expect.poll(() => coupe(texte), quoi).toBe(false);
     await page.setViewportSize({ width: 1280, height: 800 });
   };
 
@@ -58,6 +50,9 @@ for (const [largeur, hauteur] of [
     const envoyer = page.locator("main .composer").getByRole("button", { name: "Envoyer", exact: true });
     await expect.poll(() => envoyer.evaluate((b) => b.getBoundingClientRect().bottom)).toBeLessThanOrEqual(hauteur);
     await page.locator("main .composer textarea").press("Enter");
+    // La carte dans son état final : l'analyse antivirus finie, « Télécharger » prend de la place
+    // au nom, qui passe sur plus de lignes (#1639).
+    await expect(page.locator("main .msg").getByRole("button", { name: `Télécharger ${FICHIER}.zip` })).toBeVisible();
     await entier(page, page.locator("main .msg .attachment-name", { hasText: `${FICHIER}.zip` }), "carte du message");
     await menuCanal(page, "Fichiers");
     await entier(page, page.locator(".file-row-name", { hasText: nom }), "volet Fichiers");
@@ -132,4 +127,32 @@ test("description d'un canal qu'on ne peut pas changer : elle se parcourt au cla
   await expect(description).not.toBeEditable();
   await description.focus();
   await expect(description).toBeFocused();
+});
+
+test("la mesure voit un nom coupé, pas un nom qui se parcourt (#1639)", async ({ page }) => {
+  // Un nom plus haut que la fenêtre (200 px), dans une liste qui y tient.
+  await page.setContent(`
+    <div id="app" style="height: 200px; overflow: hidden">
+      <div id="liste" style="height: 100px; overflow-y: auto">
+        <p id="nom" style="width: 60px; overflow-wrap: anywhere">${FICHIER}</p>
+      </div>
+    </div>`);
+  const nom = page.locator("#nom");
+  expect((await nom.boundingBox())!.height).toBeGreaterThan(200);
+  for (const [cas, cadre, style, coupé] of [
+    ["il se parcourt", "liste", "", false],
+    ["liste qui ne défile pas", "liste", "overflow: hidden", true],
+    ["liste qui déborde de la fenêtre", "liste", "height: 500px", true],
+    ["nom coupé en hauteur", "nom", "max-height: 40px; overflow: hidden", true],
+    ["points de suspension", "nom", "white-space: nowrap; overflow: hidden; text-overflow: ellipsis", true],
+  ] as const) {
+    const element = page.locator(`#${cadre}`);
+    const avant = await element.evaluate((el, style) => {
+      const avant = el.getAttribute("style")!;
+      el.setAttribute("style", `${avant}; ${style}`);
+      return avant;
+    }, style);
+    expect(await coupe(nom), cas).toBe(coupé);
+    await element.evaluate((el, avant) => el.setAttribute("style", avant), avant);
+  }
 });

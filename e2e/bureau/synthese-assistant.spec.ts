@@ -8,6 +8,17 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, sansNom, test } from "../outils";
 
+/**
+ * L'horloge de la page, installée avant qu'elle s'ouvre (#1743). Arrêtée sans l'être (`pauseAt`),
+ * elle laissait tourner en temps réel les minuteries parties avant l'arrêt : un effacement d'annonce
+ * effaçait « Synthèse activée. » pendant que l'essai croyait le temps figé. Vu sous WebKit sur Mac ;
+ * sept secondes d'attente le montrent sous Chromium comme sous WebKit. Installée d'abord, l'horloge
+ * les tient toutes.
+ */
+test.beforeEach(async ({ page }) => {
+  await page.clock.install();
+});
+
 const avec = (depart: string, ...drapeaux: string[]) =>
   drapeaux.reduce((adresse, drapeau) => `${adresse}${adresse.includes("?") ? "&" : "?"}${drapeau}`, depart);
 const ligne = (page: Page) => page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Synthèse/ });
