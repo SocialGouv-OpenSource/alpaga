@@ -72,6 +72,10 @@ sans_garde=$(awk '/uses: swatinem\/rust-cache@/ { getline suite
        if (suite !~ /if: \$\{\{ !startsWith\(github\.ref, .refs\/tags\/v.\) \}\}/) print NR }' .github/workflows/build.yml)
 verifier "build.yml : aucun cache de Rust sur un tag" "$sans_garde" ""
 verifier "tui-version.yml : aucun cache" "$(grep -cE 'rust-cache@|actions/cache' .github/workflows/tui-version.yml || true)" 0
+# build.yml construit les binaires du Mac par une action du dépôt (#1647) : un cache y servirait aussi
+# à une version, sans que les deux contrôles du dessus le voient. Aucun, dans aucune action.
+verifier ".github/actions : aucun cache" \
+  "$(grep -rnE 'rust-cache@|actions/cache|^ +cache(-[a-z-]+)?:' .github/actions | grep -vE '^[^:]+:[0-9]+: *#' || true)" ""
 
 [ "$rate" -eq 0 ] || exit 1
 echo "Mac de l'utilisateur et versions : tout est bon."
