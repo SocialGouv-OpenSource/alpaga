@@ -39,6 +39,7 @@ mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod open_files;
 mod parc;
+mod rapports;
 #[cfg(target_os = "ios")]
 mod refresh;
 mod sections;
@@ -167,6 +168,28 @@ fn startup_probe_done(app: AppHandle, channels: u32, messages: u32) {
     // La fenêtre est-elle à l'écran ? Une page prête dans une fenêtre cachée n'est pas un démarrage réussi.
     let window = app.get_webview_window("main").is_some_and(|window| window.is_visible().unwrap_or(false));
     essai_demarrage::done(&app.package_info().version.to_string(), channels, messages, window);
+}
+
+/// Rapports d'erreur (`rapports.rs`, #1693) : ce que montre l'écran des réglages.
+#[tauri::command(async)]
+fn error_reports() -> rapports::Status {
+    rapports::status()
+}
+
+/// L'agent accepte ou coupe les rapports d'erreur. Couper efface ceux qui attendent.
+#[tauri::command(async)]
+fn set_error_reports(send: bool) -> Result<rapports::Status, String> {
+    rapports::choose(send).map_err(fail)
+}
+
+/// Une erreur de la page : son type et sa place, jamais son message. Faux si elle n'est
+/// pas gardée (rapports éteints, déjà relevée, plafond atteint) : la page n'a rien à en faire.
+#[tauri::command(async)]
+fn report_page_error(app: AppHandle, error: rapports::PageError) -> bool {
+    rapports::record_page(error, |name| {
+        let path = format!("/assets/{name}");
+        app.asset_resolver().iter().any(|(asset, _)| asset == path)
+    })
 }
 
 /// Écran de secours, « Ouvrir quand même » (#1186, `launches.rs`) : la session
@@ -1109,6 +1132,10 @@ pub fn run() {
             let probing = essai_demarrage::marker().is_some();
             #[cfg(desktop)]
             logs::init(filter, if probing { None } else { app.path().app_log_dir().ok() });
+            // Rapports d'erreur (#1693) : éteints sans adresse de serveur à la construction.
+            if !probing && let Ok(dir) = app.path().app_data_dir() {
+                rapports::start(&dir);
+            }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             open_files.log();
             // Les installateurs des mises à jour précédentes, laissés dans le dossier temporaire (#747).
@@ -1252,6 +1279,9 @@ pub fn run() {
             logout,
             link_preview,
             quit,
+            error_reports,
+            set_error_reports,
+            report_page_error,
             startup_probe,
             startup_probe_done,
             timeline_open,

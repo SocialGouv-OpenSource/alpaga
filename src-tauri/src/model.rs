@@ -1,5 +1,7 @@
 //! Données envoyées à l'interface (sérialisées en JSON, champs en camelCase).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// État de la session, piloté par le moteur Matrix.
@@ -174,6 +176,10 @@ pub struct Channel {
     pub mentions: u64,
     /// Fils qui ont des réponses non lues (racines).
     pub unread_threads: Vec<String>,
+    /// Heure de la dernière réponse non lue de chacun de ces fils, par racine :
+    /// l'interface marque un canal dont un fil a reçu une réponse depuis la
+    /// dernière visite (#1740). Un fil gardé pour une modification seule n'y est pas.
+    pub unread_thread_ts: BTreeMap<String, u64>,
     pub favourite: bool,
     pub low_priority: bool,
     /// Réglage des notifications propre au canal, rangé dans les règles de
